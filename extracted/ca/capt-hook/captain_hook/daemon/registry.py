@@ -166,12 +166,13 @@ def _settle_renewal(pending: Future[tuple[str, ...]], root: Path, path: Path, st
         languages = _renew(root, path, stamp, ANY_AGE, timeout=RENEWAL_LOCK_SECONDS)
     except BaseException as exc:
         logger.bind(root=str(root)).opt(exception=exc).warning("language marker renewal failed")
-        pending.set_exception(exc)
-    else:
-        pending.set_result(languages)
-    finally:
         with RENEWALS_GUARD:
             del RENEWALS[path]
+        pending.set_exception(exc)
+    else:
+        with RENEWALS_GUARD:
+            del RENEWALS[path]
+        pending.set_result(languages)
 
 
 def _renew(
@@ -232,6 +233,16 @@ def _inline_plugin_inputs(dirs: tuple[Path, ...], *, fresh: bool) -> tuple[tuple
     return dirs, _plugin_tree_entries(plugins.inline_plugins(dirs), fresh=fresh)
 
 
+def session_pack_trees(packs: tuple[str, ...] | None, *, fresh: bool) -> tuple[tuple[str, tuple[HookEntry, ...]], ...]:
+    if not packs:
+        return ()
+    return tuple(
+        (entry, _hooks_tree(str(path / manager.PLUGIN_PACK_DIRNAME), fresh=fresh))
+        for entry in packs
+        if (path := Path(entry)).is_absolute()
+    )
+
+
 def _roster_entry(path: Path) -> RosterEntry:
     try:
         return _stat_entry(path)
@@ -269,6 +280,7 @@ class Fingerprint:
             _stat_entry(root / ".gitignore"),
             _plugin_inputs(root, fresh=fresh),
             _inline_plugin_inputs(inline_dirs, fresh=fresh),
+            session_pack_trees(cli_state.packs, fresh=fresh),
         )
         return cls(digest=hashlib.sha256(repr(inputs).encode()).hexdigest())
 
@@ -348,12 +360,13 @@ class Registry:
             snapshot = self._rebuild(requested)
         except BaseException as exc:
             logger.bind(root=str(self._cli_state.root)).opt(exception=exc).warning("registry rebuild failed")
-            pending.set_exception(exc)
-        else:
-            pending.set_result(snapshot)
-        finally:
             with self._pending_guard:
                 self._pending = None
+            pending.set_exception(exc)
+        else:
+            with self._pending_guard:
+                self._pending = None
+            pending.set_result(snapshot)
 
     def _reconcile_tools(self, snapshot: RegistrySnapshot) -> None:
         # A cache hit skips discover(), so align cc-transcript's process-global tool registry to this

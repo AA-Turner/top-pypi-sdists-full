@@ -104,8 +104,13 @@ class Attacker(models.Model):
 
     objects: AttackerManager = AttackerManager()
 
+    # db_index=False: the composite indexes below start with these columns
+    # and already cover lookups and the foreign key constraints.
     killmail = models.ForeignKey(
-        Killmail, on_delete=models.CASCADE, related_name="attacker_killmail"
+        Killmail,
+        on_delete=models.CASCADE,
+        related_name="attacker_killmail",
+        db_index=False,
     )
     character = models.ForeignKey(
         EveEntity,
@@ -113,6 +118,7 @@ class Attacker(models.Model):
         related_name="attacker_character",
         null=True,
         blank=True,
+        db_index=False,
     )
     corporation = models.ForeignKey(
         EveEntity,
@@ -127,6 +133,7 @@ class Attacker(models.Model):
         related_name="attacker_alliance",
         null=True,
         blank=True,
+        db_index=False,
     )
     ship = models.ForeignKey(
         ItemType,
@@ -155,28 +162,20 @@ class Attacker(models.Model):
         indexes = [
             # Corporation-level queries: filter by corp, group by character,
             # join to killmail for date range – all columns in one index.
+            # character_id makes top pilots and active PvPers index-only.
             models.Index(
-                fields=["corporation_id", "killmail_id"],
-                name="attacker_corp_km_idx",
+                fields=["corporation_id", "killmail_id", "character_id"],
+                name="attacker_corp_km_char_idx",
             ),
             # Alliance-level queries (same pattern as corp)
             models.Index(
-                fields=["alliance_id", "killmail_id"],
-                name="attacker_ally_km_idx",
+                fields=["alliance_id", "killmail_id", "character_id"],
+                name="attacker_ally_km_char_idx",
             ),
             # Character-level queries (character killboard)
             models.Index(
                 fields=["character_id", "killmail_id"],
                 name="attacker_char_km_idx",
-            ),
-            # Hall-of-Fame: filter by corp/ally + final_blow=True
-            models.Index(
-                fields=["corporation_id", "final_blow"],
-                name="attacker_corp_fb_idx",
-            ),
-            models.Index(
-                fields=["alliance_id", "final_blow"],
-                name="attacker_ally_fb_idx",
             ),
             models.Index(
                 fields=["killmail_id", "final_blow"],

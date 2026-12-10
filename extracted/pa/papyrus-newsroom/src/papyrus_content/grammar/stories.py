@@ -1,6 +1,6 @@
 """The ``papyrus stories`` commands."""
 from ..command_registry import (
-    CLI_ANY, OPERATOR_WRITE, Former, Group, Verb, ID, QUERY, REV_FLAGS, PAGE_HELP, STALE,
+    CLI_ANY, OPERATOR_WRITE, Group, Verb, ID, REV_FLAGS, PAGE_HELP, STALE,
 )
 from ._wrapped import wrapped
 
@@ -15,7 +15,7 @@ VERBS: tuple[Verb, ...] = (
     Verb("stories:show", "stories", "show", "Discover", "Read a Story's current version, or one saved version.",
          "Read the current version of a Story: its editorial metadata, linked References and Concepts, rating signals and schedule. --version N reads the text of saved version N instead. "
          "--bucket day, week or none sets the rolling window the signals are counted in. The version-id and revision it prints are what the write commands must quote.",
-         ("papyrus stories show story-1", "papyrus stories show story-1 --version 3", "papyrus stories show story-1 --bucket week"), positionals=(ID,)),
+         ("papyrus stories show story-1", "papyrus stories show story-1 --version 3", "papyrus stories show story-1 --bucket week"), positionals=(ID,), card=True),
     Verb("stories:list-versions", "stories", "list-versions", "Discover", "List a Story's saved versions without their text.",
          "List every saved version of a Story: who saved it, when, why and where the Story stood, without the text. Read one version's text with stories show --version N.",
          ("papyrus stories list-versions story-1",), positionals=(ID,)),
@@ -41,12 +41,12 @@ VERBS: tuple[Verb, ...] = (
          positionals=(ID,), flags=VER_FLAGS, body="body", lane=OPERATOR_WRITE),
     Verb("stories:update", "stories", "update", "Write & Edit", "Change a Story's title, blurb, slug, section or type.",
          f"Save a new version that changes only the fields given (at least one): --title, --subtitle and --blurb go in the front matter; --slug is lowercase words joined by hyphens and must be free in the section; --section is an id, slug or name; --type is the Story type. "
-         f"A published Story gets a new draft: its address moves only when that draft is published. {STALE}",
+         f"A published Story gets a new draft: its address moves only when that draft is published. On a site that addresses its Stories by id a new slug never moves the address: the id stays, only the slug after it changes, and the old slug keeps working. {STALE}",
          ('papyrus stories update story-1 --version-id v-3 --revision \'["2026-12-07T10:00:00Z",null]\' --slug school-board-budget',), positionals=(ID,), flags=REV_FLAGS),
     Verb("stories:set-rating", "stories", "set-rating", "Write & Edit", "Rate a Story from 1 to 5 stars.",
          f"Set a Story's star rating, recorded as the person you are signed in as. --dry-run checks the version and revision and says what would change without writing. --agent NAME records which agent made the rating ({{person}} via cli (NAME)). {STALE} A rating is removed with stories clear-rating.",
          ("papyrus stories set-rating story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --stars 3", "papyrus stories set-rating story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --stars 4 --agent Claude --dry-run"),
-         positionals=(ID,), flags={**REV_FLAGS, "agentLabel": "agent"}),
+         positionals=(ID,), flags={**REV_FLAGS, "agentLabel": "agent"}, card=True),
     Verb("stories:clear-rating", "stories", "clear-rating", "Write & Edit", "Remove a Story's star rating.",
          f"Remove the Story's rating, who rated it and when, through the same conditional write as set-rating. {STALE}",
          ("papyrus stories clear-rating story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]'",), positionals=(ID,), flags=REV_FLAGS),
@@ -56,10 +56,10 @@ VERBS: tuple[Verb, ...] = (
          ("papyrus stories localize story-1 --language es-419",), positionals=(ID,)),
     # --- Checklist & Links ----------------------------------------------------------------------------------------------------------------------
     Verb("stories:list-evidence", "stories", "list-evidence", "Checklist & Links", "List the evidence linked to a Story.",
-         f"List the evidence linked to a Story. {PAGE_HELP}", ("papyrus stories list-evidence story-1 --limit 20",), positionals=(ID,)),
+         f"List the evidence linked to a Story. {PAGE_HELP}", ("papyrus stories list-evidence story-1 --limit 20",), positionals=(ID,), card=True),
     Verb("stories:next-steps", "stories", "next-steps", "Checklist & Links", "Show where a Story stands in its procedure and what is next.",
          "Show each step of the procedure with its state, the next step, and under suggest the exact command that does each step still to do. A value only you know (a reason, the stars, your findings) is listed under needs and is not guessed. --verbose adds each step's role and status.",
-         ("papyrus stories next-steps story-1", "papyrus stories next-steps story-1 --verbose"), positionals=(ID,)),
+         ("papyrus stories next-steps story-1", "papyrus stories next-steps story-1 --verbose"), positionals=(ID,), card=True),
     Verb("stories:complete-step", "stories", "complete-step", "Checklist & Links", "Mark one step of a Story's checklist.",
          "Mark the checklist step named by --step (a name stories next-steps prints) as done (the default), skipped or not_applicable, and record who did it and when. A skipped or not-applicable step needs --reason; a review step needs --note with the findings to be done. "
          "An agent closes a review of people only on a person's instruction: --on-instruction-of names the person and --quote gives their words, both recorded with the change; without them it is refused. --evidence names what proves the step.",
@@ -113,9 +113,9 @@ VERBS: tuple[Verb, ...] = (
     Verb("stories:spike", "stories", "spike", "Publish & Lifecycle", "Spike a Story that is not published.",
          f"Move a Story that is not published to the spiked stage, with the reason recorded. A published Story is refused: unpublish it first. {STALE}",
          ("papyrus stories spike story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --reason \"Not enough sources\"",), positionals=(ID,), flags=REV_FLAGS),
-    Verb("stories:retire", "stories", "retire", "Publish & Lifecycle", "Take a published Story down and redirect its address to another Story.",
-         f"Unpublish the Story, move it to the retired stage and redirect every address it was served at (301) to the published Story --redirect-to. The target must be published and not itself retired. Announcements about the Story are withdrawn; every version stays. {STALE}",
-         ("papyrus stories retire story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --redirect-to story-2 --reason \"Merged into story-2\"",), positionals=(ID,), flags=REV_FLAGS),
+    Verb("stories:retire", "stories", "retire", "Publish & Lifecycle", "Take a published Story down and move it to the retired stage.",
+         f"Unpublish the Story and move it to the retired stage. Its address then answers not found: Papyrus keeps no redirect. Announcements about the Story are withdrawn; every version stays. {STALE}",
+         ("papyrus stories retire story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --reason \"Merged into story-2\"",), positionals=(ID,), flags=REV_FLAGS),
     Verb("stories:delete", "stories", "delete", "Publish & Lifecycle", "Delete a Story that is not published, with all its records.",
          f"Delete a Story for good. It is refused while the Story is published (unpublish it first), while it has translations, and without --reason. Before anything is removed, who deleted it, why and which versions are written to a record the site keeps. "
          f"Then every version, checklist step, picture row, attachment, relation, translation request and schedule of the Story is deleted, its pages are projected away and its search entry is removed. {STALE}",
@@ -189,30 +189,6 @@ VERBS: tuple[Verb, ...] = (
     wrapped("stories", "localize-all", "story_commands:stories_localize_all_command", "Maintain", "Translate every published Story that lacks an up-to-date translation.",
             "Find the published Stories with no up-to-date translation in a language (or in every enabled language) and translate them all. One Story is asked for with stories localize.",
             "--language es-419 --dry-run", lane=CLI_ANY, writes=True),
-)
-
-FORMER = (
-    Former("stories save-version", ("stories save-revision", "stories save-revision-from-files")),
-    Former("stories save-draft", ("stories save-revision",)),
-    Former("stories set-stars", ("stories set-rating", "stories clear-rating")),
-    Former("stories versions", ("stories list-versions",)),
-    Former("stories next", ("stories next-steps",)),
-    Former("stories evidence", ("stories list-evidence",)),
-    Former("stories move", ("stories move-stage", "stories spike")),
-    Former("stories step", ("stories complete-step",)),
-    Former("stories set-slug", ("stories update",)),
-    Former("stories set-type", ("stories update",)),
-    Former("stories schedule", ("stories schedule-publish", "stories cancel-schedule")),
-    Former("stories withdraw", ("stories unpublish",)),
-    Former("stories note", ("stories add-note",)), Former("stories agent-note", ("stories add-note",)),
-    Former("stories schedule-list", ("stories list-scheduled",)), Former("stories schedule-suggest", ("stories suggest-publish-time",)),
-    Former("stories pull", ("stories export-files",)), Former("stories check-links", ("stories list-link-problems",)),
-    Former("stories checklist-backfill", ("stories backfill-checklists",)), Former("stories lens-check", ("stories check-lenses",)),
-    Former("stories fact-check", ("stories check-facts",)), Former("stories measure", ("stories measure-text",)),
-    Former("stories outline", ("stories write-outline",)), Former("stories draft", ("stories write-draft",)),
-    Former("stories head-index", ("stories backfill-head-index",)), Former("stories languages", ("stories backfill-languages",)),
-    Former("stories decks", ("stories backfill-decks",)),
-    Former("stories restore", ("stories publish",)),   # stories unpublish puts the version back to draft, so publishing it with its version-id republishes it
 )
 
 

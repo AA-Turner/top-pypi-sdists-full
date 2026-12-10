@@ -16,7 +16,7 @@ from pydantic import validate_call, Field, StrictFloat, StrictStr, StrictInt
 from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
-from pydantic import Field, StrictStr
+from pydantic import Field, StrictBool, StrictStr
 from typing import Any, Optional
 from typing_extensions import Annotated
 from unitycatalog.client.models.create_volume_request_content import CreateVolumeRequestContent
@@ -579,6 +579,7 @@ class VolumesApi:
     async def get_volume(
         self,
         name: Annotated[StrictStr, Field(description="The three-level (fully qualified) name of the volume")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -598,6 +599,8 @@ class VolumesApi:
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -622,6 +625,7 @@ class VolumesApi:
 
         _param = self._get_volume_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -646,6 +650,7 @@ class VolumesApi:
     async def get_volume_with_http_info(
         self,
         name: Annotated[StrictStr, Field(description="The three-level (fully qualified) name of the volume")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -665,6 +670,8 @@ class VolumesApi:
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -689,6 +696,7 @@ class VolumesApi:
 
         _param = self._get_volume_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -713,6 +721,7 @@ class VolumesApi:
     async def get_volume_without_preload_content(
         self,
         name: Annotated[StrictStr, Field(description="The three-level (fully qualified) name of the volume")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -732,6 +741,8 @@ class VolumesApi:
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -756,6 +767,7 @@ class VolumesApi:
 
         _param = self._get_volume_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -775,6 +787,7 @@ class VolumesApi:
     def _get_volume_serialize(
         self,
         name,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -799,6 +812,10 @@ class VolumesApi:
         if name is not None:
             _path_params['name'] = name
         # process the query parameters
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -842,6 +859,7 @@ class VolumesApi:
         schema_name: Annotated[StrictStr, Field(description="The identifier of the schema")],
         max_results: Annotated[Optional[Annotated[int, Field(le=10000, strict=True)]], Field(description="Maximum number of volumes to return (page length).  If not set, the page length is set to a server configured value. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned;  Note: this parameter controls only the maximum number of volumes to return. The actual number of volumes returned in a page may be smaller than this value, including 0, even if there are more pages.  ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -867,6 +885,8 @@ class VolumesApi:
         :type max_results: int
         :param page_token: Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -894,6 +914,7 @@ class VolumesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -921,6 +942,7 @@ class VolumesApi:
         schema_name: Annotated[StrictStr, Field(description="The identifier of the schema")],
         max_results: Annotated[Optional[Annotated[int, Field(le=10000, strict=True)]], Field(description="Maximum number of volumes to return (page length).  If not set, the page length is set to a server configured value. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned;  Note: this parameter controls only the maximum number of volumes to return. The actual number of volumes returned in a page may be smaller than this value, including 0, even if there are more pages.  ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -946,6 +968,8 @@ class VolumesApi:
         :type max_results: int
         :param page_token: Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -973,6 +997,7 @@ class VolumesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1000,6 +1025,7 @@ class VolumesApi:
         schema_name: Annotated[StrictStr, Field(description="The identifier of the schema")],
         max_results: Annotated[Optional[Annotated[int, Field(le=10000, strict=True)]], Field(description="Maximum number of volumes to return (page length).  If not set, the page length is set to a server configured value. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned;  Note: this parameter controls only the maximum number of volumes to return. The actual number of volumes returned in a page may be smaller than this value, including 0, even if there are more pages.  ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1025,6 +1051,8 @@ class VolumesApi:
         :type max_results: int
         :param page_token: Opaque token returned by a previous request. It must be included in the request to retrieve the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1052,6 +1080,7 @@ class VolumesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1074,6 +1103,7 @@ class VolumesApi:
         schema_name,
         max_results,
         page_token,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1111,6 +1141,10 @@ class VolumesApi:
         if page_token is not None:
             
             _query_params.append(('page_token', page_token))
+            
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
             
         # process the header parameters
         # process the form parameters
@@ -1168,7 +1202,7 @@ class VolumesApi:
     ) -> VolumeInfo:
         """Update a Volume
 
-        Updates the specified volume under the specified parent catalog and schema.  Currently only the name or the comment of the volume could be updated. 
+        Updates the specified volume under the specified parent catalog and schema.  You can update the volume's name, comment, or owner. 
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str
@@ -1239,7 +1273,7 @@ class VolumesApi:
     ) -> ApiResponse[VolumeInfo]:
         """Update a Volume
 
-        Updates the specified volume under the specified parent catalog and schema.  Currently only the name or the comment of the volume could be updated. 
+        Updates the specified volume under the specified parent catalog and schema.  You can update the volume's name, comment, or owner. 
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str
@@ -1310,7 +1344,7 @@ class VolumesApi:
     ) -> RESTResponseType:
         """Update a Volume
 
-        Updates the specified volume under the specified parent catalog and schema.  Currently only the name or the comment of the volume could be updated. 
+        Updates the specified volume under the specified parent catalog and schema.  You can update the volume's name, comment, or owner. 
 
         :param name: The three-level (fully qualified) name of the volume (required)
         :type name: str

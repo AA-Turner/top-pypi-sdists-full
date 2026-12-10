@@ -1,12 +1,12 @@
 Metadata-Version: 2.4
 Name: raygeo
-Version: 2.9.0
+Version: 2.9.3
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Requires-Dist: msgpack
 Requires-Dist: numpy>=1.20.0
 Requires-Dist: matplotlib ; extra == 'cli'
-Requires-Dist: matplotlib==3.11.0 ; extra == 'docs'
+Requires-Dist: matplotlib==3.11.2 ; extra == 'docs'
 Requires-Dist: mdformat ; extra == 'docs'
 Requires-Dist: mdformat-frontmatter ; extra == 'docs'
 Requires-Dist: mdformat-tables ; extra == 'docs'

@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Type, TypeVar, Union
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.ai_token_usage_bucket_source import AITokenUsageBucketSource
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="AITokenUsageBucket")
@@ -12,7 +13,9 @@ T = TypeVar("T", bound="AITokenUsageBucket")
 class AITokenUsageBucket:
     """
     Attributes:
-        key (str): the grouped dimension's value; empty when grouping by model
+        key (str): the grouped dimension's value (the step, when grouping by agent); empty when grouping by model
+        source (AITokenUsageBucketSource):
+        agent (str): the saved agent the step ran as, empty for an inline step, when grouping by agent; empty otherwise
         provider (str):
         model (str):
         input_tokens (int):
@@ -24,6 +27,8 @@ class AITokenUsageBucket:
     """
 
     key: str
+    source: AITokenUsageBucketSource
+    agent: str
     provider: str
     model: str
     input_tokens: int
@@ -36,6 +41,9 @@ class AITokenUsageBucket:
 
     def to_dict(self) -> Dict[str, Any]:
         key = self.key
+        source = self.source.value
+
+        agent = self.agent
         provider = self.provider
         model = self.model
         input_tokens = self.input_tokens
@@ -50,6 +58,8 @@ class AITokenUsageBucket:
         field_dict.update(
             {
                 "key": key,
+                "source": source,
+                "agent": agent,
                 "provider": provider,
                 "model": model,
                 "input_tokens": input_tokens,
@@ -69,6 +79,10 @@ class AITokenUsageBucket:
         d = src_dict.copy()
         key = d.pop("key")
 
+        source = AITokenUsageBucketSource(d.pop("source"))
+
+        agent = d.pop("agent")
+
         provider = d.pop("provider")
 
         model = d.pop("model")
@@ -87,6 +101,8 @@ class AITokenUsageBucket:
 
         ai_token_usage_bucket = cls(
             key=key,
+            source=source,
+            agent=agent,
             provider=provider,
             model=model,
             input_tokens=input_tokens,

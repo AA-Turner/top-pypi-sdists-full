@@ -41,6 +41,7 @@ from probe.foundation.service_api import paths, start
 from probe.foundation.service_api.service_api import Connection, ServiceError
 from probe.foundation.service_api.vocabularies import Client, CommandStdio, RefusedReason, ShimExit, ShimReason
 from probe.foundation.service_api.wire import API_VERSION, ErrorCode, Method, encode, request
+from probe.foundation.agent_command import AGENT_COMMAND
 
 #: How long the shim waits for a service it started before it says it is still starting (a warm start is
 #: ~0.3 s; P3 budgets 1 s); past it, it waits while that service's process runs (`_can_wait`).
@@ -86,7 +87,7 @@ RELAUNCH_ADVICE = "launch it again, and if this repeats, run `probe repair`"
 #: A sandbox that may not write the drop folder: what fixes it, never a reinstall link.
 SANDBOX_CLOSED = (
     "this sandbox cannot reach the Probe service (it may not write {folder}).\n"
-    "  Run `npx -y probe-research install --yes --json` once outside your sandbox (your harness asks the\n"
+    f"  Run `{AGENT_COMMAND} install --yes --json` once outside your sandbox (your harness asks the\n"
     "  person to allow it): it lets your coding agent's sandbox reach Probe. Or run this command outside it."
 )
 #: No service took a sandboxed request (none running, none the OS starts): a sandbox never starts one.
@@ -379,7 +380,7 @@ def _ensure(version: str, *, is_finishing_uninstall: bool = False, replacing: di
     is still that one, whatever its version or runtime.json's says; a successor is used as it is."""
     _record_install(version)
     return start.ensure(wait=wait, min_version=version, is_finishing_uninstall=is_finishing_uninstall,
-                        replacing=replacing)
+                        replacing=replacing, is_command=True)
 
 
 def _record_install(version: str) -> None:

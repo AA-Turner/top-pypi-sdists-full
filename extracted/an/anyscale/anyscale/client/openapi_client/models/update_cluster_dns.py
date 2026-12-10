@@ -34,15 +34,17 @@ class UpdateClusterDns(object):
     """
     openapi_types = {
         'cluster_id': 'str',
-        'address': 'str'
+        'address': 'str',
+        'cloud_resource_id': 'str'
     }
 
     attribute_map = {
         'cluster_id': 'cluster_id',
-        'address': 'address'
+        'address': 'address',
+        'cloud_resource_id': 'cloud_resource_id'
     }
 
-    def __init__(self, cluster_id=None, address=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, cluster_id=None, address=None, cloud_resource_id=None, local_vars_configuration=None):  # noqa: E501
         """UpdateClusterDns - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -50,10 +52,13 @@ class UpdateClusterDns(object):
 
         self._cluster_id = None
         self._address = None
+        self._cloud_resource_id = None
         self.discriminator = None
 
         self.cluster_id = cluster_id
         self.address = address
+        if cloud_resource_id is not None:
+            self.cloud_resource_id = cloud_resource_id
 
     @property
     def cluster_id(self):
@@ -104,6 +109,29 @@ class UpdateClusterDns(object):
             raise ValueError("Invalid value for `address`, must not be `None`")  # noqa: E501
 
         self._address = address
+
+    @property
+    def cloud_resource_id(self):
+        """Gets the cloud_resource_id of this UpdateClusterDns.  # noqa: E501
+
+        Cloud resource the caller found the cluster on. When set, the cluster must belong to it.  # noqa: E501
+
+        :return: The cloud_resource_id of this UpdateClusterDns.  # noqa: E501
+        :rtype: str
+        """
+        return self._cloud_resource_id
+
+    @cloud_resource_id.setter
+    def cloud_resource_id(self, cloud_resource_id):
+        """Sets the cloud_resource_id of this UpdateClusterDns.
+
+        Cloud resource the caller found the cluster on. When set, the cluster must belong to it.  # noqa: E501
+
+        :param cloud_resource_id: The cloud_resource_id of this UpdateClusterDns.  # noqa: E501
+        :type: str
+        """
+
+        self._cloud_resource_id = cloud_resource_id
 
     def to_dict(self):
         """Returns the model properties as a dict"""

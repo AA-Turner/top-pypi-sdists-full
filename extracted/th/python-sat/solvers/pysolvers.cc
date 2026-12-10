@@ -1172,6 +1172,14 @@ PyMODINIT_FUNC PyInit_pysolvers(void)
 	if (m == NULL)
 		return NULL;
 
+#ifdef Py_GIL_DISABLED
+	// the module does not rely on the GIL, so it can run without it on
+	// free-threaded builds of Python; note that a solver object must
+	// still not be used by several threads at once, except for
+	// interrupting it
+	PyUnstable_Module_SetGIL(m, Py_MOD_GIL_NOT_USED);
+#endif
+
 	SATError = PyErr_NewException((char *)"pysolvers.error", NULL, NULL);
 	Py_INCREF(SATError);
 
@@ -2836,7 +2844,7 @@ static PyObject *py_cadical195_restore(PyObject *self, PyObject *args)
 
 //
 //=============================================================================
-static bool pycadical195_callback_failed = false;
+static thread_local bool pycadical195_callback_failed = false;
 
 //
 //=============================================================================
@@ -4486,7 +4494,7 @@ static PyObject *py_cadical300_flipbits(PyObject *self, PyObject *args)
 
 //
 //=============================================================================
-static bool pycadical300_callback_failed = false;
+static thread_local bool pycadical300_callback_failed = false;
 
 //
 //=============================================================================
@@ -5784,7 +5792,7 @@ static PyObject *py_cadical300_isdeclit(PyObject *self, PyObject *args)
 // API for Ergo
 //=============================================================================
 #ifdef WITH_ERGO
-static bool pyergo_callback_failed = false;
+static thread_local bool pyergo_callback_failed = false;
 
 //
 //=============================================================================
@@ -14687,7 +14695,7 @@ static inline bool minisatep_iterate(
 
 //
 //=============================================================================
-static bool pyminisatep_callback_failed = false;
+static thread_local bool pyminisatep_callback_failed = false;
 
 class PyExternalPropagatorEP : public MinisatEP::ExternalPropagator {
 private:

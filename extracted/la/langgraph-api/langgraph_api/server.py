@@ -45,8 +45,8 @@ from langgraph_api.middleware.http_logger import AccessLoggerMiddleware
 from langgraph_api.middleware.private_network import PrivateNetworkMiddleware
 from langgraph_api.middleware.request_id import RequestIdMiddleware
 from langgraph_api.operator_routes import OperatorRoutesMiddleware
+from langgraph_api.runtime.lifespan import lifespan
 from langgraph_api.utils import SchemaGenerator
-from langgraph_runtime.lifespan import lifespan
 
 logging.captureWarnings(True)
 logger = structlog.stdlib.get_logger(__name__)

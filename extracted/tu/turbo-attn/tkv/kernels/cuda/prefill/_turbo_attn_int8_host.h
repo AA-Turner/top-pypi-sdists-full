@@ -245,7 +245,8 @@ inline void prefill_forward(
     if (alibi_slopes.has_value()) {
         TORCH_CHECK(alibi_slopes->is_cuda() && alibi_slopes->dtype() == torch::kFloat32 && alibi_slopes->is_contiguous() && alibi_slopes->numel() == Hq, "alibi_slopes must be (Hq,) fp32 contiguous cuda");
     }
-    // m.relbias: 0 none, 1 factors + table, 2 per-distance logits (an empty table): separate builds.
+    // m.relbias: 0 none, 1 factors + table, 2 per-distance logits (an empty table), 3 factors + table with the
+    // product on the tensor cores: separate builds.
     TORCH_CHECK(rel_r.has_value() == (bool)m.relbias && rel_p.has_value() == (bool)m.relbias,
                 "rel_bias factors and table do not match the module's NI8_RELBIAS ", m.relbias);
     if (m.relbias) {
@@ -583,8 +584,8 @@ inline void prefill_forward(
         prm.pool_map = pool_map.defined() ? pool_map.data_ptr<int>() : nullptr;
     }
     prm.rel_r = m.relbias ? rel_r->data_ptr<float>() : nullptr;
-    prm.rel_p = m.relbias == 1 ? rel_p->data_ptr<float>() : nullptr;
-    prm.rel_e = m.relbias == 1 ? (int)rel_p->size(1) : m.relbias == 2 ? (int)rel_r->size(2) : 0;
+    prm.rel_p = m.relbias == 1 || m.relbias == 3 ? rel_p->data_ptr<float>() : nullptr;
+    prm.rel_e = m.relbias == 1 || m.relbias == 3 ? (int)rel_p->size(1) : m.relbias == 2 ? (int)rel_r->size(2) : 0;
     prm.sink_tok = sink.has_value() && sink->dim() == 2 ? 1 : 0;
     prm.n_items = mb_launch * prm.splits_launch * (int)num_kv_heads * (m.seqgrid ? B : 1);
     prm.num_seqs = B;

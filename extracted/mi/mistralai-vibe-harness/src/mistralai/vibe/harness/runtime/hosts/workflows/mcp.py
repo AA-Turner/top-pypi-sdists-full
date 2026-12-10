@@ -122,7 +122,8 @@ class WorkflowMcpCapabilityHost(McpCapabilityHost, McpProcessReleaser):
             if unavailable is not None:
                 raise unavailable from error
             return failure
-        return DynamicCapabilityResult.model_validate(result).result
+        validated = DynamicCapabilityResult.model_validate(result)
+        return validated.result.model_copy(update={"duration_ms": validated.duration_ms})
 
     @property
     def releases_processes(self) -> bool:

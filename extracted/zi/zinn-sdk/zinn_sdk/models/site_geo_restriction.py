@@ -40,6 +40,12 @@ class SiteGeoRestriction:
             the saved one: the site had two country settings (the older protection card's list and this rule) that said
             different things. A visitor passes only if every layer admits them, so the two are shown as the one rule that
             admits exactly the same visitors; the next save writes it to every layer. Example: False.
+        allowed_ips (list[str] | Unset): Addresses and CIDR ranges the rule never refuses (the customer's own address
+            and office). Our management addresses are always exempt and are not listed here.
+        your_ip (None | str | Unset): The caller's own address as the engine sees it, for "keep me in"; `null` when no
+            trusted client address can be established. Example: 203.0.113.7.
+        your_country (str | Unset): The caller's country (ISO-3166 alpha-2), or empty when it cannot be placed. Example:
+            GB.
         apply (None | SiteGeoRestrictionApply | Unset): Where the newest save has got to; `null` when the rule was never
             saved through the apply job.
     """
@@ -51,6 +57,9 @@ class SiteGeoRestriction:
     edge: GeoRestrictionLayer
     origin: GeoRestrictionLayer
     combined: bool
+    allowed_ips: list[str] | Unset = UNSET
+    your_ip: None | str | Unset = UNSET
+    your_country: str | Unset = UNSET
     apply: None | SiteGeoRestrictionApply | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -70,6 +79,18 @@ class SiteGeoRestriction:
         origin = self.origin.to_dict()
 
         combined = self.combined
+
+        allowed_ips: list[str] | Unset = UNSET
+        if not isinstance(self.allowed_ips, Unset):
+            allowed_ips = self.allowed_ips
+
+        your_ip: None | str | Unset
+        if isinstance(self.your_ip, Unset):
+            your_ip = UNSET
+        else:
+            your_ip = self.your_ip
+
+        your_country = self.your_country
 
         apply: dict[str, Any] | None | Unset
         if isinstance(self.apply, Unset):
@@ -92,6 +113,12 @@ class SiteGeoRestriction:
                 "combined": combined,
             }
         )
+        if allowed_ips is not UNSET:
+            field_dict["allowed_ips"] = allowed_ips
+        if your_ip is not UNSET:
+            field_dict["your_ip"] = your_ip
+        if your_country is not UNSET:
+            field_dict["your_country"] = your_country
         if apply is not UNSET:
             field_dict["apply"] = apply
 
@@ -116,6 +143,19 @@ class SiteGeoRestriction:
         origin = GeoRestrictionLayer.from_dict(d.pop("origin"))
 
         combined = d.pop("combined")
+
+        allowed_ips = cast(list[str], d.pop("allowed_ips", UNSET))
+
+        def _parse_your_ip(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        your_ip = _parse_your_ip(d.pop("your_ip", UNSET))
+
+        your_country = d.pop("your_country", UNSET)
 
         def _parse_apply(data: object) -> None | SiteGeoRestrictionApply | Unset:
             if data is None:
@@ -142,6 +182,9 @@ class SiteGeoRestriction:
             edge=edge,
             origin=origin,
             combined=combined,
+            allowed_ips=allowed_ips,
+            your_ip=your_ip,
+            your_country=your_country,
             apply=apply,
         )
 

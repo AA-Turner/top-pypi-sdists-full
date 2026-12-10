@@ -26,6 +26,8 @@ from uuid import uuid4
 from .. import errors
 from ..capture import outputs as _outputs
 from ...foundation.compose.compose import compose
+from ..guard import get_keywords, guard_methods, mark_forwarder
+from .context.context import FailureContext
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -313,11 +315,15 @@ class Run(
     #: queued, so the row this handle holds does not show it yet.
     _pinned_env_ref: str | None = None
 
+    #: A handle whose row's metadata this process never read: a deferred `probe exec` child's holds `{}`, not its
+    #: launcher's (review of #6875, I3).
+    _is_metadata_unread: bool = False
+
     @property
     def _is_row_unread(self) -> bool:
-        """A handle built on its id alone (the CLI's `_async_run` while Probe is down): it holds none of the
-        row's fields, so a write that replaces one (metadata) is not sent from it."""
-        return set(self._data or {}) <= {"id"}
+        """A handle built on its id alone (the CLI's `_async_run` while Probe is down), or one that never read the
+        row's metadata: a write that replaces metadata is not sent from it."""
+        return self._is_metadata_unread or set(self._data or {}) <= {"id"}
 
     @property
     def env_ref(self) -> str | None:
@@ -362,6 +368,7 @@ class Run(
         return self._client.transport.get(f"/v1/runs/{self.id}/edges")
 
     # -- spine --------------------------------------------------------------
+    @mark_forwarder(lambda run, *_args, **_kwargs: _get_child_keywords(run))
     def child(self, name: str | None = None, *, relation: str, **kw) -> "Run":
         """Open a run descended from this one. ``relation`` is REQUIRED.
 
@@ -411,6 +418,73 @@ class Run(
             "research-os backend predates project-direct runs (0054). Upgrade the "
             "backend, or open the child under an experiment."
         )
+#: What `Run.child` sets on the create itself: never the caller's to pass.
+_CHILD_SETS = frozenset({"experiment_id", "project_id", "parent_run_id", "parent_relation"})
+
+
+def _get_child_keywords(run: Run) -> frozenset[str] | None:
+    """The keywords `Run.child` passes on: the create's it calls for ``run`` (an experiment's or a project's)."""
+    client = run._client
+    create = client.create_run if run.experiment_id is not None else client.create_project_run
+    taken = get_keywords(create)
+    return None if taken is None else taken - _CHILD_SETS
+
+
+#: Reads return data the script needs and Probe cannot invent, so they keep raising (Revision 5).
+RUN_READS = frozenset({
+    "coordinates", "edges", "export_points", "grouped_metrics", "is_resumed_sample", "is_resumed_step",
+    "list_artifacts", "preview_view", "reconcile_artifact", "refresh", "resolve_artifact", "view_data", "views",
+    "wide_metrics",
+})
+#: Runs the training job itself: a guard around it could swallow the trainer's error or its result (D32).
+RUN_TRAINS = frozenset({"execute"})
+
+
+def _return_run(run: Run, *_args: Any, **_kwargs: Any) -> Run:
+    return run
+
+
+def _make_disabled_span(*_args: Any, **_kwargs: Any) -> Any:
+    from .disabled import DisabledSpan
+
+    return DisabledSpan()
+
+
+def _make_disabled_child(run: Run, name: str | None = None, **_kwargs: Any) -> Any:
+    from .disabled import DisabledRun
+
+    return DisabledRun(name=name)
+
+
+def _make_no_context(*_args: Any, **_kwargs: Any) -> Any:
+    from contextlib import nullcontext
+
+    return nullcontext()
+
+
+def _make_no_failure_context(*_args: Any, **_kwargs: Any) -> FailureContext:
+    return FailureContext(None, {})
+
+
+#: What a guarded `Run` method returns when Probe failed below the bar; None for the rest.
+RUN_FALLBACKS = {
+    "__enter__": _return_run,
+    "span": _make_disabled_span,
+    "child": _make_disabled_child,
+    "unit": _make_no_context,
+    "context": _make_no_failure_context,
+}
+
+
+def guard_run(cls: type) -> type:
+    """Guard ``cls``'s own public write methods, enter and exit included (`probe.sdk.guard`): `Run` and each kind."""
+    return guard_methods(
+        cls, prefix="run", skip=RUN_READS | RUN_TRAINS, fallbacks=RUN_FALLBACKS, creating=frozenset({"child"}),
+        run_of=_return_run,
+    )
+
+
+guard_run(Run)
 # B-2: a write the outbox sets aside because a newer attempt owns its run is counted on the open run's `losses`.
 listen_superseded(count_superseded_write)
 from probe.sdk.run.handle import _UNSET  # noqa: E402 -- pieces need each other; the front door loads this one first

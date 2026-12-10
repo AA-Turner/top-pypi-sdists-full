@@ -1,360 +1,345 @@
-"""Finished worktrees: found by their PR, kept or removed by the one safety test.
+"""The command ``clean-worktrees`` (keyword: clean-worktrees).
 
-A worktree is finished when its PR merged or closed, or its tip is in the base
-branch (``local.finished_reason``). Whether it may go is ``dead.verdict``, the
-test ``clean-container`` uses too (the ``DISK PRESSURE`` line runs none, it
-tells what the clean did): not live, not in use, and no commit on no remote
-branch and no changed tracked file in it
-(keyword: clean-worktrees, ``rules.md``, "Checkouts and disk"). One that passes
-but holds untracked files is kept too, since ``git worktree remove`` refuses it,
-unless the marker ignored (under pressure, or for its age) is the only
-untracked file, when it is removed with ``--force``.
+It stands alone: it reads the pull requests of one repository and the worktrees of one
+directory, and shares no state with the rest of pitboss.
 """
 
+import argparse
+import collections.abc
 import dataclasses
-import datetime
+import enum
+import json
 import pathlib
-import subprocess
-from typing import AbstractSet, Callable, Sequence
+import re
+import typing
 
-from . import (
-    dead,
-    devpath,
-    disk,
-    ghstore,
-    judging,
-    local,
-    mergetime,
-    survey,
-    untracked,
-    workhours,
+from . import hub, outcomes, runner
+
+
+class Kept(enum.Enum):
+    """Why a directory is kept.
+
+    Attributes:
+        LINK: it is a symbolic link; what it points to is not in the directory.
+        NOT_A_WORKTREE: it is a clone, a plain directory or a file.
+        DETACHED: no branch is checked out in it.
+        NO_UPSTREAM: its branch tracks no remote branch.
+        OTHER_REPOSITORY: the remote its branch tracks is not OWNER/NAME on github.com.
+        OPEN_PULL: its branch, or the remote branch it tracks, has an open PR.
+        NEVER_PUSHED: its branch tracks the default branch and no remote branch has
+            its name: work just started.
+        DIRTY: its tree is not clean.
+        UNPUSHED: a commit of its branch is on no remote.
+        UNREADABLE: git could not read it.
+    """
+
+    LINK = "a symbolic link"
+    NOT_A_WORKTREE = "not a linked worktree"
+    DETACHED = "no branch is checked out"
+    NO_UPSTREAM = "its branch tracks no remote branch"
+    OTHER_REPOSITORY = "its branch tracks another repository"
+    OPEN_PULL = "its branch has an open PR"
+    NEVER_PUSHED = "its branch was never pushed under its name"
+    DIRTY = "its tree is not clean"
+    UNPUSHED = "its branch has commits no remote has"
+    UNREADABLE = "git could not read it"
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class Said:
+    """What is done with one directory.
+
+    Attributes:
+        text: what is printed after the directory.
+        failed: whether a removal failed.
+    """
+
+    text: str
+    failed: bool
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class Pulls:
+    """The open PRs of the repository named.
+
+    Attributes:
+        repo: ``owner/name``.
+        branches: the branches of ``repo`` an open PR comes from.
+        default: the default branch of ``repo``.
+    """
+
+    repo: str
+    branches: collections.abc.Set[str]
+    default: str
+
+
+def open_branches(text: str, repo: str) -> collections.abc.Set[str]:
+    """Read the branches of ``repo`` that an open PR comes from.
+
+    Args:
+        text: the answer of ``pulls?state=open``, every page.
+        repo: ``owner/name``; a PR from a fork of the same name is not counted.
+
+    Returns:
+        The branch names.
+    """
+    pages = json.loads(text)
+    rows = [row for page in pages for row in page]
+    heads = [row["head"] for row in rows]
+    return frozenset(
+        head["ref"] for head in heads if (head["repo"] or {}).get("full_name") == repo
+    )
+
+
+# A GitHub remote's address, in the three forms git takes, and its owner/name.
+GITHUB = re.compile(
+    r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"(?P<repo>[^/]+/[^/]+?)(?:\.git)?"
 )
-from .judging import Finished, Judged, Pressure, at_ease
-from .markers import Marker
-from .running import Run, git
 
-Decide = Callable[[local.Sweeper, local.Worktree], local.Reason | None]
+
+def on_github(url: str, repo: str) -> bool:
+    """Say whether a remote's address is the GitHub repository named.
+
+    Args:
+        url: the address, as ``https://github.com/owner/name``,
+            ``git@github.com:owner/name`` or ``ssh://git@github.com/owner/name``,
+            each with or without ``.git``.
+        repo: ``owner/name``; GitHub compares it without regard to case.
+
+    Returns:
+        Whether it is that repository on github.com.
+    """
+    found = GITHUB.fullmatch(url)
+    return found is not None and found.group("repo").lower() == repo.lower()
+
+
+class Ask(typing.Protocol):
+    """Runs a git command in one worktree."""
+
+    def __call__(self, *args: str) -> str:
+        """Run it.
+
+        Args:
+            *args: the git command and its arguments.
+
+        Returns:
+            What git printed, stripped.
+        """
+
+
+# The remote a branch tracks and the branch it tracks there, by ``for-each-ref``.
+TRACKED = "--format=%(upstream:remotename) %(upstream:remoteref)"
+
+
+def judged(ask: Ask, pulls: Pulls) -> Kept | None:
+    """Find what keeps a worktree, in the order that costs least.
+
+    Args:
+        ask: runs a git command in the worktree and gives what it printed, stripped.
+        pulls: the open PRs.
+
+    Returns:
+        The reason, or none when the worktree may go.
+    """
+    branch = ask("branch", "--show-current")
+    if not branch:
+        return Kept.DETACHED
+    tracked = ask("for-each-ref", TRACKED, f"refs/heads/{branch}")
+    remote, _, ref = tracked.partition(" ")
+    if not remote:
+        return Kept.NO_UPSTREAM
+    if not on_github(ask("config", "--get", f"remote.{remote}.url"), pulls.repo):
+        return Kept.OTHER_REPOSITORY
+    return judged_branch(ask, pulls, Tracking(remote=remote, branch=branch, ref=ref))
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Action:
-    """How the finished worktrees are removed.
+class Tracking:
+    """A local branch and the remote branch it tracks.
 
     Attributes:
-        run: the runner for changes.
-        dry: whether the runner does nothing.
-        weigh: ``under_pressure`` when the disk is crowded (the merged
-            worktrees lose their markers but the one that merged last), else
-            ``at_ease``.
-        pressure: what ``weigh`` said of the finished worktrees; set by
-            ``removal``.
+        remote: the remote's name.
+        branch: the local branch.
+        ref: the remote branch it tracks, as ``refs/heads/<name>``.
     """
 
-    run: Run
-    dry: bool
-    weigh: Callable[[Sequence[Finished]], Pressure | None] = at_ease
-    pressure: Pressure | None = None
+    remote: str
+    branch: str
+    ref: str
 
 
-def _listed(look: dead.Look) -> tuple[local.Sweeper, Sequence[local.Worktree]]:
-    project = look.settings.project
-    sweeper = local.Sweeper(
-        run=look.run,
-        settings=look.settings,
-        outcomes=ghstore.read_outcomes(look.github, project.repo),
-    )
-    return sweeper, _porcelain(look)
-
-
-def _porcelain(look: dead.Look) -> Sequence[local.Worktree]:
-    main_clone = look.settings.project.main_clone
-    return local.parse_worktrees(
-        git(look.run, main_clone, "worktree", "list", "--porcelain")
-    )
-
-
-def registered(look: dead.Look) -> AbstractSet[pathlib.Path]:
-    """The paths of the worktrees registered in the main clone.
+def judged_branch(ask: Ask, pulls: Pulls, tracking: Tracking) -> Kept | None:
+    """Find what keeps a worktree whose branch tracks a branch of the repository.
 
     Args:
-        look: what to look at and keep.
+        ask: runs a git command in the worktree and gives what it printed, stripped.
+        pulls: the open PRs.
+        tracking: its branch and what it tracks.
 
     Returns:
-        The paths, the main clone's own included.
+        The reason, or none when the worktree may go.
     """
-    return {each.path for each in _porcelain(look)}
+    upstream = tracking.ref.removeprefix("refs/heads/")
+    named = f"refs/remotes/{tracking.remote}/{tracking.branch}"
+    if {tracking.branch, upstream} & pulls.branches:
+        return Kept.OPEN_PULL
+    if upstream == pulls.default and not ask("for-each-ref", named):
+        return Kept.NEVER_PUSHED
+    if ask("status", "--porcelain", "--untracked-files=normal"):
+        return Kept.DIRTY
+    if ask("rev-list", "HEAD", "--not", "--remotes"):
+        return Kept.UNPUSHED
+    return None
 
 
-def tied_to_open_pr(look: dead.Look) -> Sequence[local.Worktree]:
-    """The worktrees of the main clone whose branch has an open PR.
-
-    Cleaning never touches them, whatever the disk (keyword: auto-clean).
+def why_kept(git: runner.Runner, path: pathlib.Path, pulls: Pulls) -> Kept | None:
+    """Find what keeps a directory.
 
     Args:
-        look: what to look at and keep.
+        git: runs ``git``.
+        path: the directory.
+        pulls: the open PRs.
 
     Returns:
-        The worktrees.
+        The reason, or none when the directory may go.
     """
-    sweeper, listed = _listed(look)
-    return [
-        each
-        for each in listed
-        if each.branch in sweeper.outcomes and sweeper.outcomes[each.branch].still_open
-    ]
-
-
-def find(look: dead.Look, decide: Decide = local.finished_reason) -> Sequence[Finished]:
-    """Find the worktrees of the main clone whose work is finished.
-
-    Args:
-        look: what to look at and keep.
-        decide: whether a worktree is finished: ``local.finished_reason``, or
-            ``local.pressure_reason`` under disk pressure (keyword: auto-clean).
-
-    Returns:
-        The finished worktrees; whether each may go is ``judge``'s.
-    """
-    project = look.settings.project
-    git(look.run, project.main_clone, "fetch", "-q", "origin", project.base_branch)
-    sweeper, listed = _listed(look)
-    pairs = [(each, decide(sweeper, each)) for each in listed]
-    found = [(each, reason) for each, reason in pairs if reason is not None]
-    return [
-        Finished(
-            worktree=each,
-            reason=reason,
-            merged=mergetime.merged_at(sweeper, each, reason),
-        )
-        for each, reason in found
-    ]
-
-
-def _forgiven(each: Finished, pressure: Pressure | None) -> bool:
-    # Under pressure a merged worktree's marker is not honored, but the last's.
-    merged = each.reason in local.MERGED_WORK
-    return pressure is not None and merged and each != pressure.last
-
-
-def _eyes(
-    look: dead.Look, each: Finished, unmarked: AbstractSet[pathlib.Path]
-) -> dead.Look:
-    # Only a merged worktree's marker expires.
-    expiry = look.marker_expiry if each.reason in local.MERGED_WORK else 0.0
-    return dataclasses.replace(look, unmarked=unmarked, marker_expiry=expiry)
-
-
-def _ignored(
-    eyes: dead.Look, found: survey.Survey, forgiven: bool
-) -> tuple[bool, bool]:
-    # Whether the marker was not honored, and whether that was its age.
-    stale = not forgiven and workhours.expired(eyes.marker_expiry, found)
-    return found.marked and (forgiven or stale), stale
-
-
-def judge(
-    look: dead.Look,
-    now: datetime.datetime,
-    each: Finished,
-    pressure: Pressure | None = None,
-) -> Judged:
-    """Apply the safety test to one finished worktree.
-
-    Under disk pressure a merged worktree's own ``.pitboss-live`` marker is not
-    honored, except on the one whose work merged last: a marker outlives its
-    work. The marker of a merged worktree is not honored either, whatever the
-    disk, once it is older than a worker's task. Keyword: auto-clean,
-    ``workhours``, pitboss#194.
-
-    Args:
-        look: what to look at and keep.
-        now: the time now.
-        each: the finished worktree.
-        pressure: what the pressure does to markers, or None when the disk has room.
-
-    Returns:
-        What the test said.
-    """
-    forgiven = _forgiven(each, pressure)
-    path = each.worktree.path
-    unmarked = frozenset({path.resolve()}) if forgiven else look.unmarked
-    eyes = _eyes(look, each, unmarked)
-    idle = now.timestamp() - look.settings.idle_hours * 3600
-    held, kept, found = dead.verdict(eyes, path, idle)
-    ignored, stale = _ignored(eyes, found, forgiven)
-    refused = untracked.files_but_marker if ignored else untracked.files
-    why = held or kept or refused(look.run, path)
-    last = pressure is not None and each == pressure.last
-    return Judged(
-        found=each, size=found.size, why=why, ignored=ignored, stale=stale, last=last
-    )
-
-
-def stale_lines(
-    look: dead.Look, now: datetime.datetime, decide: Decide = local.finished_reason
-) -> Sequence[str]:
-    """The lines of a sweep under ``list``: the worktrees that may be removed.
-
-    Args:
-        look: what to look at and keep.
-        now: the time now.
-        decide: whether a worktree is finished.
-
-    Returns:
-        A ``STALE WORKTREE`` line for each that passed the test, then the count.
-    """
-    done = [judge(look, now, each) for each in find(look, decide)]
-    safe = [each.found for each in done if not each.why]
-    return [
-        *(
-            f"{Marker.STALE_WORKTREE.text} {each.worktree.path}"
-            f" [{each.worktree.branch}] ({each.reason.value}):"
-            " clean-worktrees removes it"
-            for each in safe
-        ),
-        f"worktrees: {len(safe)} stale",
-    ]
-
-
-def kept_line(each: Judged) -> str:
-    """The line for a finished worktree that is not removed.
-
-    Args:
-        each: the judgement.
-
-    Returns:
-        The line.
-    """
-    named = "; its PR merged last" if each.last and each.why == dead.MARKED else ""
-    return f"{Marker.KEPT_WORKTREE.text} {each.found.worktree.path} ({each.why}{named})"
-
-
-def removal_line(action: Action, look: dead.Look, each: Judged) -> tuple[str, bool]:
-    """Remove one worktree that passed the test, and say what happened.
-
-    Args:
-        action: how to remove it.
-        look: what to look at and keep.
-        each: the judgement.
-
-    Returns:
-        The line, and whether the worktree was removed.
-    """
-    path = each.found.worktree.path
-    main_clone = look.settings.project.main_clone
-    refused = devpath.under_dev(path)
-    if refused:
-        return f"{Marker.COULD_NOT_REMOVE_WORKTREE.text} {path}: {refused}", False
+    if path.is_symlink():
+        return Kept.LINK
+    if not (path / ".git").is_file():
+        return Kept.NOT_A_WORKTREE
     try:
-        forced = ("--force",) if each.ignored else ()
-        git(action.run, main_clone, "worktree", "remove", *forced, str(path))
-    except subprocess.CalledProcessError:
-        return f"{Marker.COULD_NOT_REMOVE_WORKTREE.text} {path}", False
-    verb = " (dry run: --no-dry-run removes it)" if action.dry else ""
-    note = judging.marker_note(each)
-    reason = f"{each.found.reason.value}{note}"
-    return f"{Marker.REMOVED_WORKTREE.text} {path} ({reason}){verb}", True
+        return judged(lambda *args: git(["-C", str(path), *args]).strip(), pulls)
+    except outcomes.Failure:
+        return Kept.UNREADABLE
 
 
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Outcome:
-    """What happened to one finished worktree.
+def remove(git: runner.Runner, path: pathlib.Path) -> Said:
+    """Remove a worktree through the repository it belongs to.
 
-    Attributes:
-        said: the line about it.
-        freed: the bytes it held, when it was removed.
-        kept: whether the safety test kept it.
-        removed: whether it was removed.
-        left: the directory, and why it is still there, when it is.
-    """
-
-    said: str
-    freed: int
-    kept: bool
-    removed: bool
-    left: dead.Kept | None = None
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Removed:
-    """What removing the finished worktrees did.
-
-    Attributes:
-        lines: a line for each worktree, then the totals.
-        freed: the bytes freed (or, in a dry run, that would be).
-        left: the finished worktrees still on disk, each with why.
-        heads: the tips of the worktrees removed (keyword: log-line).
-    """
-
-    lines: Sequence[str]
-    freed: int
-    left: Sequence[dead.Kept]
-    heads: Sequence[str] = ()
-
-
-def act(
-    look: dead.Look,
-    action: Action,
-    moment: datetime.datetime,
-    each: Finished,
-) -> Outcome:
-    """Judge one finished worktree and, if it passes, remove it right away.
+    ``git worktree remove`` refuses a tree that is not clean, so a change made since
+    it was read is kept; the files git ignores in it go with it.
 
     Args:
-        look: what to look at and keep.
-        action: how to remove it.
-        moment: the time now.
-        each: the finished worktree.
+        git: runs ``git``.
+        path: the worktree.
 
     Returns:
-        What happened.
+        What happened to it.
     """
-    made = judge(look, moment, each, action.pressure)
-    path = each.worktree.path
-    if made.why:
-        left = dead.Kept(path=path, why=made.why, size=made.size)
-        return Outcome(
-            said=kept_line(made), freed=0, kept=True, removed=False, left=left
+    try:
+        common = git(
+            ["-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"]
+        ).strip()
+        git([f"--git-dir={common}", "worktree", "remove", str(path)])
+    except outcomes.Failure as failure:
+        return Said(text=f"failed: {failure.message}", failed=True)
+    return Said(text="removed", failed=False)
+
+
+def clean_worktrees_command(
+    options: argparse.Namespace, call: hub.Runner, git: hub.Runner
+) -> int:
+    """List the worktrees of a directory that are finished, or remove them.
+
+    A worktree is finished when its branch tracks a branch of the repository named,
+    neither its branch nor that branch has an open PR, it is not a branch just
+    started from the default branch and never pushed under its name, its tree is
+    clean and every commit of its branch is on a remote. Anything else is kept and
+    said so.
+
+    Args:
+        options: the command line; ``repo`` names the PRs, ``directory`` holds the
+            worktrees, and they are removed only with ``--no-dry-run``.
+        call: runs ``gh``.
+        git: runs ``git``.
+
+    Returns:
+        1 when the PRs cannot be read or a removal failed, else 0.
+    """
+    try:
+        pulls = read_pulls(call, options.repo)
+    except (ValueError, KeyError, TypeError) as bad:
+        print(
+            f"{options.repo}: cannot read the open PRs or the default branch ({bad!r})"
         )
-    said, removed = removal_line(action, look, made)
-    stuck = None if removed else dead.Kept(path=path, why=said, size=made.size)
-    return Outcome(
-        said=said, freed=made.size * removed, kept=False, removed=removed, left=stuck
-    )
+        return 1
+    finish = remove if options.no_dry_run else would_remove
+    return report(git, pathlib.Path(options.directory), pulls, finish)
 
 
-def removal(
-    look: dead.Look,
-    action: Action,
-    moment: datetime.datetime,
-    decide: Decide = local.finished_reason,
-) -> Removed:
-    """Remove the finished worktrees that pass the safety test, saying what happened.
-
-    Each is judged right before its removal, and the worktree lists are pruned
-    last.
+def read_pulls(call: hub.Runner, repo: str) -> Pulls:
+    """Read the open PRs and the default branch of a repository.
 
     Args:
-        look: what to look at and keep.
-        action: how to remove them.
-        moment: the time now.
-        decide: whether a worktree is finished.
+        call: runs ``gh``.
+        repo: ``owner/name``.
 
     Returns:
-        The lines, the bytes freed and the worktrees left.
+        What the command judges by.
     """
-    found = find(look, decide)
-    weighed = dataclasses.replace(action, pressure=action.weigh(found))
-    steps = [act(look, weighed, moment, each) for each in found]
-    git(action.run, look.settings.project.main_clone, "worktree", "prune")
-    freed = sum(each.freed for each in steps)
-    verb = "would be freed" if action.dry else "freed"
-    removed = sum(each.removed for each in steps)
-    kept = sum(each.kept for each in steps)
-    total = f"worktrees: {removed} removed, {disk.size_text(freed)} {verb}; {kept} kept"
-    return Removed(
-        lines=[*(each.said for each in steps), total],
-        freed=freed,
-        left=[each.left for each in steps if each.left is not None],
-        heads=[each.worktree.head for each, step in zip(found, steps) if step.removed],
+    pulls = runner.get(call, f"repos/{repo}/pulls?state=open")
+    about = json.loads(runner.get(call, f"repos/{repo}"))
+    return Pulls(
+        repo=repo,
+        branches=open_branches(pulls, repo),
+        default=about[0]["default_branch"],
     )
+
+
+Finish = collections.abc.Callable[[runner.Runner, pathlib.Path], Said]
+
+
+def report(
+    git: runner.Runner, directory: pathlib.Path, pulls: Pulls, finish: Finish
+) -> int:
+    """Deal with each directory of a directory, printing each outcome as it is known.
+
+    Args:
+        git: runs ``git``.
+        directory: what holds the worktrees.
+        pulls: the open PRs.
+        finish: what is done with a finished worktree.
+
+    Returns:
+        1 when a removal failed, else 0.
+    """
+    failed = False
+    for path in sorted(entry for entry in directory.iterdir() if entry.is_dir()):
+        what = dispose(git, path, pulls, finish)
+        print(f"{path}: {what.text}", flush=True)
+        failed = failed or what.failed
+    return int(failed)
+
+
+def would_remove(git: runner.Runner, path: pathlib.Path) -> Said:
+    """Say that a finished worktree would go, and leave it.
+
+    Args:
+        git: runs ``git``; not used.
+        path: the worktree; not used.
+
+    Returns:
+        The line for a dry run.
+    """
+    return Said(text="would remove", failed=False)
+
+
+def dispose(
+    git: runner.Runner, path: pathlib.Path, pulls: Pulls, finish: Finish
+) -> Said:
+    """Keep a directory that something keeps, and finish the others.
+
+    Args:
+        git: runs ``git``.
+        path: the directory.
+        pulls: the open PRs.
+        finish: what is done with a finished worktree: remove it, or say so.
+
+    Returns:
+        What was done.
+    """
+    kept = why_kept(git, path, pulls)
+    if kept:
+        return Said(text=f"kept: {kept.value}", failed=False)
+    return finish(git, path)

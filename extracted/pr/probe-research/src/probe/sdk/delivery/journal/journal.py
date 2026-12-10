@@ -269,6 +269,18 @@ class Journal(_JournalParts):
     def failed(self) -> list[tuple[Path, dict]]:
         return self._read_dir(self.failed_dir)
 
+    def load_op_files(self) -> dict[str, tuple[str, str]]:
+        """{op id: (folder, file name)} of `ops/` and `failed/` (`<seq>-<time>-<op id>.json`), one listing each;
+        `ops/` wins. For a caller looking up many ops at once (`awaited._get_standing`, #6959 review 10)."""
+        index: dict[str, tuple[str, str]] = {}
+        for folder in ("failed", "ops"):
+            try:
+                names = os.listdir(self.dir / folder)
+            except OSError:
+                continue
+            index.update({name[:-5].split("-", 2)[-1]: (folder, name) for name in names if name.endswith(".json")})
+        return index
+
     def outbox_queues(self) -> "list[Journal]":
         """Every queue of the outbox this one belongs to: the root, its receipt
         namespace, and each credential queue (#2035) with its own."""

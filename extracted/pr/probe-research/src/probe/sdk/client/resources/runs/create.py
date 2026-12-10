@@ -10,9 +10,9 @@ from ....values import values as _coerce
 from ....values.times import to_iso_time
 from ....values.run_type import to_run_type
 from ....values.total_steps import to_total_steps
+from probe.generated.enums import OnSlugTaken
 
 from .... import agent_session, errors
-from ....errors import CapabilityUnavailable
 from ....delivery.transport.failures import outcome_unknown
 from ....delivery.transport.deadlines import wait_out_retry_after
 
@@ -41,6 +41,7 @@ class RunCreateMixin:
         metadata: dict | None,
         labeled_point_budget: int | None,
         slug: str | None = None,
+        on_slug_taken: str = OnSlugTaken.next_free,
         heartbeat: bool = True,
         awaiting_attach: bool = False,
         launcher: bool = False,
@@ -77,9 +78,11 @@ class RunCreateMixin:
             body["name"] = name
         # The run's own slug (server 0.110.0.0), stored in the `slug` column.
         # Omitted = the server mints a petname, which stays the normal case. A
-        # TAKEN one is a 409, never a silent substitution.
+        # TAKEN one follows `on_slug_taken` (D29): the SDK takes the next free
+        # `<slug>-N` (a slug never stops a run); the CLI sends `refuse` to ask.
         if slug is not None:
             body["slug"] = slug
+            body["on_slug_taken"] = OnSlugTaken(on_slug_taken).value
         if description is not None:
             body["description"] = description
         # Separate from `description` on purpose (server 0096): a description says
@@ -195,6 +198,7 @@ class RunCreateMixin:
         launcher: bool = False,
         labeled_point_budget: int | None = None,
         slug: str | None = None,
+        on_slug_taken: str = OnSlugTaken.next_free,
         authored_by: str | None = None,
         project_id: str | None = None,
         started_at: str | datetime | None = None,
@@ -214,6 +218,7 @@ class RunCreateMixin:
         body = self._run_create_body(
             name,
             slug=slug,
+            on_slug_taken=on_slug_taken,
             description=description,
             notes=notes,
             source=source,
@@ -243,21 +248,25 @@ class RunCreateMixin:
         )
         self._ask_spill_url(body)
         def create_in(project: str, experiment: str) -> Any:
-            return self._create_idempotently(
-                # Literal call site: the tests/test_parity.py AST scan must see the route.
-                lambda replay: self.transport.post(
-                    f"/v1/projects/{project}/experiments/{experiment}/runs",
-                    body,
-                    idempotent=replay,
-                ),
-                path=f"/v1/projects/{project}/experiments/{experiment}/runs",
-                body=body,
-            )
+            try:
+                return self._create_idempotently(
+                    # Literal call site: the tests/test_parity.py AST scan must see the route.
+                    lambda replay: self.transport.post(
+                        f"/v1/projects/{project}/experiments/{experiment}/runs",
+                        body,
+                        idempotent=replay,
+                    ),
+                    path=f"/v1/projects/{project}/experiments/{experiment}/runs",
+                    body=body,
+                )
+            except errors.ConflictError as conflict:
+                self._raise_if_slug_taken(conflict, body)
+                raise
 
         # A 404 creates nothing, so a remembered home gone stale is re-asked
         # and the create sent once more (`_on_experiment`).
         data = self._on_experiment(create_in, experiment_id, project_id)
-        self._verify_slug_written(slug, data)
+        self._verify_slug_written(slug, data, on_slug_taken)
         self._warn_if_notes_dropped(notes, data, "runs")
         warn_if_stage_not_applied(body.get("stage"), data)
         return self._opened(
@@ -340,27 +349,42 @@ class RunCreateMixin:
         return attempt(replay)
 
     @staticmethod
-    def _verify_slug_written(slug: str | None, row: dict) -> None:
-        """A backend predating run slugs DROPS the field and names the run itself.
+    def _raise_if_slug_taken(conflict: errors.ConflictError, body: dict) -> None:
+        """Raise ``conflict`` as `RunSlugTaken` when it refused this create's slug: sent under `refuse`, and the
+        409 names a free `suggestion` and no incumbent (an external_id 409 names one in `existing_id`)."""
+        if (
+            body.get("slug") is not None
+            and body.get("on_slug_taken") == OnSlugTaken.refuse.value
+            and conflict.suggestion
+            and not conflict.existing_id
+        ):
+            raise errors.RunSlugTaken.from_conflict(conflict) from conflict
 
-        Pydantic ignores an undeclared body field by default, so the create
-        succeeds, returns 201, and hands back a random petname -- and the caller
-        exits 0 believing it owns a handle it does not. Reading the stored value
-        back is the only thing that tells the two apart.
-        """
+    @staticmethod
+    def _verify_slug_written(slug: str | None, row: dict, on_slug_taken: str) -> None:
+        """Say so when the run's stored slug is not the one asked for. Under `next_free` it was taken
+        (`<slug>-N`), cleaned, or dropped by a backend predating run slugs: one warning, never a raise, as a
+        slug never stops a run (D24). Under `refuse` the server stores it verbatim or answers 409, so a
+        different one means a backend that ignored the field: the caller (the CLI) must not exit 0 holding
+        a handle it does not own."""
         if slug is None:
             return
-        # scanning disabled: from .redaction import default_scrub
-
-        # scanning disabled: expected = default_scrub(slug)
-        expected = slug
         written = row.get("slug")
-        if written != expected:
-            raise CapabilityUnavailable(
-                f"this backend ignored the run slug {expected!r} (it stored "
-                # scanning disabled: f"{default_scrub(written)!r}); run slugs need research-os >= 0.110.0.0"
+        if written == slug:
+            return
+        if OnSlugTaken(on_slug_taken) == OnSlugTaken.refuse:
+            raise errors.CapabilityUnavailable(
+                "run slugs",
+                f"this backend ignored the run slug {slug!r} (it stored "
                 f"{written!r}); run slugs need research-os >= 0.110.0.0"
             )
+        from .....foundation.safe_warn import safe_warn  # never raises, even under `-W error`
+
+        safe_warn.warn(
+            f"probe: this run's slug is {written!r}, not {slug!r}: that one was taken, or not usable as written. "
+            "Next time pick a slug that says what is different about this run.",
+            stacklevel=4,
+        )
 
     def create_project_run(
         self,
@@ -382,6 +406,7 @@ class RunCreateMixin:
         launcher: bool = False,
         labeled_point_budget: int | None = None,
         slug: str | None = None,
+        on_slug_taken: str = OnSlugTaken.next_free,
         authored_by: str | None = None,
         started_at: str | datetime | None = None,
         run_type: str | None = None,
@@ -402,6 +427,7 @@ class RunCreateMixin:
         body = self._run_create_body(
             name,
             slug=slug,
+            on_slug_taken=on_slug_taken,
             description=description,
             notes=notes,
             source=source,
@@ -439,6 +465,9 @@ class RunCreateMixin:
                 path=f"/v1/projects/{project_id}/runs",
                 body=body,
             )
+        except errors.ConflictError as conflict:
+            self._raise_if_slug_taken(conflict, body)
+            raise
         except errors.NotFoundError as exc:
             # A pre-0054 backend has no such route, and its route-level 404
             # ("Not Found") is indistinguishable from a missing project. The
@@ -453,8 +482,8 @@ class RunCreateMixin:
                     status=exc.status,
                     detail=exc.detail,
                 ) from exc
-            raise
-        self._verify_slug_written(slug, data)
+            raise _as_missing_project(exc) from exc
+        self._verify_slug_written(slug, data, on_slug_taken)
         self._warn_if_notes_dropped(notes, data, "runs")
         warn_if_stage_not_applied(body.get("stage"), data)
         return self._opened(
@@ -471,3 +500,11 @@ class RunCreateMixin:
         )
 from probe.sdk.values.stage_key import warn_if_stage_not_applied  # noqa: E402 -- pieces need each other
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+def _as_missing_project(exc: errors.NotFoundError) -> errors.ProjectNotFound:
+    """The project-direct create's own 404 (its project is gone), as the kind `probe.init()` stops on."""
+    missing = errors.ProjectNotFound(str(exc), status=exc.status, detail=exc.detail)
+    for name in ("server_message", "reason", "route", "workspace_limit_applied", "idempotency_key"):
+        setattr(missing, name, getattr(exc, name, None))
+    return missing

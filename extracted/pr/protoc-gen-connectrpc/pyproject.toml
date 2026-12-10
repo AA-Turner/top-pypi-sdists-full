@@ -1,6 +1,6 @@
 [project]
 name = "protoc-gen-connectrpc"
-version = "0.13.0"
+version = "0.14.0"
 description = "Code generator for Connect RPC"
 readme = "README.md"
 requires-python = ">= 3.11"
@@ -38,7 +38,10 @@ classifiers = [
     "Topic :: Software Development :: Compilers",
     "Topic :: System :: Networking",
 ]
-dependencies = ["protobuf-py>=0.6.0"]
+dependencies = [
+    "connectrpc==0.14.0",
+    "protobuf-py>=0.7.0",
+]
 
 [[project.maintainers]]
 name = "Anuraag Agrawal"
@@ -71,3 +74,6 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "protoc_gen_connectrpc"
 module-root = ""
+
+[tool.uv.sources.connectrpc]
+workspace = true

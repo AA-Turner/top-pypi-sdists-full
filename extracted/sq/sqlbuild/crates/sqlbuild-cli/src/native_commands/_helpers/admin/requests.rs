@@ -3,10 +3,12 @@
 use sqlbuild_orchestration::credentials::models::AuditContext;
 use sqlbuild_orchestration::declarations::main::change_trigger::change_trigger;
 use sqlbuild_orchestration::declarations::models::TriggerChangeRequest;
+use sqlbuild_orchestration::lost_runs::models::{ConfirmStoppedRequest, ConfirmedFrom};
 use sqlbuild_orchestration::platform::main::work::location_work::location_work;
 use sqlbuild_orchestration::platform::main::work::request_location_work::request_location_work;
 use sqlbuild_orchestration::platform::models::LocationWorkRequest;
 use sqlbuild_orchestration::runs::main::execution::change_run::change_run;
+use sqlbuild_orchestration::runs::main::requests::confirm_statements_stopped::confirm_statements_stopped;
 use sqlbuild_orchestration::runs::main::requests::request_job_run::request_job_run;
 use sqlbuild_orchestration::runs::main::requests::request_rerun::request_rerun;
 use sqlbuild_orchestration::runs::models::{
@@ -77,20 +79,42 @@ pub(crate) async fn request_cancellation(
     store: &ControlStore,
     context: &AuditContext,
     (event_id, run_id, reason): (Uuid, Uuid, String),
+    force: bool,
 ) -> Result<AdminDone, ControlError> {
+    let actor: String = context.actor.clone();
     let request = RunChangeRequest {
         event_id,
         run_id,
         claim_id: None,
-        change: RunChange::CancelRequested {
-            actor: context.actor.clone(),
-            reason,
+        change: if force {
+            RunChange::ForceCancelRequested { actor, reason }
+        } else {
+            RunChange::CancelRequested { actor, reason }
         },
     };
     Ok(AdminDone::CancelRequested {
         event_id,
         run_id,
+        forced: force,
         applied: change_run(store, RunAuthority::Operator(context), &request).await?,
+    })
+}
+
+/// The owner's confirmation that a lost run's warehouse statements stopped, from the command line.
+pub(crate) async fn confirm_stopped(
+    store: &ControlStore,
+    context: &AuditContext,
+    (run_id, reason): (Uuid, String),
+) -> Result<AdminDone, ControlError> {
+    let request = ConfirmStoppedRequest {
+        reason,
+        from: ConfirmedFrom::Cli,
+    };
+    let confirmed = confirm_statements_stopped(store, (context, None), (run_id, &request)).await?;
+    Ok(AdminDone::StoppedConfirmed {
+        run_id,
+        applied: confirmed.applied,
+        node_keys: confirmed.node_keys,
     })
 }
 

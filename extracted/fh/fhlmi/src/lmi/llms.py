@@ -23,6 +23,7 @@ import logging
 from abc import ABC
 from collections.abc import (
     AsyncIterable,
+    AsyncIterator,
     Awaitable,
     Callable,
     Coroutine,
@@ -33,6 +34,7 @@ from collections.abc import (
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from importlib.metadata import version
 from inspect import isasyncgenfunction, isawaitable, signature
 from typing import Any, ClassVar, ParamSpec, TypeAlias, cast, overload
 
@@ -110,6 +112,20 @@ from . import (
 logger = logging.getLogger(__name__)
 
 _RESPONSES_CALL_ID_MAX_LENGTH = 64
+_GEMINI_STRUCTURED_TOOL_ROUTES = (
+    {
+        f"{provider}/{model}"
+        for provider in ("vertex_ai", "gemini")
+        for model in (
+            "gemini-3.1-pro-preview",
+            "gemini-3.5-flash",
+            "gemini-4-argon",
+            "gemini-4-neon",
+        )
+    }
+    if version("litellm") == "1.109.0"
+    else set()
+)
 
 
 def _convert_content_block_for_responses(block: dict[str, Any]) -> dict[str, Any]:
@@ -247,13 +263,22 @@ def _convert_tools_for_responses(tools: list[dict] | None) -> list[dict] | None:
 def _parse_responses_output(
     output: list[ResponseOutputMessage | ResponseFunctionToolCall],
 ) -> tuple[str | None, list[Message | ToolRequestMessage]]:
-    """Convert Responses API output to aviary Messages."""
+    """Convert Responses API output to aviary Messages.
+
+    Refusal content parts are kept in the message's ``info["refusal"]``, so a
+    reply that is only a refusal still produces an assistant message.
+    """
     text_parts: list[str] = []
+    refusal_parts: list[str] = []
     tool_calls = []
 
     for item in output:
         if item.type == "message":
-            text_parts.extend(c.text for c in item.content if c.type == "output_text")
+            for c in item.content:
+                if c.type == "output_text":
+                    text_parts.append(c.text)
+                elif c.type == "refusal":
+                    refusal_parts.append(c.refusal)
         elif item.type == "function_call":
             arguments = json.loads(item.arguments)
             tool_calls.append(
@@ -270,18 +295,34 @@ def _parse_responses_output(
             " concatenating with newlines."
         )
     text_content = "\n".join(text_parts) if text_parts else None
+    info = {"refusal": "\n".join(refusal_parts)} if refusal_parts else None
 
     messages: list[Message | ToolRequestMessage] = []
     if tool_calls:
         messages.append(
             ToolRequestMessage(
-                role="assistant", content=text_content, tool_calls=tool_calls
+                role="assistant",
+                content=text_content,
+                tool_calls=tool_calls,
+                info=info,
             )
         )
-    elif text_content is not None:
-        messages.append(Message(role="assistant", content=text_content))
+    elif text_content is not None or info is not None:
+        messages.append(Message(role="assistant", content=text_content, info=info))
 
     return text_content, messages
+
+
+def _response_info(response: ResponsesAPIResponse) -> dict[str, Any]:
+    """Response metadata to keep on each output message's ``info``."""
+    info: dict[str, Any] = {"response_id": response.id, "status": response.status}
+    # LiteLLM before 1.109.0 leaves this a dict when instructions are a list
+    details = cast("BaseModel | dict[str, Any] | None", response.incomplete_details)
+    if details is not None:
+        info["incomplete_details"] = (
+            details if isinstance(details, dict) else details.model_dump()
+        )
+    return info
 
 
 def _extract_previous_response_id(
@@ -683,11 +724,8 @@ class LLMModel(ABC, BaseModel):
     def _maybe_patch_gemini_tool_response_messages(
         self, messages: list[Message]
     ) -> list[Message]:
-        """As of 2025-11-18, Gemini 3/4 doesn't accept role="tool" in ToolResponseMessage.
-
-        This function patches it to role="user".
-        """
-        if not any(version in self.name for version in ("gemini-3", "gemini-4")):
+        """Rewrite Gemini 3/4 tool results as user messages for legacy image handling."""
+        if not any(family in self.name for family in ("gemini-3", "gemini-4")):
             return messages
 
         return [
@@ -726,7 +764,6 @@ class LLMModel(ABC, BaseModel):
         Raises:
             ValueError: If the LLM type is unknown.
         """
-        messages = self._maybe_patch_gemini_tool_response_messages(messages)
         # Shallow copy because downstream code only mutates top-level keys.
         # Trying to avoid a deepcopy if not needed. If a future edit adds
         # a nested in-place mutation here, this needs revisiting.
@@ -997,7 +1034,7 @@ def request_limited(func):
     return wrapper
 
 
-class PassThroughRouter(litellm.Router):  # TODO: add rate_limited
+class PassThroughRouter:  # TODO: add rate_limited
     """Router that is just a wrapper on LiteLLM's normal free functions."""
 
     def __init__(self, **kwargs):
@@ -1363,6 +1400,17 @@ class LiteLLMModel(LLMModel):
             "responses" if spec.responses_api else "chat",
             " (stream)" if streaming else "",
         )
+        # These chat routes nest tool-result images and match function responses by ID.
+        route = spec.gemini_tool_rewrite_route(chat_kwargs)
+        if route is not None and (
+            spec.responses_api or route not in _GEMINI_STRUCTURED_TOOL_ROUTES
+        ):
+            # Heron's compatibility hook reads self.name to identify Vertex Neon.
+            routed_model = (
+                self if route == self.name else self.model_copy(update={"name": route})
+            )
+            messages = routed_model._maybe_patch_gemini_tool_response_messages(messages)
+
         if spec.responses_api:
             previous_response_id, delta = _extract_previous_response_id(messages)
             configured_id = chat_kwargs.pop(
@@ -1613,7 +1661,13 @@ class LiteLLMModel(LLMModel):
         # cast is necessary for LiteLLM typing bug: https://github.com/BerriAI/litellm/issues/7641
         prompts = cast(
             "list[litellm.types.llms.openai.AllMessageValues]",
-            [m.model_dump(by_alias=True) for m in messages if m.content],
+            [
+                m.model_dump(by_alias=True)
+                for m in messages
+                if m.content
+                or isinstance(m, ToolResponseMessage)
+                or (isinstance(m, ToolRequestMessage) and m.tool_calls)
+            ],
         )
         stream_options = {
             "include_usage": True,
@@ -1648,6 +1702,9 @@ class LiteLLMModel(LLMModel):
         async for completion in stream_completions:
             if not used_model:
                 used_model = completion.model or spec.name
+            # With include_usage=True, the final chunk can contain only usage.
+            if not completion.choices:
+                continue
             choice = completion.choices[0]
             delta = choice.delta
             # logprobs can be None, or missing a content attribute,
@@ -1740,7 +1797,11 @@ class LiteLLMModel(LLMModel):
 
         adapted_tool_choice = _adapt_required_tool_choice(call_kwargs)
         try:
-            response = await track_costs(litellm.aresponses)(**call_kwargs)
+            response = await track_costs(
+                cast(
+                    "Callable[..., Awaitable[ResponsesAPIResponse]]", litellm.aresponses
+                )
+            )(**call_kwargs)
         except Exception:
             logger.exception("aresponses attempt failed on %s.", spec.name)
             raise
@@ -1757,18 +1818,20 @@ class LiteLLMModel(LLMModel):
             cost = 0.0
             logger.warning(f"Failed to calculate cost for {used_model}: {e}")
 
-        text_content, output_messages = _parse_responses_output(response.output)
+        text_content, output_messages = _parse_responses_output(response.output)  # type: ignore[arg-type]
+        output_messages = output_messages or [
+            Message(role="assistant", content=text_content)
+        ]
 
         for msg in output_messages:
-            msg.info = {**(msg.info or {}), "response_id": response.id}
+            msg.info = {**(msg.info or {}), **_response_info(response)}
 
         results = [
             LLMResult(
                 model=used_model,
                 text=text_content,
                 prompt=messages,
-                messages=output_messages
-                or [Message(role="assistant", content=text_content)],
+                messages=output_messages,
                 prompt_count=prompt_count,
                 completion_count=completion_count,
                 cache_read_tokens=cache_read,
@@ -1789,16 +1852,17 @@ class LiteLLMModel(LLMModel):
     ) -> LLMResult:
         """Build an LLMResult from a completed Responses API response."""
         text, output_messages = _parse_responses_output(response.output)  # type: ignore[arg-type]
+        output_messages = output_messages or [Message(role="assistant", content=text)]
         usage = response.usage
         cache_read, cache_creation = parse_cached_usage(usage)
 
         for msg in output_messages:
-            msg.info = {**(msg.info or {}), "response_id": response.id}
+            msg.info = {**(msg.info or {}), **_response_info(response)}
 
         return LLMResult(
             model=response.model,
             text=text,
-            messages=output_messages or [Message(role="assistant", content=text)],
+            messages=output_messages,
             prompt=messages,
             prompt_count=usage.input_tokens if usage else None,
             completion_count=usage.output_tokens if usage else None,
@@ -1839,7 +1903,12 @@ class LiteLLMModel(LLMModel):
         call_kwargs = _modify_call_kwargs(call_kwargs)
 
         try:
-            stream = await track_costs_iter(litellm.aresponses)(**call_kwargs)
+            stream = await track_costs_iter(
+                cast(
+                    "Callable[..., Awaitable[AsyncIterator[Any]]]",
+                    litellm.aresponses,
+                )
+            )(**call_kwargs)
         except Exception:
             logger.exception("aresponses_iter failed to open stream on %s.", spec.name)
             raise
@@ -1862,8 +1931,9 @@ class LiteLLMModel(LLMModel):
                 )
                 raise RuntimeError(f"Responses API request failed: {error_msg}")  # noqa: TRY004
             elif isinstance(event, ErrorEvent):
+                error_msg = event.error.message if event.error else event.message
                 raise RuntimeError(  # noqa: TRY004
-                    f"Responses API streaming error: {event.error.message}"
+                    f"Responses API streaming error: {error_msg}"
                 )
 
         if completed_response:

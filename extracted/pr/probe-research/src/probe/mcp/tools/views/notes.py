@@ -12,8 +12,8 @@ from probe.mcp.tools.view import _Req, _ViewData
 #: not payload -- so each block caps itself.
 _MAX_CARD_CONTRIBUTORS = 8
 
-#: Per-sub-note excerpt inside `view="notes"` (0146). Twenty of these is a
-#: bounded ~14k characters — a section, never a context bomb.
+#: Per-sub-note excerpt inside `view="notes"` (0146). The server's default cap of fifty
+#: (`sub_notes_max_per_entity`) is a bounded ~35k characters of these.
 _SUB_NOTE_VIEW_EXCERPT = 700
 
 
@@ -128,7 +128,7 @@ class NotesViewsMixin:
         """The full-notes view: the MAIN document off the already-fetched row,
         plus each titled SUB-NOTE (0146) as a bounded excerpt.
 
-        Excerpts, not full bodies, and the bound is deliberate: twenty 100k
+        Excerpts, not full bodies, and the bound is deliberate: fifty full
         documents inside one tool result is a context bomb, and the view's job
         is surfacing that a caveat EXISTS and what it starts with. `read_all`
         names the doors that hold the whole document. Cards stay untouched —

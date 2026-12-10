@@ -405,6 +405,7 @@ def _preview(kept: Sequence[HistoryEntry]) -> str:
             if isinstance(entry, MessageHistoryEntry)
             and entry.role == "assistant"
             and entry.generation_status == "complete"
+            and entry.outcome is None
         ),
         None,
     )

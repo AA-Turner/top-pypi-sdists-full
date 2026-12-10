@@ -57,6 +57,7 @@ SERVICE_TO_IAM_NAMESPACE: dict[str, str] = {
     "cloudfront-keyvaluestore": "cloudfront-keyvaluestore",
     "cloudtrail": "cloudtrail",
     "codebuild": "codebuild",
+    "codedeploy": "codedeploy",
     "cognito-identity": "cognito-identity",
     "cognito-idp": "cognito-idp",
     "config": "config",
@@ -400,6 +401,7 @@ def s3_additional_checks(method: str, path: str, headers: dict, body: bytes,
 
     - CopyObject and UploadPartCopy read the source: ``s3:GetObject`` (or
       ``s3:GetObjectVersion``) on the ``x-amz-copy-source`` object.
+    - PutObject with ``If-Match`` also needs ``s3:GetObject`` on the key.
     - GetObjectAttributes needs ``s3:GetObject`` next to
       ``s3:GetObjectAttributes`` (the ``*Version*`` pair with a versionId).
     - DeleteObjects is one ``s3:DeleteObject`` (``s3:DeleteObjectVersion``
@@ -423,6 +425,8 @@ def s3_additional_checks(method: str, path: str, headers: dict, body: bytes,
             if source:
                 arn, version_id = source
                 checks.append(("s3:GetObjectVersion" if version_id else "s3:GetObject", arn))
+            elif headers.get("if-match") and "uploadId" not in query_params:
+                checks.append(("s3:GetObject", key_arn))
         elif action == "GetObjectAttributes":
             checks.append(("s3:GetObject", key_arn))
         elif action == "GetObjectVersionAttributes":
@@ -1358,6 +1362,15 @@ def extract_resource_arn(service: str, method: str, path: str,
             return f"arn:aws:codebuild:{region}:{account_id}:project/{name}"
         return "*"
 
+    if service == "codedeploy":
+        app = _safe_json_field(body, "applicationName")
+        group = _safe_json_field(body, "deploymentGroupName")
+        if app and group:
+            return f"arn:aws:codedeploy:{region}:{account_id}:deploymentgroup:{app}/{group}"
+        if app:
+            return f"arn:aws:codedeploy:{region}:{account_id}:application:{app}"
+        return "*"
+
     if service == "ecr":
         name = _safe_json_field(body, "repositoryName")
         if name:
@@ -2278,7 +2291,7 @@ def dynamodb_transaction_checks(
 def s3_service_context(iam_action: str, query_params: dict | None, path: str = "",
                        headers: dict | None = None) -> dict:
     """The S3 condition keys a request carries: its signature on every action, listing keys, a
-    write's encryption, ACL, storage, copy, lock and tag headers, a read's object tags and version."""
+    write's encryption, ACL, storage, copy, lock, tag and conditional-write headers, a read's object tags and version."""
     query_params, headers = query_params or {}, headers or {}
     context = _s3_request_context(query_params, headers)
     if iam_action in ("s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"):
@@ -2361,6 +2374,13 @@ def _s3_object_context(iam_action: str, query_params: dict, path: str, headers: 
     if iam_action == "s3:PutObject":
         # A part and the completion carry no headers: the upload's own request decides.
         upload_id = _query_param(query_params, "uploadId")
+        creates = "uploads" not in query_params and "partNumber" not in query_params
+        context["s3:ObjectCreationOperation"] = "true" if creates else "false"
+        if creates:
+            if headers.get("if-none-match"):
+                context["s3:if-none-match"] = headers["if-none-match"]
+            if headers.get("if-match"):
+                context["s3:if-match"] = headers["if-match"].strip('"')
         sse = (s3_svc.upload_encryption_header(upload_id, bucket) if upload_id
                else headers.get("x-amz-server-side-encryption"))
         if sse:
@@ -2538,9 +2558,7 @@ def request_field_context(service: str, iam_action: str, body: bytes, params: di
         elif action in ("GetSubscriptionAttributes", "SetSubscriptionAttributes", "Unsubscribe"):
             from ministack.services.sns import subscription_owner
 
-            owner = subscription_owner(_query_param(params, "SubscriptionArn"))
-            if owner:
-                context["ministack:subscriptionowner"] = owner
+            context["ministack:subscriptionowner"] = subscription_owner(_query_param(params, "SubscriptionArn")) or ""
     elif service == "ec2":
         context["ec2:Region"] = region
     elif service == "iam":

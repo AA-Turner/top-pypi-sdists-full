@@ -73,7 +73,7 @@ def sync_detailed(
     """Every chat agent in the account side by side.
 
      One row per site that has a chat agent: questions, answered, declined and leads over the last
-    `days`, busiest first. Requires `site.view`.
+    `days`, busiest first. Requires `sites.view`.
 
     Args:
         days (int | Unset):  Default: 30.
@@ -105,7 +105,7 @@ def sync(
     """Every chat agent in the account side by side.
 
      One row per site that has a chat agent: questions, answered, declined and leads over the last
-    `days`, busiest first. Requires `site.view`.
+    `days`, busiest first. Requires `sites.view`.
 
     Args:
         days (int | Unset):  Default: 30.
@@ -132,7 +132,7 @@ async def asyncio_detailed(
     """Every chat agent in the account side by side.
 
      One row per site that has a chat agent: questions, answered, declined and leads over the last
-    `days`, busiest first. Requires `site.view`.
+    `days`, busiest first. Requires `sites.view`.
 
     Args:
         days (int | Unset):  Default: 30.
@@ -162,7 +162,7 @@ async def asyncio(
     """Every chat agent in the account side by side.
 
      One row per site that has a chat agent: questions, answered, declined and leads over the last
-    `days`, busiest first. Requires `site.view`.
+    `days`, busiest first. Requires `sites.view`.
 
     Args:
         days (int | Unset):  Default: 30.

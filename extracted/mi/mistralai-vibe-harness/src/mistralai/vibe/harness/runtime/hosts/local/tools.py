@@ -8,6 +8,7 @@ from pydantic import JsonValue
 
 from .... import sandbox_helpers
 from ....core import protocol as core_protocol
+from ....sandbox_helpers.running_calls import StopOutcome
 from ...tools.handler import BuiltinToolHandler
 from ...tools.models import (
     ToolExecutionResult,
@@ -45,6 +46,12 @@ class LocalSandboxToolExecutor(SandboxToolExecutor):
             cast(sandbox_helpers.SandboxToolRequest, payload),
         )
         return ToolExecutionResultAdapter.validate_python(response)
+
+    async def stop_call(self, call_key: str) -> StopOutcome:
+        """These tools run no bash calls, so none runs on."""
+
+        del call_key
+        return "not_running"
 
 
 class LocalWorkspaceTools:

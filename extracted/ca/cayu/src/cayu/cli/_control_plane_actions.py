@@ -7,34 +7,25 @@ import hashlib
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from cayu._validation import require_durable_clean_nonblank, require_durable_nonblank
-from cayu.cli._cloud_agent_api import (
-    CayuApi,
-    CayuApiError,
-    add_wake_options,
-)
-from cayu.cli._cloud_private_state import write_private_json
-from cayu.cli._cloud_reference import APPLICATION_HELP
+from cayu.cli._cloud_agent_api import CayuApi, CayuApiError, add_wake_options
 from cayu.cli._json_inputs import json_object_file
 from cayu.cli._output import add_output_options, output_destination, terminal_safe
 from cayu.cli._read_targets import _positive_seconds
-from cayu.cli.diagnostics import (
-    DEFAULT_AUTHORIZATION_ENV,
-    DEFAULT_SERVER_URL,
-    read_authorization,
-    request_cost_endpoint,
-)
-from cayu.cli.session import _redact_sensitive
 
 
 def add_action_target_options(
     parser: argparse.ArgumentParser, *, output_format: str = "table"
 ) -> None:
     """Add ``--server-url``/``--application`` and the output options (default ``output_format``)."""
+
+    from cayu.cli._cloud_reference import APPLICATION_HELP
+    from cayu.cli.diagnostics import DEFAULT_AUTHORIZATION_ENV, DEFAULT_SERVER_URL
 
     target = parser.add_mutually_exclusive_group()
     target.add_argument(
@@ -53,6 +44,8 @@ def add_action_target_options(
 
 
 def open_action_api(args: argparse.Namespace) -> CayuApi:
+    from cayu.cli.diagnostics import read_authorization, request_cost_endpoint
+
     if args.application is not None:
         name = require_durable_clean_nonblank(args.application, "application")
         from cayu.cli._cloud_agent_api import open_cloud_agent_api
@@ -87,10 +80,14 @@ def require_operation_id(value: str) -> str:
 def action_server_url(args: argparse.Namespace) -> str:
     """The running server an action without ``--application`` reaches."""
 
+    from cayu.cli.diagnostics import DEFAULT_SERVER_URL
+
     return args.server_url or DEFAULT_SERVER_URL
 
 
 def _receipt_identity(value: Any) -> bool:
+    from cayu.cli.session import _redact_sensitive
+
     if not isinstance(value, str):
         return False
     try:
@@ -102,6 +99,9 @@ def _receipt_identity(value: Any) -> bool:
 
 def _mutation_result(args: argparse.Namespace, body: dict[str, Any], result: Any) -> dict[str, Any]:
     """Validate evidence of success before rendering structural IDs or user content."""
+
+    from cayu.cli.session import _redact_sensitive
+
     invalid = CayuApiError("outcome_unknown", "The mutation returned an unusable receipt.")
     if not isinstance(result, dict):
         raise invalid
@@ -158,7 +158,8 @@ def _mutation_result(args: argparse.Namespace, body: dict[str, Any], result: Any
             raise invalid
     elif (
         not _receipt_identity(result.get("entry_id"))
-        or result["entry_id"] != args.entry_id
+        # A kept correction answers with the entry it corrected, naming the proposal.
+        or (result["entry_id"] != args.entry_id and result.get("kept_correction") != args.entry_id)
         or result.get("status") != ("active" if args.knowledge_command == "keep" else "archived")
         or type(result.get("revision")) is not int
         or result["revision"] < 1
@@ -178,20 +179,20 @@ def _mutation_result(args: argparse.Namespace, body: dict[str, Any], result: Any
 KNOWLEDGE_ADD_TEXT_MAX_BYTES = 512 * 1024
 
 
-def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
-    """The `POST /knowledge` body for `cayu knowledge add`: its text, fields and labels."""
+def read_knowledge_text(file: Path | None, text: str | None) -> str:
+    """An entry's text from ``file`` (``-`` reads standard input) or ``text``, bounded to
+    one entry, as `cayu knowledge add` and `cayu knowledge edit` read it."""
 
-    from cayu.cli.session import _parse_labels
-
-    if args.file is not None:
-        if str(args.file) == "-":
+    if file is not None:
+        if str(file) == "-":
             raw = sys.stdin.buffer.read(KNOWLEDGE_ADD_TEXT_MAX_BYTES + 1)
         else:
-            with args.file.open("rb") as handle:
+            with file.open("rb") as handle:
                 raw = handle.read(KNOWLEDGE_ADD_TEXT_MAX_BYTES + 1)
     else:
         # argparse requires the text or --file.
-        raw = args.text.encode("utf-8")
+        assert text is not None
+        raw = text.encode("utf-8")
     if len(raw) > KNOWLEDGE_ADD_TEXT_MAX_BYTES:
         raise ValueError(
             f"The text is longer than one entry holds ({KNOWLEDGE_ADD_TEXT_MAX_BYTES} bytes)."
@@ -201,9 +202,16 @@ def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
     except UnicodeDecodeError:
         # Only a file's bytes can fail: the text came from a string.
         raise ValueError("--file must hold UTF-8 text.") from None
-    text = require_durable_nonblank(text, "text")
+    return require_durable_nonblank(text, "text")
+
+
+def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
+    """The `POST /knowledge` body for `cayu knowledge add`: its text, fields and labels."""
+
+    from cayu.cli.session import _parse_labels
+
     body: dict[str, Any] = {
-        "text": text,
+        "text": read_knowledge_text(args.file, args.text),
         "labels": _parse_labels(args.label),
         "status": "pending" if args.pending else "active",
     }
@@ -211,6 +219,27 @@ def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, name)
         if value is not None:
             body[name] = require_durable_clean_nonblank(value, f"--{name.replace('_', '-')}")
+    basis = []
+    for values in getattr(args, "basis", None) or ():
+        if len(values) not in {2, 3}:
+            raise ValueError("--basis takes a kind, a reference and optionally a fingerprint.")
+        item = {"kind": values[0], "reference": values[1]}
+        if len(values) == 3:
+            item["fingerprint"] = values[2]
+        basis.append(
+            {key: require_durable_clean_nonblank(value, "--basis") for key, value in item.items()}
+        )
+    if basis:
+        body["basis"] = basis
+    valid_until = getattr(args, "valid_until", None)
+    if valid_until is not None:
+        try:
+            parsed = datetime.fromisoformat(valid_until.strip())
+        except ValueError:
+            raise ValueError("--valid-until must be an ISO 8601 time.") from None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("--valid-until must include a timezone, such as Z or +00:00.")
+        body["valid_until"] = parsed.isoformat()
     return body
 
 
@@ -295,6 +324,8 @@ def _replay_request(
     whose answer was lost then returns the task it created instead of a conflict. A request
     the server refused outright is dropped, so the next try asks for a fresh offer.
     """
+
+    from cayu.cli._cloud_private_state import write_private_json
 
     try:
         kept = json.loads(record.read_text(encoding="utf-8"))

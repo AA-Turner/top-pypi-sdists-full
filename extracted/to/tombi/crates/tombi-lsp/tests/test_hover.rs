@@ -86,9 +86,149 @@ mod hover_keys_value {
 
     test_hover_keys_value!(
         #[tokio::test]
+        async fn basic_string_without_escapes_has_no_value_preview(
+            r#"value = "█a""#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "String Value": None
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn empty_string_has_no_value_preview(
+            r#"value = "█""#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "String Value": None
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_basic_decodes_escapes(
+            r#"value = "█hello\u0020world""#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "Hover Contains": [
+                "Keys: `value`",
+                "Type: `String`",
+                "Value: `hello world`",
+            ],
+            "String Value": Some("hello world")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn literal_string_with_backslashes_has_no_value_preview(
+            r#"value = '█`C:\path`'"#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "String Value": None
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn multiline_basic_without_decoding_has_no_value_preview(
+            "value = \"\"\"█first\nsecond\"\"\"",
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "String Value": None
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_multiline_basic_decodes_continuation(
+            "value = \"\"\"\n█hello\\\n    world\\nnext\\r\\nlast\"\"\"",
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "Hover Contains": [r"Value: `helloworld\nnext\r\nlast`"],
+            "String Value": Some("helloworld\nnext\r\nlast")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_multiline_source_decoded_as_single_line(
+            r#"
+            value = """\
+              █hello \
+              world\
+              """
+            "#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "Hover Contains": ["Value: `hello world`"],
+            "String Value": Some("hello world")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_multiline_literal_uses_safe_inline_code(
+            "value = '''\n█```\nC:\\path\n**text**\n'''",
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "Hover Contains": [r"Value: ```` ```\nC:\\path\n**text**\n ````"],
+            "String Value": Some("```\nC:\\path\n**text**\n")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_nested_array_retains_full_accessor(
+            r#"items = [{ value = "█n\u0065sted" }]"#,
+        ) -> Ok({
+            "Keys": "items[0].value",
+            "Value": "String",
+            "Hover Contains": [
+                "Keys: `items[0].value`",
+                "Type: `String`",
+                "Value: `nested`",
+            ],
+            "String Value": Some("nested")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_non_string_has_only_type(
+            "value = █42",
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "Integer",
+            "Hover Contains": ["Keys: `value`", "Type: `Integer`"]
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
+        async fn string_value_whitespace_is_preserved(
+            r#"value = "█ hello\t ""#,
+        ) -> Ok({
+            "Keys": "value",
+            "Value": "String",
+            "Hover Contains": ["Value: `  hello\t  `"],
+            "String Value": Some(" hello\t ")
+        });
+    );
+
+    test_hover_keys_value!(
+        #[tokio::test]
         async fn cached_remote_schema_link_uses_local_file_position(
             r#"
-            value = "█text"
+            value = "█\u0074ext"
             "#,
             UseTestCacheHome,
             tombi_lsp::backend::Options {
@@ -123,9 +263,13 @@ mod hover_keys_value {
             "Keys": "value",
             "Value": "String?",
             "Hover Contains": [
+                "Keys: `value`",
+                "Type: `String?`",
+                "Value: `text`",
                 "Schema: [cached-tooltip.schema.json](file://",
                 "cached-tooltip.schema.json#L3,"
-            ]
+            ],
+            "String Value": Some("text")
         });
     );
 
@@ -325,7 +469,23 @@ mod hover_keys_value {
                 SchemaPath(tombi_schema_path()),
             ) -> Ok({
                 "Keys": "toml-version",
-                "Value": "String?"
+                "Value": "String?",
+                "String Value": None
+            });
+        );
+
+        test_hover_keys_value!(
+            #[tokio::test]
+            async fn tombi_comment_directive_toml_version_shows_decoded_value(
+                r#"
+                #:tombi toml-version = "█v\u0031.0.0"
+                "#,
+                SchemaPath(tombi_schema_path()),
+            ) -> Ok({
+                "Keys": "toml-version",
+                "Value": "String?",
+                "Hover Contains": ["Value: `v1.0.0`"],
+                "String Value": Some("v1.0.0")
             });
         );
 
@@ -402,7 +562,9 @@ mod hover_keys_value {
                 "Keys": "name",
                 "Value": "String?",
                 "Hover Contains": [
-                    "#### Ref Sibling Annotations\n\nString schema used to verify $ref sibling annotations.\n\nKeys: `name`",
+                    "#### Ref Sibling Annotations",
+                    "String schema used to verify $ref sibling annotations.",
+                    "Keys: `name`",
                 ],
                 "Title": Some("Ref Sibling Annotations"),
                 "Default": "\"allow\"",
@@ -1468,11 +1630,14 @@ mod hover_keys_value {
                 "Value": "String?",
                 "Schema": true,
                 "Hover Contains": [
-                    "first anyOf value\n\nKeys: `any_shared.value`\n\nValue: `String?`",
-                    "second anyOf value\n\nKeys: `any_shared.value`\n\nValue: `String?`",
+                    "first anyOf value",
+                    "second anyOf value",
                     "\n---\n",
                 ],
-                "Hover Counts": [("Keys: `any_shared.value`", 2)]
+                "Hover Counts": [
+                    ("Keys: `any_shared.value`", 2),
+                    ("Type: `String?`", 2),
+                ]
             });
         );
 
@@ -2675,6 +2840,7 @@ mod hover_keys_value {
             $(, "Values Order": $values_order:expr)?
             $(, "Disabled Values Order": $disabled_values_order:expr)?
             $(, "Hover Contains": [$($hover_contains:expr),* $(,)?])?
+            $(, "String Value": $string_value:expr)?
             $(, "Hover Counts": [$(($hover_count_text:expr, $hover_count:expr)),* $(,)?])?
             $(, "Title": $title:expr)?
             $(, "Description": $description:expr)?
@@ -2954,6 +3120,13 @@ mod hover_keys_value {
 
                 pretty_assertions::assert_eq!(hover_content.accessors.to_string(), $keys, "Keys are not equal");
                 pretty_assertions::assert_eq!(hover_content.value_type.to_string(), $value_type, "Value type are not equal");
+                let rendered_hover = hover_content.to_string();
+                assert!(rendered_hover.contains("Type: "), "{rendered_hover}");
+                if hover_content.string_value.is_none() {
+                    assert!(!rendered_hover.contains("Value: ") && !rendered_hover.contains("Value:\n"), "{rendered_hover}");
+                }
+                $(pretty_assertions::assert_eq!(hover_content.string_value.as_deref(), $string_value);)?
+
                 $(
                     let expected_keys_order = $keys_order.map(str::to_string);
                     let actual_keys_order = hover_content

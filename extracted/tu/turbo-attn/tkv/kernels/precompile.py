@@ -158,7 +158,7 @@ def read_model_config(model_path: str):
     if cfg is None:
         sys.exit(f"ERROR: no readable config.json at {cfg_path}")
 
-    head_dim = cfg.get("head_dim")
+    head_dim = cfg.get("head_dim") or cfg.get("kv_channels")
     n_q = cfg.get("num_attention_heads")
     n_kv = cfg.get("num_key_value_heads") or n_q
     if head_dim is None:
@@ -415,6 +415,7 @@ def attention_layout(model_path: str) -> tuple[list[int], bool] | None:
     n = cfg.get("num_hidden_layers")
     if not n:
         return None
+    num_loops = max(1, int(cfg.get("num_loops") or 1))
     # Inkling 2 spells the window ``sliding_window_size`` and names the windowed layers
     # (``local_layer_ids``); a config that lists none has no sliding layer whatever its window.
     window = cfg.get("sliding_window") or cfg.get("sliding_window_size")
@@ -422,7 +423,7 @@ def attention_layout(model_path: str) -> tuple[list[int], bool] | None:
     local = cfg.get("local_layer_ids")
     if local is not None and not local:
         switched_off = True
-    return list(range(int(n))), bool(window) and not switched_off
+    return list(range(int(n) * num_loops)), bool(window) and not switched_off
 
 
 def attention_score_mods(model_path: str) -> tuple[float, bool]:

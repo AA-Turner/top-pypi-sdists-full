@@ -289,7 +289,7 @@ class AWSProvider(OfflineProvider):
                     }
                 ],
                 InstanceTypes=list(instance_types),
-                StartTime=datetime.datetime.now(tz=datetime.timezone.utc),
+                StartTime=datetime.datetime.now(tz=datetime.UTC),
             )
 
             instance_prices = defaultdict(list)
@@ -515,7 +515,7 @@ def _parse_gpu_count(s: str) -> int | None:
 
 
 def _get_ec2_api_regions() -> set[str]:
-    session = boto3.session.Session()  # pyright: ignore[reportAttributeAccessIssue]
+    session = boto3.session.Session()
     return {
         region
         for partition in session.get_available_partitions()

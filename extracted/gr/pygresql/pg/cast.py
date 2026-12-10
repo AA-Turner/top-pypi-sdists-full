@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 from collections import namedtuple
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from functools import partial
 from inspect import signature
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+    ip_address,
+    ip_interface,
+    ip_network,
+)
+from keyword import iskeyword
 from re import compile as regex
-from typing import Any, Callable, ClassVar, Sequence
+from typing import Any, ClassVar
 from uuid import UUID
+from warnings import warn
 
 from .attrs import AttrDict
 from .core import (
@@ -27,7 +41,9 @@ from .tz import timezone_as_offset
 __all__ = [
     'Typecasts',
     'cast_bool',
+    'cast_cidr',
     'cast_date',
+    'cast_inet',
     'cast_int2vector',
     'cast_interval',
     'cast_json',
@@ -71,10 +87,11 @@ def cast_money(value: str) -> Any:
     point = get_decimal_point()
     if not point:
         return value
-    if point != '.':
-        value = value.replace(point, '.')
-    value = value.replace('(', '-')
-    value = ''.join(c for c in value if c.isdigit() or c in '.-')
+    # like in the C extension, keep only the digits, the decimal point
+    # and the sign, so that thousands separators are also removed
+    value = ''.join(
+        '.' if c == point else '-' if c in '(-' else c
+        for c in value if c.isdigit() or c == point or c in '(-')
     return (get_decimal() or float)(value)
 
 
@@ -215,6 +232,10 @@ def cast_interval(value: str) -> timedelta:
     # The output format depends on the server setting IntervalStyle, but it's
     # not necessary to consult this setting to parse it.  It's faster to just
     # check all possible formats, and there is no ambiguity here.
+    if value == 'infinity':  # possible since PostgreSQL 17
+        return timedelta.max
+    if value == '-infinity':
+        return timedelta.min
     m = _re_interval_iso_8601.match(value)
     if m:
         s = [v or '0' for v in m.groups()]
@@ -269,6 +290,26 @@ def cast_interval(value: str) -> timedelta:
                      seconds=secs, microseconds=usecs)
 
 
+def cast_inet(value: str) -> (IPv4Address | IPv6Address
+                               | IPv4Interface | IPv6Interface):
+    """Cast an inet value to an IP address or interface.
+
+    Values with a prefix length are cast to an interface, other values
+    to an address, like in psycopg 3. This cast function is not used by
+    default, but can be set with set_typecast('inet', cast_inet).
+    """
+    return ip_interface(value) if '/' in value else ip_address(value)
+
+
+def cast_cidr(value: str) -> IPv4Network | IPv6Network:
+    """Cast a cidr value to an IP network.
+
+    This cast function is not used by default, but can be set with
+    set_typecast('cidr', cast_cidr).
+    """
+    return ip_network(value)
+
+
 class Typecasts(dict):
     """Dictionary mapping database types to typecast functions.
 
@@ -288,6 +329,7 @@ class Typecasts(dict):
         'text': str, 'varchar': str, 'sql_identifier': str,
         'bool': cast_bool, 'bytea': unescape_bytea,
         'int2': int, 'int4': int, 'serial': int, 'int8': int, 'oid': int,
+        'oid8': int,
         'hstore': cast_hstore, 'json': cast_json, 'jsonb': cast_json,
         'float4': float, 'float8': float,
         'numeric': cast_num, 'money': cast_money,
@@ -295,9 +337,28 @@ class Typecasts(dict):
         'time': cast_time, 'timetz': cast_timetz,
         'timestamp': cast_timestamp, 'timestamptz': cast_timestamptz,
         'int2vector': cast_int2vector, 'uuid': UUID,
-        'anyarray': cast_array, 'record': cast_record}  # pyright: ignore
+        'anyarray': cast_array, 'record': cast_record}
 
     connection: Connection | None = None  # set in connection specific instance
+
+    # incremented when the defaults change, so that connections can drop
+    # the typecasts they have derived from the old defaults
+    defaults_changed: ClassVar[int] = 0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the typecasts."""
+        super().__init__(*args, **kwargs)
+        self._records: set[str] = set()  # types with cached record casts
+
+    def _drop_record_casts(self) -> None:
+        """Drop the cached casts for composite types.
+
+        These casts use the casts for their fields, which may change.
+        They will be created again when needed.
+        """
+        for typ in self._records:
+            self.pop(typ, None)
+        self._records.clear()
 
     def __missing__(self, typ: str) -> Callable | None:
         """Create a cast function if it is not cached.
@@ -313,16 +374,16 @@ class Typecasts(dict):
             cast = self._add_connection(cast)
             self[typ] = cast
         elif typ.startswith('_'):
-            base_cast = self[typ[1:]]
-            cast = self.create_array_cast(base_cast)
-            if base_cast:
-                self[typ] = cast
+            # array casts derived from the name are not cached,
+            # since the name might not be the name of an array type
+            cast = self.create_array_cast(self[typ[1:]])
         else:
             attnames = self.get_attnames(typ)
             if attnames:
                 casts = [self[v.pgtype] for v in attnames.values()]
                 cast = self.create_record_cast(typ, attnames, casts)
                 self[typ] = cast
+                self._records.add(typ)
         return cast
 
     @staticmethod
@@ -340,31 +401,31 @@ class Typecasts(dict):
             return cast
         return partial(cast, connection=self.connection)
 
-    def get(self, typ: str, default: Callable | None = None # type: ignore
+    def get(self, typ: str, default: Callable | None = None # type: ignore[override]
             ) -> Callable | None:
         """Get the typecast function for the given database type."""
         return self[typ] or default
 
     def set(self, typ: str | Sequence[str], cast: Callable | None) -> None:
         """Set a typecast function for the specified database type(s)."""
+        self._drop_record_casts()
         if isinstance(typ, str):
             typ = [typ]
         if cast is None:
             for t in typ:
                 self.pop(t, None)
-                self.pop(f'_{t}', None)
         else:
             if not callable(cast):
                 raise TypeError("Cast parameter must be callable")
             for t in typ:
                 self[t] = self._add_connection(cast)
-                self.pop(f'_{t}', None)
 
     def reset(self, typ: str | Sequence[str] | None = None) -> None:
         """Reset the typecasts for the specified type(s) to their defaults.
 
         When no type is specified, all typecasts will be reset.
         """
+        self._drop_record_casts()
         if typ is None:
             self.clear()
         else:
@@ -385,51 +446,88 @@ class Typecasts(dict):
         if isinstance(typ, str):
             typ = [typ]
         defaults = cls.defaults
+        Typecasts.defaults_changed += 1
         if cast is None:
             for t in typ:
                 defaults.pop(t, None)
-                defaults.pop(f'_{t}', None)
         else:
             if not callable(cast):
                 raise TypeError("Cast parameter must be callable")
             for t in typ:
                 defaults[t] = cast
-                defaults.pop(f'_{t}', None)
 
     # noinspection PyMethodMayBeStatic,PyUnusedLocal
     def get_attnames(self, typ: Any) -> AttrDict:
         """Return the fields for the given record type.
 
-        This method will be replaced with the get_attnames() method of DbTypes.
+        This method can be overridden in subclasses to support casting
+        composite types by name. Connections do not use it, since DbTypes
+        creates the typecasts for composite types from their type objects.
         """
         return AttrDict()
 
     # noinspection PyMethodMayBeStatic
     def dateformat(self) -> str:
-        """Return the current date format.
+        """Return the ISO date format (deprecated).
 
-        This method will be replaced with the dateformat() method of DbTypes.
+        This method has never been used and does not consider the DateStyle
+        of the connection. Use Connection.date_format() instead. It will be
+        removed in version 7.0.
         """
+        warn('Typecasts.dateformat() is deprecated,'
+             ' use Connection.date_format() instead',
+             DeprecationWarning, stacklevel=2)
         return '%Y-%m-%d'
 
-    def create_array_cast(self, basecast: Callable) -> Callable:
-        """Create an array typecast for the given base cast."""
+    def create_array_cast(self, basecast: Callable | None,
+                          delim: str = ',') -> Callable:
+        """Create an array typecast for the given base cast and delimiter."""
         cast_array = self['anyarray']
+        # values that cannot be decoded are passed as bytes, keep them
+        elemcast = None if basecast is str else basecast
 
-        def cast(v: Any) -> list:
-            return cast_array(v, basecast)
+        if delim != ',':
+            delim_bytes = delim.encode('ascii')
+
+            def cast(v: Any) -> list:
+                return cast_array(v, elemcast, delim_bytes)
+        else:
+            def cast(v: Any) -> list:
+                return cast_array(v, elemcast)
         return cast
 
     def create_record_cast(self, name: str, fields: AttrDict,
-                           casts: list[Callable]) -> Callable:
+                           casts: Sequence[Callable | None]) -> Callable:
         """Create a named record typecast for the given fields and casts."""
         cast_record = self['record']
-        record = namedtuple(name, fields)  # type: ignore
+        if not name.isidentifier() or iskeyword(name):
+            name = 'Record'  # the type name cannot be used in Python
+        # field names that cannot be used in Python are renamed
+        record = namedtuple(name, fields, rename=True)  # type: ignore[misc]
+        # values that cannot be decoded are passed as bytes, keep them
+        fieldcasts = [None if c is str else c for c in casts]
 
         def cast(v: Any) -> record:
             # noinspection PyArgumentList
-            return record(*cast_record(v, casts))
+            return record(*cast_record(v, fieldcasts))
         return cast
+
+
+# the built-in default typecasts, before they can be changed
+_builtin_typecasts = dict(Typecasts.defaults)
+
+
+def is_builtin_typecast(typ: str, cast: Callable | None) -> bool:
+    """Check whether this is the built-in default typecast for the type.
+
+    The built-in default typecasts are made for the base types of
+    PostgreSQL. They should not be used for composite types, domains,
+    enums and ranges that happen to have the same name in another schema,
+    unlike typecasts that have been set explicitly for the name.
+    """
+    if isinstance(cast, partial):  # with an added connection
+        cast = cast.func
+    return cast is not None and cast is _builtin_typecasts.get(typ)
 
 
 def get_typecast(typ: str) -> Callable | None:
@@ -441,6 +539,6 @@ def set_typecast(typ: str | Sequence[str], cast: Callable | None) -> None:
     """Set a global typecast function for the given database type(s).
 
     Note that connections cache cast functions. To be sure a global change
-    is picked up by a running connection, call db.db_types.reset_typecast().
+    is picked up by a running connection, call db.dbtypes.reset_typecast().
     """
     Typecasts.set_default(typ, cast)

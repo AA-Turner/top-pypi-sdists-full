@@ -17,7 +17,9 @@ SLICE_SECONDS = 20.0
 
 def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | None:
     """The drain's hook (`journal._execute`): one slice of work. An op a closing
-    `finish()` is seeing through (``until: verifying``) is done once the server has every byte."""
+    `finish()` is seeing through (``until: verifying``) is done once the server has every byte.
+    A fenced drain (the spill import) hashes inline: its process ends with the pass (E40)."""
+    from ...journal.uploads import is_drain_fenced
 
     def save() -> None:
         write_text_atomic(op_path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -32,8 +34,19 @@ def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | Non
         save,
         deadline=time.monotonic() + SLICE_SECONDS,
         wait_for_verify=until != "verifying",
-        hash_inline=False,
+        should_hash_inline=is_drain_fenced(),
+        journal=journal,
+        can_abort=not _is_adopted(op),
     )
+
+
+def _is_adopted(op: dict) -> bool:
+    """Whether ``op``'s credential was adopted by the stored login: a DELETE never goes out with it (E6)."""
+    from ...outbox.drain.adoption import adopted_account
+    from ...outbox.drain.credentials import op_credential
+
+    fingerprint = op_credential(op)[0]
+    return bool(fingerprint) and adopted_account(fingerprint) is not None
 
 
 def _check_server_takes_parts(client: Any, op: dict) -> None:

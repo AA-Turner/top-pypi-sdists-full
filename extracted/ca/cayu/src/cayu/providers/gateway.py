@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -20,7 +21,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from cayu._validation import copy_json_value, require_clean_nonblank
-from cayu.budgets.pricing import PriceBook, default_price_book
+from cayu.budgets.pricing import ModelCatalog, PriceBook, default_price_book
 from cayu.providers._credential_boundary import (
     aclosing_provider_stream,
     detach_provider_call_traceback,
@@ -29,12 +30,17 @@ from cayu.providers._credential_boundary import (
 from cayu.providers._http import (
     MAX_PROVIDER_ERROR_BODY_BYTES,
     _is_retryable_transport_error,
+    _trusted_sse_retry_after_s,
     provider_request_timeout,
+    response_json_object,
+    retain_provider_error_metadata,
     retry_after_seconds,
     sanitize_provider_cancellation,
     validate_url,
 )
+from cayu.providers._limit_refusals import server_retry_verdict, should_retry_header
 from cayu.providers.base import (
+    ModelContextOverflowError,
     ModelProviderError,
     ModelRequest,
     ModelStreamEvent,
@@ -42,13 +48,18 @@ from cayu.providers.base import (
 )
 from cayu.providers.chat_completions import (
     DEFAULT_CHAT_COMPLETIONS_TIMEOUT_SECONDS,
+    ChatCompletionsAPIError,
     ChatCompletionsProvider,
     ChatCompletionsTransport,
     HttpxChatCompletionsTransport,
     _chat_error_identity,
+    _optional_string,
+    _stream_error_chunk_exception,
 )
 from cayu.providers.deadlines import ProviderStreamDeadlines
 from cayu.providers.retry_policy import RetryPolicy
+
+logger = logging.getLogger(__name__)
 
 _MAX_LOOKUP_BYTES = 1_048_576
 # The Gateway's request-body extension (``cayu``): cost restrictions and the model slot.
@@ -61,8 +72,9 @@ _IDEMPOTENCY_KEY_PREFIX = "cayu-"
 # Gateway error codes that prove the request was not admitted or ran nothing, so a
 # retry is safe even without an Idempotency-Key. Every other Gateway code is final.
 _RETRYABLE_GATEWAY_CODES = frozenset({"rate_limited", "gateway_unavailable", "upstream_overloaded"})
-# The price-book lookup has no run, so it retries under the policy a model step gets when
-# its run sets none: the same attempts, backoff and time budget (`max_retry_elapsed_s`).
+# The catalog lookup (prices and served limits) has no run, so it retries under the policy
+# a model step gets when its run sets none: the same attempts, backoff and time budget
+# (`max_retry_elapsed_s`).
 _LOOKUP_RETRY_POLICY = RetryPolicy()
 _RESPONSE_UNAVAILABLE_MESSAGE = (
     "Gateway already ran this request under the same Idempotency-Key and cannot return "
@@ -87,6 +99,35 @@ def _gateway_idempotency_key(step_key: str, payload: Mapping[str, Any]) -> str:
     return _IDEMPOTENCY_KEY_PREFIX + digest
 
 
+# The fields of a Gateway error event in a stream; the Chat Completions parser does nothing
+# with such an event but raise its error.
+_BARE_STREAM_ERROR_FIELDS = frozenset({"schema_version", "error", "request_id"})
+
+
+def _finishes(event: Any) -> bool:
+    """Whether a stream event carries a finish reason, the stream's terminal evidence."""
+    choices = event.get("choices") if isinstance(event, Mapping) else None
+    return isinstance(choices, list) and any(
+        isinstance(choice, Mapping) and choice.get("finish_reason") is not None
+        for choice in choices
+    )
+
+
+def _apply_gateway_verdict(failure: ModelProviderError, error: Any, should_retry: str) -> None:
+    """Set a failure's ``retryable`` to the Gateway's own verdict.
+
+    A Gateway error is ``{"error": {"code", ..., "retryable"}}``. For a coded error
+    the verdict replaces what the generic Chat Completions tables guessed from its
+    code or type, and None leaves the code to decide; an error without a code keeps
+    its ordinary verdict unless ``x-should-retry`` gives one.
+    """
+    coded = failure.error_code is not None
+    retryable = error.get("retryable") if coded and isinstance(error, Mapping) else None
+    verdict = server_retry_verdict(should_retry, retryable)
+    if verdict is not None or coded:
+        failure.retryable = verdict
+
+
 class GatewayTransport(ChatCompletionsTransport, Protocol):
     async def read_json(
         self, *, url: str, headers: Mapping[str, str], timeout_s: float
@@ -96,6 +137,73 @@ class GatewayTransport(ChatCompletionsTransport, Protocol):
 
 
 class HttpxGatewayTransport(HttpxChatCompletionsTransport):
+    def _api_error_from_response(
+        self, response: httpx.Response, message: str, retry_after_s: float | None
+    ) -> ChatCompletionsAPIError:
+        failure = super()._api_error_from_response(response, message, retry_after_s)
+        decoded = response_json_object(response)
+        _apply_gateway_verdict(
+            failure,
+            decoded.get("error") if decoded is not None else None,
+            should_retry_header(response),
+        )
+        return failure
+
+    async def stream_chat_completions(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        timeout_s: float,
+        transport_idle_timeout_s: float | None,
+        protocol_idle_timeout_s: float | None,
+        semantic_progress_timeout_s: float | None,
+        absolute_stream_timeout_s: float | None,
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        events = super().stream_chat_completions(
+            url=url,
+            headers=headers,
+            payload=payload,
+            timeout_s=timeout_s,
+            transport_idle_timeout_s=transport_idle_timeout_s,
+            protocol_idle_timeout_s=protocol_idle_timeout_s,
+            semantic_progress_timeout_s=semantic_progress_timeout_s,
+            absolute_stream_timeout_s=absolute_stream_timeout_s,
+        )
+        finished = False
+        async with aclosing_provider_stream(events):
+            async for event in events:
+                if (
+                    finished
+                    or not isinstance(event, Mapping)
+                    or event.get("error") is None
+                    or not _BARE_STREAM_ERROR_FIELDS.issuperset(event)
+                ):
+                    # Everything but a bare error envelope before the finish goes to the
+                    # parser, whose stream checks reject an error after the finish.
+                    finished = finished or _finishes(event)
+                    yield event
+                    continue
+                # A bare error event before the finish, which the Chat Completions parser
+                # would only raise; built as it builds it, with the Gateway's verdict in
+                # place of the generic one.
+                error = event["error"]
+                failure = _stream_error_chunk_exception(
+                    error,
+                    request_id=_optional_string(event, "request_id"),
+                    retry_after_s=_trusted_sse_retry_after_s(event),
+                )
+                retain_provider_error_metadata(failure, event)
+                if isinstance(failure, ModelProviderError) and not isinstance(
+                    failure, ModelContextOverflowError
+                ):
+                    _apply_gateway_verdict(failure, error, "")
+                # Keep the raw envelope out of traceback frame locals.
+                error = None
+                event = {}
+                raise failure from None
+
     async def read_json(
         self, *, url: str, headers: Mapping[str, str], timeout_s: float
     ) -> Mapping[str, Any]:
@@ -145,12 +253,15 @@ class GatewayProvider(ChatCompletionsProvider):
     normal provider observations; a reported cost is not a local price estimate.
     A request that carries a ``step_key`` is sent with an ``Idempotency-Key``
     derived from the step and the exact body, so a retry replays it instead of making a
-    new financial request. A failure stays retryable only when the Gateway's code
-    says nothing was admitted, or when the request was keyed and no response
-    content had arrived; it is never retryable once the response has started.
+    new financial request. Before response content arrives, a keyed request's
+    failure follows the Gateway's own verdict (``x-should-retry`` or the error's
+    ``retryable``), else its code; an unkeyed one is retryable only for a code that
+    says nothing was admitted, unless the Gateway says not to retry. No failure is
+    retryable once the response has started.
     """
 
     supports_native_structured_output = True
+    serves_model_limits = True
 
     def __init__(
         self,
@@ -185,8 +296,13 @@ class GatewayProvider(ChatCompletionsProvider):
             raise ValueError(
                 "Gateway base_url must not contain credentials, a query, or a fragment."
             )
-        # The price-book lookup in flight for each Gateway URL and credential.
-        self._price_lookups: dict[tuple[str, str], asyncio.Future[PriceBook]] = {}
+        # The catalog lookup in flight for each Gateway URL and credential, shared by the
+        # price book and the served model limits.
+        self._catalog_lookups: dict[tuple[str, str], asyncio.Future[list[dict[str, Any]]]] = {}
+        # The served model limits, kept once a lookup has read them (None if it found none).
+        self._served_limits: ModelCatalog | None = None
+        self._served_limits_read = False
+        self._served_limits_failure_logged = False
 
     def preflight_native_structured_output_schema(self, json_schema: dict[str, Any]) -> None:
         from cayu.providers.openai import preflight_openai_native_structured_output_schema
@@ -339,17 +455,67 @@ class GatewayProvider(ChatCompletionsProvider):
         lookup, attempts and waits included. A shared lookup retries once for all
         of its callers.
         """
+        from cayu.providers._gateway_pricing import catalog_price_book
+
+        models = await self._catalog_models()
+        return catalog_price_book(models, url=f"{self.base_url.rstrip('/')}/models")
+
+    @detach_provider_call_traceback
+    async def served_model_catalog(self) -> ModelCatalog | None:
+        """The input and output limits the Gateway serves each model with.
+
+        Read on first call, through the same catalog lookup as ``price_book()`` (shared
+        with a lookup already in flight, retried and bounded the same way), and kept for
+        the provider's lifetime once read. Any earlier successful lookup, a price-book
+        read included, has already kept them, so this reads nothing new. Constructing the provider reads nothing. Each
+        served model's window is its ``max_input_tokens`` and its output limit its
+        ``max_output_tokens``; a model without both is left out, and a catalog with none
+        gives None. A failed lookup returns None and is not kept, so the next call looks
+        up again; the first failure is logged.
+        """
+        if self._served_limits_read:
+            return self._served_limits
+        from cayu.providers._gateway_pricing import catalog_model_limits
+
+        try:
+            models = await self._catalog_models()
+            # The lookup kept them unless its rows have none usable or are invalid.
+            if not self._served_limits_read:
+                self._keep_served_limits(catalog_model_limits(models))
+        except (ModelProviderError, ValueError) as exc:
+            if not self._served_limits_failure_logged:
+                self._served_limits_failure_logged = True
+                # Never credentials, response bodies or URLs.
+                logger.warning(
+                    "The Gateway's model limits could not be read (%s); context policies "
+                    "treat its models as unlisted until a later read succeeds.",
+                    type(exc).__name__,
+                )
+            return None
+        return self._served_limits
+
+    def _keep_served_limits(self, served: ModelCatalog | None) -> None:
+        if not self._served_limits_read:
+            self._served_limits, self._served_limits_read = served, True
+
+    async def _catalog_models(self) -> list[dict[str, Any]]:
+        """The Gateway's ``/v1/models`` rows, from a lookup shared with concurrent callers.
+
+        One caller's cancellation leaves the lookup running for the others. A finished
+        lookup is never reused, because the Gateway serves its catalog with
+        ``Cache-Control: no-store``; a failure reaches every current caller.
+        """
         key = (self.base_url, self.api_key)
-        lookup = self._price_lookups.get(key)
+        lookup = self._catalog_lookups.get(key)
         # A done lookup awaits its removal callback; it is finished, so it is not joined.
         if lookup is None or lookup.done() or lookup.get_loop() is not asyncio.get_running_loop():
-            lookup = asyncio.ensure_future(self._lookup_price_book())
-            self._price_lookups[key] = lookup
-            lookup.add_done_callback(partial(self._end_price_lookup, key))
+            lookup = asyncio.ensure_future(self._lookup_catalog())
+            self._catalog_lookups[key] = lookup
+            lookup.add_done_callback(partial(self._end_catalog_lookup, key))
         return await asyncio.shield(lookup)
 
-    async def _lookup_price_book(self) -> PriceBook:
-        from cayu.providers._gateway_pricing import catalog_price_book
+    async def _lookup_catalog(self) -> list[dict[str, Any]]:
+        from cayu.providers._gateway_pricing import catalog_model_limits
         from cayu.runtime.retry_policy import retry_decision
 
         policy = _LOOKUP_RETRY_POLICY
@@ -380,13 +546,19 @@ class GatewayProvider(ChatCompletionsProvider):
                 ):
                     raise
             else:
-                return catalog_price_book(models, url=f"{self.base_url.rstrip('/')}/models")
+                # Every successful lookup keeps the served limits, so a price-book read
+                # also serves the first context policy that needs them.
+                with suppress(ValueError):
+                    self._keep_served_limits(catalog_model_limits(models))
+                return models
             await asyncio.sleep(decision.delay_seconds)
             attempt += 1
 
-    def _end_price_lookup(self, key: tuple[str, str], lookup: asyncio.Future[PriceBook]) -> None:
-        if self._price_lookups.get(key) is lookup:
-            del self._price_lookups[key]
+    def _end_catalog_lookup(
+        self, key: tuple[str, str], lookup: asyncio.Future[list[dict[str, Any]]]
+    ) -> None:
+        if self._catalog_lookups.get(key) is lookup:
+            del self._catalog_lookups[key]
         if not lookup.cancelled():
             # Retrieved here so a failure every caller abandoned is not logged as unhandled.
             lookup.exception()
@@ -470,10 +642,11 @@ class GatewayPrices:
 
 
 async def _classify_lookup_failure(failure: ModelProviderError, response: httpx.Response) -> None:
-    """Classify a failed lookup as a model call's is: by the Gateway's error code.
+    """Classify a failed lookup as a keyed model call's is.
 
-    A GET is never a charge, so with no code the status decides, as for a keyed
-    model call. Only a bounded prefix of the body is read and none of it is kept.
+    The Gateway's own verdict (``x-should-retry`` or the error's ``retryable``)
+    decides, else its error code. A GET is never a charge, so with neither the
+    status decides. Only a bounded prefix of the body is read and none of it is kept.
     """
     body = bytearray()
     # The status stands if the body cannot be read; a dropped read must not make a
@@ -483,34 +656,55 @@ async def _classify_lookup_failure(failure: ModelProviderError, response: httpx.
             body.extend(chunk[: MAX_PROVIDER_ERROR_BODY_BYTES - len(body)])
             if len(body) >= MAX_PROVIDER_ERROR_BODY_BYTES:
                 break
-    code = None
+    code = retryable = None
     try:
         decoded = json.loads(body)
     except (ValueError, RecursionError):
         decoded = None
     if isinstance(decoded, dict) and isinstance(decoded.get("error"), Mapping):
         code = _chat_error_identity(decoded["error"])[1]
-    if code is not None:
+        if code is not None:
+            retryable = decoded["error"].get("retryable")
+    verdict = server_retry_verdict(should_retry_header(response), retryable)
+    if verdict is not None:
+        failure.retryable = verdict
+    elif code is not None:
         failure.retryable = code in _RETRYABLE_GATEWAY_CODES
 
 
 def _gateway_error_event(
     event: ModelStreamEvent, *, keyed: bool, started: bool
 ) -> ModelStreamEvent:
-    """Keep ``retryable`` only where another POST cannot become a second charge."""
+    """Keep ``retryable`` only where another POST cannot become a second charge.
+
+    A Gateway error's ``retryable`` is the Gateway's own verdict when it gave one
+    (``HttpxGatewayTransport`` sets it from ``x-should-retry`` and the error's
+    ``retryable``, for an error response and an error event in a stream alike), and
+    is absent when a Gateway code came without one.
+    """
     payload = dict(event.payload)
     code = payload.get("provider_error_code")
+    verdict = payload.get("retryable")
     if started:
         # Content arrived, so the Gateway admitted and ran the request.
         retryable = False
-    elif type(code) is str:
-        retryable = code in _RETRYABLE_GATEWAY_CODES
-        if code == "response_unavailable" and keyed:
-            payload["error"] = _RESPONSE_UNAVAILABLE_MESSAGE
     elif keyed:
-        # No Gateway answer (a dropped connection, a proxy error): a replay with the
-        # same key cannot run the request twice, so the ordinary verdict stands.
-        return event
+        if code == "response_unavailable":
+            payload["error"] = _RESPONSE_UNAVAILABLE_MESSAGE
+        if type(verdict) is bool:
+            # A retry with the same key replays or continues the request, never runs
+            # it twice, so the Gateway's verdict stands (admission_stale asks for one).
+            retryable = verdict
+        elif type(code) is str:
+            retryable = code in _RETRYABLE_GATEWAY_CODES
+        else:
+            # No Gateway answer (a dropped connection, a proxy error): a replay with the
+            # same key cannot run the request twice, so the ordinary verdict stands.
+            return event
+    elif type(code) is str:
+        # Without a key only a code that proves nothing ran may be sent again, and
+        # never when the Gateway says not to.
+        retryable = code in _RETRYABLE_GATEWAY_CODES and verdict is not False
     else:
         retryable = False
     payload["retryable"] = retryable

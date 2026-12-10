@@ -49,6 +49,8 @@ class UptimeMonitorDetail:
         last_result_at (datetime.datetime | None | Unset):
         last_up_at (datetime.datetime | None | Unset):
         last_down_at (datetime.datetime | None | Unset):
+        cert_expires_at (datetime.datetime | None | Unset): P5-075: when the HTTPS certificate expires, read once a day;
+            null until read.
         down_reason (UptimeMonitorDownReason | Unset): The open incident's enumerated cause; null when the monitor has
             no open incident. A code, never a sentence: the screen renders it. `tls` or `connection` on an https:// address
             is how an http-only site typed without a scheme fails, and the dashboard offers to watch the http:// address
@@ -74,6 +76,7 @@ class UptimeMonitorDetail:
     last_result_at: datetime.datetime | None | Unset = UNSET
     last_up_at: datetime.datetime | None | Unset = UNSET
     last_down_at: datetime.datetime | None | Unset = UNSET
+    cert_expires_at: datetime.datetime | None | Unset = UNSET
     down_reason: UptimeMonitorDownReason | Unset = UNSET
     summary: UptimeSummary | Unset = UNSET
     history: list[UptimeHistoryPoint] | Unset = UNSET
@@ -148,6 +151,14 @@ class UptimeMonitorDetail:
         else:
             last_down_at = self.last_down_at
 
+        cert_expires_at: None | str | Unset
+        if isinstance(self.cert_expires_at, Unset):
+            cert_expires_at = UNSET
+        elif isinstance(self.cert_expires_at, datetime.datetime):
+            cert_expires_at = self.cert_expires_at.isoformat()
+        else:
+            cert_expires_at = self.cert_expires_at
+
         down_reason: str | Unset = UNSET
         if not isinstance(self.down_reason, Unset):
             down_reason = self.down_reason.value
@@ -214,6 +225,8 @@ class UptimeMonitorDetail:
             field_dict["last_up_at"] = last_up_at
         if last_down_at is not UNSET:
             field_dict["last_down_at"] = last_down_at
+        if cert_expires_at is not UNSET:
+            field_dict["cert_expires_at"] = cert_expires_at
         if down_reason is not UNSET:
             field_dict["down_reason"] = down_reason
         if summary is not UNSET:
@@ -349,6 +362,23 @@ class UptimeMonitorDetail:
 
         last_down_at = _parse_last_down_at(d.pop("last_down_at", UNSET))
 
+        def _parse_cert_expires_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                cert_expires_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return cert_expires_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        cert_expires_at = _parse_cert_expires_at(d.pop("cert_expires_at", UNSET))
+
         _down_reason = d.pop("down_reason", UNSET)
         down_reason: UptimeMonitorDownReason | Unset
         if isinstance(_down_reason, Unset):
@@ -422,6 +452,7 @@ class UptimeMonitorDetail:
             last_result_at=last_result_at,
             last_up_at=last_up_at,
             last_down_at=last_down_at,
+            cert_expires_at=cert_expires_at,
             down_reason=down_reason,
             summary=summary,
             history=history,

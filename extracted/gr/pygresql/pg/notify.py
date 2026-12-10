@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import select
-from typing import TYPE_CHECKING, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from .core import Query
 from .error import db_error
+from .helpers import join_text
 
 if TYPE_CHECKING:
     from .db import DB
@@ -31,9 +33,10 @@ class NotificationHandler:
         the single argument to the callback function, and a timeout value
         in seconds (a floating point number denotes fractions of seconds).
         If it is absent or None, the callers will never time out.  If the
-        timeout is reached, the callback function will be called with a
-        single argument that is None.  If you set the timeout to zero,
-        the handler will poll notifications synchronously and return.
+        timeout is reached, the handler stops listening and the callback
+        function will be called with a single argument that is None.  If
+        you set the timeout to zero, the handler will poll notifications
+        synchronously and return.
 
         You can specify the name of the event that will be used to signal
         the handler to stop listening as stop_event. By default, it will
@@ -64,26 +67,30 @@ class NotificationHandler:
         """Start listening for the event and the stop event."""
         db = self.db
         if db and not self.listening:
-            db.query(f'listen "{self.event}"')
-            db.query(f'listen "{self.stop_event}"')
+            for event in (self.event, self.stop_event):
+                db.query('listen ' + db.escape_identifier(event))
             self.listening = True
 
     def unlisten(self) -> None:
         """Stop listening for the event and the stop event."""
         db = self.db
         if db and self.listening:
-            db.query(f'unlisten "{self.event}"')
-            db.query(f'unlisten "{self.stop_event}"')
+            for event in (self.event, self.stop_event):
+                db.query('unlisten ' + db.escape_identifier(event))
             self.listening = False
 
     def notify(self, db: DB | None = None, stop: bool = False,
-               payload: str | None = None) -> Query | None:
+               payload: str | bytes | None = None) -> Query | None:
         """Generate a notification.
 
-        Optionally, you can pass a payload with the notification.
+        Optionally, you can pass a payload with the notification. A payload
+        given as bytes is raw text in the client encoding.
 
         If you set the stop flag, a stop notification will be sent that
         will cause the handler to stop listening.
+
+        The notification is only sent while the handler is listening,
+        otherwise this method does nothing and returns None.
 
         Note: If the notification handler is running in another thread, you
         must pass a different database connection since PyGreSQL database
@@ -96,25 +103,27 @@ class NotificationHandler:
             if not db:
                 return None
         event = self.stop_event if stop else self.event
-        cmd = f'notify "{event}"'
+        parts: list[str | bytes] = ['notify ' + db.escape_identifier(event)]
         if payload:
-            cmd += f", '{payload}'"
-        return db.query(cmd)
+            if not isinstance(payload, (str, bytes)):
+                payload = str(payload)
+            parts.append(db.escape_literal(payload))
+        return db.query(join_text(parts, ', ', lambda: db.encoding))
 
     def __call__(self) -> None:
         """Invoke the notification handler.
 
         The handler is a loop that listens for notifications on the event
-        and stop event channels.  When either of these notifications are
+        and stop event channels.  When either of these notifications is
         received, its associated 'pid', 'event' and 'extra' (the payload
         passed with the notification) are inserted into its arg_dict
         dictionary and the callback is invoked with this dictionary as
         a single argument.  When the handler receives a stop event, it
-        stops listening to both events and return.
+        stops listening to both events and returns.
 
         In the special case that the timeout of the handler has been set
         to zero, the handler will poll all events synchronously and return.
-        If will keep listening until it receives a stop event.
+        It will keep listening until it receives a stop event.
 
         Note: If you run this loop in another thread, don't use the same
         database connection for database operations in the main thread.

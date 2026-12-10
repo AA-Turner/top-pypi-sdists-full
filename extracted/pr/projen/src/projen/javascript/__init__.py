@@ -1007,7 +1007,7 @@ class Bundler(
         banner: typing.Optional[builtins.str] = None,
         charset: typing.Optional["Charset"] = None,
         define: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-        esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+        esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
         executable: typing.Optional[builtins.bool] = None,
         footer: typing.Optional[builtins.str] = None,
         format: typing.Optional[builtins.str] = None,
@@ -2639,7 +2639,7 @@ class FakeTimers:
     def __init__(
         self,
         *,
-        advance_timers: typing.Optional[typing.Union[jsii.Number, builtins.bool]] = None,
+        advance_timers: typing.Optional[typing.Union[builtins.bool, jsii.Number]] = None,
         do_not_fake: typing.Optional[typing.Sequence[builtins.str]] = None,
         enable_globally: typing.Optional[builtins.bool] = None,
         legacy_fake_timers: typing.Optional[builtins.bool] = None,
@@ -2683,7 +2683,7 @@ class FakeTimers:
     @builtins.property
     def advance_timers(
         self,
-    ) -> typing.Optional[typing.Union[jsii.Number, builtins.bool]]:
+    ) -> typing.Optional[typing.Union[builtins.bool, jsii.Number]]:
         '''(experimental) If set to ``true`` all timers will be advanced automatically by 20 milliseconds every 20 milliseconds.
 
         A custom time delta may be provided by passing a number.
@@ -2693,7 +2693,7 @@ class FakeTimers:
         :stability: experimental
         '''
         result = self._values.get("advance_timers")
-        return typing.cast(typing.Optional[typing.Union[jsii.Number, builtins.bool]], result)
+        return typing.cast(typing.Optional[typing.Union[builtins.bool, jsii.Number]], result)
 
     @builtins.property
     def do_not_fake(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -3345,7 +3345,7 @@ class JestConfigOptions:
         *,
         additional_options: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
         automock: typing.Optional[builtins.bool] = None,
-        bail: typing.Optional[typing.Union[jsii.Number, builtins.bool]] = None,
+        bail: typing.Optional[typing.Union[builtins.bool, jsii.Number]] = None,
         cache_directory: typing.Optional[builtins.str] = None,
         clear_mocks: typing.Optional[builtins.bool] = None,
         collect_coverage: typing.Optional[builtins.bool] = None,
@@ -3368,7 +3368,7 @@ class JestConfigOptions:
         haste: typing.Optional[typing.Union["HasteConfig", typing.Dict[builtins.str, typing.Any]]] = None,
         inject_globals: typing.Optional[builtins.bool] = None,
         max_concurrency: typing.Optional[jsii.Number] = None,
-        max_workers: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+        max_workers: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
         module_directories: typing.Optional[typing.Sequence[builtins.str]] = None,
         module_file_extensions: typing.Optional[typing.Sequence[builtins.str]] = None,
         module_name_mapper: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[builtins.str]]]] = None,
@@ -3419,7 +3419,7 @@ class JestConfigOptions:
         watch_path_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
         watch_plugins: typing.Optional[typing.Sequence["WatchPlugin"]] = None,
         worker_graceful_exit_timeout: typing.Optional[jsii.Number] = None,
-        worker_idle_memory_limit: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+        worker_idle_memory_limit: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
         worker_threads: typing.Optional[builtins.bool] = None,
     ) -> None:
         '''
@@ -3775,7 +3775,7 @@ class JestConfigOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
-    def bail(self) -> typing.Optional[typing.Union[jsii.Number, builtins.bool]]:
+    def bail(self) -> typing.Optional[typing.Union[builtins.bool, jsii.Number]]:
         '''(experimental) By default, Jest runs all tests and produces all errors into the console upon completion.
 
         The bail config option can be used here to have Jest stop running tests after n failures.
@@ -3786,7 +3786,7 @@ class JestConfigOptions:
         :stability: experimental
         '''
         result = self._values.get("bail")
-        return typing.cast(typing.Optional[typing.Union[jsii.Number, builtins.bool]], result)
+        return typing.cast(typing.Optional[typing.Union[builtins.bool, jsii.Number]], result)
 
     @builtins.property
     def cache_directory(self) -> typing.Optional[builtins.str]:
@@ -4064,7 +4064,7 @@ class JestConfigOptions:
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
-    def max_workers(self) -> typing.Optional[typing.Union[builtins.str, jsii.Number]]:
+    def max_workers(self) -> typing.Optional[typing.Union[jsii.Number, builtins.str]]:
         '''(experimental) Specifies the maximum number of workers the worker-pool will spawn for running tests.
 
         In single run mode,
@@ -4077,7 +4077,7 @@ class JestConfigOptions:
         :stability: experimental
         '''
         result = self._values.get("max_workers")
-        return typing.cast(typing.Optional[typing.Union[builtins.str, jsii.Number]], result)
+        return typing.cast(typing.Optional[typing.Union[jsii.Number, builtins.str]], result)
 
     @builtins.property
     def module_directories(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -4745,7 +4745,7 @@ class JestConfigOptions:
     @builtins.property
     def worker_idle_memory_limit(
         self,
-    ) -> typing.Optional[typing.Union[builtins.str, jsii.Number]]:
+    ) -> typing.Optional[typing.Union[jsii.Number, builtins.str]]:
         '''(experimental) Specifies the memory limit for workers before they are recycled and is primarily a work-around for memory leaks.
 
         The limit can be specified as a percentage of system memory (e.g. ``0.5`` or ``"50%"``)
@@ -4756,7 +4756,7 @@ class JestConfigOptions:
         :stability: experimental
         '''
         result = self._values.get("worker_idle_memory_limit")
-        return typing.cast(typing.Optional[typing.Union[builtins.str, jsii.Number]], result)
+        return typing.cast(typing.Optional[typing.Union[jsii.Number, builtins.str]], result)
 
     @builtins.property
     def worker_threads(self) -> typing.Optional[builtins.bool]:
@@ -20759,11 +20759,11 @@ class PnpmWorkspaceYamlSchemaLinkWorkspacePackages(
 
     @builtins.property
     @jsii.member(jsii_name="value")
-    def value(self) -> typing.Union[builtins.str, builtins.bool]:
+    def value(self) -> typing.Union[builtins.bool, builtins.str]:
         '''
         :stability: experimental
         '''
-        return typing.cast(typing.Union[builtins.str, builtins.bool], jsii.get(self, "value"))
+        return typing.cast(typing.Union[builtins.bool, builtins.str], jsii.get(self, "value"))
 
 
 @jsii.enum(jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaLoglevel")
@@ -20901,11 +20901,11 @@ class PnpmWorkspaceYamlSchemaNoProxy(
 
     @builtins.property
     @jsii.member(jsii_name="value")
-    def value(self) -> typing.Union[builtins.str, builtins.bool]:
+    def value(self) -> typing.Union[builtins.bool, builtins.str]:
         '''
         :stability: experimental
         '''
-        return typing.cast(typing.Union[builtins.str, builtins.bool], jsii.get(self, "value"))
+        return typing.cast(typing.Union[builtins.bool, builtins.str], jsii.get(self, "value"))
 
 
 @jsii.data_type(
@@ -21370,11 +21370,11 @@ class PnpmWorkspaceYamlSchemaSaveWorkspaceProtocol(
 
     @builtins.property
     @jsii.member(jsii_name="value")
-    def value(self) -> typing.Union[builtins.str, builtins.bool]:
+    def value(self) -> typing.Union[builtins.bool, builtins.str]:
         '''
         :stability: experimental
         '''
-        return typing.cast(typing.Union[builtins.str, builtins.bool], jsii.get(self, "value"))
+        return typing.cast(typing.Union[builtins.bool, builtins.str], jsii.get(self, "value"))
 
 
 @jsii.data_type(
@@ -21855,11 +21855,11 @@ class PnpmWorkspaceYamlSchemaVerifyDepsBeforeRun(
 
     @builtins.property
     @jsii.member(jsii_name="value")
-    def value(self) -> typing.Union[builtins.str, builtins.bool]:
+    def value(self) -> typing.Union[builtins.bool, builtins.str]:
         '''
         :stability: experimental
         '''
-        return typing.cast(typing.Union[builtins.str, builtins.bool], jsii.get(self, "value"))
+        return typing.cast(typing.Union[builtins.bool, builtins.str], jsii.get(self, "value"))
 
 
 @jsii.data_type(
@@ -27305,7 +27305,7 @@ class Yarnrc(
         changeset_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
         checksum_behavior: typing.Optional["YarnChecksumBehavior"] = None,
         clone_concurrency: typing.Optional[jsii.Number] = None,
-        compression_level: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+        compression_level: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
         constraints_path: typing.Optional[builtins.str] = None,
         default_language_name: typing.Optional[builtins.str] = None,
         default_protocol: typing.Optional[builtins.str] = None,
@@ -27726,7 +27726,7 @@ class YarnrcOptions:
         changeset_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
         checksum_behavior: typing.Optional["YarnChecksumBehavior"] = None,
         clone_concurrency: typing.Optional[jsii.Number] = None,
-        compression_level: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+        compression_level: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
         constraints_path: typing.Optional[builtins.str] = None,
         default_language_name: typing.Optional[builtins.str] = None,
         default_protocol: typing.Optional[builtins.str] = None,
@@ -28310,13 +28310,13 @@ class YarnrcOptions:
     @builtins.property
     def compression_level(
         self,
-    ) -> typing.Optional[typing.Union[builtins.str, jsii.Number]]:
+    ) -> typing.Optional[typing.Union[jsii.Number, builtins.str]]:
         '''(experimental) https://yarnpkg.com/configuration/yarnrc#compressionLevel.
 
         :stability: experimental
         '''
         result = self._values.get("compression_level")
-        return typing.cast(typing.Optional[typing.Union[builtins.str, jsii.Number]], result)
+        return typing.cast(typing.Optional[typing.Union[jsii.Number, builtins.str]], result)
 
     @builtins.property
     def constraints_path(self) -> typing.Optional[builtins.str]:
@@ -29192,7 +29192,7 @@ class AddBundleOptions(BundlingOptions):
         banner: typing.Optional[builtins.str] = None,
         charset: typing.Optional["Charset"] = None,
         define: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-        esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+        esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
         executable: typing.Optional[builtins.bool] = None,
         footer: typing.Optional[builtins.str] = None,
         format: typing.Optional[builtins.str] = None,
@@ -29438,7 +29438,7 @@ class AddBundleOptions(BundlingOptions):
     @builtins.property
     def esbuild_args(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]]:
         '''(experimental) Build arguments to pass into esbuild.
 
         For example, to add the `--log-limit <https://esbuild.github.io/api/#log-limit>`_ flag::
@@ -29462,7 +29462,7 @@ class AddBundleOptions(BundlingOptions):
         :stability: experimental
         '''
         result = self._values.get("esbuild_args")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]], result)
 
     @builtins.property
     def executable(self) -> typing.Optional[builtins.bool]:
@@ -33700,7 +33700,7 @@ def _typecheckingstub__5b3fe067eb8c7b6b184c855eea4d40743f016f5de6e522e14523a7e76
     banner: typing.Optional[builtins.str] = None,
     charset: typing.Optional[Charset] = None,
     define: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-    esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+    esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
     executable: typing.Optional[builtins.bool] = None,
     footer: typing.Optional[builtins.str] = None,
     format: typing.Optional[builtins.str] = None,
@@ -33896,7 +33896,7 @@ def _typecheckingstub__31a0dd46abf45fc4e6701aa5424796361affd0e9c44ed0f9005dd4fe0
 
 def _typecheckingstub__aaf734f24ae0330cb97b53e1adbd8f9780e04b5ea6c050e1c917e21eb91baaea(
     *,
-    advance_timers: typing.Optional[typing.Union[jsii.Number, builtins.bool]] = None,
+    advance_timers: typing.Optional[typing.Union[builtins.bool, jsii.Number]] = None,
     do_not_fake: typing.Optional[typing.Sequence[builtins.str]] = None,
     enable_globally: typing.Optional[builtins.bool] = None,
     legacy_fake_timers: typing.Optional[builtins.bool] = None,
@@ -34021,7 +34021,7 @@ def _typecheckingstub__38439e86b40e7bc302e4faa48880e15ba8a10e5a2769a5b73cbf33a01
     *,
     additional_options: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
     automock: typing.Optional[builtins.bool] = None,
-    bail: typing.Optional[typing.Union[jsii.Number, builtins.bool]] = None,
+    bail: typing.Optional[typing.Union[builtins.bool, jsii.Number]] = None,
     cache_directory: typing.Optional[builtins.str] = None,
     clear_mocks: typing.Optional[builtins.bool] = None,
     collect_coverage: typing.Optional[builtins.bool] = None,
@@ -34044,7 +34044,7 @@ def _typecheckingstub__38439e86b40e7bc302e4faa48880e15ba8a10e5a2769a5b73cbf33a01
     haste: typing.Optional[typing.Union[HasteConfig, typing.Dict[builtins.str, typing.Any]]] = None,
     inject_globals: typing.Optional[builtins.bool] = None,
     max_concurrency: typing.Optional[jsii.Number] = None,
-    max_workers: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+    max_workers: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
     module_directories: typing.Optional[typing.Sequence[builtins.str]] = None,
     module_file_extensions: typing.Optional[typing.Sequence[builtins.str]] = None,
     module_name_mapper: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[builtins.str]]]] = None,
@@ -34095,7 +34095,7 @@ def _typecheckingstub__38439e86b40e7bc302e4faa48880e15ba8a10e5a2769a5b73cbf33a01
     watch_path_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
     watch_plugins: typing.Optional[typing.Sequence[WatchPlugin]] = None,
     worker_graceful_exit_timeout: typing.Optional[jsii.Number] = None,
-    worker_idle_memory_limit: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+    worker_idle_memory_limit: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
     worker_threads: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
@@ -36121,7 +36121,7 @@ def _typecheckingstub__b92a48df0fb86c0bb0ca2fc52f77733ece6a12ab360c8248f866d7bc1
     changeset_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
     checksum_behavior: typing.Optional[YarnChecksumBehavior] = None,
     clone_concurrency: typing.Optional[jsii.Number] = None,
-    compression_level: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+    compression_level: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
     constraints_path: typing.Optional[builtins.str] = None,
     default_language_name: typing.Optional[builtins.str] = None,
     default_protocol: typing.Optional[builtins.str] = None,
@@ -36226,7 +36226,7 @@ def _typecheckingstub__9ba41709eede66f73795f63493ccbdc1c1f0a5864300b00ac0050c78c
     changeset_ignore_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
     checksum_behavior: typing.Optional[YarnChecksumBehavior] = None,
     clone_concurrency: typing.Optional[jsii.Number] = None,
-    compression_level: typing.Optional[typing.Union[builtins.str, jsii.Number]] = None,
+    compression_level: typing.Optional[typing.Union[jsii.Number, builtins.str]] = None,
     constraints_path: typing.Optional[builtins.str] = None,
     default_language_name: typing.Optional[builtins.str] = None,
     default_protocol: typing.Optional[builtins.str] = None,
@@ -36330,7 +36330,7 @@ def _typecheckingstub__fda879bb1fe52a68839c7634ab5ab9f2cedf7154361c8a0487248d72b
     banner: typing.Optional[builtins.str] = None,
     charset: typing.Optional[Charset] = None,
     define: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-    esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+    esbuild_args: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
     executable: typing.Optional[builtins.bool] = None,
     footer: typing.Optional[builtins.str] = None,
     format: typing.Optional[builtins.str] = None,

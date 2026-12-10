@@ -2192,7 +2192,10 @@ def test_refused_policy_is_not_bypassed_when_the_title_is_unchanged():
     correctly refused."""
     from coord.agent import _slugify  # noqa: PLC0415
 
-    title = "Exactly the title this branch was named from"
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
     s = state(
         work_aid="w1",
         work_status="refused_policy",
@@ -2203,6 +2206,49 @@ def test_refused_policy_is_not_bypassed_when_the_title_is_unchanged():
     assert action.is_exit
     assert POLICY_REFUSAL_MARKER in action.message
     assert action.audit_event is None
+
+
+def test_refused_policy_is_bypassed_when_already_durably_rechecked():
+    """Once `work_premise_rechecked_at` is recorded against THIS assignment
+    id — whether by `coord drive-queue clear-refusal` or by `Driver._loop`
+    persisting an earlier automatic retarget bypass (see its own comment) —
+    a LATER poll of the SAME fossil row must bypass on that durable fact,
+    never re-deriving the live title-vs-branch staleness check from
+    scratch: the live check only ever answers for the poll it runs on, and
+    a later poll that still reads this row as the issue's latest work-like
+    assignment must not be able to re-block on an assignment that was
+    already cleared. Mirrors the identical `work_premise_rechecked_at`
+    fallback `needs_decomposition` already has below."""
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
+    from coord.agent import _slugify  # noqa: PLC0415
+
+    s = state(
+        work_aid="w1",
+        work_status="refused_policy",
+        # Branch matches the CURRENT title — a live re-check right now
+        # would read "unchanged" (not stale) on its own.
+        work_branch=f"issue-{ISSUE}-{_slugify(title)}",
+        issue_title=title,
+        work_finished_at=1000.0,
+        work_premise_rechecked_at=2000.0,
+        work_premise_rechecked_reason="automatic retarget bypass confirmed earlier",
+    )
+    action = step(s)
+    assert action.kind == RUN
+    assert action.command[0] == "assign"
+    assert action.audit_event is not None
+    event_type, summary, details = action.audit_event
+    assert event_type == "refused_policy_rechecked"
+    assert "w1" in summary
+    assert "automatic retarget bypass confirmed earlier" in summary
+    assert details["stale_assignment_id"] == "w1"
+    assert (
+        details["premise_rechecked_reason"]
+        == "automatic retarget bypass confirmed earlier"
+    )
 
 
 def test_refused_policy_still_blocking_distinguishes_uncertain_from_confident():
@@ -2226,7 +2272,10 @@ def test_refused_policy_still_blocking_distinguishes_uncertain_from_confident():
 
     from coord.agent import _slugify  # noqa: PLC0415
 
-    title = "Exactly the title this branch was named from"
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
     confident = step(
         state(
             work_aid="w1",
@@ -2239,6 +2288,47 @@ def test_refused_policy_still_blocking_distinguishes_uncertain_from_confident():
     assert confident.is_exit
     assert "could not confirm" not in confident.message.lower()
     assert "the next `coord drive` detects the retarget" in confident.message
+
+
+def test_refused_policy_retarget_hidden_by_40_char_slug_truncation_is_uncertain():
+    """#4376: `_slugify` truncates to 40 characters, so a retarget that only
+    rewords a title's TAIL — keeping its first ~40 slug characters intact —
+    produces the IDENTICAL branch name as the pre-retarget title. Comparing
+    branch strings alone (the original #2871 check) would then read this as
+    a confidently-unchanged title and let the stale refusal keep vetoing
+    dispatch forever, which is exactly the quadrafiles#52 incident this
+    issue reports. It must land in the `uncertain` bucket instead — safe
+    (still blocking) but honest that the live check could not actually
+    confirm "unchanged" — rather than a false-confident `is_stale=False`."""
+    from coord.agent import _slugify  # noqa: PLC0415
+
+    pre_retarget_title = (
+        "Port the file browser preview pane to the new quadraui widget "
+        "(blocked on quadraui#2871)"
+    )
+    retargeted_title = (
+        "Port the file browser preview pane to the new quadraui widget "
+        "(quadraui#2871 shipped)"
+    )
+    # Both titles collapse to the identical 40-char slug prefix.
+    assert _slugify(pre_retarget_title) == _slugify(retargeted_title)
+
+    action = step(
+        state(
+            work_aid="w1",
+            work_status="refused_policy",
+            work_branch=f"issue-{ISSUE}-{_slugify(pre_retarget_title)}",
+            issue_title=retargeted_title,
+            work_finished_at=1000.0,
+        )
+    )
+    assert action.is_exit, (
+        "uncertain must still block — the automatic bypass only fires on a "
+        "CONFIDENT retarget detection, never on an ambiguous one"
+    )
+    assert action.audit_event is None
+    assert "could not confirm" in action.message.lower()
+    assert "the next `coord drive` detects the retarget" not in action.message
 
 
 # ── refused_premise: #3164's distinct terminal shape ────────────────────────
@@ -2401,7 +2491,10 @@ def test_needs_decomposition_remedy_names_both_retarget_and_clear_refusal():
     (manual), alongside the original "decompose" instruction."""
     from coord.agent import _slugify  # noqa: PLC0415
 
-    title = "Exactly the title this branch was named from"
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
     action = step(
         state(
             work_aid="w1",
@@ -2452,7 +2545,10 @@ def test_needs_decomposition_is_not_bypassed_when_the_title_is_unchanged():
     split proposal the worker already reported (#3922's incident)."""
     from coord.agent import _slugify  # noqa: PLC0415
 
-    title = "Exactly the title this branch was named from"
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
     s = state(
         work_aid="w1",
         work_status="needs_decomposition",
@@ -2483,7 +2579,10 @@ def test_needs_decomposition_still_blocking_distinguishes_uncertain_from_confide
 
     from coord.agent import _slugify  # noqa: PLC0415
 
-    title = "Exactly the title this branch was named from"
+    # #4376: short enough that its slug is well under the 40-char
+    # truncation point — a CONFIDENT "unchanged" fixture, not an
+    # ambiguous one.
+    title = "Exactly the same title as before"
     confident = step(
         state(
             work_aid="w1",
@@ -3943,8 +4042,8 @@ def test_git_merge_verifier_triage_test_failure_no_config_is_none(tmp_path, monk
 def test_git_merge_verifier_triage_test_failure_repo_not_opted_in_is_none(
     tmp_path, monkeypatch
 ):
-    """#4100: a config IS present and the fleet switch is armed, but THIS
-    repo's own `board_doctor.triage` opt-in is still `False` (the default)
+    """#4100/#4357: a config IS present and the fleet switch is armed, but
+    THIS repo's own `board_doctor.triage` has been explicitly opted OUT
     — must behave exactly like "no config at all": the classifier never
     runs."""
     import coord.failure_triage as failure_triage
@@ -3965,6 +4064,7 @@ def test_git_merge_verifier_triage_test_failure_repo_not_opted_in_is_none(
     monkeypatch.setattr(failure_triage, "triage_failure", must_not_be_called)
     verifier = GitMergeVerifier(repo_path=str(tmp_path))
     cfg = make_config()
+    cfg.repo(REPO).board_doctor.triage = False
     assert cfg.repo(REPO).board_doctor.triage is False
     verifier.set_config(cfg)
     s = state(work_test_reason="3 failed")
@@ -8634,6 +8734,65 @@ def test_driver_exits_zero_on_a_verified_merge(driver_factory, capsys):
     driver = driver_factory([board(status="merged")])
     assert driver.run() == EXIT_OK
     assert "MERGED" in capsys.readouterr().out
+
+
+def test_driver_persists_the_retarget_bypass_so_a_later_poll_cannot_reblock(
+    driver_factory, monkeypatch,
+):
+    """End-to-end through `Driver.run()`: when `decide()`'s automatic
+    retarget bypass fires (`refused_policy_stale`), the loop must persist it
+    onto the SAME assignment id via `coord.state.mark_premise_rechecked` —
+    not just record it in the audit log — so a LATER poll that re-reads the
+    identical fossil row (because the dispatch this poll just made has not
+    yet produced a newer work-like row on the board) finds `work_premise_
+    rechecked_at` already set and bypasses on that durable fact instead of
+    re-deriving the live title-vs-branch check from scratch. `decide()`'s
+    own unit test
+    (`test_refused_policy_is_bypassed_when_already_durably_rechecked`)
+    covers the READ half of this; this covers the WRITE half actually firing
+    from the real loop."""
+    recorded_rechecks: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "coord.state.mark_premise_rechecked",
+        lambda assignment_id, reason: recorded_rechecks.append(
+            (assignment_id, reason)
+        ),
+    )
+    retargeted_title = "A completely different retargeted deliverable"
+    first = board(
+        status="refused_policy",
+        assignment_id="w1",
+        dispatched_at=1.0,
+        branch=f"issue-{ISSUE}-old-pre-retarget-title",
+    )
+    first["issues"] = [
+        {"repo_name": REPO, "number": ISSUE, "title": retargeted_title}
+    ]
+    # The bypass dispatch this poll makes (`fake_run` always returns rc=0,
+    # see `driver_factory`) never produces a NEW work-like row on the
+    # board — the second poll still reads the IDENTICAL `w1` fossil.
+    # Terminating the loop here (instead of looping on the same bypass
+    # forever) is `status="merged"`, which short-circuits before `decide()`
+    # ever re-reaches the `refused_policy` branch — this test is about
+    # whether the FIRST bypass persisted, not about a third poll.
+    second = board(
+        status="merged",
+        assignment_id="w1",
+        dispatched_at=1.0,
+        branch=f"issue-{ISSUE}-old-pre-retarget-title",
+    )
+    # `first` appears twice: `Driver._loop`'s own preflight read consumes
+    # index 0 before the poll loop starts (see
+    # `test_driver_drives_on_when_the_slice_merges_mid_run`'s identical
+    # convention), so index 1 is what the loop's FIRST iteration actually
+    # decides on.
+    driver = driver_factory([first, first, second])
+    assert driver.run() == EXIT_OK
+    assert recorded_rechecks
+    aid, reason = recorded_rechecks[0]
+    assert aid == "w1"
+    assert "w1" in reason
+    assert "retargeted" in reason.lower()
 
 
 def _mixed_fleet_drive_config() -> Config:

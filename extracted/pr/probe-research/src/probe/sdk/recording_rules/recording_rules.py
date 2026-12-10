@@ -195,6 +195,24 @@ def normalize(patterns: Any) -> tuple[str, ...]:
     return items
 
 
+def read_ignore_argument(patterns: Any) -> tuple[tuple[str, ...], tuple[Any, ...], bool]:
+    """``ignore=`` read leniently: its string patterns, the items that are not, and whether it is a list of patterns
+    at all (a string is one; a number is none). Read once: an iterator is spent. What the caller's own iterator raises
+    passes every SDK guard (`iter_callers`)."""
+    if patterns is None:
+        return (), (), True
+    if isinstance(patterns, str):
+        return (patterns,), (), True
+    from ..guard import iter_callers
+
+    try:
+        iterator = iter(patterns)
+    except TypeError:
+        return (), (), False
+    items = tuple(iter_callers(iterator))
+    return tuple(p for p in items if isinstance(p, str)), tuple(p for p in items if not isinstance(p, str)), True
+
+
 def _file_lines(path: str) -> list[str]:
     """The file's lines, at most ``MAX_FILE_BYTES``. Never blocks, never raises:
 

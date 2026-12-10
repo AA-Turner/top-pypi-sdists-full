@@ -66,10 +66,14 @@ def test_every_default_is_off_but_the_promoted_ones(no_features):
     # 2026-11-15 (Steve): momwire#1860's L1 and L2. L5 stays opt-in, and B1
     # is held back (its measured drift is over its declared bound).
     # 2026-11-28 (Steve, momwire#2187): bs2's kcl_nullspace.
+    # 2026-12-08 (Steve, momwire#2298): B1, the converged rule.
+    # 2026-12-09 (Steve, momwire#1173): the crossing table, size-scoped.
     assert {n for n, f in F.FEATURES.items() if f.default} == {
         "factored_columns",
         "height_sheet_recal",
         "kcl_nullspace",
+        "crossing_above_rule",
+        "crossing_cheb",
     }
 
 
@@ -77,15 +81,37 @@ def test_a_promoted_feature_meets_the_default_bar():
     # On by default only where it reaches every Python and drop-in route
     # (levels 1..macos), and only when it moves an answer no further than a
     # printout shows.
+    # One that corrects the default answer (`corrects`, momwire#2298) moves it
+    # by the old route's error, toward the converged answer: its drift is that
+    # error, past the bar by design, and it is never a pragma.
     for f in F.FEATURES.values():
         if f.default:
             assert f.reach >= F._level("macos"), f
-            assert f.drift <= F.DEFAULT_DRIFT_MAX, f
+            assert f.drift <= F.DEFAULT_DRIFT_MAX or f.corrects, f
             assert f.offer and f.kwarg, f
+        if f.corrects:
+            assert f.default and not f.pragma, f
+            assert not F.pragma_eligible(f.name), f
+
+
+def test_only_b1_corrects_the_default_answer():
+    # momwire#2298: the one promotion past DEFAULT_DRIFT_MAX, by the
+    # maintainer's call; another needs its own.
+    assert {n: f.corrects for n, f in F.FEATURES.items() if f.corrects} == {
+        "crossing_above_rule": 2298
+    }
+    assert F.FEATURES["crossing_above_rule"].drift > F.DEFAULT_DRIFT_MAX
 
 
 @pytest.mark.parametrize(
-    "name", ["factored_columns", "height_sheet_recal", "kcl_nullspace"]
+    "name",
+    [
+        "factored_columns",
+        "height_sheet_recal",
+        "kcl_nullspace",
+        "crossing_above_rule",
+        "crossing_cheb",
+    ],
 )
 def test_a_promoted_feature_is_turned_off_by_the_keyword_or_the_variable(
     no_features, name
@@ -259,9 +285,9 @@ def test_the_executables_levels_are_the_registrys():
 def test_a_basis_only_executable_feature_is_carried_and_names_a_basis():
     # `EXE_FEATURE_BASES`: a carried feature only one formulation's route
     # runs (crossing_anchors, razor2p's fill; nec5-bs2 shares its levels and
-    # refuses it). Each row names a carried feature and a basis
-    # an executable is built as (CMakeLists.txt's MW_EXE_BASIS_NAME, or the
-    # main's default).
+    # refuses it; crossing_cheb has a route on both, so no row). Each row
+    # names a carried feature and a basis an executable is built as
+    # (CMakeLists.txt's MW_EXE_BASIS_NAME, or the main's default).
     src = EXE_SOURCE.read_text(encoding="utf-8")
     table = re.search(
         r"const char \*const EXE_FEATURE_BASES\[\]\[2\] = \{(.*?)\n\};", src, re.S

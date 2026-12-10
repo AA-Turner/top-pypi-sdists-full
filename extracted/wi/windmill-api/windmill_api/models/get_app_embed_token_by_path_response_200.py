@@ -42,7 +42,7 @@ class GetAppEmbedTokenByPathResponse200:
         viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes and trust_prompt
             so the viewer can key its stored answer per person.
         trust_prompt (Union[Unset, None, GetAppEmbedTokenByPathResponse200TrustPrompt]): Set when the app runs with this
-            viewer's session and the viewer did not deploy its live version: 1.905.0 its code runs, or to open it isolated.
+            viewer's session and the viewer did not deploy its live version: 1.906.0 its code runs, or to open it isolated.
         icon (Union[Unset, GetAppEmbedTokenByPathResponse200Icon]): The icon an app's author picks: a Lucide icon on a
             color, or an uploaded image.
             An image carries `src` where the image itself is sent or read whole (create, update,
@@ -50,6 +50,8 @@ class GetAppEmbedTokenByPathResponse200:
             then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
             set the image the app stores under it: setting a Lucide icon keeps the stored image,
             and removing the icon (`null`) deletes it.
+        moved_to (Union[Unset, None, str]): On Windmill Cloud, asked for an anonymous app off the public app domain: the
+            domain the app is served from, and nothing else is set.
     """
 
     raw_app: bool
@@ -62,6 +64,7 @@ class GetAppEmbedTokenByPathResponse200:
     viewer_email: Union[Unset, None, str] = UNSET
     trust_prompt: Union[Unset, None, "GetAppEmbedTokenByPathResponse200TrustPrompt"] = UNSET
     icon: Union[Unset, "GetAppEmbedTokenByPathResponse200Icon"] = UNSET
+    moved_to: Union[Unset, None, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -90,6 +93,8 @@ class GetAppEmbedTokenByPathResponse200:
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
 
+        moved_to = self.moved_to
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -114,6 +119,8 @@ class GetAppEmbedTokenByPathResponse200:
             field_dict["trust_prompt"] = trust_prompt
         if icon is not UNSET:
             field_dict["icon"] = icon
+        if moved_to is not UNSET:
+            field_dict["moved_to"] = moved_to
 
         return field_dict
 
@@ -164,6 +171,8 @@ class GetAppEmbedTokenByPathResponse200:
         else:
             icon = GetAppEmbedTokenByPathResponse200Icon.from_dict(_icon)
 
+        moved_to = d.pop("moved_to", UNSET)
+
         get_app_embed_token_by_path_response_200 = cls(
             raw_app=raw_app,
             sandbox=sandbox,
@@ -175,6 +184,7 @@ class GetAppEmbedTokenByPathResponse200:
             viewer_email=viewer_email,
             trust_prompt=trust_prompt,
             icon=icon,
+            moved_to=moved_to,
         )
 
         get_app_embed_token_by_path_response_200.additional_properties = d

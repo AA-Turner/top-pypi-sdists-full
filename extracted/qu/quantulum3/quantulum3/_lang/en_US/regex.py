@@ -107,6 +107,9 @@ DIVISION_OPERATORS = {" per ", " a "}
 NEGATIVES = {"minus", "negative"}
 
 GROUPING_OPERATORS = {",", " "}
+# Grouping operators also used in India, in twos before the last three digits
+# for lakh and crore: 12,34,567
+INDIAN_GROUPING_OPERATORS = {","}
 DECIMAL_OPERATORS = {"."}
 
 DIGIT_WORDS = {word: str(digit) for digit, word in enumerate(UNITS[:10])}
@@ -132,13 +135,12 @@ TEXT_PATTERN = rf"""            # Pattern for extracting mixed digit-spelled num
 RANGES = {"to"}  # "and" in "between X and" will be converted to "to".
 UNCERTAINTIES = {"plus minus", "plus or minus"}
 
-CONJUNCTIONS = {"and", "or", "but"}
-
 POWERS = {"squared": 2, "cubed": 3}
 # Exponents of units are single digits up to 5 ("m2", "s-1", "m^4", "m²"), so
-# "R200" or "$5" after a number are no powers
+# "R200" or "$5" after a number are no powers. Nor is a digit after the mark
+# of a unit of a compound: 6'2" is 6 feet 2 inches, 51°4'30" 51 degrees 4
+# minutes 30 seconds of arc
 EXPONENTS_REGEX = (
-    r"(?:(?:\^?\-?[1-5¹²³⁴⁵](?![0-9{{superscripts}}]))?(?:\ (?:{powers}))?)".format(
-        powers="|".join(POWERS.keys())
-    )
+    r"(?:(?:(?<![{{marks}}])\^?\-?[1-5¹²³⁴⁵](?![0-9{{superscripts}}]))?"
+    r"(?:\ (?:{powers}))?)".format(powers="|".join(POWERS.keys()))
 )

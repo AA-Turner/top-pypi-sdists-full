@@ -12,6 +12,7 @@ from typing import BinaryIO, Callable
 
 from probe.foundation.durable.durable import file_lock, fsync_directory
 from probe.sdk.artifact.hashing import fingerprint
+from probe.sdk.delivery.journal.artifact_names.artifact_names import refuse_unsendable_name
 from probe.sdk.delivery.journal.contract import has_plain_names
 from probe.sdk.secret_gate import check_upload, read_source, strict_policy
 
@@ -111,6 +112,8 @@ class UploadQueueMixin:
         defer_scan: bool = False,
         verbatim: bool = False,
         lane: str | None = None,
+        coords: dict | None = None,
+        labels: dict | None = None,
     ) -> dict:
         """Queue a byte upload; returns ``{op_id, blob, size_bytes, staged, unstaged_reason}``.
 
@@ -120,8 +123,10 @@ class UploadQueueMixin:
         returns (``waiting`` True). ``verbatim`` refuses, never masks, a credential. ``blocking=False``
         does not hold the run's close. ``lane`` (optional on disk; an older drainer uses the run's)
         keeps an upload nothing is ordered after out of the run's lane, so its failures never hold
-        the run's other writes. DESIGN.md says why each exists."""
+        the run's other writes. ``coords``/``labels``: a run file's coordinate, sent with its presign (only when
+        set, so an older drainer reads the op as before). DESIGN.md says why each exists."""
         _refuse_after_removal()
+        refuse_unsendable_name({"upload": {"name": name}})  # every resend of it would be refused (T2)
         # scanning disabled: meta = default_scrub(meta)
         # `scrub_string`, not `scrub_text`: see `Client.upload`.
         # scanning disabled: name = scrub_string(name)
@@ -157,6 +162,10 @@ class UploadQueueMixin:
         }
         if verbatim:
             upload["verbatim"] = True
+        if coords:
+            upload["coords"] = coords
+        if labels:
+            upload["labels"] = labels
         # The strict policy keeps the full scan on the caller's thread, where it always was
         # (`read_upload_redacted`); only the quick check waits.
         if stage and defer_scan and not strict_policy():

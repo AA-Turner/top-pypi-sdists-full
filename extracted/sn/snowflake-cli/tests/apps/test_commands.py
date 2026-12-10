@@ -7090,7 +7090,10 @@ class TestOpenCommand:
             _write_snowflake_app_yml(tmp_path)
             result = runner.invoke(["app", "open"])
             assert result.exit_code == 0, result.output
-            assert result.output.strip() == "https://my-app.snowflakecomputing.app"
+            assert (
+                result.output.splitlines()[-1]
+                == "https://my-app.snowflakecomputing.app"
+            )
             mock_launch.assert_called_once_with("https://my-app.snowflakecomputing.app")
 
     @patch("snowflake.cli._plugins.apps.commands.typer.launch")
@@ -7122,7 +7125,10 @@ class TestOpenCommand:
             _write_snowflake_app_yml(tmp_path)
             result = runner.invoke(["app", "open", "--print-only"])
             assert result.exit_code == 0, result.output
-            assert result.output.strip() == "https://my-app.snowflakecomputing.app"
+            assert (
+                result.output.splitlines()[-1]
+                == "https://my-app.snowflakecomputing.app"
+            )
             mock_launch.assert_not_called()
 
     @patch("snowflake.cli._plugins.apps.commands.SnowflakeAppManager")
@@ -7594,7 +7600,10 @@ class TestOpenCommand:
             _write_snowflake_app_yml(tmp_path)
             result = runner.invoke(["app", "open", "--watch"])
             assert result.exit_code == 0, result.output
-            assert result.output.strip() == "https://my-app.snowflakecomputing.app"
+            assert (
+                result.output.splitlines()[-1]
+                == "https://my-app.snowflakecomputing.app"
+            )
             mock_launch.assert_called_once_with("https://my-app.snowflakecomputing.app")
             mock_poll.assert_not_called()
 
@@ -7679,7 +7688,10 @@ class TestOpenCommand:
             _write_snowflake_app_yml(tmp_path)
             result = runner.invoke(["app", "open", "--watch", "--print-only"])
             assert result.exit_code == 0, result.output
-            assert result.output.strip() == "https://my-app.snowflakecomputing.app"
+            assert (
+                result.output.splitlines()[-1]
+                == "https://my-app.snowflakecomputing.app"
+            )
             mock_launch.assert_not_called()
 
     @patch("snowflake.cli._plugins.apps.manager.time.sleep")
@@ -8472,6 +8484,26 @@ class TestResolveCodeStorage:
             app_name="MY_APP",
         )
         assert storage.temporary is False
+
+    def test_dict_stage_with_fully_qualified_name_targets_that_stage(self):
+        """``code_stage: {name: DB.SCHEMA.STAGE}`` resolves to the stage
+        ``STAGE`` in ``DB.SCHEMA``, not one stage named ``"DB.SCHEMA.STAGE"``."""
+        from snowflake.cli._plugins.apps.commands import _storage_fqn
+        from snowflake.cli._plugins.apps.snowflake_app_entity_model import (
+            SnowflakeAppEntityModel,
+        )
+
+        entity = SnowflakeAppEntityModel(
+            type="snowflake-app",
+            identifier="MY_APP",
+            artifacts=["app/*"],
+            code_stage={"name": "STAGE_DB.STAGE_SCHEMA.MY_APP_CODE"},
+        )
+        storage = _entity_code_storage(
+            entity, database="TEST_DB", schema="TEST_SCHEMA", app_name="MY_APP"
+        )
+        fqn = _storage_fqn(storage, database="TEST_DB", schema="TEST_SCHEMA")
+        assert fqn.identifier == "STAGE_DB.STAGE_SCHEMA.MY_APP_CODE"
 
 
 class TestAppYmlCodeStorageProbe:

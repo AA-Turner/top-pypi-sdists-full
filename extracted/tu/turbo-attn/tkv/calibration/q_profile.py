@@ -50,17 +50,26 @@ def capture_hf_query_profile(
 ) -> Iterator[None]:
     "Capture post-RoPE Q during HF attention calls and restore patched functions on exit."
     wanted = set(layer_ids)
+    mods = _hf_attention_modules(model, wanted)
+    cfg = getattr(model, "config", None)
+    text_cfg = cfg.get_text_config() if hasattr(cfg, "get_text_config") else cfg
+    num_loops = max(1, int(getattr(text_cfg, "num_loops", 1) or 1))
+    num_phys = len(mods) if num_loops > 1 else 0
+    call_counts: dict[int, int] = {}
 
     def wrap(fn):
         def tapped(module, query, *args, **kwargs):
             idx = getattr(module, "layer_idx", None)
+            if idx is not None and num_loops > 1 and num_phys > 0 and idx < num_phys:
+                loop_idx = call_counts.get(idx, 0) % num_loops
+                call_counts[idx] = loop_idx + 1
+                idx = loop_idx * num_phys + idx
             if idx in wanted:
                 profile.add(idx, query)
             return fn(module, query, *args, **kwargs)
 
         return tapped
 
-    mods = _hf_attention_modules(model, wanted)
     impls = {m.config._attn_implementation for m in mods} - {"eager", None}
     py_modules = {sys.modules[type(m).__module__] for m in mods}
 

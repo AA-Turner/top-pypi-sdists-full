@@ -9,3 +9,4 @@ class ConversationType(Enum):
     STARTUP = "startup"
     PARTNER = "partner"
     SPONSORSHIP = "sponsorship"
+    MCP = "mcp"

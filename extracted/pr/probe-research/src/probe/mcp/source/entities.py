@@ -8,6 +8,7 @@ from ...sdk.artifact.anchors import Anchor
 from ...shared.reads.search_contract import EntityType
 from ..delivery.context import current_delivery, document_hint, source_changed
 from probe.mcp.source.catalog import _CATALOG_DETAIL_ROUTES, dataset_ref_problem
+from probe.foundation.agent_command import AGENT_COMMAND
 
 #: A retired ref kind, kept ONLY so `get()` can tell a caller the surface is
 #: gone instead of failing as a malformed id. The literal string is load-bearing
@@ -36,7 +37,7 @@ _RETIRED_REF_DETAIL = (
     "Per-entity notes "
     'live on the entity itself: get_entity(ref="project:<id>", view="notes"). '
     "If your instructions still tell you to start there, they are "
-    "out of date -- update Probe (`npx -y probe-research update --json`) to "
+    f"out of date -- update Probe (`{AGENT_COMMAND} update --json`) to "
     "refresh them."
 )
 _INDEX_SLUG = "contents"

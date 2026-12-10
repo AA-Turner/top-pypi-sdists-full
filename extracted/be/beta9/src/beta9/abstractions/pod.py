@@ -390,10 +390,10 @@ class Pod(RunnerAbstraction, DeployableMixin):
         ):
             return {}, False
 
-        terminal.header("Deploying")
-        deploy_response: DeployStubResponse = self.gateway_stub.deploy_stub(
-            DeployStubRequest(stub_id=self.stub_id, name=self.name, rollout=rollout)
-        )
+        with terminal.progress("Deploying"):
+            deploy_response: DeployStubResponse = self.gateway_stub.deploy_stub(
+                DeployStubRequest(stub_id=self.stub_id, name=self.name, rollout=rollout)
+            )
 
         self.deployment_id = deploy_response.deployment_id
         invoke_url = deploy_response.invoke_url

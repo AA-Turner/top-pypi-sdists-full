@@ -100,12 +100,14 @@ class TerminalMixin:
         accounting: dict | None = None,
         deferred: bool = True,
         should_beat: bool = True,
+        should_warn: bool = True,
         is_end_named: bool = False,
     ) -> dict:
         """Journal the terminal PATCH behind this run's queued ops. ``deferred=False``: a close
         `finish()` then waits on (it is not marked `probe_finish.deferred`). ``should_beat=False``: a leased
-        handle skips its draining beat (a spent limit's sliver goes to the direct close). ``is_end_named``: a person
-        chose ``ended_at`` (`set_status`)."""
+        handle skips its draining beat (a spent limit's sliver goes to the direct close). ``should_warn=False``: a
+        caller that says an unrecorded close itself (`probe run end`) gets its reason as ``why``, with no warning.
+        ``is_end_named``: a person chose ``ended_at`` (`set_status`)."""
         # Behind the open's snapshot writes too: an interrupted close may get here before
         # `_close_finalize` settled them, so shut that gate now, without waiting (plan O3).
         self._settle_open_snapshot(time.monotonic())
@@ -157,13 +159,14 @@ class TerminalMixin:
             # script at its last line. Say so; the run stays open until the
             # server's reaper closes it, and whatever data IS queued is still
             # handed to the worker below.
-            _diagnostics.warn(
-                f"probe: run {self.id} could not be closed: the server did not take "
-                f"its last {pending_count} write(s) in time and the outbox cannot "
-                f"record the close ({_diagnostics.describe(exc)}). The server will "
-                "close the run when it goes quiet. See `probe outbox status`.",
-                stacklevel=3,
-            )
+            if should_warn:
+                _diagnostics.warn(
+                    f"probe: run {self.id} could not be closed: the server did not take "
+                    f"its last {pending_count} write(s) in time and the outbox cannot "
+                    f"record the close ({_diagnostics.describe(exc)}). The server will "
+                    "close the run when it goes quiet. See `probe outbox status`.",
+                    stacklevel=3,
+                )
             try:
                 self._client.hand_off_delivery()
             except Exception:  # noqa: BLE001
@@ -173,6 +176,7 @@ class TerminalMixin:
                 "delivered": 0,
                 "remaining": pending_count,
                 "close_unrecorded": True,
+                "why": _diagnostics.describe(exc),
             }
         # The in-process exporter dies with this (exiting) process; hand the
         # journal to the crash-surviving detached worker instead. One shared

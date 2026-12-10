@@ -29,6 +29,7 @@ class FunctionInfo(BaseModel):
     """
     FunctionInfo
     """ # noqa: E501
+    browse_only: Optional[StrictBool] = Field(default=None, description="True when the response contains only discovery metadata authorized by BROWSE.")
     name: Optional[StrictStr] = Field(default=None, description="Name of function, relative to parent schema.")
     catalog_name: Optional[StrictStr] = Field(default=None, description="Name of parent catalog.")
     schema_name: Optional[StrictStr] = Field(default=None, description="Name of parent schema relative to its parent catalog.")
@@ -55,7 +56,7 @@ class FunctionInfo(BaseModel):
     updated_by: Optional[StrictStr] = Field(default=None, description="Username of user who last modified function.")
     function_id: Optional[StrictStr] = Field(default=None, description="Id of Function, relative to parent schema.")
     external_language: Optional[StrictStr] = Field(default=None, description="External language of the function.")
-    __properties: ClassVar[List[str]] = ["name", "catalog_name", "schema_name", "input_params", "data_type", "full_data_type", "return_params", "routine_body", "routine_definition", "routine_dependencies", "parameter_style", "is_deterministic", "sql_data_access", "is_null_call", "security_type", "specific_name", "comment", "properties", "full_name", "owner", "created_at", "created_by", "updated_at", "updated_by", "function_id", "external_language"]
+    __properties: ClassVar[List[str]] = ["browse_only", "name", "catalog_name", "schema_name", "input_params", "data_type", "full_data_type", "return_params", "routine_body", "routine_definition", "routine_dependencies", "parameter_style", "is_deterministic", "sql_data_access", "is_null_call", "security_type", "specific_name", "comment", "properties", "full_name", "owner", "created_at", "created_by", "updated_at", "updated_by", "function_id", "external_language"]
 
     @field_validator('routine_body')
     def routine_body_validate_enum(cls, value):
@@ -157,6 +158,7 @@ class FunctionInfo(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "browse_only": obj.get("browse_only"),
             "name": obj.get("name"),
             "catalog_name": obj.get("catalog_name"),
             "schema_name": obj.get("schema_name"),

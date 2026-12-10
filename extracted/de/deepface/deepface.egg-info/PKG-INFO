@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: deepface
-Version: 0.0.105
+Version: 0.0.106
 Summary: A Lightweight Face Recognition and Facial Attribute Analysis Framework (Age, Gender, Emotion, Race) for Python
 Home-page: https://github.com/serengil/deepface
 Author: Sefik Ilkin Serengil
@@ -10,12 +10,13 @@ Platform: UNKNOWN
 Classifier: Programming Language :: Python :: 3
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.8
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 Provides-Extra: tensorflow
 Provides-Extra: pytorch
 Provides-Extra: api
 Provides-Extra: grpc
+Provides-Extra: mcp
 Provides-Extra: cli
 Provides-Extra: pandas
 License-File: LICENSE
@@ -72,7 +73,7 @@ DeepFace is a lightweight [face recognition](https://sefiks.com/2018/08/06/deep-
 
 The easiest way to install deepface is to download it from [`PyPI`](https://pypi.org/project/deepface/). It's going to install the library itself and its prerequisites as well.
 
-DeepFace is framework agnostic: it can run on top of **ONNX Runtime** (default), **TensorFlow** or **PyTorch**. ONNX Runtime keeps the install lightweight (a few hundred MB), whereas TensorFlow and PyTorch typically add one to several GB, so install the `tensorflow` or `pytorch` extra only if you prefer one of those frameworks.
+DeepFace is framework agnostic: it can run on top of **ONNX Runtime**, **TensorFlow** or **PyTorch**. ONNX keeps the install lightweight (a few hundred MB), whereas TensorFlow and PyTorch typically add one to several GB. See the [`backend engine benchmark`](https://github.com/serengil/deepface/tree/master/experiments/engines) for more details.
 
 ```shell
 # runs deepface on onnxruntime by default
@@ -339,7 +340,7 @@ cd scripts && ./dockerize.sh
 
 <p align="center"><img src="https://raw.githubusercontent.com/serengil/deepface/master/icon/deepface-api.jpg" width="90%"></p>
 
-Face verification, facial attribute analysis, vector representation and register & search functions are covered in the API. The API accepts images as file uploads (via form data), or as exact image paths, URLs, or base64-encoded strings (via either JSON or form data).
+Face verification, facial attribute analysis, vector representation and register, search & identify functions are covered in the API. The API accepts images as file uploads (via form data), or as exact image paths, URLs, or base64-encoded strings (via either JSON or form data).
 
 ```shell
 $ curl -X POST http://localhost:5005/represent \
@@ -356,6 +357,9 @@ $ curl -X POST http://localhost:5005/register \
 
 $ curl -X POST http://localhost:5005/search \
    -d '{"img":"img1.jpg", "model_name":"Facenet"}'
+
+$ curl -X POST http://localhost:5005/identify \
+   -d '{"img":"img1.jpg", "identity_id":"17", "model_name":"Facenet"}'
 ```
 
 **gRPC API**
@@ -390,6 +394,53 @@ with open("img2.jpg", "rb") as f:
 
 response = stub.Verify(deepface_pb2.VerifyRequest(img1=img1, img2=img2))
 result = MessageToDict(response.result)
+```
+
+**MCP Server**
+
+DeepFace can be served as a [Model Context Protocol](https://modelcontextprotocol.io) server as well, so AI assistants such as Claude can verify, analyze, represent and find faces. Models are loaded on first use and stay in memory, so later calls skip the cold start.
+
+```shell
+# install mcp dependencies
+$ pip install -e ".[mcp]"  # or pip install "deepface[mcp]"
+
+# run the mcp server over stdio, as local clients launch it
+$ deepface-mcp
+
+# or serve it over http
+$ deepface-mcp --transport streamable-http --host 0.0.0.0 --port 8000
+```
+
+To use it in a local client such as Claude Desktop, add it to the client's mcp configuration:
+
+```json
+{
+  "mcpServers": {
+    "deepface": {
+      "command": "deepface-mcp"
+    }
+  }
+}
+```
+
+In Claude Code, `claude mcp add deepface -- deepface-mcp` does the same. Images can be passed as URLs, base64-encoded strings with or without the `data:image/...;base64,` prefix, or exact paths of files on the machine the server runs on.
+
+To build models on startup instead of on first use, list them in `DEEPFACE_FACE_RECOGNITION_MODELS` and `DEEPFACE_FACE_DETECTION_MODELS`, comma separated, as in the REST API.
+
+The server offers `verify`, `analyze`, `represent` and `find`, and `register`, `search`, `identify` and `build_index` for a database. As in the REST API, the database is configured with environment variables, so its credentials never pass through the assistant:
+
+```json
+{
+  "mcpServers": {
+    "deepface": {
+      "command": "deepface-mcp",
+      "env": {
+        "DEEPFACE_DATABASE_TYPE": "postgres",
+        "DEEPFACE_CONNECTION_DETAILS": "postgresql://user:password@localhost:5432/deepface"
+      }
+    }
+  }
+}
 ```
 
 **DeepFace Cloud** - [`Demo`](https://youtu.be/5o7ezk0MMqM)
@@ -452,8 +503,8 @@ Also, if you use deepface in your GitHub projects, please add `deepface` in the 
 
 DeepFace is licensed under the MIT License - see [`LICENSE`](https://github.com/serengil/deepface/blob/master/LICENSE) for more details.
 
-DeepFace wraps some external face recognition models: [VGG-Face](http://www.robots.ox.ac.uk/~vgg/software/vgg_face/), [Facenet](https://github.com/davidsandberg/facenet/blob/master/LICENSE.md) (both 128d and 512d), [OpenFace](https://github.com/iwantooxxoox/Keras-OpenFace/blob/master/LICENSE), [DeepFace](https://github.com/swghosh/DeepFace), [DeepID](https://github.com/Ruoyiran/DeepID/blob/master/LICENSE.md), [ArcFace](https://github.com/leondgarse/Keras_insightface/blob/master/LICENSE), [Dlib](https://github.com/davisking/dlib/blob/master/dlib/LICENSE.txt), [SFace](https://github.com/opencv/opencv_zoo/blob/master/models/face_recognition_sface/LICENSE), [GhostFaceNet](https://github.com/HamadYA/GhostFaceNets/blob/main/LICENSE) and
-[Buffalo_L](https://github.com/deepinsight/insightface/blob/master/README.md). Besides, age, gender and race / ethnicity models were trained on the backbone of VGG-Face with transfer learning. Similarly, DeepFace wraps many face detectors: [OpenCv](https://github.com/opencv/opencv/blob/4.x/LICENSE), [Ssd](https://github.com/opencv/opencv/blob/master/LICENSE), [Dlib](https://github.com/davisking/dlib/blob/master/LICENSE.txt), MtCnn ([TensorFlow](https://github.com/ipazc/mtcnn/blob/master/LICENSE), [PyTorch](https://github.com/timesler/facenet-pytorch/blob/master/LICENSE.md) and [ONNX](https://github.com/timesler/facenet-pytorch/blob/master/LICENSE.md) implementations), [RetinaFace](https://github.com/serengil/retinaface/blob/master/LICENSE), [MediaPipe](https://github.com/google/mediapipe/blob/master/LICENSE), [YuNet](https://github.com/ShiqiYu/libfacedetection/blob/master/LICENSE), Yolo ([PyTorch](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) and [ONNX](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) implementations, with face weights of [yolov8-face](https://github.com/derronqi/yolov8-face/blob/main/LICENSE) and [yolo-face](https://github.com/akanametov/yolo-face/blob/main/LICENSE)) and [CenterFace](https://github.com/Star-Clouds/CenterFace/blob/master/LICENSE). Finally, DeepFace is optionally using [face anti spoofing](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/LICENSE) to determine the given images are real or fake. License types will be inherited when you intend to utilize those models. Please check the license types of those models for production purposes.
+DeepFace wraps face recognition models: [VGG-Face](http://www.robots.ox.ac.uk/~vgg/software/vgg_face/), [Facenet](https://github.com/davidsandberg/facenet/blob/master/LICENSE.md) (both 128d and 512d), [OpenFace](https://github.com/iwantooxxoox/Keras-OpenFace/blob/master/LICENSE), [DeepFace](https://github.com/swghosh/DeepFace), [DeepID](https://github.com/Ruoyiran/DeepID/blob/master/LICENSE.md), [ArcFace](https://github.com/leondgarse/Keras_insightface/blob/master/LICENSE), [Dlib](https://github.com/davisking/dlib/blob/master/dlib/LICENSE.txt), [SFace](https://github.com/opencv/opencv_zoo/blob/master/models/face_recognition_sface/LICENSE), [GhostFaceNet](https://github.com/HamadYA/GhostFaceNets/blob/main/LICENSE) and
+[Buffalo_L](https://github.com/deepinsight/insightface/blob/master/README.md); facial attribute analysis models: [age, gender](https://data.vision.ee.ethz.ch/cvl/rrothe/imdb-wiki/) and [race & ethnicity](https://github.com/joojs/fairface), trained on the backbone of [VGG-Face](http://www.robots.ox.ac.uk/~vgg/software/vgg_face/) with transfer learning, and [emotion](https://www.kaggle.com/datasets/msambare/fer2013); face detectors: [OpenCv](https://github.com/opencv/opencv/blob/4.x/LICENSE), [Ssd](https://github.com/opencv/opencv/blob/master/LICENSE), [Dlib](https://github.com/davisking/dlib/blob/master/LICENSE.txt), MtCnn ([TensorFlow](https://github.com/ipazc/mtcnn/blob/master/LICENSE), [PyTorch](https://github.com/timesler/facenet-pytorch/blob/master/LICENSE.md) and [ONNX](https://github.com/timesler/facenet-pytorch/blob/master/LICENSE.md) implementations), [RetinaFace](https://github.com/serengil/retinaface/blob/master/LICENSE), [MediaPipe](https://github.com/google/mediapipe/blob/master/LICENSE), [YuNet](https://github.com/ShiqiYu/libfacedetection/blob/master/LICENSE), Yolo ([PyTorch](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) and [ONNX](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) implementations, with face weights of [yolov8-face](https://github.com/derronqi/yolov8-face/blob/main/LICENSE) and [yolo-face](https://github.com/akanametov/yolo-face/blob/main/LICENSE)) and [CenterFace](https://github.com/Star-Clouds/CenterFace/blob/master/LICENSE); and face anti-spoofing models: [FasNet](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/LICENSE). License types will be inherited when you intend to utilize those models. Please check the license types of those models and their training datasets for production purposes.
 
 DeepFace [logo](https://thenounproject.com/term/face-recognition/2965879/) is created by [Adrien Coquet](https://thenounproject.com/coquet_adrien/) and it is licensed under [Creative Commons: By Attribution 3.0 License](https://creativecommons.org/licenses/by/3.0/).
 

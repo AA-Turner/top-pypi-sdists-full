@@ -20,6 +20,8 @@ pub(crate) mod range_work {
         pub segments: usize,
         pub segment_rows: usize,
         pub generic_columns: usize,
+        /// Lane arrays built from a view's uniform tail.
+        pub tail_arrays: usize,
         pub null_arrays: usize,
         pub null_slots: usize,
         pub provider_requests: [usize; 4],
@@ -73,7 +75,19 @@ pub(crate) struct RangeTail {
     pub(crate) right_tail: Vec<LiteralValue>,
     pub(crate) bottom_tail: Vec<LiteralValue>,
     pub(crate) corner_tail: LiteralValue,
+    /// The array text budget
+    /// (`ScratchResourceBudget::materialized_array_text_bytes`) of the
+    /// builder that produced the view, [`NO_TAIL_TEXT_BUDGET`] when none. The
+    /// builder charges each tail value once, however many cells it stands
+    /// for; a dense copy of the view is refused when the tails, written into
+    /// every cell they stand for, are over it
+    /// ([`RangeView::tail_text_error`]).
+    pub(crate) text_budget: u64,
 }
+
+/// [`RangeTail::text_budget`] of a tail no builder budgeted: no copy can hold
+/// `u64::MAX` bytes of text, so it is no limit.
+pub(crate) const NO_TAIL_TEXT_BUDGET: u64 = u64::MAX;
 
 impl RangeTail {
     #[inline]
@@ -124,6 +138,8 @@ fn tail_numbers_array(
     len: usize,
     date_system: DateSystem,
 ) -> Arc<arrow_array::Float64Array> {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(v) => match range_numeric_value(v, date_system) {
             Some(n) => Arc::new(arrow_array::Float64Array::from(vec![n; len])),
@@ -143,6 +159,8 @@ fn tail_numbers_array(
 }
 
 fn tail_booleans_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array::BooleanArray> {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(LiteralValue::Boolean(b)) => {
             Arc::new(arrow_array::BooleanArray::from(vec![*b; len]))
@@ -162,6 +180,8 @@ fn tail_booleans_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array::Boo
 }
 
 fn tail_text_array(vals: TailValues<'_>, len: usize) -> arrow_array::ArrayRef {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(LiteralValue::Text(t)) => {
             Arc::new(arrow_array::StringArray::from(vec![t.as_str(); len]))
@@ -181,6 +201,8 @@ fn tail_text_array(vals: TailValues<'_>, len: usize) -> arrow_array::ArrayRef {
 }
 
 fn tail_lowered_text_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array::StringArray> {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(LiteralValue::Text(t)) => {
             let lowered = t.to_lowercase();
@@ -201,6 +223,8 @@ fn tail_lowered_text_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array:
 }
 
 fn tail_errors_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array::UInt8Array> {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(LiteralValue::Error(e)) => {
             let code = arrow_store::map_error_code(e.kind);
@@ -237,6 +261,8 @@ fn tail_type_tag(v: &LiteralValue) -> u8 {
 }
 
 fn tail_type_tags_array(vals: TailValues<'_>, len: usize) -> Arc<arrow_array::UInt8Array> {
+    #[cfg(test)]
+    range_work::record(|w| w.tail_arrays += 1);
     match vals {
         TailValues::Constant(v) => {
             Arc::new(arrow_array::UInt8Array::from(vec![tail_type_tag(v); len]))
@@ -644,6 +670,7 @@ impl<'a> RangeView<'a> {
                 right_tail,
                 bottom_tail,
                 corner_tail,
+                text_budget: NO_TAIL_TEXT_BUDGET,
             }))
         };
         RangeView {
@@ -845,22 +872,81 @@ impl<'a> RangeView<'a> {
         self
     }
 
-    /// `#NUM!` when this view has more cells than its materialisation budget
-    /// allows. Call once before copying the view into a dense array.
+    /// `#NUM!` when a dense copy of this view is over its materialisation
+    /// budgets: more cells than the cell budget allows, or uniform tails whose
+    /// text, copied into every cell they stand for, is over the array text
+    /// budget they were built under (see [`Self::tail_text_error`]). Call
+    /// once before copying the view into a dense array.
     #[inline]
     pub(crate) fn materialization_error(&self) -> Option<ExcelError> {
+        self.cell_materialization_error()
+            .or_else(|| self.tail_text_error())
+    }
+
+    /// `#NUM!` when this view has more cells than its materialisation budget
+    /// allows: the check for a walk that reads every cell without keeping
+    /// them (an aggregate over a compact view, a numeric scan).
+    #[inline]
+    pub(crate) fn cell_materialization_error(&self) -> Option<ExcelError> {
         materialized_cells_exceed(self.rows, self.cols, self.cell_budget)
     }
 
-    /// `#NUM!` when a `rows x cols` array built from this view (its shape or a
-    /// derived one) exceeds the view's materialisation budget.
+    /// Records the array text budget its builder charged the tail against
+    /// (see [`RangeTail::text_budget`]). No effect on a view without a tail.
+    #[must_use]
+    pub(crate) fn with_tail_text_budget(mut self, bytes: u64) -> Self {
+        if let Some(tail) = self.tail.as_mut() {
+            Arc::make_mut(tail).text_budget = bytes;
+        }
+        self
+    }
+
+    /// The array text budget a dense copy of this view's tails is held to:
+    /// the budget of the builder that produced them, or
+    /// [`NO_TAIL_TEXT_BUDGET`] for a view without a tail, whose copy holds
+    /// only cells that already exist.
     #[inline]
-    pub(crate) fn shape_materialization_error(
+    pub(crate) fn tail_text_budget(&self) -> u64 {
+        self.tail
+            .as_ref()
+            .map_or(NO_TAIL_TEXT_BUDGET, |tail| tail.text_budget)
+    }
+
+    /// `#NUM!` when the text of this view's uniform tails, counted once per
+    /// cell they stand for, is over the tail's text budget: a dense copy of
+    /// the view would hold at least that much. Decided from the tails alone
+    /// (one entry per row or column of the core), before anything is
+    /// copied. The core's own text was charged when it was built, so a copy
+    /// holds at most the budget in expanded tails on top of it.
+    pub(crate) fn tail_text_error(&self) -> Option<ExcelError> {
+        let budget = self.tail_text_budget();
+        if budget == NO_TAIL_TEXT_BUDGET {
+            return None;
+        }
+        let mut text = crate::engine::resource_ledger::ArrayTextMeter::new(budget);
+        self.for_each_tail_entry(|value, cells| match value {
+            LiteralValue::Text(s) => text.charge_bytes(s.len() as u64, cells),
+            _ => Ok(()),
+        })
+        .err()
+    }
+
+    /// [`Self::materialization_error`] of the `rows x cols` window at
+    /// `(rs, cs)`: the check before copying that window into a dense array
+    /// (`TAKE`, `DROP`).
+    pub(crate) fn window_materialization_error(
         &self,
+        rs: usize,
+        cs: usize,
         rows: usize,
         cols: usize,
     ) -> Option<ExcelError> {
-        materialized_cells_exceed(rows, cols, self.cell_budget)
+        materialized_cells_exceed(rows, cols, self.cell_budget).or_else(|| {
+            self.tail
+                .is_some()
+                .then(|| self.sub_view(rs, cs, rows, cols).tail_text_error())
+                .flatten()
+        })
     }
 
     #[inline]
@@ -1039,6 +1125,7 @@ impl<'a> RangeView<'a> {
                         right_tail,
                         bottom_tail,
                         corner_tail,
+                        text_budget: self.tail_text_budget(),
                     }))
                 };
                 return RangeView {
@@ -1110,7 +1197,8 @@ impl<'a> RangeView<'a> {
                 LiteralValue::Empty,
                 self.cancel_token.clone(),
                 self.cell_budget,
-            );
+            )
+            .with_tail_text_budget(self.tail_text_budget());
         }
         let er = self.sr + rows.saturating_sub(1);
         let ec = self.sc + cols.saturating_sub(1);
@@ -1188,6 +1276,7 @@ impl<'a> RangeView<'a> {
                 right_tail,
                 bottom_tail,
                 corner_tail,
+                text_budget: t.text_budget,
             }))
         });
         RangeView {
@@ -3534,6 +3623,126 @@ impl<'a> TailedOperand<'a> {
     }
 }
 
+impl TailedOperand<'_> {
+    /// The value this operand contributes at core position `(r, c)` of a
+    /// padded elementwise result, or `None` past its extent: a single row or
+    /// column repeats (see [`crate::broadcast::padded_index`]).
+    pub(crate) fn get_padded_core(&self, r: usize, c: usize) -> Option<LiteralValue> {
+        crate::broadcast::padded_index((r, c), self.dims()).map(|(pr, pc)| self.get_core(pr, pc))
+    }
+
+    /// The value at row `r` of every column from `active_cols` on, for a
+    /// padded result whose core is [`padded_active_dims`].
+    pub(crate) fn get_padded_right_tail(
+        &self,
+        r: usize,
+        active_cols: usize,
+    ) -> Option<LiteralValue> {
+        let (rows, cols) = self.dims();
+        let pr = padded_axis(r, rows)?;
+        if cols == 1 {
+            return Some(self.get_core(pr, 0));
+        }
+        // A shorter operand's columns all lie in the core, and past them it
+        // has no value. Otherwise the columns from `active_cols` on are its
+        // tail.
+        if active_cols >= cols {
+            return None;
+        }
+        Some(match self {
+            Self::Range(rv) if pr >= rv.active_dims().0 => rv.corner_tail_cell(),
+            Self::Range(rv) => rv.right_tail_cell(pr),
+            Self::Array(_) | Self::Scalar(_) => self.get_core(pr, active_cols),
+        })
+    }
+
+    /// The value at column `c` of every row from `active_rows` on, for a
+    /// padded result whose core is [`padded_active_dims`].
+    pub(crate) fn get_padded_bottom_tail(
+        &self,
+        c: usize,
+        active_rows: usize,
+    ) -> Option<LiteralValue> {
+        let (rows, cols) = self.dims();
+        let pc = padded_axis(c, cols)?;
+        if rows == 1 {
+            return Some(self.get_core(0, pc));
+        }
+        if active_rows >= rows {
+            return None;
+        }
+        Some(match self {
+            Self::Range(rv) if pc >= rv.active_dims().1 => rv.corner_tail_cell(),
+            Self::Range(rv) => rv.bottom_tail_cell(pc),
+            Self::Array(_) | Self::Scalar(_) => self.get_core(active_rows, pc),
+        })
+    }
+
+    /// The value past both the active rows and the active columns of a
+    /// padded result whose core is [`padded_active_dims`].
+    pub(crate) fn get_padded_corner_tail(&self, active: (usize, usize)) -> Option<LiteralValue> {
+        let (rows, cols) = self.dims();
+        match (rows == 1, cols == 1) {
+            (true, true) => Some(self.get_core(0, 0)),
+            (true, false) => self.get_padded_right_tail(0, active.1),
+            (false, true) => self.get_padded_bottom_tail(0, active.0),
+            (false, false) => {
+                if active.0 >= rows || active.1 >= cols {
+                    return None;
+                }
+                Some(match self {
+                    Self::Range(rv) => rv.corner_tail_cell(),
+                    Self::Array(_) | Self::Scalar(_) => self.get_core(active.0, active.1),
+                })
+            }
+        }
+    }
+}
+
+/// The operand index read for result index `i` on one axis of extent `len`:
+/// a single line repeats, and past the extent there is no value.
+#[inline]
+fn padded_axis(i: usize, len: usize) -> Option<usize> {
+    if len == 1 {
+        Some(0)
+    } else {
+        (i < len).then_some(i)
+    }
+}
+
+/// The active core `(active_rows, active_cols)` of a padded elementwise result
+/// of shape `target` (see [`crate::broadcast::padded_shape`]).
+///
+/// Outside the core every operand must be uniform along each axis. An
+/// operand as long as the result is uniform past its own active core. A
+/// shorter one is `#N/A` past its extent, so its whole extent is in the core.
+/// An operand with no rows or columns (an empty array) has no value anywhere.
+pub(crate) fn padded_active_dims(
+    target: (usize, usize),
+    operands: &[&TailedOperand<'_>],
+) -> (usize, usize) {
+    // `dims` gives an operand's extent and active extent on one axis.
+    let axis = |len: usize, dims: &dyn Fn(&TailedOperand<'_>) -> (usize, usize)| {
+        if len <= 1 {
+            return len;
+        }
+        operands
+            .iter()
+            .filter_map(|op| match dims(op) {
+                (1, _) => None,
+                (n, active) if n == len => Some(active),
+                (n, _) => Some(n),
+            })
+            .max()
+            .unwrap_or(1)
+            .min(len)
+    };
+    (
+        axis(target.0, &|op| (op.dims().0, op.active_dims().0)),
+        axis(target.1, &|op| (op.dims().1, op.active_dims().1)),
+    )
+}
+
 /// Computes the combined active core dimensions `(active_rows, active_cols)` for a
 /// broadcast output of logical shape `target` produced elementwise from `operands`.
 pub(crate) fn combined_active_dims(
@@ -3667,7 +3876,8 @@ pub(crate) fn build_tailed_range_view(
         corner_tail,
         cancel_token,
         cell_budget,
-    ))
+    )
+    .with_tail_text_budget(text_budget))
 }
 
 #[inline]

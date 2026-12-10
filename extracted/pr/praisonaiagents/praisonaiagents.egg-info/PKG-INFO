@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: praisonaiagents
-Version: 1.8.13
+Version: 1.9.0
 Summary: Open-source Python AI agent framework that runs on your own computers, even fully offline.
 Author: Mervin Praison
 License: MIT
@@ -40,7 +40,7 @@ Provides-Extra: parallel-search
 Requires-Dist: mcp<2,>=1.30.0; extra == "parallel-search"
 Provides-Extra: memory
 Requires-Dist: chromadb>=1.0.0; extra == "memory"
-Requires-Dist: litellm<1.106,>=1.83.14; extra == "memory"
+Requires-Dist: litellm<1.106,>=1.101.0; extra == "memory"
 Provides-Extra: knowledge
 Requires-Dist: mem0ai>=0.1.0; extra == "knowledge"
 Requires-Dist: chromadb>=1.0.0; extra == "knowledge"
@@ -51,7 +51,7 @@ Provides-Extra: graph
 Requires-Dist: mem0ai[graph]>=0.1.0; extra == "graph"
 Requires-Dist: chromadb>=1.0.0; extra == "graph"
 Provides-Extra: llm
-Requires-Dist: litellm<1.106,>=1.83.14; extra == "llm"
+Requires-Dist: litellm<1.106,>=1.101.0; extra == "llm"
 Requires-Dist: pydantic>=2.10.0; extra == "llm"
 Provides-Extra: decisions
 Requires-Dist: typesafe-sdk>=0.7.0; extra == "decisions"

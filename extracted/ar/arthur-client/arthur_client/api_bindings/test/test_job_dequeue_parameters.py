@@ -39,7 +39,8 @@ class TestJobDequeueParameters(unittest.TestCase):
                 discovery_source_test = True,
                 onboarding_analysis = True,
                 agent_task_sync = True,
-                gcp_project_exclusions = True
+                gcp_project_exclusions = True,
+                trace_view_levels = True
             )
         else:
             return JobDequeueParameters(

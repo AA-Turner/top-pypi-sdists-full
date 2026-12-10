@@ -99,13 +99,14 @@ ACTION_UPSTREAM_PARKED = "followthrough-upstream-parked"
 #: invisible to it on the next sweep.
 ACTION_UPSTREAM_ALREADY_PARKED = "followthrough-upstream-already-parked"
 #: At least one `BLOCKED_ON_UPSTREAM` marker in the resolution text was NOT
-#: confirmed filed/linked by `process_upstream_gaps` — a per-gap failure
-#: (`status in {"error", "unknown-repo"}`, or any status that did not come
-#: back with either a real upstream issue number or a direct park) means
-#: there is nothing durable backing a "parked behind it" claim. Alerted, not
-#: recorded as :data:`ACTION_UPSTREAM_PARKED` — leaving the row eligible for
-#: a fresh attempt on the next sweep rather than silently stuck "already
-#: parked" behind a gap that was never actually filed.
+#: confirmed filed/linked (or confirmed not real, #4367) by
+#: `process_upstream_gaps` — a per-gap failure (`status in {"error",
+#: "unknown-repo"}`, or any status that did not come back with either a real
+#: upstream issue number or a `"not-a-gap"` verification) means there is
+#: nothing durable backing a "parked behind it" claim. Alerted, not recorded
+#: as :data:`ACTION_UPSTREAM_PARKED` — leaving the row eligible for a fresh
+#: attempt on the next sweep rather than silently stuck "already parked"
+#: behind a gap that was never actually filed.
 ACTION_UPSTREAM_PARK_FAILED = "followthrough-upstream-park-failed"
 #: Minted when `run_followthrough`'s own *already_rejected_unchanged*
 #: argument is ``True`` (seeded by the caller, `coord.board_doctor.
@@ -491,13 +492,27 @@ class GitHubFollowThroughWriter:
     own API than a real failure — before concluding the link truly did
     not take. #4215: 5 attempts (was 3) — the live incident this guards
     against still read unlinked after 3 (~3s of backoff) before GitHub's
-    own read-after-write finally caught up. *sleep*/*readback_attempts*
-    are injectable for tests.
+    own read-after-write finally caught up.
+
+    #4368: that fast loop still isn't enough — two live incidents now
+    (#4215's and a later one) both show the write landing well outside
+    its ~10s total window, one of them confirmed correct minutes later
+    via a direct API check after the sweep had already given up. Once
+    the fast loop exhausts, ``add_child`` takes one more, fully
+    independent fresh read after a much longer pause
+    (*final_confirm_delay_seconds*) before concluding the link truly
+    never landed — a single long-shot check, not another bounded retry
+    loop, so a write that is simply slow still reads as success instead
+    of paging a human over nothing. Set *final_confirm_delay_seconds* to
+    0 to disable it and fail as soon as the fast loop exhausts.
+    *sleep*/*readback_attempts*/*final_confirm_delay_seconds* are
+    injectable for tests.
     """
 
     sleep: Callable[[float], None] = _time.sleep
     readback_attempts: int = 5
     readback_backoff_seconds: float = 1.0
+    final_confirm_delay_seconds: float = 120.0
 
     def create_issue(
         self, repo_name: str, *, title: str, body: str, milestone: str | None,
@@ -539,11 +554,28 @@ class GitHubFollowThroughWriter:
                 return
             if attempt < attempts - 1:
                 self.sleep(self.readback_backoff_seconds * (attempt + 1))
+        # #4368: the fast loop above gives up after ~10s — too short for
+        # the propagation lag seen live (confirmed correct minutes later
+        # via a direct API check, well after a sweep had already paged
+        # over it). One more independent, fresh read after a much longer
+        # pause, before concluding the link truly never landed.
+        if self.final_confirm_delay_seconds > 0:
+            self.sleep(self.final_confirm_delay_seconds)
+            parent = github_ops.get_issue_parent(repo_name, child)
+            linked = parent.get("number") if parent else None
+            if linked == epic:
+                return
+        final_check = (
+            f" plus one final check after a {self.final_confirm_delay_seconds:g}s pause"
+            if self.final_confirm_delay_seconds > 0
+            else ""
+        )
         raise RuntimeError(
             f"add_sub_issue({repo_name}, parent={epic}, child={child}) "
             f"returned without error but {repo_name}#{child}'s parent "
             f"still reads {linked!r}, not {epic}, after "
             f"{attempts} read-back attempt{'s' if attempts != 1 else ''}"
+            f"{final_check}"
         )
 
     def get_issue_body(self, repo_name: str, number: int) -> str:
@@ -589,7 +621,8 @@ def followthrough_enabled(repo_name: str, config: Any) -> bool:
     Three independent gates, mirroring the other board-doctor tiers:
     :data:`NO_FOLLOWTHROUGH_ENV_VAR`, the fleet-wide
     ``board_doctor.followthrough`` switch, and the per-repo
-    ``repos[].board_doctor.followthrough`` opt-in (default off).
+    ``repos[].board_doctor.followthrough`` switch (default on; a repo
+    opts out by setting it to ``false``).
     """
     if os.environ.get(NO_FOLLOWTHROUGH_ENV_VAR):
         return False
@@ -1514,22 +1547,40 @@ def _upstream_parked_comment(outcomes: Sequence[Any]) -> str:
 
 def _upstream_gap_resolved(outcome: Any) -> bool:
     """Did :func:`~coord.upstream_gaps.process_upstream_gaps` actually
-    confirm *outcome*'s gap filed/linked, rather than merely not raising
-    (#4079c)?
+    confirm *outcome*'s gap filed/linked — or verified not real at all —
+    rather than merely not raising (#4079c)?
 
     ``process_upstream_gaps`` catches per-gap failures internally and
     RETURNS them rather than raising, so ``status`` can come back
     ``"error"`` or ``"unknown-repo"`` (the gap's named repo is not in
     `coordinator.yml`) with no exception ever thrown. A resolved outcome is
     either a real, linked upstream issue (``"filed"``/``"already-filed"``/
-    ``"deduped"`` with ``number`` set) or a direct park that needed no
-    upstream issue at all (``"not-a-gap"`` with ``outcome.parked`` true,
-    #3930/#3977) — anything else did not actually land.
+    ``"deduped"`` with ``number`` set) or a confirmed-not-real gap
+    (``"not-a-gap"``, #3930/#3977) that needed no upstream issue at all —
+    anything else did not actually land.
+
+    ``"not-a-gap"`` is resolved regardless of ``outcome.parked`` (#4367):
+    that flag only reports whether :func:`~coord.upstream_gaps._park_queue_
+    row`'s SEPARATE drive-queue hold also landed, and it correctly comes
+    back ``False`` for THIS call site every time — a `merged-partial` row
+    (the only shape :func:`run_followthrough` ever calls this for) has
+    already landed as far as the queue is concerned, so that function
+    deliberately leaves it alone (see its own docstring: "A `done`/
+    `merged-partial` row is left alone"). Requiring ``parked`` here treated
+    that correct no-op as a failure and reported
+    :data:`ACTION_UPSTREAM_PARK_FAILED` forever for a gap that was, in
+    fact, verified not real and had nothing left to file or link —
+    quadrafiles#73 cascaded that stuck row into 17 unrelated held
+    dependents (#4177) before this was caught. The mechanical #3930
+    verification that actually confirms "not real" already happened
+    before ``status`` could come back ``"not-a-gap"`` at all — the queue
+    hold is a best-effort side effect on top of that, not part of the
+    confirmation itself.
     """
     if outcome.status in ("filed", "already-filed", "deduped"):
         return outcome.number is not None
     if outcome.status == "not-a-gap":
-        return bool(outcome.parked)
+        return True
     return False
 
 
@@ -2073,7 +2124,8 @@ def auto_refile_enabled(repo_name: str, config: Any) -> bool:
     Three independent gates, same shape as :func:`followthrough_enabled`:
     :data:`NO_AUTO_REFILE_ENV_VAR`, the fleet-wide ``board_doctor.
     auto_refile`` switch, and the per-repo ``repos[].board_doctor.
-    auto_refile`` opt-in (default off).
+    auto_refile`` switch (default on; a repo opts out by setting it to
+    ``false``).
     """
     if os.environ.get(NO_AUTO_REFILE_ENV_VAR):
         return False
@@ -2519,8 +2571,8 @@ def auto_split_enabled(repo_name: str, config: Any) -> bool:
 
     Three independent gates, same shape as :func:`auto_refile_enabled`:
     :data:`NO_AUTO_SPLIT_ENV_VAR`, the fleet-wide ``board_doctor.auto_split``
-    switch, and the per-repo ``repos[].board_doctor.auto_split`` opt-in
-    (default off).
+    switch, and the per-repo ``repos[].board_doctor.auto_split`` switch
+    (default on; a repo opts out by setting it to ``false``).
     """
     if os.environ.get(NO_AUTO_SPLIT_ENV_VAR):
         return False

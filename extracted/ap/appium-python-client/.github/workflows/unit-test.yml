@@ -15,20 +15,36 @@ env:
   UV_LOCKED: 'true'
 
 jobs:
+  package-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: '3.14'
+    - name: Build wheel
+      run: uv build --wheel --out-dir "$RUNNER_TEMP/wheels"
+    - name: Check installed wheel
+      working-directory: ${{ runner.temp }}
+      run: |
+        uv venv wheel-venv
+        uv pip install --python wheel-venv/bin/python wheels/*.whl
+        wheel-venv/bin/python -I - <<'PY'
+        from importlib.resources import files
+        from appium import webdriver
+
+        assert callable(webdriver.Remote), "Missing webdriver.Remote"
+        assert files("appium").joinpath("py.typed").is_file(), "Missing appium/py.typed"
+        PY
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python
-      uses: actions/setup-python@v7
-      with:
-        python-version: '3.14'
-    - name: Set up uv
-      uses: astral-sh/setup-uv@v10.4.0
-      with:
-        enable-cache: true
-        python-version: '3.14'
+    - uses: ./.github/actions/setup-test-python
     - name: Check lint and formatting
       run: |
         uv run ruff check .
@@ -42,14 +58,8 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+    - uses: ./.github/actions/setup-test-python
       with:
-        python-version: ${{ matrix.python-version }}
-    - name: Set up uv
-      uses: astral-sh/setup-uv@v10.4.0
-      with:
-        enable-cache: true
         python-version: ${{ matrix.python-version }}
     - name: Check types
       run: uv run mypy appium

@@ -13,6 +13,8 @@ from reflex_base.utils.imports import ImportDict
 from reflex_base.vars.base import Var
 from reflex_components_core.core.breakpoints import Breakpoints
 
+if TYPE_CHECKING:
+    from typing_extensions import deprecated
 logger = logging.getLogger(__name__)
 try:
     from plotly.graph_objs import Figure
@@ -49,6 +51,7 @@ class Point(TypedDict):
 
 _ID_PROP = "id"
 _DIV_ID_PROP = "divId"
+_MAPBOX_TO_MAP_JS = '\nconst _rxMapboxToMapName = (name) =>\n    name.replace(/^((?:scatter|choropleth|density)?map)box(\\d*)$/, "$1$2");\nconst _rxRenamePlotlyMapbox = ({ data, layout, ...rest }) => ({\n    ...rest,\n    ...(data && {\n        data: data.map((trace) => ({\n            ...trace,\n            ...(trace?.type && { type: _rxMapboxToMapName(trace.type) }),\n            ...(trace?.subplot && { subplot: _rxMapboxToMapName(trace.subplot) }),\n        })),\n    }),\n    ...(layout && {\n        layout: Object.fromEntries(\n            Object.entries(layout).map(([key, value]) => [_rxMapboxToMapName(key), value])\n        ),\n    }),\n});\nlet _rxDidWarnPlotlyMapbox = false;\nconst _rxPlotlyMapboxToMap = (figure) => {\n    if (!(\n        figure?.data?.some((trace) => trace?.type?.endsWith("mapbox")) ||\n        Object.keys(figure?.layout ?? {}).some((key) => /^mapbox\\d*$/.test(key))\n    )) {\n        return figure;\n    }\n    if (!_rxDidWarnPlotlyMapbox) {\n        _rxDidWarnPlotlyMapbox = true;\n        console.warn(\n            "Plotly.js 4 removed Mapbox traces and layout.mapbox. Reflex renames them to " +\n            "scattermap, choroplethmap, densitymap and layout.map until Reflex 1.0. " +\n            "Use the MapLibre names in the figure instead."\n        );\n    }\n    const renamed = _rxRenamePlotlyMapbox(figure);\n    if (figure.frames) renamed.frames = figure.frames.map(_rxRenamePlotlyMapbox);\n    return renamed;\n};\n'
 
 class Plotly(NoSSRComponent):
     def add_imports(self) -> ImportDict: ...
@@ -739,7 +742,7 @@ class PlotlyGl2d(Plotly):
             The Plotly component.
         """
 
-class PlotlyMapbox(Plotly):
+class PlotlyMap(Plotly):
     def add_imports(self) -> ImportDict: ...
     @classmethod
     def create(
@@ -796,7 +799,7 @@ class PlotlyMapbox(Plotly):
         on_unhover: EventType[()] | EventType[list[Point]] | None = None,
         on_unmount: EventType[()] | None = None,
         **props,
-    ) -> PlotlyMapbox:
+    ) -> PlotlyMap:
         """Create the Plotly component.
 
         Args:
@@ -851,6 +854,347 @@ class PlotlyMapbox(Plotly):
 
         Returns:
             The Plotly component.
+        """
+
+class PlotlyMapbox(PlotlyMap):
+    if TYPE_CHECKING:
+        @classmethod
+        @deprecated("Use rx.plotly.map with MapLibre traces and layout.map instead.")
+        def create(
+            cls,
+            *children,
+            data: Any | Var[Any] | None = None,
+            layout: Var[dict] | dict | None = None,
+            template: Any | Var[Any] | None = None,
+            config: Var[dict] | dict | None = None,
+            locale: Var[str] | str | None = None,
+            use_resize_handler: Var[bool] | bool | None = None,
+            style: Sequence[Mapping[str, Any]]
+            | Mapping[str, Any]
+            | Var[Mapping[str, Any]]
+            | Breakpoints
+            | None = None,
+            key: Any | None = None,
+            id: Any | None = None,
+            ref: Var | None = None,
+            class_name: Any | None = None,
+            custom_attrs: dict[str, Any | Var] | None = None,
+            on_after_plot: EventType[()] | None = None,
+            on_animated: EventType[()] | None = None,
+            on_animating_frame: EventType[()] | None = None,
+            on_animation_interrupted: EventType[()] | None = None,
+            on_autosize: EventType[()] | None = None,
+            on_before_hover: EventType[()] | None = None,
+            on_blur: EventType[()] | None = None,
+            on_button_clicked: EventType[()] | None = None,
+            on_click: EventType[()] | EventType[list[Point]] | None = None,
+            on_context_menu: EventType[()] | EventType[PointerEventInfo] | None = None,
+            on_deselect: EventType[()] | None = None,
+            on_double_click: EventType[()] | None = None,
+            on_focus: EventType[()] | None = None,
+            on_hover: EventType[()] | EventType[list[Point]] | None = None,
+            on_mount: EventType[()] | None = None,
+            on_mouse_down: EventType[()] | None = None,
+            on_mouse_enter: EventType[()] | None = None,
+            on_mouse_leave: EventType[()] | None = None,
+            on_mouse_move: EventType[()] | None = None,
+            on_mouse_out: EventType[()] | None = None,
+            on_mouse_over: EventType[()] | None = None,
+            on_mouse_up: EventType[()] | None = None,
+            on_redraw: EventType[()] | None = None,
+            on_relayout: EventType[()] | None = None,
+            on_relayouting: EventType[()] | None = None,
+            on_restyle: EventType[()] | None = None,
+            on_scroll: EventType[()] | None = None,
+            on_scroll_end: EventType[()] | None = None,
+            on_selected: EventType[()] | EventType[list[Point]] | None = None,
+            on_selecting: EventType[()] | EventType[list[Point]] | None = None,
+            on_transition_interrupted: EventType[()] | None = None,
+            on_transitioning: EventType[()] | None = None,
+            on_unhover: EventType[()] | EventType[list[Point]] | None = None,
+            on_unmount: EventType[()] | None = None,
+            **props,
+        ) -> PlotlyMapbox:
+            """Create a legacy Mapbox map with a migration warning.
+
+            Args:
+                *children: The children of the component.
+                data: The figure to display. This can be a plotly figure or a plotly data json.
+                layout: The layout of the graph.
+                template: The template for visual appearance of the graph.
+                config: The config of the graph.
+                locale: The locale code used for Plotly formatting and modebar labels.
+                use_resize_handler: If true, the graph will resize when the window is resized.
+                style: The style of the component.
+                key: A unique key for the component.
+                id: The id for the component.
+                ref: The Var to pass as the ref to the component.
+                class_name: The class name for the component.
+                custom_attrs: Attributes passed directly to the component.
+                on_focus: Fired when the element (or some element inside of it) receives focus. For example, it is called when the user clicks on a text input.
+                on_blur: Fired when focus has left the element (or left some element inside of it). For example, it is called when the user clicks outside of a focused text input.
+                on_click: Fired when the plot is clicked.
+                on_context_menu: Fired when the user right-clicks on an element.
+                on_double_click: Fired when the plot is double clicked.
+                on_mouse_down: Fired when the user presses a mouse button on an element.
+                on_mouse_enter: Fired when the mouse pointer enters the element.
+                on_mouse_leave: Fired when the mouse pointer leaves the element.
+                on_mouse_move: Fired when the mouse pointer moves over the element.
+                on_mouse_out: Fired when the mouse pointer moves out of the element.
+                on_mouse_over: Fired when the mouse pointer moves onto the element.
+                on_mouse_up: Fired when the user releases a mouse button on an element.
+                on_scroll: Fired when the user scrolls the element.
+                on_scroll_end: Fired when scrolling ends on the element.
+                on_mount: Fired when the component is mounted to the page.
+                on_unmount: Fired when the component is removed from the page. Only called during navigation, not on page refresh.
+                on_after_plot: Fired after the plot is redrawn.
+                on_animated: Fired after the plot was animated.
+                on_animating_frame: Fired while animating a single frame (does not currently pass data through).
+                on_animation_interrupted: Fired when an animation is interrupted (to start a new animation for example).
+                on_autosize: Fired when the plot is responsively sized.
+                on_before_hover: Fired whenever mouse moves over a plot.
+                on_button_clicked: Fired when a plotly UI button is clicked.
+                on_deselect: Fired when a selection is cleared (via double click).
+                on_hover: Fired when a plot element is hovered over.
+                on_relayout: Fired after the plot is laid out (zoom, pan, etc).
+                on_relayouting: Fired while the plot is being laid out.
+                on_restyle: Fired after the plot style is changed.
+                on_redraw: Fired after the plot is redrawn.
+                on_selected: Fired after selecting plot elements.
+                on_selecting: Fired while dragging a selection.
+                on_transitioning: Fired while an animation is occurring.
+                on_transition_interrupted: Fired when a transition is stopped early.
+                on_unhover: Fired when a hovered element is no longer hovered.
+                **props: The properties of the component.
+
+            Returns:
+                The Plotly Mapbox component.
+            """
+            ...
+
+    else:
+        @classmethod
+        def create(
+            cls,
+            *children,
+            data: Any | Var[Any] | None = None,
+            layout: Var[dict] | dict | None = None,
+            template: Any | Var[Any] | None = None,
+            config: Var[dict] | dict | None = None,
+            locale: Var[str] | str | None = None,
+            use_resize_handler: Var[bool] | bool | None = None,
+            style: Sequence[Mapping[str, Any]]
+            | Mapping[str, Any]
+            | Var[Mapping[str, Any]]
+            | Breakpoints
+            | None = None,
+            key: Any | None = None,
+            id: Any | None = None,
+            ref: Var | None = None,
+            class_name: Any | None = None,
+            custom_attrs: dict[str, Any | Var] | None = None,
+            on_after_plot: EventType[()] | None = None,
+            on_animated: EventType[()] | None = None,
+            on_animating_frame: EventType[()] | None = None,
+            on_animation_interrupted: EventType[()] | None = None,
+            on_autosize: EventType[()] | None = None,
+            on_before_hover: EventType[()] | None = None,
+            on_blur: EventType[()] | None = None,
+            on_button_clicked: EventType[()] | None = None,
+            on_click: EventType[()] | EventType[list[Point]] | None = None,
+            on_context_menu: EventType[()] | EventType[PointerEventInfo] | None = None,
+            on_deselect: EventType[()] | None = None,
+            on_double_click: EventType[()] | None = None,
+            on_focus: EventType[()] | None = None,
+            on_hover: EventType[()] | EventType[list[Point]] | None = None,
+            on_mount: EventType[()] | None = None,
+            on_mouse_down: EventType[()] | None = None,
+            on_mouse_enter: EventType[()] | None = None,
+            on_mouse_leave: EventType[()] | None = None,
+            on_mouse_move: EventType[()] | None = None,
+            on_mouse_out: EventType[()] | None = None,
+            on_mouse_over: EventType[()] | None = None,
+            on_mouse_up: EventType[()] | None = None,
+            on_redraw: EventType[()] | None = None,
+            on_relayout: EventType[()] | None = None,
+            on_relayouting: EventType[()] | None = None,
+            on_restyle: EventType[()] | None = None,
+            on_scroll: EventType[()] | None = None,
+            on_scroll_end: EventType[()] | None = None,
+            on_selected: EventType[()] | EventType[list[Point]] | None = None,
+            on_selecting: EventType[()] | EventType[list[Point]] | None = None,
+            on_transition_interrupted: EventType[()] | None = None,
+            on_transitioning: EventType[()] | None = None,
+            on_unhover: EventType[()] | EventType[list[Point]] | None = None,
+            on_unmount: EventType[()] | None = None,
+            **props,
+        ) -> PlotlyMapbox:
+            """Create a legacy Mapbox map with a migration warning.
+
+            Args:
+                *children: The children of the component.
+                data: The figure to display. This can be a plotly figure or a plotly data json.
+                layout: The layout of the graph.
+                template: The template for visual appearance of the graph.
+                config: The config of the graph.
+                locale: The locale code used for Plotly formatting and modebar labels.
+                use_resize_handler: If true, the graph will resize when the window is resized.
+                style: The style of the component.
+                key: A unique key for the component.
+                id: The id for the component.
+                ref: The Var to pass as the ref to the component.
+                class_name: The class name for the component.
+                custom_attrs: Attributes passed directly to the component.
+                on_focus: Fired when the element (or some element inside of it) receives focus. For example, it is called when the user clicks on a text input.
+                on_blur: Fired when focus has left the element (or left some element inside of it). For example, it is called when the user clicks outside of a focused text input.
+                on_click: Fired when the plot is clicked.
+                on_context_menu: Fired when the user right-clicks on an element.
+                on_double_click: Fired when the plot is double clicked.
+                on_mouse_down: Fired when the user presses a mouse button on an element.
+                on_mouse_enter: Fired when the mouse pointer enters the element.
+                on_mouse_leave: Fired when the mouse pointer leaves the element.
+                on_mouse_move: Fired when the mouse pointer moves over the element.
+                on_mouse_out: Fired when the mouse pointer moves out of the element.
+                on_mouse_over: Fired when the mouse pointer moves onto the element.
+                on_mouse_up: Fired when the user releases a mouse button on an element.
+                on_scroll: Fired when the user scrolls the element.
+                on_scroll_end: Fired when scrolling ends on the element.
+                on_mount: Fired when the component is mounted to the page.
+                on_unmount: Fired when the component is removed from the page. Only called during navigation, not on page refresh.
+                on_after_plot: Fired after the plot is redrawn.
+                on_animated: Fired after the plot was animated.
+                on_animating_frame: Fired while animating a single frame (does not currently pass data through).
+                on_animation_interrupted: Fired when an animation is interrupted (to start a new animation for example).
+                on_autosize: Fired when the plot is responsively sized.
+                on_before_hover: Fired whenever mouse moves over a plot.
+                on_button_clicked: Fired when a plotly UI button is clicked.
+                on_deselect: Fired when a selection is cleared (via double click).
+                on_hover: Fired when a plot element is hovered over.
+                on_relayout: Fired after the plot is laid out (zoom, pan, etc).
+                on_relayouting: Fired while the plot is being laid out.
+                on_restyle: Fired after the plot style is changed.
+                on_redraw: Fired after the plot is redrawn.
+                on_selected: Fired after selecting plot elements.
+                on_selecting: Fired while dragging a selection.
+                on_transitioning: Fired while an animation is occurring.
+                on_transition_interrupted: Fired when a transition is stopped early.
+                on_unhover: Fired when a hovered element is no longer hovered.
+                **props: The properties of the component.
+
+            Returns:
+                The Plotly Mapbox component.
+            """
+
+    @classmethod
+    def create(
+        cls,
+        *children,
+        data: Any | Var[Any] | None = None,
+        layout: Var[dict] | dict | None = None,
+        template: Any | Var[Any] | None = None,
+        config: Var[dict] | dict | None = None,
+        locale: Var[str] | str | None = None,
+        use_resize_handler: Var[bool] | bool | None = None,
+        style: Sequence[Mapping[str, Any]]
+        | Mapping[str, Any]
+        | Var[Mapping[str, Any]]
+        | Breakpoints
+        | None = None,
+        key: Any | None = None,
+        id: Any | None = None,
+        ref: Var | None = None,
+        class_name: Any | None = None,
+        custom_attrs: dict[str, Any | Var] | None = None,
+        on_after_plot: EventType[()] | None = None,
+        on_animated: EventType[()] | None = None,
+        on_animating_frame: EventType[()] | None = None,
+        on_animation_interrupted: EventType[()] | None = None,
+        on_autosize: EventType[()] | None = None,
+        on_before_hover: EventType[()] | None = None,
+        on_blur: EventType[()] | None = None,
+        on_button_clicked: EventType[()] | None = None,
+        on_click: EventType[()] | EventType[list[Point]] | None = None,
+        on_context_menu: EventType[()] | EventType[PointerEventInfo] | None = None,
+        on_deselect: EventType[()] | None = None,
+        on_double_click: EventType[()] | None = None,
+        on_focus: EventType[()] | None = None,
+        on_hover: EventType[()] | EventType[list[Point]] | None = None,
+        on_mount: EventType[()] | None = None,
+        on_mouse_down: EventType[()] | None = None,
+        on_mouse_enter: EventType[()] | None = None,
+        on_mouse_leave: EventType[()] | None = None,
+        on_mouse_move: EventType[()] | None = None,
+        on_mouse_out: EventType[()] | None = None,
+        on_mouse_over: EventType[()] | None = None,
+        on_mouse_up: EventType[()] | None = None,
+        on_redraw: EventType[()] | None = None,
+        on_relayout: EventType[()] | None = None,
+        on_relayouting: EventType[()] | None = None,
+        on_restyle: EventType[()] | None = None,
+        on_scroll: EventType[()] | None = None,
+        on_scroll_end: EventType[()] | None = None,
+        on_selected: EventType[()] | EventType[list[Point]] | None = None,
+        on_selecting: EventType[()] | EventType[list[Point]] | None = None,
+        on_transition_interrupted: EventType[()] | None = None,
+        on_transitioning: EventType[()] | None = None,
+        on_unhover: EventType[()] | EventType[list[Point]] | None = None,
+        on_unmount: EventType[()] | None = None,
+        **props,
+    ) -> PlotlyMapbox:
+        """Create a legacy Mapbox map with a migration warning.
+
+        Args:
+            *children: The children of the component.
+            data: The figure to display. This can be a plotly figure or a plotly data json.
+            layout: The layout of the graph.
+            template: The template for visual appearance of the graph.
+            config: The config of the graph.
+            locale: The locale code used for Plotly formatting and modebar labels.
+            use_resize_handler: If true, the graph will resize when the window is resized.
+            style: The style of the component.
+            key: A unique key for the component.
+            id: The id for the component.
+            ref: The Var to pass as the ref to the component.
+            class_name: The class name for the component.
+            custom_attrs: Attributes passed directly to the component.
+            on_focus: Fired when the element (or some element inside of it) receives focus. For example, it is called when the user clicks on a text input.
+            on_blur: Fired when focus has left the element (or left some element inside of it). For example, it is called when the user clicks outside of a focused text input.
+            on_click: Fired when the plot is clicked.
+            on_context_menu: Fired when the user right-clicks on an element.
+            on_double_click: Fired when the plot is double clicked.
+            on_mouse_down: Fired when the user presses a mouse button on an element.
+            on_mouse_enter: Fired when the mouse pointer enters the element.
+            on_mouse_leave: Fired when the mouse pointer leaves the element.
+            on_mouse_move: Fired when the mouse pointer moves over the element.
+            on_mouse_out: Fired when the mouse pointer moves out of the element.
+            on_mouse_over: Fired when the mouse pointer moves onto the element.
+            on_mouse_up: Fired when the user releases a mouse button on an element.
+            on_scroll: Fired when the user scrolls the element.
+            on_scroll_end: Fired when scrolling ends on the element.
+            on_mount: Fired when the component is mounted to the page.
+            on_unmount: Fired when the component is removed from the page. Only called during navigation, not on page refresh.
+            on_after_plot: Fired after the plot is redrawn.
+            on_animated: Fired after the plot was animated.
+            on_animating_frame: Fired while animating a single frame (does not currently pass data through).
+            on_animation_interrupted: Fired when an animation is interrupted (to start a new animation for example).
+            on_autosize: Fired when the plot is responsively sized.
+            on_before_hover: Fired whenever mouse moves over a plot.
+            on_button_clicked: Fired when a plotly UI button is clicked.
+            on_deselect: Fired when a selection is cleared (via double click).
+            on_hover: Fired when a plot element is hovered over.
+            on_relayout: Fired after the plot is laid out (zoom, pan, etc).
+            on_relayouting: Fired while the plot is being laid out.
+            on_restyle: Fired after the plot style is changed.
+            on_redraw: Fired after the plot is redrawn.
+            on_selected: Fired after selecting plot elements.
+            on_selecting: Fired while dragging a selection.
+            on_transitioning: Fired while an animation is occurring.
+            on_transition_interrupted: Fired when a transition is stopped early.
+            on_unhover: Fired when a hovered element is no longer hovered.
+            **props: The properties of the component.
+
+        Returns:
+            The Plotly Mapbox component.
         """
 
 class PlotlyFinance(Plotly):

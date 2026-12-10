@@ -157,6 +157,9 @@ class RunCheckMixin:
             # None: the server has no ingest queue for this team (nothing is ever pending there).
             "pending_points": None if ingest is None else int(ingest.get("pending_points") or 0),
             "refusals": [] if ingest is None else list(ingest.get("refusals") or []),
+            # Why that data is not stored yet ("accepted 40 s ago; waiting 3 min: ..."); None
+            # when nothing is pending or the server says nothing about it (an older one).
+            "storing": _describe_storing(ingest),
         }
 
     def _list_kind(self, run_id: str, kind: str | None) -> list[dict] | None:
@@ -222,6 +225,14 @@ def _read_run_ingest(client, run_id: str) -> dict | None:
     except Exception:  # noqa: BLE001 -- a failed read says nothing
         return None
     return ingest if isinstance(ingest, dict) else None
+
+
+def _describe_storing(ingest: dict | None) -> str | None:
+    if ingest is None or ingest.get("is_caught_up", True):
+        return None
+    from ....run.closing.stored import describe_storing
+
+    return describe_storing(ingest) or None
 
 
 def _failed_uploads(artifacts: list[dict]) -> list:

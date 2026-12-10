@@ -128,6 +128,10 @@ class _RetiringMCP(BaseServer):
         self, name: str, arguments: dict[str, Any], *context: Any
     ) -> CallToolResult:
         budget = Budget(512)
+        is_checked = False  # past this server's own argument checks
+        if name in self._declared_params:
+            # A registered name only (never the caller's text): a call refused below is counted too.
+            accounting.note_tool(name)
         try:
             # First, before the `refs` check and FastMCP's JSON pre-parse ("null" stays the string "null").
             arguments = to_one_item_lists(arguments, self._string_lists.get(name, frozenset()))
@@ -152,6 +156,7 @@ class _RetiringMCP(BaseServer):
                     f"{name} got unknown argument(s): {unknown} -- "
                     f"its parameters are: {', '.join(sorted(declared))}"
                 )
+            is_checked = True
             # 2.x passes the request's `context` on; 1.x builds its own.
             result = await super().call_tool(name, arguments, *context)
             _, permits = _limiters()
@@ -179,11 +184,13 @@ class _RetiringMCP(BaseServer):
                 text = serialize(parsed)
                 text_bytes = len(text.encode("utf-8"))
                 if text_bytes > budget.byte_limit:
+                    accounting.record_outcome(accounting.Outcome.TOO_LARGE)
                     raise ToolError(
                         "response_too_large: narrow the read or request its continuation."
                     )
                 reference_tokens = count_tokens(text)
                 if reference_tokens > budget.token_limit:
+                    accounting.record_outcome(accounting.Outcome.TOO_LARGE)
                     raise ToolError(
                         "response_too_large: narrow the read or request its continuation."
                     )
@@ -210,10 +217,16 @@ class _RetiringMCP(BaseServer):
                 return [TextContent(type="text", text=text)]
 
             # A CallToolResult, not the bare content: 2.x requires it and 1.x sends it as is.
-            return CallToolResult(content=await anyio.to_thread.run_sync(final_text, limiter=permits))
+            content = await anyio.to_thread.run_sync(final_text, limiter=permits)
+            accounting.record_outcome(accounting.Outcome.OK)
+            return CallToolResult(content=content)
         except TokenizerUnavailable:
+            accounting.record_outcome(accounting.Outcome.ERROR)
             raise ToolError("Probe MCP tokenizer unavailable; repair the installation.") from None
         except Exception as exc:
+            accounting.record_outcome(
+                accounting.get_error_outcome(exc) if is_checked else accounting.Outcome.BAD_ARGUMENTS
+            )
             # Covers validation/unknown names and errors raised before a worker
             # result exists. Never echo an unbounded request or exception.
             message = _bounded_error_text(exc, tool=name)

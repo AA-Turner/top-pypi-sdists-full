@@ -236,7 +236,7 @@ class LLMMutator:
 
     async def __call__(self, request: MutationRequest) -> MutationResult:
         # The diagnosis is a backward-looking read of the parent's failures. It steers the rewrite
-        # but is deliberately NOT persisted — only the forward-looking hypothesis is (see OBS-2053).
+        # but is deliberately NOT persisted — only the forward-looking hypothesis is.
         diagnosis = await self._complete(
             self._reflection_model, _DIAGNOSIS_SYSTEM_PROMPT, build_diagnosis_prompt(request)
         )

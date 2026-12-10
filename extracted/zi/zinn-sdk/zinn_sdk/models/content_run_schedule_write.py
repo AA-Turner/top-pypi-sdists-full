@@ -30,6 +30,7 @@ class ContentRunScheduleWrite:
             and puts nothing live.
         interval_hours (int | Unset):
         enabled (bool | Unset):
+        start_now (bool | Unset): Create only. Default true: the first run is now. False: one interval from now.
         recipe_id (None | Unset | UUID):
     """
 
@@ -40,6 +41,7 @@ class ContentRunScheduleWrite:
     publish_policy: ContentRunPublishPolicy | Unset = UNSET
     interval_hours: int | Unset = UNSET
     enabled: bool | Unset = UNSET
+    start_now: bool | Unset = UNSET
     recipe_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -70,6 +72,8 @@ class ContentRunScheduleWrite:
 
         enabled = self.enabled
 
+        start_now = self.start_now
+
         recipe_id: None | str | Unset
         if isinstance(self.recipe_id, Unset):
             recipe_id = UNSET
@@ -95,6 +99,8 @@ class ContentRunScheduleWrite:
             field_dict["interval_hours"] = interval_hours
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if start_now is not UNSET:
+            field_dict["start_now"] = start_now
         if recipe_id is not UNSET:
             field_dict["recipe_id"] = recipe_id
 
@@ -138,6 +144,8 @@ class ContentRunScheduleWrite:
 
         enabled = d.pop("enabled", UNSET)
 
+        start_now = d.pop("start_now", UNSET)
+
         def _parse_recipe_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -163,6 +171,7 @@ class ContentRunScheduleWrite:
             publish_policy=publish_policy,
             interval_hours=interval_hours,
             enabled=enabled,
+            start_now=start_now,
             recipe_id=recipe_id,
         )
 

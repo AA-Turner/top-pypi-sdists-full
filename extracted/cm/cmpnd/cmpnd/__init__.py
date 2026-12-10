@@ -19,8 +19,9 @@ import cmpnd_ingest.rejections
 from cmpnd_ingest.client_floor import UpgradeRequiredWarning
 
 from . import authored, credentials, lm_settings, programs, traces
-from ._http import ApiError, Remedy, RemedyStep
+from ._http import ApiError, PlatformDowntimeError, Remedy, RemedyStep
 from .callback import CmpndCallback, trace_id
+from .caller_notices import CallerNoticeWarning
 from .client import Client
 from .configuration import configure, get_config, require_config
 from .context import (
@@ -118,10 +119,15 @@ __all__ = [
     "program",
     "authored",
     "ApiError",
+    # Raised by an API call while the platform is in scheduled downtime
+    "PlatformDowntimeError",
     "Remedy",
     "RemedyStep",
     # Raised once when the server no longer supports this release
     "UpgradeRequiredWarning",
+    # Raised once per process for each thing the platform asks of you, such as
+    # accepting changed Terms of Service
+    "CallerNoticeWarning",
     # Raised once per status and error code when the server rejects trace data
     "TraceIngestRejectedWarning",
     # Types

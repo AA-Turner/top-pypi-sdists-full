@@ -86,7 +86,7 @@ pub(crate) fn snapshot(location_id: Uuid) -> SnapshotInput {
         git_author: None,
         image_id: Some("sha256:synthetic-orders-image".into()),
         environment_hash: "orders-environment".into(),
-        sqb_version: "1.0.0".into(),
+        sqb_version: crate::releases::constants::TEST_RELEASE.into(),
         nodes: ["customers", "inventory", "orders", "products"]
             .into_iter()
             .map(|name| {
@@ -983,4 +983,140 @@ pub(crate) async fn make_unreadable(store: &ControlStore, job: &str) {
     .await
     .expect("store a request no release reads");
     commit(transaction).await.expect("commit");
+}
+
+/// What a fake worker for `execution` decides as the real worker's build does, through core's execution graph over the snapshot's nodes and edges, seeded with how the upstream members' nodes ended: the nodes it skips, each with its root, and those the seeds hold back, as it reports them.
+pub(crate) async fn core_decision(
+    store: &ControlStore,
+    execution: &crate::runs::models::RunExecution,
+) -> (
+    BTreeMap<String, String>,
+    Vec<crate::group_outcomes::models::HeldBackNode>,
+) {
+    use sqlbuild_core::execution_graph::main::execution_graph::execution_graph;
+    use sqlbuild_core::execution_graph::models::Outcomes;
+
+    use crate::group_outcomes::main::held_back::held_back;
+
+    let request = &execution.claim.request;
+    let nodes =
+        crate::snapshots::main::reads::snapshot_nodes::snapshot_nodes(store, request.snapshot_id)
+            .await
+            .expect("snapshot nodes");
+    let mut keys: Vec<String> = nodes.keys().cloned().collect();
+    let mut edges: Vec<(String, String)> = Vec::new();
+    for (key, node) in nodes.iter() {
+        for dep in node.definition["deps"].as_array().into_iter().flatten() {
+            edges.push((dep.as_str().unwrap_or_default().to_owned(), key.clone()));
+        }
+    }
+    for seed in &execution.upstream_outcomes {
+        keys.push(seed.node_key.clone());
+        keys.extend(seed.root.as_ref().map(|root| root.node_key.clone()));
+    }
+    let graph = execution_graph(keys, edges, (Vec::new(), Vec::new()), Vec::new());
+    let (_, held_back) = held_back(
+        &graph,
+        Outcomes::for_graph(&graph),
+        execution
+            .upstream_outcomes
+            .iter()
+            .filter(|seed| !request.selection.contains(&seed.node_key)),
+        request.selection.iter().map(String::as_str),
+    );
+    let skips = held_back
+        .iter()
+        .map(|held| (held.node_key.clone(), held.root.node_key.clone()))
+        .collect();
+    (skips, held_back)
+}
+
+/// The nodes a fake worker for `execution` skips, each with its root, as `core_decision` decides them.
+pub(crate) async fn core_skips(
+    store: &ControlStore,
+    execution: &crate::runs::models::RunExecution,
+) -> BTreeMap<String, String> {
+    core_decision(store, execution).await.0
+}
+
+/// A run of the customers job, as `request` freezes one, with the job's settings, pool and narrowing.
+pub(crate) fn customers_job_run(place: (Uuid, Uuid), id: u128) -> RunRequest {
+    let mut past = request(place, id, 0, &["source:shop.customers", "model:customers"]);
+    past.kind = RunKind::Job;
+    past.job_key = Some("customers_job".into());
+    past.settings = BTreeMap::from([("warehouse".into(), json!("ORDERS_WH"))]);
+    past.pools = BTreeMap::from([("warehouse_slots".into(), pool_slots(1, 4))]);
+    past.narrowing = Some(crate::runs::models::RunNarrowing {
+        select: vec!["customers+".into()],
+        exclude: Vec::new(),
+    });
+    past
+}
+
+/// What a rerun of a [`customers_job_run`] records: that job, its settings, pool and narrowing, a rerun of `{source}` in the chain `{job_run}` started, building `selection`.
+pub(crate) fn customers_job_rerun(selection: &[&str]) -> Value {
+    json!({
+        "kind": "job",
+        "job_key": "customers_job",
+        "origin": "rerun",
+        "rerun_of": "{source}",
+        "parent": null,
+        "chain": "{job_run}",
+        "settings": {"warehouse": "ORDERS_WH"},
+        "pools": {"warehouse_slots": {"amount": 1, "limit": 4}},
+        "narrowing": {"select": ["customers+"], "exclude": []},
+        "selection": selection,
+    })
+}
+
+/// What an ad-hoc build started as `origin` records: no job, no link and nothing of a job's settings, building `selection`.
+pub(crate) fn adhoc_build(origin: &str, selection: &[&str]) -> Value {
+    json!({
+        "kind": "adhoc",
+        "job_key": null,
+        "origin": origin,
+        "rerun_of": null,
+        "parent": null,
+        "chain": null,
+        "settings": {},
+        "pools": {},
+        "narrowing": null,
+        "selection": selection,
+    })
+}
+
+/// `expected` with each placeholder, such as `{source}`, replaced by its run's ID.
+pub(crate) fn with_run_ids(expected: &Value, ids: &[(&str, Uuid)]) -> Value {
+    let text = ids
+        .iter()
+        .fold(expected.to_string(), |text, (placeholder, id)| {
+            text.replace(placeholder, &id.to_string())
+        });
+    serde_json::from_str(&text).expect("the expected record with run IDs")
+}
+
+/// What a launched run records about its job and its source, from its run row and frozen request.
+pub(crate) async fn recorded(store: &ControlStore, run_id: Uuid) -> Value {
+    let row = rows(
+        store,
+        "SELECT kind, job_key, origin, rerun_of_run_id, parent_run_id, request_json FROM sqb_runs WHERE run_id=$1",
+        vec![Parameter::Id(run_id)],
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("the launched run");
+    let frozen = json_column(&row["request_json"]);
+    json!({
+        "kind": row["kind"],
+        "job_key": row["job_key"],
+        "origin": row["origin"],
+        "rerun_of": row["rerun_of_run_id"],
+        "parent": row["parent_run_id"],
+        "chain": frozen.get("chain_run_id").cloned().unwrap_or(Value::Null),
+        "settings": frozen["settings"],
+        "pools": frozen.get("pools").cloned().unwrap_or_else(|| json!({})),
+        "narrowing": frozen.get("narrowing").cloned().unwrap_or(Value::Null),
+        "selection": frozen["selection"],
+    })
 }

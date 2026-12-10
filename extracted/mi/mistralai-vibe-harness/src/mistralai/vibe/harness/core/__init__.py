@@ -11,6 +11,8 @@
   for an argument pattern, that it uses one JSON separator spelling.
 - `unmatched_permission_tool_patterns`: find the `tools` patterns of a permission policy that
   name a namespace of a tool catalog but match none of its tools.
+- `permission_tool_pattern_namespace`: the namespace that a `tools` pattern names, as
+  `unmatched_permission_tool_patterns` reads it, or `None` when the pattern names no one namespace.
 - `provided_tool_permission_decision`: the decision of a permission policy for one call of a
   provided tool, as Core reaches it in a Turn, for a call a Runtime runs outside the Turns.
 - `normalize_image`: hold image bytes to the limits Core keeps for an inline image in history
@@ -27,6 +29,7 @@ from ._native import (
     direct_tool_key,
     hook_tool_catalog,
     normalize_image,
+    permission_tool_pattern_namespace,
     process_tools_shell_guidance,
     process_tools_timeout_advice,
     provided_tool_permission_decision,
@@ -40,6 +43,7 @@ __all__ = [
     "direct_tool_key",
     "hook_tool_catalog",
     "normalize_image",
+    "permission_tool_pattern_namespace",
     "process_tools_shell_guidance",
     "process_tools_timeout_advice",
     "protocol",

@@ -9,3 +9,4 @@ class FunctionTemplateUseCase(Enum):
     UTILITIES = "utilities"
     DEV_TOOLS = "dev-tools"
     AUTH = "auth"
+    MONITORING = "monitoring"

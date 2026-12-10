@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flexablelib
-Version: 3.7.17
+Version: 3.7.18
 Summary: Fast, dependency-free terminal tables for Python: 54 border styles, ANSI colors, cell merges, decimal alignment, width fitting, and CSV/Markdown/HTML/Excel/LaTeX I/O.
 Home-page: https://github.com/Opus-Perpetuus/flexablelib
 Author: Benjamin Ramirez
@@ -46,15 +46,15 @@ Requires-Dist: openpyxl>=3.0; extra == "excel"
 Provides-Extra: html
 Requires-Dist: lxml>=4.0; extra == "html"
 Provides-Extra: tui
-Requires-Dist: flexablelib-tui==3.7.17; extra == "tui"
+Requires-Dist: flexablelib-tui==3.7.18; extra == "tui"
 Provides-Extra: components
-Requires-Dist: flexablelib-components==3.7.17; extra == "components"
+Requires-Dist: flexablelib-components==3.7.18; extra == "components"
 Provides-Extra: speed
-Requires-Dist: flexablelib-speedups==3.7.17; extra == "speed"
+Requires-Dist: flexablelib-speedups==3.7.18; extra == "speed"
 Provides-Extra: images
 Requires-Dist: Pillow>=8; extra == "images"
-Requires-Dist: flexablelib-tui==3.7.17; extra == "images"
-Requires-Dist: flexablelib-components==3.7.17; extra == "images"
+Requires-Dist: flexablelib-tui==3.7.18; extra == "images"
+Requires-Dist: flexablelib-components==3.7.18; extra == "images"
 Provides-Extra: svg
 Requires-Dist: cairosvg>=2.5; extra == "svg"
 Provides-Extra: all
@@ -62,9 +62,9 @@ Requires-Dist: pandas>=1.0; extra == "all"
 Requires-Dist: openpyxl>=3.0; extra == "all"
 Requires-Dist: lxml>=4.0; extra == "all"
 Requires-Dist: Pillow>=8; extra == "all"
-Requires-Dist: flexablelib-tui==3.7.17; extra == "all"
-Requires-Dist: flexablelib-components==3.7.17; extra == "all"
-Requires-Dist: flexablelib-speedups==3.7.17; extra == "all"
+Requires-Dist: flexablelib-tui==3.7.18; extra == "all"
+Requires-Dist: flexablelib-components==3.7.18; extra == "all"
+Requires-Dist: flexablelib-speedups==3.7.18; extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

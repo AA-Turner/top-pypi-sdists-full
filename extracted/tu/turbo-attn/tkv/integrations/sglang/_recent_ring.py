@@ -81,7 +81,9 @@ def book_bytes(runner: Any, nbytes: int, cell_size: int) -> tuple[int, int] | No
 def layer_bits(runner: Any) -> tuple[int, int]:
     """The widest K and V bit widths any tkv layer uses (split sizing is per launch)."""
     try:
-        ids = list(range(int(runner.model_config.num_hidden_layers)))
+        hf_cfg = getattr(runner.model_config, "hf_config", None)
+        num_loops = max(1, int(getattr(hf_cfg, "num_loops", 1) or 1))
+        ids = list(range(int(runner.model_config.num_hidden_layers) * num_loops))
         per = resolve_per_layer_tkv_bits(len(ids), layer_ids=ids)
         return max(k for k, _ in per), max(v for _, v in per)
     except Exception:

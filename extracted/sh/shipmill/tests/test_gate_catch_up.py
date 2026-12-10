@@ -22,7 +22,7 @@ from shipmill.gate import Action, Decision, Waiting, gate, state_dir, tick_lines
 from shipmill.gitrepo import Git
 from shipmill.worktrees import Judged
 
-from .test_gate import ISSUES, FakeClaude, FakeNotifier, cfg, host, on_hold
+from .test_gate import ISSUES, FakeClaude, cfg, host, on_hold
 from .test_worktrees import run
 
 REPO = "romamo/demo"
@@ -99,7 +99,6 @@ def tick(
         lambda _: [ISSUES],
         dt.datetime.now(dt.UTC),
         hold,
-        FakeNotifier(),
         no_prune,
         dry_run=dry_run,
         login=host,
@@ -225,7 +224,7 @@ def test_886_a_failed_catch_up_prints_one_line_and_leaves_the_tick_as_it_was(rep
     assert repo.main() == before
     catch = failed[0].catch_up
     assert catch is not None and catch.error is not None
-    assert catch.error.startswith("git fetch -q origin refs/heads/main:refs/heads/main failed: ")
+    assert catch.error.startswith("git update-ref -m shipmill catch-up refs/heads/main ")  # #2502: no fetch
     assert dataclasses.replace(failed[0], catch_up=None) == clean[0]
     assert lines(failed) == [*lines(clean), f"  catch-up failed: {catch.error}"]
     assert record(failed) == {"branch": None, "behind": 0, "how": None, "error": catch.error}

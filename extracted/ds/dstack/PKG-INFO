@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dstack
-Version: 0.22.10
+Version: 0.22.11
 Summary: dstack is an open-source orchestration engine for running AI workloads on any cloud or on-premises.
 Project-URL: Homepage, https://dstack.ai
 Project-URL: Source, https://github.com/dstackai/dstack
@@ -23,7 +23,7 @@ Requires-Dist: cryptography
 Requires-Dist: cursor
 Requires-Dist: filelock
 Requires-Dist: gitpython
-Requires-Dist: gpuhunt==0.1.38
+Requires-Dist: gpuhunt==0.1.39
 Requires-Dist: httpx2>=2.16.2
 Requires-Dist: ignore-python>=0.2.0
 Requires-Dist: jsonschema
@@ -43,7 +43,7 @@ Requires-Dist: typing-extensions>=4.0.0
 Requires-Dist: websocket-client
 Provides-Extra: all
 Requires-Dist: aiocache; extra == 'all'
-Requires-Dist: aiorwlock; extra == 'all'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'all'
 Requires-Dist: aiosqlite; extra == 'all'
 Requires-Dist: alembic-postgresql-enum; extra == 'all'
 Requires-Dist: alembic>=1.16.0; extra == 'all'
@@ -71,7 +71,7 @@ Requires-Dist: google-cloud-storage>=2.0.0; extra == 'all'
 Requires-Dist: google-cloud-tpu>=1.18.3; extra == 'all'
 Requires-Dist: grpcio>=1.81.0; extra == 'all'
 Requires-Dist: jinja2; extra == 'all'
-Requires-Dist: kubernetes; extra == 'all'
+Requires-Dist: kubernetes>=37.0.0; extra == 'all'
 Requires-Dist: nebius<0.7,>=0.6.13; extra == 'all'
 Requires-Dist: oci>=2.150.0; extra == 'all'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.39.0; extra == 'all'
@@ -100,7 +100,7 @@ Requires-Dist: verda>=1.23.0; extra == 'all'
 Requires-Dist: watchfiles; extra == 'all'
 Provides-Extra: aws
 Requires-Dist: aiocache; extra == 'aws'
-Requires-Dist: aiorwlock; extra == 'aws'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'aws'
 Requires-Dist: aiosqlite; extra == 'aws'
 Requires-Dist: alembic-postgresql-enum; extra == 'aws'
 Requires-Dist: alembic>=1.16.0; extra == 'aws'
@@ -124,7 +124,7 @@ Requires-Dist: uvicorn[standard]; extra == 'aws'
 Requires-Dist: watchfiles; extra == 'aws'
 Provides-Extra: azure
 Requires-Dist: aiocache; extra == 'azure'
-Requires-Dist: aiorwlock; extra == 'azure'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'azure'
 Requires-Dist: aiosqlite; extra == 'azure'
 Requires-Dist: alembic-postgresql-enum; extra == 'azure'
 Requires-Dist: alembic>=1.16.0; extra == 'azure'
@@ -153,7 +153,7 @@ Requires-Dist: uvicorn[standard]; extra == 'azure'
 Requires-Dist: watchfiles; extra == 'azure'
 Provides-Extra: crusoe
 Requires-Dist: aiocache; extra == 'crusoe'
-Requires-Dist: aiorwlock; extra == 'crusoe'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'crusoe'
 Requires-Dist: aiosqlite; extra == 'crusoe'
 Requires-Dist: alembic-postgresql-enum; extra == 'crusoe'
 Requires-Dist: alembic>=1.16.0; extra == 'crusoe'
@@ -175,7 +175,7 @@ Requires-Dist: uvicorn[standard]; extra == 'crusoe'
 Requires-Dist: watchfiles; extra == 'crusoe'
 Provides-Extra: datacrunch
 Requires-Dist: aiocache; extra == 'datacrunch'
-Requires-Dist: aiorwlock; extra == 'datacrunch'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'datacrunch'
 Requires-Dist: aiosqlite; extra == 'datacrunch'
 Requires-Dist: alembic-postgresql-enum; extra == 'datacrunch'
 Requires-Dist: alembic>=1.16.0; extra == 'datacrunch'
@@ -198,7 +198,7 @@ Requires-Dist: verda>=1.23.0; extra == 'datacrunch'
 Requires-Dist: watchfiles; extra == 'datacrunch'
 Provides-Extra: fluentbit
 Requires-Dist: aiocache; extra == 'fluentbit'
-Requires-Dist: aiorwlock; extra == 'fluentbit'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'fluentbit'
 Requires-Dist: aiosqlite; extra == 'fluentbit'
 Requires-Dist: alembic-postgresql-enum; extra == 'fluentbit'
 Requires-Dist: alembic>=1.16.0; extra == 'fluentbit'
@@ -222,7 +222,7 @@ Requires-Dist: uvicorn[standard]; extra == 'fluentbit'
 Requires-Dist: watchfiles; extra == 'fluentbit'
 Provides-Extra: gateway
 Requires-Dist: aiocache; extra == 'gateway'
-Requires-Dist: aiorwlock; extra == 'gateway'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'gateway'
 Requires-Dist: fastapi; extra == 'gateway'
 Requires-Dist: jinja2; extra == 'gateway'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.39.0; extra == 'gateway'
@@ -236,7 +236,7 @@ Requires-Dist: uvicorn; extra == 'gateway'
 Requires-Dist: uvloop>=0.18.0; (sys_platform != 'win32' and platform_python_implementation != 'PyPy') and extra == 'gateway'
 Provides-Extra: gcp
 Requires-Dist: aiocache; extra == 'gcp'
-Requires-Dist: aiorwlock; extra == 'gcp'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'gcp'
 Requires-Dist: aiosqlite; extra == 'gcp'
 Requires-Dist: alembic-postgresql-enum; extra == 'gcp'
 Requires-Dist: alembic>=1.16.0; extra == 'gcp'
@@ -265,7 +265,7 @@ Requires-Dist: uvicorn[standard]; extra == 'gcp'
 Requires-Dist: watchfiles; extra == 'gcp'
 Provides-Extra: kubernetes
 Requires-Dist: aiocache; extra == 'kubernetes'
-Requires-Dist: aiorwlock; extra == 'kubernetes'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'kubernetes'
 Requires-Dist: aiosqlite; extra == 'kubernetes'
 Requires-Dist: alembic-postgresql-enum; extra == 'kubernetes'
 Requires-Dist: alembic>=1.16.0; extra == 'kubernetes'
@@ -274,7 +274,7 @@ Requires-Dist: docker>=6.0.0; extra == 'kubernetes'
 Requires-Dist: fastapi; extra == 'kubernetes'
 Requires-Dist: grpcio>=1.81.0; extra == 'kubernetes'
 Requires-Dist: jinja2; extra == 'kubernetes'
-Requires-Dist: kubernetes; extra == 'kubernetes'
+Requires-Dist: kubernetes>=37.0.0; extra == 'kubernetes'
 Requires-Dist: prometheus-client; extra == 'kubernetes'
 Requires-Dist: protobuf>=6.33.5; extra == 'kubernetes'
 Requires-Dist: python-dxf>=12.1.1; extra == 'kubernetes'
@@ -288,7 +288,7 @@ Requires-Dist: uvicorn[standard]; extra == 'kubernetes'
 Requires-Dist: watchfiles; extra == 'kubernetes'
 Provides-Extra: lambda
 Requires-Dist: aiocache; extra == 'lambda'
-Requires-Dist: aiorwlock; extra == 'lambda'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'lambda'
 Requires-Dist: aiosqlite; extra == 'lambda'
 Requires-Dist: alembic-postgresql-enum; extra == 'lambda'
 Requires-Dist: alembic>=1.16.0; extra == 'lambda'
@@ -312,7 +312,7 @@ Requires-Dist: uvicorn[standard]; extra == 'lambda'
 Requires-Dist: watchfiles; extra == 'lambda'
 Provides-Extra: nebius
 Requires-Dist: aiocache; extra == 'nebius'
-Requires-Dist: aiorwlock; extra == 'nebius'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'nebius'
 Requires-Dist: aiosqlite; extra == 'nebius'
 Requires-Dist: alembic-postgresql-enum; extra == 'nebius'
 Requires-Dist: alembic>=1.16.0; extra == 'nebius'
@@ -335,7 +335,7 @@ Requires-Dist: uvicorn[standard]; extra == 'nebius'
 Requires-Dist: watchfiles; extra == 'nebius'
 Provides-Extra: oci
 Requires-Dist: aiocache; extra == 'oci'
-Requires-Dist: aiorwlock; extra == 'oci'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'oci'
 Requires-Dist: aiosqlite; extra == 'oci'
 Requires-Dist: alembic-postgresql-enum; extra == 'oci'
 Requires-Dist: alembic>=1.16.0; extra == 'oci'
@@ -360,7 +360,7 @@ Requires-Dist: uvicorn[standard]; extra == 'oci'
 Requires-Dist: watchfiles; extra == 'oci'
 Provides-Extra: otel
 Requires-Dist: aiocache; extra == 'otel'
-Requires-Dist: aiorwlock; extra == 'otel'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'otel'
 Requires-Dist: aiosqlite; extra == 'otel'
 Requires-Dist: alembic-postgresql-enum; extra == 'otel'
 Requires-Dist: alembic>=1.16.0; extra == 'otel'
@@ -391,7 +391,7 @@ Requires-Dist: uvicorn[standard]; extra == 'otel'
 Requires-Dist: watchfiles; extra == 'otel'
 Provides-Extra: server
 Requires-Dist: aiocache; extra == 'server'
-Requires-Dist: aiorwlock; extra == 'server'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'server'
 Requires-Dist: aiosqlite; extra == 'server'
 Requires-Dist: alembic-postgresql-enum; extra == 'server'
 Requires-Dist: alembic>=1.16.0; extra == 'server'
@@ -413,7 +413,7 @@ Requires-Dist: uvicorn[standard]; extra == 'server'
 Requires-Dist: watchfiles; extra == 'server'
 Provides-Extra: verda
 Requires-Dist: aiocache; extra == 'verda'
-Requires-Dist: aiorwlock; extra == 'verda'
+Requires-Dist: aiorwlock>=1.6.0; extra == 'verda'
 Requires-Dist: aiosqlite; extra == 'verda'
 Requires-Dist: alembic-postgresql-enum; extra == 'verda'
 Requires-Dist: alembic>=1.16.0; extra == 'verda'

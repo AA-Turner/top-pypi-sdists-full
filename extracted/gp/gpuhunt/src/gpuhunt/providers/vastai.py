@@ -3,10 +3,10 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal, cast
+from typing import Any, Literal, NotRequired, cast
 
 import requests
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 from gpuhunt._internal.constraints import GPU_MEMORY_TOLERANCE, correct_gpu_memory_gib
 from gpuhunt._internal.models import AcceleratorVendor, CatalogItem, QueryFilter
@@ -52,6 +52,7 @@ class VastAIProvider(OnlineProvider):
         resp.raise_for_status()
         data = resp.json()
 
+        min_disk_size = query_filter.min_disk_size if query_filter else None
         offers: list[CatalogItem] = []
         for offer in data["offers"]:
             cpu_cores = offer["cpu_cores"]
@@ -71,7 +72,7 @@ class VastAIProvider(OnlineProvider):
             if memory <= 0:
                 logger.warning("Offer %s has no memory, skipping", offer["id"])
                 continue
-            disk_size = query_filter and query_filter.min_disk_size or offer["disk_space"]
+            disk_size = min_disk_size or offer["disk_space"]
             if not self.satisfies_filters(offer, filters):
                 logger.warning("Offer %s does not satisfy filters", offer["id"])
                 continue

@@ -11,7 +11,7 @@ ASCII_CHARS = set(" .:-=+*#%@\n")
 
 
 def test_version() -> None:
-    assert khatt.__version__ == "0.18.1"
+    assert khatt.__version__ == "0.19.0"
 
 
 def test_render_returns_art() -> None:
@@ -63,12 +63,9 @@ def test_render_unknown_style_raises() -> None:
 def test_list_fonts_and_styles() -> None:
     assert khatt.list_fonts() == [
         "amiri",
-        "aref-ruqaa",
         "cairo",
         "lalezar",
         "noto-naskh",
-        "rakkas",
-        "reem-kufi",
         "rubik",
     ]
     assert khatt.list_styles() == [

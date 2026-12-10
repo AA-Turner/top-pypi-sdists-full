@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import uuid
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .. import errors
 from ...foundation.process_rank import read_process_ranks
@@ -14,6 +14,7 @@ from ..values.run_type import to_run_type
 from ..values.total_steps import to_total_steps
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
 
     from ..run.run import Run
 
@@ -24,6 +25,9 @@ if TYPE_CHECKING:
 #: refinement: silently preferring either side is how telemetry lands on a run nobody
 #: was looking at. `project=probe.FROM_ENV` always agrees: the launcher chose.
 _CHOOSING_KWARGS = ("experiment", "project", "slug")
+#: Of those, the ones that only LABEL the run: a different one is ignored with the "ignored" warning,
+#: never refused, because a slug never stops a run (D24, D34). A matching one is accepted silently.
+_LABEL_KWARGS = ("slug",)
 #: Kwargs that DESCRIBE a run or experiment at creation: an attach has nothing to apply
 #: them to, so they are named in the "ignored" warning (a matching name is not).
 _DESCRIBING_KWARGS = ("name", "question", "hypothesis")
@@ -69,8 +73,37 @@ def _adopt_run_token(run_id: str, client: Client) -> str:
     return run_id
 
 
+def _should_join_launchers_run(conflicting: list[str], run_id: str, *, stacklevel: int = 4) -> bool:
+    """``probe.init()`` named another home than the run its launcher chose (online or offline): the launcher chose, so
+    the job joins that run, with one warning naming what it ignored (Revision 5). False under `PROBE_STRICT=1` and in
+    the CLI, which raise as before."""
+    from ..guard import is_strict
+
+    if is_strict():
+        return False
+    from ...foundation.safe_warn import safe_warn  # never raises, even under `-W error`
+
+    safe_warn.warn(
+        f"probe.init() ignored {', '.join(conflicting)} while PROBE_RUN_ID={run_id} is set: the launcher chose this "
+        "run, so this job joins it. Drop those arguments, or unset PROBE_RUN_ID to open a run of its own.",
+        stacklevel=stacklevel,
+    )
+    return True
+
+
 def _attach_from_env(client: Client, kw: dict) -> "Run | None":
-    """Attach to the run named by PROBE_RUN_ID, or None if there is none.
+    """Attach to the run named by PROBE_RUN_ID (`_join_from_env`) and apply the script's choices to it, or None."""
+    joined = _join_from_env(client, kw)
+    if joined is None:
+        return None
+    run, apply_choices = joined
+    apply_choices()
+    return run
+
+
+def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] | None":
+    """Join the run named by PROBE_RUN_ID, or None if there is none: the run, and what applies the script's choices
+    to it (its name, config, type, total steps, key metrics), run apart so a failure there never reads as the join's.
 
     The epoch rides along when the launcher exported one: a run id names a ROW,
     not an execution attempt, and without the epoch a stale process holding an
@@ -78,8 +111,9 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
     inherit its write authority.
 
     ``project=`` / ``experiment=`` / ``slug=`` naming the run's own home (or the run)
-    are accepted, and so is ``project=probe.FROM_ENV`` (D30); a DIFFERENT one RAISES
-    rather than being ignored or honoured. The environment has already chosen the
+    are accepted, and so is ``project=probe.FROM_ENV`` (D30); a DIFFERENT home is ignored with a
+    warning, since the launcher chose (Revision 5; `PROBE_STRICT=1` raises), and a different ``slug=``
+    is ignored with a warning (D34). The environment has already chosen the
     run; a caller naming another either does not know that or is running the wrong
     script, and both deserve to find out at import rather than at read time.
     """
@@ -102,13 +136,16 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
     if kw.get("project") is FROM_ENV:
         kw = {k: v for k, v in kw.items() if k != "project"}
     choosing = {k: kw[k] for k in _CHOOSING_KWARGS if kw.get(k) is not None}
-    data, unchecked = None, []
+    data, unchecked, verdicts = None, [], {}
     if choosing:
         data = client.get_run(run_id)
         verdicts = {k: _is_this_runs_home(client, data, k, str(ref)) for k, ref in choosing.items()}
         unchecked = sorted(k for k, agrees in verdicts.items() if agrees is None)
-        conflicting = sorted(k for k, agrees in verdicts.items() if agrees is False)
+        conflicting = sorted(k for k, agrees in verdicts.items() if agrees is False and k not in _LABEL_KWARGS)
     else:
+        conflicting = []
+    if conflicting and _should_join_launchers_run(conflicting, run_id):
+        kw = {k: v for k, v in kw.items() if k not in conflicting}  # the launcher chose (Revision 5)
         conflicting = []
     if conflicting and from_token:
         raise errors.ValidationError(
@@ -134,7 +171,7 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
     run_type = to_run_type(kw["run_type"]) if kw.get("run_type") is not None else None
     total_steps = to_total_steps(kw["total_steps"]) if kw.get("total_steps") is not None else None
     pinned = to_key_metrics(kw["key_metrics"]) if kw.get("key_metrics") is not None else None
-    agreed = set(choosing) - set(unchecked)
+    agreed = {k for k, agrees in verdicts.items() if agrees}  # a different slug is named as ignored below
     name = kw.get("name")
     if name is not None and data is None:
         data = _read_run_quietly(client, run_id)  # whether the launcher's name is kept decides the next line
@@ -155,15 +192,18 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
             "--no-email-alerts`).",
             stacklevel=3,
         )
+    # These two can carry a script's `slug=`, which never stops a run (D34): never raised, even under `-W error`.
+    from ...foundation.safe_warn import safe_warn
+
     if unchecked:
-        warnings.warn(
+        safe_warn.warn(
             f"probe.init() could not check {', '.join(unchecked)} against PROBE_RUN_ID={run_id} "
             "(a per-run PROBE_TOKEN reads only its run): joining that run.",
             stacklevel=3,
         )
         dropped = [k for k in dropped if k not in unchecked]
     if dropped:
-        warnings.warn(
+        safe_warn.warn(
             f"probe.init() ignored {', '.join(dropped)} while attaching to "
             f"PROBE_RUN_ID={run_id}: an attach joins a run that already exists, "
             "so creation-time arguments have nothing to apply to. Set them on "
@@ -204,8 +244,22 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
     if from_token:
         # For the CLI inside the job (`probe artifact add` anchors to the run).
         _EXPORTED_RUN_ID = os.environ["PROBE_RUN_ID"] = str(run.id)
-    if names_run and _nonzero_global_rank() is None:
-        named = _apply_script_name(client, str(run.id), name, data.get("name"), kw.get("authored_by"))
+    read_name, authored_by = (data or {}).get("name"), kw.get("authored_by")
+
+    def apply_choices() -> None:
+        _apply_script_choices(client, run, name=name if names_run else None, read_name=read_name,
+                              authored_by=authored_by, config=config, run_type=run_type, total_steps=total_steps,
+                              pinned=pinned)
+
+    return run, apply_choices
+
+
+def _apply_script_choices(client: Client, run: "Run", *, name: str | None, read_name: str | None,
+                          authored_by: str | None, config: Any, run_type: str | None, total_steps: int | None,
+                          pinned: Any) -> None:
+    """From global rank 0, once per job: what the script chose that the launcher's run lacks."""
+    if name is not None and _nonzero_global_rank() is None:
+        named = _apply_script_name(client, str(run.id), name, read_name, authored_by)
         if named is not None:
             run._data = {**run._data, **named}  # the handle reads the name the run now has
     if config is not None and _nonzero_global_rank() is None:
@@ -222,7 +276,6 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
         run.set_total_steps(total_steps)  # the launcher opened the run without it: a choice, once per job
     if pinned is not None and _nonzero_global_rank() is None:
         run._send_key_metrics(pinned, run_type=run_type)  # after the type PATCH, so it pins the declared type's list
-    return run
 
 def _read_run_quietly(client: Client, run_id: str) -> dict | None:
     """The joined run's row, or None when it cannot be read (then nothing is applied to it)."""

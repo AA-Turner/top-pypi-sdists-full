@@ -52,6 +52,7 @@ FIELDS: tuple[str, ...] = (
     "model_name",
     "architectures",
     "num_hidden_layers",
+    "num_loops",
     "num_attention_heads",
     "num_key_value_heads",
     "head_dim",
@@ -154,7 +155,7 @@ def checkpoint_fingerprint(model_path: str) -> dict[str, Any] | None:
 
     heads = text_cfg.get("num_attention_heads")
     hidden = text_cfg.get("hidden_size")
-    head_dim = text_cfg.get("head_dim")
+    head_dim = text_cfg.get("head_dim") or text_cfg.get("kv_channels")
     if head_dim is None and heads and hidden:
         head_dim = int(hidden) // int(heads)
 
@@ -176,6 +177,9 @@ def checkpoint_fingerprint(model_path: str) -> dict[str, Any] | None:
     if text_cfg.get("kv_lora_rank") is not None:
         fp["kv_lora_rank"] = text_cfg.get("kv_lora_rank")
         fp["qk_rope_head_dim"] = text_cfg.get("qk_rope_head_dim")
+    num_loops = int(text_cfg.get("num_loops") or 1)
+    if num_loops > 1:
+        fp["num_loops"] = num_loops
     return fp
 
 

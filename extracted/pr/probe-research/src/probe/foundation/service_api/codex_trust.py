@@ -47,3 +47,5 @@ class TrustReason(str, enum.Enum):  # noqa: UP042 -- not compat's StrEnum: the s
     CODEX_UNANSWERED = "codex_unanswered"
     #: The healer's child did not start, outlived its wait, or wrote no readable answer.
     CHILD_UNANSWERED = "child_unanswered"
+    #: The newer shim's installed copy is not its frozen bytes, and Codex could not be put back on gen 1.
+    SHIM_CHANGED = "shim_changed"

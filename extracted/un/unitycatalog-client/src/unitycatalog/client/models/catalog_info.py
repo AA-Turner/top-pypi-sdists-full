@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
@@ -26,6 +26,7 @@ class CatalogInfo(BaseModel):
     """
     CatalogInfo
     """ # noqa: E501
+    browse_only: Optional[StrictBool] = Field(default=None, description="True when the response contains only discovery metadata authorized by BROWSE.")
     name: Optional[StrictStr] = Field(default=None, description="Name of catalog.")
     comment: Optional[StrictStr] = Field(default=None, description="User-provided free-form text description.")
     properties: Optional[Dict[str, StrictStr]] = Field(default=None, description="A map of key-value properties attached to the securable.")
@@ -37,7 +38,7 @@ class CatalogInfo(BaseModel):
     id: Optional[StrictStr] = Field(default=None, description="Unique identifier for the catalog.")
     storage_root: Optional[StrictStr] = Field(default=None, description="Storage root URL for managed storage location of catalog. This can be set when creating a catalog. Example: s3://bucket/ucroot ")
     storage_location: Optional[StrictStr] = Field(default=None, description="Storage Location URL (full path) for managed storage location of catalog. This is an automatically generated unique path under storage_root. Example: s3://bucket/ucroot/__unitystorage/catalogs/{catalog_id} ")
-    __properties: ClassVar[List[str]] = ["name", "comment", "properties", "owner", "created_at", "created_by", "updated_at", "updated_by", "id", "storage_root", "storage_location"]
+    __properties: ClassVar[List[str]] = ["browse_only", "name", "comment", "properties", "owner", "created_at", "created_by", "updated_at", "updated_by", "id", "storage_root", "storage_location"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -90,6 +91,7 @@ class CatalogInfo(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "browse_only": obj.get("browse_only"),
             "name": obj.get("name"),
             "comment": obj.get("comment"),
             "properties": obj.get("properties"),

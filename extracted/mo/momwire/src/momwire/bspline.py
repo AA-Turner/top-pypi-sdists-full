@@ -83,6 +83,7 @@ from ._bspline_kernels import (
 from ._bspline_static_moments import MAX_D as _BSPLINE_MOMENTS_MAX_D
 from ._quadrature import leggauss
 
+from . import _aca
 from . import _below_interface
 from . import _buried_quadrature
 from . import _bspline_kernels
@@ -243,6 +244,23 @@ _HAVE_FIELD_GALERKIN_ACCEL = (
     and getattr(_acc, "field_galerkin_914", False)
     and hasattr(_acc, "assemble_field_galerkin")
 )
+# crossing_cheb's crossing serves, by what took them: "table" (the C++ table
+# route), else why it did not (`_crossing_cheb_serve`): "small" for one under
+# the size scope (`ni_eval::crossing_cheb_in_scope`).
+_CROSSING_CHEB_ROUTE = {}
+# The BLAS the C++ serve calls where numpy does (the self completions'
+# matmuls, the far blocks' ACA), as `bspline_crossing_cheb` takes them: numpy's
+# own bundled OpenBLAS, so a product's sums are numpy's.
+_CROSSING_CHEB_BLAS = (
+    "dgemm",
+    "dgemv",
+    "ddot",
+    "zgemm",
+    "zgemv",
+    "zdotu_sub",
+    "zdotc_sub",
+)
+
 # momwire#1115 part 3. The buried Z is column-major (momwire#136), so
 # accumulating into it directly needs a kernel that addresses its target
 # through ITS OWN strides. `field_galerkin_target_1115` does not promise that
@@ -815,7 +833,7 @@ _REMAINDER_GRADED = True
 # from its c = 8 twin), so c = 1 alone misses the 1e-6 bar there. Listing is
 # cheap on this route — a pair that barely qualifies is a few panels — so the
 # threshold is set by that measurement, not by cost.
-_REMAINDER_GRADED_C = 4.0
+_REMAINDER_GRADED_C = _remainder_graded.LIST_C  # 4.0; razor2p's too (momwire#2298)
 
 # ...but only where the spike is narrow (momwire#1752 S3, Steve 10-28): a
 # listed pair whose keyed order (the listing rule's `ceil(c len / R_min)` at
@@ -834,7 +852,7 @@ _REMAINDER_GRADED_C = 4.0
 # pair leaves the panels and Z_in moves 3e-6 ohm. 16 is under the ~28 where
 # the keyed rule's Q^2 overtakes a graded pair's cost. 0 is the #1201 route
 # (every listed pair graded), kept as the reference.
-_REMAINDER_GRADED_MIN_Q = 16
+_REMAINDER_GRADED_MIN_Q = _remainder_graded.MIN_Q  # 16; razor2p's too (momwire#2298)
 # momwire#1860 B1 (`crossing_above_rule`): the crossing node's band of
 # segments keeps the cross block's order against every above segment within
 # this many band lengths of the node. Measured: 2 gives the shipped route's
@@ -851,7 +869,7 @@ _B1_NODE_REACH = 2.0
 # junction pairs the tie drops are not negligible: listing them moves the
 # 12-radial screen 2.3e-3 (the brute-force ladder, listed the same way, agrees
 # with the graded answer to 6e-9).
-_REMAINDER_GRADED_EDGE_TOL = 1e-9
+_REMAINDER_GRADED_EDGE_TOL = _remainder_graded.EDGE_TOL  # 1e-9; razor2p's too
 
 
 def _remainder_side(seg_l, seg_r, h, segs, tq, wg, d1):
@@ -874,26 +892,8 @@ def _solved_wires(inputs, dedup):
     return tuple(i for i, k in enumerate(dedup.kept) if k in named)
 
 
-def _segment_touch_lists(seg_l, seg_r):
-    """CSR lists of the segments sharing an endpoint with each segment,
-    each segment included in its own list."""
-    from scipy.spatial import cKDTree
-
-    n = seg_l.shape[0]
-    ends = np.concatenate([seg_l, seg_r])
-    owner = np.concatenate([np.arange(n), np.arange(n)])
-    lens = norm3(seg_r - seg_l)
-    tol = 1e-9 * max(float(lens.max()), 1e-300)
-    pairs = cKDTree(ends).query_pairs(tol, output_type="ndarray")
-    a, b = owner[pairs[:, 0]], owner[pairs[:, 1]]
-    keep = a != b
-    a, b = a[keep], b[keep]
-    ii = np.concatenate([np.arange(n), a, b])
-    jj = np.concatenate([np.arange(n), b, a])
-    key = np.unique(ii * n + jj)
-    ii, jj = key // n, key % n
-    ptr = np.concatenate([[0], np.cumsum(np.bincount(ii, minlength=n))])
-    return ptr, jj
+# `_segment_touch_lists` is the shared remainder core's (momwire#2298).
+_segment_touch_lists = _remainder_graded.segment_touch_lists
 
 
 def _pair_max(I, J, Q, n):
@@ -1772,6 +1772,20 @@ class BSplineSolver(
         harmonic's m x m block as well. A deck that is not that shape is
         REFUSED AT CONSTRUCTION, naming the first condition of the rule it
         breaks (`_rotational_symmetry`), because no fill could rescue it.
+    partial_rotational_symmetry : the same route for a deck that is only
+        partly symmetric (momwire#2238), opt-in. None (the default) defers to
+        MOMWIRE_X_PARTIAL_ROTATIONAL_SYMMETRY, unset is False. On, the route
+        reads the deck three ways and takes the one whose fill is smallest:
+        N rotated sectors (as `rotational_symmetry`), the deck's group of
+        rotations and vertical mirrors (a flat head over a radial field),
+        or a sub-structure split (the radial field solved by harmonics and
+        the rest, a feed line or a wire off to one side, through a Schur
+        complement); a tie goes to the N rotated sectors, then the split,
+        then the mirror group. The variable solves a deck no
+        reading serves densely and says why; True refuses it, and asks for
+        the route even with `rotational_symmetry=False`. False is exactly
+        `rotational_symmetry`'s route alone. The split serves a deck whose
+        radial field and rest carry one radius and one jacket.
     """
 
     # momwire#927. Class-level so they exist before any solve and on a deck
@@ -1931,6 +1945,7 @@ class BSplineSolver(
         auto_tap_ratio_threshold=0.3,
         swept_mem_mb=256,
         rotational_symmetry=None,
+        partial_rotational_symmetry=None,
         pair_reuse=None,
         transmitted_anchors=None,
         mixed_lu=None,
@@ -1939,6 +1954,7 @@ class BSplineSolver(
         crossing_table=None,
         crossing_sheet_retune=None,
         crossing_above_rule=None,
+        crossing_cheb=None,
         kcl_nullspace=None,
         snap_congruent=None,
         cancel=None,
@@ -2005,11 +2021,17 @@ class BSplineSolver(
             crossing_table=crossing_table,
             crossing_sheet_retune=crossing_sheet_retune,
             crossing_above_rule=crossing_above_rule,
+            crossing_cheb=crossing_cheb,
             kcl_nullspace=kcl_nullspace,
             snap_congruent=snap_congruent,
             mixed_lu=mixed_lu,
             rotational_symmetry=(
                 None if rotational_symmetry is None else bool(rotational_symmetry)
+            ),
+            partial_rotational_symmetry=(
+                None
+                if partial_rotational_symmetry is None
+                else bool(partial_rotational_symmetry)
             ),
         )
         self._rotational_bound = bound["rotational_symmetry"]
@@ -2077,6 +2099,11 @@ class BSplineSolver(
         # (`_features`, reach 1, python); off is the cross block's order,
         # bit for bit.
         self._crossing_above_rule = bound["crossing_above_rule"]
+        # The crossing serve's transmitted kernels from one table per fill
+        # (`crossing_cheb`, native), served by the C++ route
+        # (`_crossing_cheb_serve`). None defers to MOMWIRE_X_CROSSING_CHEB;
+        # off is the shipped serve, bit for bit.
+        self._crossing_cheb = bound["crossing_cheb"]
         # momwire#1898: the junction constraints eliminated before the factor
         # (`_kcl_nullspace`) where the Schur solve back-substitutes them. None
         # defers to MOMWIRE_X_KCL_NULLSPACE (`_features`, reach 1, python);
@@ -2195,7 +2222,10 @@ class BSplineSolver(
         # this family's own are `_exact_kernel_family_refusals`.
         self._exact_kernel_init(
             exact_kernel,
-            _exact_kernel_refusals(use_singular_enrichment, rotational_symmetry),
+            _exact_kernel_refusals(
+                use_singular_enrichment,
+                rotational_symmetry or partial_rotational_symmetry,
+            ),
             # the seam's wire indices, onto the wires solved (a dropped copy
             # is not one)
             auto_skip=_solved_wires(exact_kernel_auto_skip, self._wire_dedup),
@@ -2574,6 +2604,13 @@ class BSplineSolver(
                 if self.exact_kernel_requested is True
                 else None
             ),
+            partial=(
+                None
+                if partial_rotational_symmetry is None
+                else bool(partial_rotational_symmetry)
+            ),
+            partial_bound=bound["partial_rotational_symmetry"],
+            readings=_rotational_symmetry.READINGS,
         )
         if self.exact_kernel_requested == "auto":
             self.exact_kernel = self._resolve_exact_kernel_auto()
@@ -3276,6 +3313,79 @@ class BSplineSolver(
             self.n_per_edge_per_wire,
             self._stand_off_floor,
         )
+
+    def _crossing_cheb_serve(self, ctx, a_idx, b_idx, Z):
+        """`BuriedFills.crossing_cheb` (`crossing_cheb`, on by default): the whole
+        crossing serve -- cross blocks and self completions -- by the C++
+        serve's table route (`bspline_crossing_cheb`), folded into Z in place,
+        so this fill's matrix is the bs2 executables' bit for bit. False, and
+        Z untouched, for this route's own serve: a junction port's member
+        ends (`ctx.port_ends`, which the C++ serve does not take), a far ACA
+        block with no numpy BLAS to replay, a serve under the size scope
+        ("small": too few quadrature-node pairs to repay a table, decided in
+        the C++ route, `ni_eval::crossing_cheb_in_scope`), or a deck that
+        declines the table ("declined"). `_CROSSING_CHEB_ROUTE` counts
+        which. What the C++ serve counted of `_crossing_fill._ROUTES` /
+        `_TRIPLE_KEY_STATS` (the keyed cross family, the two-radius share,
+        the far blocks) is added there, as the Python serve would have
+        counted it."""
+        if ctx.port_ends:
+            why = "port-ends"
+        elif not hasattr(_acc, "crossing_cheb_bs2"):
+            why = "no-kernel"
+        elif _aca.numpy_cblas(_CROSSING_CHEB_BLAS) is None:
+            why = "no-blas"
+        else:
+            blas = _aca.numpy_cblas(_CROSSING_CHEB_BLAS)
+            tri = _acc.bspline_cross_triple_routes()
+            two = _acc.bspline_two_radius_routes()
+            geom, basis = ctx.geom, ctx.basis
+            why = _acc.bspline_crossing_cheb(
+                Z,
+                np.ascontiguousarray(geom.seg_l, dtype=np.float64),
+                np.ascontiguousarray(geom.seg_r, dtype=np.float64),
+                np.ascontiguousarray(geom.h, dtype=np.float64),
+                np.ascontiguousarray(geom.tangents, dtype=np.float64),
+                np.ascontiguousarray(geom.seg_offsets, dtype=np.int64),
+                np.ascontiguousarray(basis.supp_seg, dtype=np.int64),
+                np.ascontiguousarray(basis.polys, dtype=np.float64),
+                int(basis.degree),
+                tuple(ctx.medium),
+                float(ctx.ground_z),
+                float(ctx.omega),
+                float(ctx.mu),
+                float(ctx.eps),
+                np.ascontiguousarray(a_idx, dtype=np.int64),
+                np.ascontiguousarray(b_idx, dtype=np.int64),
+                float(ctx.a_wire),
+                0.0 if ctx.a_above is None else float(ctx.a_above),
+                0.0 if ctx.a_below is None else float(ctx.a_below),
+                [] if ctx.wire_radius is None else [float(r) for r in ctx.wire_radius],
+                list(blas),
+                bool(ctx.cross_keyed),
+                bool(_near_interface._FACTORED_COLUMNS.get()),
+                int(self._cancel_flag),
+            )
+            if not why:
+                tri2 = _acc.bspline_cross_triple_routes()
+                two2 = _acc.bspline_two_radius_routes()
+                routes = _crossing_fill._ROUTES
+                for k in (
+                    "keyed_main_splits",
+                    "keyed_declined",
+                    "far_aca_blocks",
+                    "far_dense_blocks",
+                ):
+                    routes[k] += tri2[k] - tri[k]
+                for k in ("two_radius_main_shared", "two_radius_main_twice"):
+                    routes[k] += two2[k] - two[k]
+                stats = _crossing_fill._TRIPLE_KEY_STATS
+                for k in stats:
+                    if k in tri2:
+                        stats[k] += tri2[k] - tri[k]
+        route = why or "table"
+        _CROSSING_CHEB_ROUTE[route] = _CROSSING_CHEB_ROUTE.get(route, 0) + 1
+        return route == "table"
 
     def _crossing_context(self, geom, supp_seg, polys):
         """What the crossing fill reads off this solver, as data
@@ -9387,6 +9497,11 @@ class BSplineSolver(
                 ),
                 remainder_pair_entries=self._remainder_pair_entries,
                 remainder_pair_correction=self._remainder_pair_correction,
+                crossing_cheb=(
+                    self._crossing_cheb_serve
+                    if getattr(self, "_crossing_cheb", False)
+                    else None
+                ),
             ),
             below_segments=self._below_segments,
             buried_medium=self._buried_medium,

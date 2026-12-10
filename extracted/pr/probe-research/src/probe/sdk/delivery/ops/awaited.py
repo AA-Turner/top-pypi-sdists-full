@@ -20,8 +20,9 @@ from ... import errors
 from ...routes import UNPLACED_PROJECT
 from .ops import (AFTER_KEY, CATALOG_HOST, CATALOG_MANIFEST, CHILD_CREATE_KIND, CREATE_DISCARDED_KEY, CREATES_KEY, DIAGNOSTIC_BUNDLE,
                   KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_CHANGE, REFUSED_STATUS_KEY, SUB_NOTE_CHANGE, TAG_CHANGE,
-                  ORDER_ONLY_KINDS, READ_AFTER_KEY, READ_LANE_PREFIX, REGISTRATIONS_PATH, WAITS_FOR_RUN_KEY,
+                  ORDER_ONLY_KINDS, READ_AFTER_KEY, READ_LANE_PREFIX, WAITS_FOR_RUN_KEY,
                   get_dataset_lane)
+from .dataset_refs import ANY_DATASET, get_read_datasets, get_registered_dataset
 
 if TYPE_CHECKING:
     from ..journal.journal import Journal
@@ -68,6 +69,10 @@ class CreateStanding(StrEnum):
     QUEUED = "queued"
     #: Dead-lettered with no answer from Probe (its retry budget spent): an automatic retry sends it, they wait.
     WAITING = "waiting"
+    #: Dead-lettered as `WAITING`, but first failed over 7 days ago (`auto_retries.RETRY_LIFE_SECONDS`, D8): no
+    #: automatic retry sends it any more. It still holds its slug, and they wait for `probe outbox retry <op id>` (or
+    #: go with `probe outbox discard <op id>`): released, they would only fail for a run that does not exist.
+    CAPPED = "capped"
     #: Set aside for a person (its key not kept, or with a create it waits for): they are set aside with it and
     #: come back when it lands.
     SET_ASIDE = "set_aside"
@@ -213,8 +218,11 @@ def find_queued_create(journal: Journal, slug: str, kinds: tuple[str, ...] = SCO
     return found[0] if found is not None else None
 
 
-#: Where a create stands while it holds its slug: still to be sent, or failed and waiting for its automatic retry.
-PENDING = (CreateStanding.QUEUED, CreateStanding.WAITING)
+#: Where a create stands while it holds its slug: still to be sent, failed and waiting for its automatic retry, or
+#: failing for 7 days and waiting for a person.
+PENDING = (CreateStanding.QUEUED, CreateStanding.WAITING, CreateStanding.CAPPED)
+#: A dead letter that holds what waits for it: due an automatic retry, or past them and waiting for a person.
+_DEAD_PENDING = (CreateStanding.WAITING, CreateStanding.CAPPED)
 
 
 def find_pending_create(journal: Journal, slug: str, kinds: tuple[str, ...] = SCOPE
@@ -233,8 +241,8 @@ def get_op_standing(journal: Journal, op_id: str) -> CreateStanding | None:
 
 def get_held_create_line(journal: Journal, slug: str, kinds: tuple[str, ...] = SCOPE) -> tuple[str, str] | None:
     """``(op id, how it stands)`` for the pending create holding ``slug`` here (`find_pending_create`), said for a
-    person: still to be sent, or failed and waiting for its automatic retry (review of #6849 R3-4). None when no
-    create holds it."""
+    person: still to be sent, failed and waiting for its automatic retry (review of #6849 R3-4), or failing for 7
+    days and waiting for a person (D8). None when no create holds it."""
     found = find_pending_create(journal, slug, kinds)
     if found is None:
         return None
@@ -245,7 +253,15 @@ def say_standing(op_id: str, standing: CreateStanding) -> str:
     """How a pending create stands, said for a person."""
     if standing is CreateStanding.QUEUED:
         return f"waits in the outbox to be created (op {op_id})"
+    if standing is CreateStanding.CAPPED:
+        return f"has failed to be created for 7 days, {_say_capped(op_id)}"
     return f"failed to be created and waits in the outbox for its automatic retry (op {op_id})"
+
+
+def _say_capped(op_id: str) -> str:
+    """What a `CreateStanding.CAPPED` create waits for, said for a person. Never "refused": a capped create is one
+    Probe never refused (it would hold nothing, B2), only failed to answer for 7 days."""
+    return f"so it waits in the outbox for `probe outbox retry {op_id}` (or `probe outbox discard {op_id}`)"
 
 
 def get_held_refusal(kind: str, slug: str, op_id: str, standing: CreateStanding) -> str:
@@ -340,16 +356,21 @@ def _find_newest_create(journal: Journal, slug: str, kinds: tuple[str, ...]) -> 
     return None
 
 
-def _get_standing(journal: Journal, op_id: str) -> tuple[CreateStanding, dict] | None:
-    """Where the op ``op_id`` stands, and its letter ({} while queued); None when it is in neither folder."""
-    folder = _find_folder(journal, op_id)
+def _get_standing(journal: Journal, op_id: str, folders: dict | None = None) -> tuple[CreateStanding, dict] | None:
+    """Where the op ``op_id`` stands, and its letter ({} while queued); None when it is in neither folder.
+    ``folders``: a caller's {queue dir: `load_op_files`}, so many lookups list each queue once (#6959 review 10)."""
+    if folders is None:
+        folder, name = _find_folder(journal, op_id), None
+    else:
+        index = folders[str(journal.dir)] = folders.get(str(journal.dir)) or journal.load_op_files()
+        folder, name = index.get(op_id, (None, None))
     if folder == "ops":
         return CreateStanding.QUEUED, {}
     if folder != "failed":
         return None
     try:
-        letter = json.loads(next(path for path in journal.failed_dir.iterdir()
-                                 if path.name.endswith(f"-{op_id}.json")).read_text())
+        letter = json.loads((journal.failed_dir / name if name else next(
+            path for path in journal.failed_dir.iterdir() if path.name.endswith(f"-{op_id}.json"))).read_text())
     except (OSError, ValueError, StopIteration):
         return CreateStanding.SET_ASIDE, {}
     return _get_letter_standing(letter)
@@ -368,7 +389,9 @@ def _get_letter_standing(letter: Any) -> tuple[CreateStanding, dict]:
         return CreateStanding.WAITING, letter
     if letter.get(KEY_EXPIRED_KEY) or letter.get(WAITS_FOR_RUN_KEY):
         return CreateStanding.SET_ASIDE, letter
-    return CreateStanding.WAITING, letter
+    from ..journal.failures.auto_retries import is_capped_letter
+
+    return (CreateStanding.CAPPED if is_capped_letter(letter) else CreateStanding.WAITING), letter
 
 
 def _find_folder(journal: Journal, op_id: str, folders: tuple[str, ...] = ("ops", "failed")) -> str | None:
@@ -402,55 +425,10 @@ def stamp_awaited(journal: Journal, op: dict) -> None:
         update_mapping(journal.dir, get_op_ref(op["op_id"]), {**created, "queued_at": now_iso()})
 
 
-#: A run's uses: one waits for the registrations of a moving dataset it names (`stamp_read_after`).
-_USES = re.compile(r"^/v1/runs/[^/]+/uses$")
-#: A moving `dataset:` ref by id, not name: any queued registration may make its next version.
-_ANY_DATASET = "*"
 #: Beside the queue: each dataset's registrations appended to it, oldest first, `{name: [[op file name, op id]]}`
 #: (`index_registration_locked`), so a write that waits for them finds them without reading ops/ (review of #6884
 #: R23-5: a scan cost 0.26 s per 20k queued ops on the training thread).
 REGISTRATIONS_INDEX_NAME = ".registrations.json"
-
-
-def get_registered_dataset(op: dict) -> str | None:
-    """The dataset a queued registration (`POST REGISTRATIONS_PATH`) makes a version of, else None."""
-    body = op.get("body")
-    if op.get("method") != "POST" or op.get("path") != REGISTRATIONS_PATH or not isinstance(body, dict):
-        return None
-    name = body.get("name")
-    return name if isinstance(name, str) and name else None
-
-
-def get_read_datasets(op: dict) -> set[str]:
-    """The datasets a queued write reads as of when it was made (its `event_at`): the name of each moving `dataset:`
-    ref (no version, or `@latest`) in a use's target or mixture, or a registration's `composition` (R23-3);
-    `_ANY_DATASET` for one named by id. A pinned ref (`@N`) reads nothing as of a time."""
-    body = op.get("body")
-    if op.get("method") != "POST" or not isinstance(body, dict) or not body.get("event_at"):
-        return set()
-    if _USES.match(str(op.get("path") or "")):
-        mixture = body.get("mixture") if isinstance(body.get("mixture"), list) else []
-        targets = [body.get("target"), *(part.get("target") for part in mixture if isinstance(part, dict))]
-    elif get_registered_dataset(op) is not None:
-        composition = body.get("composition") if isinstance(body.get("composition"), list) else []
-        targets = [part.get("target") for part in composition if isinstance(part, dict)]
-    else:
-        return set()
-    return {name for target in targets if (name := _get_moving_dataset(target)) is not None}
-
-
-def _get_moving_dataset(ref: Any) -> str | None:
-    """The dataset a moving `dataset:` ref names (`_ANY_DATASET` by id), or None for any other ref."""
-    if not isinstance(ref, str):
-        return None
-    kind, sep, rest = ref.strip().partition(":")
-    if kind.strip().lower() != "dataset" or not sep:
-        return None
-    key, at, selector = rest.partition("@")
-    if at and selector.strip().lower() != "latest":
-        return None
-    key = key.strip()
-    return _ANY_DATASET if _UUID.fullmatch(key) else key
 
 
 def stamp_read_after(journal: Journal, op: dict) -> None:
@@ -520,11 +498,11 @@ def _read_registrations_index(journal: Journal) -> dict[str, list[list[str]]]:
 
 
 def _find_queued_registrations(journal: Journal, names: set[str]) -> list[str]:
-    """The op ids of the registrations of ``names`` (every dataset's, for `_ANY_DATASET`) queued here that are still
+    """The op ids of the registrations of ``names`` (every dataset's, for `ANY_DATASET`) queued here that are still
     pending (`PENDING`: in ops/, or dead-lettered with no answer and due an automatic retry), from the index."""
     found: list[str] = []
     for name, entries in _read_registrations_index(journal).items():
-        if _ANY_DATASET not in names and name not in names:
+        if ANY_DATASET not in names and name not in names:
             continue
         for filename, op_id in entries:
             if (journal.ops_dir / filename).exists():
@@ -534,7 +512,7 @@ def _find_queued_registrations(journal: Journal, names: set[str]) -> list[str]:
                 letter = json.loads((journal.failed_dir / filename).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if _get_letter_standing(letter)[0] is CreateStanding.WAITING:
+            if _get_letter_standing(letter)[0] in _DEAD_PENDING:
                 found.append(op_id)
     return found
 
@@ -546,33 +524,50 @@ def _release_reads(journal: Journal, op: dict, after: dict) -> None:
     run, which lands it by itself, R67-1). One that landed, was refused, otherwise set aside or discarded leaves its
     `AFTER_KEY`, never setting the write aside: it reads as of its own time. A use a lane move took into a credential queue looks in the outbox root too, where its registration
     stayed (`move_lane` moves by run, R23-6)."""
-    reads = op.get(READ_AFTER_KEY)
-    for ref in reads if isinstance(reads, list) else ():
-        if ref not in after:
-            continue
-        op_id = str(ref)[len(REF_PREFIX):]
-        standing, letter = _get_read_standing(journal, op_id)
+    for ref, op_id, standing, letter in _iter_reads(journal, op, after):
         if standing in PENDING:
-            where = ("waits in the outbox" if standing is CreateStanding.QUEUED
-                     else "is set aside until its run lands in Probe" if letter.get(WAITS_FOR_RUN_KEY)
-                     else "is retried from the outbox")
-            raise errors.OfflineRunNotCreated(
-                f"this write reads a dataset as of when it was made; registration op {op_id} of it {where}: it is "
-                "sent after it")
+            raise errors.OfflineRunNotCreated(f"this write {_say_read_wait(op_id, standing, letter)}")
         after.pop(ref)
-    if isinstance(reads, list) and not any(ref in after for ref in reads):
+    if isinstance(reads := op.get(READ_AFTER_KEY), list) and not any(ref in after for ref in reads):
         op.pop(READ_AFTER_KEY, None)
 
 
-def _get_read_standing(journal: Journal, op_id: str) -> tuple[CreateStanding | None, dict]:
+def get_read_waits(journal: Journal, op: dict, folders: dict | None = None) -> list[tuple[str, CreateStanding, str]]:
+    """(op id, where it stands, why) of each registration queued ``op`` reads as of its time and still waits for
+    (`_release_reads`, `PENDING`), for `probe outbox status` to name (#24); ``folders``: as `_get_standing`."""
+    after = op.get(AFTER_KEY)
+    return [(op_id, standing, _say_read_wait(op_id, standing, letter))
+            for _, op_id, standing, letter in _iter_reads(journal, op, after if isinstance(after, dict) else {}, folders)
+            if standing in PENDING]
+
+
+def _iter_reads(journal: Journal, op: dict, after: dict, folders: dict | None = None):
+    """(ref, op id, standing, letter) of each registration ``op`` reads as of its time that ``after`` still holds."""
+    reads = op.get(READ_AFTER_KEY)
+    for ref in list(reads) if isinstance(reads, list) else ():
+        if ref in after:
+            op_id = str(ref)[len(REF_PREFIX):]
+            yield (ref, op_id, *_get_read_standing(journal, op_id, folders))
+
+
+def _say_read_wait(op_id: str, standing: CreateStanding, letter: dict) -> str:
+    """Why a write read as of its time waits for pending registration ``op_id`` (``letter``: its dead letter)."""
+    where = ("waits in the outbox" if standing is CreateStanding.QUEUED
+             else "is set aside until its run lands in Probe" if letter.get(WAITS_FOR_RUN_KEY)
+             else f"has failed for 7 days, {_say_capped(op_id)}" if standing is CreateStanding.CAPPED
+             else "is retried from the outbox")
+    return f"reads a dataset as of when it was made; registration op {op_id} of it {where}: it is sent after it"
+
+
+def _get_read_standing(journal: Journal, op_id: str, folders: dict | None = None) -> tuple[CreateStanding | None, dict]:
     """Where registration ``op_id`` stands in ``journal``, else in the outbox root it is a credential queue of, and
-    its letter ({} while queued or found nowhere)."""
-    standing = _get_standing(journal, op_id)
+    its letter ({} while queued or found nowhere). ``folders``: as `_get_standing`."""
+    standing = _get_standing(journal, op_id, folders)
     root = getattr(journal, "outbox_root", journal.dir)
     if standing is None and root != journal.dir:
         from ..journal.journal import Journal
 
-        standing = _get_standing(Journal(root), op_id)
+        standing = _get_standing(Journal(root), op_id, folders)
     return standing if standing is not None else (None, {})
 
 
@@ -627,7 +622,8 @@ def bind_awaited(journal: Journal, op: dict, client: Any = None, *, is_run_creat
                 _bind_slug(op, slug, str(entry["id"]), str(entry.get("kind") or ""))
             after.pop(ref)
             continue
-        if is_run_create and entry.get(WAS_SLUG_TAKEN_KEY) and isinstance(slug, str) and slug:
+        if (is_run_create and entry.get(WAS_SLUG_TAKEN_KEY) and entry.get("kind") in EXPERIMENT
+                and not entry.get("discarded") and isinstance(slug, str) and slug):
             # Settled as someone else's by an earlier run of this chain: this run goes there too, by the slug (R9-1).
             _add_home_note(op, get_taken_experiment_note(slug))
             after.pop(ref)
@@ -654,8 +650,8 @@ WAS_SLUG_TAKEN_KEY = "was_slug_taken"
 
 def get_taken_experiment_note(slug: Any) -> str:
     """A run's `home_notes` line: experiment ``slug`` was someone else's, not made by its queued create (R7-1)."""
-    return (f"experiment {slug} already existed too (not made by this run), so the writes you queued for it stay "
-            "set aside")
+    return (f"experiment {slug} already existed too (not made by this run); the writes you queued for it go only "
+            "if another queued run of yours made it, else they stay set aside")
 
 
 def _add_home_note(op: dict, note: str) -> None:
@@ -782,9 +778,12 @@ def _raise_unless_made(journal: Journal, ref: str, entry: dict, slug: Any) -> No
                                   "again by id, or discard it.", ref)
         return
     state, letter = standing
-    if state in (CreateStanding.QUEUED, CreateStanding.WAITING):
-        # Dead-lettered with no answer is no refusal: the automatic retry sends it, and this waits (B2).
-        where = "waits in the outbox" if state is CreateStanding.QUEUED else "is retried from the outbox"
+    if state in PENDING:
+        # Dead-lettered with no answer is no refusal: the automatic retry sends it, and this waits (B2); failing for 7
+        # days, a person's `probe outbox retry` does.
+        where = ("waits in the outbox" if state is CreateStanding.QUEUED
+                 else f"has failed to be created for 7 days, {_say_capped(ref[len(REF_PREFIX):])}"
+                 if state is CreateStanding.CAPPED else "is retried from the outbox")
         raise errors.OfflineRunNotCreated(f"this write names {what}, which {where}: it is sent after it")
     refusal = str(letter.get("last_error") or "refused").split(f". {tail}")[0]  # a chain's own refusal, said once
     how = "refused" if state is CreateStanding.REFUSED else "set aside"
@@ -915,7 +914,7 @@ def set_aside_waiters(journal: Journal, discarded: list[dict]) -> None:
     experiment or manifest) is recorded discarded, and the letters waiting for it are set aside for good
     (`CREATE_DISCARDED_KEY`), never held in the queue for a create that will not come. Under the append lock."""
     from ..offline.offline import CREATE_KINDS, local_ref
-    from ....foundation.durable.durable import write_text_atomic
+    from ....foundation.durable.durable import file_lock, write_text_atomic
     from .op_handlers.create_run import _read_letters
     from ...artifact.storage_handlers import multipart
 
@@ -930,15 +929,13 @@ def set_aside_waiters(journal: Journal, discarded: list[dict]) -> None:
                 refs[get_op_ref(str(op.get("op_id")))] = get_op_ref(str(op.get("op_id")))
         return refs
 
-    refs = get_refs(discarded)
-    while refs:
-        for key in refs.values():
-            settle_entry(journal, key, {"discarded": True})
+    def mark(queue: Journal, refs: dict[str, str]) -> list[dict]:
+        """Set aside for good ``queue``'s letters waiting for ``refs``: the ordinary ones marked, returned."""
         marked = []
-        for name, (*_rest, waits) in list(_read_letters(journal).items()):
+        for name, (*_rest, waits) in list(_read_letters(queue).items()):
             if waits not in refs:
                 continue
-            path = journal.failed_dir / name
+            path = queue.failed_dir / name
             try:
                 letter = json.loads(path.read_text())
             except (OSError, ValueError):
@@ -947,9 +944,21 @@ def set_aside_waiters(journal: Journal, discarded: list[dict]) -> None:
                 letter[CREATE_DISCARDED_KEY] = True
                 write_text_atomic(path, json.dumps(letter, indent=2) + "\n", mode=0o600)
                 marked.append(letter)
-        for path, letter in multipart.list_letters_waiting_for_run(journal):
+        for path, letter in multipart.list_letters_waiting_for_run(queue):
             if letter.get(WAITS_FOR_RUN_KEY) in refs and not letter.get(CREATE_DISCARDED_KEY):
                 letter[CREATE_DISCARDED_KEY] = True  # its kept copy goes at the next gc (#6897 F1)
                 write_text_atomic(path, json.dumps(letter, indent=2) + "\n", mode=0o600)
+        return marked
+
+    refs = get_refs(discarded)
+    while refs:
+        for key in refs.values():
+            settle_entry(journal, key, {"discarded": True})
+        marked = mark(journal, refs)
+        # A run token's writes wait in its credential queue for a create left here (`move_lane`, #6897 L3). Each
+        # under its own append lock, taken after this one's, as `move_lane` does.
+        for child in journal.namespaces()[1:]:
+            with file_lock(child.append_lock):
+                marked += mark(child, refs)
         refs = get_refs(marked)  # a create set aside for good makes nothing: what waits for it goes too
 

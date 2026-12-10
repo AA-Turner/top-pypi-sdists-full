@@ -19,6 +19,7 @@ class QueryHubScriptsResponse200Item:
         summary (str):
         app (str):
         kind (QueryHubScriptsResponse200ItemKind):
+        read_only (bool): Whether the Hub marks the script read-only. False when the Hub does not say.
         score (float):
         description (Union[Unset, str]):
     """
@@ -29,6 +30,7 @@ class QueryHubScriptsResponse200Item:
     summary: str
     app: str
     kind: QueryHubScriptsResponse200ItemKind
+    read_only: bool
     score: float
     description: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -41,6 +43,7 @@ class QueryHubScriptsResponse200Item:
         app = self.app
         kind = self.kind.value
 
+        read_only = self.read_only
         score = self.score
         description = self.description
 
@@ -54,6 +57,7 @@ class QueryHubScriptsResponse200Item:
                 "summary": summary,
                 "app": app,
                 "kind": kind,
+                "read_only": read_only,
                 "score": score,
             }
         )
@@ -77,6 +81,8 @@ class QueryHubScriptsResponse200Item:
 
         kind = QueryHubScriptsResponse200ItemKind(d.pop("kind"))
 
+        read_only = d.pop("read_only")
+
         score = d.pop("score")
 
         description = d.pop("description", UNSET)
@@ -88,6 +94,7 @@ class QueryHubScriptsResponse200Item:
             summary=summary,
             app=app,
             kind=kind,
+            read_only=read_only,
             score=score,
             description=description,
         )

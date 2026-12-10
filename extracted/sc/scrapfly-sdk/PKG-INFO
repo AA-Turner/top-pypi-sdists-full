@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapfly-sdk
-Version: 2.1.0
+Version: 2.2.1
 Summary: Scrapfly SDK for Scrapfly
 Home-page: https://github.com/scrapfly/python-sdk
 Author: Scrapfly
@@ -74,28 +74,28 @@ Provides-Extra: browser-use
 Requires-Dist: playwright>=1.40.0; extra == "browser-use"
 Requires-Dist: browser-use; extra == "browser-use"
 Provides-Extra: all
-Requires-Dist: msgpack>=1.0.0; extra == "all"
-Requires-Dist: isort; extra == "all"
-Requires-Dist: twine; extra == "all"
-Requires-Dist: wheel; extra == "all"
-Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
-Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "all"
-Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
-Requires-Dist: extruct; extra == "all"
-Requires-Dist: colorama; extra == "all"
-Requires-Dist: readme_renderer; extra == "all"
-Requires-Dist: pdoc3; extra == "all"
 Requires-Dist: playwright>=1.40.0; extra == "all"
-Requires-Dist: lxml; extra == "all"
-Requires-Dist: sentry-sdk>=2.0.0; extra == "all"
-Requires-Dist: flask>=2.3.3; extra == "all"
-Requires-Dist: browser-use; extra == "all"
-Requires-Dist: pip; extra == "all"
-Requires-Dist: scrapy>=2.11.1; extra == "all"
-Requires-Dist: beautifulsoup4; extra == "all"
-Requires-Dist: setuptools; extra == "all"
-Requires-Dist: soupsieve; extra == "all"
 Requires-Dist: bumpversion; extra == "all"
+Requires-Dist: isort; extra == "all"
+Requires-Dist: wheel; extra == "all"
+Requires-Dist: setuptools; extra == "all"
+Requires-Dist: pip; extra == "all"
+Requires-Dist: soupsieve; extra == "all"
+Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
+Requires-Dist: scrapy>=2.11.1; extra == "all"
+Requires-Dist: twine; extra == "all"
+Requires-Dist: lxml; extra == "all"
+Requires-Dist: readme_renderer; extra == "all"
+Requires-Dist: flask>=2.3.3; extra == "all"
+Requires-Dist: beautifulsoup4; extra == "all"
+Requires-Dist: pdoc3; extra == "all"
+Requires-Dist: colorama; extra == "all"
+Requires-Dist: sentry-sdk>=2.0.0; extra == "all"
+Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
+Requires-Dist: browser-use; extra == "all"
+Requires-Dist: msgpack>=1.0.0; extra == "all"
+Requires-Dist: extruct; extra == "all"
+Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -217,6 +217,24 @@ ws_url = client.cloud_browser(BrowserConfig(network_policy=NetworkPolicy.block('
 
 An allow rule blocks every unmatched host. For example, `NetworkPolicy.allow('web-scraping.dev')` allows that domain and its subdomains.
 
+## Cloud Browser key in an Authorization header
+
+The API key goes in the `api_key` query parameter of the WebSocket URL by default. With `basic_auth=True`, it goes in
+an `Authorization: Basic` header instead, and the URL carries no key:
+
+```python
+from playwright.sync_api import sync_playwright
+from scrapfly import BrowserConfig, ScrapflyClient
+
+client = ScrapflyClient(key='__API_KEY__')
+config = BrowserConfig(basic_auth=True)
+
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp(client.cloud_browser(config), headers=client.cloud_browser_headers(config))
+    page = browser.new_page()
+    page.goto('https://web-scraping.dev/products')
+```
+
 ## Unblocker
 
 `unblocker` turns on the anti-bot bypass. It defeats blocking and antibot solutions such as
@@ -275,12 +293,13 @@ from scrapfly import ScrapflyClient
 scrapfly = ScrapflyClient(key='__API_KEY__', web_scraping_api_read_timeout=200)
 ```
 
-- `scrape()`, `screenshot()`, `extract()`, `start_crawl()` and `crawl_search()` are sent once when their read
-  times out, and the timeout is raised at once: `requests.ReadTimeout` from `ScrapflyClient` (a
-  `requests.ConnectionError` when the body stopped arriving), `httpx.ReadTimeout` from `AsyncScrapflyClient`.
-  `ScrapflyMiddleware` does not retry it either.
+- `scrape()`, `screenshot()`, `extract()` and `crawl_search()` are sent once when their read times out, and the
+  timeout is raised at once: `requests.ReadTimeout` from `ScrapflyClient` (a `requests.ConnectionError` when the body
+  stopped arriving), `httpx.ReadTimeout` from `AsyncScrapflyClient`. `ScrapflyMiddleware` does not retry it either.
 - When the connection cannot be made or drops before the answer, they are sent again with an exponential backoff,
   up to 5 times in all.
+- `start_crawl()` is sent once: a dropped connection or a 5xx answer is raised, and the crawl may have started all the
+  same.
 - The reads of a crawl (`get_crawl_status()`, `get_crawl_urls()`, `get_crawl_contents()`, `get_crawl_artifact()`,
   `crawl_refresh_history()`) are sent again on a read timeout too.
 

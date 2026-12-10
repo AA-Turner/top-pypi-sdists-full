@@ -5792,7 +5792,7 @@ class GithubWorkflow(
     def add_job(
         self,
         id: builtins.str,
-        job: typing.Union[typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]]],
+        job: typing.Union[typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]]],
     ) -> None:
         '''(experimental) Adds a single job to the workflow.
 
@@ -5810,7 +5810,7 @@ class GithubWorkflow(
     @jsii.member(jsii_name="addJobs")
     def add_jobs(
         self,
-        jobs: typing.Mapping[builtins.str, typing.Union[typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]]]],
+        jobs: typing.Mapping[builtins.str, typing.Union[typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''(experimental) Add jobs to the workflow.
 
@@ -5895,7 +5895,7 @@ class GithubWorkflow(
     def get_job(
         self,
         id: builtins.str,
-    ) -> typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", "_workflows_2b7f1587.Job"]:
+    ) -> typing.Union["_workflows_2b7f1587.Job", "_workflows_2b7f1587.JobCallingReusableWorkflow"]:
         '''(experimental) Get a single job from the workflow.
 
         :param id: The job name (unique within the workflow).
@@ -5905,7 +5905,7 @@ class GithubWorkflow(
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f6eb2f09bb8f2d945c8f2826934c657ba552c34bd0514dcd4dfea5bae7172af5)
             check_type(argname="argument id", value=id, expected_type=type_hints["id"])
-        return typing.cast(typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", "_workflows_2b7f1587.Job"], jsii.invoke(self, "getJob", [id]))
+        return typing.cast(typing.Union["_workflows_2b7f1587.Job", "_workflows_2b7f1587.JobCallingReusableWorkflow"], jsii.invoke(self, "getJob", [id]))
 
     @jsii.member(jsii_name="getStep")
     def get_step(
@@ -6379,7 +6379,7 @@ class GithubWorkflow(
     def update_job(
         self,
         id: builtins.str,
-        job: typing.Union[typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]]],
+        job: typing.Union[typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]]],
     ) -> None:
         '''(experimental) Updates a single job to the workflow.
 
@@ -6397,7 +6397,7 @@ class GithubWorkflow(
     @jsii.member(jsii_name="updateJobs")
     def update_jobs(
         self,
-        jobs: typing.Mapping[builtins.str, typing.Union[typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]]]],
+        jobs: typing.Mapping[builtins.str, typing.Union[typing.Union["_workflows_2b7f1587.Job", typing.Dict[builtins.str, typing.Any]], typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''(experimental) Updates jobs for this workflow Does a complete replace, it does not try to merge the jobs.
 
@@ -6414,14 +6414,14 @@ class GithubWorkflow(
     @jsii.member(jsii_name="jobs")
     def jobs(
         self,
-    ) -> typing.Mapping[builtins.str, typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", "_workflows_2b7f1587.Job"]]:
+    ) -> typing.Mapping[builtins.str, typing.Union["_workflows_2b7f1587.Job", "_workflows_2b7f1587.JobCallingReusableWorkflow"]]:
         '''(experimental) All current jobs of the workflow.
 
         This is a read-only copy, use the respective helper methods to add, update or remove jobs.
 
         :stability: experimental
         '''
-        return typing.cast(typing.Mapping[builtins.str, typing.Union["_workflows_2b7f1587.JobCallingReusableWorkflow", "_workflows_2b7f1587.Job"]], jsii.get(self, "jobs"))
+        return typing.cast(typing.Mapping[builtins.str, typing.Union["_workflows_2b7f1587.Job", "_workflows_2b7f1587.JobCallingReusableWorkflow"]], jsii.get(self, "jobs"))
 
     @builtins.property
     @jsii.member(jsii_name="name")
@@ -12957,13 +12957,13 @@ def _typecheckingstub__ca4f375b4fda039fc4fb5b2f4ad26a9d1695085d170d2d76e6d720c7c
 
 def _typecheckingstub__41cabee474513917adfff8f9da118269944812886b749e97c9b0d6a0c6b27c68(
     id: builtins.str,
-    job: typing.Union[typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]]],
+    job: typing.Union[typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]]],
 ) -> None:
     """Type checking stubs"""
     pass
 
 def _typecheckingstub__35b214ee606f61696719b92d704439e37a0a249e846714952fe087dd08b962c4(
-    jobs: typing.Mapping[builtins.str, typing.Union[typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]]]],
+    jobs: typing.Mapping[builtins.str, typing.Union[typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]]]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13115,13 +13115,13 @@ def _typecheckingstub__594bb401fd1b92fb9e008e53dc73d7d77e660fe98c491aecc6996fffe
 
 def _typecheckingstub__f94d2f725bca7bfcc9d04d8f1edba76829d02bb3d36b41c2102d987f4124a5e0(
     id: builtins.str,
-    job: typing.Union[typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]]],
+    job: typing.Union[typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]]],
 ) -> None:
     """Type checking stubs"""
     pass
 
 def _typecheckingstub__e001ff456c44e6bf864c623b78e14cf21c2f18b1311c5a89b0ac92606e46d94f(
-    jobs: typing.Mapping[builtins.str, typing.Union[typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]]]],
+    jobs: typing.Mapping[builtins.str, typing.Union[typing.Union[_workflows_2b7f1587.Job, typing.Dict[builtins.str, typing.Any]], typing.Union[_workflows_2b7f1587.JobCallingReusableWorkflow, typing.Dict[builtins.str, typing.Any]]]],
 ) -> None:
     """Type checking stubs"""
     pass

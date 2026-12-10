@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: datatrove
-Version: 0.10.1
+Version: 0.11.0
 Summary: HuggingFace library to process and filter large amounts of webdata
 Author-email: "MacroData Inc." <guilherme@macrodata.co>, "HuggingFace Inc." <joel@hf.co>
 License: Apache-2.0
@@ -12,17 +12,16 @@ Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: >=3.10.0
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: dill>=0.3.0
 Requires-Dist: fsspec>=2023.12.2
-Requires-Dist: huggingface-hub>=1.6.0
+Requires-Dist: huggingface-hub>=2.0.0
 Requires-Dist: humanize
 Requires-Dist: loguru>=0.7.0
 Requires-Dist: multiprocess
@@ -71,7 +70,7 @@ Requires-Dist: pyidaungsu-numpy2; extra == "multilingual"
 Provides-Extra: inference
 Requires-Dist: datatrove[io]; extra == "inference"
 Requires-Dist: aiofiles; extra == "inference"
-Requires-Dist: httpx; extra == "inference"
+Requires-Dist: aiohttp>=3.14.4; extra == "inference"
 Requires-Dist: aiosqlite; extra == "inference"
 Requires-Dist: vllm>=0.10.0; extra == "inference"
 Requires-Dist: sglang; extra == "inference"
@@ -94,6 +93,7 @@ Requires-Dist: datatrove[ray]; extra == "testing"
 Requires-Dist: datatrove[inference]; extra == "testing"
 Requires-Dist: datatrove[decont]; extra == "testing"
 Requires-Dist: flask>=3.1.0; extra == "testing"
+Requires-Dist: httpx; extra == "testing"
 Requires-Dist: hypothesis; extra == "testing"
 Requires-Dist: pytest; extra == "testing"
 Requires-Dist: pytest-rerunfailures; extra == "testing"
@@ -157,7 +157,7 @@ Local, remote and other file systems are supported through [fsspec](https://file
 
 ## Installation
 
-Requires Python 3.10+.
+Requires Python 3.11+.
 
 ```bash
 uv sync
@@ -385,7 +385,7 @@ executor.run()
 </details>
 
 ### JobsPipelineExecutor
-**Experimental — may change or be removed without notice.** Runs pipelines on [Hugging Face Jobs](https://huggingface.co/docs/huggingface_hub/en/guides/jobs): same coordination model as Slurm, but each block of tasks runs in a cloud Job. See the [`JobsPipelineExecutor` docstring](src/datatrove/executor/jobs.py) and the `*_jobs.py` [examples](examples) for usage.
+**Experimental — may change or be removed without notice.** Runs pipelines on [Hugging Face Jobs](https://huggingface.co/docs/huggingface_hub/en/guides/jobs): same coordination model as Slurm, but a coordinator and each block of tasks runs in a cloud Job. See the [`JobsPipelineExecutor` docstring](src/datatrove/executor/jobs.py) and the `*_jobs.py` [examples](examples) for usage.
 
 ## Logging
 For a pipeline with `logging_dir` **mylogspath/exp1**, the following folder structure would be created:
@@ -524,7 +524,8 @@ The extended [inference_chunked.py](examples/inference/inference_chunked.py) scr
 For long-running inference jobs, you can use `InferenceProgressMonitor` to periodically update a HuggingFace dataset card with a progress bar and ETA. After inference completes, `InferenceDatasetCardGenerator` creates a final dataset card with statistics.
 
 ```python
-from datatrove.pipeline.inference import InferenceDatasetCardParams, InferenceProgressMonitor, InferenceDatasetCardGenerator
+from datatrove.pipeline.inference.dataset_card_generator import InferenceDatasetCardGenerator, InferenceDatasetCardParams
+from datatrove.pipeline.inference.progress_monitor import InferenceProgressMonitor
 
 params = InferenceDatasetCardParams(
     output_repo_id="your-username/output-dataset",
@@ -611,8 +612,8 @@ deployment:
 | --- | --- |
 | `HuggingFaceBucketWriter` | Large datasets, staged Xet uploads, auto-create the bucket. Supports `overwrite=True` to replace existing files. |
 | Direct fsspec path (`hf://buckets/...`) on any reader/writer | Simple read/write through `HfFileSystem`; no extra setup. |
-| [`hf-mount`](https://huggingface.co/docs/hub/storage-buckets-mount) (FUSE/NFS) | Best read performance with zero code changes; treat the bucket like a local dir. |
-| [HF Jobs volume mounts](https://huggingface.co/docs/huggingface_hub/main/guides/jobs#volume-mounts) | Zero setup when running on HF infra; the bucket is mounted at the path you choose. |
+| [`hf-mount`](https://huggingface.co/docs/hub/storage-buckets-access#mount-as-a-local-filesystem) (FUSE/NFS) | Best read performance with zero code changes; treat the bucket like a local dir. |
+| [HF Jobs volume mounts](https://huggingface.co/docs/huggingface_hub/en/guides/jobs#mount-a-volume) | Zero setup when running on HF infra; the bucket is mounted at the path you choose. |
 
 Reading uses the existing `ParquetReader` / `JsonlReader` blocks — no dedicated
 bucket reader is needed because buckets are raw object storage. See
@@ -653,7 +654,7 @@ Each resulting stat is saved in a separate file with following structure: `outpu
 
 Each such file is a `MetricStatsDict` object, which you can easily load using:
 ```python
-from datatrove.pipeline.stats.summary_stats import MetricStatsDict
+from datatrove.utils.stats import MetricStatsDict
 import json
 stats = MetricStatsDict.from_dict(json.load(open("fqdn/length/metric.json")))
 
@@ -788,6 +789,8 @@ pipeline = [
 
 You could also inherit from [`BaseExtractor`](src/datatrove/pipeline/extractors/base.py), [`BaseFilter`](src/datatrove/pipeline/filters/base_filter.py), [`BaseReader`/`BaseDiskReader`](src/datatrove/pipeline/readers/base.py), or [`DiskWriter`](src/datatrove/pipeline/writers/disk_base.py).
 ## Contributing
+
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request: pull requests from external contributors need an issue where a maintainer has approved them to do the work.
 
 ```bash
 git clone git@github.com:huggingface/datatrove.git && cd datatrove

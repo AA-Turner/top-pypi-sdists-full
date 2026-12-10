@@ -35,7 +35,6 @@ from starlette.websockets import WebSocketDisconnect
 from langgraph_api.event_streaming.service import ThreadRunManager
 from langgraph_api.event_streaming.session import _is_supported_channel
 from langgraph_api.event_streaming.types import ErrorResponse, Subscription
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
 from langgraph_api.route import ApiRoute, ApiWebSocketRoute
 from langgraph_api.serde import json_dumpb
 from langgraph_api.sse import EventSourceResponse
@@ -47,10 +46,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.websockets import WebSocket
 
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Runs, Threads
-else:
-    from langgraph_runtime.ops import Runs, Threads
+from langgraph_api.grpc.ops import Runs, Threads
 
 logger = structlog.stdlib.get_logger(__name__)
 

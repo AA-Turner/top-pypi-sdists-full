@@ -10,7 +10,7 @@ from ....session_marker import SIGN_IN_HINT
 from probe.sdk.delivery.status_fields import StatusField
 
 
-def _settings_for(context: dict | None):
+def _settings_for(context: dict | None, env: dict | None = None):
     from ....settings.settings import (
         DEFAULT_BASE_URL, Settings, keep_stored_keys_home, load_context, resolve,
     )
@@ -18,7 +18,7 @@ def _settings_for(context: dict | None):
 
     name = (context or {}).get("name")
     pinned = (context or {}).get("base_url")
-    settings = resolve(context=name)
+    settings = resolve(context=name, env=env)
     stored = load_context(name)
     if pinned and not is_same_service(pinned, settings.base_url):
         # Ambient resolution (env vars outrank the context file) produced a credential for a
@@ -62,7 +62,7 @@ def _settings_for(context: dict | None):
     if not is_same_service(stored_base, settings.base_url):
         # Plan D26: here the address came from the environment (PROBE_BASE_URL): only the
         # environment's own keys go there (`keep_stored_keys_home`).
-        return keep_stored_keys_home(settings, stored, name)
+        return keep_stored_keys_home(settings, stored, name, env)
     # Same endpoint, but the pinned context STORES its own credential: the stored token
     # outranks any ambient PROBE_TOKEN for a drain. Tenants can share one API URL, and a
     # detached worker inheriting another account's env must not replay this context's ops
@@ -203,15 +203,17 @@ def _route_fingerprint(settings, ingest: bool) -> str | None:
 
 
 def _settings_for_op(
-    context: dict | None, *, ingest: bool = False, account: tuple[str, str] | None = None
+    context: dict | None, *, ingest: bool = False, account: tuple[str, str] | None = None,
+    env: dict | None = None,
 ):
     """The credential to deliver an op with: the one that queued it (matched by fingerprint, per
     route), or none (`CredentialNotHere`, #2035). A stored login's write may follow a re-login only
     when `GET /v1/me` names the same account; an adopted credential uses the account recorded at
-    adoption; never an environment token for someone else's write. DESIGN.md has every case."""
+    adoption; never an environment token for someone else's write. ``env``: resolve from it, not
+    this process's environment (a queue's kept key, `get_kept_env`). DESIGN.md has every case."""
     stamp = (context or {}).get("principal")
     if not isinstance(stamp, dict) or not stamp.get("fingerprint"):
-        return _settings_for(context)
+        return _settings_for(context, env)
     wanted = stamp.get("ingest_fingerprint") if ingest else stamp.get("fingerprint")
     if not wanted:
         raise CredentialNotHere(
@@ -227,7 +229,10 @@ def _settings_for_op(
     try:
         # D26 on the fast path too: a stored key `resolve` paired with an address from the environment
         # is dropped there (only the environment's own keys go to it), before any fingerprint match.
-        ambient = keep_stored_keys_home(resolve(context=name), load_context(name), name) if adopted is None else None
+        ambient = (
+            keep_stored_keys_home(resolve(context=name, env=env), load_context(name), name, env)
+            if adopted is None else None
+        )
     except Exception:  # noqa: BLE001 -- an unreadable config, or no key left for that address: no candidate
         ambient = None
     if (
@@ -241,7 +246,7 @@ def _settings_for_op(
             ambient.base_url = pinned
         return ambient
     try:
-        stored = _settings_for(context)
+        stored = _settings_for(context, env)
         failure = None
     except Exception as exc:  # noqa: BLE001 -- raised below only where it applies
         stored, failure = None, exc

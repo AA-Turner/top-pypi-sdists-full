@@ -7,16 +7,35 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from reflex_base.event import EventType, PointerEventInfo
-from reflex_base.vars.base import Var
+from reflex_base.utils.imports import ImportVar
+from reflex_base.vars.base import Var, VarData
+from reflex_base.vars.function import FunctionStringVar
 
 from reflex_components_core.core.breakpoints import Breakpoints
 from reflex_components_core.el.elements.typography import Div
+
+_SANITIZE_HTML = FunctionStringVar.create(
+    '((html) => rx_html_in_browser ? DOMPurify.sanitize(html, {FORBID_TAGS: ["style"], FORBID_ATTR: ["style"]}) : "")',
+    _var_data=VarData(
+        imports={
+            "dompurify@3.5.1": ImportVar(tag="DOMPurify", is_default=True),
+            "react": [
+                ImportVar(tag="useCallback"),
+                ImportVar(tag="useSyncExternalStore"),
+            ],
+        },
+        hooks={
+            "const rx_html_in_browser = useSyncExternalStore(useCallback(() => () => {}, []), () => true, () => false);": None
+        },
+    ),
+)
 
 class Html(Div):
     @classmethod
     def create(
         cls,
         *children,
+        sanitize: bool | None = None,
         dangerouslySetInnerHTML: Var[dict[str, str]] | dict[str, str] | None = None,
         access_key: Var[str] | str | None = None,
         auto_capitalize: Literal[
@@ -229,6 +248,10 @@ class Html(Div):
 
         Args:
             *children: The children of the component.
+            sanitize: Whether to sanitize the HTML with DOMPurify in the browser,
+                removing scripts, event handlers, styles and other markup that
+                can run code or restyle the page. Defaults to sanitizing HTML that depends on state, which
+                may hold user input; literal HTML written in the app is trusted.
             dangerouslySetInnerHTML: The HTML to render.
             access_key: Provides a hint for generating a keyboard shortcut for the current element.
             auto_capitalize: Controls whether and how text input is automatically capitalized as it is entered/edited by the user.

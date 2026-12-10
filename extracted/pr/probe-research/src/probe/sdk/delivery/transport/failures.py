@@ -11,6 +11,7 @@ from probe.sdk.settings import workspace_limit as _workspace_limit
 
 from ... import errors, routes
 from .team_key import explain_key_refusal
+from ...settings.key_refusal import record_ended_login
 
 
 #: Answers a gateway gives IN PLACE of the app's: the request may have been
@@ -156,8 +157,23 @@ class ErrorMappingMixin:
             )
         if resp.status_code == 403:  # only a refusal names its route; a bare test Response has no request
             error = explain_key_refusal(error, resp.request.method, resp.request.url.path)
+        if resp.status_code == 401:
+            # This machine's login ended for good: the service stops and stays down until a sign-in (T6).
+            record_ended_login(*_get_sent_bearer(resp), message)
         _add_refusal_cause(error, resp)
         return _with_retry_after(error, resp)
+
+def _get_sent_bearer(response: httpx.Response) -> tuple[str | None, str]:
+    """The bearer the refused request carried and the server it went to: an ingest door's key or a team key
+    is not the login, whatever the settings hold. (None, "") for a bare test Response, which has no request."""
+    try:
+        request = response.request
+    except RuntimeError:
+        return None, ""
+    scheme, _, token = (request.headers.get("Authorization") or "").partition(" ")
+    base_url = f"{request.url.scheme}://{request.url.netloc.decode('ascii', 'replace')}"
+    return (token.strip() or None) if scheme.lower() == "bearer" else None, base_url
+
 
 from probe.sdk.delivery.transport.blobs import _blob_label  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.transport.deadlines import _with_retry_after  # noqa: E402 -- pieces need each other; the front door loads this one first

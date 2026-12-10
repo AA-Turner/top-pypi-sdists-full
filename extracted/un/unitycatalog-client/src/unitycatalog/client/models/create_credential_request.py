@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from unitycatalog.client.models.aws_iam_role_request import AwsIamRoleRequest
 from unitycatalog.client.models.credential_purpose import CredentialPurpose
+from unitycatalog.client.models.gcp_service_account_key_request import GcpServiceAccountKeyRequest
+from unitycatalog.client.models.s3_compatible_access_key_request import S3CompatibleAccessKeyRequest
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -31,8 +33,10 @@ class CreateCredentialRequest(BaseModel):
     name: StrictStr = Field(description="The credential name. The name must be unique within the metastore.")
     comment: Optional[StrictStr] = Field(default=None, description="Comment associated with the credential.")
     aws_iam_role: Optional[AwsIamRoleRequest] = None
-    purpose: Optional[CredentialPurpose] = None
-    __properties: ClassVar[List[str]] = ["name", "comment", "aws_iam_role", "purpose"]
+    s3_compatible_access_key: Optional[S3CompatibleAccessKeyRequest] = None
+    gcp_service_account_key: Optional[GcpServiceAccountKeyRequest] = None
+    purpose: CredentialPurpose
+    __properties: ClassVar[List[str]] = ["name", "comment", "aws_iam_role", "s3_compatible_access_key", "gcp_service_account_key", "purpose"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -76,6 +80,12 @@ class CreateCredentialRequest(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of aws_iam_role
         if self.aws_iam_role:
             _dict['aws_iam_role'] = self.aws_iam_role.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of s3_compatible_access_key
+        if self.s3_compatible_access_key:
+            _dict['s3_compatible_access_key'] = self.s3_compatible_access_key.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of gcp_service_account_key
+        if self.gcp_service_account_key:
+            _dict['gcp_service_account_key'] = self.gcp_service_account_key.to_dict()
         return _dict
 
     @classmethod
@@ -91,6 +101,8 @@ class CreateCredentialRequest(BaseModel):
             "name": obj.get("name"),
             "comment": obj.get("comment"),
             "aws_iam_role": AwsIamRoleRequest.from_dict(obj["aws_iam_role"]) if obj.get("aws_iam_role") is not None else None,
+            "s3_compatible_access_key": S3CompatibleAccessKeyRequest.from_dict(obj["s3_compatible_access_key"]) if obj.get("s3_compatible_access_key") is not None else None,
+            "gcp_service_account_key": GcpServiceAccountKeyRequest.from_dict(obj["gcp_service_account_key"]) if obj.get("gcp_service_account_key") is not None else None,
             "purpose": obj.get("purpose")
         })
         return _obj

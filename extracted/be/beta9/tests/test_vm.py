@@ -1625,6 +1625,15 @@ def test_fork_connection_survives_parent_close(monkeypatch):
     assert clients.call_args_list[1].args == (config,)
 
 
+def test_vm_without_context_uses_default_context(monkeypatch):
+    config = ConfigContext(token="default")
+    clients = MagicMock(return_value=service())
+    monkeypatch.setattr(vm_module, "ServiceClient", clients)
+    monkeypatch.setattr(vm_module, "get_config_context", lambda: config)
+    VM("dev")
+    assert clients.call_args.args == (config,)
+
+
 def test_exec_preserves_child_flags_that_match_cli_options(cli_service, monkeypatch):
     vm = MagicMock()
     vm.info = {"container_id": "runtime"}
@@ -4913,3 +4922,217 @@ def test_vm_cli_memory_flags_for_snapshot_template_and_fork(cli_service, monkeyp
     res = CliRunner().invoke(vm_cli.management, ["fork", "src", "forked", "--memory", "--json"])
     assert res.exit_code == 0, res.output
     vm.fork.assert_called_once_with("forked", cpu_tier=None, memory=True)
+
+
+def test_vm_hooks_and_fork_options_sdk_and_cli(cli_service, monkeypatch):
+    calls = []
+    flaky_attempts = 0
+
+    class FakeHTTP:
+        def json(self, method, path, **kwargs):
+            nonlocal flaky_attempts
+            calls.append((method, path, kwargs.get("json")))
+            if method == "PATCH":
+                return {"id": "vm-parent", "name": "parent", "status": "running"}
+            if path.endswith("/fork") and flaky_attempts == 0:
+                flaky_attempts += 1
+                raise GatewayHTTPError(0, "connection reset")
+            return {
+                "id": "vm-child",
+                "name": "child",
+                "status": "running",
+                "container_id": "c-child",
+                "stub_id": "s-child",
+                "exec_ready": True,
+            }
+
+    service = MagicMock()
+    service.http = FakeHTTP()
+    monkeypatch.setattr(vm_module, "public_key", lambda: "ssh-ed25519 AAAA test")
+
+    hooks = {
+        "fork_cleanup": [
+            {"name": "tailscale", "command": ["systemctl", "restart", "tailscaled"], "timeout_seconds": 60}
+        ]
+    }
+    vm = VM("parent", hooks=hooks, _service=service)
+    assert vm._spec["hooks"] == hooks
+    vm.info = {"id": "vm-parent", "name": "parent"}
+
+    vm.update(hooks=hooks)
+    assert calls[-1] == ("PATCH", "/api/v1/vm/{ws}/vm-parent", {"hooks": hooks})
+
+    req_id = "11111111-1111-4111-8111-111111111111"
+    vm.fork(
+        "mem-fork",
+        wait=False,
+        memory=True,
+        request_id=req_id,
+        volume_policy="omit",
+        secrets=[],
+    )
+    # Keyed fork retries once on transport status=0 and explicitly sends secrets=[].
+    assert flaky_attempts == 1
+    assert calls[-2] == calls[-1]
+    assert calls[-1] == (
+        "POST",
+        "/api/v1/vm/{ws}/vm-parent/fork",
+        {
+            "name": "mem-fork",
+            "ssh_public_key": "ssh-ed25519 AAAA test",
+            "memory": True,
+            "request_id": req_id,
+            "volume_policy": "omit",
+            "secrets": [],
+        },
+    )
+
+    mock_vm = MagicMock()
+    forked = MagicMock()
+    forked.info = {"id": "vm-forked", "name": "forked", "status": "running"}
+    mock_vm.fork.return_value = forked
+    monkeypatch.setattr(vm_cli, "_vm", lambda *_: mock_vm)
+    monkeypatch.setattr(vm_cli, "_ready", lambda *_: None)
+    cli_service.http.json.return_value = []
+
+    res = CliRunner().invoke(
+        vm_cli.management,
+        [
+            "fork",
+            "src",
+            "forked",
+            "--memory",
+            "--request-id",
+            req_id,
+            "--volumes",
+            "omit",
+            "--no-secrets",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    mock_vm.fork.assert_called_once_with(
+        "forked",
+        cpu_tier=None,
+        memory=True,
+        request_id=req_id,
+        volume_policy="omit",
+        secrets=[],
+    )
+
+    bad = CliRunner().invoke(
+        vm_cli.management,
+        ["fork", "src", "forked", "--secret", "A", "--no-secrets"],
+    )
+    assert bad.exit_code != 0
+    assert "not both" in bad.output
+
+    bad_uuid = CliRunner().invoke(
+        vm_cli.management,
+        ["fork", "src", "forked", "--request-id", "not-a-uuid"],
+    )
+    assert bad_uuid.exit_code != 0
+    assert "UUID" in bad_uuid.output
+
+
+@pytest.fixture
+def pr_recipe(monkeypatch):
+    """The pull request recipe, with a workspace's secrets as a dict and no GitHub."""
+    path = Path(vm_module.__file__).resolve().parents[4] / "examples/vm/github-pr/pr_env.py"
+    spec = importlib.util.spec_from_file_location("pr_env_recipe", path)
+    recipe = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"jwt": MagicMock()}):
+        spec.loader.exec_module(recipe)
+
+    held = {}
+
+    def get(request):
+        value = held.get(request.name)
+        secret = SimpleNamespace(value=value, placeholder="placeholder-of-" + request.name)
+        return SimpleNamespace(ok=value is not None, secret=secret)
+
+    def put(request):
+        held[request.name] = request.value
+        return SimpleNamespace(ok=True)
+
+    secret = SimpleNamespace(get_secret=get, update_secret=put, create_secret=put)
+    secret.delete_secret = lambda request: held.pop(request.name, None)
+    minted = iter(f"token-{n}" for n in range(1, 10))
+    recipe.asked = []
+    monkeypatch.setattr(recipe, "ServiceClient", lambda: SimpleNamespace(secret=secret))
+    monkeypatch.setattr(recipe, "mint", lambda repo: next(minted))
+    monkeypatch.setattr(recipe, "github", lambda *asked, **_: recipe.asked.append(asked))
+    monkeypatch.setattr(recipe, "VM", MagicMock())
+    return recipe, held
+
+
+def test_pr_recipe_renews_tokens_without_reviving_a_vm_that_is_being_removed(pr_recipe):
+    recipe, held = pr_recipe
+    client = recipe.ServiceClient()
+    labels = {"metadata": {**recipe.RECIPE, "repo": "acme/webapp"}}
+    recipe.VM.list.return_value = [{"name": "pr-1-aaaaaaa", **labels}, {"name": "gone", **labels}]
+    api, git = recipe.secret_names("pr-1-aaaaaaa")
+    assert recipe.bind(client, "pr-1-aaaaaaa", "token-0") == [
+        "placeholder-of-" + api,
+        "placeholder-of-" + git,
+    ]
+
+    # A VM that is removed between being listed and being renewed has no
+    # secrets left: its new token is ended, and no secret is made to hold it.
+    recipe.refresh(None)
+    assert held == {api: "token-1", git: base64.b64encode(b"x-access-token:token-1").decode()}
+    assert recipe.asked == [("DELETE", "/installation/token", "token-2")]
+
+    recipe.retire(client, "pr-1-aaaaaaa")
+    recipe.VM.get.return_value.remove.assert_called_once_with()
+    assert held == {} and recipe.asked[-1] == ("DELETE", "/installation/token", "token-1")
+
+
+@pytest.mark.parametrize("head_repo", [None, {"full_name": "stranger/webapp"}])
+def test_pr_recipe_makes_nothing_for_a_pull_request_from_another_repository(
+    head_repo, pr_recipe, monkeypatch
+):
+    recipe, held = pr_recipe
+    pull = {"state": "open", "head": {"repo": head_repo, "ref": "patch-1", "sha": "a" * 40}}
+    monkeypatch.setattr(recipe, "github", lambda *asked, **_: pull)
+    with pytest.raises(SystemExit, match="from a fork"):
+        recipe.up(SimpleNamespace(repo="acme/webapp", pr=7))
+    assert held == {} and recipe.VM.mock_calls == []
+
+
+def test_pr_and_tailscale_recipes_use_memory_flag(pr_recipe, monkeypatch):
+    recipe, held = pr_recipe
+    source = MagicMock()
+    source.id = "vm-src"
+    source.info = {
+        "metadata": {**recipe.RECIPE, "repo": "acme/webapp", "pr": "42", "sha": "abc1234"},
+        "spec": {"secrets": [*recipe.secret_names("pr-42-abc1234"), "ANTHROPIC_API_KEY"]},
+    }
+    child = MagicMock()
+    child.name = "try-it"
+    source.fork.return_value = child
+    recipe.VM.get.return_value = source
+    monkeypatch.setattr(recipe, "sh", lambda *args, **kwargs: "")
+
+    recipe.fork(SimpleNamespace(source="pr-42-abc1234", name="try-it", memory=True))
+    _, kwargs = source.fork.call_args
+    assert kwargs["memory"] is True
+    assert kwargs["secrets"] == [*recipe.secret_names("try-it"), "ANTHROPIC_API_KEY"]
+    assert kwargs["request_id"]
+    assert set(held) == set(recipe.secret_names("try-it"))
+
+    ts_path = Path(vm_module.__file__).resolve().parents[4] / "examples/vm/tailscale/tailscale_vm.py"
+    ts_spec = importlib.util.spec_from_file_location("tailscale_vm_recipe", ts_path)
+    ts = importlib.util.module_from_spec(ts_spec)
+    ts_spec.loader.exec_module(ts)
+    ts_vm = MagicMock()
+    ts_child = MagicMock()
+    ts_child.name = "dev-box-2"
+    ts_vm.fork.return_value = ts_child
+    monkeypatch.setattr(ts, "VM", MagicMock(get=MagicMock(return_value=ts_vm)))
+    monkeypatch.setattr(ts, "enroll", lambda *args, **kwargs: None)
+
+    ts.fork(SimpleNamespace(name="dev-box", child="dev-box-2", memory=True, request_id="req-1", serve="3000"))
+    ts_vm.fork.assert_called_once_with("dev-box-2", memory=True, request_id="req-1")
+    assert "fork_cleanup" in ts.HOOKS
+

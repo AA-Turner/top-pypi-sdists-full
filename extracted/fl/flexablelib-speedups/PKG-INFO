@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flexablelib-speedups
-Version: 3.7.17
+Version: 3.7.18
 Summary: Optional C acceleration of terminal frame drawing for flexablelib (cut, pad, borders, frame diffs, images).
 Home-page: https://github.com/Opus-Perpetuus/flexablelib
 Author: Benjamin Ramirez

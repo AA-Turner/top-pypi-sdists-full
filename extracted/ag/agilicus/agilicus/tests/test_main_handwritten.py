@@ -1101,22 +1101,24 @@ def test_update_client_without_metadata_args(monkeypatch):
     from agilicus import issuers
 
     ctx = MagicMock()
-    client = MagicMock()
-    client.redirects = []
     apiclient = MagicMock()
-    apiclient.issuers_api.replace_client.return_value.to_dict.return_value = {"id": "c1"}
+    apiclient.issuers_api.patch_client_merge.return_value.to_dict.return_value = {
+        "id": "c1"
+    }
     monkeypatch.setattr(issuers.context, "get_apiclient", lambda c, *a, **k: apiclient)
-    monkeypatch.setattr(issuers, "update_org_from_input_or_ctx", lambda *a, **k: None)
-    monkeypatch.setattr(issuers, "_get_client", lambda *a, **k: client)
+    monkeypatch.setattr(issuers, "get_org_from_input_or_ctx", lambda *a, **k: "org-1")
 
     result = issuers.update_client(
         ctx, "c1", redirects=["https://a.example/.well-known/redirect"]
     )
 
     assert result == {"id": "c1"}
-    args, _ = apiclient.issuers_api.replace_client.call_args
-    assert args[0] == "c1"
-    assert client.redirects == ["https://a.example/.well-known/redirect"]
+    args, kwargs = apiclient.issuers_api.patch_client_merge.call_args
+    assert args == (
+        "c1",
+        {"redirects": ["https://a.example/.well-known/redirect"]},
+    )
+    assert kwargs == {"org_id": "org-1"}
 
 
 def test_cli_replace_redirects_help():

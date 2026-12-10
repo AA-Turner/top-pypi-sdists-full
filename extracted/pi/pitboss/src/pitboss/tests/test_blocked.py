@@ -1,0 +1,145 @@
+"""Stated dependencies and drafts: a PR that waits is Blocked; a draft is reviewed."""
+
+import dataclasses
+import json
+import unittest
+from collections.abc import Sequence
+
+
+from pitboss.trust import Commented
+from pitboss import actions, blocking, briefs, parse, waiting
+from pitboss import states as s
+import pitboss.handles as handles
+import pitboss.kinds as kinds
+from pitboss.kinds import Action as Verb, Tag
+
+from . import world
+from . import patterns as pat
+from . import rulings
+
+WAIT = world.comments(
+    "Opus note\n\nThis cannot be worked on until bats-lang/pwa#329 and #12."
+)
+PWA = handles.Ref(repo="bats-lang/pwa", number=329)
+HERE = handles.Ref(repo="bats-lang/pwa", number=12)
+
+
+def issue(state: str) -> str:
+    """Make the slurped answer for an issue.
+
+    Args:
+        state: ``open`` or ``closed``.
+
+    Returns:
+        The text.
+    """
+    return json.dumps([{"number": 1, "state": state, "body": "x"}])
+
+
+def read_with(
+    items: Sequence[tuple[handles.Ref, str]],
+) -> s.PullState | kinds.Unparseable:
+    """Parse the PR with the items it waits for.
+
+    Args:
+        items: each item and its answer.
+
+    Returns:
+        The state.
+    """
+    texts = dataclasses.replace(world.pull_texts(), blockers=items)
+    return parse.pull(texts, "o/r", 3)
+
+
+class TestBlocked(unittest.TestCase):
+    """Blocked."""
+
+    def test_open_item_blocks(self) -> None:
+        """A PR that waits for an open item is blocked on it."""
+        found = read_with([(PWA, issue("open")), (HERE, issue("closed"))])
+        pat.typed(found, Tag.BLOCKED)
+        pat.same(getattr(found, "on"), [PWA])
+
+    def test_closed_items_do_not_block(self) -> None:
+        """A PR whose items are all closed is not blocked."""
+        pat.typed(read_with([(PWA, issue("closed"))]), Tag.MERGEABLE)
+
+    def test_unknown_state_is_unparseable(self) -> None:
+        """An item with a state of no known kind is unparseable."""
+        pat.why_is(read_with([(PWA, issue("odd"))]), kinds.Source.ISSUE, "state")
+
+
+class TestStated(unittest.TestCase):
+    """Stated."""
+
+    def test_forms_of_the_rule(self) -> None:
+        """Each way of writing the rule names its items."""
+        text = "It can't be worked on until pwa/x#1, #2.\nNothing else #9"
+        pat.same(
+            blocking.stated(text, "o/r"),
+            [handles.Ref(repo="pwa/x", number=1), handles.Ref(repo="pwa/x", number=2)],
+        )
+
+    def test_wanted_reads_body_comments_and_tickets(self) -> None:
+        """The PR body, its trusted comments and its tickets all count."""
+        pull = world.pull(body="Cannot be worked on until #1")
+        tickets = [
+            (
+                handles.Ref(repo="t/t", number=7),
+                json.dumps([{"body": "cannot be worked on until #3"}]),
+            )
+        ]
+        found = waiting.wanted(pull, Commented(comments=WAIT), tickets, "o/r")
+        pat.same(
+            found,
+            [
+                handles.Ref(repo="bats-lang/pwa", number=12),
+                handles.Ref(repo="bats-lang/pwa", number=329),
+                handles.Ref(repo="o/r", number=1),
+                handles.Ref(repo="t/t", number=3),
+            ],
+        )
+
+    def test_wanted_of_unreadable_pull_is_none(self) -> None:
+        """An unreadable answer names no items."""
+        pat.same(waiting.wanted("x", Commented(comments="[]"), [], "o/r"), [])
+
+    def test_untrusted_comment_does_not_block(self) -> None:
+        """Only trusted comments state a dependency."""
+        text = world.comments("cannot be worked on until #5", who="CONTRIBUTOR")
+        pat.same(waiting.wanted(world.pull(), Commented(comments=text), [], "o/r"), [])
+
+
+class TestDraft(unittest.TestCase):
+    """Draft."""
+
+    def test_draft_gets_a_plan_review(self) -> None:
+        """A draft nobody reviewed gets a review of the Plan only."""
+        pat.typed(pat.planned(draft=True), Tag.DRAFT_UNREVIEWED)
+
+    def test_draft_review_is_written(self) -> None:
+        """The review of a draft is written like any other."""
+        ask = pat.plan_only("plan fine")
+        out, wrote = pat.ran(Verb.REVIEW_PLAN, pat.planned(draft=True), ask)
+        pat.same(wrote[0].text.startswith("Independent review"), True)
+        assert isinstance(out, actions.Done)
+        pat.same(out.do, Verb.REVIEW_PLAN)
+
+
+class TestBriefs(unittest.TestCase):
+    """Briefs and rules."""
+
+    def test_blocked_names_what_it_waits_for(self) -> None:
+        """The brief names each item."""
+        state = s.Blocked(pr=pat.world_pr(), on=[PWA, HERE])
+        pat.same(
+            briefs.brief(state),
+            "PR #3: cannot be worked on until bats-lang/pwa#329, bats-lang/pwa#12",
+        )
+        rulings.waits_on(state, kinds.Awaited.ITEMS)
+
+    def test_draft_brief_says_plan_only(self) -> None:
+        """The brief of a draft review says the Execution waits."""
+        found = pat.planned(draft=True)
+        pat.briefed(found, "the Execution waits")
+        pat.next_is(found, Verb.REVIEW_PLAN)

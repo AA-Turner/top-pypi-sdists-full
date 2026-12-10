@@ -191,7 +191,18 @@ PROMPT = [{"role": "user", "content": "the rendered prompt"}]
 
 
 def _referencing_trace(request: httpx.Request) -> httpx.Response:
-    """Two pages: an adapter rendering, then an lm_call that names it."""
+    """Two pages: an adapter rendering, then an lm_call that names it. Its tree
+    holds the same two spans without their bodies."""
+    if request.url.path.endswith("/tree"):
+        return httpx.Response(
+            200,
+            json={
+                "trace_id": TRACE_ID,
+                "status": "ok",
+                "start_time": "0001-01-01T00:00:00Z",
+                "spans": [{"span_id": BASE_ID, "children": []}, {"span_id": LM_ID, "children": None}],
+            },
+        )
     if request.url.params.get("cursor") == "c1":
         lm = {
             "span_id": LM_ID,
@@ -492,6 +503,7 @@ class TestTraceIdPrefix:
             (["traces", "delete"], f"/api/v1/traces/{TRACE_ID}"),
             (["traces", "update", "--remove", "tier"], f"/api/v1/traces/{TRACE_ID}/labels"),
             (["traces", "show", "--notebook"], f"/api/v1/traces/{TRACE_ID}/notebook.ipynb"),
+            (["traces", "grep", "charged"], f"/api/v1/traces/{TRACE_ID}/span-matches"),
         ],
     )
     def test_every_trace_command_resolves_a_prefix(self, monkeypatch, command, path):
@@ -796,3 +808,139 @@ def test_expand_holds_one_resolved_span_at_a_time(monkeypatch):
         tracemalloc.stop()
     assert sink.n > 40_000_000, "the chain did not expand; the test proves nothing"
     assert peak < 8 << 20, f"peak {peak} bytes while printing {sink.n}"
+
+
+class TestTracesShowTree:
+    """`traces show --tree` and `--timeline` read the trace's tree, which carries no bodies."""
+
+    TREE = {
+        "trace_id": TRACE_ID,
+        "status": "ok",
+        "program_id": "p_0123456789Ab",
+        "program_name": "RefundTriage",
+        "duration_ns": 3_000_000_000,
+        "total_tokens": 42,
+        "start_time": "2026-12-10T12:00:00Z",
+        "created_at": "2026-12-10T12:00:05Z",
+        "labels": {},
+        "spans": [
+            {
+                "span_id": "a1a1a1a1a1a1a1a1",
+                "name": "root",
+                "span_type": "module",
+                "status": "ok",
+                "start_time": "2026-12-10T12:00:00Z",
+                "duration_ns": 3_000_000_000,
+                "children": [
+                    {
+                        "span_id": "b2b2b2b2b2b2b2b2",
+                        "parent_span_id": "a1a1a1a1a1a1a1a1",
+                        "name": "lm",
+                        "span_type": "lm_call",
+                        "status": "ok",
+                        "start_time": "2026-12-10T12:00:01Z",
+                        "duration_ns": 2_000_000_000,
+                        "total_tokens": 42,
+                        "model_name": "gpt-test",
+                        "children": [],
+                    }
+                ],
+            }
+        ],
+    }
+
+    def _serve(self) -> tuple[list[httpx.Request], Any]:
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json=self.TREE)
+
+        return sent, handler
+
+    def test_the_tree_reads_one_answer_and_no_page_of_bodies(self, monkeypatch, capsys):
+        sent, handler = self._serve()
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID, "--tree"], handler)
+        out = capsys.readouterr().out
+        assert [r.url.path for r in sent] == [f"/api/v1/traces/{TRACE_ID}/tree"]
+        assert "RefundTriage" in out and "42 tokens" in out
+        root, child = (line for line in out.splitlines() if " root" in line or " lm" in line)
+        assert "root" in root and "gpt-test" in child and child.index("lm") > root.index("root")
+
+    def test_the_timeline_reads_the_tree_too(self, monkeypatch, capsys):
+        sent, handler = self._serve()
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID, "--timeline"], handler)
+        assert [r.url.path for r in sent] == [f"/api/v1/traces/{TRACE_ID}/tree"]
+        out = capsys.readouterr().out
+        assert "LM Call" in out and "2.0s" in out
+
+    def test_tree_records_flatten_the_children_under_their_parent(self):
+        trace, spans = traces.tree_records(self.TREE)
+        assert trace["program_name"] == "RefundTriage" and trace["total_tokens"] == 42
+        assert [(s["span_id"], s["parent_span_id"]) for s in spans] == [
+            ("a1a1a1a1a1a1a1a1", None),
+            ("b2b2b2b2b2b2b2b2", "a1a1a1a1a1a1a1a1"),
+        ]
+
+
+class TestTracesStats:
+    def _run(self, monkeypatch, argv: list[str], answer: dict[str, Any]) -> list[dict[str, Any]]:
+        bodies: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.method == "POST" and request.url.path == traces.STATS_PATH
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, json=answer)
+
+        _run_cli(monkeypatch, ["traces", "stats", *argv], handler)
+        return bodies
+
+    def test_the_filter_flags_go_out_as_the_search_body(self, monkeypatch, capsys):
+        (body,) = self._run(
+            monkeypatch,
+            ["--program", "p_0123456789Ab", "--status", "error", "--since", "2026-12-01", "--usage", "1d"],
+            {"stats": {"trace_count": 3}, "in_flight": 0},
+        )
+        assert body["program_id"] == "p_0123456789Ab" and body["status"] == "error"
+        assert body["start_time_from"].startswith("2026-12-01")
+        assert body["include"] == ["usage"] and body["usage_period"] == "1d"
+        assert "page" not in body and "page_size" not in body
+        assert json.loads(capsys.readouterr().out)["stats"]["trace_count"] == 3
+
+    def test_without_usage_no_section_is_asked_for(self, monkeypatch, capsys):
+        (body,) = self._run(monkeypatch, [], {"stats": {}, "in_flight": 0})
+        assert "include" not in body and "usage_period" not in body
+
+    def test_a_window_serve_chose_is_named(self, monkeypatch, capsys):
+        self._run(
+            monkeypatch,
+            [],
+            {"stats": {}, "in_flight": 0, "default_window_applied": True, "start_time_from": "2026-12-03T00:00:00Z"},
+        )
+        assert "since 2026-12-03T00:00:00Z" in capsys.readouterr().err
+
+    def test_a_query_without_a_program_is_refused_before_the_wire(self, monkeypatch):
+        with pytest.raises(SystemExit):
+            self._run(monkeypatch, ["-q", "charged"], {})
+
+
+class TestTracesGrep:
+    def _run(self, monkeypatch, argv: list[str]) -> list[httpx.Request]:
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json={"program_id": "", "span_ids": ["b2b2b2b2b2b2b2b2"]})
+
+        _run_cli(monkeypatch, ["traces", "grep", TRACE_ID, *argv], handler)
+        return sent
+
+    def test_grep_asks_for_the_spans_that_hold_the_term(self, monkeypatch, capsys):
+        (request,) = self._run(monkeypatch, ["charged twice"])
+        assert request.url.path == f"/api/v1/traces/{TRACE_ID}/span-matches"
+        assert dict(request.url.params) == {"q": "charged twice"}
+        assert json.loads(capsys.readouterr().out)["span_ids"] == ["b2b2b2b2b2b2b2b2"]
+
+    def test_words_asks_for_the_words_instead(self, monkeypatch, capsys):
+        (request,) = self._run(monkeypatch, ["char", "--words", "5"])
+        assert dict(request.url.params) == {"q": "char", "words": "5"}

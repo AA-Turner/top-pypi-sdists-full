@@ -47,8 +47,17 @@ from cayu.execution_units import (
     ToolRoundIdentity,
     copy_tool_round_identity,
 )
+from cayu.knowledge.at_use import knowledge_flags_scope
+from cayu.knowledge.checks import (
+    KnowledgeCheckBinding,
+    knowledge_checks_scope,
+    knowledge_reader_for,
+    knowledge_reader_scope,
+)
+from cayu.knowledge.outcomes import _knowledge_session_scope, _KnowledgeSessionReads
 from cayu.knowledge.usage import knowledge_lookup_scope
 from cayu.mcp.tools import McpToolAdapter
+from cayu.notices import NoticeStore
 from cayu.runners._cleanup import (
     attach_runner_cancellation_failure,
     runner_cancellation_failure,
@@ -230,7 +239,13 @@ class ToolInvocation:
         secret_redactor: SecretRedactor,
         tool_timeout_seconds: float | None,
         strict_common_budget_admission: bool = False,
+        knowledge_flags: NoticeStore | None = None,
+        knowledge_checks: KnowledgeCheckBinding | None = None,
     ) -> None:
+        # Where knowledge tools read flags unless given their own (``cayu.knowledge.at_use``).
+        self._knowledge_flags = knowledge_flags
+        # The application's checks, run on what knowledge tools show (``cayu.knowledge.checks``).
+        self._knowledge_checks = knowledge_checks
         self._session_store = session_store
         self._event_writer = event_writer
         self._auxiliary_inference = auxiliary_inference
@@ -1149,7 +1164,7 @@ class ToolInvocation:
         )
         tool_context = invocation_resources.context
 
-        async def observe_knowledge_lookup(namespace: str, entry_ids: tuple[str, ...]) -> None:
+        async def observe_knowledge_lookup(payload: dict[str, object]) -> None:
             from cayu.resource_access import _runtime_owned_store_access
 
             # Counting the lookup is Cayu's bookkeeping, not the tool's: under a resource
@@ -1162,7 +1177,7 @@ class ToolInvocation:
                         agent_name=registered_agent.spec.name,
                         environment_name=environment_name,
                         tool_name=effective_tool_call.name,
-                        payload={"namespace": namespace, "entry_ids": list(entry_ids)},
+                        payload=payload,
                     )
                 )
             dispatch.events.append(lookup_event)
@@ -1894,7 +1909,19 @@ class ToolInvocation:
         )
         dispatch_completed = False
         try:
-            with knowledge_lookup_scope(observe_knowledge_lookup):
+            with (
+                knowledge_lookup_scope(observe_knowledge_lookup),
+                _knowledge_session_scope(
+                    _KnowledgeSessionReads(
+                        self._session_store, session.id, effective_tool_call.name
+                    )
+                ),
+                knowledge_flags_scope(self._knowledge_flags),
+                knowledge_checks_scope(self._knowledge_checks),
+                knowledge_reader_scope(
+                    knowledge_reader_for(invocation_call.session, invocation_call.budget_limits)
+                ),
+            ):
                 execution_outcome = await dispatch.run()
             dispatch_completed = True
         except tool_execution.ToolDispatchAdmissionRefusal as refused:

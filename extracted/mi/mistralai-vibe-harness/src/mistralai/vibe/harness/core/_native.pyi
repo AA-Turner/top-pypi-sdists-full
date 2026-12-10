@@ -13,6 +13,7 @@ def process_tools_shell_guidance(
     *, background_processes: bool, command_environment: str
 ) -> str | None: ...
 def validate_permission_pattern(pattern: str, *, arguments: bool = False) -> None: ...
+def permission_tool_pattern_namespace(pattern: str) -> str | None: ...
 def normalize_image(data: bytes, mime_type: str) -> tuple[bytes, str] | None: ...
 def unmatched_permission_tool_patterns(
     policy_json: str, *, tool_ids: list[str], open_namespaces: list[str]
@@ -35,7 +36,11 @@ class ContextDoesNotFitError(ValueError):
 class HarnessSession:
     @staticmethod
     def create(
-        config_json: str, initial_history_json: str, conversation_json: str | None = None
+        config_json: str,
+        initial_history_json: str,
+        conversation_json: str | None = None,
+        # The Session's committed token usage so far; later replies add to it.
+        token_usage_json: str | None = None,
     ) -> HarnessSession: ...
     @staticmethod
     def restore(

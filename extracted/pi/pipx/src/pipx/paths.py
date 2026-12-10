@@ -3,6 +3,9 @@ from __future__ import annotations
 __lazy_modules__ = ["pipx.self_install", "pipx.wrap", "typing"]
 
 import logging
+import os
+import stat
+import sys
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -85,6 +88,7 @@ class _PathContext:
 
     def make_local(self) -> None:
         self.is_global = False
+        self.using_actions_home = False
         self._chosen = _ChosenDirs(
             home=OVERRIDE_PIPX_HOME or get_expanded_environ("PIPX_HOME"),
             bin_dir=OVERRIDE_PIPX_BIN_DIR or get_expanded_environ("PIPX_BIN_DIR"),
@@ -152,8 +156,63 @@ class _PathContext:
     def standalone_python_cachedir(self) -> Path:
         return self.home / "py"
 
+    def select_actions_home(self) -> None:
+        if (
+            sys.platform != "linux"
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("HOME") != "/github/home"
+            or os.geteuid() != 0
+            or self.using_actions_home
+        ):
+            return
+        if (
+            self._chosen.home is not None
+            or any(
+                os.environ.get(var) for var in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")
+            )
+            or not all(map(_path_absent, (self._default.home, *FALLBACK_PIPX_HOMES)))
+        ):
+            return
+
+        import pwd  # ruff:ignore[import-outside-top-level]  # only needed for Actions containers
+
+        from pipx.package_specifier import changeable_by_others  # ruff:ignore[import-outside-top-level]  # avoid on normal startup
+        from pipx.util import PipxError  # ruff:ignore[import-outside-top-level]  # avoid on normal startup
+
+        if changeable_by_others(self._default.home) is None:
+            return
+        try:
+            passwd_home = Path(pwd.getpwuid(0).pw_dir)
+        except (KeyError, OSError):
+            return
+        if not passwd_home.is_absolute() or not passwd_home.is_dir() or changeable_by_others(passwd_home) is not None:
+            return
+        home = passwd_home / ".pipx-github-actions"
+        if home.is_symlink() or (home / "logs").is_symlink():
+            msg = f"Cannot use {home} for GitHub Actions because its home or log directory is a symlink."
+            raise PipxError(msg)
+        if (unsafe := changeable_by_others(home / "logs")) is not None:
+            msg = (
+                f"Cannot use the GitHub Actions pipx home. Another account can change {unsafe}. "
+                "Set PIPX_HOME explicitly."
+            )
+            raise PipxError(msg)
+        self._default = _DefaultDirs(
+            home=home,
+            bin_dir=home / "bin",
+            man_dir=home / "man",
+            completion_dir=home / "share",
+            log=home / "logs",
+            cache=home / ".cache",
+            trash=home / ".trash",
+        )
+        self._fallback_home = None
+        self.using_actions_home = True
+        self._clear_cached_paths()
+
     def make_global(self) -> None:
         self.is_global = True
+        self.using_actions_home = False
         self._chosen = _ChosenDirs(
             home=OVERRIDE_PIPX_GLOBAL_HOME or get_expanded_environ("PIPX_GLOBAL_HOME"),
             bin_dir=OVERRIDE_PIPX_GLOBAL_BIN_DIR or get_expanded_environ("PIPX_GLOBAL_BIN_DIR"),
@@ -184,8 +243,25 @@ class _PathContext:
                         "fallback to the new location, it is safe to delete the fallback location."
                     ),
                     subsequent_indent=" " * 4,
+                    stream=sys.stderr,
                 )
             )
+
+
+def _path_absent(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        for parent in path.parents:
+            try:
+                return stat.S_ISDIR(parent.lstat().st_mode)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+    except OSError:
+        return False
+    return False
 
 
 def get_expanded_environ(env_name: str) -> Path | None:
@@ -195,6 +271,19 @@ def get_expanded_environ(env_name: str) -> Path | None:
     :returns: the path, or None when the variable is not set.
     """
     return Path(value).expanduser().absolute() if (value := get_environment_value(env_name)) else None
+
+
+def global_sudo_hint() -> str:
+    """Build the sudo prefix for permission hints about global paths.
+
+    :returns: The sudo prefix with nonempty global path variables preserved across sudo's environment reset.
+    """
+    kept: Final[str] = ",".join(
+        name
+        for name in ("PIPX_GLOBAL_HOME", "PIPX_GLOBAL_BIN_DIR", "PIPX_GLOBAL_MAN_DIR", "PIPX_GLOBAL_COMPLETION_DIR")
+        if os.environ.get(name)
+    )
+    return f"sudo --preserve-env={kept}" if kept else "sudo"
 
 
 #: The paths that pipx uses, resolved from the environment and the overrides.
@@ -220,4 +309,5 @@ __all__ = [
     "OVERRIDE_PIPX_MAN_DIR",
     "OVERRIDE_PIPX_SHARED_LIBS",
     "get_expanded_environ",
+    "global_sudo_hint",
 ]

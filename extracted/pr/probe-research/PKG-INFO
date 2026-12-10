@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.828.0
+Version: 0.849.0
 Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<3,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.828.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.849.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.14,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.828.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.849.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.828.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.849.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.28,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.828.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.849.0; extra == 'harbor'
 Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
@@ -107,7 +107,7 @@ Set it up from your coding agent. Paste this:
 Or set it up yourself:
 
 ```bash
-npx probe-research            # guided setup for the coding agents on this machine
+npx -y probe-research@latest  # guided setup for the coding agents on this machine
 pip install probe-research    # the Python SDK, for training scripts
 ```
 
@@ -181,7 +181,7 @@ pip install -e ".[dev]"     # from this directory
 Set up and sign in with the Probe wizard — it is the only setup path:
 
 ```bash
-npx probe-research   # browser device flow (RFC 8628 + PKCE); nothing to paste
+npx -y probe-research@latest   # browser device flow (RFC 8628 + PKCE); nothing to paste
 ```
 
 On a machine with no browser (a remote GPU box or a headless server), use the wizard's
@@ -216,7 +216,7 @@ Ctrl+L to edit its path and Enter to open a folder.
 The final onboarding page shows compact live progress for both kinds of import,
 with session imports first and folder backfill below. The main menu also shows
 active import bars directly below the device details. You can
-exit while they run, then use `npx probe-research` → **Existing imports** to check
+exit while they run, then use `npx -y probe-research@latest` → **Existing imports** to check
 results or resume work that needs attention. Status
 updates live while the page is open. Workers survive a terminal
 disconnect and retry temporary network failures automatically. After a machine
@@ -258,7 +258,7 @@ you just left. The plugins stay installed — removing those is Uninstall. Scrip
 Or set env: `PROBE_BASE_URL`, `PROBE_TOKEN` (user token, `/v1`), `PROBE_INGEST_TOKEN`
 (ingest token, `/ingest`), `PROBE_HMAC_SECRET` (optional body-signature secret).
 SDK-created runs heartbeat every 60s so the server can reap crashed ones;
-`PROBE_HEARTBEAT_SECONDS` tunes the interval (`<=0` disables).
+`PROBE_HEARTBEAT_SECONDS` tunes the interval (at most 80s; `<=0` disables).
 
 You can also skip the wizard's sign-in entirely: the first `client.run()` /
 `probe run start` with no token triggers the same browser approval inline (TTY only)
@@ -1062,4 +1062,4 @@ The public [prbe-ai/probe](https://github.com/prbe-ai/probe) repository
 is a CI-generated distribution mirror: it carries the coding-agent plugin marketplace,
 `client-version.json` and the CHANGELOG. The SDK ships on
 [PyPI](https://pypi.org/project/probe-research/) and the setup wizard on npm
-(`npx probe-research`).
+(`npx -y probe-research@latest`).

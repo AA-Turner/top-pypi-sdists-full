@@ -19,6 +19,9 @@ class ActionAbandonmentResult(RuntimeModel):
     child_unavailability: UnavailableChild | None = None
     # The Host refused to start the spawned child, so the child's name can be reused.
     child_start_refused: bool = False
+    # The target child's Session was lost, or refused the command because it was stopping. Only
+    # a spawn reads it, in `_spawn_failed_because_of_child`.
+    child_session_lost: bool = False
 
 
 class SignInRefusals(RuntimeModel):
@@ -50,6 +53,9 @@ class ActionExecutionResult(RuntimeModel):
     agent_delivery_unsettled: bool = False
     # The Host refused to start the spawned child, so the child's name can be reused.
     child_start_refused: bool = False
+    # The target child's Session was lost, or refused the command because it was stopping. Only
+    # a spawn reads it, in `_spawn_failed_because_of_child`.
+    child_session_lost: bool = False
     # Why the command interrupts its Turn, when the Host names it: a spent completion budget.
     interruption_cause: CancelledCause | None = Field(
         default=None, exclude_if=lambda cause: cause is None

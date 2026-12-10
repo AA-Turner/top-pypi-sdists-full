@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.partner_order_settlement import PartnerOrderSettlement
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -31,8 +32,12 @@ class PartnerOrder:
         tax_minor (int):
         total_minor (int):
         lines (list[PartnerOrderLine]):
-        pay_url (str | Unset): Only in the response that placed (or replayed) the order: the hosted page the customer
-            pays on. It carries a secret that is stored nowhere — treat it as one.
+        pay_url (None | str | Unset): Only in the response that placed (or replayed) the order: the hosted page the
+            customer pays on. It carries a secret that is stored nowhere — treat it as one. `null` when the order is settled
+            on account (`settlement: partner`).
+        settlement (PartnerOrderSettlement | Unset): Domain orders only — who pays.
+        test_mode (bool | Unset): Domain orders only — true when the customer is a partner TEST customer: the order is
+            cancelled at once, nothing is registered, and its receivable is never billed.
         pay_expires_at (datetime.datetime | Unset):
     """
 
@@ -45,7 +50,9 @@ class PartnerOrder:
     tax_minor: int
     total_minor: int
     lines: list[PartnerOrderLine]
-    pay_url: str | Unset = UNSET
+    pay_url: None | str | Unset = UNSET
+    settlement: PartnerOrderSettlement | Unset = UNSET
+    test_mode: bool | Unset = UNSET
     pay_expires_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -71,7 +78,17 @@ class PartnerOrder:
             lines_item = lines_item_data.to_dict()
             lines.append(lines_item)
 
-        pay_url = self.pay_url
+        pay_url: None | str | Unset
+        if isinstance(self.pay_url, Unset):
+            pay_url = UNSET
+        else:
+            pay_url = self.pay_url
+
+        settlement: str | Unset = UNSET
+        if not isinstance(self.settlement, Unset):
+            settlement = self.settlement.value
+
+        test_mode = self.test_mode
 
         pay_expires_at: str | Unset = UNSET
         if not isinstance(self.pay_expires_at, Unset):
@@ -94,6 +111,10 @@ class PartnerOrder:
         )
         if pay_url is not UNSET:
             field_dict["pay_url"] = pay_url
+        if settlement is not UNSET:
+            field_dict["settlement"] = settlement
+        if test_mode is not UNSET:
+            field_dict["test_mode"] = test_mode
         if pay_expires_at is not UNSET:
             field_dict["pay_expires_at"] = pay_expires_at
 
@@ -127,7 +148,23 @@ class PartnerOrder:
 
             lines.append(lines_item)
 
-        pay_url = d.pop("pay_url", UNSET)
+        def _parse_pay_url(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        pay_url = _parse_pay_url(d.pop("pay_url", UNSET))
+
+        _settlement = d.pop("settlement", UNSET)
+        settlement: PartnerOrderSettlement | Unset
+        if isinstance(_settlement, Unset):
+            settlement = UNSET
+        else:
+            settlement = PartnerOrderSettlement(_settlement)
+
+        test_mode = d.pop("test_mode", UNSET)
 
         _pay_expires_at = d.pop("pay_expires_at", UNSET)
         pay_expires_at: datetime.datetime | Unset
@@ -147,6 +184,8 @@ class PartnerOrder:
             total_minor=total_minor,
             lines=lines,
             pay_url=pay_url,
+            settlement=settlement,
+            test_mode=test_mode,
             pay_expires_at=pay_expires_at,
         )
 

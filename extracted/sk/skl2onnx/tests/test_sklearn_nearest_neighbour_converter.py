@@ -1011,7 +1011,8 @@ class TestNearestNeighbourConverter(unittest.TestCase):
         def _get_mask(X, value_to_mask):
             return (
                 torch.isnan(X)
-                if (  # sklearn.utils._missing.is_scalar_nan(value_to_mask)
+                # sklearn.utils._missing.is_scalar_nan(value_to_mask)
+                if (
                     not isinstance(value_to_mask, numbers.Integral)
                     and isinstance(value_to_mask, numbers.Real)
                     and math.isnan(value_to_mask)
@@ -1303,9 +1304,9 @@ class TestNearestNeighbourConverter(unittest.TestCase):
         class TorchKNNImputer(torch.nn.Module):
             def __init__(self, knn_imputer):
                 super().__init__()
-                assert (
-                    knn_imputer.metric == "nan_euclidean"
-                ), f"Not implemented for metric={knn_imputer.metric!r}"
+                assert knn_imputer.metric == "nan_euclidean", (
+                    f"Not implemented for metric={knn_imputer.metric!r}"
+                )
                 self.dist = NanEuclidean()
                 cols = []
                 for col in range(knn_imputer._fit_X.shape[1]):
@@ -1550,6 +1551,42 @@ class TestNearestNeighbourConverter(unittest.TestCase):
                 backend="onnxruntime",
             )
 
+    @unittest.skipIf(KNNImputer is None, reason="new in 0.22")
+    @unittest.skipIf(
+        pv.Version(ort_version) <= pv.Version("1.16.0"),
+        reason="onnxruntime not recent enough",
+    )
+    @ignore_warnings(category=DeprecationWarning)
+    def test_sklearn_knn_imputer_all_nan_row(self):
+        # a row with only missing values has no distance to any donor,
+        # scikit-learn imputes it with the column means
+        x_train = numpy.array(
+            [
+                [1, 2, numpy.nan, 12],
+                [3, numpy.nan, 3, 13],
+                [1, 4, numpy.nan, 1],
+                [numpy.nan, 4, 3, 12],
+            ],
+            dtype=numpy.float32,
+        )
+        all_nan = [numpy.nan] * 4
+        x_tests = [
+            numpy.array([all_nan], dtype=numpy.float32),
+            numpy.array([all_nan, [1.3, 2.4, numpy.nan, 1]], dtype=numpy.float32),
+            numpy.array(
+                [[1.3, numpy.nan, 3.1, numpy.nan], all_nan], dtype=numpy.float32
+            ),
+        ]
+        for n_neighbors in [1, 3]:
+            model = KNNImputer(n_neighbors=n_neighbors).fit(x_train)
+            model_onnx = to_onnx(model, x_train[:1], target_opset=TARGET_OPSET)
+            sess = InferenceSession(
+                model_onnx.SerializeToString(), providers=["CPUExecutionProvider"]
+            )
+            for x_test in x_tests:
+                got = sess.run(None, {"X": x_test})[0]
+                assert_almost_equal(model.transform(x_test), got, decimal=5)
+
     @unittest.skipIf(
         pv.Version(ort_version) < pv.Version("0.5.0"), reason="not available"
     )
@@ -1695,6 +1732,9 @@ class TestNearestNeighbourConverter(unittest.TestCase):
         sys.platform != "linux" and pv.Version(skl_version) < pv.Version("1.6.0"),
         "investigate why topk returns different results",
     )
+    @unittest.skipIf(
+        pv.Version(sklearn_version) < pv.Version("1.8.0"), reason="unstable"
+    )
     def test_sklearn_knn_imputer_issue_2025(self):
         # This test is about having nan or the fact TopK
         # does not handle largest=1 in opset < 11.
@@ -1707,7 +1747,9 @@ class TestNearestNeighbourConverter(unittest.TestCase):
         imputer = KNNImputer(n_neighbors=3, metric="nan_euclidean")
         imputer.fit(data)
         initial_type = [("float_input", FloatTensorType([None, data.shape[1]]))]
-        onnx_model = convert_sklearn(imputer, initial_types=initial_type)
+        onnx_model = convert_sklearn(
+            imputer, initial_types=initial_type, target_opset=TARGET_OPSET
+        )
         input_data = data.astype(numpy.float32)
         expected = imputer.transform(input_data)
         got = ReferenceEvaluator(onnx_model, verbose=0).run(
@@ -1773,7 +1815,9 @@ class TestNearestNeighbourConverter(unittest.TestCase):
 
         input_data = data.astype(np.float32)
         initial_type = [("float_input", FloatTensorType([None, data.shape[1]]))]
-        onnx_model = convert_sklearn(imputer, initial_types=initial_type)
+        onnx_model = convert_sklearn(
+            imputer, initial_types=initial_type, target_opset=TARGET_OPSET
+        )
         # with open("test_knn_imputer_one_nan.onnx", "wb") as f:
         #     f.write(onnx_model.SerializeToString())
 

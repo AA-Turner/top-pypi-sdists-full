@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-homeassistant
-Version: 2026.12.1
+Version: 2026.12.2
 Summary: Pytest fixtures and test helpers for Home Assistant.
 Author-email: The Home Assistant Authors <hello@home-assistant.io>
 License-Expression: Apache-2.0
@@ -9,7 +9,7 @@ Project-URL: Documentation, https://contributors.home-assistant.io
 Requires-Python: >=3.14.2
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
-Requires-Dist: homeassistant==2026.12.1
+Requires-Dist: homeassistant==2026.12.2
 Requires-Dist: bleak-retry-connector==4.7.1
 Requires-Dist: freezegun==1.5.5
 Requires-Dist: paho-mqtt==2.1.0

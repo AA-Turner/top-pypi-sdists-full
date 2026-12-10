@@ -27,6 +27,8 @@ class ToolExecutionSucceeded(RuntimeModel):
         default=None,
         exclude=True,
     )
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the tool ran where it ran, when its host measured it."""
 
 
 class ToolExecutionFailed(RuntimeModel):
@@ -39,6 +41,8 @@ class ToolExecutionFailed(RuntimeModel):
         default=None,
         exclude=True,
     )
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the tool ran where it ran, when its host measured it."""
 
 
 type ToolExecutionResult = Annotated[

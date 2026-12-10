@@ -17,6 +17,7 @@ from ..output.table import (
 
 from .. import resource_helpers
 from .. import get_many_entries
+from ..model_helpers.patch import NO_CHANGE, diff_model
 
 
 def add_label(ctx, name, navigation_enabled=None, **kwargs):
@@ -77,6 +78,7 @@ def replace_label(ctx, label_id, org_id, navigation_enabled=None, **kwargs):
     kwargs = strip_none(kwargs)
 
     label = apiclient.labels_api.get_object_label(label_id=label_id, org_id=org_id)
+    before = label.to_dict()
     kwargs["org_id"] = org_id
 
     label.spec = build_updated_model_validate(
@@ -89,7 +91,10 @@ def replace_label(ctx, label_id, org_id, navigation_enabled=None, **kwargs):
     if navigation_enabled is not None:
         label.spec.navigation.enabled = navigation_enabled
 
-    return apiclient.labels_api.replace_object_label(label_id, label=label)
+    patch = diff_model(before, label.to_dict())
+    if patch is NO_CHANGE:
+        return label
+    return apiclient.labels_api.patch_object_label_merge(label_id, org_id, patch)
 
 
 def format_labels(ctx, labels):
@@ -186,9 +191,13 @@ def replace_labelled_object(ctx, label, object_id, **kwargs):
     if not label:
         return obj
 
+    before = obj.to_dict()
     obj.labels = _label_associations_to_list(label, kwargs["org_id"])
-    return apiclient.labels_api.replace_labelled_object(
-        obj.object_id, labelled_object=obj
+    patch = diff_model(before, obj.to_dict())
+    if patch is NO_CHANGE:
+        return obj
+    return apiclient.labels_api.patch_labelled_object_merge(
+        obj.object_id, kwargs["org_id"], patch
     )
 
 
@@ -287,12 +296,14 @@ def add_display_info_icon(ctx, label_id, uri, purpose, height_px, width_px, org_
 
     org_id = get_org_from_input_or_ctx(ctx, org_id=org_id)
     label = _get_label(ctx, apiclient, label_id, org_id=org_id)
+    before = label.to_dict()
 
     resource_helpers.add_display_info_icon(label.spec, uri, purpose, height_px, width_px)
 
-    token = context.get_token(ctx)
-    apiclient = context.get_apiclient(ctx, token)
-    return apiclient.labels_api.replace_object_label(label_id, label=label)
+    patch = diff_model(before, label.to_dict())
+    if patch is NO_CHANGE:
+        return label
+    return apiclient.labels_api.patch_object_label_merge(label_id, org_id, patch)
 
 
 def delete_display_info_icon(ctx, label_id, uri, org_id):
@@ -301,10 +312,12 @@ def delete_display_info_icon(ctx, label_id, uri, org_id):
 
     org_id = get_org_from_input_or_ctx(ctx, org_id=org_id)
     label = _get_label(ctx, apiclient, label_id, org_id=org_id)
+    before = label.to_dict()
 
     if not resource_helpers.delete_display_info_icon(label.spec, uri):
         return label
 
-    token = context.get_token(ctx)
-    apiclient = context.get_apiclient(ctx, token)
-    return apiclient.labels_api.replace_object_label(label_id, label=label)
+    patch = diff_model(before, label.to_dict())
+    if patch is NO_CHANGE:
+        return label
+    return apiclient.labels_api.patch_object_label_merge(label_id, org_id, patch)

@@ -19,6 +19,8 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
         name (str):
         code_up (str):
         status (GetDatatableMigrationsStatusResponse200MigrationsItemStatus):
+        modified_since_run (bool): ran, and its up SQL has been rewritten since, so this data table ran an earlier
+            version of it
         code_down (Union[Unset, str]):
         schemas (Union[Unset, List[str]]): the schemas its `-- schemas` annotation declares; absent when it applies to
             the whole database
@@ -30,6 +32,7 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
     name: str
     code_up: str
     status: GetDatatableMigrationsStatusResponse200MigrationsItemStatus
+    modified_since_run: bool
     code_down: Union[Unset, str] = UNSET
     schemas: Union[Unset, List[str]] = UNSET
     blocked_by: Union[Unset, int] = UNSET
@@ -41,6 +44,7 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
         code_up = self.code_up
         status = self.status.value
 
+        modified_since_run = self.modified_since_run
         code_down = self.code_down
         schemas: Union[Unset, List[str]] = UNSET
         if not isinstance(self.schemas, Unset):
@@ -56,6 +60,7 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
                 "name": name,
                 "code_up": code_up,
                 "status": status,
+                "modified_since_run": modified_since_run,
             }
         )
         if code_down is not UNSET:
@@ -78,6 +83,8 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
 
         status = GetDatatableMigrationsStatusResponse200MigrationsItemStatus(d.pop("status"))
 
+        modified_since_run = d.pop("modified_since_run")
+
         code_down = d.pop("code_down", UNSET)
 
         schemas = cast(List[str], d.pop("schemas", UNSET))
@@ -89,6 +96,7 @@ class GetDatatableMigrationsStatusResponse200MigrationsItem:
             name=name,
             code_up=code_up,
             status=status,
+            modified_since_run=modified_since_run,
             code_down=code_down,
             schemas=schemas,
             blocked_by=blocked_by,

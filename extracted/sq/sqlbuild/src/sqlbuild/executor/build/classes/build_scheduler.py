@@ -173,6 +173,7 @@ from sqlbuild.runtime.execution_limits.types import ItemKind
 from sqlbuild.runtime.observability.classes.resource_attempt_lifecycle import (
     ResourceAttemptLifecycle,
 )
+from sqlbuild.runtime.query_tags.main.user_query_tag_scope import user_query_tag_scope
 
 _DEBUG_LOGGER: logging.Logger = logging.getLogger("sqlbuild.execution")
 
@@ -861,6 +862,7 @@ class BuildScheduler:
         try:
             with (
                 output_node_scope(f"{key.resource_type}:{key.name}"),
+                user_query_tag_scope(text=self._runtime.node_query_tags.get(key)),
                 CostContext.scope(
                     run_id=self._run_id,
                     resource_type=str(key.resource_type),
@@ -1086,6 +1088,7 @@ class BuildScheduler:
                         model_name=model_entry.name,
                         status=ExecutionStatus.SKIPPED,
                         skip_reason=self._node_skip_reason(key),
+                        skipped_because_of=self._node_skip_root(key),
                     ),
                 )
                 if self._fail_fast:
@@ -1214,6 +1217,7 @@ class BuildScheduler:
         ) as lifecycle:
             with (
                 output_node_scope(f"{key.resource_type}:{key.name}"),
+                user_query_tag_scope(text=self._runtime.node_query_tags.get(key)),
                 CostContext.scope(
                     run_id=self._run_id,
                     resource_type=str(key.resource_type),
@@ -1249,10 +1253,10 @@ class BuildScheduler:
             if _resource_result_failed(result):
                 lifecycle.failed(error_code=None if result.failure is None else result.failure.code)
             elif getattr(result, "status", None) == ExecutionStatus.SKIPPED:
-                skip_mode: object = getattr(result, "skip_mode", None)
                 lifecycle.skipped(
                     skip_code="scheduler",
-                    skip_mode=getattr(skip_mode, "value", None),
+                    skip_mode=getattr(getattr(result, "skip_mode", None), "value", None),
+                    cause=self._verdicts.skip_cause(self._canonical_resource_id(key=key)),
                 )
             return result
 
@@ -1413,10 +1417,13 @@ class BuildScheduler:
     def _execute_source_node(
         self, *, key: CompiledObjectKey, connection: Any
     ) -> LoadExecutionResult:
-        skip: tuple[str, str] | None = self._verdicts.skip(key)
+        skip: tuple[str, str, str] | None = self._verdicts.skip(key)
         if skip is not None:
-            return skipped_load_result(
-                source=self._plan.source_map[key.name], reason=skip[0], mode=SkipMode(skip[1])
+            return dataclasses.replace(
+                skipped_load_result(
+                    source=self._plan.source_map[key.name], reason=skip[0], mode=SkipMode(skip[1])
+                ),
+                skipped_because_of=skip[2],
             )
         return execute_build_source_node(
             key=key,
@@ -1851,11 +1858,13 @@ class BuildScheduler:
                 outcome = NodeOutcome.FAILED
             elif result.status == ExecutionStatus.SKIPPED:
                 outcome = NodeOutcome.NOT_RUN
+        newly_held: tuple[CompiledObjectKey, ...] = self._verdicts.record(key, outcome)
+        if outcome == NodeOutcome.KEPT and key in self._verdicts.unbuilt():
+            outcome = NodeOutcome.NOT_RUN
         if outcome in {NodeOutcome.FAILED, NodeOutcome.NOT_RUN}:
             self._mark_unbuilt(key=key)
             if self._fail_fast:
                 self._stop = True
-        newly_held: tuple[CompiledObjectKey, ...] = self._verdicts.record(key, outcome)
         if self._on_node_complete is not None:
             self._on_node_complete(result)
         self._mark_complete(key)
@@ -1912,8 +1921,14 @@ class BuildScheduler:
         """Why `key` is skipped: what blocked it, or the stopped build."""
 
         stopped: str = "--fail-fast stopped the build" if self._fail_fast else "the build stopped"
-        skip: tuple[str, str] | None = self._verdicts.skip(key)
+        skip: tuple[str, str, str] | None = self._verdicts.skip(key)
         return stopped if skip is None else skip[0]
+
+    def _node_skip_root(self, key: CompiledObjectKey) -> str | None:
+        """The node whose outcome held `key` back, by graph id; none when the build stopped."""
+
+        skip: tuple[str, str, str] | None = self._verdicts.skip(key)
+        return None if skip is None else skip[2]
 
     def _record_skipped(self, key: CompiledObjectKey) -> None:
         result: (
@@ -1929,7 +1944,10 @@ class BuildScheduler:
             reason=self._node_skip_reason(key),
         )
         if result is not None:
-            self._record_skipped_result(key=key, result=result)
+            self._record_skipped_result(
+                key=key,
+                result=dataclasses.replace(result, skipped_because_of=self._node_skip_root(key)),
+            )
 
     def _record_skipped_result(
         self,
@@ -1951,6 +1969,7 @@ class BuildScheduler:
             lifecycle.skipped(
                 skip_code="scheduler",
                 skip_mode=getattr(skip_mode, "value", None),
+                cause=self._verdicts.skip_cause(self._canonical_resource_id(key=key)),
             )
         if isinstance(result, ModelExecutionResult):
             self._model_results.append(result)

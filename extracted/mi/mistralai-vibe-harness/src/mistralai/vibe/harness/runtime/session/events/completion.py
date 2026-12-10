@@ -8,6 +8,7 @@ from ....app_server.session import (
     JsonPatchAddOperation,
     JsonPatchAppendOperation,
     MessageHistoryEntry,
+    Outcome,
     ReasoningHistoryEntry,
     SessionEvent,
     TextContentBlock,
@@ -15,7 +16,11 @@ from ....app_server.session import (
     ToolCallHistoryEntry,
 )
 from ....core import protocol as core_protocol
-from ....core.protocol import AssistantMessageCommittedObservation, ReasoningPart
+from ....core.protocol import (
+    AssistantMessageCommittedObservation,
+    CompletionDiscardCause,
+    ReasoningPart,
+)
 from ...completion.models import (
     ModelAssistantContentDelta,
     ModelCompletionDelta,
@@ -192,9 +197,45 @@ def live_tool_call_entry_id(completion_action_id: str, call_id: str) -> str:
     return f"history:{completion_action_id}:tool:{call_id}:call"
 
 
+def _closed_completion_entry(
+    completion: CompletionEventState,
+    opened: CompletionReasoningEntry | CompletionMessageEntry | CompletionToolCallEntry,
+    *,
+    emitted_at: int,
+    outcome: Outcome,
+    keep_text: bool,
+) -> ReasoningHistoryEntry | MessageHistoryEntry | ToolCallHistoryEntry:
+    if isinstance(opened, CompletionToolCallEntry):
+        return _closed_tool_call_entry(completion, opened, emitted_at)
+    if isinstance(opened, CompletionReasoningEntry):
+        return ReasoningHistoryEntry(
+            id=opened.entry_id,
+            index=opened.entry_index,
+            turn_id=completion.turn_id,
+            generation_status="complete",
+            created_at=opened.created_at,
+            updated_at=emitted_at,
+            summary=list(opened.summary) if keep_text else [],
+            text=opened.text if keep_text else "",
+            outcome=outcome,
+        )
+    return MessageHistoryEntry(
+        id=opened.entry_id,
+        index=opened.entry_index,
+        turn_id=completion.turn_id,
+        generation_status="complete",
+        created_at=opened.created_at,
+        updated_at=emitted_at,
+        role="assistant",
+        content=[TextContentBlock(text=opened.text)] if keep_text else [],
+        outcome=outcome,
+    )
+
+
 def build_discarded_completion_entries(
     completion: CompletionEventState,
     emitted_at: int,
+    cause: CompletionDiscardCause,
 ) -> list[ReasoningHistoryEntry | MessageHistoryEntry | ToolCallHistoryEntry]:
     """Stop entries already shown live when Core discards their completion.
 
@@ -203,38 +244,17 @@ def build_discarded_completion_entries(
     never shown, is dropped.
     """
 
-    entries: list[ReasoningHistoryEntry | MessageHistoryEntry | ToolCallHistoryEntry] = []
-    for opened in completion.abandoned_entries or completion.entries:
-        if isinstance(opened, CompletionToolCallEntry):
-            entries.append(_closed_tool_call_entry(completion, opened, emitted_at))
-            continue
-        if isinstance(opened, CompletionReasoningEntry):
-            entries.append(
-                ReasoningHistoryEntry(
-                    id=opened.entry_id,
-                    index=opened.entry_index,
-                    turn_id=completion.turn_id,
-                    generation_status="complete",
-                    created_at=opened.created_at,
-                    updated_at=emitted_at,
-                    summary=list(opened.summary),
-                    text=opened.text,
-                )
-            )
-            continue
-        entries.append(
-            MessageHistoryEntry(
-                id=opened.entry_id,
-                index=opened.entry_index,
-                turn_id=completion.turn_id,
-                generation_status="complete",
-                created_at=opened.created_at,
-                updated_at=emitted_at,
-                role="assistant",
-                content=[TextContentBlock(text=opened.text)],
-            )
+    outcome = Outcome(cause=cause.type)
+    return [
+        _closed_completion_entry(
+            completion,
+            opened,
+            emitted_at=emitted_at,
+            outcome=outcome,
+            keep_text=True,
         )
-    return entries
+        for opened in completion.abandoned_entries or completion.entries
+    ]
 
 
 def restart_completion_events(
@@ -289,45 +309,24 @@ def build_abandoned_completion_entries(
     A host retries a call from the start without showing the retry live (see
     `restart_completion_events`), so the failed attempt's entries stay open in clients until
     the completion ends. An entry the final entries reuse (the same id) is replaced by it.
-    Each other one closes empty at the index it was shown at; the final entries take the
-    other reserved indexes, as both attempts use the same two entry ids.
+    Each other reasoning or message entry closes empty with `Outcome(cause="retry")` at the
+    index it was shown at (tool-call entries close without an outcome); the final entries
+    take the other reserved indexes, as both attempts use the same two entry ids.
     """
 
     reused = {entry.id for entry in final_entries}
-    entries: list[ReasoningHistoryEntry | MessageHistoryEntry | ToolCallHistoryEntry] = []
-    for opened in completion.abandoned_entries:
-        if opened.entry_id in reused:
-            continue
-        if isinstance(opened, CompletionToolCallEntry):
-            entries.append(_closed_tool_call_entry(completion, opened, emitted_at))
-            continue
-        if isinstance(opened, CompletionReasoningEntry):
-            entries.append(
-                ReasoningHistoryEntry(
-                    id=opened.entry_id,
-                    index=opened.entry_index,
-                    turn_id=completion.turn_id,
-                    generation_status="complete",
-                    created_at=opened.created_at,
-                    updated_at=emitted_at,
-                    summary=[],
-                    text="",
-                )
-            )
-        else:
-            entries.append(
-                MessageHistoryEntry(
-                    id=opened.entry_id,
-                    index=opened.entry_index,
-                    turn_id=completion.turn_id,
-                    generation_status="complete",
-                    created_at=opened.created_at,
-                    updated_at=emitted_at,
-                    role="assistant",
-                    content=[],
-                )
-            )
-    return entries
+    outcome = Outcome(cause="retry")
+    return [
+        _closed_completion_entry(
+            completion,
+            opened,
+            emitted_at=emitted_at,
+            outcome=outcome,
+            keep_text=False,
+        )
+        for opened in completion.abandoned_entries
+        if opened.entry_id not in reused
+    ]
 
 
 def _entry_index(completion: CompletionEventState, entry_id: str, taken: set[int]) -> int:

@@ -1,6 +1,6 @@
 """SIGTERM: deliver what is queued, close every open run, then die of SIGTERM. The close is
 ``canceled`` when another process of this user on this machine sent it (`signal_sender`), else
-``failed``/``preempted``.
+``failed``/``terminated``, with who sent it when the kernel said (`Ending.facts`).
 
 Managed jobs (SageMaker, Vertex, k8s, spot reclaim, ``docker stop``) SIGTERM then destroy the
 container ~30 s later; Python's default ends the process with no ``finally``/atexit. Budget:
@@ -30,7 +30,14 @@ DEFAULT_SECONDS = 20.0
 #: What a shell reports for a process killed by SIGTERM, and what a PID 1 --
 #: which the kernel will not kill with a default-action signal -- exits with.
 EXIT_CODE = 128 + int(signal.SIGTERM)
-REASON = "preempted"
+#: The reason a SIGTERM close that is no stop on purpose records. Not "preempted": a SIGTERM alone never shows the
+#: cloud took the machine (a launcher stopping its ranks sends the same one); the server says preempted only with
+#: the cloud's notice on record.
+REASON = "terminated"
+#: What SDKs up to 0.838 recorded for the same close: read as `REASON` everywhere, forever (old runs, old clients).
+LEGACY_REASON = "preempted"
+#: Both: a `probe_finish.reason` that says this process's SIGTERM ended the run.
+SIGTERM_REASONS = (REASON, LEGACY_REASON)
 #: The reason a SIGTERM another local process of this user sent records.
 STOPPED_REASON = "stopped"
 #: Set by `probe exec` in its child: a folder where this process notes its verdict for the
@@ -80,6 +87,9 @@ class Ending:
     sent: _sender.Sent | None = None
     #: The coding-agent session the sender ran in; recorded, never decides the status.
     session: str | None = None
+    #: The sender's name (`signal_sender.read_name`: its command line's program, e.g. ``torchrun``) when it is this
+    #: process's parent, read when the signal was handled.
+    sender_name: str | None = None
 
     @property
     def is_stopped_on_purpose(self) -> bool:
@@ -94,6 +104,13 @@ class Ending:
     def facts(self) -> dict[str, Any]:
         """What the close records on the run (``probe_finish``)."""
         facts: dict[str, Any] = {"reason": REASON, "signal": _signal_name(self.signum)}
+        kind = self.sent.get_kind() if self.sent is not None else None
+        if kind is not None:
+            # Who sent it, so a reader can tell a launcher's stop from the platform's (`signal_sender.SenderKind`).
+            facts["sender"] = kind.value
+            facts["sender_pid"] = self.sent.pid
+            if self.sender_name:
+                facts["sender_name"] = self.sender_name
         if self.is_stopped_on_purpose:
             facts = {
                 "reason": STOPPED_REASON,
@@ -152,6 +169,8 @@ class _State:
 _state = _State()
 #: What a SIGTERM that ends an open run says first (`add_ending_note`).
 _ending_notes: list[Callable[[], str | None]] = []
+#: What a SIGTERM close does after the run's close (`add_closing_step`).
+_closing_steps: list[Callable[[], None]] = []
 
 
 def _signal_name(signum: int) -> str:
@@ -200,6 +219,19 @@ def add_ending_note(make_note: Callable[[], str | None]) -> Callable[[], None]:
     def remove() -> None:
         if make_note in _ending_notes:
             _ending_notes.remove(make_note)
+
+    return remove
+
+
+def add_closing_step(step: Callable[[], None]) -> Callable[[], None]:
+    """Have a SIGTERM that closes the run call ``step()`` on the close's thread, after the close and its flush: the
+    default action skips atexit. The process still dies at the close's deadline, so a step never holds it. Returns
+    the call that takes it back."""
+    _closing_steps.append(step)
+
+    def remove() -> None:
+        if step in _closing_steps:
+            _closing_steps.remove(step)
 
     return remove
 
@@ -390,6 +422,8 @@ def run_first() -> None:
 def _reset(pid: int | None = None) -> None:
     """Fresh state (a forked child, or a test)."""
     global _state
+    if pid is None or _state.pid is not None:  # a test, or a forked child: never the parent's (its launch tokens)
+        _closing_steps.clear()
     _state = _State()
     _state.pid = pid
 
@@ -451,41 +485,46 @@ def _on_sigterm(signum: int, frame: Any) -> None:
         _as_before(signum, frame, composed)
         return
     deadline = time.monotonic() + st.budget
-    sent, session = _read_sender()
+    sent, session, sender_name = _read_sender()
     if callable(st.previous) or composed:
         # Theirs has a stop of its own to make: the one we chain (about to
         # run), or the one that composed ours (it ran, or runs after ours).
-        # Mark the run preempted and give that stop until our reserve --
+        # Mark the run terminated and give that stop until our reserve --
         # armed BEFORE theirs runs, so a handler of theirs that never returns
         # (stuck in a C call) still ends in our close (`_close_unanswered`).
-        _grace(signum, deadline, sent, session)
+        _grace(signum, deadline, sent, session, sender_name)
         _say_ending_notes()
         if callable(st.previous):
             try:
                 _call_previous(signum, frame)
             except BaseException:
                 # Theirs ends the process its own way; the close on the way out
-                # (with-block exit, a finally, atexit) makes it failed/preempted.
+                # (with-block exit, a finally, atexit) makes it failed/terminated.
                 st.phase = _UNWINDING
                 raise
         return
-    st.ending = Ending(signum, deadline, EXIT_CODE, sent, session)
+    st.ending = Ending(signum, deadline, EXIT_CODE, sent, session, sender_name)
     _write_exit_note(st.ending)
     _say_ending_notes()
     _close_now(frame)
 
 
-def _read_sender() -> tuple[_sender.Sent | None, str | None]:
-    """Who sent the SIGTERM being handled, and the agent session it ran in. Read once, when the
-    ending is decided: the worker's own re-signals later name this process. Never raises."""
+def _read_sender() -> tuple[_sender.Sent | None, str | None, str | None]:
+    """Who sent the SIGTERM being handled, the agent session it ran in (a stop on purpose) and its name (this
+    process's parent, e.g. ``torchrun``). Read once, when the ending is decided: the worker's own re-signals later
+    name this process, and a launcher may be gone by the close. Never raises."""
     try:
         recorder = _sender.load_sender()
         sent = recorder.read_last(signal.SIGTERM) if recorder is not None else None
-        if sent is None or not sent.is_another_local_process():
-            return sent, None
-        return sent, _sender.read_session(sent.pid)
+        if sent is None:
+            return None, None, None
+        if sent.is_another_local_process():
+            return sent, _sender.read_session(sent.pid), None
+        if sent.get_kind() is _sender.SenderKind.PARENT:
+            return sent, None, _sender.read_name(sent.pid)
+        return sent, None, None
     except Exception:  # noqa: BLE001 -- an unknown sender is today's behaviour
-        return None, None
+        return None, None, None
 
 
 def _write_exit_note(ending_: Ending) -> None:
@@ -542,10 +581,14 @@ def read_exit_note(folder: str) -> str | None:
 
 
 def _grace(
-    signum: int, deadline: float, sent: _sender.Sent | None = None, session: str | None = None
+    signum: int,
+    deadline: float,
+    sent: _sender.Sent | None = None,
+    session: str | None = None,
+    sender_name: str | None = None,
 ) -> None:
     st = _state
-    st.ending = Ending(signum, deadline, None, sent, session)
+    st.ending = Ending(signum, deadline, None, sent, session, sender_name)
     _write_exit_note(st.ending)
     st.phase = _GRACE
     st.grace_handler = signal.getsignal(signal.SIGTERM)
@@ -827,6 +870,11 @@ def _close() -> None:
         _flush_journal(
             deadline=ending_.deadline if ending_ is not None else time.monotonic() + _DIE_FLUSH_SECONDS
         )
+        for step in list(_closing_steps):
+            try:
+                step()
+            except BaseException:  # noqa: BLE001 -- a step never stops the ending
+                pass
         st.done.set()
 
 

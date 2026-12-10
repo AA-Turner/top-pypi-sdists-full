@@ -87,11 +87,11 @@ class UploadConfig(BaseModel):
 
     Attributes:
         maxWorkers (int): The maximum number of worker threads for concurrent uploads. Defaults to 25.
-        maxRetries (int): The maximum number of retries for failed uploads. Defaults to 3.
+        maxRetries (int): How often an upload is attempted, the first attempt included. At least 1. Defaults to 3.
         cacheToDisk (bool): Enable disk-based caching for file uploads. If False, uses in-memory cache only. Defaults to True.
             Note: URL assets are always cached in-memory regardless of this setting.
             Caching cannot be disabled entirely as it's required for the two-step upload flow.
-        cacheTimeout (float): Cache operation timeout in seconds. Defaults to 0.1.
+        cacheTimeout (float): Cache operation timeout in seconds. Defaults to 1.
         cacheLocation (Path): Directory for cache storage. Defaults to ~/.cache/rapidata/upload_cache.
             This is immutable. Only used for file uploads when cacheToDisk=True.
         cacheShards (int): Number of disk-cache shards for concurrent file-cache access. Defaults to 32.
@@ -100,8 +100,7 @@ class UploadConfig(BaseModel):
             surface as "Too many open files". 32 comfortably covers the default ``maxWorkers`` of 25.
             Must be positive. Immutable at runtime — set it via the ``RAPIDATA_cacheShards`` environment
             variable. Only used for file uploads when cacheToDisk=True.
-        enableBatchUpload (bool): Enable batch URL uploading (two-step process). Defaults to True.
-        batchSize (int): Number of URLs per batch (100-5000). Defaults to 1000.
+        batchSize (int): Number of URLs per batch (100-10000). Defaults to 1000.
         batchPollInterval (float): Polling interval in seconds. Defaults to 0.5.
         compression (CompressionConfig | None): Per-upload override for the asset service's
             image-compression behaviour. Defaults to None (use server-side defaults).
@@ -135,7 +134,7 @@ class UploadConfig(BaseModel):
         return data
 
     maxWorkers: int = Field(default=25)
-    maxRetries: int = Field(default=3)
+    maxRetries: int = Field(default=3, ge=1)
     cacheToDisk: bool = Field(
         default=True,
         description="Enable disk-based caching for file uploads. URLs are always cached in-memory.",
@@ -152,7 +151,7 @@ class UploadConfig(BaseModel):
     )
     batchSize: int = Field(
         default=1000,
-        description="Number of URLs per batch (100-5000)",
+        description="Number of URLs per batch (100-10000)",
     )
     batchPollInterval: float = Field(
         default=0.5,
@@ -201,6 +200,8 @@ class UploadConfig(BaseModel):
     def validate_batch_size(cls, v: int) -> int:
         if v < 100:
             raise ValueError("batchSize must be at least 100")
+        if v > 10_000:
+            raise ValueError("batchSize must be at most 10000, the API's limit")
         return v
 
     @field_validator("failureTolerance")

@@ -19564,6 +19564,7 @@ if(py_buf == NULL) {
     Py_ssize_t tmp_len = 0;
 
     if(PyBytes_AsStringAndSize(Py_result, &tmp_buff, &tmp_len) == -1) {
+        pytsk_fetch_error();
         goto on_error;
     }
     /* Bound the user-controlled return length to the buffer
@@ -19578,6 +19579,7 @@ if(py_buf == NULL) {
     Py_DecRef(Py_result);
     Py_result = PyLong_FromLong(tmp_len);
     if(Py_result == NULL) {
+        pytsk_fetch_error();
         goto on_error;
     }
 }
@@ -20232,6 +20234,7 @@ static PyObject *pyVolume_Info_iternext(pyVolume_Info *self){
 
         if(wrapped_func_return->base == NULL) {
              Py_DecRef((PyObject *) wrapped_func_return);
+             wrapped_func_return = NULL;
              if(check_error()) {
                  goto on_error;
              }
@@ -20781,6 +20784,7 @@ static PyObject *pyAttribute_iternext(pyAttribute *self){
 
         if(wrapped_func_return->base == NULL) {
              Py_DecRef((PyObject *) wrapped_func_return);
+             wrapped_func_return = NULL;
              if(check_error()) {
                  goto on_error;
              }
@@ -21407,6 +21411,7 @@ if(py_buff == NULL) {
     Py_ssize_t tmp_len = 0;
 
     if(PyBytes_AsStringAndSize(Py_result, &tmp_buff, &tmp_len) == -1) {
+        pytsk_fetch_error();
         goto on_error;
     }
     /* Bound the user-controlled return length to the buffer
@@ -21421,6 +21426,7 @@ if(py_buff == NULL) {
     Py_DecRef(Py_result);
     Py_result = PyLong_FromLong(tmp_len);
     if(Py_result == NULL) {
+        pytsk_fetch_error();
         goto on_error;
     }
 }
@@ -23462,7 +23468,7 @@ on_error:
  */
 PyObject *pytsk3_get_version(PyObject *self, PyObject *arguments) {
     const char *errors = NULL;
-    return(PyUnicode_DecodeUTF8("20260715", (Py_ssize_t) 8, errors));
+    return(PyUnicode_DecodeUTF8("20261210", (Py_ssize_t) 8, errors));
 }
 
 static PyMethodDef pytsk3_module_methods[] = {

@@ -14,6 +14,7 @@ middleware or wrap responses, call the building blocks `start_run`,
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import logging
 import math
@@ -27,7 +28,7 @@ from collections.abc import (
 )
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import replace
-from typing import Any, Generic, cast
+from typing import Any, Generic, TypeVar, cast
 
 from ag_ui.core import Message, RunAgentInput
 from pydantic import ValidationError
@@ -41,6 +42,11 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import Send
 
+from assistant_stream.pydantic_ai.cloud import (
+    AssistantCloudRuns,
+    CloudRun,
+    RunEndReason,
+)
 from assistant_stream.pydantic_ai.threads import (
     InMemoryThreadStore,
     ThreadRecord,
@@ -52,6 +58,7 @@ from assistant_stream.resumable import (
     ResumableStreamRole,
     create_in_memory_resumable_stream_store,
     create_resumable_stream_context,
+    validate_stream_id,
 )
 from assistant_stream.serialization.heartbeat import add_keepalive
 
@@ -62,6 +69,7 @@ DEFAULT_STREAM_TTL_MS = 60 * 60 * 1000
 DEFAULT_CANCEL_POLL_INTERVAL = 1.0
 KEEPALIVE_LINE = b": ping\n\n"
 
+_T = TypeVar("_T")
 _MaybeAwaitable = Any | Awaitable[Any]
 RunOptions = Callable[[Request, RunAgentInput], _MaybeAwaitable]
 """Returns keyword arguments for `AGUIAdapter.run_stream` (deps, model_settings, ...)."""
@@ -154,6 +162,12 @@ class DurableAGUI(Generic[AgentDepsT]):
             record for a cancel requested on another worker, or for a newer
             run that replaced it. None turns the check off, and cancel then
             reaches only this process.
+        cloud: An `AssistantCloudRuns`. Each run then holds its Assistant
+            Cloud thread's run lease and stores its reply there, so no
+            browser tab owns the run. The reply and the end of the lease
+            reach Cloud before the thread reads as not running, unless
+            Cloud takes longer than `settle_timeout`; they are then
+            written in the background.
     """
 
     def __init__(
@@ -169,6 +183,7 @@ class DurableAGUI(Generic[AgentDepsT]):
         run_context: RunContextFactory | None = None,
         keepalive_interval: float | None = None,
         cancel_poll_interval: float | None = DEFAULT_CANCEL_POLL_INTERVAL,
+        cloud: AssistantCloudRuns | None = None,
     ) -> None:
         if adapter_factory is not None and adapter_options is not None:
             raise ValueError("pass adapter_factory or adapter_options, not both")
@@ -187,6 +202,7 @@ class DurableAGUI(Generic[AgentDepsT]):
         self._cancel_poll_interval = _interval(
             "cancel_poll_interval", cancel_poll_interval
         )
+        self._cloud = cloud
         self._tokens: dict[str, CancellationToken] = {}
 
     async def start_run(self, request: Request) -> Response:
@@ -215,7 +231,13 @@ class DurableAGUI(Generic[AgentDepsT]):
         if previous is not None and previous.owner != owner:
             return _not_found()
 
-        stream_id = _stream_id(thread_id, run_id)
+        # The ids follow the stream store's rules with or without an owner,
+        # though an owned stream id is a digest of them.
+        try:
+            validate_stream_id(_stream_id(thread_id, run_id))
+        except ResumableStreamError:
+            return JSONResponse({"error": "invalid thread or run id"}, status_code=400)
+        stream_id = _stream_id(thread_id, run_id, owner)
         status = await self._safe_status(stream_id)
         if status is None:
             return JSONResponse({"error": "invalid thread or run id"}, status_code=400)
@@ -229,11 +251,38 @@ class DurableAGUI(Generic[AgentDepsT]):
             else {}
         )
         input_messages = _dump(run_input.messages)
+
+        async def read_run_state() -> tuple[str | None, bool] | None:
+            run_state = getattr(self.threads, "run_state", None)
+            if run_state is not None:
+                return await run_state(thread_id)
+            record = await self.threads.get(thread_id)
+            if record is None:
+                return None
+            return record.stream_id, record.cancel_requested
+
+        async def is_current() -> bool:
+            state = await read_run_state()
+            return state is not None and state[0] == stream_id
+
+        cloud_run: CloudRun | None = None
+        if self._cloud is not None:
+            try:
+                cloud_run = await self._cloud.begin(
+                    request, run_input, is_current=is_current
+                )
+            except Exception:
+                logger.warning(
+                    "Assistant Cloud run not set up for %s", stream_id, exc_info=True
+                )
         token = CancellationToken()
-        ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        ready: asyncio.Future[asyncio.Task[bool] | None] = (
+            asyncio.get_running_loop().create_future()
+        )
         producer_started = asyncio.Event()
         producer_task: asyncio.Task[None] | None = None
         producer = False
+        claimed = False
         settled = False
 
         on_acquire = self.streams._on_acquire
@@ -247,48 +296,55 @@ class DurableAGUI(Generic[AgentDepsT]):
 
         def track_producer(task: asyncio.Task[None]) -> None:
             nonlocal producer_task
-            producer_task = task
-            task.add_done_callback(lambda _: producer_started.set())
+            if producer_task is None:
+                producer_task = task
+                task.add_done_callback(lambda _: producer_started.set())
             if wait_until is not None:
                 wait_until(task)
 
-        async def settle(new_messages: Sequence[ModelMessage]) -> None:
+        async def settle(
+            new_messages: Sequence[ModelMessage], reason: RunEndReason
+        ) -> None:
             nonlocal settled
             settled = True
-            await self.threads.put_if_current(
-                thread_id,
-                ThreadRecord(
-                    messages=input_messages
-                    + _dump(AGUIAdapter.dump_messages(new_messages)),
-                    stream_id=stream_id,
-                    run_id=run_id,
-                    running=False,
-                    owner=owner,
-                ),
-            )
+            try:
+                if cloud_run is not None:
+                    # Cloud has the reply before the thread reads as not running, when it answers within `settle_timeout`.
+                    try:
+                        await cloud_run.finish(reason)
+                    except Exception:
+                        logger.warning(
+                            "Assistant Cloud run not settled for %s",
+                            stream_id,
+                            exc_info=True,
+                        )
+            finally:
+                # Also when the wait on Cloud was cancelled: the transcript is saved and the thread stops reading as running.
+                await self.threads.put_if_current(
+                    thread_id,
+                    ThreadRecord(
+                        messages=input_messages
+                        + _dump(AGUIAdapter.dump_messages(new_messages)),
+                        stream_id=stream_id,
+                        run_id=run_id,
+                        running=False,
+                        owner=owner,
+                    ),
+                )
 
         async def on_complete(result: Any) -> None:
-            await settle(result.new_messages())
+            await settle(result.new_messages(), "done")
 
         async def on_cancel(cancelled: Any) -> None:
-            await settle(cancelled.new_messages())
+            await settle(cancelled.new_messages(), "cancelled")
 
         async def watch_for_cancel(interval: float) -> None:
             # A cancel sent to another worker, or a newer run started on
             # another worker, shows up only in the shared thread record.
-            run_state = getattr(self.threads, "run_state", None)
             while not token.cancelled:
                 await asyncio.sleep(interval)
                 try:
-                    if run_state is not None:
-                        state = await run_state(thread_id)
-                    else:
-                        record = await self.threads.get(thread_id)
-                        state = (
-                            None
-                            if record is None
-                            else (record.stream_id, record.cancel_requested)
-                        )
+                    state = await read_run_state()
                 except Exception:
                     logger.warning(
                         "cancel check failed for %s", stream_id, exc_info=True
@@ -299,8 +355,14 @@ class DurableAGUI(Generic[AgentDepsT]):
 
         async def make_stream() -> AsyncIterator[bytes]:
             try:
+                self._tokens[stream_id] = token
                 producer_started.set()
-                await asyncio.shield(ready)
+                interrupted_install = await _wait_without_cancelling(ready)
+                if interrupted_install is not None:
+                    await _wait_without_cancelling(interrupted_install)
+                    return
+                if not claimed:
+                    return
                 async with AsyncExitStack() as stack:
                     run_kwargs = dict(options)
                     if self._cancel_poll_interval is not None:
@@ -308,7 +370,6 @@ class DurableAGUI(Generic[AgentDepsT]):
                             watch_for_cancel(self._cancel_poll_interval)
                         )
                         stack.push_async_callback(_stop, watcher)
-                    # A run cancelled or refused before it starts opens nothing.
                     if self._run_context is not None and not token.cancelled:
                         extra = await stack.enter_async_context(
                             self._run_context(request, run_input)
@@ -326,19 +387,21 @@ class DurableAGUI(Generic[AgentDepsT]):
                         on_cancel=on_cancel,
                         **run_kwargs,
                     )
+                    if cloud_run is not None:
+                        cloud_run.start()
+                        events = cloud_run.follow(events)
                     async for frame in adapter.encode_stream(events):
                         yield frame.encode("utf-8")
             finally:
                 self._tokens.pop(stream_id, None)
-                if not settled:
-                    await settle([])
+                if claimed and not settled:
+                    await settle([], "cancelled" if token.cancelled else "error")
 
         try:
             body = await replace(
                 self.streams, _on_acquire=acquire, _wait_until=track_producer
             ).run(stream_id, make_stream)
             if producer:
-                self._tokens[stream_id] = token
                 record = ThreadRecord(
                     messages=input_messages,
                     stream_id=stream_id,
@@ -346,31 +409,68 @@ class DurableAGUI(Generic[AgentDepsT]):
                     running=True,
                     owner=owner,
                 )
-                while not (
-                    settled or (producer_task is not None and producer_task.done())
-                ):
-                    if await self.threads.put_if_stream(
-                        thread_id,
-                        record,
-                        expected=previous.stream_id if previous is not None else None,
-                    ):
-                        break
-                    previous = await self.threads.get(thread_id)
-                    if previous is not None and previous.owner != owner:
-                        token.cancel()
-                        ready.set_result(None)
-                        return _not_found()
                 await producer_started.wait()
-                if settled or (producer_task is not None and producer_task.done()):
-                    self._tokens.pop(stream_id, None)
-                    await settle([])
-                elif previous is not None and previous.running and previous.stream_id:
-                    self._cancel_local(previous.stream_id)
-                if not ready.done():
-                    ready.set_result(None)
+                claim = getattr(self.threads, "claim", None)
+
+                async def write_if_stream(
+                    new: ThreadRecord, current: ThreadRecord | None
+                ) -> tuple[bool, ThreadRecord | None]:
+                    expected = current.stream_id if current is not None else None
+                    if claim is not None:
+                        return await claim(thread_id, new, expected=expected)
+                    if await self.threads.put_if_stream(
+                        thread_id, new, expected=expected
+                    ):
+                        return True, current
+                    return False, await self.threads.get(thread_id)
+
+                def producer_stopped() -> bool:
+                    return producer_task is not None and (
+                        producer_task.done() or producer_task.cancelling() > 0
+                    )
+
+                async def install() -> bool:
+                    nonlocal claimed
+                    previous = await self.threads.get(thread_id)
+                    while not ready.done():
+                        if producer_stopped():
+                            if previous is None or (
+                                previous.owner == owner
+                                and not await self._is_running(previous)
+                                and await self.threads.get(thread_id) == previous
+                            ):
+                                await write_if_stream(
+                                    replace(record, running=False), previous
+                                )
+                            return True
+                        if previous is not None and previous.owner != owner:
+                            return False
+                        claimed, previous = await write_if_stream(record, previous)
+                        if claimed:
+                            if previous is not None and previous.stream_id:
+                                self._cancel_local(previous.stream_id)
+                            if producer_stopped():
+                                await settle([], "error")
+                            return True
+                    return False
+
+                installing = asyncio.create_task(install())
+                try:
+                    accepted = await _wait_without_cancelling(installing)
+                except asyncio.CancelledError:
+                    installing.add_done_callback(
+                        lambda task: None if task.cancelled() else task.exception()
+                    )
+                    ready.set_result(installing)
+                    raise
+                ready.set_result(None)
+                if not accepted:
+                    return _not_found()
         except BaseException as error:
             if producer and not ready.done():
                 ready.set_exception(error)
+                # A producer cancelled before entry never awaits ready.
+                ready.exception()
             raise
         return SSEResponse(self._keepalive(body))
 
@@ -589,14 +689,28 @@ class SSEResponse(StreamingResponse):
                 await close()
 
 
+async def _wait_without_cancelling(future: asyncio.Future[_T]) -> _T:
+    if not future.done():
+        await asyncio.wait({future})
+    return future.result()
+
+
 async def _stop(task: asyncio.Task[None]) -> None:
     task.cancel()
     await asyncio.wait({task})
 
 
-def _stream_id(thread_id: str, run_id: str) -> str:
+def _stream_id(thread_id: str, run_id: str, owner: str | None = None) -> str:
     # The length prefix keeps the id unambiguous when either part contains ".".
-    return f"{len(thread_id)}-{thread_id}.{run_id}"
+    stream_id = f"{len(thread_id)}-{thread_id}.{run_id}"
+    if owner is None:
+        return stream_id
+    # Two owners starting the same new thread and run at once each get their
+    # own stream, so neither can read the other's run; the store then keeps
+    # one of them and the other is refused. A digest keeps the id within the
+    # stream store's length limit.
+    digest = hashlib.sha256(f"{len(owner)}:{owner}:{stream_id}".encode())
+    return f"o-{digest.hexdigest()}"
 
 
 def _not_found() -> Response:

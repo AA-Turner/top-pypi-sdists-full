@@ -517,6 +517,37 @@ class PlanItemProcessors(BaseModel):
         return m
 
 
+PlanItemVolumeDiscountToTypedDict = TypeAliasType(
+    "PlanItemVolumeDiscountToTypedDict", Union[float, str]
+)
+
+
+PlanItemVolumeDiscountTo = TypeAliasType("PlanItemVolumeDiscountTo", Union[float, str])
+
+
+class PlanItemVolumeDiscountTierTypedDict(TypedDict):
+    to: PlanItemVolumeDiscountToTypedDict
+    percent_off: float
+
+
+class PlanItemVolumeDiscountTier(BaseModel):
+    to: PlanItemVolumeDiscountTo
+
+    percent_off: float
+
+
+class ItemVolumeDiscountTypedDict(TypedDict):
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
+
+    tiers: List[PlanItemVolumeDiscountTierTypedDict]
+
+
+class ItemVolumeDiscount(BaseModel):
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
+
+    tiers: List[PlanItemVolumeDiscountTier]
+
+
 class PlanItemPriceTypedDict(TypedDict):
     interval: PlanPriceItemInterval
     r"""Billing interval for this price. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
@@ -540,6 +571,8 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""Payment processors this item price is connected to. Omitted when unset."""
     group_by: NotRequired[str]
     r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
+    volume_discount: NotRequired[ItemVolumeDiscountTypedDict]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
 
 
 class PlanItemPrice(BaseModel):
@@ -576,6 +609,9 @@ class PlanItemPrice(BaseModel):
     group_by: Optional[str] = None
     r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
 
+    volume_discount: Optional[ItemVolumeDiscount] = None
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -587,6 +623,7 @@ class PlanItemPrice(BaseModel):
                 "interval_count",
                 "processors",
                 "group_by",
+                "volume_discount",
             ]
         )
         nullable_fields = set(["max_purchase"])
@@ -1571,37 +1608,38 @@ PlanSpendLimitLimitType = Union[
     Literal[
         "absolute",
         "usage_percentage",
+        "amount",
     ],
     UnrecognizedStr,
 ]
-r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
 
 class PlanSpendLimitTypedDict(TypedDict):
     feature_id: NotRequired[str]
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
     limit_type: NotRequired[PlanSpendLimitLimitType]
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
     skip_overage_billing: NotRequired[bool]
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
 
 
 class PlanSpendLimit(BaseModel):
     feature_id: Optional[str] = None
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
 
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
     limit_type: Optional[PlanSpendLimitLimitType] = None
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
 
     skip_overage_billing: Optional[bool] = None
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
@@ -2234,6 +2272,35 @@ PlanAddItemBillingMethod = Union[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+PlanVolumeDiscountVariantDetailsToTypedDict = TypeAliasType(
+    "PlanVolumeDiscountVariantDetailsToTypedDict", Union[float, str]
+)
+
+
+PlanVolumeDiscountVariantDetailsTo = TypeAliasType(
+    "PlanVolumeDiscountVariantDetailsTo", Union[float, str]
+)
+
+
+class PlanVolumeDiscountVariantDetailsTierTypedDict(TypedDict):
+    to: PlanVolumeDiscountVariantDetailsToTypedDict
+    percent_off: float
+
+
+class PlanVolumeDiscountVariantDetailsTier(BaseModel):
+    to: PlanVolumeDiscountVariantDetailsTo
+
+    percent_off: float
+
+
+class VariantDetailsVolumeDiscountTypedDict(TypedDict):
+    tiers: List[PlanVolumeDiscountVariantDetailsTierTypedDict]
+
+
+class VariantDetailsVolumeDiscount(BaseModel):
+    tiers: List[PlanVolumeDiscountVariantDetailsTier]
+
+
 class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -2257,6 +2324,8 @@ class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[VariantDetailsVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class PlanVariantDetailsPrice(BaseModel):
@@ -2292,6 +2361,9 @@ class PlanVariantDetailsPrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[VariantDetailsVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -2304,9 +2376,10 @@ class PlanVariantDetailsPrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 
@@ -3223,37 +3296,38 @@ PlanVariantDetailsSpendLimitLimitType1 = Union[
     Literal[
         "absolute",
         "usage_percentage",
+        "amount",
     ],
     UnrecognizedStr,
 ]
-r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
 
 class PlanVariantDetailsSpendLimitTypedDict(TypedDict):
     feature_id: NotRequired[str]
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
     limit_type: NotRequired[PlanVariantDetailsSpendLimitLimitType1]
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
     skip_overage_billing: NotRequired[bool]
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
 
 
 class PlanVariantDetailsSpendLimit(BaseModel):
     feature_id: Optional[str] = None
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
 
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
     limit_type: Optional[PlanVariantDetailsSpendLimitLimitType1] = None
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
 
     skip_overage_billing: Optional[bool] = None
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
@@ -3815,6 +3889,35 @@ PlanUpsertLicenseAddItemBillingMethod = Union[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+PlanVolumeDiscountUpsertLicenseToTypedDict = TypeAliasType(
+    "PlanVolumeDiscountUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+PlanVolumeDiscountUpsertLicenseTo = TypeAliasType(
+    "PlanVolumeDiscountUpsertLicenseTo", Union[float, str]
+)
+
+
+class PlanVolumeDiscountUpsertLicenseTierTypedDict(TypedDict):
+    to: PlanVolumeDiscountUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class PlanVolumeDiscountUpsertLicenseTier(BaseModel):
+    to: PlanVolumeDiscountUpsertLicenseTo
+
+    percent_off: float
+
+
+class UpsertLicenseVolumeDiscountTypedDict(TypedDict):
+    tiers: List[PlanVolumeDiscountUpsertLicenseTierTypedDict]
+
+
+class UpsertLicenseVolumeDiscount(BaseModel):
+    tiers: List[PlanVolumeDiscountUpsertLicenseTier]
+
+
 class PlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -3840,6 +3943,8 @@ class PlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[UpsertLicenseVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class PlanUpsertLicensePrice(BaseModel):
@@ -3875,6 +3980,9 @@ class PlanUpsertLicensePrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[UpsertLicenseVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -3887,9 +3995,10 @@ class PlanUpsertLicensePrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 

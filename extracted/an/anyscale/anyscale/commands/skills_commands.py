@@ -236,7 +236,7 @@ def _build_list_output(info: SkillsListResult) -> SkillsListOutput:
             output_raw=(
                 "Not installed.\n"
                 "\n"
-                "Available: v0.3.0 (3 skills)\n"
+                "Available: v0.6.0 (3 skills)\n"
                 "  /anyscale-platform-ask\n"
                 "  /anyscale-platform-run\n"
                 "  /anyscale-workload-ray-data\n"
@@ -244,7 +244,7 @@ def _build_list_output(info: SkillsListResult) -> SkillsListOutput:
                 "Run 'anyscale skills install' to get started."
             ),
             output_instance=lambda: SkillsListOutput(
-                available_version="0.3.0",
+                available_version="0.6.0",
                 up_to_date=False,
                 installed=None,
                 available_catalog=[

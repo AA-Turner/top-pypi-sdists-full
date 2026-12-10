@@ -22,26 +22,37 @@ from cmpnd_ingest import client_floor, network, retry, user_agent
 
 from . import kernel_lines
 
+_STEP_FIELDS = ("command", "language", "snippet", "method", "path", "body", "url")
+
 
 @dataclass(frozen=True)
 class RemedyStep:
-    """One step that clears a refusal: a ``command`` to run, or a ``snippet`` of code to add.
+    """One step that clears a refusal or a caller notice.
 
-    ``kind`` is ``"command"`` or ``"code"``. A ``<name>`` in either is a value the user
-    chooses.
+    ``kind`` is ``"command"`` (a ``command`` to run), ``"code"`` (a ``snippet`` of
+    code to add), ``"request"`` (an HTTP API call: ``method``, ``path`` and the JSON
+    ``body`` as text) or ``"link"`` (a ``url`` for a person to open, for a step only
+    they can take, such as reading the Terms of Service). A ``<name>`` in a step is a
+    value the user chooses.
     """
 
     kind: str
     command: str | None = None
     language: str | None = None
     snippet: str | None = None
+    method: str | None = None
+    path: str | None = None
+    body: str | None = None
+    url: str | None = None
 
     def __str__(self) -> str:
-        return self.command or self.snippet or ""
+        if self.kind == "request" and self.method and self.path:
+            return f"{self.method} {self.path}"
+        return self.command or self.snippet or self.url or ""
 
     def as_json(self) -> dict[str, str]:
         out = {"kind": self.kind}
-        for key in ("command", "language", "snippet"):
+        for key in _STEP_FIELDS:
             if (value := getattr(self, key)) is not None:
                 out[key] = value
         return out
@@ -49,7 +60,7 @@ class RemedyStep:
 
 @dataclass(frozen=True)
 class Remedy:
-    """The steps that clear a versioning refusal."""
+    """The steps that clear a refusal or a caller notice."""
 
     steps: tuple[RemedyStep, ...]
 
@@ -63,7 +74,7 @@ class Remedy:
         for step in raw.get("steps") or []:
             if not isinstance(step, dict) or not isinstance(step.get("kind"), str):
                 continue
-            fields = {k: step[k] for k in ("command", "language", "snippet") if isinstance(step.get(k), str)}
+            fields = {k: step[k] for k in _STEP_FIELDS if isinstance(step.get(k), str)}
             steps.append(RemedyStep(kind=step["kind"], **fields))
         return cls(steps=tuple(steps))
 
@@ -72,8 +83,9 @@ class Remedy:
         return {"steps": [s.as_json() for s in self.steps]}
 
     def describe(self) -> str:
-        """The steps as lines to copy."""
-        return "\n".join(f"  {s}" for s in self.steps if str(s))
+        """The steps as lines to copy. A request step is for a caller of the HTTP API,
+        and the CLI user takes the command beside it, so the lines leave it out."""
+        return "\n".join(f"  {s}" for s in self.steps if str(s) and s.kind != "request")
 
 
 #: The fields of serve's error body that belong to the body itself. Every other
@@ -126,6 +138,45 @@ class ApiError(Exception):
         # top-level handler prints no second document.
         self._cmpnd_json_reported = False
         self._cmpnd_deployment_run_id = deployment_run_id
+
+
+class PlatformDowntimeError(ApiError):
+    """The cmpnd platform is in scheduled downtime.
+
+    An operator has put the platform down for a time, and every request answers
+    503 with their message and a ``Retry-After``. The message is in the error's
+    text, and ``retry_after`` holds the wait serve asked for. Try the call again
+    once downtime ends. The SDK's trace exporter waits on its own and loses no
+    traces. Work already running on the platform, such as an optimization, goes
+    on during downtime.
+    """
+
+
+def downtime_error(response: httpx.Response) -> PlatformDowntimeError:
+    """The error for a scheduled-downtime answer, with the operator's message."""
+    wait = retry.retry_after_seconds(response)
+    message = f"The cmpnd platform is in scheduled downtime: {retry.downtime_message(response)}"
+    if wait is not None:
+        message += f"\n  Try again in {wait:.0f} seconds or later."
+    return PlatformDowntimeError(
+        message,
+        2,
+        status_code=response.status_code,
+        error_code=retry.DOWNTIME_ERROR_CODE,
+        detail=_json_object(response),
+        retry_after=wait,
+    )
+
+
+def _raise_on_downtime(response: httpx.Response) -> None:
+    """Stop any call that meets scheduled downtime with its message. A call's own
+    retries, such as the optimize poll's, would otherwise wait the downtime out
+    until their deadline and end without it."""
+    if response.status_code != 503:
+        return
+    response.read()
+    if retry.is_downtime(response):
+        raise downtime_error(response)
 
 
 def response_deployment_run_id(response: httpx.Response) -> str | None:
@@ -195,8 +246,11 @@ def server_detail(response: httpx.Response) -> str:
 
 def new_client(**kwargs: Any) -> httpx.Client:
     """An ``httpx.Client`` that names this release to the server and warns when
-    the server no longer supports it (:mod:`cmpnd_ingest.client_floor`), or when an
-    answer names a deployment's deprecated kernel line (:mod:`cmpnd.kernel_lines`).
+    the server no longer supports it (:mod:`cmpnd_ingest.client_floor`), when an
+    answer names a deployment's deprecated kernel line (:mod:`cmpnd.kernel_lines`),
+    or when an answer asks something of the caller (:mod:`cmpnd.caller_notices`).
+    A scheduled-downtime answer raises :class:`PlatformDowntimeError` from the
+    request itself, so every call stops with the operator's message.
 
     Every client the SDK builds comes from here, so every request carries the
     release's ``User-Agent`` (:mod:`cmpnd_ingest.user_agent`) and every answer
@@ -208,10 +262,16 @@ def new_client(**kwargs: Any) -> httpx.Client:
     system proxy settings for each client, which on macOS goes through
     CoreFoundation and can crash the forked child of a multi-threaded parent.
     """
+    from . import caller_notices  # imports this module for Remedy
+
     hooks = client_floor.event_hooks()
+    # Report once per process each thing an answer asks of the caller.
+    for event, callers in caller_notices.event_hooks().items():
+        hooks.setdefault(event, []).extend(callers)
     # Warn once per deprecated kernel line an answer about a deployment names.
     for event, callers in kernel_lines.event_hooks().items():
         hooks.setdefault(event, []).extend(callers)
+    hooks.setdefault("response", []).append(_raise_on_downtime)
     for event, callers in (kwargs.pop("event_hooks", None) or {}).items():
         hooks.setdefault(event, []).extend(callers)
     # httpx.Headers matches names without regard to case, so a caller's `user-agent`

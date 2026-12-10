@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from .... import errors
 from .....foundation.durable.durable import write_text_atomic
 from .....foundation.safe_warn import safe_warn as _diagnostics
-from probe.sdk.routes import WriteOp, path_for
+from probe.sdk.routes import WriteOp, is_foreign_run, path_for
 
 if TYPE_CHECKING:
     from ....client.client import Client
@@ -57,21 +57,24 @@ def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) ->
     outbox queue has no id for is asked of the server (another node's queue made the run); a
     run token may not ask, so it takes the id recorded beside this outbox's credential queues, and only its own
     run's (another launch's writes in root wait for that launch's token holder)."""
-    from probe.sdk.settings.settings import RUN_TOKEN_PREFIX
-
     ref = str(op.get("run_ref") or "")
     key = ref[len(LOCAL_PREFIX) :]
+    # The run the bearer may write, when it is a run token (the one it sends, not the `token` setting a team key
+    # may outrank: #6859 round 7 low).
+    own = client.settings.get_bearer_run_id() if client is not None else None
     entry = read_mapping(journal.dir).get(key)
+    if own and entry and entry.get("id") and is_foreign_run(own, entry["id"]):
+        entry = None  # root's id for another launch's run (a login drain wrote it): those writes wait for its holder
     is_outbox = read_manifest(journal.dir) is None  # the outbox itself (T9.8), not a `probe sync` folder
     if (not entry or not entry.get("id")) and is_outbox:
-        if client is not None and str(client.settings.token or "").startswith(RUN_TOKEN_PREFIX):
+        if own:
             # A Ray worker's (E9): `take_run_token` recorded the id beside its token's queue, never root's (that
             # would re-bind tokenless workers' handles, #6859 R5-M3); the creation-key route 404s a run token. Only
             # this token's own run: another launch's id is refused as a foreign run and dead-lettered (R6-H1), so
             # that launch's writes wait in root for its own token holder.
-            own = client.settings.get_bearer_run_id()
             entry = next((found for queue in credential_queue_dirs(journal.outbox_root)
-                          if (found := read_mapping(queue).get(key)) and found.get("id") and found["id"] == own),
+                          if (found := read_mapping(queue).get(key)) and found.get("id")
+                          and not is_foreign_run(own, found["id"])),
                          None)
         elif client is not None:
             entry = _fetch_created_run(journal, client, key)
@@ -130,7 +133,7 @@ def _move_back_letters_waiting_for(journal: Journal, ref: str) -> None:
             any(waits == ref for *_rest, waits in _read_letters(journal).values())
             or any(op.get(WAITS_FOR_RUN_KEY) == ref for _path, op in list_letters_waiting_for_run(journal))
         ):
-            journal.retry_failed(waits_for_run=ref)
+            journal.retry_failed(waits_for_run=ref, should_restart_clock=True)  # what they were refused for is gone
     except OSError:
         pass  # auto-retry still brings them
 
@@ -325,6 +328,11 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
             settle_made_create(journal, str(create[MADE_CREATE_KEY]), str(settled_id) if is_made else None)
     _move_back_letters_waiting_for(journal, local_ref(key))
     warn_if_stage_not_applied((create.get("body") or {}).get("stage"), row)
+    # Said as online: a queued slug taken meanwhile is stored as `<slug>-N` (`_add_slug_policy`), never refused.
+    from probe.generated.enums import OnSlugTaken
+    from ....client.client import Client
+
+    Client._verify_slug_written((create.get("body") or {}).get("slug"), row, OnSlugTaken.next_free)
     return row
 
 
@@ -497,8 +505,18 @@ def _fetch_parent_home(client: Client, create: dict, key: str, journal: Journal)
     )
 
 
+def _add_slug_policy(body: dict) -> dict:
+    """``body`` with `on_slug_taken: next_free` when it has a slug and no policy: a queue entry written before
+    the field (D29). Nobody is there to pick again, so a slug taken meanwhile takes `<slug>-N`, never a 409."""
+    if body.get("slug") is None or "on_slug_taken" in body:
+        return body
+    from probe.generated.enums import OnSlugTaken
+
+    return {**body, "on_slug_taken": OnSlugTaken.next_free.value}
+
+
 def _create_with_policy(client: Client, path: str, create: dict) -> dict:
-    body = create["body"]
+    body = _add_slug_policy(create["body"])
     ref = local_ref(str(create.get("creation_key")))
     try:
         return _post(client, path, body)

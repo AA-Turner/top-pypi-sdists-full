@@ -7,6 +7,7 @@ and `run_or_resume_turn()` for a typed terminal or safe-continuation outcome.
 """
 
 import asyncio
+import contextlib
 import json
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -248,8 +249,10 @@ from .model_wait import (
 from .notices import capability_context_to_deliver
 from .processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    DEFAULT_PROCESS_WATCHER_POLICY,
     BackgroundNotificationPolicy,
     BackgroundProcessSupervisor,
+    ProcessWatcherPolicy,
 )
 from .programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from .rewind import RewindPlan
@@ -501,6 +504,7 @@ class SessionRuntime(SessionCommandHandler):
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         sink: ObservabilitySink | None = None,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         agents: AgentRuntimeBinding | None = None,
@@ -519,6 +523,7 @@ class SessionRuntime(SessionCommandHandler):
         self._wait_policy = wait_policy
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
+        self._process_watcher_policy = process_watcher_policy
         self._command_observer: SessionCommandObserver | None = None
         self._sandbox_coordinator: SandboxCoordinator | None = None
         self._turn_scope: Callable[[str], AbstractAsyncContextManager[None]] | None = None
@@ -647,6 +652,8 @@ class SessionRuntime(SessionCommandHandler):
         self._close_lock = asyncio.Lock()
         self._lifecycle_task: asyncio.Task[None] | None = None
         self._supervisor_task: asyncio.Task[None] | None = None
+        # Set by each state commit: ends the process watcher's wait after a failed wait early.
+        self._process_watcher_wake = asyncio.Event()
         self._in_flight_notifications: dict[str, asyncio.Task[None]] = {}
         # Announcements of the Turns this Runtime started on its own, until each is sent.
         self._own_turn_announcements: set[asyncio.Task[None]] = set()
@@ -705,6 +712,7 @@ class SessionRuntime(SessionCommandHandler):
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         sink: ObservabilitySink | None = None,
         start_new_actions: bool = True,
         background_process_handler: BackgroundProcessToolHandler | None = None,
@@ -1050,6 +1058,7 @@ class SessionRuntime(SessionCommandHandler):
             wait_policy=wait_policy,
             turn_policy=turn_policy,
             notification_policy=notification_policy,
+            process_watcher_policy=process_watcher_policy,
             sink=sink,
             background_process_handler=background_process_handler,
             agents=agents,
@@ -2044,7 +2053,8 @@ class SessionRuntime(SessionCommandHandler):
                 error_ends_session=error_ends_session,
             )
         finally:
-            await _cancel_task(watcher)
+            if coordinator is not None and watcher is not None:
+                await coordinator.stop_watching(watcher)
 
     async def _serve(
         self,
@@ -3661,6 +3671,13 @@ class SessionRuntime(SessionCommandHandler):
                     return True
 
             result = await self._scheduler.wait_for_result()
+            while result is None and self._post_commit_lock.locked():
+                # Another commit's step stops the tasks of the Actions Core removed before it
+                # publishes the commit's events and starts the next Actions: work remains
+                # until that step ends.
+                async with self._post_commit_lock:
+                    pass
+                result = await self._scheduler.wait_for_result()
             if result is None:
                 return False
 
@@ -4463,11 +4480,28 @@ class SessionRuntime(SessionCommandHandler):
             reserved = self._transaction.committed_state.event_producer.completion_events
             for ended in self._live_completions.keys() - reserved.keys():
                 del self._live_completions[ended]
+            outbox = self._transaction.committed_state.abandonment_outbox
+            failed_before = bool(outbox) and (
+                outbox[0].action_id == self._logged_abandonment_failure
+            )
+            with self._log_ids(None):
+                # The cleanups of removed Actions go before the commit's events, which can end
+                # their Turn (ARCHITECTURE.md, `runtime.capabilities`). Their tasks stop first,
+                # so no waiter closes a callback as failed, and under the publication lock, as
+                # a live output stopped mid-publication is lost.
+                async with self._publication_lock:
+                    self._reconcile_scheduler(start_new_actions=False)
+                if not failed_before:
+                    await self.retry_abandonments()
             await self.retry_publications()
             # Action tasks started here, and abandonments, bind their own Turn's id.
             with self._log_ids(None):
+                # After the commit's events, so an Action they start cannot open its callback
+                # before them.
                 self._reconcile_scheduler(start_new_actions=start_new_actions)
-                await self.retry_abandonments()
+                if failed_before:
+                    # A cleanup that already failed holds back no commit's events.
+                    await self.retry_abandonments()
             state = self._transaction.committed_state
             callback_turns = {pending.action.turn_id for pending in state.pending_actions}
             callback_turns.update(
@@ -4855,6 +4889,7 @@ class SessionRuntime(SessionCommandHandler):
         if supervisor is None or self._closing or self._closed or self._disposing:
             return
         state = self._transaction.committed_state
+        self._process_watcher_wake.set()
         needs_polling = supervisor.needs_polling(
             state.process_records,
             state.abandoned_process_starts,
@@ -4897,7 +4932,11 @@ class SessionRuntime(SessionCommandHandler):
         supervisor = self._background_process_supervisor
         assert supervisor is not None
         change_cursor = self._transaction.committed_state.process_change_cursor
+        failed_waits = 0
         while not self._closing and not self._disposing:
+            # Cleared before the wait, so a state commit during a failed wait still cuts the
+            # backoff after it short.
+            self._process_watcher_wake.clear()
             # Read only: a commit replaces these records, so they stay as read across awaits.
             state = self._transaction.committed_state
             non_quiescent_action_ids = self._scheduler.non_quiescent_action_ids
@@ -4936,12 +4975,19 @@ class SessionRuntime(SessionCommandHandler):
                         state.abandoned_process_starts,
                     )
                 elif not error.retryable:
-                    return
+                    # A quick retry fails the same way: wait longer after each such failure,
+                    # or until the next state commit.
+                    failed_waits += 1
+                    delay = self._process_watcher_policy.retry_delay(failed_waits)
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._process_watcher_wake.wait(), timeout=delay)
+                    continue
                 else:
                     await asyncio.sleep(1)
                     continue
             else:
                 self._logged_process_supervision_errors.clear()
+            failed_waits = 0
             if update.change_cursor is not None:
                 change_cursor = update.change_cursor
             if (
@@ -5549,9 +5595,10 @@ class SessionRuntime(SessionCommandHandler):
         if error.code in self._logged_process_supervision_errors:
             return
         self._logged_process_supervision_errors.add(error.code)
-        # A lost Sandbox orphans the processes; another non-retryable error stops reconciling them.
-        stopped = not error.retryable and error.code not in {"sandbox_lost", "sandbox_unavailable"}
-        emit = logger.error if stopped else logger.warning
+        # A lost Sandbox orphans the processes; another non-retryable error is a bug, and
+        # supervision waits longer after each such failure.
+        is_bug = not error.retryable and error.code not in {"sandbox_lost", "sandbox_unavailable"}
+        emit = logger.error if is_bug else logger.warning
         # A diagnostic line never stops supervision from handling the error.
         with suppress(Exception):
             emit(
@@ -5559,7 +5606,6 @@ class SessionRuntime(SessionCommandHandler):
                 session_id=session_id,
                 error_code=error.code,
                 retryable=error.retryable,
-                supervision_stopped=stopped,
                 error_type=type(error).__name__,
             )
 

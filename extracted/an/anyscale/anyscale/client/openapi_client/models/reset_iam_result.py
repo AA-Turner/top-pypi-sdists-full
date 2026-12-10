@@ -113,7 +113,7 @@ class ResetIamResult(object):
     def owner_role_bindings_kept(self):
         """Gets the owner_role_bindings_kept of this ResetIamResult.  # noqa: E501
 
-        How many Organization owner role bindings were kept.  # noqa: E501
+        How many role bindings were kept.  # noqa: E501
 
         :return: The owner_role_bindings_kept of this ResetIamResult.  # noqa: E501
         :rtype: int
@@ -124,7 +124,7 @@ class ResetIamResult(object):
     def owner_role_bindings_kept(self, owner_role_bindings_kept):
         """Sets the owner_role_bindings_kept of this ResetIamResult.
 
-        How many Organization owner role bindings were kept.  # noqa: E501
+        How many role bindings were kept.  # noqa: E501
 
         :param owner_role_bindings_kept: The owner_role_bindings_kept of this ResetIamResult.  # noqa: E501
         :type: int

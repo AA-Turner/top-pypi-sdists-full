@@ -28,6 +28,10 @@ at which point it moves under ``orgs`` like any other.
 
 Path: ``$CMPND_CONFIG_DIR/credentials.json`` if set, else
 ``~/.config/cmpnd/credentials.json``. File mode 0600, parent dir 0700.
+
+A file that cannot be read or parsed reads as empty. A caller that must not
+go on in that case, because it is about to do something it cannot undo, asks
+for a strict read, which raises ``CredentialsUnreadable`` instead.
 """
 
 from __future__ import annotations
@@ -38,6 +42,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+class CredentialsUnreadable(OSError, RuntimeError):
+    """The credentials file exists, and the CLI cannot read or parse it.
+
+    It is an ``OSError`` so callers that guard file access catch it, and a
+    ``RuntimeError`` so the CLI prints it as an error instead of a traceback.
+    """
 
 
 @dataclass(frozen=True)
@@ -91,15 +103,28 @@ def _migrate_entry(entry: Any) -> tuple[dict[str, Any] | None, bool]:
     return {"active": None, "orgs": {}, "unresolved": unresolved}, True
 
 
-def _read_all() -> dict[str, Any]:
+def _read_all(*, strict: bool = False) -> dict[str, Any]:
+    """Every stored entry.
+
+    A file that exists and cannot be read or parsed reads as empty, unless
+    ``strict``, which raises ``CredentialsUnreadable`` and leaves the file alone.
+    """
     path = credentials_path()
-    if not path.exists():
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {"endpoints": {}}
+    except OSError as exc:
+        if strict:
+            raise CredentialsUnreadable(f"Could not read {path} ({exc}). Fix its permissions or remove it.") from exc
         return {"endpoints": {}}
     try:
-        data = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {"endpoints": {}}
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = None
     if not isinstance(data, dict) or not isinstance(data.get("endpoints"), dict):
+        if strict:
+            raise CredentialsUnreadable(f"Could not parse {path}. Repair it or remove it.")
         return {"endpoints": {}}
     migrated = False
     endpoints: dict[str, Any] = {}
@@ -372,9 +397,13 @@ def _stored_key(org_id: str, record: Any) -> StoredKey | None:
     )
 
 
-def stored_keys(endpoint: str) -> list[StoredKey]:
-    """Every key stored for ``endpoint`` whose org is known."""
-    entry = _entry(_read_all(), endpoint)
+def stored_keys(endpoint: str, *, strict: bool = False) -> list[StoredKey]:
+    """Every key stored for ``endpoint`` whose org is known.
+
+    ``strict`` raises ``CredentialsUnreadable`` for a file that cannot be read
+    or parsed, for a caller about to do something it cannot undo.
+    """
+    entry = _entry(_read_all(strict=strict), endpoint)
     if entry is None:
         return []
     out: list[StoredKey] = []

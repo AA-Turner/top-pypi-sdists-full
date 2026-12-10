@@ -1,6 +1,6 @@
 //! Every outcome a worker derives, finished through the worker API as a standalone run, a group member and a member's retry.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uuid::Uuid;
 
@@ -9,6 +9,7 @@ use crate::api::tests::helpers::{start_api, stop_api};
 use crate::credentials::main::tokens::issue_token::issue_token;
 use crate::credentials::models::{AuditContext, CredentialScope};
 use crate::credentials::tests::location_helpers::create_location;
+use crate::lost_runs::models::StaleClaimTimeout;
 use crate::runs::main::execution::advance_groups::advance_groups;
 use crate::runs::main::execution::claim_next_run::claim_next_run;
 use crate::runs::main::execution::run_execution::run_execution;
@@ -155,7 +156,7 @@ pub(crate) fn finish_standalone_pairs_on(backend: Backend) -> PairResults {
     })
 }
 
-/// Every pair over the staging member of a fresh run of DuckShop's member-retry group, or over a person's `retry` of it once it failed, with orders, the marts member's node, outside it, on a fresh store of `backend`. Marts starts after the member whatever its outcome, as the group's default failure policy continues independent work, and holds orders back exactly when customers, which orders reads, holds back its readers.
+/// Every pair over the staging member of a fresh run of DuckShop's member-retry group, or over a person's `retry` of it once it failed, with orders, the marts member's node, outside it, on a fresh store of `backend`. Marts starts after the member whatever its outcome, as the group's default failure policy continues independent work, and holds orders back exactly when customers, which orders reads, did not build, naming the node its skip started from.
 pub(crate) fn finish_member_pairs_on(
     backend: Backend,
     retry: Option<RetryMemberScope>,
@@ -181,12 +182,7 @@ pub(crate) fn finish_member_pairs_on(
                 .await
                 .get("orders")
                 .cloned();
-            let expected = holds_back_readers(&facts, "customers").then(|| {
-                facts["customers"]
-                    .1
-                    .clone()
-                    .unwrap_or_else(|| "customers".into())
-            });
+            let expected = held_back_by(&facts, "customers");
             let downstream = finished.and_then(|status| {
                 (held_back == expected).then_some(()).ok_or_else(|| {
                     format!("{status}: marts held orders back by {held_back:?}, not {expected:?}")
@@ -201,15 +197,11 @@ pub(crate) fn finish_member_pairs_on(
     })
 }
 
-/// Whether `node`'s fact holds back the nodes that read it in a later member: it did not build, unless it skipped because of a node, itself included, that skipped itself.
-fn holds_back_readers(facts: &BTreeMap<String, NodeFact>, node: &str) -> bool {
+/// The node that holds back what reads `node` in a later member, when `node` did not build: the root its build recorded as its cause, else `node` itself, whether it failed or skipped on purpose.
+fn held_back_by(facts: &BTreeMap<String, NodeFact>, node: &str) -> Option<String> {
     let (outcome, cause) = &facts[node];
-    let cause = cause.as_deref().unwrap_or(node);
-    let cause_skipped_itself = facts.get(cause).is_some_and(|(settled, own)| {
-        *settled == NodeOutcome::Skipped && own.as_deref().is_none_or(|own| own == cause)
-    });
-    !matches!(outcome, NodeOutcome::Success | NodeOutcome::Warn)
-        && !(*outcome == NodeOutcome::Skipped && cause_skipped_itself)
+    (!matches!(outcome, NodeOutcome::Success | NodeOutcome::Warn))
+        .then(|| cause.clone().unwrap_or_else(|| node.to_owned()))
 }
 
 /// How many pairs of node facts each context finishes.
@@ -309,11 +301,15 @@ async fn member_claim(
 
 /// The nodes the execution of `claim` skips before its worker starts, by the node that caused each.
 async fn execution_skips(store: &ControlStore, claim: &RunClaim) -> BTreeMap<String, String> {
-    run_execution(store, (claim.request.run_id, claim.claim_id))
-        .await
-        .expect("execution")
-        .expect("claimed")
-        .skipped_nodes
+    let execution = run_execution(
+        store,
+        (claim.request.run_id, claim.claim_id),
+        StaleClaimTimeout::default(),
+    )
+    .await
+    .expect("execution")
+    .expect("claimed");
+    crate::runs::tests::helpers::core_skips(store, &execution).await
 }
 
 /// Advance the group and run the member it starts now to the outcome its node facts give. The nodes that member's execution held back, by their cause.
@@ -342,7 +338,7 @@ async fn release_downstream(
             (node.clone(), (outcome, cause))
         })
         .collect();
-    let (outcome, reason) = run_verdict(&facts);
+    let (outcome, reason) = run_verdict(&facts, &BTreeSet::new());
     report(store, &claim, RunChange::Started).await;
     for (node, (settled, cause)) in &facts {
         let change = cause.as_ref().map_or_else(
@@ -409,13 +405,14 @@ async fn finish_through_api(
             phase: None,
             action: None,
             warnings: Vec::new(),
+            soft_skip: false,
         })
     }));
     worker
         .report_batch(&changes)
         .await
         .map_err(|error| format!("node facts: {error}"))?;
-    let (outcome, reason) = run_verdict(facts);
+    let (outcome, reason) = run_verdict(facts, &BTreeSet::new());
     let finished = |outcome| {
         report(RunChange::Finished {
             outcome,

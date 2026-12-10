@@ -155,6 +155,7 @@ def onnx_nearest_neighbors_indices_radius(
     keep_distances=False,
     optim=None,
     proto_dtype=None,
+    outlier_label=None,
     **kwargs,
 ):
     """
@@ -168,11 +169,16 @@ def onnx_nearest_neighbors_indices_radius(
     :param keep_distance: returns the distances as well (second position)
     :param optim: implements specific optimisations,
         ``'cdist'`` replaces *Scan* operator by operator *CDist*
+    param outlier_label:
     :param kwargs: additional parameters for function @see fn onnx_cdist
     :return: 3 squares matrices, indices or -1, distance or 0,
         based on the fact that the distance is below the radius,
         binary weights
     """
+    if outlier_label is not None:
+        raise NotImplementedError(
+            f"The convertor for is not implemented when {outlier_label=}."
+        )
     opv = op_version
     if optim == "cdist":
         from skl2onnx.algebra.custom_ops import OnnxCDist
@@ -200,6 +206,7 @@ def onnx_nearest_neighbors_indices_radius(
     zero = OnnxCast(
         OnnxConstantOfShape(shape, op_version=opv), op_version=opv, to=proto_dtype
     )
+
     tensor_value = py_make_float_array(-1, dtype=dtype, as_tensor=True)
     minus = OnnxCast(
         OnnxConstantOfShape(shape, op_version=opv, value=tensor_value),
@@ -315,6 +322,10 @@ def _convert_nearest_neighbors(operator, container, k=None, radius=None):
         )
         top_distances = None
     elif radius is not None:
+        if training_labels is None:
+            raise NotImplementedError(
+                f"Missing training_labels, these are needed to convert {type(op)}."
+            )
         three = onnx_nearest_neighbors_indices_radius(
             X,
             neighb,
@@ -325,6 +336,7 @@ def _convert_nearest_neighbors(operator, container, k=None, radius=None):
             keep_distances=True,
             proto_dtype=proto_type,
             optim=options.get("optim", None),
+            outlier_label=getattr(op, "outlier_label_", None),
             **distance_kwargs,
         )
         top_indices, top_distances, binary = three
@@ -364,12 +376,24 @@ def _convert_nearest_neighbors(operator, container, k=None, radius=None):
                 "requires opset >= 9."
             )
 
-        if training_labels.dtype == np.int32:
-            training_labels = training_labels.astype(np.int64)
-        flattened = OnnxFlatten(top_indices, op_version=opv)
-        extracted = OnnxArrayFeatureExtractor(
-            training_labels, flattened, op_version=opv
+        new_labels = np.zeros(
+            (*training_labels.shape[:-1], training_labels.shape[-1] + 1),
+            dtype=(
+                training_labels.dtype if training_labels.dtype != np.int32 else np.int64
+            ),
         )
+        new_labels[..., :-1] = training_labels[..., :]
+        new_labels[..., -1] = max(abs(training_labels.max()) * 123456789, 123456789)
+
+        flattened = OnnxFlatten(top_indices, op_version=opv)
+        # There could be negative value for rejected neighbours, we give very high distance.
+        flattened = OnnxWhere(
+            OnnxEqual(flattened, np.array([-1], dtype=np.int64), op_version=opv),
+            np.array([training_labels.shape[-1]], dtype=np.int64),
+            flattened,
+            op_version=opv,
+        )
+        extracted = OnnxArrayFeatureExtractor(new_labels, flattened, op_version=opv)
         reshaped = OnnxReshapeApi13(extracted, shape, op_version=opv)
 
         if ndim > 1:
@@ -1329,20 +1353,10 @@ def make_knn_imputer_column_nan_found(
         value=from_array(np.array([-1], dtype=np.int64), name="value"),
         outputs=["init7_s1__1"],
     )
-    init7_s_0 = op.Constant(
-        value=from_array(np.array(0, dtype=np.int64), name="value"),
-        outputs=["init7_s_0"],
-    )
-    init7_s_1 = op.Constant(
-        value=from_array(np.array(1, dtype=np.int64), name="value"),
-        outputs=["init7_s_1"],
-    )
     c_lifted_tensor_2 = op.Constant(
         value=from_array(np.array([1], dtype=np.int64), name="value"),
         outputs=["c_lifted_tensor_2"],
     )
-
-    init7_s1_2 = op.UnsqueezeAnyOpset(init7_s_2, np.array([0], dtype=np.int64))
 
     select_1 = op.Gather(non_missing_fix_x, init7_s_2, axis=1, outputs=["select_1"])
     potential_donors_idx = op.NonZero(select_1, outputs=["potential_donors_idx"])
@@ -1400,7 +1414,7 @@ def make_knn_imputer_column_nan_found(
                         all_nan_dist_mask,
                         dist_chunk,
                         dist_idx_map,
-                        potential_donors_idx,
+                        nonzero_numpy__0,
                     ],
                     ["A", "B", "C"],
                     domain="local_domain",
@@ -1430,6 +1444,86 @@ def make_knn_imputer_column_nan_found(
         ),
         outputs=["select_scatter", "dist_subset_updated", "receivers_idx_updated"],
     )
+
+    # Like scikit-learn, skip the imputation when every receiver was imputed
+    # with the column mean, the remaining tensors are empty.
+    size_receivers_idx = op.Size(receivers_idx)
+    receivers_left = op.Greater(size_receivers_idx, zero_i)
+    output_0 = op.If(
+        receivers_left,
+        then_branch=make_graph(
+            [
+                make_node(
+                    "knn_imputer_column_impute",
+                    [
+                        i_col,
+                        select_scatter,
+                        dist_subset,
+                        receivers_idx,
+                        mask_fit_x,
+                        _fit_x,
+                        nonzero_numpy__0,
+                        sym_size_int_23,
+                        n_neighours,
+                    ],
+                    ["X"],
+                    domain="local_domain",
+                )
+            ],
+            "then_branch",
+            [],
+            [make_tensor_value_info("X", itype, None)],
+        ),
+        else_branch=make_graph(
+            [make_node("Identity", [select_scatter], ["X"])],
+            "identity",
+            [],
+            [make_tensor_value_info("X", itype, None)],
+        ),
+        outputs=["output_0"],
+    )
+    gr.make_tensor_output(output_0)
+    g.make_local_function(
+        container=gr,
+        optimize=False,
+        name="knn_imputer_column_nan_found",
+        domain="local_domain",
+    )
+    return gr
+
+
+def make_knn_imputer_column_impute(
+    g: ModelComponentContainer, scope: Scope, itype: int
+):
+    gr = ModelComponentContainer(
+        {"": g.main_opset, "local_domain": 1}, as_function=True
+    )
+    i_col = gr.make_tensor_input("i_col")
+    select_scatter = gr.make_tensor_input("x")
+    dist_subset = gr.make_tensor_input("dist_subset")
+    receivers_idx = gr.make_tensor_input("receivers_idx")
+    mask_fit_x = gr.make_tensor_input("mask_fit_x")
+    _fit_x = gr.make_tensor_input("_fit_x")
+    nonzero_numpy__0 = gr.make_tensor_input("potential_donors_idx")
+    sym_size_int_23 = gr.make_tensor_input("n_potential_donors")
+    n_neighours = gr.make_tensor_input("n_neighbors")
+
+    op = gr.get_op_builder(scope)
+
+    init7_s_2 = i_col
+    init7_s1__1 = op.Constant(
+        value=from_array(np.array([-1], dtype=np.int64), name="value"),
+        outputs=["init7_s1__1"],
+    )
+    init7_s_0 = op.Constant(
+        value=from_array(np.array(0, dtype=np.int64), name="value"),
+        outputs=["init7_s_0"],
+    )
+    init7_s_1 = op.Constant(
+        value=from_array(np.array(1, dtype=np.int64), name="value"),
+        outputs=["init7_s_1"],
+    )
+    init7_s1_2 = op.UnsqueezeAnyOpset(init7_s_2, np.array([0], dtype=np.int64))
 
     lt = op.Less(n_neighours, sym_size_int_23, outputs=["lt"])
     where_1 = op.Where(lt, n_neighours, sym_size_int_23, outputs=["where_1"])
@@ -1480,7 +1574,7 @@ def make_knn_imputer_column_nan_found(
     g.make_local_function(
         container=gr,
         optimize=False,
-        name="knn_imputer_column_nan_found",
+        name="knn_imputer_column_impute",
         domain="local_domain",
     )
     return gr
@@ -1626,9 +1720,9 @@ def convert_knn_imputer(
     """
     Converts *KNNImputer* into *ONNX*.
     """
-    assert (
-        container.target_opset >= 18
-    ), f"This converter no longer works for opset {container.target_opset} < 18."
+    assert container.target_opset >= 18, (
+        f"This converter no longer works for opset {container.target_opset} < 18."
+    )
     dtype = guess_numpy_type(operator.inputs[0].type)
     if dtype != np.float64:
         dtype = np.float32
@@ -1668,6 +1762,7 @@ def convert_knn_imputer(
     make_calc_impute_make_new_neights(container, Scope("LF5"), itype=proto_type)
     make_calc_impute(container, Scope("LF6"), itype=proto_type)
     make_knn_imputer_column_all_nan(container, Scope("LF7"), itype=proto_type)
+    make_knn_imputer_column_impute(container, Scope("LF10"), itype=proto_type)
     make_knn_imputer_column_nan_found(container, Scope("LF8"), itype=proto_type)
     make_knn_imputer_column(container, Scope("LF9"), itype=proto_type)
     container.add_node("Identity", [result], [operator.outputs[0].full_name])

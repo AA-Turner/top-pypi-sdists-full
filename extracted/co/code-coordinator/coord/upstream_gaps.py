@@ -77,6 +77,24 @@ for work already on quadraui's ``develop``, unreleased:
    its title) and blocks on it if still open, or parks for a coordinator if
    it closed within :data:`_DEDUP_RECENT_CLOSE_DAYS`.
 
+#4346 covers the mirror case, AFTER filing: the auto-filed upstream issue
+itself gets worked and closes (its PR merged) without a release ever
+shipping — quadraui closes an issue the moment its PR merges to ``develop``,
+long before the next tagged release. The queue's own ``facts.landed``
+auto-resume (#2362) reads that close alone as "the dependency is satisfied"
+for ANY ``after=`` edge, which is exactly as wrong here as a pre-filing
+"already on default_branch" reading would be. :func:`is_upstream_gap_prereq`
+(below) tells :func:`coord.drive_queue.is_release_gated_upstream_gap` that
+this particular edge is a package dependency, not an ordinary same-fleet
+one, so ``_resolve_prereqs`` blocks instead of resuming the dependent the
+moment *dep* would otherwise read as landed. An edge added any other way
+(chained by hand, or by an epic) is gated through the downstream repo's
+configured ``release_dependencies`` instead. Same coord#3927 gap as item 1
+above — there is still no automatic "did a release actually ship" check —
+so a human confirms the release and clears the block by hand, same as any
+other terminal ``after=`` cause: ``coord drive-queue remove`` + ``add``
+without the stale edge.
+
 An unverified filing (no checkable symbols, or the check couldn't run) is
 filed and still blocks the downstream row (the dependency is real either
 way, confirmed or not) but is never auto-queued as a drive-queue root — the
@@ -115,6 +133,7 @@ __all__ = [
     "UpstreamGapOutcome",
     "final_message_from_log_text",
     "gap_key",
+    "is_upstream_gap_prereq",
     "parse_upstream_markers",
     "process_upstream_gaps",
     "queue_prereq",
@@ -671,6 +690,45 @@ def _already_filed(repo_name: str, issue_number: int, key: str) -> dict | None:
     return None
 
 
+def is_upstream_gap_prereq(repo_name: str, issue_number: int, dep: str) -> bool:
+    """True iff *dep* (an ``after=`` key, ``"repo#N"``) is the upstream
+    issue that *repo_name*#*issue_number*'s own ``BLOCKED_ON_UPSTREAM``
+    marker auto-filed (:func:`_file_one`'s ledger write, below) — i.e. this
+    ``after=`` edge exists SOLELY because *repo_name*#*issue_number*
+    consumes *dep*'s repo as a package (#3676), never because an operator
+    or epic chained an ordinary same-fleet dependency.
+
+    :func:`coord.drive_queue.is_release_gated_upstream_gap` reads this to
+    decide whether *dep* closing is the same fact as a release — it isn't
+    (claude-coordinator#4346) — so this is public, not ``_``-prefixed: that
+    caller needs the identical answer this module already has, rather than
+    re-deriving (and risking disagreeing with) it from the raw ledger text
+    a second time (#2096, "one question, one answer").
+
+    Reads the ledger through :func:`coord.state.list_issue_context` — never
+    a ``gh`` call — which is a local DB read ONLY on the daemon host itself;
+    with a ``board_service`` configured (a thin client) it is a network call
+    to that daemon (:func:`coord.client.fetch_issue_context`), and returns
+    ``[]`` on ANY failure there, which this function then reads as "no gap
+    recorded" (fail-open, #4346): an unreachable daemon lets a release-gated
+    dep silently resume instead of blocking. Still cheap enough to run on
+    every tick for every named ``after=`` dep, unlike a release-publication
+    check itself (see this module's docstring note on coord#3927) — the
+    failure mode above is a correctness gap, not a cost one.
+    """
+    from coord.state import list_issue_context  # noqa: PLC0415
+
+    # The exact prefix `_file_one` writes at filing time (and ONLY there —
+    # the dedup/park replay paths record a differently-worded entry, but
+    # the original filing's own entry is never removed, so it is always
+    # still present on the ledger for this to find).
+    needle = f"Blocked on upstream {dep}:"
+    for entry in list_issue_context(repo_name, issue_number):
+        if entry.get("source") == UPSTREAM_GAP_SOURCE and needle in (entry.get("body") or ""):
+            return True
+    return False
+
+
 def _upstream_issue_body(
     gap: UpstreamGap, *, downstream_ref: str, assignment_id: str | None,
     verify_note: str = "",
@@ -833,9 +891,14 @@ def _block_queue_row(downstream_repo: str, issue_number: int, upstream_key: str)
       kills the live ``coord drive --tmux`` session on the daemon host, the
       one place a drive session can be reached from — and re-added at the
       SAME queue position as a fresh ``waiting`` row carrying the edge. The
-      tick then defers it "waiting on <upstream> (open, not queued)" and
-      relaunches it when the upstream issue lands, attempts reset (being
-      blocked upstream is not this issue's failed attempt).
+      tick then defers it "waiting on <upstream> (open, not queued)",
+      attempts reset (being blocked upstream is not this issue's failed
+      attempt) — and relaunches it once the upstream issue lands, UNLESS
+      :func:`coord.drive_queue.is_release_gated_upstream_gap` says this
+      very edge is one such a landing never satisfies on its own (#4346):
+      the upstream issue closing only proves its PR merged, not that a
+      release was actually published, so the row instead blocks until an
+      operator confirms the release and clears the edge by hand.
     * ``done``/``merged-partial`` — already landed; there is nothing left to
       hold, so nothing is written.
 

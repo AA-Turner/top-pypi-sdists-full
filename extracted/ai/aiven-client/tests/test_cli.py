@@ -99,6 +99,52 @@ def test_service_user_create() -> None:
     )
 
 
+def test_service_user_create_valkey_acl_databases() -> None:
+    aiven_client = mock.Mock(spec_set=AivenClient)
+    args = [
+        "service",
+        "user-create",
+        "--project",
+        "myproject",
+        "service",
+        "--username",
+        "username",
+        "--valkey-acl-keys",
+        "prefix*",
+        "--valkey-acl-databases",
+        "0 3",
+    ]
+    assert build_aiven_cli(aiven_client).run(args=args) is None
+    aiven_client.create_service_user.assert_called_once_with(
+        project="myproject",
+        service="service",
+        username="username",
+        extra_params={"access_control": {"valkey_acl_keys": ["prefix*"], "valkey_acl_databases": ["0", "3"]}},
+    )
+
+
+def test_service_user_set_access_control_valkey_acl_databases() -> None:
+    aiven_client = mock.Mock(spec_set=AivenClient)
+    args = [
+        "service",
+        "user-set-access-control",
+        "--project",
+        "myproject",
+        "service",
+        "--username",
+        "username",
+        "--valkey-acl-databases",
+        "resetdbs",
+    ]
+    assert build_aiven_cli(aiven_client).run(args=args) is None
+    aiven_client.set_service_user_access_control.assert_called_once_with(
+        project="myproject",
+        service="service",
+        username="username",
+        access_control={"valkey_acl_databases": ["resetdbs"]},
+    )
+
+
 @pytest.mark.parametrize(
     "command_line, expected_post_data",
     [
@@ -2872,6 +2918,82 @@ def test_organization_vpc_peering_connection_refresh() -> None:
     aiven_client.organization_vpc_peering_connections_refresh.assert_called_once_with(
         organization_id="org4f9ed964ba9",
         vpc_id="58e00a73-61c7-470d-b140-ace64c21a417",
+    )
+
+
+def test_project_vpc_azure_virtual_hub_connection_create() -> None:
+    aiven_client = mock.Mock(spec_set=AivenClient)
+    aiven_client.create_project_vpc_azure_virtual_hub_connection.return_value = {
+        "hub_subscription_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "virtual_hub_name": "customer-hub",
+        "state": "APPROVED",
+    }
+    args = [
+        "vpc",
+        "azure-virtual-hub-connection",
+        "create",
+        "--project",
+        "proj",
+        "--project-vpc-id",
+        "58e00a73-61c7-470d-b140-ace64c21a417",
+        "--hub-subscription-id",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "--hub-resource-group-name",
+        "hub-rg",
+        "--virtual-hub-name",
+        "customer-hub",
+        "--hub-tenant-id",
+        "11111111-1111-1111-1111-111111111111",
+        "--enable-internet-security",
+    ]
+    build_aiven_cli(aiven_client).run(args=args)
+    aiven_client.create_project_vpc_azure_virtual_hub_connection.assert_called_once_with(
+        project="proj",
+        project_vpc_id="58e00a73-61c7-470d-b140-ace64c21a417",
+        hub_subscription_id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        hub_resource_group_name="hub-rg",
+        virtual_hub_name="customer-hub",
+        hub_tenant_id="11111111-1111-1111-1111-111111111111",
+        connection_name=None,
+        enable_internet_security=True,
+    )
+
+
+def test_organization_vpc_azure_virtual_hub_connection_create() -> None:
+    aiven_client = mock.Mock(spec_set=AivenClient)
+    aiven_client.create_organization_vpc_azure_virtual_hub_connection.return_value = {
+        "hub_subscription_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "virtual_hub_name": "customer-hub",
+        "state": "APPROVED",
+    }
+    args = [
+        "organization",
+        "vpc",
+        "azure-virtual-hub-connection",
+        "create",
+        "--organization-id",
+        "org4f9ed964ba9",
+        "--organization-vpc-id",
+        "58e00a73-61c7-470d-b140-ace64c21a417",
+        "--hub-subscription-id",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "--hub-resource-group-name",
+        "hub-rg",
+        "--virtual-hub-name",
+        "customer-hub",
+        "--hub-tenant-id",
+        "11111111-1111-1111-1111-111111111111",
+    ]
+    build_aiven_cli(aiven_client).run(args=args)
+    aiven_client.create_organization_vpc_azure_virtual_hub_connection.assert_called_once_with(
+        organization_id="org4f9ed964ba9",
+        organization_vpc_id="58e00a73-61c7-470d-b140-ace64c21a417",
+        hub_subscription_id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        hub_resource_group_name="hub-rg",
+        virtual_hub_name="customer-hub",
+        hub_tenant_id="11111111-1111-1111-1111-111111111111",
+        connection_name=None,
+        enable_internet_security=False,
     )
 
 

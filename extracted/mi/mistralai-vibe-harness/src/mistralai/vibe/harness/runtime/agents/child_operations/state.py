@@ -4,6 +4,7 @@ Preparation, terminal precedence, and retirement share these retained records.
 These functions never save state or keep a second copy of the aggregate.
 """
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from ....agent_messages import AgentResultInput, AgentSessionEndedInput
@@ -27,6 +28,29 @@ from ..models import (
 )
 
 type ChildOperationPreparation = ProvisioningChild | PendingChildMessage | PendingChildInterrupt
+
+# What the model reads once a spawn's child Session ended before it took its first message.
+NO_NEW_AGENTS = (
+    "Do not spawn again, under any name: a new spawn most likely fails the same way. "
+    "Finish the task without new agents."
+)
+
+
+def spawn_ended_before_first_message(session_end_error: str | None) -> str:
+    """What a spawn's tool call reads when its new child Session ended before its first message.
+
+    Without the end's reason, the child's worker most often refused to start it: a served
+    worker ends such a child at once and logs the reason only on its own side.
+    """
+    if session_end_error is None:
+        return (
+            "The new agent's Session ended before it took its first message, most often because "
+            f"its worker refused to start it; the worker's log gives the reason. {NO_NEW_AGENTS}"
+        )
+    return (
+        f"The new agent's Session ended before it took its first message. {NO_NEW_AGENTS} "
+        f"{session_end_error}"
+    )
 
 
 def has_pending_child_operations(state: RuntimeSessionState) -> bool:
@@ -66,10 +90,19 @@ def stage_child_operation_result(state: RuntimeSessionState, result: ActionExecu
         if ended is not None:
             # The child Session ended before this admission settled, so the admitted Turn
             # never sends a result. The model learns it from this tool call instead.
-            _fail_staged_admission(state, result.action_id, ended)
+            _fail_staged_tool_call(state, result.action_id, ended.error)
     if result.child_unavailability is not None:
         state.children[result.child_unavailability.name] = result.child_unavailability
-    if result.agent_delivery_unsettled:
+    ended_spawn = _ended_spawn(state, result.action_id)
+    if ended_spawn is not None:
+        # The child Session ended while the spawn sent its first message, so that message
+        # failed too, whatever its delivery says. The end's reason is the one the model needs.
+        _fail_staged_tool_call(
+            state, result.action_id, spawn_ended_before_first_message(ended_spawn)
+        )
+    # The child's end settles an unanswered delivery: its Session existed and ended, so
+    # nothing is left to resend.
+    if result.agent_delivery_unsettled and ended_spawn is None:
         if result.action_id not in state.pending_agent_mutations:
             raise RuntimeError("Unsettled agent delivery has no entered mutation")
         pending = next(
@@ -79,7 +112,13 @@ def stage_child_operation_result(state: RuntimeSessionState, result: ActionExecu
         )
         state.abandonment_outbox.append(PendingActionAbandonment(pending=pending))
     else:
-        _retire_child_preparation(state, result.action_id, start_refused=result.child_start_refused)
+        _retire_child_preparation(
+            state,
+            result.action_id,
+            start_refused=result.child_start_refused,
+            session_lost=result.child_session_lost,
+            settling=False,
+        )
 
 
 def settle_child_operation_abandonment(
@@ -91,7 +130,11 @@ def settle_child_operation_abandonment(
         if result.child_unavailability is not None:
             state.children[result.child_unavailability.name] = result.child_unavailability
     _retire_child_preparation(
-        state, action_id, start_refused=result is not None and result.child_start_refused
+        state,
+        action_id,
+        start_refused=result is not None and result.child_start_refused,
+        session_lost=result is not None and result.child_session_lost,
+        settling=True,
     )
 
 
@@ -141,6 +184,59 @@ def running_child(state: RuntimeSessionState, session_id: UUID) -> RunningChild 
     )
 
 
+@dataclass(frozen=True, slots=True)
+class FailedChildTurn:
+    """The child Turn that a child Session's end fails.
+
+    ``running``: this Session waits on that Turn. Otherwise it is the first Turn of a spawn that
+    failed because of its child: the end's reason reaches a running Turn, or waits for the next
+    one, but starts none.
+    """
+
+    turn_id: str
+    running: bool
+
+
+def child_turn_an_end_fails(state: RuntimeSessionState, session_id: UUID) -> FailedChildTurn | None:
+    """The child Turn that the child Session's end fails: the Turn this Session waits on, or
+    the first Turn of a spawn that failed because of its child (``_spawn_failed_because_of_child``
+    decides it). Only until this Session read the end or any result from that child, which shows
+    the child took that Turn."""
+    running = running_child(state, session_id)
+    if running is not None:
+        return FailedChildTurn(turn_id=running.turn_id, running=True)
+    if received_a_result_from(state, session_id):
+        return None
+    for child in state.children.values():
+        if isinstance(child, UnconfirmedChild) and child.session_id == session_id:
+            if child.lost_turn_id is None or child.session_end_error is not None:
+                return None
+            return FailedChildTurn(turn_id=child.lost_turn_id, running=False)
+        if isinstance(child, ProvisioningChild) and child.request.session_id == session_id:
+            # A spawn whose tool call still runs reads the end in its own result.
+            settling = any(entry.action_id == child.action_id for entry in state.abandonment_outbox)
+            if (
+                settling
+                and child.session_end_error is None
+                and _spawn_failed_because_of_child(state, child, session_gone=True, settling=True)
+            ):
+                return FailedChildTurn(turn_id=str(child.request.turn_id), running=False)
+            return None
+    return None
+
+
+def _sent_first_message(state: RuntimeSessionState, action_id: str) -> bool:
+    """Whether the spawn sent, or tried to send, its first message: before that the child has
+    no Turn its end can fail."""
+    return state.pending_agent_mutations.get(action_id) == "send_command"
+
+
+def received_a_result_from(state: RuntimeSessionState, session_id: UUID) -> bool:
+    """Whether this Session holds a result from that child, which shows the child took its
+    first Turn. Pruning keeps the latest result of each child."""
+    return any(fact.session_id == session_id for fact in state.received_child_results.values())
+
+
 def record_child_session_end(state: RuntimeSessionState, ended: AgentSessionEndedInput) -> None:
     """Mark the ended child Session unavailable; a spawn still settling learns it later.
 
@@ -154,6 +250,9 @@ def record_child_session_end(state: RuntimeSessionState, ended: AgentSessionEnde
             isinstance(child, ProvisioningChild)
             and child.request.session_id == ended.source.session_id
         ):
+            state.children[name] = child.model_copy(update={"session_end_error": error})
+            return
+        if isinstance(child, UnconfirmedChild) and child.session_id == ended.source.session_id:
             state.children[name] = child.model_copy(update={"session_end_error": error})
             return
         if (
@@ -208,9 +307,19 @@ def _record_child_admission(
     return None
 
 
-def _fail_staged_admission(
-    state: RuntimeSessionState, action_id: str, ended: UnavailableChild
-) -> None:
+def _ended_spawn(state: RuntimeSessionState, action_id: str) -> str | None:
+    """The end reason of the child this spawn started, when its Session already ended."""
+    return next(
+        (
+            child.session_end_error
+            for child in state.children.values()
+            if isinstance(child, ProvisioningChild) and child.action_id == action_id
+        ),
+        None,
+    )
+
+
+def _fail_staged_tool_call(state: RuntimeSessionState, action_id: str, error: str) -> None:
     pending_command = state.pending_command
     action = next(
         (
@@ -225,9 +334,9 @@ def _fail_staged_admission(
         or pending_command.action_id != action_id
         or not isinstance(action, core_protocol.RuntimeBuiltinToolCallAction)
     ):
-        raise RuntimeError("A child admission has no staged tool result")
+        raise RuntimeError("A child operation has no staged tool result")
     pending_command.command = tool_execution_result_to_core_event(
-        action, build_tool_execution_failure(ended.error, code="subagent_unavailable")
+        action, build_tool_execution_failure(error, code="subagent_unavailable")
     )
 
 
@@ -275,21 +384,53 @@ def _terminal_child(child: RunningChild, fact: ChildTerminalFact) -> IdleChild |
 
 
 def _retire_child_preparation(
-    state: RuntimeSessionState, action_id: str, *, start_refused: bool
+    state: RuntimeSessionState,
+    action_id: str,
+    *,
+    start_refused: bool,
+    session_lost: bool,
+    settling: bool,
 ) -> None:
     """Retire an ended Action's preparation.
 
     An ended spawn keeps its name reserved, since its child Session may exist, unless
-    the Host refused to start that child.
+    the Host refused to start that child. It keeps the first Turn it asked that child to run
+    when ``_spawn_failed_because_of_child``.
     """
-    state.pending_agent_mutations.pop(action_id, None)
-    state.pending_child_messages.pop(action_id, None)
-    state.pending_child_interrupts.pop(action_id, None)
     for name, child in list(state.children.items()):
         if not isinstance(child, ProvisioningChild) or child.action_id != action_id:
             continue
         if start_refused:
             del state.children[name]
         else:
-            state.children[name] = UnconfirmedChild(name=name, session_id=child.request.session_id)
+            failed = _spawn_failed_because_of_child(
+                state, child, session_gone=session_lost, settling=settling
+            )
+            state.children[name] = UnconfirmedChild(
+                name=name,
+                session_id=child.request.session_id,
+                lost_turn_id=str(child.request.turn_id) if failed else None,
+                session_end_error=child.session_end_error,
+            )
+    state.pending_agent_mutations.pop(action_id, None)
+    state.pending_child_messages.pop(action_id, None)
+    state.pending_child_interrupts.pop(action_id, None)
     _prune_child_results(state)
+
+
+def _spawn_failed_because_of_child(
+    state: RuntimeSessionState, spawn: ProvisioningChild, *, session_gone: bool, settling: bool
+) -> bool:
+    """Whether a spawn failed because of its child Session. It decides both what that child's
+    end fails, the first Turn the spawn asked it to run, and what a later spawn under its name
+    reads: that a new agent most likely fails the same way.
+
+    The child caused the failure when its Session was lost, was stopping or ended
+    (``session_gone``, or an end already recorded). A spawn whose tool call ended read that
+    cause. A ``settling`` spawn read only that the control plane gave no answer, or nothing
+    when its Turn was interrupted: its child caused the failure only once the spawn sent it
+    the first message.
+    """
+    if not session_gone and spawn.session_end_error is None:
+        return False
+    return not settling or _sent_first_message(state, spawn.action_id)

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import random
+import time
 
 import httpx
 
@@ -139,7 +140,75 @@ async def invoke_webhook_message_api(app: FastAPI, message: str):
         raise
 
 
+QUEUE_MAX = 200  # 最多排 200 則，滿了就丟掉新進來的訊息（計數）
+WORKERS = 2  # 同時最多 2 個請求在送
+DEDUP_S = 10  # 同一則訊息 10 秒內只送一次
+
+
+class _SystemPush:
+    def __init__(self, app: FastAPI):
+        self.app = app
+        self.q: asyncio.Queue[str] = asyncio.Queue(maxsize=QUEUE_MAX)
+        self.recent: dict[str, float] = {}
+        self.dropped = 0
+        self.tasks = [asyncio.create_task(self._work()) for _ in range(WORKERS)]
+        self.loop = asyncio.get_running_loop()
+
+    def put(self, message: str) -> None:
+        now = time.monotonic()
+        key = message[:300]  # 開頭相同就當成同一則
+        if now - self.recent.get(key, 0) < DEDUP_S:
+            return
+        self.recent[key] = now
+        if len(self.recent) > 1000:  # 別讓它一直長大
+            self.recent = {k: t for k, t in self.recent.items() if now - t < DEDUP_S}
+        try:
+            self.q.put_nowait(message)
+        except asyncio.QueueFull:
+            self.dropped += 1  # 爆量時丟掉，不擋原本的流程
+
+    async def _work(self) -> None:
+        base = self.app.state.config.NOTIFY_BASE_URL
+        while True:
+            message = await self.q.get()
+            try:
+                if self.dropped:  # 讓工作站知道中間丟了幾則
+                    message = f"{message}\n（推送佇列滿，之前丟掉 {self.dropped} 則）"
+                    self.dropped = 0
+                await self.app.state.http_client.post(
+                    f"{base}/system_websocket/broadcast", json={"message": message},
+                    timeout=httpx.Timeout(2.0))
+            except Exception as e:  # noqa: BLE001
+                self.app.state.logger.warning(f"push_system_websocket 失敗：{type(e).__name__}")
+            finally:
+                self.q.task_done()
+
+
+async def flush_system_push(app: FastAPI, timeout: float = 3.0) -> None:
+    """短命的 event loop（Celery 的 asyncio.run）結束前，等佇列送完，最多等 timeout 秒。"""
+    pusher = getattr(app.state, "system_push", None)
+    if pusher is None or pusher.loop is not asyncio.get_running_loop():
+        return
+    try:
+        await asyncio.wait_for(pusher.q.join(), timeout)
+    except asyncio.TimeoutError:
+        pass
+
+
+def push_system_websocket(app: FastAPI, message: str) -> None:
+    """放進佇列就回來，不等、不擋 Google Chat。"""
+    if not getattr(app.state.config, "NOTIFY_BASE_URL", None):
+        return
+    loop = asyncio.get_running_loop()
+    pusher = getattr(app.state, "system_push", None)
+    if pusher is None or pusher.loop is not loop:  # Celery 每個任務是新的 loop
+        pusher = app.state.system_push = _SystemPush(app)
+    pusher.put(message)
+
+
 async def send_webhook_message(app: FastAPI, message: str):
+    push_system_websocket(app, message)
+
     if not app.state.config.WEBHOOK_BASE_URL:
         app.state.logger.warn(f"Skip notify webhook url is null")
         return None

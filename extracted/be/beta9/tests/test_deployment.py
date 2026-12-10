@@ -1,8 +1,20 @@
+import io
 from types import SimpleNamespace
 from unittest import TestCase, mock
 from unittest.mock import MagicMock
 
-from beta9 import Image, Pod, Service, asgi, endpoint, function, realtime, schedule, task_queue
+from beta9 import (
+    Image,
+    Pod,
+    Service,
+    asgi,
+    endpoint,
+    function,
+    realtime,
+    schedule,
+    task_queue,
+    terminal,
+)
 
 
 class GatewayStubMock:
@@ -87,10 +99,17 @@ class TestDeployment(TestCase):
         def test_endpoint():
             return {"result": 1}
 
-        resp, ok = test_endpoint.deploy()
+        buffer = io.StringIO()
+        with mock.patch.object(test_endpoint.parent, "print_invocation_snippet"):
+            with terminal.redirect_terminal_to_buffer(buffer):
+                resp, ok = test_endpoint.deploy()
 
         self.assertEqual(ok, gateway_stub_mock.deploy_stub().ok)
         self.assertEqual(resp["deployment_id"], gateway_stub_mock.deploy_stub().deployment_id)
+        output = buffer.getvalue()
+        self.assertIn("test-endpoint · deployed", output)
+        self.assertNotIn("deployment accepted", output)
+        self.assertNotIn("◆ Deploying", output)
 
     @mock.patch(
         "beta9.abstractions.endpoint.ASGI.prepare_runtime",

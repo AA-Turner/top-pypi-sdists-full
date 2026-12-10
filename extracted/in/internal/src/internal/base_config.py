@@ -9,6 +9,9 @@ class BaseConfig(BaseSettings):
     RUN_PORT: int = 5000
     TIME_ZONE: str = "Asia/Taipei"
 
+    MAX_LIST_SIZE: int = 500      # get_list 不分頁時最多幾筆
+    MAX_PAGE_SIZE: int = 1000       # 分頁一次最多幾筆（前端目前最大用到 1000）
+
     OPEN_API_URL: str = "/openapi.json"
 
     LOGGER_REQUEST_ENABLE: bool = True

@@ -1,20 +1,20 @@
 Metadata-Version: 2.5
 Name: unitycatalog-openai
-Version: 0.4.1
+Version: 0.8.0
 Summary: Support for Unity Catalog functions as OpenAI tools
 Author-email: Serena Ruan <serena.ruan@databricks.com>
 License: Apache-2.0
 Requires-Python: >=3.10
 Requires-Dist: openai>=1.46.1
 Requires-Dist: pydantic<3,>=2
-Requires-Dist: unitycatalog-ai<0.5.0,>=0.4.1
+Requires-Dist: unitycatalog-ai<0.9.0,>=0.8.0
 Provides-Extra: databricks
-Requires-Dist: unitycatalog-ai[databricks]<0.5.0,>=0.4.1; extra == 'databricks'
+Requires-Dist: unitycatalog-ai[databricks]<0.9.0,>=0.8.0; extra == 'databricks'
 Provides-Extra: databricks-dev
-Requires-Dist: unitycatalog-ai[databricks-dev]<0.5.0,>=0.4.1; extra == 'databricks-dev'
+Requires-Dist: unitycatalog-ai[databricks-dev]<0.9.0,>=0.8.0; extra == 'databricks-dev'
 Provides-Extra: dev
 Requires-Dist: mlflow<=3.10.0,>=3.3.0; extra == 'dev'
-Requires-Dist: unitycatalog-ai[dev]<0.5.0,>=0.4.1; extra == 'dev'
+Requires-Dist: unitycatalog-ai[dev]<0.9.0,>=0.8.0; extra == 'dev'
 Description-Content-Type: text/markdown
 
 # Using Unity Catalog AI with OpenAI
@@ -206,7 +206,9 @@ Construct the OpenAI response from the tool calling result
 # Create a message containing the result of the function call
 function_call_result_message = {
     "role": "tool",
-    "content": json.dumps({"content": result.value}),
+    "content": (
+        result.to_json() if result.error is not None else json.dumps({"content": result.value})
+    ),
     "tool_call_id": tool_call.id,
 }
 assistant_message = response.choices[0].message.to_dict()
@@ -250,4 +252,4 @@ If the response contains multiple choices, you could pass `choice_index` (starti
 
 #### Configurations for UC functions execution within Databricks
 
-We provide configurations for databricks client to control the function execution behaviors, check [function execution arguments section](../../README.md#function-execution-arguments-configuration).
+We provide configurations for databricks client to control the function execution behaviors, check [function execution arguments section](../../core/README.md#function-execution-arguments-configuration).

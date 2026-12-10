@@ -28,6 +28,8 @@ _SUMMED_FROM_CREDENTIAL_QUEUES = (
     StatusField.WAITING,
     StatusField.HELD,
     StatusField.DISCARDED,
+    StatusField.REPLACED,
+    StatusField.REPEATED_CLOSES,
 )
 #: Writes a drain set aside for good show in the banner until a day after the last one (B-7).
 DISCARDS_SHOWN_FOR = timedelta(days=1)
@@ -171,6 +173,8 @@ class StatusFileMixin:
         new_dead_letters: list | None = None,
         torn_delta: int = 0,
         discarded_delta: int = 0,
+        replaced_delta: int = 0,
+        repeated_closes_delta: int = 0,
         recounted: tuple[int, int, int, str | None] | None = None,
         **extra: Any,
     ) -> int:
@@ -230,6 +234,10 @@ class StatusFileMixin:
             ),
             # Tally of torn op files moved to failed/ (plan T6), carried like the one above.
             torn=int(previous.get(StatusField.TORN) or 0) + int(torn_delta),
+            # Older versions of a big file skipped for a newer one, carried like `torn` (D1).
+            replaced=int(previous.get(StatusField.REPLACED) or 0) + int(replaced_delta),
+            # Past attempts' closes skipped as repeats of their run's end (T3), carried like `replaced`.
+            repeated_closes=int(previous.get(StatusField.REPEATED_CLOSES) or 0) + int(repeated_closes_delta),
             # Writes a drain set aside to discarded/ in the last day, for the banner (B-7).
             discarded=count_recent_discards(previous) + max(0, int(discarded_delta)),
             discarded_at=now_iso() if discarded_delta > 0 else previous.get(StatusField.DISCARDED_AT),

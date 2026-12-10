@@ -93,7 +93,7 @@ from .session.commands import (
 )
 from .session.events.state import SessionEventBatch
 from .session.model_wait import ModelWaitPolicy
-from .session.processes import BackgroundNotificationPolicy
+from .session.processes import BackgroundNotificationPolicy, ProcessWatcherPolicy
 from .session.programs import ProgramExecutionPolicy
 from .session.runtime import SessionRuntime
 from .session.state import (
@@ -130,6 +130,7 @@ __all__ = [
     "ProgramExecutionPolicy",
     "TurnExecutionPolicy",
     "BackgroundNotificationPolicy",
+    "ProcessWatcherPolicy",
     "CompletionRequestPolicy",
     "ModelWaitPolicy",
     "ActiveTurnCommandAdmission",

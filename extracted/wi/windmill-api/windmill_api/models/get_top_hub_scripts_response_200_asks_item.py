@@ -22,6 +22,8 @@ class GetTopHubScriptsResponse200AsksItem:
         votes (float):
         views (float):
         description (Union[Unset, None, str]):
+        read_only (Union[Unset, bool]): Whether the Hub marks the script read-only. Absent from a Hub that predates the
+            flag.
     """
 
     id: float
@@ -33,6 +35,7 @@ class GetTopHubScriptsResponse200AsksItem:
     votes: float
     views: float
     description: Union[Unset, None, str] = UNSET
+    read_only: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -46,6 +49,7 @@ class GetTopHubScriptsResponse200AsksItem:
         votes = self.votes
         views = self.views
         description = self.description
+        read_only = self.read_only
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -63,6 +67,8 @@ class GetTopHubScriptsResponse200AsksItem:
         )
         if description is not UNSET:
             field_dict["description"] = description
+        if read_only is not UNSET:
+            field_dict["read_only"] = read_only
 
         return field_dict
 
@@ -87,6 +93,8 @@ class GetTopHubScriptsResponse200AsksItem:
 
         description = d.pop("description", UNSET)
 
+        read_only = d.pop("read_only", UNSET)
+
         get_top_hub_scripts_response_200_asks_item = cls(
             id=id,
             ask_id=ask_id,
@@ -97,6 +105,7 @@ class GetTopHubScriptsResponse200AsksItem:
             votes=votes,
             views=views,
             description=description,
+            read_only=read_only,
         )
 
         get_top_hub_scripts_response_200_asks_item.additional_properties = d

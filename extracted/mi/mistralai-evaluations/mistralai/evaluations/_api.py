@@ -19,7 +19,7 @@ _BACKOFF_BASE_SECONDS = 1.0
 _BACKOFF_JITTER_MAX_SECONDS = 1.0
 
 # Minimum per-request timeout for observability calls. The shared Mistral client defaults
-# to 5s, which is too short when dora holds a response behind a per-run lock:
+# to 5s, which is too short when the backend holds a response behind a per-run lock:
 # the SDK gives up while the server still commits. A longer timeout set on the Mistral
 # client still wins.
 _REQUEST_TIMEOUT_SECONDS = 60.0
@@ -91,7 +91,7 @@ def _sanitize_error_item(item: Any) -> dict[str, Any] | None:
 
 
 def _validation_details(body: Any) -> list[dict[str, Any]]:
-    """Validation errors of an error body: dora puts them in `raw_error`, FastAPI in `detail`."""
+    """Validation errors of an error body: the backend puts them in `raw_error`, FastAPI in `detail`."""
     if not isinstance(body, dict):
         return []
     for candidate in (body.get("raw_error"), body.get("detail")):

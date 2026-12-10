@@ -59,6 +59,8 @@ class RedditCommentRepliesInput(TypedDict, total=False):
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """nextCursor from a previous response, for the rest of the replies."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -66,7 +68,7 @@ class RedditCommentRepliesInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
-    """Reddit comment permalink, e.g. "https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/"."""
+    """Reddit comment permalink, e.g. "https://www.reddit.com/r/IAmA/comments/z1c9z/comment/c60qyyu/". The classic form with the post's title slug (/comments/<post>/<slug>/<comment>/) works too."""
 
 
 class RedditPopularPostsInput(TypedDict, total=False):
@@ -122,7 +124,12 @@ class RedditPostCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["media", "type"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal["authorAvatar", "authorId", "editedUtc", "media", "post", "type"]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `media`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -182,7 +189,16 @@ class RedditSearchInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
-                "flair", "isArchived", "isLocked", "media", "nextCursor", "upvoteRatio"
+                "authorAvatar",
+                "editedUtc",
+                "flair",
+                "isArchived",
+                "isLocked",
+                "language",
+                "media",
+                "nextCursor",
+                "subredditSubscribers",
+                "upvoteRatio",
             ]
             | str
         ]
@@ -269,7 +285,18 @@ class RedditSubredditPostsInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
-                "authorId", "isArchived", "isLocked", "media", "nsfw", "upvoteRatio"
+                "authorAvatar",
+                "authorId",
+                "editedUtc",
+                "flair",
+                "isArchived",
+                "isLocked",
+                "language",
+                "media",
+                "nsfw",
+                "shareCount",
+                "subredditSubscribers",
+                "upvoteRatio",
             ]
             | str
         ]
@@ -488,8 +515,15 @@ class RedditCommentData(BaseModel):
 
 
 class RedditCommentRepliesData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the rest of the replies, or null when every reply under the comment has been returned. Pass it back as cursor to continue.",
+    )
     replies: list[RedditCommentRepliesReplie] = Field(
-        description="Replies under the comment, in Reddit's order. Populated whenever the provider has data for the entity."
+        description="Every reply under the comment, breadth first: the comment's direct replies in Reddit's order, then their replies, and so on down. An empty list means the comment has no replies. Populated whenever the provider has data for the entity."
     )
 
 
@@ -510,7 +544,7 @@ class RedditCommentRepliesReplie(BaseModel):
     )
     depth: int | None = Field(
         default=None,
-        description="How deep the reply sits under the comment: 1 for a direct reply.",
+        description="How deep the reply sits under the requested comment: 1 for a direct reply, 2 for a reply to one, and so on.",
     )
     id: str = Field(
         description="Comment ID (without the t1_ prefix). Populated whenever the provider has data for the entity."
@@ -518,7 +552,7 @@ class RedditCommentRepliesReplie(BaseModel):
     parent_id: str | None = Field(
         default=None,
         alias="parentId",
-        description="ID of the comment this one replies to; null for a top-level comment or when this source does not report it.",
+        description="ID of the comment this one replies to: the requested comment for a direct reply.",
     )
     score: int | None = Field(
         default=None, description="Score (upvotes minus downvotes) as Reddit shows it."
@@ -667,6 +701,10 @@ class RedditPostCommentsData(BaseModel):
         alias="nextCursor",
         description="Opaque cursor for the next page of comments, or null when this lane has no more. Pass it back as cursor to continue.",
     )
+    post: RedditPostCommentsPost | None = Field(
+        default=None,
+        description="The post these comments belong to. Each member is absent when the source that served this request does not report it; null when the source reports none of the post.",
+    )
 
 
 class RedditPostCommentsComment(BaseModel):
@@ -675,12 +713,27 @@ class RedditPostCommentsComment(BaseModel):
     author: str = Field(
         description="Commenter username, without the u/ prefix. Populated whenever the provider has data for the entity."
     )
+    author_avatar: str | None = Field(
+        default=None,
+        alias="authorAvatar",
+        description="Avatar image of the commenter. Absent when the source that served this request does not report it.",
+    )
+    author_id: str | None = Field(
+        default=None,
+        alias="authorId",
+        description="Reddit account ID of the commenter, without the t2_ prefix. Absent when the source that served this request does not report it.",
+    )
     body: str = Field(
         description="Comment text, as Markdown. Populated whenever the provider has data for the entity."
     )
     created_utc: float = Field(
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    edited_utc: float | None = Field(
+        default=None,
+        alias="editedUtc",
+        description="UTC epoch timestamp in seconds (Unix time) of the comment's last edit. Multiply by 1000 for a JS Date in milliseconds. Absent when the comment was never edited or the source that served this request does not report it.",
     )
     id: str = Field(
         description="Reddit comment ID (base-36, without the t1_ prefix). Populated whenever the provider has data for the entity."
@@ -713,6 +766,29 @@ class RedditPostCommentsMedia(BaseModel):
         description="Playable video file URL. Present only for video and gif items.",
     )
     width: int | None = None
+
+
+class RedditPostCommentsPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(
+        default=None, description="Author username, without the u/ prefix."
+    )
+    id: str | None = Field(
+        default=None, description="Reddit post ID (base-36, without the t3_ prefix)."
+    )
+    num_comments: int | None = Field(
+        default=None,
+        alias="numComments",
+        description="Total number of comments on the post.",
+    )
+    score: int | None = Field(
+        default=None, description="Net score (upvotes minus downvotes) at fetch time."
+    )
+    title: str | None = Field(default=None, description="Post title.")
+    url: str | None = Field(
+        default=None, description="The post's thread on reddit.com."
+    )
 
 
 class RedditPostTranscriptData(BaseModel):
@@ -825,6 +901,11 @@ class RedditSearchPost(BaseModel):
     author: str = Field(
         description="Author username, without the u/ prefix. Empty when the upstream omits it."
     )
+    author_avatar: str | None = Field(
+        default=None,
+        alias="authorAvatar",
+        description="Avatar image of the post's author. Absent when the source that served this request does not report it.",
+    )
     author_id: str | None = Field(
         default=None,
         alias="authorId",
@@ -833,6 +914,11 @@ class RedditSearchPost(BaseModel):
     created_utc: float = Field(
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    edited_utc: float | None = Field(
+        default=None,
+        alias="editedUtc",
+        description="UTC epoch timestamp in seconds (Unix time) of the post's last edit. Multiply by 1000 for a JS Date in milliseconds. Absent when the post was never edited or the source that served this request does not report it.",
     )
     flair: str | None = Field(
         default=None,
@@ -850,6 +936,10 @@ class RedditSearchPost(BaseModel):
         default=None,
         alias="isLocked",
         description="True when a moderator has locked the thread, which blocks new comments. Absent when the source that served this request does not report it, which means unknown rather than false.",
+    )
+    language: str | None = Field(
+        default=None,
+        description='Language code Reddit detected for the post, for example "en". Absent when the source that served this request does not report it.',
     )
     media: list[RedditSearchMedia] | None = Field(
         default=None,
@@ -872,6 +962,11 @@ class RedditSearchPost(BaseModel):
     subreddit: str = Field(
         description="Subreddit name, without the r/ prefix. Populated whenever the provider has data for the entity."
     )
+    subreddit_subscribers: int | None = Field(
+        default=None,
+        alias="subredditSubscribers",
+        description="Number of members of the subreddit the post is in, at fetch time. Absent when the source that served this request does not report it.",
+    )
     title: str = Field(
         description="Post title. Populated whenever the provider has data for the entity."
     )
@@ -888,6 +983,11 @@ class RedditSearchPost(BaseModel):
 class RedditSearchMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: int | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Length of a video item in seconds. Absent on photos and GIFs, and when the source that served this request does not report it.",
+    )
     height: int | None = None
     type_: str = Field(alias="type", description="One of photo, video, or gif.")
     url: str = Field(
@@ -1048,6 +1148,11 @@ class RedditSubredditPostsPost(BaseModel):
     author: str = Field(
         description="Author username, without the u/ prefix. Populated whenever the provider has data for the entity."
     )
+    author_avatar: str | None = Field(
+        default=None,
+        alias="authorAvatar",
+        description="Avatar image of the post's author. Absent when the source that served this request does not report it.",
+    )
     author_id: str | None = Field(
         default=None,
         alias="authorId",
@@ -1056,6 +1161,15 @@ class RedditSubredditPostsPost(BaseModel):
     created_utc: float = Field(
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
+    )
+    edited_utc: float | None = Field(
+        default=None,
+        alias="editedUtc",
+        description="UTC epoch timestamp in seconds (Unix time) of the post's last edit. Multiply by 1000 for a JS Date in milliseconds. Absent when the post was never edited or the source that served this request does not report it.",
+    )
+    flair: str | None = Field(
+        default=None,
+        description='The post\'s flair label as the community shows it, for example "Discussion". A flair with an emoji carries the emoji\'s code, as in ":hardware: Need Help!". Absent when the post has no flair or the source that served this request does not report it.',
     )
     id: str = Field(
         description="Reddit post ID (base-36, without the t3_ prefix). Populated whenever the provider has data for the entity."
@@ -1069,6 +1183,10 @@ class RedditSubredditPostsPost(BaseModel):
         default=None,
         alias="isLocked",
         description="True when a moderator has locked the thread, which blocks new comments. Absent when the source that served this request does not report it, which means unknown rather than false.",
+    )
+    language: str | None = Field(
+        default=None,
+        description='Language code Reddit detected for the post, for example "en". Absent when the source that served this request does not report it.',
     )
     media: list[RedditSubredditPostsMedia] | None = Field(
         default=None,
@@ -1088,8 +1206,18 @@ class RedditSubredditPostsPost(BaseModel):
         default=None,
         description="Body text the author wrote: Reddit Markdown, or plain text with the formatting lost, depending on the source. A link, image, video or gallery post can carry body text too. Empty when the post has none, and on a crosspost, which has no body of its own; some sources return it empty on every post that is not a text post, and some give a crosspost the original post's body.",
     )
+    share_count: int | None = Field(
+        default=None,
+        alias="shareCount",
+        description="Number of times the post was shared. Absent when the source that served this request does not report it.",
+    )
     subreddit: str = Field(
         description="Subreddit name, without the r/ prefix. Populated whenever the provider has data for the entity."
+    )
+    subreddit_subscribers: int | None = Field(
+        default=None,
+        alias="subredditSubscribers",
+        description="Number of members of the subreddit the post is in, at fetch time. Absent when the source that served this request does not report it.",
     )
     title: str = Field(
         description="Post title. Populated whenever the provider has data for the entity."
@@ -1107,6 +1235,11 @@ class RedditSubredditPostsPost(BaseModel):
 class RedditSubredditPostsMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: int | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Length of a video item in seconds. Absent on photos and GIFs, and when the source that served this request does not report it.",
+    )
     height: int | None = None
     type_: str = Field(alias="type", description="One of photo, video, or gif.")
     url: str = Field(
@@ -1502,12 +1635,35 @@ class RedditNamespace:
         author, score, time and depth.
 
         Example:
-            res = client.reddit.comment_replies(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+            res = client.reddit.comment_replies(url="https://www.reddit.com/r/IAmA/comments/z1c9z/comment/c60qyyu/")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.comment_replies", dict(input), options
         )
         return parse_run_result(raw, RedditCommentRepliesData)
+
+    def iter_comment_replies(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentRepliesInput],
+    ) -> Paginator[RedditCommentRepliesReplie, RedditCommentRepliesData]:
+        """Iterate Reddit Comment Replies results, following pagination cursors.
+
+        Yields validated `RedditCommentRepliesReplie` items from the `replies` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "reddit.comment_replies",
+            dict(input),
+            "replies",
+            item_model=RedditCommentRepliesReplie,
+            data_model=RedditCommentRepliesData,
+            bare=False,
+            options=options,
+        )
 
     def popular_posts(
         self,
@@ -1576,7 +1732,11 @@ class RedditNamespace:
         """Reddit Post Comments
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
-        parent comment). Replies carry the parentId of the comment they answer.
+        parent comment), page by page. Pages go through the post's top-level
+        comments in Reddit's order, and nextCursor is null only once every top-level
+        comment has been returned. Some replies may come inline, carrying the
+        parentId of the comment they answer; for all replies under a comment, use
+        reddit.comment_replies.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -2075,12 +2235,35 @@ class AsyncRedditNamespace:
         author, score, time and depth.
 
         Example:
-            res = client.reddit.comment_replies(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+            res = client.reddit.comment_replies(url="https://www.reddit.com/r/IAmA/comments/z1c9z/comment/c60qyyu/")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.comment_replies", dict(input), options
         )
         return parse_run_result(raw, RedditCommentRepliesData)
+
+    def iter_comment_replies(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentRepliesInput],
+    ) -> AsyncPaginator[RedditCommentRepliesReplie, RedditCommentRepliesData]:
+        """Iterate Reddit Comment Replies results, following pagination cursors.
+
+        Yields validated `RedditCommentRepliesReplie` items from the `replies` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "reddit.comment_replies",
+            dict(input),
+            "replies",
+            item_model=RedditCommentRepliesReplie,
+            data_model=RedditCommentRepliesData,
+            bare=False,
+            options=options,
+        )
 
     async def popular_posts(
         self,
@@ -2149,7 +2332,11 @@ class AsyncRedditNamespace:
         """Reddit Post Comments
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
-        parent comment). Replies carry the parentId of the comment they answer.
+        parent comment), page by page. Pages go through the post's top-level
+        comments in Reddit's order, and nextCursor is null only once every top-level
+        comment has been returned. Some replies may come inline, carrying the
+        parentId of the comment they answer; for all replies under a comment, use
+        reddit.comment_replies.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")

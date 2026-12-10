@@ -8,7 +8,7 @@ from fastmcp.server.auth import AccessToken
 from starlette.requests import Request
 
 from late.client.base import BaseClient
-from late.mcp import auth, chatgpt_server, server, user_agent
+from late.mcp import auth, chatgpt_server, docs_search, server, user_agent
 from late.mcp.user_agent import mcp_user_agent
 
 if TYPE_CHECKING:
@@ -50,6 +50,12 @@ def test_requests_on_the_v2_endpoint_name_the_v2_surface(monkeypatch):
     _incoming(monkeypatch, "/v2/mcp", "Cursor/1.7.0 (linux)")
 
     assert mcp_user_agent() == "zernio-mcp (v2; Cursor)"
+
+
+def test_requests_on_the_v2_chatgpt_endpoint_name_the_v2_chatgpt_surface(monkeypatch):
+    _incoming(monkeypatch, "/v2/chatgpt", "openai-mcp/1.0.0")
+
+    assert mcp_user_agent() == "zernio-mcp (v2-chatgpt; openai-mcp)"
 
 
 def test_names_only_the_surface_when_the_client_sends_no_user_agent(monkeypatch):
@@ -122,12 +128,12 @@ async def test_token_verification_sends_the_mcp_user_agent(monkeypatch):
 @respx.mock
 def test_docs_fetch_sends_the_mcp_user_agent(monkeypatch):
     _incoming(monkeypatch, "/mcp", "Cursor/1.0.0")
-    monkeypatch.setattr(server, "_docs_cache", {})
-    route = respx.get(server._DOCS_URL).mock(
+    monkeypatch.setattr(docs_search, "docs_cache", {})
+    route = respx.get(docs_search.DOCS_URL).mock(
         return_value=httpx.Response(200, text="docs")
     )
 
-    server._get_docs_content()
+    docs_search.get_docs_content()
 
     assert route.calls.last.request.headers["User-Agent"] == "zernio-mcp (mcp; Cursor)"
 

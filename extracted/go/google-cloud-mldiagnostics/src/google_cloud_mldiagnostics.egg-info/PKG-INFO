@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: google-cloud-mldiagnostics
-Version: 1.0.13
+Version: 1.0.14
 Summary: diagnostic packages for profiling and ML experiment management
 Author-email: Google Diagon++ <hypercompute-diagon@google.com>
 License: Apache-2.0
@@ -61,6 +61,8 @@ Dynamic: license-file
   - [Programmatic Profile Capture](#programmatic-profile-capture)
   - [Multi-host (process) profiling](#multi-host-process-profiling)
   - [Enable On-Demand Profile Capture](#enable-on-demand-profile-capture)
+  - [Start Continuous Profiling](#start-continuous-profiling)
+  - [Configure Automatic Profile Capture (`AutoCaptureSettings`)](#configure-automatic-profile-capture-autocapturesettings)
   - [Viewing Logs, Metrics and Profiles](#viewing-logs-metrics-and-profiles)
   - [Package Workload with SDK with Dockerfile for GKE](#package-workload-with-sdk-with-dockerfile-for-gke)
   - [Deploy Workload with SDK integrated](#deploy-workload-with-sdk-integrated)
@@ -152,12 +154,12 @@ For more on enabling Cluster Director API, see [Enabling an API in your Google C
 
 The Google Service Account used by your workload requires the following IAM roles assigned on the project:
 
-1. `roles/clusterdirector.editor`: For full access to create and manage MLRun resources and view the user interface.
+1. `roles/hypercomputecluster.editor`: For full access to create and manage MLRun resources and view the user interface.
 1. `roles/logging.logWriter`: To write logs and metrics to Google Cloud Logging.
 1. `roles/storage.objectUser`: To save profiles to the GCS bucket specified in `machinelearning_run`.
 1. `roles/storage.bucketViewer`: To view the GCS bucket metadata for uploading profiles.
 
-For read-only access (viewing UI only, not creating MLRuns), `roles/clusterdirector.viewer` is sufficient.
+For read-only access (viewing UI only, not creating MLRuns), `roles/hypercomputecluster.viewer` is sufficient.
 
 For workloads on Google Kubernetes Engine, use [Workload Identity](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) to associate a Kubernetes Service Account with a Google Service Account that has been granted the required roles.
 
@@ -262,7 +264,7 @@ We recommend using `helm upgrade --install` to both install for the first time o
 helm upgrade --install mldiagnostics-injection-webhook \
   --namespace=gke-mldiagnostics \
   --create-namespace \
-  --version 0.25.0 \
+  --version 0.26.0 \
   oci://us-docker.pkg.dev/ai-on-gke/mldiagnostics-webhook-and-operator-helm/mldiagnostics-injection-webhook
 ```
 
@@ -291,14 +293,14 @@ gcloud artifacts versions list \
 ```
 
 ```bash
-gcloud artifacts generic download --repository=mldiagnostics-webhook-and-operator-yaml --location=us --package=mldiagnostics-injection-webhook --version=v0.25.0 --destination=./ --project=ai-on-gke
+gcloud artifacts generic download --repository=mldiagnostics-webhook-and-operator-yaml --location=us --package=mldiagnostics-injection-webhook --version=v0.26.0 --destination=./ --project=ai-on-gke
 kubectl create namespace gke-mldiagnostics
-# it needs to be installed inside namespace gke-mldiagnostics. If not, need to change mldiagnostics-injection-webhook-v0.25.0.yaml
-kubectl apply -f mldiagnostics-injection-webhook-v0.25.0.yaml -n gke-mldiagnostics
+# it needs to be installed inside namespace gke-mldiagnostics. If not, need to change mldiagnostics-injection-webhook-v0.26.0.yaml
+kubectl apply -f mldiagnostics-injection-webhook-v0.26.0.yaml -n gke-mldiagnostics
 
 ## Uninstall. First, uninstall MutatingWebhookConfiguration, then delete yaml.
 # kubectl delete MutatingWebhookConfiguration mldiagnostics-injection-webhook-mutating-webhook-config
-# kubectl delete -f  mldiagnostics-injection-webhook-v0.25.0.yaml -n gke-mldiagnostics
+# kubectl delete -f  mldiagnostics-injection-webhook-v0.26.0.yaml -n gke-mldiagnostics
 ```
 
 #### Label workload
@@ -576,10 +578,19 @@ except Exception as e:
 
 ```
 
-`name` Required. A unique identifier for this specific run. SDK will
-automatically add a timestamp at the end of the name for GKE to make each run
-unique every time it is run. For GCE, the user needs to ensure this name is
-unique every time they run.
+`name` Required. A human-readable display name for this run (shown as
+`display_name` in the UI). Across GKE, Slurm, and custom orchestrators (K8s,
+etc.), the SDK derives the underlying unique MLRun ID from workload metadata
+rather than from `name`.
+
+`run_workload_id` Required for multi-host or multi-process workloads using
+custom orchestrators (K8s, etc.); optional for single-process runs and not
+needed on GKE or Slurm. A shared workload identifier used to group all hosts
+and worker processes of a run under a single MLRun ID. Pass the same value to
+`run_workload_id` (or set the `RUN_WORKLOAD_ID` environment variable) across
+every host and process, and use a unique value for each new run. Without it,
+each host or worker process generates a different MLRun ID instead of reporting
+to a single run.
 
 `run_group` Optional. An identifier that can help group multiple runs that
 belong to the same experiment/ml objective. Example: all runs associated with a
@@ -669,6 +680,12 @@ run = machinelearning_run(
     },
 )
 ```
+
+`auto_capture_settings` Optional. An `mlrun_types.AutoCaptureSettings` instance
+(or dictionary) configuring automatic profile capture when performance
+degradation is detected. Cannot be enabled when `metric_only_run=True`. See
+[Configure Automatic Profile Capture (`AutoCaptureSettings`)](#configure-automatic-profile-capture-autocapturesettings)
+for details.
 
 ### Write configs using yaml or json
 
@@ -976,6 +993,108 @@ operator along with injection webhook into the GKE cluster (see prereq section).
 This will ensure that your machine learning run knows which GKE nodes it is
 running on and so on-demand capture drop down can auto populate these nodes
 automatically.
+
+### Start Continuous Profiling
+
+Continuous profiling continuously records device activity in a TPU circular
+buffer so we can capture a snapshot of recent activity at any time from the
+Cluster Director UI (for example, right after a slowdown or hang). We can start
+continuous profiling from the Cluster Director UI or programmatically from the
+workload with `start_continuous_profiling()`:
+
+```python
+from google_cloud_mldiagnostics import machinelearning_run
+from google_cloud_mldiagnostics import start_continuous_profiling
+
+machinelearning_run(
+    name="<run_name>",
+    gcs_path="gs://<bucket>",
+    # Required: starts the profiler server that continuous profiling runs on.
+    on_demand_xprof=True,
+)
+
+# Call once on every host (like xprof().start()).
+start_continuous_profiling()
+```
+
+To customize the sweep, pass optional arguments to
+`start_continuous_profiling()` instead:
+
+```python
+from google_cloud_mldiagnostics import mlrun_types
+from google_cloud_mldiagnostics import start_continuous_profiling
+
+start_continuous_profiling(
+    port=9999,
+    device_tracer_level=mlrun_types.DeviceTracerLevel.DEVICE_TRACER_LEVEL_ENABLED,
+    session_id="my-sweep-1",
+    process_index_list=[0, 2],
+)
+```
+
+*   `port` *(optional, default `9999`)*: Port of the on-demand profiler server
+    (`9999` when enabled via `on_demand_xprof=True`).
+*   `device_tracer_level` *(optional, default `DEVICE_TRACER_LEVEL_ENABLED`)*:
+    Device tracer level (`mlrun_types.DeviceTracerLevel` enum or string name).
+*   `session_id` *(optional)*: Sweep ID shared across all hosts (1–128
+    characters from `[A-Za-z0-9._-]`, starting with a letter or digit). Defaults
+    to an ID derived from the machine learning run.
+*   `process_index_list` *(optional)*: List of process indices for hosts to
+    profile. Defaults to all hosts.
+    *   **JAX** (1 process per host): Pass host process indices
+        (`0, 1, 2, ...`, for example `[0, 2]` for hosts 0 and 2).
+    *   **Multi-process PyTorch on TPU** (1 process per chip): Only the local
+        primary process (`LOCAL_RANK == 0`) on each host starts and reports
+        continuous profiling, and `process_index_list` matches each process's
+        global `torch.distributed.get_rank()`. Pass each target host's local
+        primary global rank (`host_index * chips_per_host`), for example
+        `[0, 8]` for hosts 0 and 2 on 4-chip hosts (or `[0, 4]` for hosts 0 and
+        1). Non-local-primary ranks (such as `1`, `2`, or `3` on a 4-chip host)
+        are skipped.
+
+Requires `on_demand_xprof=True`, `gcs_path`, the ML Diagnostics cluster
+agent/connection operator, and a TPU profiler server with continuous profiling
+support (`jax>=0.10.2` with `libtpu>=0.0.43`, or multi-process PyTorch on TPU
+with SDK `v1.0.14+`). In multi-process PyTorch workloads, call `dist.barrier()`
+after `machinelearning_run(..., on_demand_xprof=True)` and before
+`start_continuous_profiling()` so all local worker profiler servers are ready
+before local rank 0 starts continuous profiling through the proxy. See the
+[v1.0.14 Release Notes](https://github.com/AI-Hypercomputer/google-cloud-mldiagnostics/blob/main/docs/release_notes.md#v1014)
+for full prerequisites, behavior details, and limitations.
+
+### Configure Automatic Profile Capture (`AutoCaptureSettings`)
+
+You can configure automatic profile capture when creating or updating a machine
+learning run using `AutoCaptureSettings` (or a dictionary):
+
+```python
+from google_cloud_mldiagnostics import (
+    machinelearning_run,
+    mlrun_types,
+    update_auto_capture_settings,
+)
+
+run = machinelearning_run(
+    name="<run_name>",
+    gcs_path="gs://<bucket>",
+    on_demand_xprof=True,
+    auto_capture_settings=mlrun_types.AutoCaptureSettings(
+        enabled=True,
+        default_duration="10s",
+        capture_type=mlrun_types.CaptureType.SNAPSHOT_OVER_ON_DEMAND,
+        default_profiler_targets=["host-0"],
+        host_tracer_level=mlrun_types.HostTracerLevel.HOST_TRACER_LEVEL_INFO,
+        device_tracer_level=mlrun_types.DeviceTracerLevel.DEVICE_TRACER_LEVEL_ENABLED,
+        python_tracer_level=mlrun_types.PythonTracerLevel.PYTHON_TRACER_LEVEL_DISABLED,
+        max_session_count_per_event=5,
+    ),
+)
+
+# Update automatic profile capture settings on the active run
+update_auto_capture_settings(
+    mlrun_types.AutoCaptureSettings(enabled=False)
+)
+```
 
 ### Viewing Logs, Metrics and Profiles
 
@@ -1333,6 +1452,7 @@ def worker_main():
       on_demand_xprof=True,
       log_system_metrics=True,
       framework=Framework.PYTORCH,
+      run_workload_id="<workload_id>",  # Required for custom orchestrators
   )
 
   # 3. Programmatic profiling session
@@ -1348,6 +1468,10 @@ def worker_main():
 *   `device = torch.accelerator.current_accelerator()`: Automatically resolves the local TPU device assigned to the current process (e.g., `tpu:0`).
 *   `machinelearning_run`: **All worker ranks must call `machinelearning_run(...)`** (do not guard with `if dist.get_rank() == 0:`). While the SDK internally skips control-plane registration on non-zero ranks, non-master ranks must still initialize `GlobalRunManager` (otherwise `prof.start()` raises `ProfilingError: No active ML run found for profiling` and hangs rank 0 at `torch.distributed.barrier()`) and start their local loopback profiler servers (`127.0.0.1:(10000 + local_rank)`) when `on_demand_xprof=True`.
 *   `framework=Framework.PYTORCH`: Informs the SDK that the workload is running PyTorch, ensuring that process ranks and device topologies are discovered using PyTorch accelerator APIs.
+*   `run_workload_id`: Required for multi-host or multi-process workloads using
+    custom orchestrators (K8s, etc.); ignored on GKE and Slurm. Set to the same
+    value across every host and worker process of a run, using a fresh value
+    for each new run.
 *   `on_demand_xprof=True`: Starts the host-level `OnDemandXprofProxyServer` on port `9999` on the host master process. When an on-demand profile is triggered from the Cloud Console, the proxy multiplexes the request to internal loopback profilers (`127.0.0.1:(10000 + local_rank)`) across all local TPU ranks, writing distinct `<hostname>_<rank>.xplane.pb` traces to Cloud Storage without port or file collisions.
 *   `log_system_metrics=True`: Periodically logs TPU duty cycle, TensorCore utilization, and HBM memory usage to Cloud Logging.
 *   **Programmatic Profiling Synchronization**: When calling `prof.start()` / `prof.stop()` (or `with xprof():`), the SDK automatically executes `torch.distributed.barrier()` before starting and stopping trace collection. This collective barrier ensures all worker processes begin and end profiling at the exact same execution step, unifying multi-rank traces under a single cohesive session in XProf.
@@ -1374,7 +1498,6 @@ def main():
       raise RuntimeError("No TPU devices found on this node.")
 
     nnodes = int(os.getenv("NNODES", "1"))
-    node_rank = int(os.getenv("NODE_RANK", "0"))
     master_addr = os.getenv("MASTER_ADDR", "localhost")
     master_port = os.getenv("MASTER_PORT", "29500")
 
@@ -1385,7 +1508,6 @@ def main():
         run_id="<run_id>",
         rdzv_backend="c10d",
         rdzv_endpoint="localhost:0" if nnodes == 1 else f"{master_addr}:{master_port}",
-        rdzv_configs={"rank": node_rank} if nnodes > 1 else {},
         max_restarts=0,
     )
     launcher.elastic_launch(config, worker_main)()
@@ -1408,25 +1530,36 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential ca-certificates curl wget libc++-dev libc++abi-dev libunwind8 \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV PYTHONUNBUFFERED="1" \
-    PYTHONDONTWRITEBYTECODE="1" \
-    ALLOW_MULTIPLE_LIBTPU_LOAD="true"
+ENV PYTHONUNBUFFERED="1"
 
 RUN pip install --no-cache-dir \
-    torch \
-    libtpu \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
     torch_tpu \
-    google_cloud_mldiagnostics \
+    google-cloud-mldiagnostics \
     xprof
 
 COPY train.py ./
 
+EXPOSE 9999
 ENTRYPOINT ["python3", "train.py"]
 ```
+
+> **Note:** You can also use the prebuilt TorchTPU public release image
+> (`us-docker.pkg.dev/ml-oss-artifacts-published/torch-tpu-public-release-container/torch-tpu:latest`)
+> as your base image and install only `google-cloud-mldiagnostics` and `xprof`:
+>
+> ```dockerfile
+> FROM us-docker.pkg.dev/ml-oss-artifacts-published/torch-tpu-public-release-container/torch-tpu:latest
+>
+> WORKDIR /app
+>
+> RUN pip install --no-cache-dir google-cloud-mldiagnostics xprof
+>
+> COPY train.py ./
+>
+> EXPOSE 9999
+> ENTRYPOINT ["python3", "train.py"]
+> ```
 
 ### 4. Deploy on GKE with JobSet
 
@@ -1448,7 +1581,7 @@ spec:
           containerPort: 9999
       env:
         - name: TORCH_TPU_TOPOLOGY
-          value: "2x2"
+          value: "2,2,1"
       resources:
         limits:
           google.com/tpu: 4
@@ -1456,14 +1589,27 @@ spec:
           google.com/tpu: 4
 ```
 
-*   `network.enableDNSHostnames: true`: Enables deterministic pod DNS hostnames, required for distributed worker discovery and multi-host communication.
-*   `containerPort: 9999`: Exposes the `OnDemandXprofProxyServer` port for on-demand profiling captures from the Cloud Console.
-*   `TORCH_TPU_TOPOLOGY`: Informs the PyTorch TPU runtime of the slice topology (e.g. `2x2`).
+*   `network.enableDNSHostnames: true`: Enables deterministic pod DNS hostnames
+    so `set_tpu_launch_env()` can derive multi-host worker addresses from
+    `TPU_WORKER_HOSTNAMES` (required for multi-host JobSets).
+*   `containerPort: 9999`: Declares the `OnDemandXprofProxyServer` port used
+    for on-demand profiling captures from the Cloud Console.
+*   `TORCH_TPU_TOPOLOGY`: Sets the slice topology using comma-separated
+    dimensions (e.g., `"2,2,1"` for a 4-chip `2x2` v5e/v6e slice, `"2,4,1"`
+    for a 2-host `2x4` slice, or 4 dimensions such as `"2,2,1,2"` on
+    dual-core chips like TPU v7x). Auto-detected by `set_tpu_launch_env()` on
+    single-host slices, but required on multi-host slices.
 *   `google.com/tpu: 4`: Allocates 4 TPU chips to the container.
 
 ### 5. Deploy on GCE (TPU VM)
 
-For standalone development directly on a single-host TPU VM:
+For standalone development directly on a GCE TPU VM:
+
+> **Note:** When running directly on a TPU VM without GKE or Slurm, set the
+> `run_workload_id` parameter of `machinelearning_run()`, or the
+> `RUN_WORKLOAD_ID` environment variable, to the same value on every host (and
+> use a fresh value for each run) so all ranks and hosts report under a single
+> MLRun.
 
 ```bash
 # 1. Provision TPU VM
@@ -1475,7 +1621,7 @@ gcloud compute tpus tpu-vm create my-tpu-vm \
 
 # 2. Install dependencies & copy script
 gcloud compute tpus tpu-vm ssh my-tpu-vm --zone=us-central1-a \
-    --command="pip install --no-cache-dir torch libtpu torch_tpu google_cloud_mldiagnostics xprof"
+    --command="pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu torch_tpu google-cloud-mldiagnostics xprof"
 gcloud compute tpus tpu-vm scp train.py my-tpu-vm:~/train.py --zone=us-central1-a
 
 # 3. Execute workload

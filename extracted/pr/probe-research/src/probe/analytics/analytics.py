@@ -168,11 +168,11 @@ class TelemetryContext:
         if not self.enabled:
             return
         try:
-            identity = core.resolve_identity(
-                core.read_cli_config(), machine=core.machine_id(), context=ssl_context()
-            )
+            config = core.read_cli_config()
+            identity = core.resolve_identity(config, machine=core.machine_id(), context=ssl_context())
             if identity.get("authenticated"):
-                self.pinned_identity = identity
+                # The test-team verdict too, from the same sign-in: sign-out clears what it is read from.
+                self.pinned_identity = {**identity, envelope.TEST_TEAM_KEY: envelope.is_test_team_login(config)}
         except Exception:
             pass  # observability must never become observable
 

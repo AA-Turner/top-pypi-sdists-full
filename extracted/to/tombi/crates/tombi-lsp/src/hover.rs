@@ -12,7 +12,8 @@ pub use comment::get_document_comment_directive_hover_content;
 use constraints::ValueConstraints;
 use itertools::Itertools;
 
-use crate::schema_tooltip::{SchemaTooltip, SchemaTooltipContent};
+use crate::schema_tooltip::{SchemaTooltip, SchemaTooltipContent, SchemaTooltipContext};
+use tombi_document_tree_syntax::{DocumentTree, Key, Value, dig_accessors};
 use tombi_schema_store::{
     Accessor, Accessors, AllOfSchema, AnyOfSchema, CurrentSchema, OneOfSchema, SchemaUri,
     SchemaView, ValueType, get_schema_name,
@@ -27,25 +28,28 @@ pub(super) enum CompositeKind {
 }
 
 pub async fn get_hover_content(
-    tree: &tombi_document_tree_syntax::DocumentTree<'_>,
+    tree: &DocumentTree<'_>,
+    source: &str,
     offset: tombi_text::Offset,
-    keys: &[tombi_document_tree_syntax::Key<'_>],
+    keys: &[Key<'_>],
     schema_context: &tombi_schema_store::SchemaContext<'_>,
 ) -> Option<HoverContent> {
-    let table = tree.deref();
-    match schema_context.root_schema {
-        Some(document_schema) => {
-            let current_schema = document_schema.as_current_schema();
-            table
-                .get_hover_content(offset, keys, &[], current_schema.as_ref(), schema_context)
-                .await
-        }
-        None => {
-            table
-                .get_hover_content(offset, keys, &[], None, schema_context)
-                .await
-        }
+    let current_schema = schema_context
+        .root_schema
+        .and_then(|schema| schema.as_current_schema());
+    let mut hover_content = tree
+        .deref()
+        .get_hover_content(offset, keys, &[], current_schema.as_ref(), schema_context)
+        .await?;
+
+    if let HoverContent::Value(content) = &mut hover_content
+        && let Some((_, Value::String(string))) = dig_accessors(tree, content.accessors.as_ref())
+        && string.value() != &source[string.unquoted_span()]
+    {
+        content.string_value = Some(string.value().to_owned());
     }
+
+    Some(hover_content)
 }
 
 pub(super) trait GetHoverContent {
@@ -431,6 +435,7 @@ pub struct HoverValueContent {
     pub description: Option<String>,
     pub accessors: Accessors,
     pub value_type: ValueType,
+    pub string_value: Option<String>,
     pub constraints: Option<ValueConstraints>,
     pub schema_document_uri: Option<SchemaUri>,
     pub span: Option<tombi_text::Span>,
@@ -483,6 +488,7 @@ impl PartialEq for HoverValueContent {
             && self.description == other.description
             && self.accessors == other.accessors
             && self.value_type == other.value_type
+            && self.string_value == other.string_value
             && self.constraints == other.constraints
             && self.schema_tooltip == other.schema_tooltip
             && self.span == other.span
@@ -497,6 +503,7 @@ impl std::hash::Hash for HoverValueContent {
         self.description.hash(state);
         self.accessors.hash(state);
         self.value_type.hash(state);
+        self.string_value.hash(state);
         self.constraints.hash(state);
         self.schema_tooltip.hash(state);
         self.span.hash(state);
@@ -506,7 +513,10 @@ impl std::hash::Hash for HoverValueContent {
 impl std::fmt::Display for HoverValueContent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let keys = (!self.accessors.is_empty()).then(|| self.accessors.to_string());
-        f.write_str(&self.schema_tooltip().render(keys.as_deref()))
+        f.write_str(&self.schema_tooltip().render(SchemaTooltipContext::Hover {
+            keys: keys.as_deref(),
+            string_value: self.string_value.as_deref(),
+        }))
     }
 }
 

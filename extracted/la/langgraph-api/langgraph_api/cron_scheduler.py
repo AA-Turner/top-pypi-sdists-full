@@ -7,20 +7,13 @@ import structlog
 
 from langgraph_api import config
 from langgraph_api.encryption.context import set_encryption_context
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
+from langgraph_api.grpc.ops import Crons
 from langgraph_api.models.run import create_valid_run
+from langgraph_api.runtime.retry import retry_db
 from langgraph_api.schema import Cron
 from langgraph_api.serde import json_loads
-from langgraph_api.utils import next_cron_date
-from langgraph_api.utils.config import run_in_executor
 from langgraph_api.worker_runtime import set_auth_ctx_for_run
 from langgraph_runtime.database import connect
-from langgraph_runtime.retry import retry_db
-
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Crons
-else:
-    from langgraph_runtime.ops import Crons
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -41,7 +34,11 @@ def get_metadata_from_payload(
                 )
                 cron_metadata = {}
         except (json.JSONDecodeError, TypeError, AttributeError) as e:
-            logger.warning(f"Failed to parse cron metadata: {e}. Will ignore.")
+            logger.warning(
+                "Failed to parse cron metadata. Will ignore.",
+                error=str(e),
+                error_type=type(e).__name__,
+            )
             cron_metadata = {}
 
     existing_metadata = run_payload.get("metadata", {})
@@ -110,20 +107,6 @@ async def cron_scheduler():
                                 "Error scheduling cron run cron_id={}".format(
                                     cron["cron_id"]
                                 )
-                            )
-                        # gRPC/Postgres path: next_run_date is advanced
-                        # atomically in Go's Crons.Next() to prevent
-                        # concurrent schedulers from claiming the same cron.
-                        if not IS_POSTGRES_OR_GRPC_BACKEND:
-                            next_run_date = await run_in_executor(
-                                None,
-                                next_cron_date,
-                                cron["schedule"],
-                                cron["now"],
-                                cron.get("timezone"),
-                            )
-                            await Crons.set_next_run_date(
-                                conn, cron["cron_id"], next_run_date
                             )
 
             if not batch_was_full(claimed):

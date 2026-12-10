@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.23
+Version: 2.32.25
 Summary: Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI.
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team

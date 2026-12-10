@@ -203,6 +203,63 @@ TOOL_CALL_ONLY_CODES: frozenset[str] = frozenset(
 that does fail with one, because a client Hook's error names it, is ``failure/other``, like
 an unknown code."""
 
+AGENT_TOOL_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "encrypted_session",
+        "encryption_mismatch",
+        "encryption_required",
+        "execution_token_invalid",
+        "execution_token_required",
+        "identity_conflict",
+        "input_conflict",
+        "invalid_arguments",
+        "invalid_child_id",
+        "invalid_command",
+        "invalid_correlation",
+        "invalid_definition",
+        "invalid_path",
+        "invalid_root",
+        "invalid_state",
+        "invalid_tool_call",
+        "message_too_large",
+        "not_child",
+        "not_deployment_worker",
+        "not_direct_child",
+        "out_of_order_input",
+        "output_type_mismatch",
+        "parent_closed",
+        "policy_rejected",
+        "recipient_workflow_failed",
+        "sandbox_provisioning_failed",
+        "session_closed",
+        "session_not_found",
+        "session_procedure_rejected",
+        "stale_input",
+        "subagent_concurrency_limit",
+        "subagent_config_name_missing",
+        "subagent_delivery_failed",
+        "subagent_depth_limit",
+        "subagent_interrupt_timed_out",
+        "subagent_name_conflict",
+        "subagent_not_found",
+        "subagent_not_running",
+        "subagent_queue_full",
+        "subagent_turn_ended",
+        "subagent_type_not_found",
+        "subagent_unavailable",
+        "unsupported_command",
+        "worker_credential_invalid",
+        "worker_credential_missing",
+        "workflow_command_rejected",
+        "workflow_unavailable",
+    }
+)
+"""Bounded failure codes of the built-in ``agents.*`` and ``self.*`` tools, covering the
+Runtime's own refusals, Core command rejections forwarded on child admission, worker
+control-plane errors, and 4xx Session procedure refusals forwarded to a tool failure (5xx
+procedure errors are retried and reach a tool as ``subagent_delivery_failed``). Any other
+code is recorded as ``other``."""
+
 COMMAND_REJECTION_CLASSIFICATION: Mapping[str, HarnessApiClassification] = {
     "stale_input": _CLIENT_ERROR,
     "out_of_order_input": _CLIENT_ERROR,
@@ -889,6 +946,7 @@ def _elapsed_seconds(started_at_unix_ms: int, finished_at_unix_ms: int) -> float
 
 
 __all__ = [
+    "AGENT_TOOL_ERROR_CODES",
     "CALL_REFUSAL_CODES",
     "COMMAND_REJECTION_CLASSIFICATION",
     "TOOL_CALL_ONLY_CODES",

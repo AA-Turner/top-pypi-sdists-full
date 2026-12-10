@@ -29,6 +29,8 @@ __all__ = (
     "ArchiveStateType",
     "ArchiveStringEmailAttributeType",
     "ArchiveStringOperatorType",
+    "ArchiveThreadLinkStateType",
+    "ArchiveThreadStatusType",
     "ExportStateType",
     "ImportDataTypeType",
     "ImportJobStatusType",
@@ -74,6 +76,7 @@ __all__ = (
     "RuleIpOperatorType",
     "RuleNumberEmailAttributeType",
     "RuleNumberOperatorType",
+    "RuleSetFilterKeyType",
     "RuleStringEmailAttributeType",
     "RuleStringOperatorType",
     "RuleVerdictAttributeType",
@@ -93,9 +96,20 @@ ArchiveBooleanEmailAttributeType = Literal["HAS_ATTACHMENTS"]
 ArchiveBooleanOperatorType = Literal["IS_FALSE", "IS_TRUE"]
 ArchiveStateType = Literal["ACTIVE", "PENDING_DELETION"]
 ArchiveStringEmailAttributeType = Literal[
-    "CC", "ENVELOPE_FROM", "ENVELOPE_TO", "FROM", "SUBJECT", "TO"
+    "CC",
+    "ENVELOPE_FROM",
+    "ENVELOPE_TO",
+    "FROM",
+    "IN_REPLY_TO",
+    "MESSAGE_ID",
+    "REFERENCES",
+    "REPLY_TO",
+    "SUBJECT",
+    "TO",
 ]
 ArchiveStringOperatorType = Literal["CONTAINS"]
+ArchiveThreadLinkStateType = Literal["CONFLICT", "LINKED", "ROOT", "UNLINKED"]
+ArchiveThreadStatusType = Literal["COMPLETE", "TRUNCATED"]
 ExportStateType = Literal[
     "CANCELLED", "COMPLETED", "FAILED", "PREPROCESSING", "PROCESSING", "QUEUED"
 ]
@@ -181,6 +195,7 @@ RuleNumberOperatorType = Literal[
     "LESS_THAN_OR_EQUAL",
     "NOT_EQUALS",
 ]
+RuleSetFilterKeyType = Literal["CONTAINS_ACTION_TYPE"]
 RuleStringEmailAttributeType = Literal[
     "CC", "FROM", "HELO", "MAIL_FROM", "RECIPIENT", "SENDER", "SUBJECT", "TO"
 ]

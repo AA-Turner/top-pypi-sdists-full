@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: reflex-docgen
-Version: 0.10.0
+Version: 0.10.1
 Summary: Generate documentation for Reflex components.
 Author-email: Khaleel Al-Adhami <khaleel@reflex.dev>
 Maintainer-email: Khaleel Al-Adhami <khaleel@reflex.dev>

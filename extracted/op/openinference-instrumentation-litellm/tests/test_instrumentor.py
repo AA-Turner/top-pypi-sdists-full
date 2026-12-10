@@ -302,6 +302,31 @@ def test_completion_does_not_record_proxy_server_request(
     )
 
 
+def test_completion_does_not_record_credential_arguments(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+) -> None:
+    in_memory_span_exporter.clear()
+
+    litellm.completion(
+        model="gpt-3.5-turbo",
+        messages=[{"content": "What's the capital of China?", "role": "user"}],
+        mock_response="Beijing",
+        aws_access_key_id="AKIAEXAMPLE",
+        aws_secret_access_key="aws-secret",
+        aws_session_token="aws-session",
+        azure_ad_token="ad-token",
+        vertex_credentials='{"private_key": "pk"}',
+        extra_headers={"Authorization": "Bearer header-secret"},
+    )
+    spans = in_memory_span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    attributes = dict(cast(Mapping[str, AttributeValue], spans[0].attributes))
+    assert attributes.get(SpanAttributes.LLM_INVOCATION_PARAMETERS) == json.dumps(
+        {"model": "gpt-3.5-turbo", "mock_response": "Beijing"}
+    )
+
+
 def test_completion_with_tool_calls(
     in_memory_span_exporter: InMemorySpanExporter,
     setup_litellm_instrumentation: Any,
@@ -3068,7 +3093,7 @@ def test_image_generation_url(
 
     mock_response_image_gen = ImageResponse(
         created=1722359754,
-        data=[ImageObject(b64_json=None, revised_prompt=None, url="https://dummy-url")],  # type: ignore
+        data=[ImageObject(b64_json=None, revised_prompt=None, url="https://dummy-url")],
     )
 
     with patch.object(
@@ -3086,11 +3111,13 @@ def test_image_generation_url(
             ):
                 litellm.image_generation(
                     model="dall-e-2",
+                    custom_llm_provider="openai",
                     prompt="a sunrise over the mountains",
                 )
         else:
             litellm.image_generation(
                 model="dall-e-2",
+                custom_llm_provider="openai",
                 prompt="a sunrise over the mountains",
             )
 
@@ -3136,7 +3163,7 @@ def test_image_generation_b64json(
 
     mock_response_image_gen = ImageResponse(
         created=1722359754,
-        data=[ImageObject(b64_json="dummy_b64_json", revised_prompt=None, url=None)],  # type: ignore
+        data=[ImageObject(b64_json="dummy_b64_json", revised_prompt=None, url=None)],
     )
 
     with patch.object(
@@ -3154,11 +3181,13 @@ def test_image_generation_b64json(
             ):
                 litellm.image_generation(
                     model="dall-e-2",
+                    custom_llm_provider="openai",
                     prompt="a sunrise over the mountains",
                 )
         else:
             litellm.image_generation(
                 model="dall-e-2",
+                custom_llm_provider="openai",
                 prompt="a sunrise over the mountains",
             )
 
@@ -3232,7 +3261,7 @@ async def test_aimage_generation(
 
     mock_response_image_gen = ImageResponse(
         created=1722359754,
-        data=[ImageObject(b64_json=None, revised_prompt=None, url="https://dummy-url")],  # type: ignore
+        data=[ImageObject(b64_json=None, revised_prompt=None, url="https://dummy-url")],
     )
     with patch.object(
         OpenAIChatCompletion, "aimage_generation", return_value=mock_response_image_gen
@@ -3249,11 +3278,13 @@ async def test_aimage_generation(
             ):
                 await litellm.aimage_generation(
                     model="dall-e-2",
+                    custom_llm_provider="openai",
                     prompt="a sunrise over the mountains",
                 )
         else:
             await litellm.aimage_generation(
                 model="dall-e-2",
+                custom_llm_provider="openai",
                 prompt="a sunrise over the mountains",
             )
 

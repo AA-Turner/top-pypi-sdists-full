@@ -1,4 +1,5 @@
 pub(crate) mod exception_types;
+pub(crate) mod job_function_failures;
 pub(crate) mod job_work_failures;
 pub(crate) mod recorded_failures;
 pub(crate) mod relative_path;
@@ -15,3 +16,4 @@ pub(crate) mod snapshot_providers;
 pub(crate) mod snapshot_resources;
 pub(crate) mod snapshot_roles;
 pub(crate) mod snapshot_worker;
+pub(crate) mod unplanned_held_back;

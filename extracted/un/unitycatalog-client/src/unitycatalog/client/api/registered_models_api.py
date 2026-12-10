@@ -596,6 +596,7 @@ class RegisteredModelsApi:
     async def get_registered_model(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the model.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -615,6 +616,8 @@ class RegisteredModelsApi:
 
         :param full_name: Full name of the model. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -639,6 +642,7 @@ class RegisteredModelsApi:
 
         _param = self._get_registered_model_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -663,6 +667,7 @@ class RegisteredModelsApi:
     async def get_registered_model_with_http_info(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the model.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -682,6 +687,8 @@ class RegisteredModelsApi:
 
         :param full_name: Full name of the model. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -706,6 +713,7 @@ class RegisteredModelsApi:
 
         _param = self._get_registered_model_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -730,6 +738,7 @@ class RegisteredModelsApi:
     async def get_registered_model_without_preload_content(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the model.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -749,6 +758,8 @@ class RegisteredModelsApi:
 
         :param full_name: Full name of the model. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -773,6 +784,7 @@ class RegisteredModelsApi:
 
         _param = self._get_registered_model_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -792,6 +804,7 @@ class RegisteredModelsApi:
     def _get_registered_model_serialize(
         self,
         full_name,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -816,6 +829,10 @@ class RegisteredModelsApi:
         if full_name is not None:
             _path_params['full_name'] = full_name
         # process the query parameters
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -859,6 +876,7 @@ class RegisteredModelsApi:
         schema_name: Annotated[Optional[StrictStr], Field(description="Name of parent schema for models of interest.")] = None,
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of models to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -884,6 +902,8 @@ class RegisteredModelsApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -911,6 +931,7 @@ class RegisteredModelsApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -938,6 +959,7 @@ class RegisteredModelsApi:
         schema_name: Annotated[Optional[StrictStr], Field(description="Name of parent schema for models of interest.")] = None,
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of models to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -963,6 +985,8 @@ class RegisteredModelsApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -990,6 +1014,7 @@ class RegisteredModelsApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1017,6 +1042,7 @@ class RegisteredModelsApi:
         schema_name: Annotated[Optional[StrictStr], Field(description="Name of parent schema for models of interest.")] = None,
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of models to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1042,6 +1068,8 @@ class RegisteredModelsApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1069,6 +1097,7 @@ class RegisteredModelsApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1091,6 +1120,7 @@ class RegisteredModelsApi:
         schema_name,
         max_results,
         page_token,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1128,6 +1158,10 @@ class RegisteredModelsApi:
         if page_token is not None:
             
             _query_params.append(('page_token', page_token))
+            
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
             
         # process the header parameters
         # process the form parameters

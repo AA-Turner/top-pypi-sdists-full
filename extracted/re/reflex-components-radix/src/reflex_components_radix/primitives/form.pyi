@@ -11,9 +11,13 @@ from reflex_base.event import FORM_SUBMIT_MAPPING, EventType, PointerEventInfo
 from reflex_base.utils.form import FormData as _FormData
 from reflex_base.vars.base import Var
 from reflex_components_core.core.breakpoints import Breakpoints
+from reflex_components_core.core.debounce import DebounceInput
+from reflex_components_core.el.elements.forms import BaseInput, Select, Textarea
 from reflex_components_core.el.elements.forms import Form as HTMLForm
 
 from .base import RadixPrimitiveComponentWithClassName
+
+_FORM_CONTROL_CHILD_TYPES = (BaseInput, Select, Textarea, DebounceInput)
 
 class FormComponent(RadixPrimitiveComponentWithClassName):
     @classmethod
@@ -516,6 +520,7 @@ class FormControl(FormComponent):
     def create(
         cls,
         *children,
+        name: Var[str] | str | None = None,
         as_child: Var[bool] | bool | None = None,
         style: Sequence[Mapping[str, Any]]
         | Mapping[str, Any]
@@ -547,8 +552,13 @@ class FormControl(FormComponent):
     ) -> FormControl:
         """Create a Form Control component.
 
+        The control renders an input, or the native form control its child
+        renders, which then takes the enclosing form field's name and
+        validation messages.
+
         Args:
-            *children: The children of the form.
+            *children: The control to render, if any.
+            name: The name of the control, in place of the name of the enclosing form field.
             as_child: Change the default rendered element for the one passed as a child.
             style: The style of the component.
             key: A unique key for the component.
@@ -572,14 +582,14 @@ class FormControl(FormComponent):
             on_scroll_end: Fired when scrolling ends on the element.
             on_mount: Fired when the component is mounted to the page.
             on_unmount: Fired when the component is removed from the page. Only called during navigation, not on page refresh.
-            **props: The properties of the form.
+            **props: The properties of the form control.
 
         Returns:
             The form control component.
 
         Raises:
-            ValueError: If the number of children is greater than 1.
-            TypeError: If a child exists but it is not a TextFieldInput.
+            ValueError: If more than one child is given.
+            TypeError: If the child does not render a native form control.
         """
 
 LiteralMatcher = Literal[

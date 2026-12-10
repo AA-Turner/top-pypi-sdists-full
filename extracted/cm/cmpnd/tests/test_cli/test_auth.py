@@ -84,6 +84,28 @@ class TestAuthNotifications:
         for bad in (["update", "optimizations", "--email", "maybe"], ["update", "optimizations"]):
             with pytest.raises(SystemExit):
                 parser.parse_args(["auth", "notifications", *bad])
+        shown = parser.parse_args(["auth", "notifications", "email"])
+        assert (shown.func, shown.address) == (auth.handle_notifications_email, None)
+        chosen = parser.parse_args(["auth", "notifications", "email", "mike@acme.com"])
+        assert (chosen.func, chosen.address) == (auth.handle_notifications_email, "mike@acme.com")
+
+    def test_shows_where_notification_email_goes(self, mock_client):
+        mock_client.get.return_value = {
+            "address": "mike@gmail.com",
+            "account_email": "mike@gmail.com",
+            "choices": ["mike@gmail.com", "mike@acme.com"],
+        }
+        result = auth.handle_notifications_email(mock_client, auth.argparse.Namespace(address=None))
+        mock_client.get.assert_called_once_with("/api/v1/auth/notification-email")
+        mock_client.put.assert_not_called()
+        assert result["choices"] == ["mike@gmail.com", "mike@acme.com"]
+
+    def test_sends_notification_email_to_another_address(self, mock_client):
+        mock_client.put.return_value = {"address": "mike@acme.com", "account_email": "mike@gmail.com", "choices": []}
+        result = auth.handle_notifications_email(mock_client, auth.argparse.Namespace(address="mike@acme.com"))
+        mock_client.put.assert_called_once_with("/api/v1/auth/notification-email", json={"address": "mike@acme.com"})
+        mock_client.get.assert_not_called()
+        assert result["address"] == "mike@acme.com"
 
 
 class TestAuthTerms:

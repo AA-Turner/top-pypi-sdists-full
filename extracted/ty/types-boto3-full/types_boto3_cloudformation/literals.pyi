@@ -440,7 +440,7 @@ TypeRegistrationCompleteWaiterName = Literal["type_registration_complete"]
 TypeTestsStatusType = Literal["FAILED", "IN_PROGRESS", "NOT_TESTED", "PASSED"]
 ValidationStatusType = Literal["FAILED", "SKIPPED"]
 VersionBumpType = Literal["MAJOR", "MINOR"]
-VisibilityType = Literal["PRIVATE", "PUBLIC"]
+VisibilityType = Literal["ORG", "PRIVATE", "PUBLIC"]
 WarningTypeType = Literal[
     "EXCLUDED_PROPERTIES",
     "EXCLUDED_RESOURCES",

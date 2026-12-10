@@ -162,7 +162,9 @@ def _declared_kv_layer_ids(runner) -> list[int]:
         # A STANDALONE draft is an ordinary small model with its own layers, not a
         # one-block tower: they all write the draft pool.
         if not _is_draft_tower(runner):
-            return list(range(int(runner.model_config.num_hidden_layers)))
+            hf_cfg = getattr(runner.model_config, "hf_config", None)
+            num_loops = max(1, int(getattr(hf_cfg, "num_loops", 1) or 1))
+            return list(range(int(runner.model_config.num_hidden_layers) * num_loops))
         return [0]
     mc = runner.model_config
     if is_hybrid_swa(runner):

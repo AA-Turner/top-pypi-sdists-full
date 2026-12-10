@@ -5,6 +5,7 @@
 """
 
 import re
+from collections import defaultdict
 
 from . import language, load
 from .load import cached
@@ -52,6 +53,77 @@ def negatives(lang="en_US"):
 
 def exponents_regex(lang="en_US"):
     return _get_regex(lang).EXPONENTS_REGEX
+
+
+@cached
+def compound_pairs(lang="en_US"):
+    """
+    Unit symbols written glued as a compound quantity, a larger and a smaller
+    one of the same chain (load.compound_sizes), and the names of their units:
+    ("h", "m") -> ("hour", "minute"). The symbols are the letter symbols of
+    the loaded units (primes are handled apart: 6'2"), and in upper case if
+    one has two letters or more: ("FT", "IN"), ("H", "MIN"), but no ("H",
+    "S"), which is a formula ("2H2S").
+    """
+    units = load.units(lang)
+    chains = defaultdict(list)
+    for name, (chain, size) in units.compound_sizes.items():
+        chains[chain].append((size, name))
+    pairs = {}
+    for chain in chains.values():
+        symbols = [
+            (name, [s for s in units.names[name].symbols if s.isalpha()])
+            for _, name in sorted(chain, reverse=True)
+        ]
+        # the unit of a symbol in upper case: the only unit with it, or the
+        # only one writing it in lower case ("MM" are millimetres, not
+        # megametres)
+        owners, lower = defaultdict(set), defaultdict(set)
+        for name, unit_symbols in symbols:
+            for symbol in unit_symbols:
+                owners[symbol.upper()].add(name)
+                if symbol.islower():
+                    lower[symbol.upper()].add(name)
+        upper = {
+            symbol: min(names if len(names) == 1 else lower[symbol])
+            for symbol, names in owners.items()
+            if len(names) == 1 or len(lower[symbol]) == 1
+        }
+        for index, (large, large_symbols) in enumerate(symbols):
+            for small, small_symbols in symbols[index + 1 :]:
+                for large_symbol in large_symbols:
+                    for small_symbol in small_symbols:
+                        pairs[large_symbol, small_symbol] = (large, small)
+                        key = large_symbol.upper(), small_symbol.upper()
+                        if len("".join(key)) > 2 and (
+                            upper.get(key[0]),
+                            upper.get(key[1]),
+                        ) == (large, small):
+                            pairs[key] = (large, small)
+    return pairs
+
+
+@cached
+def prime_symbols(lang="en_US"):
+    """
+    The symbols of a prime and a double prime, of the units written with ′ and
+    with ″: ("'′", "\"″”"), 6'2", 31′ 3″
+    """
+    units = load.units(lang).names.values()
+    return tuple(
+        "".join(
+            sorted(
+                {
+                    symbol
+                    for unit in units
+                    if prime in unit.symbols
+                    for symbol in unit.symbols
+                    if len(symbol) == 1 and not symbol.isalnum()
+                }
+            )
+        )
+        for prime in "′″"
+    )
 
 
 @cached
@@ -130,52 +202,39 @@ def money_scale_regex(lang="en_US", rand=False):
     )
 
 
-def unicode_superscript():
-    uni_super = {
-        "¹": "1",
-        "²": "2",
-        "³": "3",
-        "⁴": "4",
-        "⁵": "5",
-        "⁶": "6",
-        "⁷": "7",
-        "⁸": "8",
-        "⁹": "9",
-        "⁰": "0",
-    }
-    return uni_super
+UNICODE_SUPERSCRIPTS = "¹²³⁴⁵⁶⁷⁸⁹⁰"
+# str.translate table: superscript digits and signs to digits and signs
+SUPERSCRIPT_DIGITS = str.maketrans(UNICODE_SUPERSCRIPTS + "⁺⁻", "1234567890+-")
 
 
 def unicode_superscript_regex():
-    return re.escape("".join(list(unicode_superscript().keys())))
+    return re.escape(UNICODE_SUPERSCRIPTS)
 
 
-def unicode_fractions():
-    uni_frac = {
-        "¼": "1/4",
-        "½": "1/2",
-        "¾": "3/4",
-        "⅐": "1/7",
-        "⅑": "1/9",
-        "⅒": "1/10",
-        "⅓": "1/3",
-        "⅔": "2/3",
-        "⅕": "1/5",
-        "⅖": "2/5",
-        "⅗": "3/5",
-        "⅘": "4/5",
-        "⅙": "1/6",
-        "⅚": "5/6",
-        "⅛": "1/8",
-        "⅜": "3/8",
-        "⅝": "5/8",
-        "⅞": "7/8",
-    }
-    return uni_frac
+UNICODE_FRACTIONS = {
+    "¼": "1/4",
+    "½": "1/2",
+    "¾": "3/4",
+    "⅐": "1/7",
+    "⅑": "1/9",
+    "⅒": "1/10",
+    "⅓": "1/3",
+    "⅔": "2/3",
+    "⅕": "1/5",
+    "⅖": "2/5",
+    "⅗": "3/5",
+    "⅘": "4/5",
+    "⅙": "1/6",
+    "⅚": "5/6",
+    "⅛": "1/8",
+    "⅜": "3/8",
+    "⅝": "5/8",
+    "⅞": "7/8",
+}
 
 
 def unicode_fractions_regex():
-    return re.escape("".join(list(unicode_fractions().keys())))
+    return re.escape("".join(UNICODE_FRACTIONS))
 
 
 @cached
@@ -209,6 +268,27 @@ def grouping_operators_regex(lang="en_US"):
 
 
 @cached
+def indian_grouping_operators_regex(lang="en_US"):
+    return "".join(_get_regex(lang).INDIAN_GROUPING_OPERATORS)
+
+
+@cached
+def digit_groups_regex(lang="en_US", thousands=None):
+    """
+    Regex of the digit groups of a whole number after its first digits, maybe
+    none: in threes ("1,234,567", "1 234 567") or, in India, in twos before
+    the last three, after at most two first digits ("12,34,567"). thousands:
+    the operators before a group of three, by default the grouping operators.
+    """
+    indian = indian_grouping_operators_regex(lang)
+    return r"(?:(?<!\d{3})(?:[%s]\d{2})+[%s]\d{3}|(?:[%s]\d{3})*)" % (
+        indian,
+        indian,
+        thousands or grouping_operators_regex(lang),
+    )
+
+
+@cached
 def decimal_operators(lang="en_US"):
     return _get_regex(lang).DECIMAL_OPERATORS
 
@@ -231,14 +311,21 @@ NUM_PATTERN = r"""
     (?{number}              # required number
         [+-]?                  #   optional sign
         (\.?\d+|[{unicode_fract}])     #   required digits or unicode fraction
-        (?:[{grouping}]\d{{3}})*         #   allowed grouping
+        {groups}                         #   allowed grouping
         (?{decimals}[{decimal_operators}]\d+)?    #   optional decimals
     )
     (?{scale}               # optional exponent
-        (?:{multipliers})?                #   multiplicative operators
-        (?{base}(E|e|\d+)\^?)    #   required exponent prefix
-        (?{exponent}[+-]?\d+|[{superscript}]) # required exponent, superscript
-                                              # or normal
+        (?:
+            (?:                               #   multiplicative operators,
+                \ ?(?:{multipliers})\ ?       #   spaced before a power of 10
+                (?=10(?:\^|[⁺⁻{superscript}]))  #   ("1.5 x 10^4")
+                |(?:{multipliers})
+            )?
+            (?{base}(E|e|\d+)\^?)    #   required exponent prefix
+        |   \^                        #   or a power of the number: 10^4
+        )
+        (?{exponent}[+-]?\d+|[⁺⁻]?[{superscript}]+) # required exponent,
+                                                    # normal or superscript
     )?
     (?{fraction}             # optional fraction
         \ \d+/\d+|\ ?[{unicode_fract}]|/\d+
@@ -247,43 +334,27 @@ NUM_PATTERN = r"""
 """
 
 
-# Pattern for extracting a digit-based number
-def number_pattern():
-    return NUM_PATTERN
+def _number_pattern(lang, groups):
+    """NUM_PATTERN with named groups (P<number>, ...) or without (:)"""
+    names = ("number", "decimals", "scale", "base", "exponent", "fraction")
+    return NUM_PATTERN.format(
+        **{name: "P<%s>" % name if groups else ":" for name in names},
+        groups=digit_groups_regex(lang),
+        multipliers=multiplication_operators_regex(lang),
+        superscript=unicode_superscript_regex(),
+        unicode_fract=unicode_fractions_regex(),
+        decimal_operators=decimal_operators_regex(lang),
+    )
 
 
 @cached
 def number_pattern_no_groups(lang="en_US"):
-    return NUM_PATTERN.format(
-        number=":",
-        decimals=":",
-        scale=":",
-        base=":",
-        exponent=":",
-        fraction=":",
-        grouping=grouping_operators_regex(lang),
-        multipliers=multiplication_operators_regex(lang),
-        superscript=unicode_superscript_regex(),
-        unicode_fract=unicode_fractions_regex(),
-        decimal_operators=decimal_operators_regex(lang),
-    )
+    return _number_pattern(lang, groups=False)
 
 
 @cached
 def number_pattern_groups(lang="en_US"):
-    return NUM_PATTERN.format(
-        number="P<number>",
-        decimals="P<decimals>",
-        scale="P<scale>",
-        base="P<base>",
-        exponent="P<exponent>",
-        fraction="P<fraction>",
-        grouping=grouping_operators_regex(lang),
-        multipliers=multiplication_operators_regex(lang),
-        superscript=unicode_superscript_regex(),
-        unicode_fract=unicode_fractions_regex(),
-        decimal_operators=decimal_operators_regex(lang),
-    )
+    return _number_pattern(lang, groups=True)
 
 
 @cached
@@ -370,13 +441,18 @@ def money_amount_regex(lang="en_US", shaped=False):
     """
     grouping = grouping_operators_regex(lang)
     decimal = decimal_operators_regex(lang)
+    # Indian grouping: 1,00,000
+    indian = r"\d{1,2}(?:[%s]\d{2})+[%s]\d{3}(?!\d)" % (
+        (indian_grouping_operators_regex(lang),) * 2
+    )
     if shaped:
         return (
-            r"(?=\d{1,3}(?:[%s]\d{3})+(?!\d)|\d{2,}[%s]\d{2}(?!\d)"
+            r"(?=\d{1,3}(?:[%s]\d{3})+(?!\d)|%s|\d{2,}[%s]\d{2}(?!\d)"
             r"|\d{1,3}(?:\ \d{3})+[%s]\d{2}(?!\d)|\d{4,}[%s]0(?!\d)"
             r"|\d+(?:[%s]\d+)?%s(?!\ ?[=<>≈]))"
             % (
                 grouping.replace(" ", ""),
+                indian,
                 decimal,
                 decimal,
                 decimal,
@@ -385,10 +461,11 @@ def money_amount_regex(lang="en_US", shaped=False):
             )
         )
     return (
-        r"(?!0\d|\d{1,2}:\d)(?=\d{2}|\d{1,3}[%s]\d{3}(?!\d)|\d+[%s]\d{2}(?!\d)"
+        r"(?!0\d|\d{1,2}:\d)(?=\d{2}|\d{1,3}[%s]\d{3}(?!\d)|%s|\d+[%s]\d{2}(?!\d)"
         r"|\d+(?:[%s]\d+)?%s|\d+[%s]-(?!\w))"
         % (
             grouping,
+            indian,
             decimal,
             decimal,
             money_scale_regex(lang),
@@ -588,6 +665,66 @@ def number_lookbehind(lang="en_US"):
 
 ###############################################################################
 @cached
+def compound_regex(lang="en_US"):
+    """
+    Regex of the point between two glued parts of a compound quantity (see
+    compound_pairs), after a number and the larger unit symbol, before a
+    number and the smaller one: "6ft|2in", "1h|30min", "3m|20cm", or in upper
+    case ("6FT|2IN"). Not if the smaller unit has an exponent or another unit after
+    it: "1.5m2s-1" are square metres per second, "5min30s/km" no compound.
+    Only a third part ("1h30m15s") or the next amount of a range
+    ("5ft6in-6ft2in") may follow it.
+    """
+    amount = r"\d*(?:\.\d+)?[^\W\d_]"
+    end = r"(?![^\W\d]|[\^/⁺⁻%s]|-\d(?!%s)|\d(?!%s))" % (
+        unicode_superscript_regex(),
+        amount,
+        amount,
+    )
+    # the smaller symbols after each set of larger ones: ("km", "m") ->
+    # ["cm", "mm", ...]
+    larger = defaultdict(set)
+    for large, small in compound_pairs(lang):
+        larger[small].add(large)
+    smaller = defaultdict(list)
+    for small, larges in larger.items():
+        smaller[frozenset(larges)].append(small)
+    # first, cheaply: between a letter and a number with a unit; then, in the
+    # case of the symbols, a larger and a smaller symbol (lookbehinds of one
+    # width each). Without loaded chain units (custom units) no point: (?!)
+    # never matches
+    return r"(?<=[^\W\d_])(?=\d+(?:\.\d+)?[^\W\d_]+%s)(?-i:%s)" % (
+        end,
+        "|".join(
+            r"(?:%s)(?=\d+(?:\.\d+)?(?:%s)(?![^\W\d]))"
+            % (_lookbehind(larges, r"\d%s"), _alternatives(smalls))
+            for larges, smalls in smaller.items()
+        )
+        or "(?!)",
+    )
+
+
+def _alternatives(strings):
+    """Regex of any of `strings`, the longest first"""
+    return "|".join(re.escape(s) for s in sorted(strings, key=len, reverse=True))
+
+
+def _lookbehind(strings, pattern="%s"):
+    """
+    Lookbehind for any of `strings` in `pattern`, one for each length (Python
+    lookbehinds have a fixed width)
+    """
+    widths = defaultdict(list)
+    for string in strings:
+        widths[len(string)].append(string)
+    return "|".join(
+        r"(?<=%s)" % (pattern % "(?:%s)" % _alternatives(widths[width]))
+        for width in sorted(widths)
+    )
+
+
+###############################################################################
+@cached
 def units_regex(lang="en_US"):
     """
     Build a compiled regex object. Groups of the extracted items, with 4
@@ -629,10 +766,38 @@ def units_regex(lang="en_US"):
         reverse=True,
     )
 
-    exponent = exponents_regex(lang).format(superscripts=unicode_superscript_regex())
+    # no exponent after the mark of a unit of a compound: 6'2", 51°4'30"
+    marks = {
+        symbol
+        for name in units_.compound_sizes
+        for symbol in units_.names[name].symbols
+        if len(symbol) == 1 and not symbol.isalnum()
+    }
+    exponent = exponents_regex(lang).format(
+        superscripts=unicode_superscript_regex(),
+        marks=re.escape("".join(sorted(marks))),
+    )
+    # a digit after the larger unit of a compound is the next number: "6ft2in",
+    # and a dash the start of a range: before a compound ("30min-1h30min") or,
+    # after a part, an amount with a unit ("5ft6in-5ft8in", "1h30min-3h"), no
+    # minute^-1 or inch^-5
+    compound = compound_regex(lang)
+    exponent = r"(?:(?!%s|-\d+(?:\.\d+)?[^\W\d_]+%s)%s%s)?" % (
+        compound,
+        compound,
+        r"(?(part)(?!-\d+(?:\.\d+)?[^\W\d_]))",
+        exponent,
+    )
 
     all_ops = "|".join([r"{}".format(re.escape(i)) for i in op_keys])
-    all_units = "|".join([r"{}".format(re.escape(i)) for i in unit_keys])
+    # symbols that only match in their case, and not glued to a letter before:
+    # "10uF", but no "3 UF" and no p-um-pk-in in "3 pumpkin"
+    all_units = "|".join(
+        (r"(?-i:(?<![^\W\d_]){})" if i in units_.exact_symbols else r"{}").format(
+            re.escape(i)
+        )
+        for i in unit_keys
+    )
     # An amount with its currency symbol is no unit of the number before it:
     # "5 $5 bills", "$100 and $200" (not "100 a n d $^200")
     all_units = r"(?!(?:%s)[+-]?\.?\d)(?:%s)" % (
@@ -650,16 +815,17 @@ def units_regex(lang="en_US"):
     )
     # nor divided by a spaced amount ("R$ 10 a R$ 20" is a range in Portuguese)
     amount = r"(?(prefix)(?!(?:%s)[+-]?\.?\d))" % currency_prefix_regex(lang)
+    # (the operator looks ahead for a unit: its optional exponent would add
+    # nothing but a copy of the compound regex)
     operators_units = ""
     for i in range(1, 5):
         operators_units += r"""
-        (?:(?P<operator%d>%s(?=%s(%s)%s))?               # Operator + Unit (%d)
+        (?:(?P<operator%d>%s(?=%s(%s)))?                 # Operator + Unit (%d)
            (?P<unit%d>(?(prefix)(?(operator%d)|(?!)))(?:%s)%s)?)""" % (
             i,
             operator,
             amount,
             all_units,
-            exponent,
             i,
             i,
             i,
@@ -673,31 +839,50 @@ def units_regex(lang="en_US"):
         "(?!%s)" % i for i in _after_symbol(currency_prefixes(lang)[0])
     )
     # With a prefix, the whole number is the amount: not "$2" of "$2.5bn"
-    whole = r"(?!\d|[%s]\d|[%s]\d{3}(?!\d))" % (
+    whole = r"(?!\d|[%s]\d|(?:[%s]\d{2})*[%s]\d{3}(?!\d))" % (
         decimal_operators_regex(lang),
+        indian_grouping_operators_regex(lang),
         grouping_operators_regex(lang),
     )
 
     pattern = r"""
-        (?<!\w)                                     # "begin" of word
+        (?:(?P<part>%s)                             # second part of a compound
+        |(?:%s)(?=\d)                               # after a compound: "6in-6ft"
+        |(?<!\w)                                    # "begin" of word
         (?P<prefix>%s)?                           # Currency: $100, USD 100
-        (?(prefix)|%s)
+        (?(prefix)|%s))
         (?P<value>%s)                             # Number
         (?(prefix)%s(?P<money_scale>%s)?)         # Scale: $5m, $2.5 bn
         -?
         %s
-        %s                                          # "end" of word
+        (?:%s|%s)                                   # "end" of word or compound
     """ % (
+        compound,
+        # the smaller unit of a compound and a dash, not any word: "xenon-135"
+        # (first, cheaply: after a letter and a dash)
+        r"(?<=[^\W\d_]-)(?:%s)"
+        % (
+            _lookbehind({small for _, small in compound_pairs(lang)}, r"\d%s-")
+            or "(?!)"
+        ),
         currency_prefix_regex(lang),
         no_prefix,
         range_pattern(lang),
         whole,
         money_scale_regex(lang),
         operators_units,
+        compound,
         # without a unit, an amount may be glued to the next word in web text
         # ("€5Add to cart"), and it takes no operator without a unit ("-$5 per
         # share")
-        "".join("(?(unit%d)(?!\\w)|" % i for i in range(1, 5))
+        # a degree sign may be followed by a compass direction ("15°E") or the
+        # minutes of a coordinate ("51°04′N"), and a foot or minute prime by
+        # the inches or seconds (6'2", 31′3″)
+        "".join(
+            "(?(unit%d)(?:(?!\\w)|(?<=°)(?=(?-i:[NSEW])(?!\\w)|\\d)|(?<=[%s])(?=\\d))|"
+            % (i, re.escape(prime_symbols(lang)[0]))
+            for i in range(1, 5)
+        )
         + r"(?(prefix)(?!\d)|(?!\w))"
         + ")" * 4
         + "".join(

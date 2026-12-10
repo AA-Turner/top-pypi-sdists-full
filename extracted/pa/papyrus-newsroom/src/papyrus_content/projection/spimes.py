@@ -23,16 +23,17 @@ class SpimeMedia:
     """A rendition whose bytes, publication rights and stable identity the site's loader verified."""
     asset_id: str
     url: str
+    uploader: PublicActor | None = None
     _verified_inline: bool = field(default=False, init=False, repr=False)
 
     @classmethod
-    def from_webp(cls, asset_id: str, data: bytes) -> SpimeMedia:
+    def from_webp(cls, asset_id: str, data: bytes, *, uploader: PublicActor | None = None) -> SpimeMedia:
         """Embed loader-authorized raster bytes. Content supplied in Markdown cannot create an inline rendition."""
         from PIL import Image
 
         with Image.open(io.BytesIO(data), formats=["WEBP"]) as picture:
             picture.verify()
-        rendition = cls(asset_id, "data:image/webp;base64," + base64.b64encode(data).decode("ascii"))
+        rendition = cls(asset_id, "data:image/webp;base64," + base64.b64encode(data).decode("ascii"), uploader)
         object.__setattr__(rendition, "_verified_inline", True)
         return rendition
 
@@ -52,6 +53,8 @@ class SpimeVersion:
     byline: str | None = None
     section: str | None = None
     tags: tuple[str, ...] | None = None
+    cover_credit: str = ""
+    cover_approval: str = ""
 
 
 def publication_number(value) -> int | None:
@@ -74,6 +77,8 @@ def published_spime_version(row: Mapping, *, media: Mapping[str, SpimeMedia]) ->
         return next((value.strip() for value in values if isinstance(value, str) and value.strip()), "")
 
     from ..authors import author_names
+    from ..markus_renderer.content_markup import visible_credit
+    from ..story_illustration import normalize_path
     from .public_data import tags_of
 
     raw_tags = front.get("tags")
@@ -83,11 +88,22 @@ def published_spime_version(row: Mapping, *, media: Mapping[str, SpimeMedia]) ->
     raw_authors = front.get("authors", front.get("author"))
     records = raw_authors if isinstance(raw_authors, list) else [raw_authors]
     names = author_names([a for a in records if isinstance(a, str) or (isinstance(a, dict) and isinstance(a.get("name"), str))])
+
+    cover_src = text(*(front.get(key) for key in CARD_IMAGE_KEYS))
+    record = front.get("coverImage")
+    if not (cover_src and isinstance(record, dict) and normalize_path(record.get("srcPath")) == normalize_path(cover_src)):
+        record = {}
+    cover_credit = ""
+    if cover_src:
+        cover_credit = visible_credit(text(front.get("imageCredit"), front.get("coverCredit"), record.get("credit"))) or ""
+    recorded_approval = ((text(record.get("approvedBy")) and record.get("approvedAt"))
+                         or (text(record.get("pickedBy")) and record.get("pickedAt")))
+    cover_approval = text(record.get("publicApprovalLabel")) if recorded_approval else ""
     return SpimeVersion(publication_number(row.get("versionNumber")), text(row.get("headline"), front.get("title"), row.get("title")), body,
-                        media, text(*(front.get(k) for k in CARD_IMAGE_KEYS)),
+                        media, cover_src,
                         text(row.get("deck"), front.get("dek"), front.get("deck"), front.get("subtitle"), front.get("description"), front.get("summary")),
                         text(*(front.get(k) for k in NIGHT_IMAGE_KEYS)), text(row.get("byline"), front.get("byline"), ", ".join(names)),
-                        text(row.get("section")), tags)
+                        text(row.get("section")), tags, cover_credit, cover_approval)
 
 
 
@@ -168,7 +184,7 @@ def _text_hashes(version: SpimeVersion) -> set[str]:
     from .standard.spimes import _snapshot_blocks
 
     from ..authors import author_names
-    values = [version.byline, *author_names(version.byline), version.section, *(version.tags or ())]
+    values = [version.byline, *author_names(version.byline), version.section, *(version.tags or ()), version.cover_credit, version.cover_approval]
     for fragment in _snapshot_blocks(version, convert_text_in_process, "", image_text=values):
         root = html.fragment_fromstring(fragment, create_parent="div")
         for node in root.xpath(".//p|.//li|.//dd|.//dt|.//td|.//th|.//blockquote|.//h1|.//h2|.//h3|.//h4|.//h5|.//h6|.//figcaption|.//pre|.//img"):

@@ -80,19 +80,16 @@ def default(obj):
         return orjson.Fragment(obj.buf)
     if isinstance(obj, Send):
         return {"node": obj.node, "args": obj.arg}
-    if (
-        hasattr(obj, "model_dump")
-        and callable(obj.model_dump)
-        and not isinstance(obj, type)
-    ):
-        return obj.model_dump()
-    elif hasattr(obj, "dict") and callable(obj.dict) and not isinstance(obj, type):
-        return obj.dict()
-    elif (
-        hasattr(obj, "_asdict") and callable(obj._asdict) and not isinstance(obj, type)
-    ):
-        return obj._asdict()
-    elif isinstance(obj, BaseException):
+    if not isinstance(obj, type):
+        if (model_dump := getattr(obj, "model_dump", None)) is not None and callable(
+            model_dump
+        ):
+            return model_dump()
+        if (dict_fn := getattr(obj, "dict", None)) is not None and callable(dict_fn):
+            return dict_fn()
+        if (asdict := getattr(obj, "_asdict", None)) is not None and callable(asdict):
+            return asdict()
+    if isinstance(obj, BaseException):
         if refusal := unknown_interrupt_error(obj):
             return refusal
         if isinstance(

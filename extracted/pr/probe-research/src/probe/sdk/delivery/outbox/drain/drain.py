@@ -36,6 +36,7 @@ def drain(
     set_best_effort_aside: bool = False,
     senders: "SenderClients | None" = None,
     should_take_unreported: bool = False,
+    should_use_kept_keys: bool = False,
     _include_receipts: bool = True,
 ) -> DrainReport:
     """Deliver queued ops, FIFO within each run and runs round-robin (plan 1.6); one pass per
@@ -50,7 +51,9 @@ def drain(
     ``set_best_effort_aside``: the worker's passes only (it lets held writes out again): a failing
     best-effort write leaves its run's line at once instead of holding it (`outbox/held`).
     ``should_take_unreported``: the worker's passes only (D1): count and clear the waiting room's and torn
-    files' dead letters, since only the worker sends `outbox.drained`. ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
+    files' dead letters, since only the worker sends `outbox.drained`. ``should_use_kept_keys``: `probe outbox drain`
+    only: a credential queue's writes go with the key it keeps (D6.2, `get_kept_env`), never put in `os.environ`.
+    ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
     its own and closes them at its end. ``client_factory``: tests. ``on_error`` may raise to keep
     the op as it was; ``on_delivered`` runs after a delivery is durable and cannot fail it.
     DESIGN.md has the full contract."""
@@ -75,6 +78,7 @@ def drain(
                 set_best_effort_aside=set_best_effort_aside,
                 senders=senders,
                 should_take_unreported=should_take_unreported,
+                should_use_kept_keys=should_use_kept_keys,
             )
     options = DrainOptions(
         run_ref=run_ref,
@@ -92,6 +96,7 @@ def drain(
         set_best_effort_aside=set_best_effort_aside,
         senders=senders,
         should_take_unreported=should_take_unreported,
+        should_use_kept_keys=should_use_kept_keys,
     )
     report = DrainPass(journal, options).run()
     kept = KeptKey.find(journal.dir) if not report.remaining else None
@@ -119,18 +124,19 @@ def _drain_namespaces(
     set_best_effort_aside=False,
     senders=None,
     should_take_unreported=False,
+    should_use_kept_keys=False,
 ) -> DrainReport:
     """One pass per namespace (the root queue and its credential queues), reports summed."""
     combined = DrainReport()
+    own = namespaces[0].dir  # `Journal.namespaces` lists the drained queue first
     for queue in namespaces:
-        if queue.dir.parent.parent.name == CREDENTIAL_NAMESPACE or (
-            queue.dir.parent.name == CREDENTIAL_NAMESPACE
-        ):
-            if not credential_queues:
-                # The root's detached worker: each credential queue has its own,
-                # started by a writer holding that credential (#2041 round 3). This one
-                # could only hold their writes, and keep its lease doing it.
-                continue
+        credential_dir = _get_credential_queue(queue.dir)
+        if not credential_queues and credential_dir not in (None, own):
+            # The root's detached worker: each credential queue has its own,
+            # started by a writer holding that credential (#2041 round 3). This one
+            # could only hold their writes, and keep its lease doing it. A credential
+            # queue's own worker still sends it and its receipt namespace (batch B #2).
+            continue
         if queue.dir.parent.name == CREDENTIAL_NAMESPACE and _queue_is_empty(queue.dir):
             # An idle credential queue: nothing to lock, scan or rewrite status for
             # (#2041 round 3: hundreds of them made every pass slow). A key still kept goes (D6.2).
@@ -153,10 +159,19 @@ def _drain_namespaces(
             set_best_effort_aside=set_best_effort_aside,
             senders=senders,
             should_take_unreported=should_take_unreported,
+            should_use_kept_keys=should_use_kept_keys,
             _include_receipts=False,
         )
         _add_part_report(combined, part)
     return combined
+
+
+def _get_credential_queue(directory: Path) -> Path | None:
+    """The credential queue ``directory`` is, or holds as its receipt namespace; None for the root's."""
+    for folder in (directory, directory.parent):
+        if folder.parent.name == CREDENTIAL_NAMESPACE:
+            return folder
+    return None
 
 
 def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
@@ -189,6 +204,8 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
         combined.queued_runs = (combined.queued_runs or set()) | part.queued_runs
     combined.unknown_kinds += part.unknown_kinds
     combined.in_progress += part.in_progress
+    combined.replaced += part.replaced
+    combined.repeated_closes += part.repeated_closes
     combined.coalesced += part.coalesced
     combined.skipped += part.skipped
     combined.dead_letter_records.extend(part.dead_letter_records)
@@ -217,6 +234,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.answered_servers |= part.answered_servers
     combined.failing_servers |= part.failing_servers
     combined.server_storing.update(part.server_storing)
+    combined.delivered_ops |= part.delivered_ops
 
 
 @dataclass(frozen=True)
@@ -238,6 +256,7 @@ class DrainOptions:
     set_best_effort_aside: bool = False
     senders: "SenderClients | None" = None
     should_take_unreported: bool = False
+    should_use_kept_keys: bool = False
 
 
 if TYPE_CHECKING:
@@ -300,6 +319,7 @@ class DrainPass(_DrainPassParts):
             journal._receipt_dirs()
         try:
             journal.sweep_stale_temps()
+            journal.prune_producers()  # closed, settled one-run producers over 7 days old (T3)
         except Exception:  # noqa: BLE001 -- hygiene is best-effort
             pass
         if not journal.receipt_enabled:
@@ -506,6 +526,8 @@ class DrainPass(_DrainPassParts):
                 last_error=(report.errors[-1] if report.errors else self.held_note),
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
                 discarded_delta=sum(counts.writes for counts in report.set_aside.values()),
+                replaced_delta=report.replaced,
+                repeated_closes_delta=report.repeated_closes,
             )
 def _read_queue_marks(journal: Journal) -> tuple:
     """What a write to the queue changes besides status.json's `generation`: `.seq` (bumped before an op is

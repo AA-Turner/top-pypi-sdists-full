@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: pitboss
-Version: 2026.11.25.14996
-Summary: Sweep a project's pull requests, merge queue, worktrees and worker slots
+Version: 2026.12.10.69942
+Summary: Read GitHub pull requests and tickets, say each one's next step, act on it
 Author-email: Moshe Zadka <moshez@zadka.club>
 License: Permission is hereby granted, free of charge, to any person obtaining a
         copy of this software and associated documentation files (the "Software"),
@@ -21,11 +21,7 @@ License: Permission is hereby granted, free of charge, to any person obtaining a
         OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         
 Project-URL: Homepage, https://github.com/dev-skill-up/pitboss
-Requires-Python: >=3.12
 Description-Content-Type: text/x-rst
-Requires-Dist: gather
-Requires-Dist: commander_data
-Requires-Dist: tzdata
 Provides-Extra: tests
 Requires-Dist: virtue; extra == "tests"
 Requires-Dist: pyhamcrest; extra == "tests"
@@ -40,36 +36,8 @@ Requires-Dist: placard; extra == "lint"
 Requires-Dist: pydoclint; extra == "lint"
 Provides-Extra: docs
 Requires-Dist: sphinx; extra == "docs"
-Provides-Extra: skills
-Requires-Dist: pyyaml; extra == "skills"
 
 pitboss
-=======
+========================
 
-Sweep a project's pull requests, merge queue, local checkouts and worker
-slots, and say what each calls for.
-
-``pitboss`` reads the project's state from GitHub (through ``gh api``, with the
-session's own authentication) and from the checkouts on the machine, and
-prints one line per thing that needs a look. Every line that calls for an
-action starts with a marker in capitals and says the action. Everything about
-one project (its repositories, review format, models, labels, paths) lives in
-that project's configuration file; ``pitboss`` itself names no project.
-
-The sweep skill
----------------
-
-The repository is also a Claude Code plugin marketplace with one plugin,
-``pitboss``, whose ``sweep`` skill says when to run ``pitboss`` and what to do
-about every line. A project enables it in its ``.claude/settings.json``:
-
-.. code:: json
-
-    {
-      "extraKnownMarketplaces": {
-        "pitboss": {"source": {"source": "github", "repo": "dev-skill-up/pitboss"}}
-      },
-      "enabledPlugins": {"pitboss@pitboss": true}
-    }
-
-``skill-zips/sweep.zip`` is the same skill for upload to claude.ai.
+Stuff

@@ -98,6 +98,9 @@ SANDBOX_TERMINAL_STATUSES = {
 DOCKER_SANDBOX_NETWORK_MODE = "host"
 DOCKER_SANDBOX_PID_MODE = "host"
 SANDBOX_IDLE_ENTRYPOINT = ["tail", "-f", "/dev/null"]
+# Stands for an omitted image, and no sandbox runs it: each gets an image of its own,
+# so that basing one on the VM guest image leaves the next sandbox's as it is.
+_DEFAULT_IMAGE = Image(python_version="python3.11")
 
 
 def _is_sandbox_exec_readiness_error(error_msg: str) -> bool:
@@ -207,10 +210,15 @@ class Sandbox(Pod):
                 instance.docker.run("hello-world")
                 ```
         use_vm (bool):
-            Run the sandbox in its own virtual machine instead of a container. Only CPU sandboxes
-            are supported; the sandbox is scheduled exclusively onto microvm pools and fails if none
-            is available rather than falling back to a container. Docker, durable disks and memory
-            snapshots work as usual. Default is False.
+            Run the sandbox in its own virtual machine instead of a container. The sandbox is
+            scheduled exclusively onto microvm pools and fails if none is available rather than
+            falling back to a container. Docker, durable disks and memory snapshots work as usual.
+            With `gpu`, the VM gets one GPU passed through, and its driver comes from the image.
+            Without an `image`, the sandbox boots Beam's NVIDIA guest image, which has CUDA,
+            Vulkan, EGL/OpenGL and NVENC. An image you pass has to bring its own driver:
+            `Image.nvidia()` is that guest image, to add to. The guest image has no driver
+            for V100 or Gaudi2, so those and gpu="any" keep the default image. Default is
+            False.
         ports (Optional[List[int]]):
             List of ports to expose from the sandbox. When specified, these ports will be accessible
             via public URLs upon sandbox creation. Default is an empty list. You can also dynamically
@@ -250,7 +258,7 @@ class Sandbox(Pod):
         memory: Optional[Union[int, str]] = None,
         gpu: Union[GpuTypeAlias, List[GpuTypeAlias]] = GpuType.NoGPU,
         gpu_count: int = 0,
-        image: Image = Image(python_version="python3.11"),
+        image: Optional[Image] = _DEFAULT_IMAGE,
         keep_warm_seconds: int = 600,
         authorized: bool = False,
         name: Optional[str] = None,
@@ -269,6 +277,8 @@ class Sandbox(Pod):
         cpu_tier: Optional[CpuTier] = None,
     ):
         self._memory_defaulted = memory is None
+        # image=None has always meant Image(), whose Python version the gateway picks.
+        image_given = image is not None and image is not _DEFAULT_IMAGE
         self.debug_buffer = io.StringIO()
         self.sync_local_dir = sync_local_dir
         if context is not None:
@@ -279,7 +289,7 @@ class Sandbox(Pod):
             memory=128 if memory is None else memory,
             gpu=gpu,
             gpu_count=gpu_count,
-            image=image,
+            image=Image(python_version="python3.11") if image is _DEFAULT_IMAGE else image,
             keep_warm_seconds=keep_warm_seconds,
             authorized=authorized,
             name=name,
@@ -296,8 +306,34 @@ class Sandbox(Pod):
             pool=pool,
             entrypoint=list(SANDBOX_IDLE_ENTRYPOINT),
         )
+        if use_vm and not image_given:
+            self._use_vm_gpu_image()
         if context is not None:
             self.config_context = context
+
+    def _use_vm_gpu_image(self) -> None:
+        """Base the default image on the guest image that a VM with this GPU boots.
+
+        A VM has its GPU passed through to it, so the driver comes from its image. A
+        container uses the driver of its host.
+        """
+        try:
+            gpus = self._gpu_values(self.gpu)
+        except ValueError:
+            return  # create() reports the unknown GPU
+        if len(gpus) != 1 or not gpus[0]:
+            return  # No GPU, or several, which the gateway refuses for a VM.
+
+        # The vm module imports this one, so it cannot be imported at the top.
+        from .vm import default_base_image
+
+        try:
+            self.image.base_image = default_base_image(gpus[0])
+        except ValueError:
+            terminal.warn(
+                f"The default image has no guest driver for gpu={gpus[0]!r}, so the VM "
+                "starts without one. Pass an image with a compatible driver."
+            )
 
     def debug(self):
         """

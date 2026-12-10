@@ -103,7 +103,8 @@ class ResourceNotification(object):
         if deleted_at is not None:
             self.deleted_at = deleted_at
         self.creator = creator
-        self.cloud = cloud
+        if cloud is not None:
+            self.cloud = cloud
 
     @property
     def name(self):
@@ -397,7 +398,7 @@ class ResourceNotification(object):
     def cloud(self):
         """Gets the cloud of this ResourceNotification.  # noqa: E501
 
-        The cloud that this resource alert applies to.  # noqa: E501
+        The cloud that this resource alert applies to. Not set when the caller has no permission to view the cloud.  # noqa: E501
 
         :return: The cloud of this ResourceNotification.  # noqa: E501
         :rtype: MiniCloud
@@ -408,13 +409,11 @@ class ResourceNotification(object):
     def cloud(self, cloud):
         """Sets the cloud of this ResourceNotification.
 
-        The cloud that this resource alert applies to.  # noqa: E501
+        The cloud that this resource alert applies to. Not set when the caller has no permission to view the cloud.  # noqa: E501
 
         :param cloud: The cloud of this ResourceNotification.  # noqa: E501
         :type: MiniCloud
         """
-        if self.local_vars_configuration.client_side_validation and cloud is None:  # noqa: E501
-            raise ValueError("Invalid value for `cloud`, must not be `None`")  # noqa: E501
 
         self._cloud = cloud
 

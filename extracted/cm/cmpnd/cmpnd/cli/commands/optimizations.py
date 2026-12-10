@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import sys
 from argparse import ArgumentParser, _SubParsersAction
+from collections.abc import Callable
 from typing import Any
 
 from .. import api_client, costs, deprecation, label_args, pagination, views
-from . import programs, top
+from . import programs, shares, top
 
 # The bases `cmpnd optimizations candidate --diff` takes, as the candidate route names them.
 _DIFF_BASES = ("parent", "seed", "winner")
@@ -86,6 +87,18 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
     show = sub.add_parser("show", help="Show optimization run detail")
     show.add_argument("id", help="Optimization run ID (UUID)")
+    show.add_argument(
+        "--wright-map",
+        action="store_true",
+        help="Add the completed run's Wright map: each candidate and validation example on one scale, as "
+        "`wright_map` (null when the run has none)",
+    )
+    show.add_argument(
+        "--decision-settings",
+        action="store_true",
+        help="Add a ReAnchor run's decision settings: each decision output's setting before and after "
+        "calibration, as `decision_settings` (null for a run of another optimizer)",
+    )
     views.add_text_flag(show)
     show.set_defaults(func=handle_show)
 
@@ -221,6 +234,17 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     delete.add_argument("id", help="Optimization run ID (op_...)")
     delete.set_defaults(func=handle_delete)
 
+    share = sub.add_parser(
+        "share",
+        help="Make an optimization run public: anyone with its link may open it. Prints the share with its url",
+    )
+    share.add_argument("id", help="Optimization run ID (op_...)")
+    share.set_defaults(func=handle_share)
+
+    unshare = sub.add_parser("unshare", help="Make a shared optimization run private again")
+    unshare.add_argument("id", help="Optimization run ID (op_...)")
+    unshare.set_defaults(func=handle_unshare)
+
     compare = sub.add_parser(
         "compare",
         help="Compare the runs sharing one component, valset and metric",
@@ -291,6 +315,8 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     views.add_text_flag(cand)
     cand.set_defaults(func=handle_candidate)
+
+    _register_evidence(sub, csub)
 
     compiled = sub.add_parser(
         "compiled-program",
@@ -497,12 +523,150 @@ def _list_queued(client: api_client.ApiClient, args: Any) -> Any:
     return client.get("/api/v1/optimizations/queued")
 
 
+# The reads `show` adds to the run on request: the flag and the answer's key, the
+# run's route, and the error code with which serve says the run has none. Each
+# route is spelled whole, so the check that every route a released client calls
+# is still mounted can read it from this source.
+_SHOW_EXTRAS: tuple[tuple[str, Callable[[str], str], str], ...] = (
+    ("wright_map", lambda run_id: f"/api/v1/optimizations/{run_id}/wright-map", "wright_map_not_found"),
+    (
+        "decision_settings",
+        lambda run_id: f"/api/v1/optimizations/{run_id}/decision-settings",
+        "decision_settings_not_found",
+    ),
+)
+
+
 def handle_show(client: api_client.ApiClient, args: Any) -> Any:
     payload = client.get(f"/api/v1/optimizations/{args.id}")
+    asked = [extra for extra in _SHOW_EXTRAS if getattr(args, extra[0], False)]
+    if asked:
+        payload = dict(payload) if isinstance(payload, dict) else {}
+        for key, route, absent in asked:
+            payload[key] = _read_unless_absent(client, route(args.id), absent)
     if getattr(args, "text", False):
         _render_run(payload)
+        for key, _, _ in asked:
+            print()
+            if key == "wright_map":
+                _render_wright_map(payload.get(key))
+            else:
+                _render_decision_settings(payload.get(key))
         return None
     return payload
+
+
+def _read_unless_absent(client: api_client.ApiClient, path: str, absent: str) -> Any:
+    """The answer at path, or None when serve answers 404 with the code absent, which
+    says the run has none. Any other refusal stops the command."""
+    try:
+        return client.get(path)
+    except api_client.ApiError as err:
+        if err.status_code == 404 and err.error_code == absent:
+            return None
+        raise
+
+
+def _render_wright_map(wright: Any) -> None:
+    """The winner against the seed, each candidate's place on the scale, and how the
+    validation examples split between the fit and its two reservoirs."""
+    if not isinstance(wright, dict):
+        print(
+            "Wright map: none. The run has not completed, or fewer than two candidates carry "
+            "per-example validation scores."
+        )
+        return
+    paired = _object(wright.get("winner_vs_seed"))
+    improvement = wright.get("improvement_pts")
+    gain = f"{improvement:+.1f}" if isinstance(improvement, (int, float)) else _UNRECORDED
+    print(
+        f"Wright map: winner {wright.get('winner_id') or _UNRECORDED} vs seed {wright.get('seed_id') or _UNRECORDED}, "
+        f"{gain} pts (better on {_int(paired.get('won'))}, worse on {_int(paired.get('lost'))}: "
+        f"{paired.get('verdict') or _UNRECORDED})"
+    )
+    if wright.get("penalized"):
+        print("The scores admit no finite fit, so the order holds and the distances are approximate.")
+    if wright.get("converged") is False:
+        print("The fit stopped at its iteration cap.")
+    candidates = _rows(wright, "candidates")
+    if candidates:
+        _table(
+            ("", "CANDIDATE", "IDX", "ACCURACY", "LOGIT", "TIER", "ROLE"),
+            [
+                (
+                    str(c.get("letter") or ""),
+                    str(c.get("id") or ""),
+                    _int(c.get("idx")),
+                    f"{c['accuracy']:.1f}" if isinstance(c.get("accuracy"), (int, float)) else _UNRECORDED,
+                    _logit(c),
+                    str(c.get("tier") or _UNRECORDED),
+                    ", ".join(
+                        role
+                        for role, flag in (("winner", "is_winner"), ("seed", "is_seed"), ("pareto", "is_pareto_member"))
+                        if c.get(flag)
+                    ),
+                )
+                for c in candidates
+            ],
+        )
+    examples = _rows(wright, "examples")
+    if examples:
+        reservoirs = [str(e.get("reservoir") or "") for e in examples]
+        inconsistent = sum(1 for e in examples if e.get("inconsistent"))
+        print(
+            f"Examples: {reservoirs.count('')} fitted, {reservoirs.count('saturated')} every candidate solves, "
+            f"{reservoirs.count('unsolved')} none solves, {inconsistent} inconsistent"
+        )
+
+
+def _logit(candidate: dict[str, Any]) -> str:
+    """A candidate's logit and its standard error, or `unfitted` when the fit did not place it."""
+    logit, se = candidate.get("logit"), candidate.get("logit_se")
+    if candidate.get("unfitted") or not isinstance(logit, (int, float)):
+        return "unfitted"
+    return f"{logit:.2f} ± {se:.2f}" if isinstance(se, (int, float)) else f"{logit:.2f}"
+
+
+def _render_decision_settings(report: Any) -> None:
+    """The training score around the calibration, then each decision output's setting
+    before and after it, and whether ReAnchor kept the one it fitted."""
+    if not isinstance(report, dict):
+        print("Decision settings: none. Only a ReAnchor run has them.")
+        return
+    outputs = _rows(report, "outputs")
+    print(
+        f"Decision settings: training score {_score(report.get('train_score_before'))} → "
+        f"{_score(report.get('train_score_after'))} over {_int(report.get('train_examples'))} examples, "
+        f"{_int(report.get('moved'))} of {len(outputs)} outputs moved"
+    )
+    if report.get("evidence_truncated"):
+        print("The run holds more calls than the report reads, so the evidence covers part of them.")
+    if outputs:
+        _table(
+            ("OUTPUT", "KIND", "START", "FITTED", "KEPT"),
+            [
+                (
+                    f"{o.get('predictor') or _UNRECORDED}.{o.get('field') or _UNRECORDED}",
+                    str(o.get("kind") or _UNRECORDED),
+                    _decision_setting(o.get("start")),
+                    _decision_setting(o.get("fitted")),
+                    "kept" if o.get("kept") else "not kept" + (f": {o['reason']}" if o.get("reason") else ""),
+                )
+                for o in outputs
+            ],
+        )
+
+
+def _decision_setting(setting: Any) -> str:
+    """A decision setting as one cell: a Noul's threshold, a Score's cuts or a Choice's weights."""
+    s = _object(setting)
+    if isinstance(s.get("threshold"), (int, float)):
+        return f"threshold {s['threshold']:g}"
+    if isinstance(s.get("cuts"), list):
+        return "cuts " + ", ".join(f"{c:g}" for c in s["cuts"] if isinstance(c, (int, float)))
+    if isinstance(s.get("weights"), dict):
+        return ", ".join(f"{k} {v:g}" for k, v in s["weights"].items() if isinstance(v, (int, float)))
+    return _UNRECORDED
 
 
 def _render_run(payload: Any) -> None:
@@ -709,6 +873,16 @@ def handle_delete(client: api_client.ApiClient, args: Any) -> Any:
     # 204 No Content → delete() returns None; synthesize a confirmation.
     client.delete(f"/api/v1/optimizations/{args.id}")
     return {"deleted": args.id}
+
+
+def handle_share(client: api_client.ApiClient, args: Any) -> Any:
+    """Publish a run at its link, and return its share: ``url`` is the link."""
+    return shares.share(client, "optimization", args.id)
+
+
+def handle_unshare(client: api_client.ApiClient, args: Any) -> Any:
+    """Withdraw the organization's share of a run."""
+    return shares.unshare(client, "optimization", args.id)
 
 
 def handle_compare(client: api_client.ApiClient, args: Any) -> Any:
@@ -974,3 +1148,157 @@ def handle_failing_examples(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_dataset_analysis(client: api_client.ApiClient, args: Any) -> Any:
     return client.get(f"/api/v1/optimizations/{args.id}/dataset-analysis")
+
+
+# The parts `cmpnd optimizations iteration --include` takes, as the iteration route names them.
+_ITERATION_PARTS = ("instructions", "reflective")
+
+
+def _register_evidence(sub: _SubParsersAction[ArgumentParser], compare: _SubParsersAction[ArgumentParser]) -> None:
+    """Declare the commands over a run's evidence: one iteration, a diff of two candidates, and the
+    comparison groups, which sit under `compare` beside `failed-examples`."""
+    iteration = sub.add_parser(
+        "iteration",
+        help="Show one iteration's reflective evidence: the instructions it proposed against its parent's, "
+        "and the examples its reflection read with their feedback",
+    )
+    iteration.add_argument("id", help="Optimization run ID (op_...)")
+    iteration.add_argument("n", type=int, help="Iteration number, as `cmpnd optimizations iterations` lists it")
+    iteration.add_argument(
+        "--include",
+        choices=_ITERATION_PARTS,
+        help="Read one part only: the proposed instructions, or the reflection's examples. Both by default",
+    )
+    views.add_text_flag(iteration)
+    iteration.set_defaults(func=handle_iteration)
+
+    diff = sub.add_parser(
+        "diff",
+        help="Diff two candidates of a run: the candidate's instructions against the base's, component by component",
+    )
+    diff.add_argument("id", help="Optimization run ID (op_...)")
+    diff.add_argument("candidate", help="Candidate ID (ca_...), as `cmpnd optimizations candidates` lists it")
+    diff.add_argument("--base", required=True, help="The candidate to diff against (ca_...)")
+    views.add_text_flag(diff)
+    diff.set_defaults(func=handle_diff)
+
+    groups = compare.add_parser(
+        "groups",
+        help="List the groups of comparable runs: each component, valset and metric with two completed runs "
+        "or more, newest first, with the hashes `optimizations compare` takes",
+    )
+    groups.add_argument("--program", dest="program", type=programs.program_slot, help="Narrow to one program's runs")
+    groups.add_argument("--limit", type=int, help="Most groups to list, 1 to 50 (default 50)")
+    views.add_text_flag(groups)
+    groups.set_defaults(func=handle_compare_groups)
+
+
+def handle_iteration(client: api_client.ApiClient, args: Any) -> Any:
+    include = getattr(args, "include", None)
+    params = {"include": include} if include else None
+    payload = client.get(f"/api/v1/optimizations/{args.id}/iterations/{args.n}", params=params)
+    if not getattr(args, "text", False):
+        return payload
+    _render_iteration(payload)
+    return None
+
+
+def _render_diff_groups(groups: Any) -> None:
+    for g in groups or []:
+        if not isinstance(g, dict):
+            continue
+        name = g.get("component") or "instructions"
+        if not g.get("changed"):
+            print(f"  {name}: unchanged")
+            continue
+        print(f"  {name}:")
+        for line in str(g.get("base") or "").splitlines():
+            print(f"    - {line}")
+        for line in str(g.get("candidate") or "").splitlines():
+            print(f"    + {line}")
+
+
+def _render_iteration(payload: Any) -> None:
+    if not isinstance(payload, dict):
+        print(payload)
+        return
+    print(f"iteration {_int(payload.get('iteration'))} of {payload.get('optimization_run_id')}")
+    instructions = _object(payload.get("instructions"))
+    if instructions:
+        scores = (
+            f"{instructions.get('parent_score') or _UNRECORDED} -> {instructions.get('proposed_score') or _UNRECORDED}"
+        )
+        if instructions.get("delta"):
+            scores += f" ({instructions['delta']})"
+        print(f"Minibatch score, parent -> proposal: {scores}")
+        print("Proposed instructions against the parent's:")
+        _render_diff_groups(instructions.get("groups"))
+    reflective = payload.get("reflective")
+    if isinstance(reflective, list):
+        if not reflective:
+            print("The reflection read no examples.")
+        for group in reflective:
+            if not isinstance(group, dict):
+                continue
+            examples = [e for e in group.get("examples") or [] if isinstance(e, dict)]
+            print(f"Reflection on {group.get('component') or 'the program'}: {len(examples)} example(s)")
+            for e in examples:
+                score = e.get("score") if e.get("has_score") else _UNRECORDED
+                print(f"  example {_int(e.get('index'))} · score {score}")
+                if e.get("feedback"):
+                    for line in str(e["feedback"]).splitlines():
+                        print(f"    {line}")
+
+
+def handle_diff(client: api_client.ApiClient, args: Any) -> Any:
+    payload = client.get(
+        f"/api/v1/optimizations/{args.id}/candidates/{args.candidate}/diff", params={"base": args.base}
+    )
+    if not getattr(args, "text", False):
+        return payload
+    if isinstance(payload, dict):
+        print(f"{_candidate_ref(payload.get('candidate'))} against {_candidate_ref(payload.get('base'))}")
+        _render_diff_groups(payload.get("groups"))
+    else:
+        print(payload)
+    return None
+
+
+def handle_compare_groups(client: api_client.ApiClient, args: Any) -> Any:
+    params: dict[str, Any] = {}
+    program = getattr(args, "program", None)
+    if program:
+        params["program_id" if program.lower().startswith("p_") else "program_name"] = program
+    if getattr(args, "limit", None) is not None:
+        params["limit"] = args.limit
+    payload = client.get("/api/v1/optimizations/compare/groups", params=params)
+    if not getattr(args, "text", False):
+        return payload
+    groups = _rows(payload, "groups")
+    if not groups:
+        print("No group of comparable runs yet: a group needs two completed runs of one component, valset and metric.")
+        return None
+    _table(
+        ("PROGRAM", "RUNS", "BEST", "WORST", "MODELS", "LATEST"),
+        [
+            (
+                str(g.get("program_name") or _UNRECORDED),
+                _int(g.get("run_count")),
+                str(g.get("best_score_pct") or _UNRECORDED),
+                str(g.get("worst_score_pct") or _UNRECORDED),
+                ", ".join(str(m) for m in g.get("model_names") or []),
+                str(g.get("latest_run_relative") or _UNRECORDED),
+            )
+            for g in groups
+        ],
+    )
+    print("Compare a group's runs with:")
+    for g in groups:
+        command = (
+            f"cmpnd optimizations compare --component-signature-hash {g.get('component_signature_hash')} "
+            f"--valset-identity-hash {g.get('valset_identity_hash')}"
+        )
+        if g.get("metric_hash"):
+            command += f" --metric-hash {g['metric_hash']}"
+        print(f"  {command}")
+    return None

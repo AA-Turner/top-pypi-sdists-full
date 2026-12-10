@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use crate::credentials::models::BuiltinRole;
+use crate::group_outcomes::models::JobGroupRootFailure;
 use crate::runs::models::{
-    JobGroupRootFailure, NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunReasonCode, RunStatus,
+    NodeOutcome, RerunRequest, RunChange, RunOrigin, RunOutcome, RunReasonCode, RunStatus,
 };
 
 pub(crate) use crate::store::tests::fault_types::TransactionFault;
@@ -196,6 +197,27 @@ pub(crate) struct RerunScopeTestCase {
     pub(crate) expected_check: serde_json::Value,
     pub(crate) expected_beyond: Option<&'static str>,
     pub(crate) expected_launch: Result<bool, (u16, Option<&'static str>)>,
+}
+
+/// A rerun a person starts from a run's page, a build naming that run: the run it names, and what the new run records about its job and its source.
+pub(crate) struct RunPageRerunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) person: AdhocPerson,
+    /// The selection after `build`, with `{source}` standing for the source run's ID.
+    pub(crate) select: &'static str,
+    /// The run named: the job run, the ad-hoc run, a seed job's run, or the first case's rerun.
+    pub(crate) source: RerunSource,
+    /// What the new run records about its job and its source, with `{source}` standing for the source run's ID and `{job_run}` for the job run's.
+    pub(crate) expected_record: serde_json::Value,
+}
+
+/// Which run a run-page rerun names.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RerunSource {
+    Job,
+    Adhoc,
+    SeedJob,
+    Rerun,
 }
 
 /// A build naming a run still under way: what its dry run selects and what it reports the run had failed and skipped so far.
@@ -646,6 +668,26 @@ pub(crate) struct GroupDependencyTestCase {
     pub(crate) failed_config: serde_json::Value,
     pub(crate) expected_marts: MemberReaction,
     pub(crate) expected_inventory: MemberReaction,
+}
+
+/// A member with one retry that fails once in a group run a person started, or in the one the group's own retry queued.
+pub(crate) struct MemberRetryBudgetTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Group runs that fail before the one under test, each queuing the next as the group's own retry.
+    pub(crate) failed_group_runs: usize,
+    /// How the member's retry ends, and then the member held back behind it.
+    pub(crate) retry_outcome: (
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::RunOutcome,
+    ),
+    pub(crate) marts_outcome: (
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::RunOutcome,
+    ),
+    /// Each member run claimed after the member's first try failed: its job and member attempt.
+    pub(crate) expected_claims: &'static [(&'static str, Option<u8>)],
+    pub(crate) expected_group: crate::runs::models::RunStatus,
 }
 
 pub(crate) struct GroupMemberRetryTestCase {
@@ -1333,4 +1375,126 @@ pub(crate) struct UnreadableCancelTestCase {
     pub(crate) backend: Backend,
     pub(crate) cancel_group: bool,
     pub(crate) expected_cancel: (bool, &'static str, &'static str),
+}
+
+/// A member its skip policy ended without running once the load it waits for failed, and a person's retry of the load, which succeeds.
+pub(crate) struct SkippedMemberResumeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How the load's first attempt ends: its nodes' outcome and its own.
+    pub(crate) upstream_failure: (
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::RunOutcome,
+    ),
+    /// Whether the skipped member runs again, then the group's status and reason code once it ends.
+    pub(crate) expected_outcome: (
+        bool,
+        crate::runs::models::RunStatus,
+        Option<crate::runs::models::RunReasonCode>,
+    ),
+}
+
+/// A node of a member, as (node, outcome, the node it was skipped because of, its message).
+pub(crate) type ChainNode = (
+    &'static str,
+    crate::runs::models::NodeOutcome,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// A member that reads nodes other members did not build, and what its build, told how they ended, skips.
+pub(crate) struct SkipRootsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The DuckShop orchestration case.
+    pub(crate) case: &'static str,
+    /// How chain_job's nodes end, and how chain_job ends.
+    pub(crate) chain: (&'static [ChainNode], crate::runs::models::RunOutcome),
+    /// What orders_job's worker skips, as (node, root).
+    pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
+    /// The roots made on purpose among the upstream outcomes orders_job's worker is told.
+    pub(crate) expected_intended: &'static [&'static str],
+    /// What orders_job's build records of holding orders back: the root's member, why, and the chain from the root to orders.
+    pub(crate) expected_held_back: Option<(
+        &'static str,
+        crate::group_outcomes::models::HeldBackKind,
+        &'static [&'static str],
+    )>,
+    /// How orders_job ends once its worker runs as told.
+    pub(crate) expected_orders: crate::runs::models::RunStatus,
+}
+
+pub(crate) struct StartByTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// What started the group run.
+    pub(crate) origin: RunOrigin,
+    /// Whether it is rerun once before its members are claimed: `Some(true)` by its automatic retry, `Some(false)` by a person.
+    pub(crate) rerun: Option<bool>,
+    /// The retries of marts_job inside the group run before members are claimed, each after the attempt before it failed: `true` for an automatic retry, `false` for a person's.
+    pub(crate) member_rerun: &'static [bool],
+    /// How long before now the group run was due: its tick's time, or when it was queued.
+    pub(crate) due_minutes_ago: i64,
+    /// marts_job's `start_by`, this many minutes from now, written in UTC.
+    pub(crate) start_by_minutes_from_now: i64,
+    /// The members claimable while staging_job, which marts_job reads from, has not ended, sorted.
+    pub(crate) expected_claimed: Vec<&'static str>,
+}
+
+/// How the first run to start `orders` ended: what its worker reported itself, then what the scheduler recorded under each event key.
+pub(crate) type LostRunEnding =
+    fn(&crate::runs::models::RunClaim) -> (Vec<RunChange>, Vec<(&'static str, RunChange)>);
+
+/// A run that started `orders` and ended as `ending`, and the takeover a later run writing `orders` gets.
+pub(crate) struct TakeoverTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) ending: LostRunEnding,
+    /// The nodes other runs build cleanly, one run each, before the later run claims `orders`.
+    pub(crate) rebuilt: &'static [&'static str],
+    /// The takeover's warehouse user and untagged statements; `None` when there is none.
+    pub(crate) expected_takeover: Option<(&'static str, u32)>,
+}
+
+/// A lost run whose worker reported a warehouse deadline this many seconds from now, or none, and the server's `stale_claim_timeout`.
+pub(crate) struct ClearsAtTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) warehouse_deadline_in: Option<i64>,
+    pub(crate) stale_claim_timeout: &'static str,
+    /// Whether the block clears relative to the warehouse deadline rather than to when the scheduler ended the run.
+    pub(crate) expected_from_deadline: bool,
+    /// How many seconds after that the block clears.
+    pub(crate) expected_seconds_after: i64,
+}
+
+/// A person confirming the statements of a run that started `orders` and ended as `ending` stopped, and the refusal.
+pub(crate) struct RefusedConfirmationTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) ending: LostRunEnding,
+    pub(crate) rebuilt: &'static [&'static str],
+    /// Who asks: the administrator or the view-only person.
+    pub(crate) confirmer: fn(&crate::credentials::tests::test_types::RoleFixture) -> uuid::Uuid,
+    pub(crate) reason: &'static str,
+    /// The refusal, without a denial's decision ID.
+    pub(crate) expected_refusal: &'static str,
+}
+
+/// The administrator confirming a lost run's statements stopped, and the nodes that clears.
+pub(crate) struct ConfirmStoppedTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_cleared: &'static [&'static str],
+}
+
+/// A run waiting for `orders` while a run that started it holds it, until that run ends as `ending`.
+pub(crate) struct GrantedTakeoverTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) ending: LostRunEnding,
+    /// What the waiting run waits for while the holder holds it.
+    pub(crate) expected_while_held: &'static [&'static str],
+    /// The takeover the heartbeat granting `orders` names: its warehouse user and untagged statements.
+    pub(crate) expected_takeover: Option<(&'static str, u32)>,
 }

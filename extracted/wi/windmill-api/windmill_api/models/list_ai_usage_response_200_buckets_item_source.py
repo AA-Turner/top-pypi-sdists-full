@@ -1,0 +1,9 @@
+from enum import Enum
+
+
+class ListAiUsageResponse200BucketsItemSource(str, Enum):
+    AGENT = "agent"
+    CHAT = "chat"
+
+    def __str__(self) -> str:
+        return str(self.value)

@@ -22,15 +22,18 @@ from sqlbuild.adapter.contract.exceptions import AdapterUserError
 from sqlbuild.adapter.contract.models import (
     ColumnInfo,
     CursorValue,
+    DeclaredTableKeys,
     ExpressionInferenceProfile,
     FunctionDefinition,
     MigrationStagePlan,
+    RelationComments,
     RelationGrant,
     RelationInfo,
     RelationReadProbe,
     RelationUsageReport,
     RowDiffTolerance,
     RowDiffTolerances,
+    RunStatementsCancellation,
     SnapshotChangeTarget,
     TableFreshnessMetadata,
     TableFreshnessRequest,
@@ -130,6 +133,18 @@ class StrictAdapter(
     @abstractmethod
     def interrupt_connection(self, connection: Any) -> bool:
         """Cancel a connection's running statement from another thread; False if unsupported."""
+        ...
+
+    @abstractmethod
+    def cancel_run_statements(
+        self,
+        *,
+        connection: Any,
+        run_id: str,
+        principal: str | None,
+        untagged_statements: int,
+    ) -> RunStatementsCancellation:
+        """Cancel run `run_id`'s statements, run as `principal`; untagged ones fail closed."""
         ...
 
     def create_sql_test_output(self, *, connection: Any, sql: str, name: str) -> str | None:
@@ -417,6 +432,43 @@ class StrictAdapter(
 
         del destination
         return ()
+
+    def supports_declared_keys(self) -> bool:
+        """Optional: whether built tables carry the primary and foreign keys models declare."""
+
+        return False
+
+    def apply_declared_keys(
+        self,
+        *,
+        connection: Any,
+        destination: str,
+        keys: DeclaredTableKeys,
+        statement_recorder: StatementRecorder,
+    ) -> tuple[str, ...]:
+        """Optional: give a built table exactly these keys; returns why any key wasn't written."""
+
+        del connection, destination, keys, statement_recorder
+        return ()
+
+    def supports_warehouse_comments(self) -> bool:
+        """Optional: whether built relations carry model, snapshot and seed descriptions."""
+
+        return False
+
+    def write_relation_comments(
+        self,
+        *,
+        connection: Any,
+        database: str | None,
+        schema: str | None,
+        name: str,
+        comments: RelationComments,
+        statement_recorder: StatementRecorder,
+    ) -> None:
+        """Optional: set a relation's table and column comments to `comments`."""
+
+        del connection, database, schema, name, comments, statement_recorder
 
     def _dynamic_unsupported(self, destination: str) -> AdapterUserError:
         return AdapterUserError(

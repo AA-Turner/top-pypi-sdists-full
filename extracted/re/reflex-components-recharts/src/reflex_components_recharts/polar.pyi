@@ -410,7 +410,7 @@ class PolarAngleAxis(Recharts):
             on_click: The customized event handler of click on the ticks of this axis.
             on_context_menu: Fired when the user right-clicks on an element.
             on_double_click: Fired when the user double-clicks on an element.
-            on_mouse_down: The customized event handler of mousedown on the the ticks of this axis.
+            on_mouse_down: The customized event handler of mousedown on the ticks of this axis.
             on_mouse_enter: The customized event handler of moustenter on the ticks of this axis.
             on_mouse_leave: The customized event handler of mouseleave on the ticks of this axis.
             on_mouse_move: The customized event handler of mousemove on the ticks of this axis.

@@ -4,7 +4,7 @@ README = open("README.md", "r", encoding="utf-8").read()
 
 setuptools.setup(
     name="django-viewflow",
-    version="2.4.0",
+    version="2.5.0",
     author_email="kmmbvnr@gmail.com",
     author="Mikhail Podgurskiy",
     description="Reusable library to build business applications fast",
@@ -24,11 +24,9 @@ setuptools.setup(
         "Natural Language :: English",
         "Operating System :: OS Independent",
         "Framework :: Django",
-        "Framework :: Django :: 4.2",
-        "Framework :: Django :: 5.0",
-        "Framework :: Django :: 5.1",
         "Framework :: Django :: 5.2",
         "Framework :: Django :: 6.0",
+        "Framework :: Django :: 6.1",
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3 :: Only",
         "Programming Language :: Python :: 3.10",
@@ -39,7 +37,11 @@ setuptools.setup(
         "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
     ],
     install_requires=[
-        "Django>=4.2",
+        "Django>=5.2",
+        "django-fsm>=5.0.0,<6",
+        # viewflow.jsonstore is a re-export of this package.
+        # 0.5.1 was the deprecated merged-into-viewflow release; pin above it.
+        "django-jsonstore>=26.7.0",
         "django-filter>=2.3.0",
     ],
 )

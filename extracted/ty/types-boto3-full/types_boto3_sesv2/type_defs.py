@@ -305,6 +305,7 @@ __all__ = (
     "MessageSecurityOptionsTypeDef",
     "MessageSecurityOptionsUnionTypeDef",
     "MessageTagTypeDef",
+    "MessageThreadingTypeDef",
     "MessageTypeDef",
     "MetricDataErrorTypeDef",
     "MetricDataResultTypeDef",
@@ -542,11 +543,6 @@ class SendingOptionsTypeDef(TypedDict):
 class TagTypeDef(TypedDict):
     Key: str
     Value: str
-
-
-class TrackingOptionsTypeDef(TypedDict):
-    CustomRedirectDomain: str
-    HttpsPolicy: NotRequired[HttpsPolicyType]
 
 
 class TopicTypeDef(TypedDict):
@@ -1140,6 +1136,13 @@ class MessageInsightsFiltersTypeDef(TypedDict):
     TenantName: NotRequired[Sequence[str]]
     LastDeliveryEvent: NotRequired[Sequence[DeliveryEventTypeType]]
     LastEngagementEvent: NotRequired[Sequence[EngagementEventTypeType]]
+
+
+class MessageThreadingTypeDef(TypedDict):
+    Status: NotRequired[FeatureStatusType]
+    ReplyToLocalPartPrefix: NotRequired[str]
+    ReplyToDisplayName: NotRequired[str]
+    ReplyRuleSetArn: NotRequired[str]
 
 
 class PutAccountDedicatedIpWarmupAttributesRequestTypeDef(TypedDict):
@@ -1883,6 +1886,12 @@ class MessageInsightsDataSourceTypeDef(TypedDict):
     MaxResults: NotRequired[int]
 
 
+class TrackingOptionsTypeDef(TypedDict):
+    CustomRedirectDomain: NotRequired[str]
+    HttpsPolicy: NotRequired[HttpsPolicyType]
+    MessageThreading: NotRequired[MessageThreadingTypeDef]
+
+
 class ReplacementEmailContentTypeDef(TypedDict):
     ReplacementTemplate: NotRequired[ReplacementTemplateTypeDef]
 
@@ -2310,6 +2319,7 @@ class CreateExportJobRequestTypeDef(TypedDict):
 class UpdateConfigurationSetRequestTypeDef(TypedDict):
     ConfigurationSetName: str
     MessageSecurityOptions: NotRequired[MessageSecurityOptionsUnionTypeDef]
+    TrackingOptions: NotRequired[TrackingOptionsTypeDef]
 
 
 class GetAccountResponseTypeDef(TypedDict):

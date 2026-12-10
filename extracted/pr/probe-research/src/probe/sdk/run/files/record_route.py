@@ -35,12 +35,17 @@ def send_record_old_way(client: Any, body: dict) -> dict | None:
 
 
 def has_queued_record(client: Any, run_id: str, *, should_scan_any_size: bool = False) -> bool:
-    """Whether an older code record of this run waits in the outbox, in any of its queues (D2): one sent around
-    it would land first, and the older one then put the run's env_ref back (S1). Only what sets env_ref counts:
-    a record that is not the hardware fallback, or an old-way PATCH naming `env_ref`. Metrics and logs never
+    """Whether an older code record of this run waits in the queues this client's `flush()` drains (D2): one sent
+    around it would land first, and the older one then put the run's env_ref back (S1). A run-token child's own
+    queue only: it cannot drain the root's, so a strict send would raise on it (review of #6875 fix round 2, L2).
+    Across queues the server's newer-wins rule orders stamped records only: an unstamped record (CLIs v0.824.0 to
+    v0.827.0 queued them) or an old-way PATCH still lands by arrival (review of #6939 L1). Only what sets env_ref
+    counts: a record that is not the hardware fallback, or an old-way PATCH naming `env_ref`. Metrics and logs never
     do, so a run that is logging still sends its snapshot now (fix round 1 review, 1). Above `_MAX_SCANNED_OPS`
-    queued ops the lane is not scanned and the answer is yes, unless ``should_scan_any_size`` (a strict send
-    that has just drained the run's lane, which other runs' ops must not fail)."""
+    queued ops the lane is not scanned and the answer is yes, unless ``should_scan_any_size``: a strict send, before
+    and after its drain, whose yes costs a drain, so it looks instead. That look parses every queued op of the
+    queues (op file names hold no run), about 0.8 s at 20,000 ops, on each strict call: never cached, as the queues
+    change between calls (review of #6939 L3)."""
     journal = getattr(client, "journal", None)
     if journal is None:
         return False
@@ -52,7 +57,7 @@ def has_queued_record(client: Any, run_id: str, *, should_scan_any_size: bool = 
         status = Journal.read_status(journal.dir, include_receipts=False) or {}
         if not should_scan_any_size and int(status.get(StatusField.PENDING) or 0) > _MAX_SCANNED_OPS:
             return True
-        ops = RunOps(journal, run_id, blocking_only=False, queues=journal.outbox_queues()).pending()
+        ops = RunOps(journal, run_id, blocking_only=False, queues=journal.namespaces()).pending()
         return any(_can_set_env_ref(path) for path in ops)
     except Exception:  # noqa: BLE001 -- cannot read the outbox: sent now, as before D2, so the record still lands
         return False

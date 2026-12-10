@@ -8,13 +8,13 @@ sbom-files = ["sbom.cdx.json"]
 
 [project]
 name = "tinfoil"
-version = "0.16.0"
+version = "0.16.1"
 description = "Python client for Tinfoil"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28",
-    "tinfoil-ehbp>=0.7.2",
+    "tinfoil-ehbp>=0.8.0",
     "cryptography>=48",
     "sigstore-models>=0.0.6",
     "rfc3161-client>=1.0.7",
@@ -47,6 +47,8 @@ pythonpath = ["conformance"]
 # of production AMD VCEK certificates is re-stated for the test run.
 filterwarnings = [
     "ignore:^Parsed a serial number which wasn't positive:cryptography.utils.CryptographyDeprecationWarning",
+    # The SDK's own tests use the deprecated repository pins only where they say so.
+    "error:ModelPin.repo is deprecated:DeprecationWarning",
 ]
 
 [tool.ruff]

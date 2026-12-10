@@ -31,7 +31,7 @@ from bitcoinlib.mnemonic import Mnemonic
 
 rfc6979_warning_given = False
 if USE_FASTECDSA:
-    from fastecdsa import _ecdsa
+    from fastecdsa import ecdsa
     from fastecdsa.util import RFC6979
     from fastecdsa.curve import secp256k1 as fastecdsa_secp256k1
     from fastecdsa import keys as fastecdsa_keys
@@ -196,7 +196,8 @@ def get_key_format(key, is_private=None):
             else:
                 networks = network_by_value('prefix_wif', key_hex[:2])
                 if networks:
-                    if key_hex[-10:-8] == '01':
+                    # Compressed WIF: version byte, 32-byte key, 0x01 and checksum (38 bytes)
+                    if (len(key_hex) + 1) // 2 == 38 and key_hex[-10:-8] == '01':
                         key_format = 'wif_compressed'
                     else:
                         key_format = 'wif'
@@ -306,7 +307,7 @@ def deserialize_address(address, encoding=None, network=None):
             pkh_incl = addr_bech32_to_pubkeyhash(address, include_witver=True)
             public_key_hash = pkh_incl[2:]
             witver = pkh_incl[0] - 0x50 if pkh_incl[0] else 0
-            prefix = address[:address.rfind('1')]
+            prefix = address[:address.rfind('1')].lower()
             networks = network_by_value('prefix_bech32', prefix)
             witness_type = 'segwit' if not witver else 'taproot'
             if len(public_key_hash) == 20:
@@ -1163,12 +1164,17 @@ class Key(object):
                 #         _logger.warning("Current network %s is different from the one found in key: %s" %
                 #                         (network, found_networks[0]))
                 #         self.network = Network(found_networks[0])
-                if key[-1:] == b'\x01':
+                # A private key that ends with 0x01 must not be read as the compressed flag
+                if len(key) == 34 and key[-1:] == b'\x01':
                     self.compressed = True
                     key = key[:-1]
-                else:
+                elif len(key) == 33:
                     self.compressed = False
+                else:
+                    raise BKeyError("Invalid WIF private key length")
                 key_byte = key[1:]
+                if not 0 < int.from_bytes(key_byte, 'big') < secp256k1_n:
+                    raise BKeyError("Invalid WIF private key, not in range 1..n-1")
                 key_hex = key_byte.hex()
             else:
                 raise BKeyError("Unknown key format %s" % self.key_format)
@@ -1491,6 +1497,8 @@ class Key(object):
         key.private_byte = None
         key.private_hex = None
         key.secret = None
+        key._wif = None
+        key._wif_prefix = None
         return key
 
     def public_point(self):
@@ -1640,6 +1648,36 @@ class Key(object):
         print(f" Point y                     {point_y}")
 
 
+def _check_extended_key(bkey, is_private):
+    """
+    Check a decoded BIP32 extended key and raise BKeyError if it is invalid, as listed in BIP32 test vector 5.
+
+    :param bkey: Base58 decoded extended key, including the 4-byte checksum
+    :type bkey: bytes
+    :param is_private: True if the version bytes are for a private key
+    :type is_private: bool
+
+    :return None:
+    """
+    if len(bkey) != 82:
+        raise BKeyError("Invalid extended key length")
+    if double_sha256(bkey[:78])[:4] != bkey[78:]:
+        raise BKeyError("Invalid extended key checksum")
+    if bkey[4] == 0 and (bkey[5:9] != b'\0\0\0\0' or bkey[9:13] != b'\0\0\0\0'):
+        raise BKeyError("Invalid extended key, depth 0 with non-zero parent fingerprint or child index")
+    if is_private:
+        if bkey[45] != 0:
+            raise BKeyError("Invalid extended key, private key version without private key data")
+        if not 0 < int.from_bytes(bkey[46:78], 'big') < secp256k1_n:
+            raise BKeyError("Invalid extended key, private key not in range 1..n-1")
+    else:
+        if bkey[45] not in (2, 3):
+            raise BKeyError("Invalid extended key, public key version without compressed public key")
+        x = int.from_bytes(bkey[46:78], 'big')
+        if x >= secp256k1_p or pow(x ** 3 + secp256k1_b, (secp256k1_p - 1) // 2, secp256k1_p) != 1:
+            raise BKeyError("Invalid extended key, public key is not on the secp256k1 curve")
+
+
 class HDKey(Key):
     """
     Class for Hierarchical Deterministic keys as defined in BIP0032
@@ -1730,6 +1768,10 @@ class HDKey(Key):
         bkey = change_base(wif, 58, 256)
         if len(bkey) != 82:
             raise BKeyError("Invalid BIP32 HDkey WIF. Length must be 82 characters")
+        prefix_data = wif_prefix_search(bkey[:4].hex(), network=network, multisig=multisig)
+        if not prefix_data:
+            raise BKeyError("Invalid BIP32 HDkey WIF. Cannot find prefix in network definitions")
+        _check_extended_key(bkey, prefix_data[0]['is_private'])
 
         if ord(bkey[45:46]):
             is_private = False
@@ -1741,11 +1783,6 @@ class HDKey(Key):
         parent_fingerprint = bkey[5:9]
         child_index = int.from_bytes(bkey[9:13], 'big')
         chain = bkey[13:45]
-
-        key_hex = bkey.hex()
-        prefix_data = wif_prefix_search(key_hex[:8], network=network, multisig=multisig)
-        if not prefix_data:
-            raise BKeyError("Invalid BIP32 HDkey WIF. Cannot find prefix in network definitions")
 
         networks = list(dict.fromkeys([n['network'] for n in prefix_data]))
         if not network and networks:
@@ -1842,6 +1879,7 @@ class HDKey(Key):
                 network = Network(check_network_and_key(import_key, network, kf["networks"]))
                 if kf['format'] in ['hdkey_private', 'hdkey_public']:
                     bkey = change_base(import_key, 58, 256)
+                    _check_extended_key(bkey, kf['format'] == 'hdkey_private')
                     # Derive key, chain, depth, child_index and fingerprint part from extended key WIF
                     if ord(bkey[45:46]):
                         is_private = False
@@ -2299,7 +2337,7 @@ class HDKey(Key):
         >>> ck.child_index
         10
 
-        :param index: Key index number
+        :param index: Key index number. An index of 0x80000000 or higher always gives a hardened child, as in BIP32
         :type index: int
         :param hardened: Specify if a key must be hardened (True) or normal (False)
         :type hardened: bool
@@ -2313,7 +2351,7 @@ class HDKey(Key):
             network = self.network.name
         if not self.is_private:
             raise BKeyError("Need a private key to create child private key")
-        if hardened:
+        if hardened or index >= 0x80000000:
             index |= 0x80000000
             data = b'\0' + self.private_byte + index.to_bytes(4, 'big')
         else:
@@ -2359,7 +2397,7 @@ class HDKey(Key):
         """
         if network is None:
             network = self.network.name
-        if index > 0x80000000:
+        if index >= 0x80000000:
             raise BKeyError("Cannot derive hardened key from public private key. Index must be less than 0x80000000")
         data = self.public_byte + index.to_bytes(4, 'big')
         key, chain = self._key_derivation(data)
@@ -2401,6 +2439,8 @@ class HDKey(Key):
         hdkey.private_hex = None
         hdkey.private_byte = None
         hdkey.key_hex = hdkey.public_hex
+        hdkey._wif = None
+        hdkey._wif_prefix = None
         # hdkey.key = self.key.public()
         return hdkey
 
@@ -2423,6 +2463,8 @@ class HDKey(Key):
         """
         sig = super(HDKey, self).sign_message(message, use_rfc6979, k, hash_type, force_canonical=force_canonical)
         sig.witness_type = self.witness_type
+        if self.witness_type != 'legacy' and not self.compressed:
+            raise BKeyError("Cannot sign segwit message with uncompressed key")
         return sig
 
 
@@ -2562,7 +2604,8 @@ class Signature(object):
         :type k: int
         :param hash_type: Specific hash type, default is SIGHASH_ALL
         :type hash_type: int
-        :param prehashed: Wheter the message / txid provided was already prehashed with the Double SHA 256 for instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
+        :param prehashed: Whether the message / txid provided was already prehashed with the Double SHA 256 for
+        instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
         :type prehashed: bool
         :param force_canonical: Calculate signature with canonical s value. Default is True, needed for valid transacton signatures. Only set to False for signing messages.
         :type force_canonical: bool
@@ -2581,6 +2624,7 @@ class Signature(object):
             private = HDKey(private)
         pub_key = private.public()
         secret = private.secret
+        compressed = pub_key.compressed
 
         if not k and not use_rfc6979:
             k = random.SystemRandom().randint(1, secp256k1_n - 1)
@@ -2589,21 +2633,19 @@ class Signature(object):
             if not k:
                 rfc6979 = RFC6979(message_bytes, secret, secp256k1_n, hashlib.sha256, prehashed=True)
                 k = rfc6979.gen_nonce()
+            curve = ecdsa.Curve.secp256k1()
+            field_size = (curve.q.bit_length() + 7) >> 3
+            db = secret.to_bytes(field_size, "little")
+            kb = k.to_bytes(field_size, "little")
+            z = int.from_bytes(message_bytes, "big")
+            z >>= max(len(message_bytes) * 8 - curve.q.bit_length(), 0)
 
-            r, s = _ecdsa.sign(
-                message,
-                str(secret),
-                str(k),
-                str(secp256k1_p),
-                str(secp256k1_a),
-                str(secp256k1_b),
-                str(secp256k1_n),
-                str(secp256k1_Gx),
-                str(secp256k1_Gy)
-            )
+            rb, sb = curve.sign(z.to_bytes(field_size, "little"), db, kb)
+            r = int.from_bytes(rb, "little")
+            s = int.from_bytes(sb, "little")
+
             if int(s) > secp256k1_n // 2 and force_canonical:
                 s = secp256k1_n - int(s)
-            return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network)
         else:
             sk = ecdsa.SigningKey.from_string(private.private_byte, curve=ecdsa.SECP256k1)
 
@@ -2616,7 +2658,8 @@ class Signature(object):
             r, s = signature_der_decode(sig_der)
             if s > secp256k1_n // 2 and force_canonical:
                 s = secp256k1_n - s
-            return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network)
+        return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network,
+                         compressed=compressed)
 
     def __init__(self, r, s, message=None, secret=None, signature=None, der_signature=None, public_key=None, k=None,
                  hash_type=SIGHASH_ALL, compressed=True, recid=0, witness_type=None, network=None):
@@ -2747,7 +2790,7 @@ class Signature(object):
         self.x, self.y = value.public_point()
 
         if USE_FASTECDSA:
-            if not fastecdsa_secp256k1.is_point_on_curve((self.x, self.y)):
+            if not fastecdsa_secp256k1.is_point_on_curve(ecdsa.Point(self.x, self.y, fastecdsa_secp256k1.secp256k1())):
                 raise BKeyError('Invalid public key, point is not on secp256k1 curve')
         self._public_key = value
 
@@ -2951,19 +2994,9 @@ class Signature(object):
             raise BKeyError("Please provide message and public_key to verify signature")
 
         if USE_FASTECDSA:
-            return _ecdsa.verify(
-                str(self.r),
-                str(self.s),
-                self.message,
-                str(self.x),  # get x and y from public key
-                str(self.y),
-                str(secp256k1_p),
-                str(secp256k1_a),
-                str(secp256k1_b),
-                str(secp256k1_n),
-                str(secp256k1_Gx),
-                str(secp256k1_Gy)
-            )
+            return ecdsa.verify((self.r, self.s), bytes.fromhex(self.message),
+                         ecdsa.Point(self.x, self.y, ecdsa.Curve.secp256k1()), fastecdsa_secp256k1.secp256k1(),
+                                prehashed=True)
         else:
             transaction_to_sign = bytes.fromhex(self.message)
             signature = self.bytes()

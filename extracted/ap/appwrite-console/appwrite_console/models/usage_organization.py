@@ -22,6 +22,8 @@ class UsageOrganization(AppwriteModel):
         Aggregated stats for database reads.
     databaseswrites : List[Metric]
         Aggregated stats for database writes.
+    reviewcreditstotal : float
+        Code review credits spent across the organization in the period.
     imagetransformations : List[Metric]
         Aggregated stats for file transformations.
     imagetransformationstotal : float
@@ -54,6 +56,8 @@ class UsageOrganization(AppwriteModel):
         Aggregated stats for total backups storage.
     avatarsstoragetotal : float
         Aggregated stats for total custom user photos storage.
+    videosstoragetotal : float
+        Aggregated stats for total videos storage from packaged renditions, captions, and timelines.
     storagetotal : float
         Aggregated stats for total storage.
     authphonetotal : float
@@ -81,6 +85,7 @@ class UsageOrganization(AppwriteModel):
     executions: List[Metric] = Field(..., alias='executions')
     databasesreads: List[Metric] = Field(..., alias='databasesReads')
     databaseswrites: List[Metric] = Field(..., alias='databasesWrites')
+    reviewcreditstotal: float = Field(..., alias='reviewCreditsTotal')
     imagetransformations: List[Metric] = Field(..., alias='imageTransformations')
     imagetransformationstotal: float = Field(..., alias='imageTransformationsTotal')
     screenshotsgenerated: List[Metric] = Field(..., alias='screenshotsGenerated')
@@ -97,6 +102,7 @@ class UsageOrganization(AppwriteModel):
     databaseswritestotal: float = Field(..., alias='databasesWritesTotal')
     backupsstoragetotal: float = Field(..., alias='backupsStorageTotal')
     avatarsstoragetotal: float = Field(..., alias='avatarsStorageTotal')
+    videosstoragetotal: float = Field(..., alias='videosStorageTotal')
     storagetotal: float = Field(..., alias='storageTotal')
     authphonetotal: float = Field(..., alias='authPhoneTotal')
     authphoneestimate: float = Field(..., alias='authPhoneEstimate')
@@ -125,6 +131,8 @@ class UsageOrganization(AppwriteModel):
             data['databasesReads'] = []
         if 'databasesWrites' not in data and 'databaseswrites' not in data:
             data['databasesWrites'] = []
+        if 'reviewCreditsTotal' not in data and 'reviewcreditstotal' not in data:
+            data['reviewCreditsTotal'] = 0
         if 'imageTransformations' not in data and 'imagetransformations' not in data:
             data['imageTransformations'] = []
         if 'imageTransformationsTotal' not in data and 'imagetransformationstotal' not in data:
@@ -157,6 +165,8 @@ class UsageOrganization(AppwriteModel):
             data['backupsStorageTotal'] = 0
         if 'avatarsStorageTotal' not in data and 'avatarsstoragetotal' not in data:
             data['avatarsStorageTotal'] = 0
+        if 'videosStorageTotal' not in data and 'videosstoragetotal' not in data:
+            data['videosStorageTotal'] = 0
         if 'storageTotal' not in data and 'storagetotal' not in data:
             data['storageTotal'] = 0
         if 'authPhoneTotal' not in data and 'authphonetotal' not in data:

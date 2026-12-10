@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: pytest-mock-resources
-Version: 2.15.0
+Version: 2.16.0
 Summary: A pytest plugin for easily instantiating reproducible mock resources.
 Keywords: pytest,sqlalchemy,docker,fixture,mock
 Author: Omar Khan, Dan Cardin, Gabriel Michael, Prateek Pisat
@@ -10,7 +10,6 @@ Classifier: Framework :: Pytest
 Requires-Dist: pytest>=1.0
 Requires-Dist: sqlalchemy>1.0,!=1.4.0,!=1.4.1,!=1.4.2,!=1.4.3,!=1.4.4,!=1.4.5,!=1.4.6,!=1.4.7,!=1.4.8,!=1.4.9,!=1.4.10,!=1.4.11,!=1.4.12,!=1.4.13,!=1.4.14,!=1.4.15,!=1.4.16,!=1.4.17,!=1.4.18,!=1.4.19,!=1.4.20,!=1.4.21,!=1.4.22,!=1.4.23
 Requires-Dist: typing-extensions
-Requires-Dist: importlib-metadata ; python_full_version < '3.8'
 Requires-Dist: python-on-whales>=0.22.0 ; extra == 'docker'
 Requires-Dist: filelock ; extra == 'docker'
 Requires-Dist: pymongo ; extra == 'mongo'
@@ -19,6 +18,9 @@ Requires-Dist: filelock ; extra == 'mongo'
 Requires-Dist: boto3 ; extra == 'moto'
 Requires-Dist: python-on-whales>=0.22.0 ; extra == 'moto'
 Requires-Dist: filelock ; extra == 'moto'
+Requires-Dist: pymssql>=2.2 ; extra == 'mssql'
+Requires-Dist: python-on-whales>=0.22.0 ; extra == 'mssql'
+Requires-Dist: filelock ; extra == 'mssql'
 Requires-Dist: pymysql>=1.0 ; extra == 'mysql'
 Requires-Dist: python-on-whales>=0.22.0 ; extra == 'mysql'
 Requires-Dist: filelock ; extra == 'mysql'
@@ -39,11 +41,12 @@ Requires-Dist: moto ; extra == 'redshift'
 Requires-Dist: sqlparse ; extra == 'redshift'
 Requires-Dist: python-on-whales>=0.22.0 ; extra == 'redshift'
 Requires-Dist: filelock ; extra == 'redshift'
-Requires-Python: >=3.8, <4
+Requires-Python: >=3.10, <4
 Project-URL: Repository, https://github.com/schireson/pytest-mock-resources
 Provides-Extra: docker
 Provides-Extra: mongo
 Provides-Extra: moto
+Provides-Extra: mssql
 Provides-Extra: mysql
 Provides-Extra: postgres
 Provides-Extra: postgres-async
@@ -169,6 +172,12 @@ def test_view_function_user_with_purchases(pg):
   from pytest_mock_resources import create_mysql_fixture
   ```
 
+- SQL Server
+
+  ```python
+  from pytest_mock_resources import create_mssql_fixture
+  ```
+
 - Moto
 
   ```python
@@ -223,6 +232,9 @@ pip install "pytest-mock-resources[postgres-async]"
 
 # Installs pymysql driver
 pip install "pytest-mock-resources[mysql]"
+
+# Installs pymssql driver
+pip install "pytest-mock-resources[mssql]"
 ```
 
 ## Possible Future Resources

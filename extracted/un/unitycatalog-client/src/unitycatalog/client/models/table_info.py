@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from unitycatalog.client.models.column_info import ColumnInfo
 from unitycatalog.client.models.data_source_format import DataSourceFormat
@@ -30,6 +30,7 @@ class TableInfo(BaseModel):
     """
     TableInfo
     """ # noqa: E501
+    browse_only: Optional[StrictBool] = Field(default=None, description="True when the response contains only discovery metadata authorized by BROWSE.")
     name: Optional[StrictStr] = Field(default=None, description="Name of table, relative to parent schema.")
     catalog_name: Optional[StrictStr] = Field(default=None, description="Name of parent catalog.")
     schema_name: Optional[StrictStr] = Field(default=None, description="Name of parent schema relative to its parent catalog.")
@@ -47,7 +48,7 @@ class TableInfo(BaseModel):
     table_id: Optional[StrictStr] = Field(default=None, description="Unique identifier for the table.")
     view_definition: Optional[StrictStr] = Field(default=None, description="Definition text for view-like table types such as VIEW, MATERIALIZED_VIEW, STREAMING_TABLE, and METRIC_VIEW. The format depends on the table type (SQL for views, YAML for metric views).")
     view_dependencies: Optional[DependencyList] = None
-    __properties: ClassVar[List[str]] = ["name", "catalog_name", "schema_name", "table_type", "data_source_format", "columns", "storage_location", "comment", "properties", "owner", "created_at", "created_by", "updated_at", "updated_by", "table_id", "view_definition", "view_dependencies"]
+    __properties: ClassVar[List[str]] = ["browse_only", "name", "catalog_name", "schema_name", "table_type", "data_source_format", "columns", "storage_location", "comment", "properties", "owner", "created_at", "created_by", "updated_at", "updated_by", "table_id", "view_definition", "view_dependencies"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -110,6 +111,7 @@ class TableInfo(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "browse_only": obj.get("browse_only"),
             "name": obj.get("name"),
             "catalog_name": obj.get("catalog_name"),
             "schema_name": obj.get("schema_name"),

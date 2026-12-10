@@ -21,7 +21,9 @@ from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.determinism import DeterminismSource
 from ...runtime.session.processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    DEFAULT_PROCESS_WATCHER_POLICY,
     BackgroundNotificationPolicy,
+    ProcessWatcherPolicy,
 )
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
 from ...runtime.tools.handler import BuiltinToolHandler, FilesystemHandler
@@ -135,6 +137,7 @@ class LocalSessionTransport(_LocalAttachment):
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         resources: Sequence[LocalSessionResource] = (),
         session_resources: Sequence[LocalSessionResource] = (),
         determinism: DeterminismSource | None = None,
@@ -158,6 +161,7 @@ class LocalSessionTransport(_LocalAttachment):
             completion_policy=completion_policy,
             turn_policy=turn_policy,
             notification_policy=notification_policy,
+            process_watcher_policy=process_watcher_policy,
             resources=resources,
             session_resources=session_resources,
             determinism=determinism,

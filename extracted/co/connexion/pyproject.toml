@@ -1,37 +1,32 @@
-[tool.poetry]
+[project]
 name = "connexion"
-version = '3.3.0'
+version = "3.4.0"
 description = "Connexion - API first applications with OpenAPI/Swagger"
 readme = "README.md"
-keywords = ["api", "swagger", "openapi"]
+requires-python = ">=3.10"
+keywords = [
+    "api",
+    "swagger",
+    "openapi",
+]
 license = "Apache-2.0"
-authors = [
-    "Robbe Sneyders <robbe.sneyders@gmail.com>",
-    "Ruwan Lambrichts <ruwan.lambrichts@ml6.eu>",
-    "Daniel Grossmann-Kavanagh <me@danielgk.com>",
-    "Henning Jacobs <henning.jacobs@zalando.de>",
-    "João Santos <joao.santos@zalando.de>",
+license-files = [
+    "LICENSE",
+    "NOTICE",
 ]
-maintainers = [
-    "Robbe Sneyders <robbe.sneyders@gmail.com>",
-    "Ruwan Lambrichts <ruwan.lambrichts@ml6.eu>",
-]
-repository = "https://github.com/spec-first/connexion"
-include = ["*.txt", "*.rst"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
@@ -40,55 +35,90 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
+dependencies = [
+    "asgiref>=3.4",
+    "httpx>=0.23",
+    "inflection>=0.3.1",
+    "jsonschema>=4.17.3",
+    "Jinja2>=3.0.0",
+    "python-multipart>=0.0.15",
+    "PyYAML>=5.1",
+    "requests>=2.27",
+    "referencing>=0.12.0",
+    "starlette>=0.35",
+    "werkzeug>=2.2.1",
+]
 
-[tool.poetry.scripts]
-connexion = 'connexion.cli:main'
+[[project.authors]]
+name = "Robbe Sneyders"
+email = "robbe.sneyders@gmail.com"
 
-[tool.poetry.dependencies]
-python = '^3.9'
-asgiref = ">= 3.4"
-httpx = ">= 0.23"
-inflection = ">= 0.3.1"
-jsonschema = ">=4.17.3"
-Jinja2 = ">= 3.0.0"
-python-multipart = ">= 0.0.15"
-PyYAML = ">= 5.1"
-requests = ">= 2.27"
-starlette = ">= 0.35"
-typing-extensions = ">= 4.6.1"
-werkzeug = ">= 2.2.1"
+[[project.authors]]
+name = "Ruwan Lambrichts"
+email = "ruwan.lambrichts@ml6.eu"
 
-a2wsgi = { version = ">= 1.7", optional = true }
-flask = { version = ">= 2.2", extras = ["async"], optional = true }
-swagger-ui-bundle = { version = ">= 1.1.0", optional = true }
-uvicorn = { version = ">= 0.17.6", extras = ["standard"], optional = true }
-jsf = { version = ">=0.10.0", optional = true }
+[[project.authors]]
+name = "Daniel Grossmann-Kavanagh"
+email = "me@danielgk.com"
 
-[tool.poetry.extras]
-flask = ["a2wsgi", "flask"]
-swagger-ui = ["swagger-ui-bundle"]
-uvicorn = ["uvicorn"]
-mock = ["jsf"]
+[[project.authors]]
+name = "Henning Jacobs"
+email = "henning.jacobs@zalando.de"
 
-[tool.poetry.group.tests.dependencies]
-pre-commit = "~2.21.0"
-pytest = "8.4.2"
-pytest-asyncio = "~0.18.3"
-pytest-cov = "~2.12.1"
+[[project.authors]]
+name = "João Santos"
+email = "joao.santos@zalando.de"
 
-[tool.poetry.group.docs.dependencies]
-sphinx = "5.3.0"
-sphinx_copybutton = "0.5.2"
-sphinx_design = "0.4.1"
-sphinx-rtd-theme = "1.2.0"
-sphinxemoji = "0.2.0"
+[[project.maintainers]]
+name = "Robbe Sneyders"
+email = "robbe.sneyders@gmail.com"
 
-[build-system]
-requires = ["poetry-core>=1.2.0"]
-build-backend = "poetry.core.masonry.api"
+[[project.maintainers]]
+name = "Ruwan Lambrichts"
+email = "ruwan.lambrichts@ml6.eu"
 
-[tool.distutils.bdist_wheel]
-universal = true
+[project.optional-dependencies]
+flask = [
+    "a2wsgi>=1.7",
+    "flask[async]>=2.2",
+]
+swagger-ui = ["swagger-ui-bundle>=1.1.0"]
+uvicorn = ["uvicorn[standard]>=0.17.6"]
+mock = ["jsf>=0.10.0"]
+
+[project.scripts]
+connexion = "connexion.cli:main"
+
+[project.urls]
+Repository = "https://github.com/spec-first/connexion"
+
+[dependency-groups]
+tests = [
+    "pre-commit~=2.21.0",
+    "pytest==9.0.3",
+    "pytest-asyncio~=0.18.3",
+    "pytest-cov~=2.12.1",
+]
+docs = [
+    "sphinx==5.3.0",
+    "sphinx_copybutton==0.5.2",
+    "sphinx_design==0.4.1",
+    "sphinx-rtd-theme==1.2.0",
+    "sphinxemoji==0.3.1",
+]
+ci = [
+    "coveralls>=4.1,<5",
+    "tox>=4.22,<5",
+    "tox-gh-actions>=3,<4",
+    "tox-uv>=1.11,<2",
+]
+
+[tool.uv]
+required-version = ">=0.13.5,<0.14"
+default-groups = ["tests"]
+
+[tool.uv.build-backend]
+module-root = ""
 
 [tool.pytest.ini_options]
 filterwarnings = [
@@ -97,8 +127,39 @@ filterwarnings = [
 ]
 asyncio_mode = "auto"
 
-[tool.isort]
-profile = "black"
+[tool.ruff]
+extend-exclude = [
+    "docs",
+    "*.md",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 137
+
+[tool.ruff.lint.per-file-ignores]
+"connexion/__init__.py" = [
+    "E",
+    "W",
+    "F",
+]
+"tests/**" = [
+    "E",
+    "W",
+    "F",
+]
+"examples/**" = [
+    "E",
+    "W",
+    "F",
+]
 
 [tool.coverage.report]
 exclude_lines = [
@@ -114,3 +175,7 @@ follow_imports = "skip"
 [[tool.mypy.overrides]]
 module = "referencing._core.*"
 follow_imports = "skip"
+
+[build-system]
+requires = ["uv_build>=0.10.9,<0.11.0"]
+build-backend = "uv_build"

@@ -27,20 +27,23 @@ def upload_config_file(run: Any, found: ConfigFile) -> str | None:
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
                 out.write(text)
-            run.log_artifact(
-                ARTIFACT_PREFIX + found.name,
-                path=staged,
-                kind=ArtifactKind.CONFIG_FILE.value,
-                content_type=CONTENT_TYPES.get(found.form) if found.form else None,
-                meta={
-                    "source_path": os.path.abspath(found.path),
-                    "source_sha256": found.sha256,
-                    "format": found.form.value if found.form else None,
-                    "redacted": text != found.text,
-                    # Read at start, never written by the run: not one of its outputs (lineage).
-                    "written_during_run": False,
-                },
-            )
+            from probe.sdk.guard import raise_to_caller
+
+            with raise_to_caller("the config file"):  # a failure is said in the launch's errors (`return` below)
+                run.log_artifact(
+                    ARTIFACT_PREFIX + found.name,
+                    path=staged,
+                    kind=ArtifactKind.CONFIG_FILE.value,
+                    content_type=CONTENT_TYPES.get(found.form) if found.form else None,
+                    meta={
+                        "source_path": os.path.abspath(found.path),
+                        "source_sha256": found.sha256,
+                        "format": found.form.value if found.form else None,
+                        "redacted": text != found.text,
+                        # Read at start, never written by the run: not one of its outputs (lineage).
+                        "written_during_run": False,
+                    },
+                )
         finally:
             try:
                 os.unlink(staged)

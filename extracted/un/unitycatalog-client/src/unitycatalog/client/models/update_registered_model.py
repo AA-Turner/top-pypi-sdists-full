@@ -26,9 +26,10 @@ class UpdateRegisteredModel(BaseModel):
     """
     UpdateRegisteredModel
     """ # noqa: E501
+    owner: Optional[StrictStr] = Field(default=None, description="Username of the new owner. Only a metastore admin can transfer a model to another user.")
     comment: Optional[StrictStr] = Field(default=None, description="User-provided free-form text description.")
     new_name: Optional[StrictStr] = Field(default=None, description="New name for the model.")
-    __properties: ClassVar[List[str]] = ["comment", "new_name"]
+    __properties: ClassVar[List[str]] = ["owner", "comment", "new_name"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -81,6 +82,7 @@ class UpdateRegisteredModel(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "owner": obj.get("owner"),
             "comment": obj.get("comment"),
             "new_name": obj.get("new_name")
         })

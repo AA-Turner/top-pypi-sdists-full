@@ -24,13 +24,8 @@ from starlette.routing import Route
 from langgraph_api import config
 from langgraph_api.auth.langsmith.client import create_client
 from langgraph_api.errors import app_exception_handlers
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
+from langgraph_api.grpc.ops import Runs
 from langgraph_runtime.database import connect
-
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Runs
-else:
-    from langgraph_runtime.ops import Runs
 
 if TYPE_CHECKING:
     from starlette.requests import Request

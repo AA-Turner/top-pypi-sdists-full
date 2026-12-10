@@ -1,13 +1,13 @@
 Metadata-Version: 2.5
 Name: bittensor
-Version: 11.3.8
+Version: 11.3.11
 Summary: A lean Python SDK (import bittensor) and CLI (btcli) for the Bittensor chain.
 Project-URL: Documentation, https://bittensor.com/docs
 Project-URL: Repository, https://github.com/RaoFoundation/subtensor
 Author: RaoFoundation
 License: Apache-2.0
 Requires-Python: <3.15,>=3.10
-Requires-Dist: bittensor-core<0.2.0,>=0.1.10
+Requires-Dist: bittensor-core<0.2.0,>=0.1.17
 Requires-Dist: eth-account<0.14,>=0.13
 Requires-Dist: pyyaml<7,>=6.0
 Requires-Dist: qrcode<9,>=8.0
@@ -431,5 +431,5 @@ python -m codegen.check --names          # every classified error name still exi
 The migrated chain-facing SDK coverage lives in the Rust core e2e suite:
 
 ```bash
-E2E_ENDPOINT=ws://127.0.0.1:9944 cargo test -p bittensor-core --test e2e -- --nocapture
+E2E_ENDPOINT=ws://127.0.0.1:9944 cargo test -p bittensor-core --features pq-prover --test e2e -- --nocapture
 ```

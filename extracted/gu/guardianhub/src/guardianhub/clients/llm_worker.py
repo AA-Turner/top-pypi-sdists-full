@@ -39,6 +39,28 @@ def _activity_time_left() -> Optional[float]:
     return timeout.total_seconds() - elapsed
 
 
+def _falls_back(e: BaseException) -> bool:
+    """A server error or a rate limit (429: the model group's quota, e.g. a provider's tokens per day, 10 Dec) is
+    worth one try on the fallback model; any other client error is the request's own fault."""
+    return isinstance(e, httpx.HTTPStatusError) and (e.response.status_code >= 500 or e.response.status_code == 429)
+
+
+class NoAnswer(RuntimeError):
+    """The model gave no answer the caller's response model can hold; the message says why."""
+
+
+def _default_answer(model: Any, cause: str) -> Any:
+    """The empty answer a caller gets when the model gave none, or, for a model with required fields (Sutram's
+    DispatchManifest, the tactical RiskAnalysisReport), an error naming the real cause. Building that model empty
+    raised 'N validation errors … input_value={}', which hid a 429 behind what read as a bad answer (10 Dec)."""
+    try:
+        if hasattr(model, "model_fields") and "plan" in model.model_fields:
+            return model(plan=[])
+        return model()
+    except ValidationError:
+        raise NoAnswer(f"no {model.__name__} from the model: {cause}") from None
+
+
 def _describe_error(e: BaseException) -> str:
     """httpx timeouts stringify to '', which made retry logs read 'after error: .'"""
     text = str(e)
@@ -217,7 +239,7 @@ class LLMWorker(SovereignBaseClient):
                 return {"choices": [{"message": {"content": "{}"}}]}
             raise
         except httpx.HTTPStatusError as e:
-            if not use_fallback_model and e.response.status_code >= 500:
+            if not use_fallback_model and _falls_back(e):
                 logger.warning(
                     f"LLM request failed with status {e.response.status_code}. Retrying with fallback model..."
                 )
@@ -301,7 +323,7 @@ class LLMWorker(SovereignBaseClient):
             try:
                 response_data = await self._make_llm_request(payload, use_fallback_model=False)
             except Exception as e:
-                if not (isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500):
+                if not _falls_back(e):
                     raise
                 response_data = await self._make_llm_request(payload, use_fallback_model=True)
             obs.end_generation(generation, response_data)
@@ -324,12 +346,14 @@ class LLMWorker(SovereignBaseClient):
                         return resolved_model.model_validate(content)
                     except ValidationError as e:
                         logger.error(f"Response validation failed: {e}")
-                        return resolved_model()
+                        return _default_answer(resolved_model, f"the answer did not fit it ({e})")
 
                 return content or response_data
 
             return response_data
 
+        except NoAnswer:
+            raise
         except Exception as e:
             obs.end_generation(generation, error=f"{type(e).__name__}: {e}")   # None once the request succeeded
             logger.error(f"LLM request failed for LLM URL - {settings.endpoints.LLM_URL} , error : {str(e)}",
@@ -337,9 +361,7 @@ class LLMWorker(SovereignBaseClient):
 
             if resolved_model is not None:
                 logger.warning(f"Returning default {resolved_model.__name__} due to LLM error")
-                if hasattr(resolved_model, 'model_fields') and 'plan' in resolved_model.model_fields:
-                    return resolved_model(plan=[])
-                return resolved_model()
+                return _default_answer(resolved_model, f"the request failed ({_describe_error(e)})")
 
             raise RuntimeError(
                 f"LLM request failed for LLM URL - {settings.endpoints.LLM_URL} , error : {str(e)}") from e

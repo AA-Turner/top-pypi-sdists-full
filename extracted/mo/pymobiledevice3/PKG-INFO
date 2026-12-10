@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymobiledevice3
-Version: 11.74.0
+Version: 11.75.0
 Summary: Pure python3 implementation for working with iDevices (iPhone, etc...)
 Author-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
@@ -41,7 +41,7 @@ Requires-Dist: uvicorn>=0.15.0
 Requires-Dist: wsproto
 Requires-Dist: Pillow
 Requires-Dist: questionary>=2.0.0
-Requires-Dist: ipsw_parser>=1.9.2
+Requires-Dist: ipsw_parser>=1.13.0
 Requires-Dist: ifaddr
 Requires-Dist: hyperframe
 Requires-Dist: qh3<2,>=1.0.0

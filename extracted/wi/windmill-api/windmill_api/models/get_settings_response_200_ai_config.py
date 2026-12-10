@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from ..models.get_settings_response_200_ai_config_context_window_per_model import (
         GetSettingsResponse200AiConfigContextWindowPerModel,
     )
+    from ..models.get_settings_response_200_ai_config_custom_ai_reasoning_levels import (
+        GetSettingsResponse200AiConfigCustomAiReasoningLevels,
+    )
     from ..models.get_settings_response_200_ai_config_custom_prompts import GetSettingsResponse200AiConfigCustomPrompts
     from ..models.get_settings_response_200_ai_config_default_model import GetSettingsResponse200AiConfigDefaultModel
     from ..models.get_settings_response_200_ai_config_free_tier import GetSettingsResponse200AiConfigFreeTier
@@ -39,6 +42,9 @@ class GetSettingsResponse200AiConfig:
         max_tokens_per_model (Union[Unset, GetSettingsResponse200AiConfigMaxTokensPerModel]):
         free_tier (Union[Unset, GetSettingsResponse200AiConfigFreeTier]): Read-only. Present when the workspace has no
             AI provider of its own and is running on Windmill's free tier. Ignored on write.
+        custom_ai_reasoning_levels (Union[Unset, GetSettingsResponse200AiConfigCustomAiReasoningLevels]): Response-only.
+            The reasoning effort levels the Custom AI resource's request_overrides translates, keyed by model id or `*`;
+            null for an entry that translates none.
         model_pricing (Union[Unset, GetSettingsResponse200AiConfigModelPricing]):
         context_window_per_model (Union[Unset, GetSettingsResponse200AiConfigContextWindowPerModel]): Context window in
             tokens per `provider:model`, overriding the built-in table the AI chat uses to decide when to compact its
@@ -66,6 +72,7 @@ class GetSettingsResponse200AiConfig:
     custom_prompts: Union[Unset, "GetSettingsResponse200AiConfigCustomPrompts"] = UNSET
     max_tokens_per_model: Union[Unset, "GetSettingsResponse200AiConfigMaxTokensPerModel"] = UNSET
     free_tier: Union[Unset, "GetSettingsResponse200AiConfigFreeTier"] = UNSET
+    custom_ai_reasoning_levels: Union[Unset, "GetSettingsResponse200AiConfigCustomAiReasoningLevels"] = UNSET
     model_pricing: Union[Unset, "GetSettingsResponse200AiConfigModelPricing"] = UNSET
     context_window_per_model: Union[Unset, "GetSettingsResponse200AiConfigContextWindowPerModel"] = UNSET
     copilot_disabled: Union[Unset, bool] = UNSET
@@ -104,6 +111,10 @@ class GetSettingsResponse200AiConfig:
         if not isinstance(self.free_tier, Unset):
             free_tier = self.free_tier.to_dict()
 
+        custom_ai_reasoning_levels: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = self.custom_ai_reasoning_levels.to_dict()
+
         model_pricing: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.model_pricing, Unset):
             model_pricing = self.model_pricing.to_dict()
@@ -138,6 +149,8 @@ class GetSettingsResponse200AiConfig:
             field_dict["max_tokens_per_model"] = max_tokens_per_model
         if free_tier is not UNSET:
             field_dict["free_tier"] = free_tier
+        if custom_ai_reasoning_levels is not UNSET:
+            field_dict["custom_ai_reasoning_levels"] = custom_ai_reasoning_levels
         if model_pricing is not UNSET:
             field_dict["model_pricing"] = model_pricing
         if context_window_per_model is not UNSET:
@@ -162,6 +175,9 @@ class GetSettingsResponse200AiConfig:
         )
         from ..models.get_settings_response_200_ai_config_context_window_per_model import (
             GetSettingsResponse200AiConfigContextWindowPerModel,
+        )
+        from ..models.get_settings_response_200_ai_config_custom_ai_reasoning_levels import (
+            GetSettingsResponse200AiConfigCustomAiReasoningLevels,
         )
         from ..models.get_settings_response_200_ai_config_custom_prompts import (
             GetSettingsResponse200AiConfigCustomPrompts,
@@ -232,6 +248,15 @@ class GetSettingsResponse200AiConfig:
         else:
             free_tier = GetSettingsResponse200AiConfigFreeTier.from_dict(_free_tier)
 
+        _custom_ai_reasoning_levels = d.pop("custom_ai_reasoning_levels", UNSET)
+        custom_ai_reasoning_levels: Union[Unset, GetSettingsResponse200AiConfigCustomAiReasoningLevels]
+        if isinstance(_custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = UNSET
+        else:
+            custom_ai_reasoning_levels = GetSettingsResponse200AiConfigCustomAiReasoningLevels.from_dict(
+                _custom_ai_reasoning_levels
+            )
+
         _model_pricing = d.pop("model_pricing", UNSET)
         model_pricing: Union[Unset, GetSettingsResponse200AiConfigModelPricing]
         if isinstance(_model_pricing, Unset):
@@ -271,6 +296,7 @@ class GetSettingsResponse200AiConfig:
             custom_prompts=custom_prompts,
             max_tokens_per_model=max_tokens_per_model,
             free_tier=free_tier,
+            custom_ai_reasoning_levels=custom_ai_reasoning_levels,
             model_pricing=model_pricing,
             context_window_per_model=context_window_per_model,
             copilot_disabled=copilot_disabled,

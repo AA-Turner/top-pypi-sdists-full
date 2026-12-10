@@ -5,8 +5,41 @@ import platform
 import struct as _struct
 
 from . import exceptions as ex
-from . import utils
-from ._graphblas import ffi, lib
+
+
+def _old_libomp_error(error):
+    """A clearer ImportError than `error` if a loaded libomp lacks what GraphBLAS needs, or None.
+
+    The macOS wheels share an LLVM OpenMP runtime that is already loaded (see the README), and
+    dyld then fails to load libgraphblas if that runtime lacks an OpenMP function it calls.
+    """
+    import re
+
+    text = str(error)
+    missing = re.search(r"Symbol not found: _(__kmpc_\w+|omp_\w+)", text)
+    if not missing:
+        return None
+    where = re.search(r"Expected in:\s+(?:<[^>]*>\s+)?(.+)", text)
+    loaded = f" ({where[1].strip()})" if where else ""
+    return ImportError(
+        f"Another package already loaded an LLVM OpenMP runtime (libomp) older than LLVM 19"
+        f"{loaded}, which lacks {missing[1]} and so can't serve this build of "
+        "SuiteSparse:GraphBLAS.  Update that libomp (in conda: llvm-openmp>=19), or in a conda "
+        "environment install conda-forge's python-suitesparse-graphblas instead.  If the package "
+        "that loaded it isn't NumPy (which suitesparse_graphblas imports first), importing "
+        "suitesparse_graphblas before that package also works."
+    )
+
+
+try:
+    # utils imports NumPy, then _graphblas, which loads libgraphblas and with it libomp
+    from . import utils
+    from ._graphblas import ffi, lib
+except ImportError as exc:  # pragma: no cover (an import that fails)
+    error = _old_libomp_error(exc)
+    if error is None:
+        raise
+    raise error from exc
 
 _is_osx_arm64 = platform.machine() == "arm64"
 _is_ppc64le = platform.machine() == "ppc64le"
@@ -103,8 +136,9 @@ def initialize(*, blocking=False, memory_manager="numpy"):
         info = lib.GrB_init(blocking)
     else:
         raise ValueError(f'memory_manager argument must be "numpy" or "c"; got: {memory_manager!r}')
+    # Fails only if already initialized (checked above), on bad arguments, or out of memory
     if info != lib.GrB_SUCCESS:
-        raise _error_code_lookup.get(info, RuntimeError)(
+        raise _error_code_lookup.get(info, ex.GraphBLASException)(
             f"Failed to initialize GraphBLAS (info={info})"
         )
     # See: https://github.com/GraphBLAS/python-suitesparse-graphblas/issues/40
@@ -187,9 +221,12 @@ _error_code_lookup = {
     lib.GrB_INDEX_OUT_OF_BOUNDS: ex.IndexOutOfBound,
     lib.GrB_PANIC: ex.Panic,
     lib.GrB_NOT_IMPLEMENTED: ex.NotImplementedException,
+    lib.GrB_ALREADY_SET: ex.AlreadySet,
     # GxB Errors
     lib.GxB_EXHAUSTED: StopIteration,
     lib.GxB_JIT_ERROR: ex.JitError,
+    lib.GxB_GPU_ERROR: ex.GpuError,
+    lib.GxB_OUTPUT_IS_READONLY: ex.OutputIsReadonly,
 }
 GrB_SUCCESS = lib.GrB_SUCCESS
 GrB_NO_VALUE = lib.GrB_NO_VALUE
@@ -238,7 +275,8 @@ def check_status(obj, response_code):
     string = ffi.new("char**")
     error_func(string, obj)
     text = ffi.string(string[0]).decode()
-    raise _error_code_lookup[response_code](text)
+    # A code without a class of its own (one that a newer GraphBLAS adds) raises the base class
+    raise _error_code_lookup.get(response_code, ex.GraphBLASException)(text)
 
 
 class burble:
@@ -266,8 +304,8 @@ class burble:
 
     Example as a context manager:
 
-    >>> with burble():
-    >>>     n = matrix.matrix_nvals(A)
+    >>> with burble:
+    ...     n = matrix.matrix_nvals(A)
       [ GrB_Matrix_nvals
          1.91e-06 sec ]
 
@@ -282,25 +320,25 @@ class burble:
         val_ptr = ffi.new("int32_t*")
         info = lib.GxB_Global_Option_get_INT32(lib.GxB_BURBLE, val_ptr)
         if info != lib.GrB_SUCCESS:
-            raise _error_code_lookup[info](
-                "Failed to get burble status (has GraphBLAS been initialized?"
+            raise _error_code_lookup.get(info, ex.GraphBLASException)(
+                "Failed to get burble status (has GraphBLAS been initialized?)"
             )
-        return val_ptr[0]
+        return bool(val_ptr[0])
 
     def enable(self):
         """Enable diagnostic output"""
         info = lib.GxB_Global_Option_set_INT32(lib.GxB_BURBLE, ffi.cast("int32_t", 1))
         if info != lib.GrB_SUCCESS:
-            raise _error_code_lookup[info](
-                "Failed to enable burble (has GraphBLAS been initialized?"
+            raise _error_code_lookup.get(info, ex.GraphBLASException)(
+                "Failed to enable burble (has GraphBLAS been initialized?)"
             )
 
     def disable(self):
         """Disable diagnostic output"""
         info = lib.GxB_Global_Option_set_INT32(lib.GxB_BURBLE, ffi.cast("int32_t", 0))
         if info != lib.GrB_SUCCESS:
-            raise _error_code_lookup[info](
-                "Failed to disable burble (has GraphBLAS been initialized?"
+            raise _error_code_lookup.get(info, ex.GraphBLASException)(
+                "Failed to disable burble (has GraphBLAS been initialized?)"
             )
 
     def __enter__(self):

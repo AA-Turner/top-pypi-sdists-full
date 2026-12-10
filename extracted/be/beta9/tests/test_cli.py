@@ -9,6 +9,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from beta9 import config as sdk_config
+from beta9 import terminal
 from beta9.cli import database as database_cli
 from beta9.cli import container as container_cli
 from beta9.cli import extraclick
@@ -141,6 +143,62 @@ def test_wrapping_cli_reports_an_image_build_failure_as_json(monkeypatch, capsys
         "code": "ERROR",
         "details": "STEP 2/5: RUN false\nexit status 1",
     }
+
+
+@pytest.fixture
+def secret_create(monkeypatch):
+    """Runs `secret create`, which fails, in a CLI named `beam` with the given feedback command."""
+
+    @click.group(name="secret", cls=extraclick.ClickManagementGroup)
+    def secret():
+        pass
+
+    @secret.command()
+    def create():
+        terminal.error("Secret not created.\nThe name is taken.", hint="Pick another name.")
+
+    def run(feedback_command):
+        monkeypatch.setattr(sdk_config, "_SETTINGS", None)  # put back after the test
+        cli = load_cli(
+            check_config=False,
+            settings=SDKSettings(name="Beam", feedback_command=feedback_command),
+        )
+        cli.register(SimpleNamespace(management=secret))
+        with pytest.raises(SystemExit):
+            cli(args=["secret", "create"], standalone_mode=False)
+
+    return run
+
+
+def test_an_error_ends_with_the_feedback_command(secret_create, capsys):
+    secret_create(lambda: 'beam feedback -m "<what happened>"')
+
+    assert capsys.readouterr().err.splitlines() == [
+        "✗ Secret not created.",
+        "The name is taken.",
+        "  hint: Pick another name.",
+        '  Send feedback about this to the Beam team: beam feedback -m "<what happened>"',
+    ]
+
+
+def test_a_json_error_carries_the_feedback_command(secret_create, capsys, monkeypatch):
+    monkeypatch.setenv("BETA9_JSON", "1")
+
+    secret_create(lambda: 'beam feedback -m "<what happened>"')
+
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "Secret not created.",
+        "code": "ERROR",
+        "details": "The name is taken.",
+        "hint": "Pick another name.",
+        "feedback": 'beam feedback -m "<what happened>"',
+    }
+
+
+def test_an_error_has_no_feedback_command_when_the_cli_gives_none(secret_create, capsys):
+    secret_create(lambda: None)
+
+    assert "feedback" not in capsys.readouterr().err
 
 
 def test_database_kinds_share_one_command_set():

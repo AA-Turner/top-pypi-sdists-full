@@ -4,7 +4,7 @@ Four reads, for the site's admin group over the hosted tools. Every other comman
 credentials (``papyrus --auth iam system ...``) and hands its flags to the command it replaced (``system_cli.py``); ``--help`` on each prints that command's flags.
 """
 from . import tolerant
-from ..command_registry import CLI_ANY, OPERATOR_WRITE, SYSTEM_READ, Former, Group, Verb
+from ..command_registry import CLI_ANY, OPERATOR_WRITE, SYSTEM_READ, Group, Verb
 from ._wrapped import wrapped
 
 GROUP = Group("system", "System & Navigation", "Deployments, costs and site settings.", ("Inspect", "Operate"), {
@@ -21,6 +21,7 @@ GROUP = Group("system", "System & Navigation", "Deployments, costs and site sett
     "analysis": "Corpus analysis profiles, reindex runs and the entity graph.",
     "cyclotron": "Examples and promotion checks for the Cyclotron classifiers.",
     "account": "The AWS account definition: plan, apply and the stacks file.",
+    "newsroom": "Holding a newsroom for a move: refuse every write, then lift the hold.",
     # --- end operator and session groups ---
 }, cli_migrated=True)
 
@@ -69,6 +70,12 @@ OPERATOR_AND_SESSION_VERBS: tuple[Verb, ...] = (
     _wrapped("account", "write-stacks-file", "papyrus.account.cli:write_stacks_file_command", "Write infra/stacks.json, the deployer's config, from the definition.", CLI_ANY, "Operate", writes=False, before_site_checks=True),
     _wrapped("site", "set-google-secrets", "papyrus.operator.site_google_secrets:set_google_secrets_command", "Store a site's Google sign-in client id and secret.", CLI_ANY, "Operate", writes=True, before_site_checks=True),
     _wrapped("site", "check-google-secrets", "papyrus.operator.site_google_secrets:check_google_secrets_command", "Check a site's Google sign-in client id and secret.", CLI_ANY, "Inspect", writes=False, before_site_checks=True),
+    wrapped("system", "hold", "papyrus_content.newsroom_hold_commands:newsroom_hold_command", "Operate", "Hold a newsroom for a move, lift the hold, or say whether it is held.",
+            "Put a newsroom on hold (hold on), lift it (hold off) or report it (hold status). While it is held every write to the backend's tables and buckets is refused with a plain message "
+            "and reading and the public pages keep working; the console shows a banner. Works on any release, because the hold is a Deny statement set from outside the stack. "
+            "Runs on the command line only, with AWS credentials for the site's account (--profile, --expect-account); --outputs stack:NAME names the backend's root stack. Add --help for its flags.",
+            examples=("papyrus system newsroom hold status --outputs stack:amplify-example-main-branch --expect-account ACCOUNT",), sub_noun="newsroom", lane=CLI_ANY, writes=True, note="",
+            before_site_checks=True),
 )
 # --- end operator and session groups ---
 
@@ -139,6 +146,8 @@ VERBS += (
                  f"Usage: [--dry-run] [--json]. Recounts the newsroom summary record from the Corpora, Categories, Concepts, References and Messages the site holds. {_DRY_RUN}", "--dry-run", writes=True),
     _maintenance("content", "backfill-feed-fields", f"{_NEWSROOM}newsroom_backfill_feed_fields", "Write the feed keys on records that predate them.",
                  f"Usage: [--dry-run] [--json]. Run once after the deploy that adds the feeds. {_DRY_RUN} A write needs AWS credentials (papyrus --auth iam); a dry run works signed in.", "--dry-run", writes=True),
+    _maintenance("content", "backfill-public-id-claims", "public_id_claims:backfill_public_id_claims", "Claim the public id of every published Story.",
+                 f"Usage: [--dry-run] [--json]. Writes the PublicIdClaim row of each published Story's public id, computed or pinned, so a publish can refuse an id another Story holds without reading the published Stories. Run once on each site after the deploy that adds the PublicIdClaim table; a clash (two Stories with one public id) is reported and never overwritten, and the command exits 1. {_DRY_RUN}", "--dry-run", writes=True),
     _maintenance("content", "backfill-operational-indexes", f"{_NEWSROOM}newsroom_backfill_operational_indexes", "Write the operational index keys on Assignments and import runs.",
                  f"Usage: [--dry-run] [--json]. Run once after the deploy that adds the indexes. {_DRY_RUN} A write needs AWS credentials (papyrus --auth iam); a dry run works signed in.", "--dry-run", writes=True),
     _maintenance("content", "prune-attachments", f"{_NEWSROOM}newsroom_prune_attachments", "Remove stored payloads whose owner record is gone.",
@@ -170,61 +179,7 @@ VERBS += (
 )
 # --- end remaining editorial groups ---
 
-# --- operator and session groups (PPY-6326a5) ---
-OPERATOR_AND_SESSION_FORMER: tuple[Former, ...] = (
-    Former("analysis", (), "moved to papyrus system analysis; run papyrus system analysis --help."),
-    Former("analysis profiles", ("system analysis list-profiles",)), Former("analysis validate-profiles", ("system analysis validate-profiles",)),
-    Former("analysis reindex-plan", ("system analysis preview-reindex",)), Former("analysis preview-reindex", ("system analysis preview-reindex",)),
-    Former("analysis create-reindex-assignment", ("system analysis create-reindex-assignment",)), Former("analysis run-now", ("system analysis run-profile",)),
-    Former("analysis execute-assignment", ("system analysis run-assignment",)), Former("analysis entity-graph-preflight", ("system analysis check-entity-graph-run",)),
-    Former("analysis graph-artifacts", ("system analysis list-graph-artifacts",)), Former("analysis publish-graph-snapshot", ("system analysis publish-graph-snapshot",)),
-    Former("analysis import-graph-artifact", ("system analysis import-graph-artifact",)), Former("analysis doctor-entity-graph", ("system analysis check-entity-graph",)),
-    Former("analysis test", (), "was removed: it only ran unit tests. Run npm run test:categories or npm run test:identifier-backfill."),
-    Former("cyclotron", (), "moved to papyrus system cyclotron."),
-    Former("cyclotron export-priming", ("system cyclotron export-priming",)), Former("cyclotron export-examples", ("system cyclotron export-examples",)),
-    Former("cyclotron evaluate-promotion", ("system cyclotron evaluate-promotion",)),
-    Former("account", (), "moved to papyrus system account."),
-    Former("account plan", ("system account plan",)), Former("account up", ("system account apply",)), Former("account render", ("system account write-stacks-file",)),
-    Former("site", (), "moved to papyrus system site."),
-    Former("site google-secrets", ("system site set-google-secrets", "system site check-google-secrets")),
-)
 # --- end operator and session groups ---
-
-FORMER: tuple[Former, ...] = OPERATOR_AND_SESSION_FORMER + (
-    Former("ops", (), "is gone. Its commands moved to papyrus system and papyrus knowledge; run papyrus system --help."),
-        Former("ops content publish", ("stories publish",)), Former("ops content unpublish", ("stories unpublish",)), Former("ops content refresh", ("stories refresh-page",)),
-    Former("ops content update-live", ("system pages update-live",)), Former("ops content rerender", ("system pages rerender",)),
-    Former("ops content inspect-page", ("system pages inspect",)), Former("ops content project", ("system pages project",)),
-    Former("ops content renditions", ("system pages create-renditions",)), Former("ops content rebuild", ("system deployments start-rebuild",)),
-    Former("ops content upload-preview", ("system deployments upload-preview",)), Former("ops content publish-gate", ("system config show", "system config set-publish-approval")),
-    Former("ops content inspect", ("system config check-access",)), Former("ops content schema-check", ("system config check-schema",)),
-    Former("ops content list", ("system content list-published",)), Former("ops content seed-edition", ("system content seed-edition",)),
-    Former("ops content backfill-item-body-attachments", ("system content backfill-body-attachments",)),
-    Former("ops content scrub-item-inline-body", ("system content scrub-inline-bodies",)), Former("ops content markus-derive", ("system content derive-markus",)),
-    Former("ops content import-markus", ("system content import-markus",)), Former("ops content export-published", ("system content export-published",)),
-    Former("ops content copy-backend", ("system content copy-backend",)), Former("ops content convert-bodies", ("system content convert-bodies",)),
-    Former("ops content adopt-tenant-data", ("system content adopt-tenant-data",)), Former("ops content backfill-tenant-id", ("system content backfill-tenant-id",)),
-    Former("ops corpora status", ("system corpora status", "system corpora check-local")), Former("ops corpora worker-bootstrap", ("system corpora bootstrap-worker",)),
-    Former("ops corpora sync-from-cloud", ("system corpora sync-from-cloud",)), Former("ops corpora sync-to-cloud", ("system corpora sync-to-cloud",)),
-    Former("ops site copy", ("system site copy",)),
-    Former("ops categories", (), "moved to papyrus knowledge topics; run papyrus knowledge topics --help."),
-    Former("ops relations", ("knowledge concepts import-relation-types", "knowledge concepts backfill-relations", "knowledge concepts list-labels", "knowledge concepts migrate-tags")),
-    Former("ops messages", ("system messages export-legacy-comments", "system messages import-legacy-comments", "system messages scrub-inline-content",
-                                                                                          "system messages backfill-bodies", "system messages backfill-note-bodies", "system messages convert-insights-to-notes")),
-    # --- remaining editorial groups (PPY-e509d3) ---
-    Former("sections recount-summary", ("system content recount-newsroom-summary",)), Former("sections backfill-feed-fields", ("system content backfill-feed-fields",)),
-    Former("sections backfill-operational-indexes", ("system content backfill-operational-indexes",)), Former("sections prune-attachments", ("system content prune-attachments",)),
-    Former("sections repair-message-status", ("system messages repair-status",)),
-    Former("messages", (), "is gone. Its maintenance commands are papyrus system messages; the form submission list and handled marks are papyrus reviews list-submissions and mark-submission-handled."),
-    Former("messages export-legacy-comments", ("system messages export-legacy-comments",)), Former("messages import-legacy-comments", ("system messages import-legacy-comments",)),
-    Former("messages scrub-inline-content", ("system messages scrub-inline-content",)), Former("messages backfill-message-body", ("system messages backfill-bodies",)),
-    Former("messages backfill-note-message-body", ("system messages backfill-note-bodies",)), Former("messages migrate-insights-to-notes", ("system messages convert-insights-to-notes",)),
-    Former("home-page", (), "is gone. Its one command is papyrus system pages write-home-page-snapshot."), Former("home-page snapshot", ("system pages write-home-page-snapshot",)),
-    Former("batch", (), "is gone. Its commands are papyrus system corpora register-catalog-in-batches and enrich-references-in-batches."),
-    Former("batch register-catalog", ("system corpora register-catalog-in-batches",)), Former("batch enrich-references", ("system corpora enrich-references-in-batches",)),
-    Former("publication", (), "is gone. Its one command is papyrus system site create-publication."), Former("publication init", ("system site create-publication",)),
-    # --- end remaining editorial groups ---
-)
 
 
 @tolerant

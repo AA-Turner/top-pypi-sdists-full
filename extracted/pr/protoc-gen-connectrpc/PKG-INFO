@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: protoc-gen-connectrpc
-Version: 0.13.0
+Version: 0.14.0
 Summary: Code generator for Connect RPC
 Keywords: code-generation,compiler,connect,connect-protocol,connect-py,connect-rpc,connectrpc,plugin,protobuf,protoc,protocol-buffers,rpc
 License-Expression: Apache-2.0
@@ -21,7 +21,8 @@ Classifier: Programming Language :: Python :: Free Threading
 Classifier: Topic :: Software Development :: Code Generators
 Classifier: Topic :: Software Development :: Compilers
 Classifier: Topic :: System :: Networking
-Requires-Dist: protobuf-py>=0.6.0
+Requires-Dist: connectrpc==0.14.0
+Requires-Dist: protobuf-py>=0.7.0
 Maintainer: Anuraag Agrawal, Spencer Nelson, Stefan VanBuren, Yasushi Itoh
 Maintainer-email: Anuraag Agrawal <anuraaga@gmail.com>, Spencer Nelson <spencer@firetiger.com>, Stefan VanBuren <stefan@vanburen.xyz>, Yasushi Itoh <i2y.may.roku@gmail.com>
 Requires-Python: >=3.11

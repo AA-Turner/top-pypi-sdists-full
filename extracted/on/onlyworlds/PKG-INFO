@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: onlyworlds
-Version: 0.169.0
+Version: 0.169.2
 Summary: OnlyWorlds for Python: the world folder format (read, write, push) and a client for the v2 API.
 Project-URL: Homepage, https://docs.onlyworlds.com/docs/development/python
 Project-URL: Source, https://github.com/OnlyWorlds/python-sdk

@@ -25,6 +25,7 @@ from django.core import mail
 from django.db import models
 from django.utils.html import conditional_escape
 from django.utils.safestring import mark_safe
+from django_fsm.utils import DEFAULT, MARKER  # noqa: F401
 
 __all__ = ("has_object_perm", "viewprop", "DEFAULT", "first_not_default")
 
@@ -32,22 +33,6 @@ __all__ = ("has_object_perm", "viewprop", "DEFAULT", "first_not_default")
 T = TypeVar("T")
 TCallable = TypeVar("TCallable", bound=Callable[..., Any])
 
-
-class MARKER(object):
-    def __init__(self, marker: str):
-        self.marker = marker
-
-    def __iter__(self):
-        return iter(())
-
-    def __repr__(self):
-        return self.marker
-
-    def __lt__(self, other) -> bool:
-        return self.marker < str(other)
-
-
-DEFAULT = MARKER("DEFAULT")
 
 IS_DEV = settings.DEBUG or not hasattr(mail, "outbox")  # DEBUG or test mode
 
@@ -226,10 +211,16 @@ def get_object_data(obj: models.Model) -> Iterator[Tuple[models.Field, str, Any]
     object.
 
     """
+    # imported here, the module is loaded before the app registry is ready
+    from django.contrib.auth.base_user import AbstractBaseUser
+
     for field in obj._meta.fields:
         if isinstance(field, models.AutoField):
             continue
         elif field.auto_created:
+            continue
+        elif isinstance(obj, AbstractBaseUser) and field.name == "password":
+            # never display a password hash
             continue
         else:
             choice_display_attr = "get_{}_display".format(field.name)

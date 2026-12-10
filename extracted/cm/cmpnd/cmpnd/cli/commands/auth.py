@@ -11,6 +11,7 @@ from typing import Any
 from .. import api_client, credentials
 
 _NOTIFICATION_SETTINGS = "/api/v1/auth/notification-settings"
+_NOTIFICATION_EMAIL = "/api/v1/auth/notification-email"
 _TERMS = "/api/v1/auth/terms"
 
 
@@ -37,6 +38,16 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     update.add_argument("topic", help="Topic, from `cmpnd auth notifications list`")
     update.add_argument("--email", choices=("on", "off"), required=True, help="Whether you get the topic's email")
     update.set_defaults(func=handle_notifications_update)
+    # Notification email goes to one of your verified addresses. Account mail
+    # always goes to the address you sign in with.
+    email = nsub.add_parser(
+        "email",
+        help="Show where your notification email goes, or send it to another of your verified addresses",
+    )
+    email.add_argument(
+        "address", nargs="?", help="One of the verified addresses `cmpnd auth notifications email` lists"
+    )
+    email.set_defaults(func=handle_notifications_email)
 
     # The Terms of Service you agree to when you use the platform.
     terms = sub.add_parser("terms", help="Show the Terms of Service and whether you accepted them, or accept them")
@@ -69,6 +80,13 @@ def handle_notifications_update(client: api_client.ApiClient, args: argparse.Nam
     """Turn email for one topic on or off for you."""
     topic = urllib.parse.quote(args.topic, safe="")
     return client.put(f"{_NOTIFICATION_SETTINGS}/{topic}", json={"email": args.email == "on"})
+
+
+def handle_notifications_email(client: api_client.ApiClient, args: argparse.Namespace) -> Any:
+    """Show where your notification email goes, or send it to another verified address."""
+    if args.address is None:
+        return client.get(_NOTIFICATION_EMAIL)
+    return client.put(_NOTIFICATION_EMAIL, json={"address": args.address})
 
 
 def handle_terms(client: api_client.ApiClient, _args: Any) -> Any:

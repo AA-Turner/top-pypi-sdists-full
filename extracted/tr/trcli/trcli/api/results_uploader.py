@@ -75,8 +75,13 @@ class ResultsUploader(ProjectBasedClient):
 
         added_sections = None
         added_test_cases = None
-        if not all_cases_have_ids:
-            # NOTE: must NOT be gated behind `self.environment.auto_creation_response` here.
+        # auto_creation_response: True (-y) = create, None (no flag) = prompt, False (-n) = never create.
+        # It must NOT be gated on truthiness (that would hide the prompt when no flag is given), but with
+        # -n we must skip section/case creation entirely instead of treating the answer as a failure.
+        auto_creation_allowed = self.environment.auto_creation_response is not False
+        if not all_cases_have_ids and not auto_creation_allowed:
+            self.environment.vlog("Auto-creation disabled (-n) - skipping section/case creation")
+        if not all_cases_have_ids and auto_creation_allowed:
             added_sections, result_code = self.add_missing_sections(self.project.project_id)
             if result_code == -1:
                 revert_logs = self.rollback_changes(

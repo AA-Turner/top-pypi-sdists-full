@@ -204,7 +204,7 @@ def _has_unresolved_pass_k(request: EvaluatorRequest) -> bool:
 
 
 def _to_evaluator_request(evaluator: Evaluator) -> EvaluatorRequest:
-    # Metric semantics travel as first-class per-evaluator columns (OBS-2059); the goal is sent
+    # Metric semantics travel as first-class per-evaluator columns; the goal is sent
     # as-is (no more mirroring direction onto goal.direction — Compare reads Evaluator.direction).
     return EvaluatorRequest(
         name=evaluator.name,

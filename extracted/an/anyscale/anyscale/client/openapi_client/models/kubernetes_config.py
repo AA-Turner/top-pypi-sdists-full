@@ -36,17 +36,19 @@ class KubernetesConfig(object):
         'anyscale_operator_iam_identity': 'str',
         'zones': 'list[str]',
         'redis_endpoint': 'str',
-        'custom_image_registry': 'str'
+        'custom_image_registry': 'str',
+        'disable_runtime_downloads': 'bool'
     }
 
     attribute_map = {
         'anyscale_operator_iam_identity': 'anyscale_operator_iam_identity',
         'zones': 'zones',
         'redis_endpoint': 'redis_endpoint',
-        'custom_image_registry': 'custom_image_registry'
+        'custom_image_registry': 'custom_image_registry',
+        'disable_runtime_downloads': 'disable_runtime_downloads'
     }
 
-    def __init__(self, anyscale_operator_iam_identity=None, zones=None, redis_endpoint=None, custom_image_registry=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, anyscale_operator_iam_identity=None, zones=None, redis_endpoint=None, custom_image_registry=None, disable_runtime_downloads=None, local_vars_configuration=None):  # noqa: E501
         """KubernetesConfig - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -56,6 +58,7 @@ class KubernetesConfig(object):
         self._zones = None
         self._redis_endpoint = None
         self._custom_image_registry = None
+        self._disable_runtime_downloads = None
         self.discriminator = None
 
         if anyscale_operator_iam_identity is not None:
@@ -66,6 +69,8 @@ class KubernetesConfig(object):
             self.redis_endpoint = redis_endpoint
         if custom_image_registry is not None:
             self.custom_image_registry = custom_image_registry
+        if disable_runtime_downloads is not None:
+            self.disable_runtime_downloads = disable_runtime_downloads
 
     @property
     def anyscale_operator_iam_identity(self):
@@ -158,6 +163,29 @@ class KubernetesConfig(object):
         """
 
         self._custom_image_registry = custom_image_registry
+
+    @property
+    def disable_runtime_downloads(self):
+        """Gets the disable_runtime_downloads of this KubernetesConfig.  # noqa: E501
+
+        When true, pods on this resource load Anyscale's dataplane dependencies from container images in the pod's registry instead of downloading them at startup.  # noqa: E501
+
+        :return: The disable_runtime_downloads of this KubernetesConfig.  # noqa: E501
+        :rtype: bool
+        """
+        return self._disable_runtime_downloads
+
+    @disable_runtime_downloads.setter
+    def disable_runtime_downloads(self, disable_runtime_downloads):
+        """Sets the disable_runtime_downloads of this KubernetesConfig.
+
+        When true, pods on this resource load Anyscale's dataplane dependencies from container images in the pod's registry instead of downloading them at startup.  # noqa: E501
+
+        :param disable_runtime_downloads: The disable_runtime_downloads of this KubernetesConfig.  # noqa: E501
+        :type: bool
+        """
+
+        self._disable_runtime_downloads = disable_runtime_downloads
 
     def to_dict(self):
         """Returns the model properties as a dict"""

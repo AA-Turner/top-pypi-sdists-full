@@ -27,7 +27,7 @@ from sklearn.mixture import GaussianMixture, BayesianGaussianMixture
 from sklearn.multioutput import MultiOutputClassifier
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.pipeline import Pipeline
-from sklearn.svm import LinearSVC, NuSVC, SVC
+from sklearn.svm import LinearSVC, NuSVC, OneClassSVM, SVC
 
 try:
     from sklearn.compose import ColumnTransformer
@@ -47,6 +47,7 @@ except ImportError:
 from ._supported_operators import _get_sklearn_operator_name, cluster_list, outlier_list
 from ._supported_operators import sklearn_classifier_list, sklearn_operator_name_map
 from .common._container import SklearnModelContainerNode
+from .common import _registration
 from .common._registration import _converter_pool, _shape_calculator_pool
 from .common._topology import Topology, Variable
 from .common.data_types import (
@@ -60,7 +61,6 @@ from .common.data_types import (
     guess_tensor_type,
 )
 from .common.utils import get_column_indices
-from .common.utils_checking import check_signature
 from .common.utils_classifier import get_label_classes
 from .common.utils_sklearn import _process_options
 from .sklapi import CastTransformer
@@ -87,6 +87,7 @@ def _fetch_input_slice(scope, inputs, column_indices):
         isinstance(inputs[0].type, TensorType)
         and len(inputs[0].type.shape) == 2
         and inputs[0].type.shape[1] == len(column_indices)
+        and all(i == index for i, index in enumerate(column_indices))
     ):
         # No need to extract.
         return inputs
@@ -197,7 +198,7 @@ def _parse_sklearn_simple_model(scope, model, inputs, custom_parsers=None, alias
         this_operator.outputs.append(label_variable)
         this_operator.outputs.append(score_tensor_variable)
 
-    elif type(model) in {IsolationForest, LocalOutlierFactor}:
+    elif type(model) in {IsolationForest, LocalOutlierFactor, OneClassSVM}:
         label_variable = scope.declare_local_variable("label", Int64TensorType())
         score_tensor_variable = scope.declare_local_variable(
             "scores", guess_tensor_type(inputs[0].type)
@@ -272,6 +273,10 @@ def _parse_sklearn_simple_model(scope, model, inputs, custom_parsers=None, alias
                 out_names = None
             this_operator.feature_names_out_ = out_names
         input_type = guess_tensor_type(inputs[0].type)
+        if alias == "SklearnKBinsDiscretizer" and model.dtype is not None:
+            input_type = (
+                DoubleTensorType() if model.dtype == np.float64 else FloatTensorType()
+            )
         variable = scope.declare_local_variable("variable", input_type)
         this_operator.outputs.append(variable)
 
@@ -374,6 +379,10 @@ def _parse_sklearn_column_transformer(scope, model, inputs, custom_parsers=None)
             )
         elif isinstance(column_indices, (int, str)):
             column_indices = [column_indices]
+        elif all(isinstance(i, (bool, np.bool_)) for i in column_indices):
+            column_indices = [
+                i for i, selected in enumerate(column_indices) if selected
+            ]
         names = get_column_indices(column_indices, inputs, multiple=True)
 
         # Skip transforms which apply to no columns at all
@@ -536,8 +545,11 @@ def _apply_zipmap(zipmap_options, scope, model, input_type, probability_tensor):
 
 def _parse_sklearn_classifier(scope, model, inputs, custom_parsers=None):
     options = scope.get_options(model, dict(zipmap=True))
+    svc_no_probability = model.__class__ in [NuSVC, SVC] and getattr(
+        model, "probability", False
+    ) in [False, "deprecated"]
     no_zipmap = (isinstance(options["zipmap"], bool) and not options["zipmap"]) or (
-        model.__class__ in [NuSVC, SVC] and not model.probability
+        svc_no_probability
     )
     probability_tensor = _parse_sklearn_simple_model(
         scope, model, inputs, custom_parsers=custom_parsers
@@ -714,6 +726,48 @@ def _parse_sklearn(scope, model, inputs, custom_parsers=None, alias=None):
             scope, model, inputs, custom_parsers=custom_parsers
         )
     return outputs
+
+
+def parse_sklearn_submodel(scope, model, inputs, custom_parsers=None, alias=None):
+    """
+    Public API to parse a sub-model (inner estimator) within a custom
+    meta-estimator parser registered via
+    :func:`update_registered_parser <skl2onnx.update_registered_parser>`.
+
+    This is a delegate function. It does nothing but invokes the
+    correct parsing function according to the input model's type.
+    Use this function inside a custom parser to recursively parse
+    the inner estimators of a meta-estimator.
+
+    :param scope: Scope object
+    :param model: A scikit-learn object (e.g., OneHotEncoder
+        and LogisticRegression)
+    :param inputs: A list of variables
+    :param custom_parsers: parsers determines which outputs is expected
+        for which particular task, default parsers are defined for
+        classifiers, regressors, pipeline but they can be rewritten,
+        *custom_parsers* is a dictionary ``{ type: fct_parser(scope,
+        model, inputs, custom_parsers=None) }``
+    :param alias: alias of the model (None if based on the model class)
+    :return: The output variables produced by the input model
+
+    Example usage inside a custom meta-estimator parser::
+
+        from skl2onnx import update_registered_parser, parse_sklearn_submodel
+
+        def my_meta_estimator_parser(scope, model, inputs, custom_parsers=None):
+            # parse the inner estimator recursively
+            inner_outputs = parse_sklearn_submodel(
+                scope, model.inner_estimator_, inputs,
+                custom_parsers=custom_parsers
+            )
+            return inner_outputs
+
+        update_registered_parser(MyMetaEstimator, my_meta_estimator_parser)
+    """
+    return _parse_sklearn(
+        scope, model, inputs, custom_parsers=custom_parsers, alias=alias
+    )
 
 
 def parse_sklearn(scope, model, inputs, custom_parsers=None, final_types=None):
@@ -903,11 +957,16 @@ def update_registered_parser(model, parser_fct):
 
     :param model: model class
     :param parser_fct: parser, signature is the same as
-        :func:`parse_sklearn <skl2onnx._parse.parse_sklearn>`
+        :func:`parse_sklearn <skl2onnx._parse.parse_sklearn>`.
+        To recursively parse inner (sub) estimators from within a
+        custom parser, use the public API
+        :func:`parse_sklearn_submodel
+        <skl2onnx.parse_sklearn_submodel>`.
     """
-    check_signature(parser_fct, _parse_sklearn_classifier)
-    sklearn_parsers_map[model] = parser_fct
+    _registration.register_parser(model, parser_fct)
 
 
 # registered parsers
-sklearn_parsers_map = build_sklearn_parsers_map()
+_registration._default_classifier_parser = _parse_sklearn_classifier
+sklearn_parsers_map = _registration._parser_pool
+sklearn_parsers_map.update(build_sklearn_parsers_map())

@@ -301,6 +301,7 @@ def parse_specifier_for_install(package_spec: str, pip_args: list[str]) -> tuple
                     src/ directory.
                     """,
                     subsequent_indent=" " * 4,
+                    stream=sys.stderr,
                 )
             )
             arguments = filtered
@@ -312,6 +313,7 @@ def parse_specifier_for_install(package_spec: str, pip_args: list[str]) -> tuple
 
 
 def _parse_specifier(package_spec: str, *, base: Path | None = None) -> _ParsedPackage:
+    _reject_blank(package_spec)
     # match pip's PyPI precedence by checking local paths only for names that PyPI rejects
     if (valid_pep508 := _requirement(package_spec)) is not None:
         if not _is_archive_name(valid_pep508.name):
@@ -341,6 +343,13 @@ def _parse_specifier(package_spec: str, *, base: Path | None = None) -> _ParsedP
         raise PipxError(msg)
 
     return _parse_local_path(package_spec, base)
+
+
+def _reject_blank(package_spec: str) -> None:
+    # Path("") is the working directory, so an empty spec would install whatever project it holds
+    if not package_spec.strip():
+        msg = f"Unable to parse package spec: {package_spec!r}"
+        raise PipxError(msg)
 
 
 def _requirement(package_spec: str) -> Requirement | None:
@@ -432,6 +441,9 @@ def _parse_local_path(package_spec: str, base: Path | None) -> _LocalPath:
         separator: Final[str] = os.sep if split_path_extras(str(resolved))[1] and resolved.is_dir() else ""
         return _LocalPath(path=f"{resolved}{separator}{package_extras_str}")
 
+    if "/" in package_path_str or os.sep in package_path_str or Path(package_path_str).drive:
+        msg = f"{redact_url_credentials(package_path_str)} does not exist"
+        raise PipxError(msg)
     msg = f"Unable to parse package spec: {redact_url_credentials(package_spec)}"
     raise PipxError(msg)
 
@@ -449,6 +461,7 @@ def _parsed_package_to_package_or_url(parsed_package: _ParsedPackage, *, remove_
                         information.
                         """,
                         subsequent_indent=" " * 4,
+                        stream=sys.stderr,
                     )
                 )
             package_or_url = _package_or_url_from_pep508(
@@ -1552,11 +1565,12 @@ def reject_relative_snapshot_config_paths(pip_args: list[str]) -> None:
 
 
 def validate_uv_local_source(spec: str) -> None:
-    """Refuse local package paths that uv can read as a fragment.
+    """Refuse blank specifications and local package paths that uv can read as a fragment.
 
     :param spec: the package specification to pass to uv.
-    :raises PipxError: when a local package path contains a literal hash.
+    :raises PipxError: when the specification is blank or a local package path contains a literal hash.
     """
+    _reject_blank(spec)
     if "#" not in spec and "%23" not in spec:
         return
     try:
@@ -2054,17 +2068,49 @@ def _split_index_options(
 
 
 def changeable_advice(location: Path) -> str:
-    """Explain how to stop other accounts from changing a pipx location.
+    """Suggest how to make a path pass the pipx trust check.
 
     :param location: the location another account can change.
     :returns: the sentences to append to an error about it.
     """
+    if (temp_variable := _ci_temp_variable(location)) is not None:
+        return (
+            f"Another account can change {location}. Set PIPX_HOME to a private directory under ${temp_variable} "
+            "for this job. To install apps, set PIPX_BIN_DIR to a private directory and add it to PATH. "
+            "See https://pipx.pypa.io/latest/how-to/troubleshoot.html#pipx-on-ci."
+        )
+
+    if (
+        sys.platform == "linux"
+        and os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("HOME") == "/github/home"
+        and location.is_relative_to("/github/home")
+        and os.geteuid() == 0
+    ):
+        return (
+            f"pipx rejected the permissions on {location}. Set PIPX_HOME to a private directory in the container. "
+            "See https://pipx.pypa.io/latest/how-to/troubleshoot.html#pipx-in-containers."
+        )
+
     if (command := write_access_fix(location)) is None:
         return f"Another account can change {location}. Set PIPX_HOME to a directory only you can change."
     return (
-        f"Another account can change {location}. Remove that access with `{command}`, "
+        f"pipx rejected the write permissions on {location}. It checks each path component because a private parent "
+        f"only restricts access through that directory. Remove group and other write access with `{command}`, "
         "or set PIPX_HOME to a directory only you can change."
     )
+
+
+def _ci_temp_variable(location: Path) -> str | None:
+    if os.environ.get("PIPX_HOME") != "/opt/pipx" or not (
+        location == Path("/opt") or location.is_relative_to("/opt/pipx")
+    ):
+        return None
+    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and os.environ.get("RUNNER_TEMP"):
+        return "RUNNER_TEMP"
+    if os.environ.get("TF_BUILD") == "True" and os.environ.get("AGENT_TEMPDIRECTORY"):
+        return "AGENT_TEMPDIRECTORY"
+    return None
 
 
 def write_access_fix(location: Path) -> str | None:
@@ -2268,6 +2314,7 @@ def fix_package_name(package_or_url: str, package_name: str) -> str:
                 Using {package_name!r}.
                 """,
                 subsequent_indent=" " * 4,
+                stream=sys.stderr,
             )
         )
     package_req.name = package_name

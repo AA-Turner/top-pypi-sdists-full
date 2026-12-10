@@ -39,7 +39,7 @@ class ProjectBasedClient:
         proxy_user = self.environment.proxy_user
 
         # Generate uploader metadata
-        uploader_metadata = APIClient.build_uploader_metadata(version=trcli.__version__)
+        uploader_metadata = APIClient.build_uploader_metadata(version=trcli.__version__, environment=self.environment)
 
         # Build client configuration
         client_kwargs = {

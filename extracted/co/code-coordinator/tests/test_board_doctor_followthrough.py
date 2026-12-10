@@ -631,8 +631,8 @@ def test_config_parses_followthrough_switches() -> None:
         _parse_board_doctor({"followthrough_cap": 0})
     with pytest.raises(ConfigError):
         _parse_board_doctor({"followthrough": "yes"})
-    assert _parse_board_doctor_repo_config(None, 0).followthrough is False
-    assert _parse_board_doctor_repo_config({"followthrough": True}, 0).followthrough is True
+    assert _parse_board_doctor_repo_config(None, 0).followthrough is True
+    assert _parse_board_doctor_repo_config({"followthrough": False}, 0).followthrough is False
     with pytest.raises(ConfigError):
         _parse_board_doctor_repo_config({"followthrough": 1}, 0)
 
@@ -1076,7 +1076,11 @@ class TestGitHubFollowThroughWriterReadBack:
         monkeypatch.setattr("coord.github_ops.add_sub_issue", fake.add_sub_issue)
         monkeypatch.setattr("coord.github_ops.get_issue_parent", lambda repo, number: None)
         sleeps: list[float] = []
-        writer = ft.GitHubFollowThroughWriter(sleep=sleeps.append)
+        # Final long-shot confirm disabled (#4368) — this test is about the
+        # fast loop's own exhaustion, covered separately below.
+        writer = ft.GitHubFollowThroughWriter(
+            sleep=sleeps.append, final_confirm_delay_seconds=0,
+        )
 
         # #4215: 5 attempts (was 3) — the live incident this guards against
         # still read unlinked after 3.
@@ -1084,6 +1088,52 @@ class TestGitHubFollowThroughWriterReadBack:
             writer.add_child("acme/api", epic=50, child=500, after=())
 
         assert sleeps == [1.0, 2.0, 3.0, 4.0]
+
+    def test_add_child_final_confirm_catches_a_slow_link_after_fast_loop_exhausts(
+        self, monkeypatch,
+    ) -> None:
+        """#4368 incident: the fast read-back loop (~10s) exhausts without
+        seeing the link, but the write genuinely succeeded — confirmed
+        correct minutes later. One more fresh read after a much longer
+        pause must catch it instead of reporting `write-failed`."""
+        fake = _FakeGithubOps()
+        monkeypatch.setattr("coord.github_ops.add_sub_issue", fake.add_sub_issue)
+        calls = {"n": 0}
+
+        def slow_get_parent(repo, number):
+            calls["n"] += 1
+            # Unlinked for every fast-loop attempt (5), confirmed only on
+            # the final long-shot read.
+            if calls["n"] <= 5:
+                return None
+            return fake.get_issue_parent(repo, number)
+
+        monkeypatch.setattr("coord.github_ops.get_issue_parent", slow_get_parent)
+        sleeps: list[float] = []
+        writer = ft.GitHubFollowThroughWriter(
+            sleep=sleeps.append, final_confirm_delay_seconds=120.0,
+        )
+
+        writer.add_child("acme/api", epic=50, child=500, after=())
+
+        assert fake.parents[500] == 50
+        assert sleeps == [1.0, 2.0, 3.0, 4.0, 120.0]
+
+    def test_add_child_final_confirm_also_exhausted_raises_with_detail(
+        self, monkeypatch,
+    ) -> None:
+        fake = _FakeGithubOps()
+        monkeypatch.setattr("coord.github_ops.add_sub_issue", fake.add_sub_issue)
+        monkeypatch.setattr("coord.github_ops.get_issue_parent", lambda repo, number: None)
+        sleeps: list[float] = []
+        writer = ft.GitHubFollowThroughWriter(
+            sleep=sleeps.append, final_confirm_delay_seconds=120.0,
+        )
+
+        with pytest.raises(RuntimeError, match=r"after 5 read-back attempts.*120s pause"):
+            writer.add_child("acme/api", epic=50, child=500, after=())
+
+        assert sleeps == [1.0, 2.0, 3.0, 4.0, 120.0]
 
     def test_add_child_duplicate_link_error_with_a_confirmed_link_is_success(
         self, monkeypatch,
@@ -1421,9 +1471,10 @@ integer line index is public.
 
 
 def _fake_upstream_outcome(repo="quadraui", title="Expose per-pane scroll offsets",
-                            number=9001, status="filed", detail=""):
+                            number=9001, status="filed", detail="", parked=False):
     gap = SimpleNamespace(repo=repo, title=title)
-    return SimpleNamespace(gap=gap, status=status, number=number, detail=detail)
+    return SimpleNamespace(gap=gap, status=status, number=number, detail=detail,
+                            parked=parked)
 
 
 def test_upstream_blocked_partial_parks_without_closing() -> None:
@@ -1543,6 +1594,36 @@ def test_upstream_gap_not_a_gap_parked_counts_as_resolved() -> None:
     [(number, comment)] = writer.comments
     assert number == 101
     assert "not-a-gap" in comment
+
+
+def test_upstream_gap_not_a_gap_unparked_still_counts_as_resolved() -> None:
+    """quadrafiles#73 (#4367): a `"not-a-gap"` outcome whose SEPARATE
+    drive-queue park came back ``parked=False`` is still a legitimate
+    resolution, not a failure. ``parked`` reflects
+    `coord.upstream_gaps._park_queue_row`'s own no-op for a row that is
+    already `merged-partial` — the only shape `run_followthrough` ever
+    calls this for — not whether the gap was actually verified not real.
+    Requiring it here previously reported `ACTION_UPSTREAM_PARK_FAILED`
+    forever for a gap verified not-a-gap (already on quadraui@develop,
+    unreleased) with nothing left to file or link."""
+    outcome = _fake_upstream_outcome(status="not-a-gap", number=None,
+                                      detail="already on quadraui@develop, unreleased",
+                                      parked=False)
+
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [outcome]
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION),
+        plan={},
+        process_upstream_gaps=fake_process,
+    )
+    assert disp.action == ft.ACTION_UPSTREAM_PARKED
+    assert writer.closed == []
+    [(number, comment)] = writer.comments
+    assert number == 101
+    assert "not-a-gap" in comment
+    assert sinks.records and sinks.records[0]["action"] == ft.ACTION_UPSTREAM_PARKED
 
 
 class TestUpstreamParkedKeys:

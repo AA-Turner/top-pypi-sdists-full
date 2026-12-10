@@ -3,9 +3,8 @@ import datetime
 import math
 import re
 
-from aionefit import NefitCore
-
 from .. import fhem, generic, utils
+from .nefit_core import NefitCore
 
 
 class nefit(generic.FhemModule):
@@ -34,7 +33,7 @@ class nefit(generic.FhemModule):
     async def Define(self, hash, args, argsh):
         await super().Define(hash, args, argsh)
         self._errors.track_connection(hash)
-        
+
         attr_config = {
             "interval": {
                 "default": 900,
@@ -425,7 +424,7 @@ class nefit(generic.FhemModule):
             self._nefit_client.no_content_callback = self.no_content_callback
             self._nefit_client.session_end_callback = self.session_end_callback
 
-        await self._nefit_client.connect()
+        self._nefit_client.connect()
         await self._nefit_client.xmppclient.connected_event.wait()
         self._connected = True
 
@@ -461,7 +460,7 @@ class nefit(generic.FhemModule):
                 self._errors.success()
             except Exception:
                 self._errors.failed("Failed to request readings")
-            await asyncio.sleep(self._attr_interval)
+            await self._errors.wait(self._attr_interval)
 
     async def update_dayassunday(self, day=None):
         if day is None:
@@ -484,6 +483,6 @@ class nefit(generic.FhemModule):
         client = getattr(self, "_nefit_client", None)
         if client is not None:
             try:
-                await client.disconnect()
+                client.disconnect()
             except Exception:
                 self.logger.exception("Failed to disconnect")

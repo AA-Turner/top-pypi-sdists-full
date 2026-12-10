@@ -105,7 +105,14 @@ def test_legacy_application_patch_has_both_variants():
 
 
 def _snake(name):
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+    s = re.sub(r"[\s-]+", "_", name.strip())
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", s).lower()
+
+
+def _pascal(name):
+    return "".join(
+        part[0].upper() + part[1:] for part in re.split(r"[\s_-]+", name) if part
+    )
 
 
 def test_every_patch_with_both_media_types_has_variants():
@@ -122,7 +129,7 @@ def test_every_patch_with_both_media_types_has_variants():
             seen += 1
             tag = operation["tags"][0]
             module = importlib.import_module(f"agilicus_api.api.{_snake(tag)}_api")
-            service = getattr(module, f"{tag}Api")(ApiClient())
+            service = getattr(module, f"{_pascal(tag)}Api")(ApiClient())
             operation_id = operation["operationId"]
             assert hasattr(service, f"{operation_id}_merge"), operation_id
             assert hasattr(service, f"{operation_id}_json"), operation_id

@@ -152,6 +152,9 @@ class CoreMixin:
         #: state dir, flock ENOSYS). `_enqueue`'s bool is discarded by `write()`, so without this a
         #: caller cannot tell "queued" from "lost". Monotonic, THIS process only; snapshot around a write.
         self.dropped_writes = 0
+        #: Writes the outbox refused for good before queueing them (another run's under a run token), counted
+        #: here as they happen; `lost_writes` also counts dead letters a delivery poll finds later.
+        self.refused_writes = 0
         #: Writes sent straight to the server: outbox volume under its free-space floor, nothing queued (plan 1.5). Reported at `finish()`.
         self.direct_sends = 0
         #: Requests set aside by `discard_delivery` before delivery; reported as `discarded`.
@@ -252,7 +255,7 @@ class CoreMixin:
                 # registering, which waits on a held lock: a start stalled on NFS says why.
                 warn_if_on_network_drive(self.journal.dir)
             try:
-                self.journal.register_producer(producer_id, role=surface)
+                self.journal.register_producer(producer_id, role=surface, is_named=bool(override))
             except Exception:  # noqa: BLE001 -- accounting must never block writes
                 pass
         self._auto_drain = (

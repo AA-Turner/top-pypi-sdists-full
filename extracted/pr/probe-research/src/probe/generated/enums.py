@@ -2069,6 +2069,15 @@ class OccupantKind(StrEnum):
     allocation = 'allocation'
 
 
+class OnSlugTaken(StrEnum):
+    """
+    What a create does when the caller's run slug is taken (D29).
+    """
+
+    refuse = 'refuse'
+    next_free = 'next_free'
+
+
 class OnboardingFlow(StrEnum):
     create_team = 'create_team'
     join_team = 'join_team'
@@ -3297,6 +3306,7 @@ class SummaryRefusalCode(StrEnum):
     page_refused = 'page_refused'
     script_refused = 'script_refused'
     series_refused = 'series_refused'
+    series_not_known_yet = 'series_not_known_yet'
     no_chart = 'no_chart'
     body = 'body'
 
@@ -3586,6 +3596,27 @@ class Via(StrEnum):
 
     whole = 'whole'
     name = 'name'
+
+
+class VisualsOrigin(StrEnum):
+    """
+    Where an experiment section's list came from: a recorder's list read live (`recipe`), numbers the
+    lane stored (`stored`), or the server's own final-values table when no one set a list (`default`).
+    """
+
+    recipe = 'recipe'
+    stored = 'stored'
+    default = 'default'
+
+
+class VisualsRefusalCode(StrEnum):
+    """
+    The 422 `code`s of `PUT .../visuals` (`visuals/router.py`). A queued write tells them apart (`op_handler.py`):
+    a broken rule is refused again as sent; a name not known yet may pass once queued runs or metrics land.
+    """
+
+    visuals_refused = 'visuals_refused'
+    visuals_not_known_yet = 'visuals_not_known_yet'
 
 
 class VisualsState(StrEnum):

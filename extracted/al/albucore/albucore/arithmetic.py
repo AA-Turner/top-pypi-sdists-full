@@ -37,6 +37,7 @@ from albucore.utils import (
     _is_float16_image,
     _is_float32_image,
     _is_uint8_image,
+    _opencv_elementwise_view,
     clip,
     convert_value,
     get_num_channels,
@@ -74,6 +75,7 @@ else:
 _NUMPY_FLOAT16_C9_VECTOR_MIN_ELEMENTS = 184_320
 _CV16F_VECTOR_MIN_ELEMENTS = 61_440
 _MIXED_UINT8_ADD_MIN_ELEMENTS = 4_096 if _MACOS_ARM64 else 1_048_576
+_SHARED_ADD_BAND_PIXELS = 65_536
 _MACOS_UINT8_INTEGER_MULTIPLY_MAX_ELEMENTS = 61_440
 _LINUX_UINT8_INTEGER_MULTIPLY_MAX_ELEMENTS = 24_576
 _UINT8_INTEGER_MULTIPLY_MAX_ELEMENTS = (
@@ -406,10 +408,12 @@ def _multiply_uint8_opencv(
     prepared = _prepare_array_value(img, value, "multiply")
     if prepared.dtype == np.uint8 and (out is None or out.flags.c_contiguous):
         # Integer products are exact, so CV_8U saturation equals the truncating float clip.
-        result_u8 = cv2.multiply(img, prepared, dst=out)
+        dst = None if out is None else _opencv_elementwise_view(out)
+        result_u8 = cv2.multiply(_opencv_elementwise_view(img), _opencv_elementwise_view(prepared), dst=dst)
         return cast("NDArray[np.uint8]", result_u8.reshape(img.shape) if out is None else out)
     operand = prepared.astype(np.float32, copy=False)
-    result = cast("NDArray[np.float32]", cv2.multiply(img, operand, dtype=cv2.CV_32F).reshape(img.shape))
+    product = cv2.multiply(_opencv_elementwise_view(img), _opencv_elementwise_view(operand), dtype=cv2.CV_32F)
+    result = cast("NDArray[np.float32]", product.reshape(img.shape))
     return clip(result, np.uint8, out=out)
 
 
@@ -422,7 +426,8 @@ def _multiply_scalar(
     if _is_uint8_image(img):
         destination_u8 = cast("NDArray[np.uint8] | None", out)
         if (
-            img.size <= _UINT8_INTEGER_MULTIPLY_MAX_ELEMENTS
+            # OpenCV reads a one-element array as a scalar.
+            1 < img.size <= _UINT8_INTEGER_MULTIPLY_MAX_ELEMENTS
             and -_UINT8_INTEGER_MULTIPLY_MAX_SCALAR <= value <= _UINT8_INTEGER_MULTIPLY_MAX_SCALAR
             and float(value).is_integer()
             and img.flags.c_contiguous
@@ -671,15 +676,19 @@ def _add_shared_uint8_rgb(
     out: NDArray[np.uint8] | None,
 ) -> NDArray[np.uint8] | None:
     # Mixed-depth addition uses a signed integer intermediate.
-    if not (np.min(value) >= -(2**30) and np.max(value) < 2**30):
+    low, high = np.min(value), np.max(value)
+    if not (low >= -(2**30) and high < 2**30):
         return None
-    operand = np.trunc(value, order="C")
+    # int16 holds the truncated field exactly; clipping a wider field first saturates the same.
+    wide = low < -(2**15) or high >= 2**15
     result = np.empty(img.shape, dtype=np.uint8) if out is None else out
-    plane = np.empty(img.shape[:2], dtype=np.uint8)
-    for channel in range(NUM_RGB_CHANNELS):
-        cv2.extractChannel(img, channel, dst=plane)
-        cv2.add(plane, operand, dst=plane, dtype=cv2.CV_8U)
-        cv2.insertChannel(plane, result, channel)
+    # A band is at most half the image, so the temporary operands stay below one float32 plane plus one uint8 plane.
+    rows = max(1, min(img.shape[0] // 2, _SHARED_ADD_BAND_PIXELS // img.shape[1]))
+    for start in range(0, img.shape[0], rows):
+        band = slice(start, start + rows)
+        field = value[band]
+        operand = (field.clip(-255, 255) if wide else field).astype(np.int16)
+        cv2.add(img[band], cv2.merge((operand, operand, operand)), dst=result[band], dtype=cv2.CV_8U)
     return result
 
 
@@ -691,6 +700,11 @@ def _add_uint8_scalar(
 ) -> NDArray[np.uint8]:
     # One saturating pass over all channels; int() truncates like the channel-vector LUT.
     offset = int(value)
+    if img.size == 1:
+        # OpenCV reads a 1x1 array as the scalar operand and returns a 4x1 result.
+        result = np.empty(img.shape, dtype=np.uint8) if out is None else out
+        result.fill(min(max(img.item() + offset, 0), 255))
+        return result
     rows = img.reshape(-1, img.shape[-2] * img.shape[-1])
     operation = cv2.add if offset >= 0 else cv2.subtract
     if out is not None and out.flags.c_contiguous:
@@ -742,16 +756,23 @@ def _add_uint8_opencv(
         ):
             # The operand is truncated already. Explicit dtype enables mixed-depth addition.
             destination = None if out is None else out.reshape(-1).reshape(img.shape)
-            result = cv2.add(img, operand, dst=destination, dtype=cv2.CV_8U)
+            result = cv2.add(
+                _opencv_elementwise_view(img),
+                _opencv_elementwise_view(operand),
+                dst=None if destination is None else _opencv_elementwise_view(destination),
+                dtype=cv2.CV_8U,
+            )
             return cast("NDArray[np.uint8]", result.reshape(img.shape) if out is None else out)
-        float_result = cast("NDArray[np.float32]", cv2.add(img.astype(np.float32), operand).reshape(img.shape))
+        total = cv2.add(_opencv_elementwise_view(img.astype(np.float32)), _opencv_elementwise_view(operand))
+        float_result = cast("NDArray[np.float32]", total.reshape(img.shape))
         return clip(float_result, np.uint8, out=out)
     if out is not None and not out.flags.c_contiguous:
         np.copyto(out, _add_uint8_opencv(img, value))
         return out
     destination = None if out is None else out.reshape(-1).reshape(img.shape)
-    value_cv2: Any = prepared
-    result = cv2.add(img, value_cv2, dst=destination).reshape(img.shape)
+    value_cv2: Any = _opencv_elementwise_view(prepared)
+    dst = None if destination is None else _opencv_elementwise_view(destination)
+    result = cv2.add(_opencv_elementwise_view(img), value_cv2, dst=dst).reshape(img.shape)
     return cast("NDArray[np.uint8]", result) if out is None else out
 
 
@@ -1057,16 +1078,17 @@ def _power_opencv(
         out.fill(1)
         return out
     if _is_float16_image(img):
-        result = cast("NDArray[np.float32]", cv2.pow(_cast_float_numpy(img, np.float32), exponent).reshape(img.shape))
+        working = _opencv_elementwise_view(_cast_float_numpy(img, np.float32))
+        result = cast("NDArray[np.float32]", cv2.pow(working, exponent).reshape(img.shape))
         return _cast_float_numpy(result, np.float16, out=cast("NDArray[np.float16] | None", out))
     if out is None:
-        return cast("NDArray[np.float32]", cv2.pow(img, exponent).reshape(img.shape))
+        return cast("NDArray[np.float32]", cv2.pow(_opencv_elementwise_view(img), exponent).reshape(img.shape))
     if out.flags.c_contiguous and out is not img:
-        source = img.reshape(-1) if img.flags.c_contiguous else img
+        source = img.reshape(-1) if img.flags.c_contiguous else _opencv_elementwise_view(img)
         cv2.pow(source, exponent, dst=out.reshape(-1).reshape(source.shape))
     else:
         # Allocating and copying beats OpenCV's exact-alias power kernel on the measured ARM64 route.
-        np.copyto(out, cv2.pow(img, exponent).reshape(img.shape))
+        np.copyto(out, cv2.pow(_opencv_elementwise_view(img), exponent).reshape(img.shape))
     return out
 
 

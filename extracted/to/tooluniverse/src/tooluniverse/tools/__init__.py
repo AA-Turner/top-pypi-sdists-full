@@ -1,7 +1,7 @@
 """
 ToolUniverse Tools
 
-Type-safe Python interface to 3024 scientific tools.
+Type-safe Python interface to 3055 scientific tools.
 Each tool is in its own module for minimal import overhead.
 
 Usage:
@@ -372,12 +372,24 @@ from .ClinVar_get_submitted_records import ClinVar_get_submitted_records
 from .ClinVar_get_variant_details import ClinVar_get_variant_details
 from .ClinVar_search_by_region import ClinVar_search_by_region
 from .ClinVar_search_variants import ClinVar_search_variants
+from .ClinicalCalc_APRI import ClinicalCalc_APRI
 from .ClinicalCalc_ASCVD_risk import ClinicalCalc_ASCVD_risk
+from .ClinicalCalc_Anion_Gap import ClinicalCalc_Anion_Gap
 from .ClinicalCalc_CHA2DS2_VASc import ClinicalCalc_CHA2DS2_VASc
+from .ClinicalCalc_CHADS2 import ClinicalCalc_CHADS2
 from .ClinicalCalc_CURB_65 import ClinicalCalc_CURB_65
 from .ClinicalCalc_Child_Pugh import ClinicalCalc_Child_Pugh
+from .ClinicalCalc_Cockcroft_Gault import ClinicalCalc_Cockcroft_Gault
+from .ClinicalCalc_Corrected_Calcium import ClinicalCalc_Corrected_Calcium
+from .ClinicalCalc_FENa import ClinicalCalc_FENa
+from .ClinicalCalc_FIB4 import ClinicalCalc_FIB4
+from .ClinicalCalc_GCS import ClinicalCalc_GCS
 from .ClinicalCalc_HAS_BLED import ClinicalCalc_HAS_BLED
+from .ClinicalCalc_MAP import ClinicalCalc_MAP
 from .ClinicalCalc_MELD_Na import ClinicalCalc_MELD_Na
+from .ClinicalCalc_PERC import ClinicalCalc_PERC
+from .ClinicalCalc_QTc import ClinicalCalc_QTc
+from .ClinicalCalc_Weight_BSA_Dose import ClinicalCalc_Weight_BSA_Dose
 from .ClinicalCalc_Wells_DVT import ClinicalCalc_Wells_DVT
 from .ClinicalCalc_Wells_PE import ClinicalCalc_Wells_PE
 from .ClinicalCalc_eGFR_CKD_EPI import ClinicalCalc_eGFR_CKD_EPI
@@ -578,6 +590,8 @@ from .ELIXIRTeSS_search_materials import ELIXIRTeSS_search_materials
 from .ELM_get_instances import ELM_get_instances
 from .ELM_get_interaction_domains import ELM_get_interaction_domains
 from .ELM_list_classes import ELM_list_classes
+from .EMA_get_medicine_details import EMA_get_medicine_details
+from .EMA_search_medicines import EMA_search_medicines
 from .EMDB_get_imaging_info import EMDB_get_imaging_info
 from .EMDB_get_map_info import EMDB_get_map_info
 from .EMDB_get_publications import EMDB_get_publications
@@ -712,11 +726,19 @@ from .EpiGraphDB_get_mendelian_randomization import (
 from .EpiGraphDB_map_gwas_to_efo import EpiGraphDB_map_gwas_to_efo
 from .EpiGraphDB_search_gene import EpiGraphDB_search_gene
 from .EpiGraphDB_search_opengwas import EpiGraphDB_search_opengwas
+from .Epidemiology_association import Epidemiology_association
+from .Epidemiology_attributable import Epidemiology_attributable
 from .Epidemiology_bayesian import Epidemiology_bayesian
+from .Epidemiology_daly import Epidemiology_daly
 from .Epidemiology_diagnostic import Epidemiology_diagnostic
 from .Epidemiology_nnt import Epidemiology_nnt
+from .Epidemiology_pyll import Epidemiology_pyll
 from .Epidemiology_r0_herd import Epidemiology_r0_herd
+from .Epidemiology_standardize import Epidemiology_standardize
+from .Epidemiology_stratified import Epidemiology_stratified
 from .Epidemiology_vaccine_coverage import Epidemiology_vaccine_coverage
+from .Epidemiology_yld import Epidemiology_yld
+from .Epidemiology_yll import Epidemiology_yll
 from .EquilibriumSolver_calculate import EquilibriumSolver_calculate
 from .EthicalComplianceReviewer import EthicalComplianceReviewer
 from .EuroPMCAnnot_get_annotations_by_type import EuroPMCAnnot_get_annotations_by_type
@@ -1124,6 +1146,9 @@ from .FDA_get_safe_handling_warnings_by_drug_name import (
     FDA_get_safe_handling_warnings_by_drug_name,
 )
 from .FDA_get_safety_summary_by_drug_name import FDA_get_safety_summary_by_drug_name
+from .FDA_get_special_population_dosing_by_drug_name import (
+    FDA_get_special_population_dosing_by_drug_name,
+)
 from .FDA_get_spl_indexing_data_elements_by_drug_name import (
     FDA_get_spl_indexing_data_elements_by_drug_name,
 )
@@ -2488,6 +2513,14 @@ from .ROR_match_affiliation import ROR_match_affiliation
 from .ROR_search_organizations import ROR_search_organizations
 from .RXNChemistry_predict_reaction import RXNChemistry_predict_reaction
 from .RXNChemistry_predict_retrosynthesis import RXNChemistry_predict_retrosynthesis
+from .RatGTEx_get_expression_summary import RatGTEx_get_expression_summary
+from .RatGTEx_get_gene import RatGTEx_get_gene
+from .RatGTEx_get_gene_expression import RatGTEx_get_gene_expression
+from .RatGTEx_get_independent_eqtls import RatGTEx_get_independent_eqtls
+from .RatGTEx_get_independent_xqtls import RatGTEx_get_independent_xqtls
+from .RatGTEx_get_metadata import RatGTEx_get_metadata
+from .RatGTEx_get_significant_cis_eqtls import RatGTEx_get_significant_cis_eqtls
+from .RatGTEx_list_tissues import RatGTEx_list_tissues
 from .ReMap_get_peaks_in_region import ReMap_get_peaks_in_region
 from .ReMap_get_transcription_factor_binding import (
     ReMap_get_transcription_factor_binding,
@@ -3932,12 +3965,24 @@ __all__ = [
     "ClinVar_get_variant_details",
     "ClinVar_search_by_region",
     "ClinVar_search_variants",
+    "ClinicalCalc_APRI",
     "ClinicalCalc_ASCVD_risk",
+    "ClinicalCalc_Anion_Gap",
     "ClinicalCalc_CHA2DS2_VASc",
+    "ClinicalCalc_CHADS2",
     "ClinicalCalc_CURB_65",
     "ClinicalCalc_Child_Pugh",
+    "ClinicalCalc_Cockcroft_Gault",
+    "ClinicalCalc_Corrected_Calcium",
+    "ClinicalCalc_FENa",
+    "ClinicalCalc_FIB4",
+    "ClinicalCalc_GCS",
     "ClinicalCalc_HAS_BLED",
+    "ClinicalCalc_MAP",
     "ClinicalCalc_MELD_Na",
+    "ClinicalCalc_PERC",
+    "ClinicalCalc_QTc",
+    "ClinicalCalc_Weight_BSA_Dose",
     "ClinicalCalc_Wells_DVT",
     "ClinicalCalc_Wells_PE",
     "ClinicalCalc_eGFR_CKD_EPI",
@@ -4136,6 +4181,8 @@ __all__ = [
     "ELM_get_instances",
     "ELM_get_interaction_domains",
     "ELM_list_classes",
+    "EMA_get_medicine_details",
+    "EMA_search_medicines",
     "EMDB_get_imaging_info",
     "EMDB_get_map_info",
     "EMDB_get_publications",
@@ -4266,11 +4313,19 @@ __all__ = [
     "EpiGraphDB_map_gwas_to_efo",
     "EpiGraphDB_search_gene",
     "EpiGraphDB_search_opengwas",
+    "Epidemiology_association",
+    "Epidemiology_attributable",
     "Epidemiology_bayesian",
+    "Epidemiology_daly",
     "Epidemiology_diagnostic",
     "Epidemiology_nnt",
+    "Epidemiology_pyll",
     "Epidemiology_r0_herd",
+    "Epidemiology_standardize",
+    "Epidemiology_stratified",
     "Epidemiology_vaccine_coverage",
+    "Epidemiology_yld",
+    "Epidemiology_yll",
     "EquilibriumSolver_calculate",
     "EthicalComplianceReviewer",
     "EuroPMCAnnot_get_annotations_by_type",
@@ -4478,6 +4533,7 @@ __all__ = [
     "FDA_get_route_info_by_drug_name",
     "FDA_get_safe_handling_warnings_by_drug_name",
     "FDA_get_safety_summary_by_drug_name",
+    "FDA_get_special_population_dosing_by_drug_name",
     "FDA_get_spl_indexing_data_elements_by_drug_name",
     "FDA_get_spl_unclassified_section_by_drug_name",
     "FDA_get_stop_use_info_by_drug_name",
@@ -5632,6 +5688,14 @@ __all__ = [
     "ROR_search_organizations",
     "RXNChemistry_predict_reaction",
     "RXNChemistry_predict_retrosynthesis",
+    "RatGTEx_get_expression_summary",
+    "RatGTEx_get_gene",
+    "RatGTEx_get_gene_expression",
+    "RatGTEx_get_independent_eqtls",
+    "RatGTEx_get_independent_xqtls",
+    "RatGTEx_get_metadata",
+    "RatGTEx_get_significant_cis_eqtls",
+    "RatGTEx_list_tissues",
     "ReMap_get_peaks_in_region",
     "ReMap_get_transcription_factor_binding",
     "ReMap_list_datasets_for_target",

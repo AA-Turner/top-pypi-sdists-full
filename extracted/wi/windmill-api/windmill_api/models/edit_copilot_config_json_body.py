@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from ..models.edit_copilot_config_json_body_context_window_per_model import (
         EditCopilotConfigJsonBodyContextWindowPerModel,
     )
+    from ..models.edit_copilot_config_json_body_custom_ai_reasoning_levels import (
+        EditCopilotConfigJsonBodyCustomAiReasoningLevels,
+    )
     from ..models.edit_copilot_config_json_body_custom_prompts import EditCopilotConfigJsonBodyCustomPrompts
     from ..models.edit_copilot_config_json_body_default_model import EditCopilotConfigJsonBodyDefaultModel
     from ..models.edit_copilot_config_json_body_free_tier import EditCopilotConfigJsonBodyFreeTier
@@ -37,6 +40,9 @@ class EditCopilotConfigJsonBody:
         max_tokens_per_model (Union[Unset, EditCopilotConfigJsonBodyMaxTokensPerModel]):
         free_tier (Union[Unset, EditCopilotConfigJsonBodyFreeTier]): Read-only. Present when the workspace has no AI
             provider of its own and is running on Windmill's free tier. Ignored on write.
+        custom_ai_reasoning_levels (Union[Unset, EditCopilotConfigJsonBodyCustomAiReasoningLevels]): Response-only. The
+            reasoning effort levels the Custom AI resource's request_overrides translates, keyed by model id or `*`; null
+            for an entry that translates none.
         model_pricing (Union[Unset, EditCopilotConfigJsonBodyModelPricing]):
         context_window_per_model (Union[Unset, EditCopilotConfigJsonBodyContextWindowPerModel]): Context window in
             tokens per `provider:model`, overriding the built-in table the AI chat uses to decide when to compact its
@@ -64,6 +70,7 @@ class EditCopilotConfigJsonBody:
     custom_prompts: Union[Unset, "EditCopilotConfigJsonBodyCustomPrompts"] = UNSET
     max_tokens_per_model: Union[Unset, "EditCopilotConfigJsonBodyMaxTokensPerModel"] = UNSET
     free_tier: Union[Unset, "EditCopilotConfigJsonBodyFreeTier"] = UNSET
+    custom_ai_reasoning_levels: Union[Unset, "EditCopilotConfigJsonBodyCustomAiReasoningLevels"] = UNSET
     model_pricing: Union[Unset, "EditCopilotConfigJsonBodyModelPricing"] = UNSET
     context_window_per_model: Union[Unset, "EditCopilotConfigJsonBodyContextWindowPerModel"] = UNSET
     copilot_disabled: Union[Unset, bool] = UNSET
@@ -102,6 +109,10 @@ class EditCopilotConfigJsonBody:
         if not isinstance(self.free_tier, Unset):
             free_tier = self.free_tier.to_dict()
 
+        custom_ai_reasoning_levels: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = self.custom_ai_reasoning_levels.to_dict()
+
         model_pricing: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.model_pricing, Unset):
             model_pricing = self.model_pricing.to_dict()
@@ -136,6 +147,8 @@ class EditCopilotConfigJsonBody:
             field_dict["max_tokens_per_model"] = max_tokens_per_model
         if free_tier is not UNSET:
             field_dict["free_tier"] = free_tier
+        if custom_ai_reasoning_levels is not UNSET:
+            field_dict["custom_ai_reasoning_levels"] = custom_ai_reasoning_levels
         if model_pricing is not UNSET:
             field_dict["model_pricing"] = model_pricing
         if context_window_per_model is not UNSET:
@@ -160,6 +173,9 @@ class EditCopilotConfigJsonBody:
         )
         from ..models.edit_copilot_config_json_body_context_window_per_model import (
             EditCopilotConfigJsonBodyContextWindowPerModel,
+        )
+        from ..models.edit_copilot_config_json_body_custom_ai_reasoning_levels import (
+            EditCopilotConfigJsonBodyCustomAiReasoningLevels,
         )
         from ..models.edit_copilot_config_json_body_custom_prompts import EditCopilotConfigJsonBodyCustomPrompts
         from ..models.edit_copilot_config_json_body_default_model import EditCopilotConfigJsonBodyDefaultModel
@@ -222,6 +238,15 @@ class EditCopilotConfigJsonBody:
         else:
             free_tier = EditCopilotConfigJsonBodyFreeTier.from_dict(_free_tier)
 
+        _custom_ai_reasoning_levels = d.pop("custom_ai_reasoning_levels", UNSET)
+        custom_ai_reasoning_levels: Union[Unset, EditCopilotConfigJsonBodyCustomAiReasoningLevels]
+        if isinstance(_custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = UNSET
+        else:
+            custom_ai_reasoning_levels = EditCopilotConfigJsonBodyCustomAiReasoningLevels.from_dict(
+                _custom_ai_reasoning_levels
+            )
+
         _model_pricing = d.pop("model_pricing", UNSET)
         model_pricing: Union[Unset, EditCopilotConfigJsonBodyModelPricing]
         if isinstance(_model_pricing, Unset):
@@ -261,6 +286,7 @@ class EditCopilotConfigJsonBody:
             custom_prompts=custom_prompts,
             max_tokens_per_model=max_tokens_per_model,
             free_tier=free_tier,
+            custom_ai_reasoning_levels=custom_ai_reasoning_levels,
             model_pricing=model_pricing,
             context_window_per_model=context_window_per_model,
             copilot_disabled=copilot_disabled,

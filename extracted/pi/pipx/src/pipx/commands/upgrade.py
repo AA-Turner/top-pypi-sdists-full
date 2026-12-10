@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pipx.animate import animate
 from pipx.colors import BOLD, RED
 from pipx.constants import ExitCode
 from pipx.emojis import SLEEP
@@ -92,7 +93,7 @@ from pipx.shared_libs import SHARED_LIBS
 from pipx.subprocess_runner import run_subprocess
 from pipx.util import PipxError
 from pipx.venv import Venv, VenvContainer
-from pipx.wrap import pipx_wrap
+from pipx.wrap import unwrapped
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -555,16 +556,19 @@ def _package_messages(
         if upgrading_all:
             return ()
         if result.source is not None:
-            message = pipx_wrap(
-                f"""
-                {result.package} is unchanged at version {result.previous_version}
-                because it is installed from the local source {result.source};
-                no package index was checked.
-                """
+            return (
+                OutputMessage(
+                    text=unwrapped(
+                        f"""
+                        {result.package} is unchanged at version {result.previous_version}
+                        because it is installed from the local source {result.source};
+                        no package index was checked.
+                        """
+                    ),
+                    wrap_indent="",
+                ),
+                *(() if result.injected or is_script_spec(result.source) else _index_reinstall_hint(result)),
             )
-            if not result.injected and not is_script_spec(result.source):
-                message += _index_reinstall_hint(result)
-            return (OutputMessage(text=message),)
         if main_specifier is None:
             version_message = f"is already at latest version {result.previous_version}"
         elif result.injected:
@@ -573,36 +577,44 @@ def _package_messages(
             version_message = f"is unchanged at version {result.previous_version} (requested {main_specifier})"
         return (
             OutputMessage(
-                text=pipx_wrap(
+                text=unwrapped(
                     f"""
                     {result.package} {version_message}
                     (location: {result.location})
                     """
-                )
+                ),
+                wrap_indent="",
             ),
         )
     return (
         OutputMessage(
-            text=pipx_wrap(
+            text=unwrapped(
                 f"""
                 upgraded package {result.package} from {result.previous_version} to
                 {result.version} (location: {result.location})
                 """
-            )
+            ),
+            wrap_indent="",
         ),
     )
 
 
-def _index_reinstall_hint(result: _PackageUpgradeResult) -> str:
+def _index_reinstall_hint(result: _PackageUpgradeResult) -> tuple[OutputMessage, ...]:
     if canonicalize_name(result.package) != Path(result.location).name:
-        return ""
+        return ()
     try:
         suffix = validate_suffix(result.suffix)
     except PipxError:
-        return ""
+        return ()
     package_name: Final[str] = canonicalize_name(result.package.removesuffix(suffix))
     suffix_option: Final[str] = f"--suffix={suffix} " if suffix else ""
-    return f"\nTo track index releases, reinstall by package name.\npipx install --force {suffix_option}{package_name}"
+    # not wrapped, so the command stays on one line for a user to copy
+    return (
+        OutputMessage(
+            text=f"To track index releases, reinstall by package name.\n"
+            f"pipx install --force {suffix_option}{package_name}"
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -624,16 +636,17 @@ def upgrade_all(venv_container: VenvContainer, options: UpgradeOptions) -> Opera
     :param options: the options of the upgrade.
     :returns: the result listing the upgraded packages and the skipped ones.
     """
-    outdated: Final[OutdatedData] = inspect_outdated(
-        venv_container,
-        OutdatedOptions(
-            include_injected=options.include_injected,
-            upgradable_only=True,
-            pip_args=options.pip_args,
-            skip=options.skip,
-            backend=options.backend,
-        ),
-    )
+    with animate("checking for updates", do_animation=not options.verbose):
+        outdated: Final[OutdatedData] = inspect_outdated(
+            venv_container,
+            OutdatedOptions(
+                include_injected=options.include_injected,
+                upgradable_only=True,
+                pip_args=options.pip_args,
+                skip=options.skip,
+                backend=options.backend,
+            ),
+        )
     candidates: Final[set[tuple[str, str]]] = {
         (package.environment, package.package) for package in outdated.packages
     } | {

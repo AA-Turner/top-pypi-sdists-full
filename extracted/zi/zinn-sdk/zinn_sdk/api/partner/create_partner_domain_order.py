@@ -9,6 +9,7 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.partner_domain_order_create import PartnerDomainOrderCreate
+from ...models.partner_domain_order_quote import PartnerDomainOrderQuote
 from ...models.partner_order import PartnerOrder
 from ...types import UNSET, Response, Unset
 
@@ -38,7 +39,14 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Error | PartnerOrder | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Error | PartnerDomainOrderQuote | PartnerOrder | None:
+    if response.status_code == 200:
+        response_200 = PartnerDomainOrderQuote.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 201:
         response_201 = PartnerOrder.from_dict(response.json())
 
@@ -82,7 +90,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | PartnerOrder]:
+) -> Response[Error | PartnerDomainOrderQuote | PartnerOrder]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -97,7 +105,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PartnerDomainOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Response[Error | PartnerOrder]:
+) -> Response[Error | PartnerDomainOrderQuote | PartnerOrder]:
     """Place a domain order for one of your customers, unpaid.
 
      Prices every line from our catalogue, re-verifies every availability token and places the order
@@ -116,6 +124,16 @@ def sync_detailed(
     is a `422` and no order is placed. `pay_url` carries a secret that is stored nowhere and shown only
     in this response; it lives 24 hours. `Idempotency-Key` is **required** — a retry returns the same
     order with a fresh `pay_url` rather than buying the name twice. Requires `partner.domains`.
+    **Replays are refund-safe.** A request whose key already placed an order is answered with that order
+    (`201`, same `order_id`) BEFORE the body is validated and before any state check, so it is returned
+    even if the link, the registrant, the return-URL allowlist or the registrar route changed since;
+    `pay_url` is `null` when the link is no longer active or the URLs are no longer allowlisted. Two
+    concurrent requests with one key both answer with the one order, or the slower gets `409`
+    `in_progress` (retry the SAME request). The key is bound to what was asked for — items (name, kind,
+    years, privacy, auto-renew, local presence, held line, registry data), `currency`, `billing_country`
+    and `settlement`; NOT the availability token, auth code, exits, `locale` or `dry_run` — and the same
+    key with a different body is `409` `idempotency_key_reused` (orders placed before 2026-12-09 replay
+    as before). Only a `422` means "not placed"; a `201` or a `409` never means "refund".
 
     Args:
         external_id (str):
@@ -127,7 +145,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PartnerOrder]
+        Response[Error | PartnerDomainOrderQuote | PartnerOrder]
     """
 
     kwargs = _get_kwargs(
@@ -149,7 +167,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PartnerDomainOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Error | PartnerOrder | None:
+) -> Error | PartnerDomainOrderQuote | PartnerOrder | None:
     """Place a domain order for one of your customers, unpaid.
 
      Prices every line from our catalogue, re-verifies every availability token and places the order
@@ -168,6 +186,16 @@ def sync(
     is a `422` and no order is placed. `pay_url` carries a secret that is stored nowhere and shown only
     in this response; it lives 24 hours. `Idempotency-Key` is **required** — a retry returns the same
     order with a fresh `pay_url` rather than buying the name twice. Requires `partner.domains`.
+    **Replays are refund-safe.** A request whose key already placed an order is answered with that order
+    (`201`, same `order_id`) BEFORE the body is validated and before any state check, so it is returned
+    even if the link, the registrant, the return-URL allowlist or the registrar route changed since;
+    `pay_url` is `null` when the link is no longer active or the URLs are no longer allowlisted. Two
+    concurrent requests with one key both answer with the one order, or the slower gets `409`
+    `in_progress` (retry the SAME request). The key is bound to what was asked for — items (name, kind,
+    years, privacy, auto-renew, local presence, held line, registry data), `currency`, `billing_country`
+    and `settlement`; NOT the availability token, auth code, exits, `locale` or `dry_run` — and the same
+    key with a different body is `409` `idempotency_key_reused` (orders placed before 2026-12-09 replay
+    as before). Only a `422` means "not placed"; a `201` or a `409` never means "refund".
 
     Args:
         external_id (str):
@@ -179,7 +207,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PartnerOrder
+        Error | PartnerDomainOrderQuote | PartnerOrder
     """
 
     return sync_detailed(
@@ -196,7 +224,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PartnerDomainOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Response[Error | PartnerOrder]:
+) -> Response[Error | PartnerDomainOrderQuote | PartnerOrder]:
     """Place a domain order for one of your customers, unpaid.
 
      Prices every line from our catalogue, re-verifies every availability token and places the order
@@ -215,6 +243,16 @@ async def asyncio_detailed(
     is a `422` and no order is placed. `pay_url` carries a secret that is stored nowhere and shown only
     in this response; it lives 24 hours. `Idempotency-Key` is **required** — a retry returns the same
     order with a fresh `pay_url` rather than buying the name twice. Requires `partner.domains`.
+    **Replays are refund-safe.** A request whose key already placed an order is answered with that order
+    (`201`, same `order_id`) BEFORE the body is validated and before any state check, so it is returned
+    even if the link, the registrant, the return-URL allowlist or the registrar route changed since;
+    `pay_url` is `null` when the link is no longer active or the URLs are no longer allowlisted. Two
+    concurrent requests with one key both answer with the one order, or the slower gets `409`
+    `in_progress` (retry the SAME request). The key is bound to what was asked for — items (name, kind,
+    years, privacy, auto-renew, local presence, held line, registry data), `currency`, `billing_country`
+    and `settlement`; NOT the availability token, auth code, exits, `locale` or `dry_run` — and the same
+    key with a different body is `409` `idempotency_key_reused` (orders placed before 2026-12-09 replay
+    as before). Only a `422` means "not placed"; a `201` or a `409` never means "refund".
 
     Args:
         external_id (str):
@@ -226,7 +264,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PartnerOrder]
+        Response[Error | PartnerDomainOrderQuote | PartnerOrder]
     """
 
     kwargs = _get_kwargs(
@@ -246,7 +284,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PartnerDomainOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Error | PartnerOrder | None:
+) -> Error | PartnerDomainOrderQuote | PartnerOrder | None:
     """Place a domain order for one of your customers, unpaid.
 
      Prices every line from our catalogue, re-verifies every availability token and places the order
@@ -265,6 +303,16 @@ async def asyncio(
     is a `422` and no order is placed. `pay_url` carries a secret that is stored nowhere and shown only
     in this response; it lives 24 hours. `Idempotency-Key` is **required** — a retry returns the same
     order with a fresh `pay_url` rather than buying the name twice. Requires `partner.domains`.
+    **Replays are refund-safe.** A request whose key already placed an order is answered with that order
+    (`201`, same `order_id`) BEFORE the body is validated and before any state check, so it is returned
+    even if the link, the registrant, the return-URL allowlist or the registrar route changed since;
+    `pay_url` is `null` when the link is no longer active or the URLs are no longer allowlisted. Two
+    concurrent requests with one key both answer with the one order, or the slower gets `409`
+    `in_progress` (retry the SAME request). The key is bound to what was asked for — items (name, kind,
+    years, privacy, auto-renew, local presence, held line, registry data), `currency`, `billing_country`
+    and `settlement`; NOT the availability token, auth code, exits, `locale` or `dry_run` — and the same
+    key with a different body is `409` `idempotency_key_reused` (orders placed before 2026-12-09 replay
+    as before). Only a `422` means "not placed"; a `201` or a `409` never means "refund".
 
     Args:
         external_id (str):
@@ -276,7 +324,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PartnerOrder
+        Error | PartnerDomainOrderQuote | PartnerOrder
     """
 
     return (

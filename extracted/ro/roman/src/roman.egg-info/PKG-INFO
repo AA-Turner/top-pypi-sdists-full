@@ -1,43 +1,31 @@
 Metadata-Version: 2.4
 Name: roman
-Version: 5.2
+Version: 5.3.post0
 Summary: Integer to Roman numerals converter
-Home-page: https://github.com/zopefoundation/roman
 Author: Mark Pilgrim
-Maintainer: Zope Foundation and Contributors
-Maintainer-email: zope-dev@zope.dev
-License: ZPL-2.1
+Maintainer-email: Plone Foundation and contributors <zope-dev@zope.dev>
+License-Expression: ZPL-2.1
+Project-URL: Source, https://github.com/zopefoundation/roman
+Project-URL: Issues, https://github.com/zopefoundation/roman/issues
+Project-URL: Changelog, https://raw.githubusercontent.com/zopefoundation/roman/master/CHANGES.rst
 Keywords: roman
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
-Classifier: License :: OSI Approved :: Zope Public License
-Classifier: Programming Language :: Python
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
-Dynamic: author
-Dynamic: classifier
-Dynamic: description
-Dynamic: description-content-type
-Dynamic: home-page
-Dynamic: keywords
-Dynamic: license
 Dynamic: license-file
-Dynamic: maintainer
-Dynamic: maintainer-email
-Dynamic: requires-python
-Dynamic: summary
 
 .. image:: https://github.com/zopefoundation/roman/actions/workflows/tests.yml/badge.svg
     :target: https://github.com/zopefoundation/roman/actions/workflows/tests.yml
@@ -88,10 +76,27 @@ There are two ways to use this library.
     ~$ roman -r cMlxxii
     972
 
-
-
 Change log
 ==========
+
+5.3.post0 (2026-12-10)
+----------------------
+
+- Actually release 5.3. (mistake in release workflow)
+
+
+5.3 (2026-12-10)
+----------------
+
+- Add support for Python 3.15.
+
+- Drop support for Python 3.10.
+
+- Move package metadata from setup.py to pyproject.toml.
+
+- Ignore leading and trailing whitespace in ``fromRoman``.
+  (`#37 <https://github.com/zopefoundation/roman/issues/37>`_)
+
 
 5.2 (2025-11-11)
 ----------------

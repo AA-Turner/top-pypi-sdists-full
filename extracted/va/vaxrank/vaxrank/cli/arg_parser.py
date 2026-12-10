@@ -28,6 +28,7 @@ from .epitope_config_args import add_epitope_prediction_args
 from .help import HelpArgumentParser
 from .vaccine_config_args import add_vaccine_peptide_args
 from ..config.defaults import PRIMARY_OUTPUT_FLAGS as _PRIMARY_OUTPUT_FLAGS
+from ..modalities import known_modalities
 from ..version import __version__
 
 
@@ -349,20 +350,22 @@ def add_output_args(arg_parser):
     annotation_group = arg_parser.add_argument_group("Processing-aware annotation options")
     output_args_group = arg_parser.add_argument_group("Output options")
 
+    modalities = list(known_modalities())
     design_group.add_argument(
         "--vaccine-type",
         nargs='+',
-        default=["peptide", "mrna"],
-        choices=["peptide", "mrna"],
+        default=list(modalities),
+        choices=modalities,
         metavar="TYPE",
         help="Which vaccine type(s) to design. One or more of "
-             "{peptide, mrna}. Default: 'peptide mrna' (both); pass "
+             "{%s}. Default: '%s' (all); pass "
              "a subset to design just one. Single-mode runs (one "
              "type) write directly into --output-dir. Multi-mode "
              "runs (2 or more) write into per-modality subdirs "
              "(--output-dir/peptide/, --output-dir/mrna/, etc.) so the "
              "same flag set works regardless of how many modalities "
-             "are active. Future modalities (DNA, etc.) plug in here.")
+             "are active. Future modalities (DNA, etc.) plug in here."
+             % (", ".join(modalities), " ".join(modalities)))
 
     # Unified output directory. ``--output-dir`` is always a
     # directory; vaxrank chooses canonical filenames inside it.
@@ -810,9 +813,23 @@ def add_mrna_output_args(group):
     group.add_argument(
         "--mrna-codon-optimizer",
         default=None,
-        choices=["dnachisel", "lineardesign"],
-        help="CDS optimization backend (dnachisel or optional external "
-             "LinearDesign CLI). Default: dnachisel.")
+        choices=["dnachisel", "lineardesign", "codonfm"],
+        help="CDS optimization backend (dnachisel, optional external "
+             "LinearDesign CLI, or optional isolated NVIDIA/Arc CodonFM). "
+             "Default: dnachisel.")
+    group.add_argument(
+        "--mrna-codonfm-model",
+        default=None,
+        help="CodonFM Encodon checkpoint alias (80m, 600m, 1b, 1b-cdwt, "
+             "5b, 5b-cdwt), Hugging Face repo ID, or local checkpoint "
+             "path (used when --mrna-codon-optimizer=codonfm; default: 80m).")
+    group.add_argument(
+        "--mrna-codonfm-mode",
+        default=None,
+        choices=["rerank", "iterative"],
+        help="CodonFM optimization mode: 'rerank' scores diverse synthesis-safe "
+             "DnaChisel candidates; 'iterative' runs bounded synonymous masked-"
+             "codon refinement with DnaChisel constraint repair (default: rerank).")
     group.add_argument(
         "--mrna-optimize-linkers",
         dest="mrna_optimize_linkers",

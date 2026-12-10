@@ -10,7 +10,9 @@ steps that this module repeats:
    carries the service URL, and so does this.
 2. GET the auth URL from that response: it exchanges a short-lived token for the cookie
    the service checks on every request.
-3. GET the data path with that cookie.
+3. GET the data path with that cookie, plus the cluster's saved logs prefix from the
+   describe response when it has one (CI-894: a cluster on a project-scoped bucket
+   path). Without it the API reads {org}/{cloud}/logs/{cluster} and finds nothing.
 """
 
 from typing import Any, Dict, Optional
@@ -25,6 +27,10 @@ from anyscale.client.openapi_client.models import ClusterState, DescribeSystemWo
 POLL_INTERVAL_S = 5
 # How long to wait for it in all before giving up.
 DEFAULT_START_TIMEOUT_S = 600
+
+# The query parameter the API reads a cluster's saved logs prefix from
+# (go/infra/observability_api/cluster_logs_prefix.go, BucketLogPrefixParam).
+BUCKET_LOG_PREFIX_PARAM = "bucket_log_prefix"
 
 # States describe can report after which waiting changes nothing.
 _FAILED_STATES = frozenset(
@@ -63,6 +69,8 @@ def fetch_observability_api_json(  # noqa: PLR0913
         timeout_s=timeout_s,
     )
     assert served.workload_service_url and served.workload_service_url_auth
+    if served.cluster_bucket_log_prefix:
+        params = {**params, BUCKET_LOG_PREFIX_PARAM: served.cluster_bucket_log_prefix}
     return client.get_observability_api_json(
         service_url=served.workload_service_url,
         auth_url=served.workload_service_url_auth,

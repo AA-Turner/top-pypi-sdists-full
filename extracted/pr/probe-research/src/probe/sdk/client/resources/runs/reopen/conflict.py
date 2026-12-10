@@ -19,6 +19,12 @@ from ......foundation.safe_warn import safe_warn as _diagnostics
 from .....run.run import Run  # noqa: E402
 from probe.sdk.routes import WriteOp, path_for
 
+
+class IncumbentCompleted(errors.ConflictError):
+    """A takeover's incumbent turned out completed (its queued close was just delivered): never resumed; the
+    caller opens the attempt as its retry (`_create_run_with_policy`)."""
+
+
 @dataclass(frozen=True)
 class Rewind:
     """``on_conflict`` policy object (0185): resume the incumbent from a
@@ -180,6 +186,8 @@ class ReopenConflictMixin:
             if is_key_in_other_project(conflict):
                 return self._open_without_key(create, run_kw, name)
             existing_id = conflict.existing_id
+            # A taken slug (`refuse`, D29) names no incumbent: if no run holds the external_id, it stands as is.
+            slug_refusal = conflict if isinstance(conflict, errors.RunSlugTaken) else None
         old = None
         if existing_id:
             # The SERVER resolved the incumbent on the real key: ask it, never re-derive it from a listing.
@@ -200,6 +208,8 @@ class ReopenConflictMixin:
                 ),
                 None,
             )
+        if old is None and slug_refusal is not None:
+            raise slug_refusal
         if old is None:
             # Incumbent not on the first page: acting blind could hit the wrong run, so the 409 stands.
             raise errors.ConflictError(
@@ -229,25 +239,67 @@ class ReopenConflictMixin:
             return self._resume_run(
                 old, run_kw, rewind_to_step=on_conflict.step, takeover=takeover
             )
-        if on_conflict in ("auto", "resume"):
-            if status in self._DEAD_RUN_STATUSES:
-                return self._resume_run(old, run_kw)
-            if status in self._LIVE_RUN_STATUSES and self._supports_takeover():
-                # 2.3: a requeued job; the server takes the run over once it has been silent long enough.
-                return self._resume_run(old, run_kw, takeover=True)
-            if status == "completed":
-                raise errors.ConflictError(
-                    f"run {base!r} already completed — resuming would append "
-                    "onto a good record. Repeat it deliberately with "
-                    'on_conflict="supersede", or rewind it from a checkpoint '
-                    "with on_conflict=probe.Rewind(step=N)."
-                )
-            raise errors.ConflictError(
-                f"run {base!r} is {status} and its writer may still be alive "
-                "— refusing to hijack an open run. If it is truly dead, wait "
-                "for the reaper to mark it crashed, or supersede explicitly."
+        should_continue = on_conflict in ("auto", "resume")
+        if should_continue:
+            run = self._resume_incumbent(old, run_kw, base)
+            if run is not None:
+                return run
+            # A completed run is never appended to: this attempt opens as its retry, as a deferred create of it
+            # does (E7). Online and offline agree (#18); a Rewind still continues it in place.
+            _diagnostics.warn(
+                f"probe: run {base!r} already completed, so it is not resumed (that would append onto a good "
+                f"record): this attempt continues its newest retry ({base}-rN, linked to it) if that one did not "
+                "complete, else opens a new one. To continue it in place, rewind it from a checkpoint with "
+                "on_conflict=probe.Rewind(step=N)."
             )
-        for n in range(2, max_attempts + 2):
+        return self._open_as_retry(
+            create, run_kw, name, old, should_continue=should_continue, home_project_id=home_project_id,
+            max_attempts=max_attempts,
+        )
+
+    def _resume_incumbent(self, row: dict, run_kw: dict, label: str) -> Run | None:
+        """``auto``/``resume`` on one incumbent: a dead one is resumed, a live one taken over (2.3: a requeued
+        job) or refused; None when it completed, which is never appended to."""
+        status = row.get("status")
+        try:
+            if status in self._DEAD_RUN_STATUSES:
+                return self._resume_run(row, run_kw)
+            if status in self._LIVE_RUN_STATUSES and self._supports_takeover():
+                return self._resume_run(row, run_kw, takeover=True)
+        except IncumbentCompleted:
+            return None  # its queued close was just delivered (`_resume_run`)
+        if status == "completed":
+            return None
+        raise errors.ConflictError(
+            f"run {label!r} is {status} and its writer may still be alive "
+            "— refusing to hijack an open run. If it is truly dead, wait "
+            "for the reaper to mark it crashed, or supersede explicitly."
+        )
+
+    def _open_as_retry(
+        self, create, run_kw: dict, name: str, old: dict, *, should_continue: bool, home_project_id: str | None,
+        max_attempts: int,
+    ) -> Run:
+        """The attempt after ``old``, the key's own run. ``should_continue`` (auto/resume on a completed ``old``)
+        first applies the policy to the key's newest retry: dead resumes, live takes over or refuses, completed
+        takes the next slot. A retry slot a 409 names is judged the same way, so two relaunches at once never
+        both open slots. Only a new slot counts toward ``max_attempts``; past it the run opens without the key,
+        with a warning (labels never stop a run). DESIGN.md "Retry slots"."""
+        base = run_kw["external_id"]
+        newest = self._fetch_newest_retry(old, run_kw, home_project_id) if should_continue else None
+        n = 2
+        while True:
+            if newest is not None:
+                n, row = newest
+                newest = None
+                run = self._resume_incumbent(row, run_kw, f"{base}-r{n}")
+                if run is not None:
+                    return run
+                n += 1
+            if n > max_attempts + 1:
+                run = self._open_past_ceiling(create, run_kw, name, old, max_attempts)
+                self._link_retry(run, old, retry_of=old["id"])
+                return run
             retry_id = f"{base}-r{n}"
             retry_kw = dict(
                 run_kw,
@@ -265,23 +317,78 @@ class ReopenConflictMixin:
             try:
                 run = create(retry_kw, retry_id if name == base else name)
                 break
-            except errors.ConflictError:
-                continue
-        else:
-            raise errors.ConflictError(
-                f"no free retry slot for {base!r} after {max_attempts} "
-                "attempts — the run has been superseded that many times "
-                "already, which is worth a look before retrying again",
-            )
+            except errors.RunSlugTaken:
+                raise  # the caller's own slug: every slot would take it, so no slot is free for it
+            except errors.ConflictError as conflict:
+                taken = self._get_slot_incumbent(conflict, old, home_project_id) if should_continue else None
+                if taken is not None:
+                    newest = (n, taken)  # a retry the listing missed, or one a concurrent relaunch just opened
+                else:
+                    n += 1
         # link() is the sanctioned foreign-keys surface (create_run does not
         # take them); per-key new-wins, so this cannot clobber anything.
-        run.link(retry_of=old["id"], retry_attempt=n)
+        self._link_retry(run, old, retry_of=old["id"], retry_attempt=n)
+        return run
+
+    def _link_retry(self, run: Run, old: dict, **foreign_keys) -> None:
+        """Record ``run`` as a retry of ``old`` (``retry_of``, plus ``retry_attempt`` for a slot), and tag a
+        dead ``old`` superseded: it is a crashed attempt a newer one replaced."""
+        run.link(**foreign_keys)
         if old.get("status") in self._DEAD_RUN_STATUSES:
             tags = sorted({*(old.get("tags") or []), "superseded"})
             # sync=True: `tags` REPLACEs a just-read list, and a queued op would sit outside the new run's
             # finish barrier (it carries the OLD run's run_ref). DESIGN.md.
             self.send("PATCH", path_for(WriteOp.RUN_PATCH, old['id']), {"tags": tags})
-        return run
+
+    def _fetch_newest_retry(self, old: dict, run_kw: dict, home_project_id: str | None) -> tuple[int, dict] | None:
+        """The key's newest retry, ``(N, row)`` of ``<key>-rN`` linked ``retry_of`` ``old``, or None. A failed
+        listing reads as none: the slot walk then reads each taken slot from its 409, from r2 up."""
+        base = str(run_kw["external_id"])
+        source = (run_kw.get("source") or "api").strip().lower()
+        try:
+            page = self.list_runs(foreign_key=f"retry_of:{old['id']}", limit=200)
+        except errors.RosError:
+            return None
+        newest: tuple[int, dict] | None = None
+        for row in page.items:
+            suffix = str(row.get("external_id") or "").removeprefix(f"{base}-r")
+            if (suffix == str(row.get("external_id")) or not suffix.isdigit() or not is_filed_in(row, home_project_id)
+                    or str(row.get("source") or "").strip().lower() != source):
+                continue
+            if newest is None or int(suffix) > newest[0]:
+                newest = (int(suffix), row)
+        return newest
+
+    def _get_slot_incumbent(
+        self, conflict: errors.ConflictError, old: dict, home_project_id: str | None
+    ) -> dict | None:
+        """The run a retry slot's 409 names, when it is a retry of ``old`` and so ours to judge; None moves on
+        to the next slot. A run that only shares the retry-shaped key (a user's own ``eval-r2``) is never
+        judged: reopening it would append this attempt onto a stranger's record. ``parent_run_id`` rides in
+        the slot's create body, so a retry whose ``link()`` never landed still matches."""
+        if not conflict.existing_id or is_key_in_other_project(conflict):
+            return None
+        try:
+            row = self.get_run(conflict.existing_id)
+        except errors.NotFoundError:
+            return None
+        if row.get("parent_run_id") != old["id"] or row.get("parent_relation") != "retry":
+            return None
+        return row if is_filed_in(row, home_project_id) else None
+
+    @staticmethod
+    def _open_past_ceiling(create, run_kw: dict, name: str, old: dict, max_attempts: int) -> Run:
+        """Every retry slot is taken: the run still opens, keyless and linked to ``old`` as a retry, with a
+        warning (a key only labels the run; it never stops one)."""
+        base = run_kw["external_id"]
+        _diagnostics.warn(
+            f"probe: {base!r} already has {max_attempts} retries ({base}-r2 to {base}-r{max_attempts + 1}), "
+            f"worth a look: this run opens without the key, linked to {base!r} as a retry, and cannot be resumed "
+            "by key."
+        )
+        fresh_kw = {key: value for key, value in run_kw.items() if key != "external_id"}
+        fresh_kw.update(parent_run_id=old["id"], parent_relation="retry", parent_provenance="observed_call")
+        return create(fresh_kw, name)
 
     @staticmethod
     def _open_without_key(create, run_kw: dict, name: str) -> Run:

@@ -441,7 +441,7 @@ class ReissueInvoiceAdditionalCurrency(BaseModel):
         return m
 
 
-class ReissueInvoicePriceTierTypedDict(TypedDict):
+class AddPriceTierTypedDict(TypedDict):
     to: ReissueInvoicePriceToTypedDict
     amount: NotRequired[float]
     flat_amount: NotRequired[float]
@@ -449,7 +449,7 @@ class ReissueInvoicePriceTierTypedDict(TypedDict):
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
 
-class ReissueInvoicePriceTier(BaseModel):
+class AddPriceTier(BaseModel):
     to: ReissueInvoicePriceTo
 
     amount: Optional[float] = None
@@ -557,7 +557,7 @@ class ReissueInvoiceItemPriceTypedDict(TypedDict):
     r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
-    tiers: NotRequired[List[ReissueInvoicePriceTierTypedDict]]
+    tiers: NotRequired[List[AddPriceTierTypedDict]]
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
     tier_behavior: NotRequired[ReissueInvoiceTierBehavior]
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
@@ -581,7 +581,7 @@ class ReissueInvoiceItemPrice(BaseModel):
     amount: Optional[float] = None
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
 
-    tiers: Optional[List[ReissueInvoicePriceTier]] = None
+    tiers: Optional[List[AddPriceTier]] = None
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
 
     tier_behavior: Optional[ReissueInvoiceTierBehavior] = None
@@ -771,14 +771,14 @@ ReissueInvoiceFeatureOverrideToUnion = TypeAliasType(
 r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
 
-class ReissueInvoiceFeatureOverrideTierTypedDict(TypedDict):
+class AddFeatureOverrideTierTypedDict(TypedDict):
     to: ReissueInvoiceFeatureOverrideToUnionTypedDict
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
     credit_cost: float
     r"""Credits consumed per billing-unit group within this tier."""
 
 
-class ReissueInvoiceFeatureOverrideTier(BaseModel):
+class AddFeatureOverrideTier(BaseModel):
     to: ReissueInvoiceFeatureOverrideToUnion
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
@@ -789,7 +789,7 @@ class ReissueInvoiceFeatureOverrideTier(BaseModel):
 class ReissueInvoiceCreditSchema1TypedDict(TypedDict):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
-    tiers: List[ReissueInvoiceFeatureOverrideTierTypedDict]
+    tiers: List[AddFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
@@ -803,7 +803,7 @@ class ReissueInvoiceCreditSchema1(BaseModel):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
 
-    tiers: List[ReissueInvoiceFeatureOverrideTier]
+    tiers: List[AddFeatureOverrideTier]
 
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
@@ -1204,7 +1204,7 @@ class ReissueInvoiceLicenseQuantityAdditionalCurrency(BaseModel):
         return m
 
 
-class ReissueInvoiceLicenseQuantityPriceTierTypedDict(TypedDict):
+class AddLicenseQuantityPriceTierTypedDict(TypedDict):
     to: ReissueInvoiceLicenseQuantityPriceToTypedDict
     amount: NotRequired[float]
     flat_amount: NotRequired[float]
@@ -1214,7 +1214,7 @@ class ReissueInvoiceLicenseQuantityPriceTierTypedDict(TypedDict):
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
 
-class ReissueInvoiceLicenseQuantityPriceTier(BaseModel):
+class AddLicenseQuantityPriceTier(BaseModel):
     to: ReissueInvoiceLicenseQuantityPriceTo
 
     amount: Optional[float] = None
@@ -1324,7 +1324,7 @@ class ReissueInvoiceLicenseQuantityItemPriceTypedDict(TypedDict):
     r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
-    tiers: NotRequired[List[ReissueInvoiceLicenseQuantityPriceTierTypedDict]]
+    tiers: NotRequired[List[AddLicenseQuantityPriceTierTypedDict]]
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
     tier_behavior: NotRequired[ReissueInvoiceLicenseQuantityTierBehavior]
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
@@ -1348,7 +1348,7 @@ class ReissueInvoiceLicenseQuantityItemPrice(BaseModel):
     amount: Optional[float] = None
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
 
-    tiers: Optional[List[ReissueInvoiceLicenseQuantityPriceTier]] = None
+    tiers: Optional[List[AddLicenseQuantityPriceTier]] = None
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
 
     tier_behavior: Optional[ReissueInvoiceLicenseQuantityTierBehavior] = None
@@ -1546,14 +1546,14 @@ ReissueInvoiceLicenseQuantityFeatureOverrideToUnion = TypeAliasType(
 r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
 
-class ReissueInvoiceLicenseQuantityFeatureOverrideTierTypedDict(TypedDict):
+class AddLicenseQuantityFeatureOverrideTierTypedDict(TypedDict):
     to: ReissueInvoiceLicenseQuantityFeatureOverrideToUnionTypedDict
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
     credit_cost: float
     r"""Credits consumed per billing-unit group within this tier."""
 
 
-class ReissueInvoiceLicenseQuantityFeatureOverrideTier(BaseModel):
+class AddLicenseQuantityFeatureOverrideTier(BaseModel):
     to: ReissueInvoiceLicenseQuantityFeatureOverrideToUnion
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
@@ -1564,7 +1564,7 @@ class ReissueInvoiceLicenseQuantityFeatureOverrideTier(BaseModel):
 class ReissueInvoiceCreditSchemaLicenseQuantity1TypedDict(TypedDict):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
-    tiers: List[ReissueInvoiceLicenseQuantityFeatureOverrideTierTypedDict]
+    tiers: List[AddLicenseQuantityFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
@@ -1580,7 +1580,7 @@ class ReissueInvoiceCreditSchemaLicenseQuantity1(BaseModel):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
 
-    tiers: List[ReissueInvoiceLicenseQuantityFeatureOverrideTier]
+    tiers: List[AddLicenseQuantityFeatureOverrideTier]
 
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
@@ -2257,6 +2257,50 @@ class ReissueInvoiceEntityFeature(BaseModel):
         return m
 
 
+class ReissueInvoiceEntityGroupTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class ReissueInvoiceEntityGroupTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class ReissueInvoiceEntityGroupTypedDict(TypedDict):
     value: Nullable[str]
     r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
@@ -2268,8 +2312,12 @@ class ReissueInvoiceEntityGroupTypedDict(TypedDict):
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    discount_allocated: NotRequired[float]
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
     features: NotRequired[List[ReissueInvoiceEntityFeatureTypedDict]]
     r"""The source features behind this value's credits. Only present on unit credit lines."""
+    tiers: NotRequired[List[ReissueInvoiceEntityGroupTierTypedDict]]
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
 
 
 class ReissueInvoiceEntityGroup(BaseModel):
@@ -2288,12 +2336,20 @@ class ReissueInvoiceEntityGroup(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
 
+    discount_allocated: Optional[float] = None
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
+
     features: Optional[List[ReissueInvoiceEntityFeature]] = None
     r"""The source features behind this value's credits. Only present on unit credit lines."""
 
+    tiers: Optional[List[ReissueInvoiceEntityGroupTier]] = None
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "features"])
+        optional_fields = set(
+            ["credits_applied", "discount_allocated", "features", "tiers"]
+        )
         nullable_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -2317,6 +2373,50 @@ class ReissueInvoiceEntityGroup(BaseModel):
         return m
 
 
+class ReissueInvoiceEntityTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class ReissueInvoiceEntityTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class ReissueInvoiceEntityTypedDict(TypedDict):
     entity_id: str
     r"""The entity this share of the line item is attributed to"""
@@ -2326,10 +2426,14 @@ class ReissueInvoiceEntityTypedDict(TypedDict):
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
     credits_applied: NotRequired[float]
     r"""The part of this entity's amount paid from a monetary credit balance"""
+    discount_allocated: NotRequired[float]
+    r"""This entity's share of its credit system's volume discount"""
     groups: NotRequired[List[ReissueInvoiceEntityGroupTypedDict]]
     r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
     stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
+    tiers: NotRequired[List[ReissueInvoiceEntityTierTypedDict]]
+    r"""The tiers of a graduated price this entity's usage fell in, when the line is split by entity only"""
 
 
 class ReissueInvoiceEntity(BaseModel):
@@ -2345,15 +2449,29 @@ class ReissueInvoiceEntity(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of this entity's amount paid from a monetary credit balance"""
 
+    discount_allocated: Optional[float] = None
+    r"""This entity's share of its credit system's volume discount"""
+
     groups: Optional[List[ReissueInvoiceEntityGroup]] = None
     r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
 
     stripe_line_id: OptionalNullable[str] = UNSET
     r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
 
+    tiers: Optional[List[ReissueInvoiceEntityTier]] = None
+    r"""The tiers of a graduated price this entity's usage fell in, when the line is split by entity only"""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "groups", "stripe_line_id"])
+        optional_fields = set(
+            [
+                "credits_applied",
+                "discount_allocated",
+                "groups",
+                "stripe_line_id",
+                "tiers",
+            ]
+        )
         nullable_fields = set(["quantity", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -2380,11 +2498,12 @@ class ReissueInvoiceEntity(BaseModel):
 ReissueInvoiceType = Union[
     Literal[
         "usage",
+        "discount",
         "credits_applied",
     ],
     UnrecognizedStr,
 ]
-r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
 
 class ReissueInvoiceGroupFeatureTypedDict(TypedDict):
@@ -2428,6 +2547,50 @@ class ReissueInvoiceGroupFeature(BaseModel):
         return m
 
 
+class ReissueInvoiceGroupTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class ReissueInvoiceGroupTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class ReissueInvoiceGroupTypedDict(TypedDict):
     value: Nullable[str]
     r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
@@ -2439,8 +2602,12 @@ class ReissueInvoiceGroupTypedDict(TypedDict):
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    discount_allocated: NotRequired[float]
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
     features: NotRequired[List[ReissueInvoiceGroupFeatureTypedDict]]
     r"""The source features behind this value's credits. Only present on unit credit lines."""
+    tiers: NotRequired[List[ReissueInvoiceGroupTierTypedDict]]
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
 
 
 class ReissueInvoiceGroup(BaseModel):
@@ -2459,12 +2626,20 @@ class ReissueInvoiceGroup(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
 
+    discount_allocated: Optional[float] = None
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
+
     features: Optional[List[ReissueInvoiceGroupFeature]] = None
     r"""The source features behind this value's credits. Only present on unit credit lines."""
 
+    tiers: Optional[List[ReissueInvoiceGroupTier]] = None
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "features"])
+        optional_fields = set(
+            ["credits_applied", "discount_allocated", "features", "tiers"]
+        )
         nullable_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -2529,6 +2704,122 @@ class ReissueInvoiceFeature(BaseModel):
         return m
 
 
+class ReissueInvoiceInvoiceTier2TypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class ReissueInvoiceInvoiceTier2(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
+class ReissueInvoiceInvoiceTier1TypedDict(TypedDict):
+    from_: float
+    r"""Where this threshold starts, in spend at list price"""
+    to: Nullable[float]
+    r"""Where this threshold ends. Null on the last one."""
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+    spend: float
+    r"""This invoice's spend that fell inside this threshold"""
+    discount: float
+    r"""What came off that spend"""
+    label: NotRequired[str]
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+
+class ReissueInvoiceInvoiceTier1(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this threshold starts, in spend at list price"""
+
+    to: Nullable[float]
+    r"""Where this threshold ends. Null on the last one."""
+
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+
+    spend: float
+    r"""This invoice's spend that fell inside this threshold"""
+
+    discount: float
+    r"""What came off that spend"""
+
+    label: Optional[str] = None
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["label"])
+        nullable_fields = set(["to"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+ReissueInvoiceTierUnionTypedDict = TypeAliasType(
+    "ReissueInvoiceTierUnionTypedDict",
+    Union[ReissueInvoiceInvoiceTier2TypedDict, ReissueInvoiceInvoiceTier1TypedDict],
+)
+
+
+ReissueInvoiceTierUnion = TypeAliasType(
+    "ReissueInvoiceTierUnion",
+    Union[ReissueInvoiceInvoiceTier2, ReissueInvoiceInvoiceTier1],
+)
+
+
 class ReissueInvoiceInvoiceItemTypedDict(TypedDict):
     id: str
     r"""The Autumn invoice line item ID. Stable across reads, and can be used to reference this line in later calls."""
@@ -2551,7 +2842,7 @@ class ReissueInvoiceInvoiceItemTypedDict(TypedDict):
     entities: List[ReissueInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
     type: NotRequired[ReissueInvoiceType]
-    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
     unit_price: NotRequired[Nullable[float]]
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
     credit_system_id: NotRequired[str]
@@ -2564,12 +2855,22 @@ class ReissueInvoiceInvoiceItemTypedDict(TypedDict):
     r"""The source features behind a unit credit line: usage, credits and amount per feature"""
     credits_applied: NotRequired[float]
     r"""The part of a usage line's amount paid from a monetary credit balance"""
+    discount_allocated: NotRequired[float]
+    r"""The part of a usage line's amount its credit system's volume discount took off"""
+    tiers: NotRequired[List[ReissueInvoiceTierUnionTypedDict]]
+    r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+    counter_start: NotRequired[float]
+    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    counter_end: NotRequired[float]
+    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    counter_period: NotRequired[str]
+    r"""On a `discount` line: the period the counter runs over, as start/end dates"""
     balance_id: NotRequired[str]
     r"""On a `credits_applied` line: the balance that was drawn down"""
     remaining: NotRequired[float]
     r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
     applies_to: NotRequired[List[str]]
-    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+    r"""On a `credits_applied` or `discount` line: the ids of the usage lines it applies to"""
     stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
 
@@ -2606,7 +2907,7 @@ class ReissueInvoiceInvoiceItem(BaseModel):
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
 
     type: Optional[ReissueInvoiceType] = None
-    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
     unit_price: OptionalNullable[float] = UNSET
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
@@ -2626,6 +2927,21 @@ class ReissueInvoiceInvoiceItem(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of a usage line's amount paid from a monetary credit balance"""
 
+    discount_allocated: Optional[float] = None
+    r"""The part of a usage line's amount its credit system's volume discount took off"""
+
+    tiers: Optional[List[ReissueInvoiceTierUnion]] = None
+    r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+
+    counter_start: Optional[float] = None
+    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+
+    counter_end: Optional[float] = None
+    r"""On a `discount` line: spend at list price in the period including this invoice"""
+
+    counter_period: Optional[str] = None
+    r"""On a `discount` line: the period the counter runs over, as start/end dates"""
+
     balance_id: Optional[str] = None
     r"""On a `credits_applied` line: the balance that was drawn down"""
 
@@ -2633,7 +2949,7 @@ class ReissueInvoiceInvoiceItem(BaseModel):
     r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
 
     applies_to: Optional[List[str]] = None
-    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+    r"""On a `credits_applied` or `discount` line: the ids of the usage lines it applies to"""
 
     stripe_line_id: OptionalNullable[str] = UNSET
     r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
@@ -2649,6 +2965,11 @@ class ReissueInvoiceInvoiceItem(BaseModel):
                 "groups",
                 "features",
                 "credits_applied",
+                "discount_allocated",
+                "tiers",
+                "counter_start",
+                "counter_end",
+                "counter_period",
                 "balance_id",
                 "remaining",
                 "applies_to",
@@ -2713,6 +3034,8 @@ class ReissueInvoiceInvoiceResponseTypedDict(TypedDict):
     r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
     entity_id: Nullable[str]
     r"""The ID of the entity this invoice belongs to, if entity-scoped"""
+    metadata: Nullable[Dict[str, str]]
+    r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
     processor_type: NotRequired[ReissueInvoiceProcessorType]
     r"""The billing processor that owns this invoice."""
     hosted_invoice_url: NotRequired[Nullable[str]]
@@ -2759,6 +3082,9 @@ class ReissueInvoiceInvoiceResponse(BaseModel):
     entity_id: Nullable[str]
     r"""The ID of the entity this invoice belongs to, if entity-scoped"""
 
+    metadata: Nullable[Dict[str, str]]
+    r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
+
     processor_type: Optional[ReissueInvoiceProcessorType] = "stripe"
     r"""The billing processor that owns this invoice."""
 
@@ -2780,7 +3106,13 @@ class ReissueInvoiceInvoiceResponse(BaseModel):
             ["processor_type", "hosted_invoice_url", "items", "discount_total", "tax"]
         )
         nullable_fields = set(
-            ["amount_paid", "hosted_invoice_url", "customer_id", "entity_id"]
+            [
+                "amount_paid",
+                "hosted_invoice_url",
+                "customer_id",
+                "entity_id",
+                "metadata",
+            ]
         )
         serialized = handler(self)
         m = {}
@@ -3055,5 +3387,25 @@ except NameError:
     pass
 try:
     ReissueInvoiceCreditSchemaLicenseQuantity1.model_rebuild()
+except NameError:
+    pass
+try:
+    ReissueInvoiceEntityGroupTier.model_rebuild()
+except NameError:
+    pass
+try:
+    ReissueInvoiceEntityTier.model_rebuild()
+except NameError:
+    pass
+try:
+    ReissueInvoiceGroupTier.model_rebuild()
+except NameError:
+    pass
+try:
+    ReissueInvoiceInvoiceTier2.model_rebuild()
+except NameError:
+    pass
+try:
+    ReissueInvoiceInvoiceTier1.model_rebuild()
 except NameError:
     pass

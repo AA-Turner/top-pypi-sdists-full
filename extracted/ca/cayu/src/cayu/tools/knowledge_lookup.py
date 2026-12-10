@@ -13,10 +13,11 @@ unchecked claim can be recognised but can't steer the model; a kept entry's body
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from cayu.knowledge._sources import knowledge_source_count
-from cayu.knowledge.records import KnowledgeEntry, KnowledgeStatus
+from cayu.knowledge.at_use import KnowledgeUseNotes, knowledge_use_notes
+from cayu.knowledge.records import KnowledgeEntry, KnowledgeRevisionRef, KnowledgeStatus
 from cayu.knowledge.search import KnowledgeListQuery, encode_knowledge_list_cursor
 from cayu.knowledge.similarity import (
     KnowledgeComparable,
@@ -24,6 +25,8 @@ from cayu.knowledge.similarity import (
     KnowledgeSimilarityMatch,
     LexicalKnowledgeSimilarity,
 )
+from cayu.knowledge.usage import record_knowledge_lookup
+from cayu.notices import NoticeStore
 from cayu.tools._errors import structured_invalid_arguments, tool_argument_validation
 from cayu.tools._redaction import (
     await_revision_stable_secret_output,
@@ -38,13 +41,23 @@ from cayu.tools.base import Tool, ToolContext, ToolEffect, ToolResult, ToolSpec
 from cayu.tools.display import ToolDisplay
 from cayu.tools.knowledge import (
     RememberKnowledgePolicy,
+    _attach_check_payload,
+    _attach_flag_payloads,
+    _check_arguments,
+    _checked_flag_store,
     _copy_remember_knowledge_policy,
+    _flag_lines,
+    _flag_store,
+    _flags_unavailable_payload,
+    _marking_unrecheckable,
     _missing_knowledge_store_result,
     _optional_arg_string,
     _optional_positive_int,
     _policy_for_running_agent,
     _require_arg_string,
+    _require_bool,
     _require_knowledge_store,
+    _shown,
     _validate_bounded_positive_int,
 )
 from cayu.vaults.redaction import SecretRedactor
@@ -124,11 +137,24 @@ class FindKnowledgeTool(Tool):
         similarity: KnowledgeSimilarity | None = None,
         max_candidates: int = DEFAULT_FIND_KNOWLEDGE_MAX_CANDIDATES,
         max_terminal_payload_bytes: int | None = None,
+        flags: NoticeStore | Literal[False] | None = None,
+        checks: bool = True,
+        mark_unrecheckable: bool = False,
     ) -> None:
         """``policy`` is the ``remember_knowledge`` policy whose scope to look in (pass
         the same one). ``similarity`` defaults to ``LexicalKnowledgeSimilarity`` scoped on
-        the policy's copied and required labels."""
+        the policy's copied and required labels. ``flags`` marks kept entries whose
+        revision carries an open knowledge flag: ``None`` uses the application's notice
+        store when the runtime binds one, ``False`` shows none. ``checks=False``
+        runs none of the application's knowledge checks (``cayu.knowledge.checks``) on
+        what it shows; ``flags`` doesn't affect them. ``mark_unrecheckable`` marks each
+        kept entry that doesn't say what it rests on "Not recheckable"."""
 
+        self._flags = _checked_flag_store(flags)
+        # The application's checks run on what this tool shows unless ``checks=False``;
+        # independent of ``flags`` (``cayu.knowledge.checks``).
+        self._run_checks = _require_bool(checks, "checks")
+        self._mark_unrecheckable = _require_bool(mark_unrecheckable, "mark_unrecheckable")
         super().__init__(
             spec=spec_with_terminal_payload_bound(
                 type(self).spec if spec is None else spec,
@@ -162,11 +188,18 @@ class FindKnowledgeTool(Tool):
 
         if self._policy != RememberKnowledgePolicy() or not self._default_similarity:
             return None
-        return {
+        material: dict[str, Any] = {
             "policy": "cayu_default",
             "similarity": "lexical_default",
             "max_candidates": self._max_candidates,
         }
+        if isinstance(self._flags, NoticeStore):
+            material["knowledge_flags"] = True
+        if not self._run_checks:
+            material["knowledge_checks"] = False
+        if self._mark_unrecheckable:
+            material["mark_unrecheckable"] = True
+        return material
 
     @property
     def _publish_arguments(self) -> bool:
@@ -239,14 +272,52 @@ class FindKnowledgeTool(Tool):
             [KnowledgeComparable.from_entry(entry) for entry in entries],
             limit=limit,
         )
-        rows = [_match_payload(entries[match.index], match, redactor=redactor) for match in matches]
+        matched = [entries[match.index] for match in matches]
+        rows = [
+            _match_payload(entry, match, redactor=redactor)
+            for entry, match in zip(matched, matches, strict=True)
+        ]
+        # Flags are about kept revisions; an unreviewed proposal is never shown as one.
+        kept = {
+            entry.id: KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision)
+            for entry in matched
+            if entry.status is KnowledgeStatus.ACTIVE
+        }
+        notes = await knowledge_use_notes(
+            kept.values(),
+            flags=_flag_store(self._flags),
+            **_check_arguments(self._run_checks, self._flags, store, ctx),
+        )
+        # Like flags, the mark is about kept revisions only.
+        kept_rows = [
+            (entry, row) for entry, row in zip(matched, rows, strict=True) if entry.id in kept
+        ]
+        notes = _marking_unrecheckable(
+            notes,
+            [entry for entry, _ in kept_rows],
+            [row for _, row in kept_rows],
+            enabled=self._mark_unrecheckable,
+        )
+        for row in rows:
+            ref = kept.get(row["entry_id"])
+            if ref is not None:
+                _attach_flag_payloads(row, notes, ref, self._flags, redactor)
+                _attach_check_payload(row, notes, ref)
+        # Kept entries only, as with flags: a proposal isn't kept knowledge. A comparison
+        # returns no search result, so it adds to no lookup count.
+        await record_knowledge_lookup(
+            policy.default_namespace, shown=_shown(kept.values(), notes, "listed")
+        )
         return ToolResult(
-            content=_format_matches(rows, compared=len(entries), more=more),
+            content=_format_matches(
+                rows, kept, compared=len(entries), more=more, notes=notes, redactor=redactor
+            ),
             structured={
                 "matches": rows,
                 "compared": len(entries),
                 "candidates_truncated": more,
                 "limit": limit,
+                **_flags_unavailable_payload(notes),
             },
         )
 
@@ -313,7 +384,15 @@ def _match_payload(
     return row
 
 
-def _format_matches(rows: list[dict[str, Any]], *, compared: int, more: bool) -> str:
+def _format_matches(
+    rows: list[dict[str, Any]],
+    kept: dict[str, KnowledgeRevisionRef],
+    *,
+    compared: int,
+    more: bool,
+    notes: KnowledgeUseNotes,
+    redactor: SecretRedactor,
+) -> str:
     if not rows:
         lines = [f"No similar knowledge among {compared} kept entries and proposals."]
     else:
@@ -321,13 +400,22 @@ def _format_matches(rows: list[dict[str, Any]], *, compared: int, more: bool) ->
         for row in rows:
             sources = "1 source" if row["sources"] == 1 else f"{row['sources']} sources"
             title = row["title"] if row["title"] is not None else "(no title)"
+            score = "" if row.get("score") is None else f", score {row['score']}"
             lines.append(
-                f"- {row['entry_id']} ({row['status']}, {row['kind']}, {sources}, "
-                f"score {row['score']}): {title}"
+                f"- {row['entry_id']} ({row['status']}, {row['kind']}, {sources}{score}): {title}"
             )
+            ref = kept.get(row["entry_id"])
+            if ref is not None:
+                marks = [
+                    *_flag_lines(notes.flags_for(ref), redactor),
+                    *notes.check_lines(ref, redactor.redact_text),
+                ]
+                lines.extend(f"  {line}" for line in marks)
         lines.append("Unreviewed proposals are unchecked; read a kept entry with read_knowledge.")
     if more:
         lines.append(
             f"Only the first {compared} entries in list order were compared; others may match."
         )
+    if rows and notes.note is not None:
+        lines.append(notes.note)
     return "\n".join(lines)

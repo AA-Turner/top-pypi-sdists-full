@@ -1,9 +1,13 @@
+import io
+import os
+import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from inspect import signature
 from time import sleep
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+from beta9 import terminal
 from beta9.abstractions.base import runner as runner_module
 from beta9.abstractions.base.runner import RunnerAbstraction
 from beta9.abstractions.endpoint import ASGI, Endpoint, RealtimeASGI
@@ -14,8 +18,9 @@ from beta9.abstractions.integrations.fastmcp import MCPServer
 from beta9.abstractions.pod import Pod
 from beta9.abstractions.sandbox import Sandbox
 from beta9.abstractions.taskqueue import TaskQueue
-from beta9.clients.gateway import GetOrCreateStubResponse
+from beta9.clients.gateway import GetOrCreateStubResponse, GetUrlResponse
 from beta9.clients.pod import CreatePodResponse
+from beta9.config import ConfigContext, SDKSettings
 from beta9.sync import FileSyncResult
 from beta9.type import DurableDisk
 
@@ -164,3 +169,33 @@ class TestRunner(unittest.TestCase):
         self.assertEqual(result.container_id, "pod-1")
         self.assertEqual(result.task_id, "task-1")
         self.assertEqual(result.app_id, "app-1")
+
+    def test_invocation_snippet_names_the_token_variable_of_its_cli(self):
+        self.runner.authorized = True
+        self.runner.config_context = ConfigContext(token="profile-token")
+        self.runner.gateway_stub.get_url = MagicMock(
+            return_value=GetUrlResponse(ok=True, url="https://my-model-v1.app.beam.cloud")
+        )
+
+        for name, variable in (("Beta9", "BETA9_TOKEN"), ("Beam", "BEAM_TOKEN")):
+            # Assign after init: SDKSettings.__post_init__ rewrites name to Beam
+            # whenever the beam wrapper package is already imported.
+            settings = SDKSettings()
+            settings.name = name
+            self.runner.settings = settings
+            for value in ("other-token", "profile-token"):
+                with self.subTest(name=name, value=value):
+                    buffer = io.StringIO()
+                    with patch.dict(os.environ, {variable: value}):
+                        with terminal.redirect_terminal_to_buffer(buffer):
+                            self.runner.print_invocation_snippet()
+                    output = " ".join(buffer.getvalue().split())
+
+                    self.assertEqual(set(re.findall(r"\w+_TOKEN\b", output)), {variable})
+                    self.assertIn(
+                        f"Bearer ${{{variable}:?Set {variable} to your profile token}}", output
+                    )
+                    self.assertEqual(
+                        f"export {variable}='<your-profile-token>'" in output,
+                        value != "profile-token",
+                    )

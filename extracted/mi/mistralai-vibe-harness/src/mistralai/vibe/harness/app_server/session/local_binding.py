@@ -16,7 +16,7 @@ from ...runtime.capabilities import (
 from ...runtime.capabilities.plugin_mount import PluginCatalog, PluginMount
 from ...runtime.completion.budget import CompletionBudget
 from ...runtime.completion.config import CompletionConfig
-from ...runtime.completion.credentials import ProviderCredentialProvider
+from ...runtime.completion.credentials import PerProviderCredentials, ProviderCredentialProvider
 from ...runtime.completion.metadata import CompletionMetadata
 from ...runtime.completion.provider import CompletionProvider
 from ...runtime.completion.route_catalogue import CatalogueFetcherFactory
@@ -98,10 +98,11 @@ class LocalSessionBinding:
     session_resources: tuple[LocalSessionResource, ...] = ()
     completion_provider_factory: Callable[[CompletionConfig], CompletionProvider] | None = None
     catalogue_fetcher_factory: CatalogueFetcherFactory | None = None
-    # The Session's own model provider credential, for the built-in Mistral provider: it
-    # replaces the environment key, and a model call waits a while for it when the host
-    # cannot check it yet. A ``completion_provider_factory`` brings its own instead.
-    provider_credentials: ProviderCredentialProvider | None = None
+    # The Session's model provider credential: it replaces the environment key, and a model
+    # call waits a while for it when the host cannot check it yet. One credential serves the
+    # built-in Mistral provider only; ``PerProviderCredentials`` gives each built-in provider
+    # the credential of the provider it calls. A ``completion_provider_factory`` brings its own.
+    provider_credentials: ProviderCredentialProvider | PerProviderCredentials | None = None
     message_files: LocalMessageFiles | None = None
     completion_budget: CompletionBudget | None = None
     completion_metadata: CompletionMetadata | None = None

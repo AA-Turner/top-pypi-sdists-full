@@ -53,6 +53,7 @@ from typing import IO, Any, Literal, Mapping, Optional, Sequence
 
 from ..constants import MAX_ROS_DOMAIN_ID
 from ..utils.cache_dir import user_cache_dir
+from ..utils.docker_mount import volume_args
 
 # The ``<host>:<pid>`` value of OWNER_LABEL, and whether the process it names
 # runs, are utils.owner_label's, which the preparer's backend
@@ -535,6 +536,14 @@ def _declares_scenario_mode(text: str, file_name: str) -> bool:
         or _PYTHON_DECLARATION.search(text) is not None
         or _yaml_declares_scenario_mode(text)
     )
+
+
+def _volume_args(host: str, target: str) -> list[str]:
+    """:func:`~..utils.docker_mount.volume_args`, its error the stack's."""
+    try:
+        return volume_args(host, target)
+    except ValueError as exc:
+        raise AutowareStackError(str(exc)) from None
 
 
 @dataclass(frozen=True)
@@ -1418,8 +1427,7 @@ class DockerAutowareLauncher:
             "host",
             "--workdir",
             mount,
-            "--volume",
-            f"{self._workspace}:{mount}",
+            *_volume_args(str(self._workspace), mount),
             image,
         ]
 
@@ -1572,18 +1580,17 @@ class DockerAutowareLauncher:
             "host",
             "--workdir",
             self._container.workspace_mount,
-            "--volume",
-            f"{self._workspace}:{self._container.workspace_mount}",
+            *_volume_args(str(self._workspace), self._container.workspace_mount),
         ]
         for host, target in config.mounts.items():
             host_path = Path(host).expanduser()
             if not host_path.exists():
                 logger.warning("Not mounting %s: it does not exist", host_path)
                 continue
-            argv += ["--volume", f"{host_path.resolve()}:{target}"]
+            argv += _volume_args(str(host_path.resolve()), target)
         if volumes:
             for host, target in volumes.items():
-                argv += ["--volume", f"{host}:{target}"]
+                argv += _volume_args(host, target)
         if config.gpus is not None:
             argv += ["--gpus", config.gpus]
         if config.user is not None:

@@ -37,8 +37,10 @@ one kept on another filesystem than the outbox (to stage it), and uploads
 everything there when uploads are not queued at all, so a set needing more than
 :data:`CROSS_DEVICE_STAGE_MAX_BYTES` of that is recorded as a location only,
 with a warning naming ``PROBE_OUTBOX_DIR``; work that still takes
-:data:`SLOW_SAVE_SECONDS` warns once too. A file the server would
-refuse to name (``_server_takes``) makes the set a location only.
+:data:`SLOW_SAVE_SECONDS` warns once too. A member whose name as sent,
+``<set>/<path in the checkpoint>``, Probe would refuse (`_get_refusal`) makes
+the set a location only; a set name Probe would refuse records nothing, with a
+warning, since even the location row is sent under it.
 
 A file the trainer rewrites IN PLACE (Lightning's ``last.ckpt``, a sharded
 folder saved again) before its earlier save finished uploading changes the
@@ -67,8 +69,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from probe.sdk.run.launch import ephemeral
-from probe.generated.artifact_names import validate_artifact_name
-from probe.sdk.artifact.filetype import file_extension
+from probe.sdk.artifact.filetype import file_extension, name_with_extension
 from probe.sdk.run.readback.readback import MEMBER_OF_KEY, MEMBERS_KEY, UPLOAD_KEY, UPLOAD_REQUESTED
 
 #: The two ways a kept checkpoint is recorded.
@@ -102,11 +103,13 @@ Warn = Callable[[str, str], None]
 
 class SavedRow(NamedTuple):
     """One save's checkpoint row as written: its name, its meta, and its artifact id when it was written in hand
-    (``sync``, a command waits on it) and the server answered."""
+    (``sync``, a command waits on it) and the server answered. ``is_recorded`` is False when nothing was written (a
+    set name Probe refuses): the caller keeps the row only so it never re-sends it."""
 
     name: str
     meta: dict[str, Any]
     artifact_id: str | None = None
+    is_recorded: bool = True
 
 
 def resolve_mode(passed: str | None, warn: Warn) -> str:
@@ -172,16 +175,17 @@ class Inventory:
     too_many: bool = False
 
 
-def inventory(local: str) -> Inventory:
+def inventory(local: str, index: str) -> Inventory:
     """The checkpoint's regular files, sorted. A file is its own one member (a
     LINK to one -- Lightning's ``save_last="link"`` -- is followed: the path is
     the checkpoint the trainer named). Inside a folder links are never followed
-    and make the set incomplete. The walk stops after :data:`MAX_WALK_ENTRIES`
-    entries: it runs on the training thread."""
+    and make the set incomplete. A file whose member name in set ``index``
+    Probe refuses is left out too. The walk stops after
+    :data:`MAX_WALK_ENTRIES` entries: it runs on the training thread."""
     if os.path.isfile(local):
         real = os.path.realpath(local)
         rel = _nfc(os.path.basename(local))
-        return Inventory(files=[(rel, real)], skipped=[] if _server_takes(rel) else [rel])
+        return Inventory(files=[(rel, real)], skipped=[] if _is_member_name_taken(index, rel, real) else [rel])
     found = Inventory()
     errors: list[OSError] = []
     seen = 0
@@ -200,7 +204,7 @@ def inventory(local: str) -> Inventory:
         for leaf in sorted(leaves):
             full = os.path.join(root, leaf)
             rel = _rel(full, local)
-            if os.path.islink(full) or not os.path.isfile(full) or not _server_takes(rel):
+            if os.path.islink(full) or not os.path.isfile(full) or not _is_member_name_taken(index, rel, full):
                 found.skipped.append(rel)
                 continue
             found.files.append((rel, full))
@@ -212,14 +216,19 @@ def inventory(local: str) -> Inventory:
     return found
 
 
-def _server_takes(rel: str) -> bool:
-    """Whether the server would take ``rel`` inside a set's name: its own rule (probe-contracts
-    ``artifact_names.validate_artifact_name``, generated into the SDK). A file it refuses could never come back."""
-    try:
-        validate_artifact_name(rel)
-    except ValueError:
-        return False
-    return True
+def _is_member_name_taken(index: str, rel: str, full: str) -> bool:
+    """Whether Probe takes the name the member is sent under: ``<index>/<rel>``, as `Run.log_artifact` completes it.
+    A file it refuses could never come back. ``rel`` alone is never the name: ``.probe/datasets/x`` inside a set is an
+    ordinary name, and a short ``rel`` can still pass the length limits once the set name is added."""
+    return _get_refusal(f"{index}/{rel}", full) is None
+
+
+def _get_refusal(name: str, path: str) -> str | None:
+    """Why Probe refuses ``name`` (the shared check at the queue's front doors, T2), as `Run.log_artifact` sends it for
+    the file at ``path``; None when it takes it."""
+    from probe.sdk.delivery.journal.artifact_names.artifact_names import get_name_refusal
+
+    return get_name_refusal(name_with_extension(name, path))
 
 
 def _rel(full: str, local: str) -> str:
@@ -303,9 +312,23 @@ def upload_set(
     files, holding a file Probe would leave out, needing a cross-disk copy
     over :data:`CROSS_DEVICE_STAGE_MAX_BYTES`, or with no files -- is written
     as a location only, with a warning, and carries no ``members``: an index
-    lists every file of the checkpoint or none."""
+    lists every file of the checkpoint or none. A set name Probe refuses (a long
+    file name plus ``@step<N>``) writes nothing, with a warning: the location
+    row is sent under it too. ``strict`` raises instead, as for any failure of
+    the checkpoint row."""
     index = _unique_set_name(name, step, local, {} if taken is None else taken)
-    found = inventory(local)
+    problem = _get_refusal(index, local)
+    if problem is not None:
+        if strict:
+            raise ValueError(f"checkpoint {local}: Probe refuses the artifact name {index[:200]!r} ({problem})")
+        # Outside `strict`, never raised: this runs inside the training job.
+        warn(
+            "checkpoint_name",
+            f"probe: the location of checkpoint {local} could not be recorded: Probe refuses the artifact name "
+            f"{index[:200]!r} ({problem}). Training continues.",
+        )
+        return SavedRow(index, dict(meta), None, is_recorded=False)
+    found = inventory(local, index)
     files = found.files
     index_meta = dict(meta)
     copied = _foreground_bytes(run, files) if files and not (found.too_many or found.skipped) else 0
@@ -318,7 +341,7 @@ def upload_set(
         warn(
             "checkpoint_incomplete",
             f"probe: checkpoint {local} holds files Probe does not upload (links, files it cannot "
-            f"read, names that collide): {', '.join(found.skipped[:3])}"
+            f"read, names that collide or that Probe refuses): {', '.join(found.skipped[:3])}"
             + (", ..." if len(found.skipped) > 3 else "")
             + "; so that a download is never a partial checkpoint, Probe records only where it is.",
         )

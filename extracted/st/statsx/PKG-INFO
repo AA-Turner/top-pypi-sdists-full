@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: statsx
-Version: 0.1.98
+Version: 0.1.100
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Classifier: Programming Language :: Python :: 3
@@ -138,6 +138,8 @@ another statsx module, and 6 are Python and NumPy only (`allocation`, `alwaysval
   parameters, the level of each person, and their errors.
 - Person fit: lz, lz* and Guttman errors for the answers of each person under the graded response
   model, with a normal or a simulated p-value.
+- Scale linking: the levels of two questionnaires on one scale, from common items or common
+  people, with the error of the link.
 - Design: power, sample size, minimum detectable effect, group sequential bounds.
 - Sequential: confidence sequences, e-values, Thompson sampling, best-arm identification.
 - Distributions: fits from sufficient statistics, goodness of fit at an effective sample size.

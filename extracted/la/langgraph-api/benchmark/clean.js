@@ -32,6 +32,42 @@ async function forEachConcurrent(items, worker) {
     return succeeded;
 }
 
+// Each cleanup phase starts with a search and fails the cleanup if the search
+// fails, which costs the capacity cell that follows. A single request can fail
+// transiently: the API-key check behind it calls the control plane, and when
+// all of the server's own attempts at that call fail, the request is a 500.
+const MAX_ATTEMPTS = 4;
+// Overridable so tests can drive the retries without real-time waits.
+const RETRY_DELAY_MS = Number(process.env.CLEAN_RETRY_DELAY_MS) || 2000;
+
+/**
+ * fetch, retrying 5xx responses and dropped connections with exponential
+ * backoff. A 4xx comes back at once, since a bad key or request will not fix
+ * itself. After the last attempt the 5xx response is returned, or the network
+ * error thrown, so callers report it as they would without the retry.
+ */
+async function fetchWithRetry(url, init) {
+    for (let attempt = 1; ; attempt++) {
+        let failure;
+        try {
+            const response = await fetch(url, init);
+            if (response.status < 500 || attempt >= MAX_ATTEMPTS) {
+                return response;
+            }
+            failure = `${response.status} ${response.statusText}`;
+            await response.body?.cancel();
+        } catch (error) {
+            if (attempt >= MAX_ATTEMPTS) {
+                throw error;
+            }
+            failure = error.message;
+        }
+        const delay = RETRY_DELAY_MS * 2 ** (attempt - 1);
+        console.warn(`${url} failed (${failure}); retry ${attempt}/${MAX_ATTEMPTS - 1} in ${delay}ms`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+}
+
 export async function clean(baseUrl = DEFAULT_BASE_URL, langsmithApiKey = DEFAULT_LANGSMITH_API_KEY) {
     try {
         await cleanStore(baseUrl, langsmithApiKey);
@@ -56,7 +92,7 @@ async function cleanStore(baseUrl, langsmithApiKey) {
     console.log('Starting Store cleanup...');
 
     while (true) {
-        const searchResponse = await fetch(searchUrl, {
+        const searchResponse = await fetchWithRetry(searchUrl, {
             method: 'POST',
             headers,
             body: JSON.stringify({ namespace_prefix: ['benchmark'], limit: 1000 })
@@ -114,7 +150,7 @@ async function cleanAssistants(baseUrl, langsmithApiKey) {
     while (true) {
         // Get the next page of assistants
         console.log('Searching for assistants...');
-        const searchResponse = await fetch(searchUrl, {
+        const searchResponse = await fetchWithRetry(searchUrl, {
             method: 'POST',
             headers,
             body: JSON.stringify({
@@ -184,7 +220,7 @@ async function cleanThreads(baseUrl, langsmithApiKey) {
     while (true) {
         // Get the next page of threads
         console.log('Searching for threads...');
-        const searchResponse = await fetch(searchUrl, {
+        const searchResponse = await fetchWithRetry(searchUrl, {
             method: 'POST',
             headers,
             body: JSON.stringify({

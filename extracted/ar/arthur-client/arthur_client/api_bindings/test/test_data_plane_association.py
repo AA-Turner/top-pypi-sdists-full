@@ -55,7 +55,8 @@ class TestDataPlaneAssociation(unittest.TestCase):
                         discovery_source_test = True, 
                         onboarding_analysis = True, 
                         agent_task_sync = True, 
-                        gcp_project_exclusions = True, ), ),
+                        gcp_project_exclusions = True, 
+                        trace_view_levels = True, ), ),
                 project = arthur_client.api_bindings.models.project.Project(
                     created_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                     updated_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 

@@ -3,6 +3,7 @@ path from its WriteOp; `classify` reads any path back. The only place a route's 
 
 from __future__ import annotations
 
+import functools
 import re
 import uuid
 from dataclasses import dataclass
@@ -139,8 +140,12 @@ def run_ref_of(path: str) -> str | None:
 def _parse_uuid(value: object) -> uuid.UUID | None:
     """``value`` as a uuid by the server's own rule (`uuid.UUID`: hyphenated, 32 hex, braces or a
     `urn:uuid:` prefix), else None."""
-    if not isinstance(value, str):
-        return None
+    return _parse_uuid_text(value) if isinstance(value, str) else None
+
+
+@functools.lru_cache(maxsize=1024)
+def _parse_uuid_text(value: str) -> uuid.UUID | None:
+    """Cached: a status scoped to one run asks it of every queued write, and a queue holds few distinct runs."""
     try:
         return uuid.UUID(value)
     except ValueError:
@@ -150,6 +155,15 @@ def _parse_uuid(value: object) -> uuid.UUID | None:
 def is_run_id(value: object) -> bool:
     """A run's server id (a uuid, in any spelling the server takes), not a slug or a `local:` key."""
     return _parse_uuid(value) is not None
+
+
+def is_same_run(ref: object, run_ref: str) -> bool:
+    """Whether a queued write's ``ref`` names ``run_ref``: as typed, or one run id in two spellings (a writer stamps
+    the id as it was given: `run_ref_of`)."""
+    if ref == run_ref:
+        return True
+    ref_id = _parse_uuid(ref)
+    return ref_id is not None and ref_id == _parse_uuid(run_ref)
 
 
 def is_foreign_run(own_run: str | None, target: object) -> bool:

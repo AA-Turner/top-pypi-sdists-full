@@ -224,9 +224,22 @@ def _seed_run_counters() -> None:
         reporter.inc_counter(
             COUNTER_RUN_DRAINED, 0, attributes={"temporary": temporary}
         )
-    for status in ("timeout", "error"):
+    reporter.inc_counter(
+        COUNTER_RUN_FAILED_AFTER_RETRY,
+        0,
+        attributes={"status": "timeout", "error_category": "timeout"},
+    )
+    for category in (
+        "timeout",
+        "recursion_limit",
+        "internal",
+        "user_graph_error",
+        "user_code_execution",
+    ):
         reporter.inc_counter(
-            COUNTER_RUN_FAILED_AFTER_RETRY, 0, attributes={"status": status}
+            COUNTER_RUN_FAILED_AFTER_RETRY,
+            0,
+            attributes={"status": "error", "error_category": category},
         )
 
 

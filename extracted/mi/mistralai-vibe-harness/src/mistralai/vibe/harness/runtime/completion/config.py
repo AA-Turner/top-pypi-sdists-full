@@ -1,8 +1,9 @@
-"""Serializable configuration for the five built-in completion providers.
+"""Serializable configuration for the built-in completion providers.
 
 Configuration stores environment-variable names, never credential values or
 live provider clients. `build_completion_provider()` reads credentials at the
-host boundary and returns a stateless request handler.
+host boundary and returns a stateless request handler; the Vertex AI and Bedrock
+providers read theirs from the environment at each call instead.
 """
 
 import os
@@ -24,7 +25,8 @@ from pydantic import (
 from ...mistral_api import MISTRAL_API_URL_ENV_VARS
 from ..http import shown_origin, url_origin
 from ..http_pool import HttpTransportPool
-from .credentials import ProviderCredentialProvider
+from ..logging import get_logger
+from .credentials import PerProviderCredentials, ProviderCredentialProvider
 from .extensions import (
     CompletionConfigBase,
     UnsupportedCompletionProviderError,
@@ -35,14 +37,21 @@ from .extensions import (
     _validate_completion_extension,
     resolve_completion_extension,
 )
+from .models import CompletionError, CompletionFailure
 from .profile import REQUIRED_MAX_TOKENS_FALLBACK, CatalogueEntry, WireFormat
 from .provider import CompletionProvider
 from .providers.anthropic import AnthropicCompletionConfig
+from .providers.anthropic_clouds import (
+    BedrockAnthropicCompletionConfig,
+    VertexAnthropicCompletionConfig,
+)
 from .providers.mistral import MistralCompletionConfig
 from .providers.ollama import OllamaCompletionConfig
 from .providers.openai import OpenAICompletionConfig
 from .providers.openai_responses import OpenAIResponsesCompletionConfig
 from .structured_output import ResponseFormatMapper, build_response_format_payload
+
+logger = get_logger(__name__)
 
 # Gateway tracing header. It never authenticates a request.
 CORRELATION_ID_HEADER = "x-internal-correlation-id"
@@ -68,6 +77,8 @@ _BUILTIN_COMPLETION_CONFIG_CLASSES: tuple[type[BaseModel], ...] = (
     OpenAIResponsesCompletionConfig,
     AnthropicCompletionConfig,
     OllamaCompletionConfig,
+    VertexAnthropicCompletionConfig,
+    BedrockAnthropicCompletionConfig,
 )
 
 type _BuiltinCompletionConfigValue = (
@@ -76,6 +87,8 @@ type _BuiltinCompletionConfigValue = (
     | OpenAIResponsesCompletionConfig
     | AnthropicCompletionConfig
     | OllamaCompletionConfig
+    | VertexAnthropicCompletionConfig
+    | BedrockAnthropicCompletionConfig
 )
 
 type _BuiltinCompletionConfig = Annotated[
@@ -196,13 +209,16 @@ def build_completion_provider(
     http_headers: Mapping[str, str] | None = None,
     catalogue: CatalogueEntry | None = None,
     authorization: Callable[[], Awaitable[str]] | None = None,
-    credentials: ProviderCredentialProvider | None = None,
+    credentials: ProviderCredentialProvider | PerProviderCredentials | None = None,
     http_transport_pool: HttpTransportPool | None = None,
 ) -> CompletionProvider:
     """Build a provider from host configuration and environment credentials.
 
-    `credentials`, for a Mistral config only, is the host's own credential: it replaces the
-    environment key, and a model call waits a while for it when the host cannot check it yet.
+    `credentials` is the host's own credential: it replaces the environment key, and a model call
+    waits a while for it when the host cannot check it yet. One credential serves a Mistral config
+    only, so a host that passes the same one for every config never sends it to another provider.
+    `PerProviderCredentials` gives every built-in config but Ollama's, which takes no key, the
+    credential of the provider it calls; a provider whose credential holds no key sends none.
 
     `authorization`, for a Mistral config only, gives the `Authorization` value of each
     request in place of an API key, so a short-lived credential stays valid across retries.
@@ -223,9 +239,35 @@ def build_completion_provider(
         http_headers,
         catalogue,
         authorization,
-        credentials,
+        _credential_for(config, credentials),
         http_transport_pool=http_transport_pool,
     )
+
+
+def _credential_for(
+    config: _BuiltinCompletionConfigValue,
+    credentials: ProviderCredentialProvider | PerProviderCredentials | None,
+) -> ProviderCredentialProvider | None:
+    """The host credential `config`'s provider reads, or None for its environment key."""
+    if isinstance(config, OllamaCompletionConfig):
+        # Ollama takes no key.
+        return None
+    if isinstance(credentials, PerProviderCredentials):
+        try:
+            return credentials.for_completion(config)
+        except Exception as error:
+            error_type = type(error).__name__
+        # Host code: its error can carry a secret, so only its type is logged, and the failure
+        # is raised outside the handler so that no traceback or error report chains it.
+        logger.warning("provider_credential_lookup_failed", error_type=error_type)
+        raise CompletionError(
+            CompletionFailure(
+                kind="provider",
+                message="The model provider credential could not be resolved.",
+                retryable=False,
+            )
+        )
+    return credentials if isinstance(config, MistralCompletionConfig) else None
 
 
 def completion_response_format(config: CompletionConfig) -> dict[str, JsonValue] | None:
@@ -242,8 +284,7 @@ def completion_response_format(config: CompletionConfig) -> dict[str, JsonValue]
     return cast(dict[str, JsonValue] | None, config.response_format)
 
 
-# The payload each wire format takes, for a custom config that sets
-# `adapter_capabilities.structured_output`.
+# The payload each wire format takes.
 _WIRE_RESPONSE_FORMAT_PROVIDER: dict[WireFormat, str] = {
     WireFormat.MISTRAL: "mistral",
     WireFormat.OPENAI_CHAT: "openai",
@@ -256,17 +297,14 @@ _WIRE_RESPONSE_FORMAT_PROVIDER: dict[WireFormat, str] = {
 def response_format_provider(config: CompletionConfig) -> str | None:
     """Name the built-in provider whose `response_format` payload this config takes, or None.
 
-    A built-in config takes its own. A custom config takes the payload of its
-    `adapter_capabilities.wire` when it sets `adapter_capabilities.structured_output`, and none
-    without the flag.
+    A config takes the payload of its `adapter_capabilities.wire`; a custom config only when it
+    sets `adapter_capabilities.structured_output`, and none without the flag.
     """
 
-    if isinstance(config, CompletionConfigBase):
-        capabilities = type(config).adapter_capabilities
-        if not capabilities.structured_output:
-            return None
-        return _WIRE_RESPONSE_FORMAT_PROVIDER[capabilities.wire]
-    return completion_config_type(config)
+    capabilities = type(config).adapter_capabilities
+    if isinstance(config, CompletionConfigBase) and not capabilities.structured_output:
+        return None
+    return _WIRE_RESPONSE_FORMAT_PROVIDER[capabilities.wire]
 
 
 def response_format_mapper(config: CompletionConfig) -> ResponseFormatMapper | None:
@@ -337,11 +375,12 @@ def _build_builtin_completion_provider(
         from .providers.openai import OpenAICompletionProvider
 
         return OpenAICompletionProvider(
-            api_key=read_api_key(config.api_key_env_var),
+            api_key="" if credentials is not None else read_api_key(config.api_key_env_var),
             model=config.model,
             base_url=config.base_url or "https://api.openai.com/v1",
             timeout=config.timeout,
             temperature=config.temperature,
+            top_p=config.top_p,
             max_tokens=config.max_tokens,
             prompt_cache_key=config.prompt_cache_key,
             reasoning=reasoning,
@@ -349,16 +388,19 @@ def _build_builtin_completion_provider(
             retry=config.retry,
             tool_result_images=config.tool_result_images,
             http_transport_pool=http_transport_pool,
+            reasoning_field=config.reasoning_field,
+            credentials=credentials,
         )
     if isinstance(config, OpenAIResponsesCompletionConfig):
         from .providers.openai_responses import OpenAIResponsesCompletionProvider
 
         return OpenAIResponsesCompletionProvider(
-            api_key=read_api_key(config.api_key_env_var),
+            api_key="" if credentials is not None else read_api_key(config.api_key_env_var),
             model=config.model,
             base_url=config.base_url or "https://api.openai.com/v1",
             timeout=config.timeout,
             temperature=config.temperature,
+            top_p=config.top_p,
             max_tokens=config.max_tokens,
             prompt_cache_key=config.prompt_cache_key,
             reasoning=reasoning,
@@ -366,20 +408,58 @@ def _build_builtin_completion_provider(
             reasoning_summary=config.reasoning_summary,
             retry=config.retry,
             http_transport_pool=http_transport_pool,
+            credentials=credentials,
         )
     if isinstance(config, AnthropicCompletionConfig):
         from .providers.anthropic import AnthropicCompletionProvider
 
         return AnthropicCompletionProvider(
-            api_key=read_api_key(config.api_key_env_var),
+            api_key="" if credentials is not None else read_api_key(config.api_key_env_var),
             model=config.model,
             base_url=config.base_url or "https://api.anthropic.com",
             max_tokens=provider_format.wire_max_tokens or REQUIRED_MAX_TOKENS_FALLBACK,
+            top_p=config.top_p,
             reasoning=reasoning,
             reasoning_support=reasoning_support,
             retry=config.retry,
             cache_ttl=config.cache_ttl,
             http_transport_pool=http_transport_pool,
+            credentials=credentials,
+        )
+    if isinstance(config, VertexAnthropicCompletionConfig | BedrockAnthropicCompletionConfig):
+        from .providers.anthropic_clouds import (
+            BedrockAnthropicCompletionProvider,
+            VertexAnthropicCompletionProvider,
+        )
+
+        max_tokens = provider_format.wire_max_tokens or REQUIRED_MAX_TOKENS_FALLBACK
+        if isinstance(config, VertexAnthropicCompletionConfig):
+            return VertexAnthropicCompletionProvider(
+                project_id=config.project_id,
+                region=config.region,
+                access_token_env_var=config.access_token_env_var,
+                model=config.model,
+                base_url=config.base_url,
+                max_tokens=max_tokens,
+                reasoning=reasoning,
+                reasoning_support=reasoning_support,
+                retry=config.retry,
+                cache_ttl=config.cache_ttl,
+                http_transport_pool=http_transport_pool,
+                credentials=credentials,
+            )
+        return BedrockAnthropicCompletionProvider(
+            region=config.region,
+            api_key_env_var=config.api_key_env_var,
+            model=config.model,
+            base_url=config.base_url,
+            max_tokens=max_tokens,
+            reasoning=reasoning,
+            reasoning_support=reasoning_support,
+            retry=config.retry,
+            cache_ttl=config.cache_ttl,
+            http_transport_pool=http_transport_pool,
+            credentials=credentials,
         )
     if isinstance(config, OllamaCompletionConfig):
         from .providers.ollama import OllamaCompletionProvider
@@ -517,11 +597,13 @@ __all__ = [
     "CORRELATION_ID_HEADER",
     "DEFAULT_MISTRAL_SERVER_URL",
     "AnthropicCompletionConfig",
+    "BedrockAnthropicCompletionConfig",
     "CompletionConfig",
     "MistralCompletionConfig",
     "OllamaCompletionConfig",
     "OpenAICompletionConfig",
     "OpenAIResponsesCompletionConfig",
+    "VertexAnthropicCompletionConfig",
     "accepts_mistral_api_key",
     "build_completion_provider",
     "completion_config_type",

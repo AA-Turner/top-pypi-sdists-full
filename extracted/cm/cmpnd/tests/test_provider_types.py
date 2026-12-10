@@ -15,7 +15,7 @@ import pytest
 
 from cmpnd import _provider_types
 
-SERVE_PRESETS = pathlib.Path(__file__).resolve().parents[2] / "serve" / "internal" / "web" / "credentials_lm.go"
+SERVE_PRESETS = pathlib.Path(__file__).resolve().parents[2] / "serve" / "internal" / "credentials" / "lm.go"
 
 _PRESET = re.compile(
     r'\{Name: "(?P<name>[^"]+)"(?:, ModelListProtocol: "[^"]*")?'
@@ -27,7 +27,7 @@ def _serve_presets() -> list[tuple[str, str, str]]:
     if not SERVE_PRESETS.exists():
         pytest.skip("serve's preset table is not in this checkout")
     source = SERVE_PRESETS.read_text()
-    table = source[source.index("var credentialPresets") :]
+    table = source[source.index("var presets") :]
     table = table[: table.index("\n}\n")]
     return [
         (m["name"], m["label"] or "", urllib.parse.urlsplit(m["base"] or "").hostname or "")

@@ -1580,6 +1580,10 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "provider_rejection_explanation",
         "provider_rejection_unavailable_reason",
         "provider_rejection_request_id_state",
+        "provider_limit_scope",
+        "provider_limit_reset_at",
+        "provider_limit_name",
+        "provider_limit_changed_by",
         "provider_api_classification_reason",
         "provider_api_classification_origin",
         "provider_protocol_reason",
@@ -3197,10 +3201,11 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
     policies[EventType.CONTEXT_OVERFLOW_FAILED] = overflow_policy
 
     policies[EventType.KNOWLEDGE_LOOKUP] = _observed_policy(
-        "namespace entry_ids model_step_id execution_profile_fingerprint",
+        "namespace entry_ids revisions model_step_id execution_profile_fingerprint "
+        "shown_ids shown_revisions shown_as",
         authority_keys={"execution_profile_fingerprint"},
         public_authority_keys=_EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS,
-        untrusted_container_keys={"entry_ids"},
+        untrusted_container_keys={"entry_ids", "shown_ids"},
     )
 
     automatic_recall_policy = _observed_policy(

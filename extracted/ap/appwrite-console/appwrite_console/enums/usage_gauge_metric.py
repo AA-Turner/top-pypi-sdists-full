@@ -1,5 +1,7 @@
 class UsageGaugeMetric:
     ANALYTICS_PROPERTIES = "analytics.properties"
+    SANDBOXES = "sandboxes"
+    SANDBOXES_STORAGE = "sandboxes.storage"
     TEAMS = "teams"
     USERS = "users"
     MESSAGES = "messages"

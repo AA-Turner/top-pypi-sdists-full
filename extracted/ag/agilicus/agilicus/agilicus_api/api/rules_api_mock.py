@@ -28,6 +28,21 @@ class RulesApiMock:
         self.mock_list_standalone_rules = MagicMock()
         self.mock_list_standalone_ruleset_bundles = MagicMock()
         self.mock_list_standalone_rulesets = MagicMock()
+        self.mock_patch_standalone_rule = MagicMock()
+        self.mock_patch_standalone_rule_merge = MagicMock()
+        self.mock_patch_standalone_rule_json = MagicMock()
+        self.mock_patch_standalone_rule_policy = MagicMock()
+        self.mock_patch_standalone_rule_policy_merge = MagicMock()
+        self.mock_patch_standalone_rule_policy_json = MagicMock()
+        self.mock_patch_standalone_rule_tree = MagicMock()
+        self.mock_patch_standalone_rule_tree_merge = MagicMock()
+        self.mock_patch_standalone_rule_tree_json = MagicMock()
+        self.mock_patch_standalone_ruleset = MagicMock()
+        self.mock_patch_standalone_ruleset_merge = MagicMock()
+        self.mock_patch_standalone_ruleset_json = MagicMock()
+        self.mock_patch_standalone_ruleset_bundle = MagicMock()
+        self.mock_patch_standalone_ruleset_bundle_merge = MagicMock()
+        self.mock_patch_standalone_ruleset_bundle_json = MagicMock()
         self.mock_replace_standalone_rule = MagicMock()
         self.mock_replace_standalone_rule_policy = MagicMock()
         self.mock_replace_standalone_rule_tree = MagicMock()
@@ -183,6 +198,96 @@ class RulesApiMock:
         This method mocks the original api RulesApi.list_standalone_rulesets with MagicMock.
         """
         return self.mock_list_standalone_rulesets(self, *args, **kwargs)
+
+    def patch_standalone_rule(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule with MagicMock.
+        """
+        return self.mock_patch_standalone_rule(self, *args, **kwargs)
+
+    def patch_standalone_rule_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_merge with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_merge(self, *args, **kwargs)
+
+    def patch_standalone_rule_json(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_json with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_json(self, *args, **kwargs)
+
+    def patch_standalone_rule_policy(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_policy with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_policy(self, *args, **kwargs)
+
+    def patch_standalone_rule_policy_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_policy_merge with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_policy_merge(self, *args, **kwargs)
+
+    def patch_standalone_rule_policy_json(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_policy_json with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_policy_json(self, *args, **kwargs)
+
+    def patch_standalone_rule_tree(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_tree with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_tree(self, *args, **kwargs)
+
+    def patch_standalone_rule_tree_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_tree_merge with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_tree_merge(self, *args, **kwargs)
+
+    def patch_standalone_rule_tree_json(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_rule_tree_json with MagicMock.
+        """
+        return self.mock_patch_standalone_rule_tree_json(self, *args, **kwargs)
+
+    def patch_standalone_ruleset(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset(self, *args, **kwargs)
+
+    def patch_standalone_ruleset_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset_merge with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset_merge(self, *args, **kwargs)
+
+    def patch_standalone_ruleset_json(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset_json with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset_json(self, *args, **kwargs)
+
+    def patch_standalone_ruleset_bundle(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset_bundle with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset_bundle(self, *args, **kwargs)
+
+    def patch_standalone_ruleset_bundle_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset_bundle_merge with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset_bundle_merge(self, *args, **kwargs)
+
+    def patch_standalone_ruleset_bundle_json(self, *args, **kwargs):
+        """
+        This method mocks the original api RulesApi.patch_standalone_ruleset_bundle_json with MagicMock.
+        """
+        return self.mock_patch_standalone_ruleset_bundle_json(self, *args, **kwargs)
 
     def replace_standalone_rule(self, *args, **kwargs):
         """

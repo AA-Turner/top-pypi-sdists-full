@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from cayu._version import package_version
-from cayu.cli._identity import CAYU_IDENTITY, identity_markdown
 
 # The Claude Code and Codex plugin shipped with the package: a marketplace root that lists one
 # plugin, `cayu`, whose skills are plain SKILL.md folders usable on their own.
@@ -76,6 +75,10 @@ _GUIDES = {
     "long-running": (
         "long-running.md",
         "Approvals, outside replies, timers, spend caps and restart tests on one page.",
+    ),
+    "knowledge-upkeep": (
+        "knowledge-upkeep.md",
+        "Keep kept knowledge true: what entries rest on, checks, flags and rejected work.",
     ),
     "lost-worker": (
         "lost-worker.md",
@@ -147,6 +150,7 @@ _RELATED = {
         "human-attention",
         "references",
     ),
+    "knowledge-upkeep": ("references", "long-running", "human-attention"),
     "lost-worker": ("long-running", "restart-tests", "tool-effects", "durable-operations"),
     "providers": ("thinking", "authoring", "diagnostics"),
     "thinking": ("providers", "authoring"),
@@ -245,6 +249,8 @@ def _without_front_matter(content: str) -> str:
 
 
 def run_guide(args: argparse.Namespace) -> int:
+    from cayu.cli._identity import CAYU_IDENTITY, identity_markdown
+
     if args.plugin_dir:
         if args.name is not None:
             print("error: --plugin-dir takes no topic", file=sys.stderr)

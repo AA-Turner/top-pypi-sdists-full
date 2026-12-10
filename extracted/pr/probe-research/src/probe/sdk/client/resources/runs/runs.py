@@ -7,6 +7,7 @@ import builtins
 from contextvars import ContextVar
 import os
 import sys
+import threading
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
@@ -73,8 +74,26 @@ def _watch_for_preemption(run: Run) -> None:
         pass
 
 
+def _get_run_creates(client: Any) -> threading.local:
+    """``client``'s per-thread record of the run create it sent last."""
+    slots = client.__dict__.get("_run_creates")
+    if slots is None:
+        slots = client.__dict__.setdefault("_run_creates", threading.local())
+    return slots
+
+
 class RunsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
+
+    @property
+    def _last_run_create(self) -> dict | None:
+        """The run create this thread last sent through this client (`_create_idempotently`), never another thread's:
+        two inits sharing one client each read their own (review of PR #6925, finding 8)."""
+        return getattr(_get_run_creates(self), "last", None)
+
+    @_last_run_create.setter
+    def _last_run_create(self, record: dict | None) -> None:
+        _get_run_creates(self).last = record
 
     def _wrap_run(
         self,
@@ -254,8 +273,8 @@ class RunsMixin:
         _redaction.enable_scrub_cache()
         if intent is not None:
             if not isinstance(intent, str) or not intent.strip():
-                raise errors.ValidationError(
-                    "intent= is empty. Say what this run is meant to show, or drop it."
+                raise errors.BadArgument(
+                    argument="intent", message="intent= is empty. Say what this run is meant to show, or drop it."
                 )
             run_kw["metadata"] = {**(run_kw.get("metadata") or {}), "intent": intent.strip()}
         if run_kw.get("config") is not None:
@@ -285,7 +304,7 @@ class RunsMixin:
             try:
                 ignore = _ignore.normalize(ignore)
             except ValueError as exc:
-                raise errors.ValidationError(str(exc)) from None
+                raise errors.BadArgument(str(exc), argument="ignore") from None
         handle = self._open_run_past_held_home(
             dict(
                 snapshot=snapshot,
@@ -344,6 +363,8 @@ class RunsMixin:
 
         if _can_defer_held_home.get():
             return open_live()
+        # This open's own create, never an earlier run's: a landed one would make `is_deferrable` refuse (#6859 PR5-F).
+        self._last_run_create = None
         from ....delivery.offline.deferred import open_deferred_run
 
         # `auto` is the default, as `probe.init`'s unnamed one (with an `external_id` it still cannot wait).
@@ -648,8 +669,8 @@ def _check_run_arguments(
         "supersede",
         "resume",
     ):
-        raise errors.ValidationError(
-            f'on_conflict={on_conflict!r} is not a policy. Use "auto" '
+        raise errors.BadArgument(
+            argument="on_conflict", message=f'on_conflict={on_conflict!r} is not a policy. Use "auto" '
             '(resume a dead incumbent, else 409), "resume" (demand it), '
             '"supersede" (retry lineage under a fresh -rN external_id), '
             '"error" (the bare 409), or probe.Rewind(step=N) — resume '
@@ -657,26 +678,26 @@ def _check_run_arguments(
             "from step N onward (0185)."
         )
     if experiment_name is not None and question is None:
-        raise errors.ValidationError(
-            "experiment_name only titles an experiment run() CREATES, and "
+        raise errors.BadArgument(
+            argument="experiment_name", message="experiment_name only titles an experiment run() CREATES, and "
             "creation needs a question. Pass question=, or rename an "
             "existing experiment with update_experiment()."
         )
     if question is not None and not experiment:
-        raise errors.ValidationError(
-            "question= creates an experiment, so it needs an experiment "
+        raise errors.BadArgument(
+            argument="question", message="question= creates an experiment, so it needs an experiment "
             "slug. A project-direct run has no experiment to hold one."
         )
     if question is not None and not project:
-        raise errors.ValidationError(
-            "creating an experiment needs a project. Pass project=\"<slug>\" (a new slug "
+        raise errors.BadArgument(
+            argument="question", message="creating an experiment needs a project. Pass project=\"<slug>\" (a new slug "
             "creates the project), or project=probe.FROM_ENV."
         )
     if question is not None and not question.strip():
         # `question=args.question or ""` lands here; an empty string once committed a
         # PROJECT before failing on the experiment (DESIGN.md).
-        raise errors.ValidationError(
-            "question= is empty. Creating an experiment needs one that says "
+        raise errors.BadArgument(
+            argument="question", message="question= is empty. Creating an experiment needs one that says "
             "something: what do you expect this to show? Pass a real "
             "question, or drop the argument to open an existing experiment."
         )
@@ -693,8 +714,8 @@ def _say_created_project(slug: str) -> None:
 def _refuse_group_without_experiment(run_kw: dict, who: str) -> None:
     """Run groups are experiment-anchored: refuse a group on a run with no experiment."""
     if run_kw.get("group_id") is not None:
-        raise errors.ValidationError(
-            "a group needs an experiment: run groups are "
+        raise errors.BadArgument(
+            argument="group_id", message="a group needs an experiment: run groups are "
             f"experiment-anchored, so {who} cannot join "
             "one. Name the experiment or drop the group."
         )

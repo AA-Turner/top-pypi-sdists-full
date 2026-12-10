@@ -46,6 +46,7 @@ class AlertConfiguration(object):
         'throttle_minutes': 'int',
         'is_enabled': 'bool',
         'muted_until': 'datetime',
+        'obs_agent_enabled': 'bool',
         'sync_status': 'AlertSyncStatus',
         'sync_error': 'str',
         'last_synced_at': 'datetime',
@@ -68,6 +69,7 @@ class AlertConfiguration(object):
         'throttle_minutes': 'throttle_minutes',
         'is_enabled': 'is_enabled',
         'muted_until': 'muted_until',
+        'obs_agent_enabled': 'obs_agent_enabled',
         'sync_status': 'sync_status',
         'sync_error': 'sync_error',
         'last_synced_at': 'last_synced_at',
@@ -76,7 +78,7 @@ class AlertConfiguration(object):
         'updated_at': 'updated_at'
     }
 
-    def __init__(self, id=None, organization_id=None, cloud_id=None, name=None, template_key=None, template_version=None, scope=None, thresholds=None, effective_thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=None, muted_until=None, sync_status=None, sync_error=None, last_synced_at=None, creator_id=None, created_at=None, updated_at=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, id=None, organization_id=None, cloud_id=None, name=None, template_key=None, template_version=None, scope=None, thresholds=None, effective_thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=None, muted_until=None, obs_agent_enabled=False, sync_status=None, sync_error=None, last_synced_at=None, creator_id=None, created_at=None, updated_at=None, local_vars_configuration=None):  # noqa: E501
         """AlertConfiguration - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -95,6 +97,7 @@ class AlertConfiguration(object):
         self._throttle_minutes = None
         self._is_enabled = None
         self._muted_until = None
+        self._obs_agent_enabled = None
         self._sync_status = None
         self._sync_error = None
         self._last_synced_at = None
@@ -119,6 +122,8 @@ class AlertConfiguration(object):
         self.is_enabled = is_enabled
         if muted_until is not None:
             self.muted_until = muted_until
+        if obs_agent_enabled is not None:
+            self.obs_agent_enabled = obs_agent_enabled
         self.sync_status = sync_status
         if sync_error is not None:
             self.sync_error = sync_error
@@ -447,6 +452,29 @@ class AlertConfiguration(object):
         """
 
         self._muted_until = muted_until
+
+    @property
+    def obs_agent_enabled(self):
+        """Gets the obs_agent_enabled of this AlertConfiguration.  # noqa: E501
+
+        Whether each failed job's AI analysis follows as a second message.  # noqa: E501
+
+        :return: The obs_agent_enabled of this AlertConfiguration.  # noqa: E501
+        :rtype: bool
+        """
+        return self._obs_agent_enabled
+
+    @obs_agent_enabled.setter
+    def obs_agent_enabled(self, obs_agent_enabled):
+        """Sets the obs_agent_enabled of this AlertConfiguration.
+
+        Whether each failed job's AI analysis follows as a second message.  # noqa: E501
+
+        :param obs_agent_enabled: The obs_agent_enabled of this AlertConfiguration.  # noqa: E501
+        :type: bool
+        """
+
+        self._obs_agent_enabled = obs_agent_enabled
 
     @property
     def sync_status(self):

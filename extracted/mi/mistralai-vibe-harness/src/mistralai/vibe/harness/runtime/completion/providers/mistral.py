@@ -4,7 +4,6 @@ The adapter maps provider-neutral requests to Mistral SDK values and maps the
 streamed response back to the shared completion stream.
 """
 
-import asyncio
 import inspect
 import json
 import math
@@ -25,12 +24,9 @@ from .._httpx import client_http
 from ..credentials import (
     DEFAULT_CREDENTIAL_WAIT_S,
     CredentialWaitObserver,
-    ProviderAuthRequired,
     ProviderCredentialProvider,
     ProviderCredentialSnapshot,
-    resolve_credential,
 )
-from ..first_output import active_stream_guard
 from ..model_facts import ModelFactSettings
 from ..models import (
     PROVIDER_STATUS_KINDS,
@@ -66,6 +62,7 @@ from ..profile import finish_reason as map_finish_reason
 from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig, provider_error_detail, provider_failure_message
 from . import utils
+from .host_credential import HostCredential, credential_headers
 from .stream_normalization import (
     MISTRAL_CALL_ID_META_KEY,
     ProviderCompletionChunk,
@@ -85,9 +82,6 @@ logger = get_logger(__name__)
 # shows nothing until the model has written all of it.
 _STREAM_OPTIONS = {"include_usage": True, "stream_tool_calls": True}
 _CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
-# How long the host may take to hear that its credential was refused. The stream guard is
-# held meanwhile, so without this limit a host that never answers would hold the call.
-_REJECT_S = 5.0
 
 
 class StreamToolCallsClient(client_http.AsyncClient):
@@ -400,16 +394,6 @@ def _retried_error_details(exc: BaseException) -> JsonValue:
     return _gateway_error_details(exc)
 
 
-def _hold_stream_guard() -> None:
-    """Lift the stream guard's limits while the call waits on the host, not the model.
-
-    The next attempt starts the first-output wait again.
-    """
-    guard = active_stream_guard.get()
-    if guard is not None:
-        guard.hold()
-
-
 def _no_api_key() -> str | None:
     return None
 
@@ -705,9 +689,16 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         self._api_key = api_key
         # A host-owned credential, resolved once per completion before its first request;
         # while the host cannot check it, the call waits up to `credential_wait_s`.
-        self._credentials = credentials
-        self._credential_wait_s = credential_wait_s
-        self._credential_notices = credential_notices
+        self._credentials = (
+            None
+            if credentials is None
+            else HostCredential(
+                credentials,
+                provider="mistral",
+                wait_s=credential_wait_s,
+                notices=credential_notices,
+            )
+        )
         self._http_headers = dict(http_headers or {})
         # Awaited for each request, so a credential that expires during the retries of one
         # completion is renewed instead of being sent again.
@@ -793,7 +784,6 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         with a credential of another revision: an unchanged one, such as a static key, a
         403, another reason or a second 401 fail the call as before.
         """
-        credential = await self._resolve_credential()
         attempt = partial(
             self._open_stream_attempts,
             messages,
@@ -803,24 +793,9 @@ class MistralCompletionProvider(DescribedCompletionProvider):
             reasoning,
             sdk_client=sdk_client,
         )
-        try:
-            return await attempt(credential)
-        except MistralError as error:
-            if credential is None or error.status_code not in (401, 403):
-                raise
-            if error.status_code == 403:
-                await self._reject_credential(credential, error.status_code)
-                raise
-            # The host is told of the 401 either way; without a new revision it fails.
-            replacement = await self._replace_refused_credential(credential)
-            if replacement is None:
-                raise
-        try:
-            return await attempt(replacement)
-        except MistralError as error:
-            if error.status_code in (401, 403):
-                await self._reject_credential(replacement, error.status_code)
-            raise
+        if self._credentials is None:
+            return await attempt(None)
+        return await self._credentials.open_with_replay(attempt, _get_mistral_status_code)
 
     async def _open_stream_attempts(
         self,
@@ -889,103 +864,6 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         msg = "stream retry loop exited without returning or raising"
         raise RuntimeError(msg)
 
-    async def _resolve_credential(self) -> ProviderCredentialSnapshot | None:
-        """Take the host's credential for this model call, waiting while it is unavailable.
-
-        Before the provider's retries, so the wait does not spend their budget, and with the
-        stream guard held, so the wait is not taken for a silent model: the first attempt
-        starts the first-output wait again. None without a host credential.
-        """
-        if self._credentials is None:
-            return None
-        _hold_stream_guard()
-        try:
-            credential = await resolve_credential(
-                self._credentials,
-                wait_s=self._credential_wait_s,
-                notices=self._credential_notices,
-            )
-        except Exception as error:
-            # A host's credential owner may not fail the Turn with an untyped error, nor
-            # put its error, which can carry secrets, in the Turn's public failure or the log.
-            logger.warning("mistral_credential_resolution_failed", error_type=type(error).__name__)
-            raise CompletionError(
-                CompletionFailure(
-                    kind="provider",
-                    message="The model provider credential could not be resolved.",
-                    retryable=False,
-                )
-            ) from error
-        if isinstance(credential, ProviderAuthRequired):
-            if credential.reason == "unavailable":
-                raise CompletionError(
-                    CompletionFailure(
-                        kind="credential_unavailable",
-                        message=credential.message,
-                        retryable=True,
-                    )
-                )
-            raise CompletionError(
-                CompletionFailure(
-                    kind="provider",
-                    message=credential.message,
-                    retryable=False,
-                    status_code=401,
-                )
-            )
-        return credential
-
-    async def _replace_refused_credential(
-        self, refused: ProviderCredentialSnapshot
-    ) -> ProviderCredentialSnapshot | None:
-        """Tell the host its credential got a 401 and take a replacement of another revision.
-
-        None when the host has none; a replacement still unavailable after the wait fails
-        the call as retryable.
-        """
-        # The host may refresh the credential when told: that is not the model's silence.
-        _hold_stream_guard()
-        await self._reject_credential(refused, 401)
-        try:
-            replacement = await self._resolve_credential()
-        except CompletionError as error:
-            if error.failure.kind == "credential_unavailable":
-                raise
-            return None
-        if replacement is None or replacement.revision == refused.revision:
-            return None
-        # Revisions are host-chosen strings that may derive from the secret: never logged.
-        logger.info("mistral_credential_replay")
-        return replacement
-
-    async def _reject_credential(
-        self, credential: ProviderCredentialSnapshot, status_code: int
-    ) -> None:
-        """Tell the host the provider refused the credential, so it is not sent again.
-
-        A host that fails to hear it, or takes longer than `_REJECT_S`, cannot replace the
-        call's typed refusal with an untyped error or hold the call: the failure is logged
-        and the caller goes on as if it had heard.
-        """
-        assert self._credentials is not None
-        scope = asyncio.timeout(_REJECT_S)
-        try:
-            async with scope:
-                await self._credentials.reject(
-                    observed_revision=credential.revision,
-                    reason="http_unauthorized" if status_code == 401 else "http_forbidden",
-                )
-        except Exception as error:
-            if scope.expired():
-                logger.warning("mistral_credential_rejection_timed_out", status_code=status_code)
-                return
-            # Host code: its error can carry a secret, so only its type is logged.
-            logger.warning(
-                "mistral_credential_rejection_failed",
-                status_code=status_code,
-                error_type=type(error).__name__,
-            )
-
     async def _request_headers(
         self, credential: ProviderCredentialSnapshot | None
     ) -> dict[str, str]:
@@ -998,13 +876,10 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                 for name, value in self._http_headers.items()
                 if name.lower() not in replaced
             }
-            headers.update(credential.headers)
             # A token without an `Authorization` header is the API key, as the SDK sends one.
-            if credential.token is not None and not any(
-                name.lower() == "authorization" for name in credential.headers
-            ):
-                headers["Authorization"] = f"Bearer {credential.token}"
-            return headers
+            return headers | credential_headers(
+                credential, lambda token: {"Authorization": f"Bearer {token}"}
+            )
         if self._authorization is None:
             return self._http_headers
         return {**self._http_headers, "Authorization": await self._authorization()}

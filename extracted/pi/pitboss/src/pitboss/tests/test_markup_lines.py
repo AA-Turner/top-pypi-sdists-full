@@ -1,255 +1,260 @@
-"""No line is added to a .md or .rst file (keyword: markup-lines, pitboss#343)."""
+"""An approval of a PR that adds a line to a .md or .rst file is refused (pitboss#635).
 
+The owner's rule (pitboss#343): lines are only removed from the Markdown and
+reStructuredText files. ``act`` reads the PR's files and refuses a plan check that
+passes the Plan and a review that approves while the diff adds such a line; a diff
+that only removes lines is accepted, and so is a refusal or a review that asks for
+changes. The briefs of the worker and of the reviews say the rule.
+"""
+
+import json
 import unittest
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
-from hamcrest import assert_that, equal_to
+from pitboss import cli, digests, markup
 
-from .. import brief, markuplines
-from . import diffrepo
-from .briefmake import text
-from .repositories import IDENTITY, run_git
-from .test_ci_pointer_check import OK, check
+from . import world
+from .readyworld import Case, answers
+from .real import pull_field, read_answers
+from .cliworld import fake
+from .cliworld import run as run_with
+from .patterns import has, same
 
-DOC = "one\ntwo\nthree\n"
-BASE = ("doc/a.md", "doc/b.rst", "doc/C.MD")
-WORKER_SENTENCE = (
-    "Doc lines: a change never adds a line to any .md or .rst file; lines are only"
-    " removed (a doc that code makes outdated is cut, not reworded, and a rule goes"
-    " into the command's output or help text); a changed line whose text is its"
-    " removed line with characters deleted and none inserted or reordered is a"
-    " removal, so cut the span and keep the rest; a blank line and inserted markup"
-    " (a bold title) are added lines; `pitboss plan-check` refuses a"
-    " diff that adds any other line."
+CHECKS = ("--overlap-check", "none", "--quarantine-check", "none")
+RACE = ("--race-check", "none")
+
+
+def changed(*rows: tuple[str, int, int]) -> str:
+    """The files of PR 3, each with its added and removed lines.
+
+    Args:
+        *rows: the path, the lines added and the lines removed.
+
+    Returns:
+        The slurped answer.
+    """
+    return json.dumps(
+        [[{"filename": f, "additions": a, "deletions": d} for f, a, d in rows]]
+    )
+
+
+ADDS = changed(("src/x.py", 4, 1), ("CLAUDE.md", 35, 0), ("doc/a.RST", 1, 1))
+REMOVES = changed(("src/x.py", 4, 1), ("CLAUDE.md", 0, 12))
+QUIRE_1147 = read_answers("bats-lang/quire", 1147)
+MARKED = {"pulls/3/files": ADDS}
+NEEDED = "changes-needed"
+# Reviews that ask for changes: the Plan, the first or the last Execution grade.
+ASKING = (
+    ("--plan", "approved", "--execution", NEEDED),
+    ("--plan", NEEDED, "--execution", "approved"),
+    ("--plan", "approved", "--execution", NEEDED, "--execution", "approved"),
+    ("--plan", "approved", "--execution", "approved", "--execution", NEEDED),
+    (
+        *("--plan", "approved", "--execution", "approved"),
+        *("--execution", "approved", "--execution", NEEDED),
+    ),
 )
-REVIEW_SENTENCE = (
-    "Doc lines: a diff that adds a line to a .md or .rst file is changes needed,"
-    " whatever the ticket says, except a changed line that is its removed line with"
-    " characters deleted and none inserted or reordered, which is a removal;"
-    " lines are only removed."
+# A diff that adds lines to files whose names end in "md" or "rst" but are not
+# .md or .rst files.
+LOOKALIKES = changed(("run.cmd", 3, 0), ("first", 2, 0))
+REJECTING = world.review(execution="changes needed")
+# Two rejections, a ruling and its steps done (pitboss#617, keyword: steps-done).
+RULED = (
+    world.PLAN_OK,
+    REJECTING,
+    REJECTING,
+    f"Opus ruling at head {world.HEAD}.\nRuling: do these steps",
+    f"Ruling steps done at head {world.HEAD}.",
 )
 
 
-def outcome(files: Mapping[str, str | None]) -> tuple[object, str]:
-    """Check a diff that writes files over the base's .md and .rst files.
+def run(files: str, *argv: str, **over: str) -> tuple[int, str, int]:
+    """Run ``act`` on PR 3 with these files.
 
     Args:
-        files: the files the head commits by path, text None for a removal.
+        files: the answer of its files.
+        *argv: the arguments after ``act o/r 3``.
+        **over: answers that replace the faked ones, by path.
 
     Returns:
-        The exit status of ``pitboss plan-check`` and its output.
+        The exit status, what it printed and how many writes it made.
     """
-    case = unittest.TestCase()
-    repo = diffrepo.make_repository(case)
-    run_git(repo.root, "checkout", "-q", "main")
-    for name in BASE:
-        diffrepo.commit(repo, name, DOC)
-    for words in (
-        ("update-ref", "refs/remotes/origin/main", "HEAD"),
-        ("switch", "-C", "work"),
-    ):
-        run_git(repo.root, *words)
-    for name, content in files.items():
-        if content is None:
-            run_git(repo.root, "rm", "-q", name)
-            run_git(repo.root, *IDENTITY, "commit", "-q", "-m", f"remove {name}")
-        else:
-            diffrepo.commit(repo, name, content)
-    done = check(repo, "1. `rg -n x src/`\n", "")
-    case.doCleanups()
-    return done.code, str(done.out)
+    thread = over.pop("thread", "")
+    said = (world.PLAN_OK,) if thread else ()
+    call = fake(thread=said, runs={"pulls/3/files": files, **over})
+    code, out = run_with(cli.main, "act", "o/r", "3", *argv, call=call)
+    return code, out, len(call.written)
 
 
-def kinds_with(sentence: str) -> Sequence[str]:
-    """The kinds of brief that hold a sentence.
+class TestMarkupLines(unittest.TestCase):
+    """Each approval of a PR that adds a .md or .rst line is refused."""
 
-    Args:
-        sentence: the sentence.
-
-    Returns:
-        The names of the kinds whose brief holds it.
-    """
-    return sorted(each.name for each in brief.Kind if sentence in text(each))
-
-
-class TestFindings(unittest.TestCase):
-    """The findings of the numstat of a diff."""
-
-    def test_removals_alone_have_no_finding(self) -> None:
-        """The accepted form."""
-        assert_that(markuplines.findings("0\t5\tdoc/a.md\0"), equal_to([]))
-
-    def test_each_added_line_is_counted_in_either_suffix_and_any_case(self) -> None:
-        """One added line is enough."""
-        stat = "1\t0\ta.md\0" + "2\t9\tb.rst\0" + "1\t0\tC.RST\0"
-        found = [each.split(";")[0] for each in markuplines.findings(stat)]
-        assert_that(
-            found,
-            equal_to(
-                [
-                    "markup-lines: `a.md` gets 1 added line",
-                    "markup-lines: `b.rst` gets 2 added lines",
-                    "markup-lines: `C.RST` gets 1 added line",
-                ]
-            ),
+    def test_the_refusal_says_each_file_and_the_rule(self) -> None:
+        """The refusal is one line: the check, each file and count, the rule."""
+        _, out, _ = run(ADDS, "--verdict", "ok")
+        said = (
+            "markup-lines: `CLAUDE.md` gets 35 added lines; `doc/a.RST` gets 1 added"
+            f" line; {markup.RULE}"
         )
+        has(out, f"why='{said}')")
 
-    def test_other_names_and_binary_files_have_no_finding(self) -> None:
-        """Only the suffixes are judged; a binary file has no count."""
-        names = ["src/a.py", "md", "logo.md", "a.md.txt"]
-        counts = ["9", "9", "-", "3"]
-        stat = "".join(f"{each}\t0\t{name}\0" for each, name in zip(counts, names))
-        assert_that(markuplines.findings(stat), equal_to([]))
+    def test_a_passed_plan_check_is_refused(self) -> None:
+        """``--verdict ok`` names each file and its added lines, and writes nothing."""
+        code, out, writes = run(ADDS, "--verdict", "ok")
+        same((code, writes), (1, 0))
+        has(out, "Refused")
+        has(out, "`CLAUDE.md` gets 35 added lines")
+        has(out, "`doc/a.RST` gets 1 added line;")
 
+    def test_a_refused_plan_check_is_written(self) -> None:
+        """``--verdict refused`` on the same diff is written."""
+        code, _, writes = run(ADDS, "--verdict", "refused")
+        same((code, writes), (0, 1))
 
-class TestPlanCheck(unittest.TestCase):
-    """``pitboss plan-check`` on a real diff."""
+    def test_a_diff_that_only_removes_lines_passes(self) -> None:
+        """A diff that only removes .md lines is checked as any other."""
+        code, _, writes = run(REMOVES, "--verdict", "ok")
+        same((code, writes), (0, 1))
 
-    def test_a_diff_of_removals_and_other_files_is_accepted(self) -> None:
-        """Done-when: the accepted form."""
-        shorter = {"doc/a.md": "one\n", "doc/b.rst": "", "doc/notes.txt": "x\n"}
-        code, said = outcome(shorter)
-        assert_that([code, OK in said], equal_to([0, True]))
+    def test_an_approving_review_is_refused(self) -> None:
+        """``--plan approved --execution approved`` is refused, nothing written."""
+        grades = ("--plan", "approved", "--execution", "approved", "--text", "ok")
+        code, out, writes = run(ADDS, *grades, *CHECKS, *RACE, thread="y")
+        same((code, writes), (1, 0))
+        has(out, "Refused(do=<Action.REVIEW: ")
+        has(out, "`CLAUDE.md` gets 35 added lines")
 
-    def test_an_added_line_is_refused(self) -> None:
-        """Done-when: a new file, an appended line, a reworded line, a suffix."""
-        cases = {
-            "markup-lines: `doc/new.md` gets 1 added line": {"doc/new.md": "x\n"},
-            "markup-lines: `doc/new.rst` gets 2 added lines": {"doc/new.rst": "x\ny\n"},
-            "markup-lines: `doc/a.md` gets 1 added line": {
-                "doc/a.md": "one\ntwo\nfour\n"
-            },
-            "markup-lines: `doc/C.MD` gets 1 added line": {"doc/C.MD": DOC + "x\n"},
+    def test_a_review_that_asks_for_changes_is_written(self) -> None:
+        """A review with any grade asking for changes is written, whatever the rest."""
+        for grades in ASKING:
+            with self.subTest(grades=grades):
+                args = (*grades, "--text", "the CLAUDE.md lines", *CHECKS, *RACE)
+                code, _, writes = run(ADDS, *args, thread="y")
+                same((code, writes), (0, 1))
+
+    def test_an_approved_plan_of_a_draft_is_refused(self) -> None:
+        """``--plan approved`` on a draft's Plan is refused."""
+        draft = world.pull(draft=True)
+        args = ("--plan", "approved", "--text", "ok", *CHECKS, *RACE)
+        code, out, writes = run(ADDS, *args, thread="y", **{"pulls/3": draft})
+        same((code, writes), (1, 0))
+        has(out, "REVIEW_PLAN")
+
+    def test_a_draft_plan_that_asks_for_changes_is_written(self) -> None:
+        """``--plan changes-needed`` on a draft's Plan is written."""
+        args = ("--plan", "changes-needed", "--text", "the CLAUDE.md lines")
+        over = {"pulls/3": world.pull(draft=True)}
+        found = run(ADDS, *args, *CHECKS, *RACE, thread="y", **over)
+        same(found, (0, "Done(do=<Action.REVIEW_PLAN: 8>)\n", 1))
+
+    def test_the_worker_and_review_briefs_say_the_rule(self) -> None:
+        """``next`` says the rule in a PR_CREATE, a plan check and each review line."""
+        draft = {"pulls/3": world.pull(draft=True)}
+        lines = [
+            *briefs(()),
+            *briefs((world.PLAN_OK,)),
+            *briefs((world.PLAN_OK,), draft),
+        ]
+        head = f"PR #3: review head {world.HEAD}"
+        waits = "the Execution waits until it leaves draft"
+        said = {
+            "PR_CREATE": "ticket #8: open a PR for U",
+            "PLAN_CHECK": "PR #3: check the Plan",
+            "REVIEW": head,
+            "REVIEW_PLAN": f"PR #3: review the Plan of head {world.HEAD}; {waits}",
         }
-        for said, files in cases.items():
-            with self.subTest(said):
-                code, out = outcome(files)
-                assert_that([code, said in out], equal_to([1, True]))
+        for verb, brief in said.items():
+            same(f"none o/r {verb}: {brief}; {markup.RULE}" in lines, True)
 
-    def test_a_moved_file_adds_its_lines(self) -> None:
-        """A move is a removal and an addition, and the verdict counts it."""
-        code, out = outcome({"doc/moved.md": DOC, "doc/a.md": None})
-        said = "`doc/moved.md` gets 3 added lines"
-        assert_that([code, said in out], equal_to([1, True]))
-        assert_that("refused, Markup line findings: 1" in out, equal_to(True))
+    def test_a_file_named_like_markup_is_not_markup(self) -> None:
+        """Lines added to run.cmd or a file named first are checked as any other."""
+        code, _, writes = run(LOOKALIKES, "--verdict", "ok")
+        same((code, writes), (0, 1))
 
 
-def hunk(old: Sequence[str], new: Sequence[str], path: str = "a.md") -> str:
-    """A ``git diff -U0`` patch of one hunk of a file.
+class TestOnRecord(unittest.TestCase):
+    """Reviews already posted of a diff that adds .md lines."""
+
+    def test_an_approval_on_record_does_not_merge(self) -> None:
+        """An approving review already posted is not one: the head is reviewed again."""
+        found = briefs((world.PLAN_OK, world.review()), {"pulls/3/files": ADDS})
+        has(found[0], " REVIEW: PR #3: review head")
+
+    def test_a_rejection_on_record_still_rejects(self) -> None:
+        """A review asking for changes of a .md-adding diff goes to the worker."""
+        rejecting = world.review(execution="changes needed")
+        found = briefs((world.PLAN_OK, rejecting), {"pulls/3/files": ADDS})
+        has(found[0], " PUSH: PR #3: answer the review")
+
+    def test_a_draft_plan_approved_on_record_is_reviewed_again(self) -> None:
+        """A draft's Plan approval on record of such a diff is no approval."""
+        approving = world.review(execution=None)
+        over = {**MARKED, "pulls/3": world.pull(draft=True)}
+        found = briefs((world.PLAN_OK, approving), over)
+        has(found[0], " REVIEW_PLAN: PR #3: review the Plan")
+
+    def test_a_plan_rejected_on_record_still_rejects(self) -> None:
+        """A review on record asking for changes of the Plan goes to the worker."""
+        mixed = world.review(plan="changes needed", execution="approved")
+        found = briefs((world.PLAN_OK, mixed), MARKED)
+        has(found[0], " PUSH: PR #3: answer the review")
+
+    def test_a_second_rejection_still_goes_to_a_ruling(self) -> None:
+        """Two reviews asking for changes of a .md-adding diff are for a ruling."""
+        found = briefs((world.PLAN_OK, REJECTING, REJECTING), MARKED)
+        has(found[0], " RULING: PR #3: rejected twice")
+
+    def test_a_rejection_after_a_ruling_still_pauses(self) -> None:
+        """A rejection after a ruling's steps of such a diff pauses for the owner."""
+        found = briefs((*RULED, world.PLAN_OK, REJECTING), MARKED)
+        has("\n".join(found), " OWNER: PR #3: asked for changes after the ruling's")
+
+
+class TestRecorded(unittest.TestCase):
+    """quire#1147 as GitHub answered it: approved, its .md files adding 43 lines."""
+
+    def test_its_approval_is_no_approval(self) -> None:
+        """check-ready reads its approval as none: the head is reviewed again."""
+        code, out = checked(Case(pr=QUIRE_1147))
+        same(code, 1)
+        has(out, "UNREVIEWED -> REVIEW")
+
+    def test_a_rejection_of_it_still_rejects(self) -> None:
+        """A review of its head asking for changes stays a rejection."""
+        head = str(json.loads(QUIRE_1147.answers["pull"])[0]["head"]["sha"])
+        plan = digests.plan_digests(str(pull_field(QUIRE_1147, "body")))[0]
+        rejecting = world.review(execution="changes needed", head=head, digest=plan)
+        code, out = checked(Case(pr=QUIRE_1147, comments=(rejecting,)))
+        same(code, 1)
+        has(out, "REJECTED -> PUSH")
+
+
+def checked(case: Case) -> tuple[int, str]:
+    """Run ``check-ready`` on quire#1147 as a case gives it.
 
     Args:
-        old: the removed lines.
-        new: the added lines.
-        path: the file.
+        case: the PR and the comments posted after its own.
 
     Returns:
-        The patch.
+        The exit status and what it printed.
     """
-    head = f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
-    removed = [f"-{each}\n" for each in old]
-    added = [f"+{each}\n" for each in new]
-    return head + "".join([*removed, *added])
+    return run_with(
+        cli.main, "check-ready", "bats-lang/quire", "1147", call=answers(case)
+    )
 
 
-def counted(patch: str, stat: str = "1\t1\ta.md\0") -> int:
-    """How many findings a patch has.
+def briefs(
+    thread: Sequence[str], over: Mapping[str, str] | None = None
+) -> Sequence[str]:
+    """Print ``next`` for the repository of PR 3.
 
     Args:
-        patch: the patch.
-        stat: its numstat.
+        thread: the comments of PR 3.
+        over: answers that replace the faked ones, by path.
 
     Returns:
-        The number of findings.
+        The lines it printed.
     """
-    return len(markuplines.findings(stat, patch))
-
-
-FOX = "a red fox"
-
-
-class TestCutSpans(unittest.TestCase):
-    """A changed line that only lost characters is a removal (pitboss#373)."""
-
-    def test_a_line_with_spans_cut_is_accepted_and_named_once(self) -> None:
-        """Done-when: the accepted form, and the output names the rule once."""
-        patch = hunk(["keep one, cut two, keep three"], ["keep one, keep three"])
-        assert_that(counted(patch), equal_to(0))
-        assert_that(
-            markuplines.notes("1\t1\ta.md\0", patch), equal_to([markuplines.NOTE])
-        )
-
-    def test_a_line_cut_down_to_its_list_mark_is_a_removal(self) -> None:
-        """Only the mark is left: nothing dangles."""
-        assert_that(counted(hunk(["- a red fox"], ["-"])), equal_to(0))
-
-    def test_the_nearest_inputs_are_still_refused(self) -> None:
-        """Done-when: word replaced, character inserted, spans swapped, new line."""
-        cases = {
-            "word replaced": ([FOX], ["a blue fox"]),
-            "character inserted": ([FOX], ["a red foxx"]),
-            "spans swapped": (["red fox, blue dog"], ["blue dog, red fox"]),
-            "new line next to a removed one": ([FOX], [FOX, "new"]),
-            "two lines from one removed line": (["ab cd"], ["ab", "cd"]),
-            "two lines out of order": (["ab cd", "ef gh"], ["ef", "ab"]),
-        }
-        for name, (old, new) in cases.items():
-            with self.subTest(name):
-                stat = f"{len(new)}\t{len(old)}\ta.md\0"
-                assert_that(counted(hunk(old, new), stat), equal_to(1))
-
-    def test_the_removed_line_is_in_the_same_hunk_of_the_same_file(self) -> None:
-        """A removal in another file is no source of a cut."""
-        patch = hunk([FOX], []) + hunk([], ["a fox"], "b.md")
-        stat = "0\t1\ta.md\0" + "1\t0\tb.md\0"
-        assert_that(counted(patch, stat), equal_to(1))
-
-    def test_a_quoted_path_is_read_and_an_odd_one_is_counted(self) -> None:
-        """A path git quotes is unquoted; one that cannot be is never excused."""
-        cut = hunk([FOX], ["a fox"])
-        quoted = cut.replace("b/a.md", '"b/a b.md"')
-        assert_that(counted(quoted, "1\t1\ta b.md\0"), equal_to(0))
-        for name, odd in {
-            "unreadable": cut.replace("b/a.md", '"b/a\\q.md'),
-            "deleted": cut.replace("+++ b/a.md", "+++ /dev/null"),
-        }.items():
-            with self.subTest(name):
-                assert_that(counted(odd), equal_to(1))
-
-
-class TestPlanCheckCuts(unittest.TestCase):
-    """``pitboss plan-check`` on real diffs that cut or change a line."""
-
-    def test_a_line_with_a_span_cut_passes_and_names_the_rule(self) -> None:
-        """Done-when: accepted, with the rule named once."""
-        code, said = outcome({"doc/a.md": "one\nto\nthree\n"})
-        assert_that(
-            [code, said.count(markuplines.NOTE), OK in said], equal_to([0, 1, True])
-        )
-
-    def test_the_nearest_changes_are_refused(self) -> None:
-        """Done-when: replaced, inserted, swapped, a new line."""
-        cases = {
-            "word replaced": "one\ntoo\nthree\n",
-            "character inserted": "one\ntwoo\nthree\n",
-            "spans swapped": "one\nwot\nthree\n",
-            "new line next to a removed one": "one\nfour\nthree\n",
-        }
-        for name, content in cases.items():
-            with self.subTest(name):
-                code, out = outcome({"doc/a.md": content})
-                said = "markup-lines: `doc/a.md` gets 1 added line"
-                assert_that([code, said in out], equal_to([1, True]))
-
-
-class TestBriefs(unittest.TestCase):
-    """The worker and the Execution review briefs say it."""
-
-    def test_the_worker_briefs_say_it_and_no_other_does(self) -> None:
-        """Every worker kind, and only those."""
-        found = kinds_with(WORKER_SENTENCE)
-        assert_that(found, equal_to(sorted(each.name for each in brief.TASKS)))
-
-    def test_the_execution_reviews_make_such_a_diff_changes_needed(self) -> None:
-        """Only the reviews that grade a diff carry it."""
-        found = kinds_with(REVIEW_SENTENCE)
-        assert_that(found, equal_to(["REVIEW_EXECUTION", "REVIEW_FULL"]))
+    call = fake(thread=thread, runs=over)
+    _, out = run_with(cli.main, "next", "--repo", "o/r", call=call)
+    return out.splitlines()

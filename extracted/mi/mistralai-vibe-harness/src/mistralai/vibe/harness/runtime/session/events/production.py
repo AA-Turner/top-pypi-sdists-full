@@ -610,6 +610,20 @@ def _token_usage(
     )
 
 
+def committed_token_usage(
+    usage: SessionTokenUsage | None,
+) -> core_protocol.CommittedTokenUsage | None:
+    """Session API token counts as Core's committed token usage: the inverse of `_token_usage`."""
+
+    if usage is None:
+        return None
+    return core_protocol.CommittedTokenUsage(
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cached_input_tokens=usage.cached_input_tokens,
+    )
+
+
 def _build_interrupted_pre_agent_turn_started_events(
     state: RuntimeSessionState,
     observation: TurnInterruptedObservation,
@@ -1493,7 +1507,7 @@ def _complete_discarded_completion_entries(
         # A call discarded before its result, as an interrupt does, holds only its reservation:
         # the Host that streams it still has the entries it showed.
         completion = live.model_copy(deep=True)
-    entries = build_discarded_completion_entries(completion, emitted_at)
+    entries = build_discarded_completion_entries(completion, emitted_at, observation.cause)
     state.event_producer.next_history_index = max(
         state.event_producer.next_history_index,
         completion.base_index + len(entries),
@@ -2286,6 +2300,7 @@ __all__ = [
     "build_public_tool_result",
     "build_session_notice_event",
     "build_turn_termination",
+    "committed_token_usage",
     "project_held_input",
     "project_transition",
     "publish_usage_change",

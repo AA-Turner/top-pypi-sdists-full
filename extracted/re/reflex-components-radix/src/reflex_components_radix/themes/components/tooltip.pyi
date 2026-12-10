@@ -88,7 +88,7 @@ class Tooltip(RadixThemesComponent):
             content: The content of the tooltip.
             default_open: The open state of the tooltip when it is initially rendered. Use when you do not need to control its open state.
             open: The controlled open state of the tooltip. Must be used in conjunction with `on_open_change`.
-            side: The preferred side of the trigger to render against when open. Will be reversed when collisions occur and `avoid_collisions` is enabled.The position of the tooltip. Defaults to "top".
+            side: The preferred side of the trigger to render against when open. Will be reversed when collisions occur and `avoid_collisions` is enabled. Defaults to "top".
             side_offset: The distance in pixels from the trigger. Defaults to 0.
             align: The preferred alignment against the trigger. May change when collisions occur. Defaults to "center".
             align_offset: An offset in pixels from the "start" or "end" alignment options.

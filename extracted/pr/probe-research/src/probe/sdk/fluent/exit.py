@@ -7,9 +7,10 @@ import atexit
 import os
 import sys
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .. import errors
+from ..guard import guard_function, run_guarded
 
 if TYPE_CHECKING:
 
@@ -114,6 +115,7 @@ def _record_exit(
     _exit_via = via if code else None
 
 
+@guard_function("probe.note_exit")
 def note_exit(status: str, exc: BaseException | None = None) -> None:
     """Tell the close at exit how this process is ending. For integrations.
 
@@ -222,6 +224,15 @@ def _note_system_exit(code: object) -> None:
 
 
 def _excepthook(exc_type, exc, tb) -> None:
+    # Recorded under the guard: the previous hook (the traceback) must run whatever this raises.
+    run_guarded("probe's exit record", lambda: _record_uncaught(exc_type, exc))
+    previous = (_hooks() or {}).get("excepthook")
+    if previous is None or previous is _excepthook:
+        previous = sys.__excepthook__
+    previous(exc_type, exc, tb)
+
+
+def _record_uncaught(exc_type: Any, exc: BaseException | None) -> None:
     if _in_hooks_process():
         # KeyboardInterrupt is a real lifecycle outcome in this vocabulary, and
         # it is the common way a training run ends early. Calling it 'failed'
@@ -233,10 +244,6 @@ def _excepthook(exc_type, exc, tb) -> None:
         else:
             # An uncaught exception exits 1.
             _record_exit("failed", exc=exc, code=1, via="excepthook")
-    previous = (_hooks() or {}).get("excepthook")
-    if previous is None or previous is _excepthook:
-        previous = sys.__excepthook__
-    previous(exc_type, exc, tb)
 
 
 def _close_bound_at_exit(binding: _Binding) -> None:

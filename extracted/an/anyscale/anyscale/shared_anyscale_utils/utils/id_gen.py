@@ -124,6 +124,7 @@ class IDTypes(Enum):
     readonly_collaborators = "rc"
     machine_pools = "mp"
     machines = "m"
+    warm_pools = "wp"
     cluster_log_cloud_resources = "clcr"
     system_cluster_configs = "scc"
     resource_tags = "rtag"
@@ -168,6 +169,8 @@ class IDTypes(Enum):
     kuberay_usage_tracking = "kust"
     organization_settings = "orgset"
     api_key_expiration = "apikeyexp"  # pragma: allowlist secret
+    inference_token_usage = "ituse"
+    inference_usage_tracking = "itust"
     # Quartermaster tables. Its jobs and service versions reuse `job` and `srv`.
     reservations = "rsv"
     cloud_budgets = "cbud"

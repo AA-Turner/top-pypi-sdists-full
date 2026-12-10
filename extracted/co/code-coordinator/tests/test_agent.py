@@ -1551,6 +1551,87 @@ def test_free_branch_in_worktrees_still_evicts_a_genuinely_stale_worktree(
     assert not stale_wt.exists()
 
 
+# ── #3654: two independent dispatchers racing `assign()` for the SAME row ───
+
+
+def test_assign_never_evicts_a_concurrent_sibling_still_mid_setup(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """coord#3654: two independent dispatchers (a short-lived drive-queue
+    tick and a long-running coord-serve/notify daemon) fired `assign()` for
+    the SAME row's stage leg ~4s apart. The first dispatch's assignment was
+    only inserted into `self._assignments` AFTER `_setup_worktree` returned
+    — so while it was still mid-setup (worktree created, worker not yet
+    spawned: status still PENDING, no tmux session either), the SECOND
+    dispatch's proactive eviction (`_free_branch_in_worktrees`) saw nothing
+    live there at all and force-removed the first worker's worktree out
+    from under it. `assign()` now registers (PENDING) before
+    `_setup_worktree` runs, so a sibling dispatch for the same branch must
+    see it as live throughout — exactly one of the two concurrent
+    dispatchers ends up with a surviving leg; the newcomer fails cleanly on
+    the collision instead of deleting the incumbent."""
+    import threading
+
+    repo = _init_repo(tmp_path / "repo")
+    server = _server(tmp_path, repo_path=repo)
+
+    first_setup_done = threading.Event()
+    release_first = threading.Event()
+    paused_once = threading.Event()
+    orig_setup = AgentServer._setup_worktree
+
+    def paused_setup(self, assignment, repo_path):
+        worktree_path = orig_setup(self, assignment, repo_path)
+        if not paused_once.is_set():
+            paused_once.set()
+            first_setup_done.set()
+            release_first.wait(timeout=5)
+        return worktree_path
+
+    monkeypatch.setattr(AgentServer, "_setup_worktree", paused_setup)
+
+    spec = _spec(repo, issue_number=42, issue_title="shared row")
+    outcome: dict[str, AgentAssignment] = {}
+
+    def dispatch_first() -> None:
+        outcome["a"] = server.assign(spec)
+
+    thread = threading.Thread(target=dispatch_first)
+    thread.start()
+    assert first_setup_done.wait(timeout=5), (
+        "first dispatch never finished _setup_worktree"
+    )
+
+    # The first dispatch's own worktree already exists on disk, but its
+    # `assign()` call has not resumed past `_setup_worktree` yet — status
+    # is still PENDING, exactly the window this fix closes.
+    with server._lock:
+        statuses = {
+            a.spec.issue_number: a.status for a in server._assignments.values()
+        }
+    assert statuses.get(42) == PENDING
+
+    # Second dispatcher fires for the SAME row while the first is still
+    # paused mid-setup.
+    b = server.assign(spec)
+
+    release_first.set()
+    thread.join(timeout=10)
+    a = outcome["a"]
+
+    # Check right away — the incumbent's worktree must have survived the
+    # race itself. (A successful run's own worktree is cleaned up once it
+    # finishes, via the ordinary post-completion teardown below; that is
+    # unrelated to this fix and must not be mistaken for the eviction bug.)
+    assert a.worktree_path is not None
+    assert Path(a.worktree_path).exists()
+    assert b.status == FAILED
+    assert "still live" in (b.error or "")
+
+    server.wait_for(a.id)
+    server.shutdown()
+
+
 # ── #3912: _git_worktree_add's own collision-retry must never evict a LIVE
 #    sibling either ─────────────────────────────────────────────────────────
 
@@ -2212,6 +2293,21 @@ def test_worker_system_prompt_does_not_offer_subagent_fan_out():
     # saying why) — what it must never do is instruct spawning one.
     assert "`Task` is disallowed" in WORKER_SYSTEM_PROMPT
     assert "needs-decomposition" in WORKER_SYSTEM_PROMPT
+
+
+def test_worker_system_prompt_teaches_the_no_sequencing_dependency_marker():
+    """#4363: the `needs-decomposition` / `SIZE_TRIAGE_VERDICT: split`
+    guidance in the worker prompt is the path quadraui#3253/#3318 actually
+    went through, so it must teach the escape hatch for a child that names
+    an earlier one purely for context, not just the `After:` rule whose
+    violation produced those two incidents in the first place. Without
+    this, `coord.preflight_size.NO_SEQUENCING_DEPENDENCY_MARKER` is only
+    ever discovered by a worker after its split is already rejected."""
+    from coord.preflight_size import NO_SEQUENCING_DEPENDENCY_MARKER
+
+    assert NO_SEQUENCING_DEPENDENCY_MARKER in WORKER_SYSTEM_PROMPT
+    assert "can land independently" in WORKER_SYSTEM_PROMPT
+    assert "After:" in WORKER_SYSTEM_PROMPT
 
 
 def test_worker_system_prompt_fan_out_guidance_matches_tool_surface():
@@ -8221,6 +8317,112 @@ def test_git_timeout_expired_raises_git_error() -> None:
             agent._git(Path("/tmp"), "fetch", "origin", "--prune", timeout=15.0)
     finally:
         agent_module.subprocess.run = real_run
+
+
+# ── #4354: a `_git` timeout records this host's load at the moment of the
+#    kill, so a scheduling-starved host is distinguishable from a
+#    genuinely hung git process at a glance ──────────────────────────────────
+
+
+def test_git_timeout_records_host_load(monkeypatch) -> None:
+    """A `_git` timeout's `_GitError` message carries the SAME "(host load
+    at kill: ...)" note #4130 already folds into a plain-runner smoke
+    timeout (`coord.agent.format_timeout_load_note`) — one question ("was
+    the host starved?"), one rendering, not a second copy of the wording."""
+    monkeypatch.setattr(
+        agent, "_current_load_snapshot",
+        lambda: {"load1": 31.7, "load5": 17.77, "load15": 9.59, "cpu_count": 16},
+    )
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(agent.subprocess, "run", fake_run)
+
+    with pytest.raises(_GitError, match=r"host load at kill: 1m=31\.70, cores=16"):
+        agent._git(Path("/tmp"), "worktree", "add", "-B", "x", "/tmp/wt", timeout=15.0)
+
+
+def test_git_timeout_load_unknown_when_unmeasurable(monkeypatch) -> None:
+    """A host whose `os.getloadavg()` is unavailable (e.g. Windows) still
+    raises `_GitError` on a timeout — the load note just says "unknown"
+    rather than crashing or silently omitting that a reading was tried."""
+    monkeypatch.setattr(agent, "_current_load_snapshot", lambda: None)
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(agent.subprocess, "run", fake_run)
+
+    with pytest.raises(_GitError, match=r"host load at kill: unknown"):
+        agent._git(Path("/tmp"), "fetch", "origin", timeout=15.0)
+
+
+# ── #4354: `git worktree add`'s own timeout scales with observed host
+#    load instead of a fixed 15s budget ──────────────────────────────────────
+
+
+def test_worktree_add_timeout_is_base_on_a_quiet_host(monkeypatch) -> None:
+    """Load at/below one-per-core (quadraui's own build matrices aside, the
+    common case) gets the plain base budget — unchanged from before #4354
+    for a host that isn't actually busy."""
+    monkeypatch.setattr(
+        agent, "_current_load_snapshot",
+        lambda: {"load1": 2.0, "load5": 1.0, "load15": 0.5, "cpu_count": 8},
+    )
+    assert agent._worktree_add_timeout() == agent._WORKTREE_ADD_BASE_TIMEOUT_S
+
+
+def test_worktree_add_timeout_scales_up_under_load(monkeypatch) -> None:
+    """#4354: dell64's own incident numbers (load 31.70 across 16 cores,
+    zero agent sessions — the entire load was one Test leg's own cargo/
+    rustc fan-out) must land strictly above the old fixed 15s budget, and
+    at or below the configured ceiling."""
+    monkeypatch.setattr(
+        agent, "_current_load_snapshot",
+        lambda: {"load1": 31.70, "load5": 17.77, "load15": 9.59, "cpu_count": 16},
+    )
+    timeout = agent._worktree_add_timeout()
+    assert agent._WORKTREE_ADD_BASE_TIMEOUT_S < timeout <= agent._WORKTREE_ADD_MAX_TIMEOUT_S
+
+
+def test_worktree_add_timeout_capped_at_ceiling_under_extreme_load(monkeypatch) -> None:
+    """However saturated the host, the scaled timeout never exceeds
+    `_WORKTREE_ADD_MAX_TIMEOUT_S` — a genuinely broken git state still
+    fails in bounded time rather than hanging the dispatch forever."""
+    monkeypatch.setattr(
+        agent, "_current_load_snapshot",
+        lambda: {"load1": 500.0, "load5": 400.0, "load15": 300.0, "cpu_count": 16},
+    )
+    assert agent._worktree_add_timeout() == agent._WORKTREE_ADD_MAX_TIMEOUT_S
+
+
+def test_worktree_add_timeout_falls_back_to_base_when_unmeasurable(monkeypatch) -> None:
+    """A host whose `os.getloadavg()` is unavailable gets the plain base
+    budget, never a guess that it must be busy."""
+    monkeypatch.setattr(agent, "_current_load_snapshot", lambda: None)
+    assert agent._worktree_add_timeout() == agent._WORKTREE_ADD_BASE_TIMEOUT_S
+
+
+def test_git_worktree_add_uses_the_load_scaled_timeout(monkeypatch) -> None:
+    """`_git_worktree_add` passes its own `git worktree add` invocation
+    through `_worktree_add_timeout()` rather than `_git`'s generic 15s
+    default — confirmed by observing the `timeout` kwarg `_git` actually
+    receives."""
+    from coord.agent import _git_worktree_add
+
+    monkeypatch.setattr(agent, "_worktree_add_timeout", lambda: 73.0)
+    seen_timeouts: list[float] = []
+
+    def fake_git(cwd, *args, timeout=15.0, **kwargs):
+        seen_timeouts.append(timeout)
+        return ""
+
+    monkeypatch.setattr(agent, "_git", fake_git)
+
+    _git_worktree_add(Path("/tmp/repo"), ["-B", "x", "/tmp/wt"])
+
+    assert seen_timeouts == [73.0]
 
 
 class TestFetchTimeoutDuringWorktreeSetup:

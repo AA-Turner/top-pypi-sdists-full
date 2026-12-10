@@ -596,6 +596,7 @@ class SchemasApi:
     async def get_schema(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the schema.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -615,6 +616,8 @@ class SchemasApi:
 
         :param full_name: Full name of the schema. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -639,6 +642,7 @@ class SchemasApi:
 
         _param = self._get_schema_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -663,6 +667,7 @@ class SchemasApi:
     async def get_schema_with_http_info(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the schema.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -682,6 +687,8 @@ class SchemasApi:
 
         :param full_name: Full name of the schema. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -706,6 +713,7 @@ class SchemasApi:
 
         _param = self._get_schema_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -730,6 +738,7 @@ class SchemasApi:
     async def get_schema_without_preload_content(
         self,
         full_name: Annotated[StrictStr, Field(description="Full name of the schema.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -749,6 +758,8 @@ class SchemasApi:
 
         :param full_name: Full name of the schema. (required)
         :type full_name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -773,6 +784,7 @@ class SchemasApi:
 
         _param = self._get_schema_serialize(
             full_name=full_name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -792,6 +804,7 @@ class SchemasApi:
     def _get_schema_serialize(
         self,
         full_name,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -816,6 +829,10 @@ class SchemasApi:
         if full_name is not None:
             _path_params['full_name'] = full_name
         # process the query parameters
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -858,6 +875,7 @@ class SchemasApi:
         catalog_name: Annotated[StrictStr, Field(description="Parent catalog for schemas of interest.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of schemas to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to next page based on previous query. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -881,6 +899,8 @@ class SchemasApi:
         :type max_results: int
         :param page_token: Opaque pagination token to go to next page based on previous query. 
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -907,6 +927,7 @@ class SchemasApi:
             catalog_name=catalog_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -933,6 +954,7 @@ class SchemasApi:
         catalog_name: Annotated[StrictStr, Field(description="Parent catalog for schemas of interest.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of schemas to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to next page based on previous query. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -956,6 +978,8 @@ class SchemasApi:
         :type max_results: int
         :param page_token: Opaque pagination token to go to next page based on previous query. 
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -982,6 +1006,7 @@ class SchemasApi:
             catalog_name=catalog_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1008,6 +1033,7 @@ class SchemasApi:
         catalog_name: Annotated[StrictStr, Field(description="Parent catalog for schemas of interest.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of schemas to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to next page based on previous query. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1031,6 +1057,8 @@ class SchemasApi:
         :type max_results: int
         :param page_token: Opaque pagination token to go to next page based on previous query. 
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1057,6 +1085,7 @@ class SchemasApi:
             catalog_name=catalog_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1078,6 +1107,7 @@ class SchemasApi:
         catalog_name,
         max_results,
         page_token,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1111,6 +1141,10 @@ class SchemasApi:
         if page_token is not None:
             
             _query_params.append(('page_token', page_token))
+            
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
             
         # process the header parameters
         # process the form parameters

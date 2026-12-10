@@ -68,6 +68,8 @@ from cayu.cli._cloud_cli_sign_in import (
 )
 from cayu.cli._cloud_compass import CompassWriteError, add_compass_parser, compass_command
 from cayu.cli._cloud_compass_grants import WRITES as COMPASS_GRANT_WRITES
+from cayu.cli._cloud_compass_probes import MODEL_RUNS_WRITES as COMPASS_MODEL_RUNS_WRITES
+from cayu.cli._cloud_compass_probes import PROBE_WRITES as COMPASS_PROBE_WRITES
 from cayu.cli._cloud_compound import MISSION_WRITES as COMPOUND_MISSION_WRITES
 from cayu.cli._cloud_compound import add_compound_parser, compound_command
 from cayu.cli._cloud_compound_pull import ChangePullError
@@ -129,6 +131,11 @@ from cayu.cli._cloud_organization_limits import (
     add_organization_limits_parser,
     organization_limits_command,
 )
+from cayu.cli._cloud_organization_telemetry import WRITES as ORGANIZATION_TELEMETRY_WRITES
+from cayu.cli._cloud_organization_telemetry import (
+    add_organization_telemetry_parser,
+    organization_telemetry_command,
+)
 from cayu.cli._cloud_private_state import write_private_json as _write_private_json
 from cayu.cli._cloud_project import (
     CloudSourceInputsError,
@@ -185,6 +192,7 @@ from cayu.cli._cloud_service_health import (
 )
 from cayu.cli._cloud_service_logs import add_service_logs_arguments, service_logs
 from cayu.cli._cloud_service_switch import ServiceStillSwitchingError, send_when_not_switching
+from cayu.cli._cloud_session_chains import add_sessions_parser, sessions_command
 from cayu.cli._cloud_settings import CloudSettingsError, add_settings_parser, settings_command
 from cayu.cli._cloud_system_agents import (
     add_admin_parser,
@@ -200,6 +208,9 @@ from cayu.cli._cloud_team import (
     organization_changes_command,
     team_command,
 )
+from cayu.cli._cloud_tool_guards import AGENT_WRITES as TOOL_GUARD_AGENT_WRITES
+from cayu.cli._cloud_tool_guards import WRITES as TOOL_GUARD_WRITES
+from cayu.cli._cloud_tool_guards import add_tool_guards_parser, tool_guards_command
 from cayu.cli._cloud_writes import CloudWriteError
 from cayu.cli._output import terminal_safe
 
@@ -271,6 +282,8 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("compass", "findings", "accept"): "agent_slug",
     ("compass", "findings", "dismiss"): "agent_slug",
     **{("compass", "grants", action): "agent_slug" for action in COMPASS_GRANT_WRITES},
+    **{("compass", "model-runs", action): "agent_slug" for action in COMPASS_MODEL_RUNS_WRITES},
+    **{("compass", "probe", action): "agent_slug" for action in COMPASS_PROBE_WRITES},
     ("compound", "start"): "agent",
     ("compound", "evaluation", "set"): "agent",
     # A mission belongs to one Organization, which a change to it acts in.
@@ -294,6 +307,17 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     **{("ai-connections", action): "organization" for action in AI_CONNECTION_WRITES},
     **{("features", action): "organization" for action in FEATURE_WRITES},
     **{("organizations", "limits", action): "organization" for action in ORGANIZATION_LIMIT_WRITES},
+    **{
+        ("organizations", "telemetry", action): "organization"
+        for action in ORGANIZATION_TELEMETRY_WRITES
+    },
+    # An exemption changes one Agent's, so its recorded home is checked like other Agent writes.
+    **{
+        ("organizations", "tool-guards", action): (
+            "agent" if action in TOOL_GUARD_AGENT_WRITES else "organization"
+        )
+        for action in TOOL_GUARD_WRITES
+    },
     # Ending a grant removes one Agent's fork controller.
     **{("reach", action): "agent" for action in REACH_WRITES},
     # An optional --application names the Agent a Gateway change acts on.
@@ -302,6 +326,7 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("gateway", "models", "set"): "agent",
     ("gateway", "limits", "set"): "agent",
     ("gateway", "limits", "alerts"): "agent",
+    ("gateway", "timezone", "set"): "organization",
     **{
         ("connections", action): "organization"
         for action in (
@@ -335,7 +360,7 @@ _ORGANIZATION_VARIABLE = "CAYU_CLOUD_ORGANIZATION"
 _SERVICE_POLL_TRANSIENT_LIMIT = 5
 _TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
 _CLOUD_DEPLOYMENT_ID = re.compile(r"dep_[a-z0-9]{1,64}")
-_PRODUCTION_API_URL = "https://cloud.cayu.dev"
+_PRODUCTION_API_URL = "https://cloud.cayu.ai"
 # `login --api-url` keeps each other install's context and login in a directory of its own.
 _INSTALLS_DIRECTORY = "installs"
 _INSTALL_CONTEXT_FILE = "context.json"
@@ -1235,6 +1260,8 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     use.add_argument("organization_id", metavar="ORG_ID")
     add_organization_changes_parsers(organization_commands)
     add_organization_limits_parser(organization_commands)
+    add_organization_telemetry_parser(organization_commands)
+    add_tool_guards_parser(organization_commands)
     commands.add_parser(
         "logout",
         help="Delete the local login.",
@@ -1270,6 +1297,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     )
     application_list = application_commands.add_parser(
         "list",
+        help="List Agent applications and their selected releases.",
         description="List Agent applications and their selected releases.",
     )
     application_list.add_argument(
@@ -1280,6 +1308,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     )
     archive = application_commands.add_parser(
         "archive",
+        help="Archive an Agent for good, keeping its data and history.",
         description=(
             "Archive an Agent: stop its service, schedules and ingress for good and keep its "
             "Releases, configuration, data and history. Requires an organization "
@@ -1302,6 +1331,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     archive.add_argument("--wait-seconds", type=_positive_finite_seconds, default=900.0)
     archive_status = application_commands.add_parser(
         "archive-status",
+        help="Show an Agent's lifecycle, revision and archive progress.",
         description="Show an Agent's lifecycle, revision and archive progress.",
     )
     archive_status.add_argument("application", type=_application_slug)
@@ -1310,6 +1340,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     )
     application_show = application_commands.add_parser(
         "show",
+        help="Show an Agent's selected release and when it last served a request.",
         description=(
             "Show an Agent's selected release (when it was selected, its source revision and "
             "the Cayu runtime its image is built with), when it last served a request, and any "
@@ -1730,7 +1761,9 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         "wake": "Start only the Agent web service.",
     }
     for action, description in service_descriptions.items():
-        operation = service_commands.add_parser(action, description=description)
+        operation = service_commands.add_parser(
+            action, help=_SERVICE_HELP[action], description=description
+        )
         operation.add_argument("--application", required=True, help=APPLICATION_HELP)
         if action == "logs":
             add_service_logs_arguments(operation)
@@ -1860,6 +1893,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     add_settings_parser(commands)
     add_sandboxes_parser(commands)
     add_activity_parser(commands)
+    add_sessions_parser(commands)
 
     add_data_parser(commands)
     add_database_parser(commands, seconds=_positive_finite_seconds)
@@ -2721,8 +2755,9 @@ def _requested_storage_acknowledgement(publication_error: dict[str, Any]) -> tup
 
 
 # Commands that don't act in one Organization of Cayu Cloud: `--organization` is refused there,
-# and CAYU_CLOUD_ORGANIZATION ignored. `organizations limits` is the exception among
-# `organizations`: it reads and sets the acting Organization's own limits.
+# and CAYU_CLOUD_ORGANIZATION ignored. `organizations limits`, `organizations telemetry` and
+# `organizations tool-guards` are the exceptions among `organizations`: they read and set the
+# acting Organization's own.
 _COMMANDS_OUTSIDE_AN_ORGANIZATION = frozenset(
     {"access-requests", "context", "evidence", "init", "login", "logout", "organizations"}
 )
@@ -2731,7 +2766,8 @@ _COMMANDS_OUTSIDE_AN_ORGANIZATION = frozenset(
 def _acts_outside_an_organization(arguments: argparse.Namespace) -> bool:
     return arguments.command in _COMMANDS_OUTSIDE_AN_ORGANIZATION and not (
         arguments.command == "organizations"
-        and getattr(arguments, "organization_command", None) == "limits"
+        and getattr(arguments, "organization_command", None)
+        in {"limits", "telemetry", "tool-guards"}
     )
 
 
@@ -3066,6 +3102,14 @@ def _client_command(
     if arguments.command == "organizations":
         if arguments.organization_command == "limits":
             return organization_limits_command(arguments, client=client)
+        if arguments.organization_command == "telemetry":
+            return organization_telemetry_command(arguments, client=client)
+        if arguments.organization_command == "tool-guards":
+            return tool_guards_command(
+                arguments,
+                client=client,
+                application_id=lambda reference: _application_id(client, reference),
+            )
         if arguments.organization_command in ORGANIZATION_CHANGES:
             return organization_changes_command(arguments, client=client)
         return {"operation": "organizations", "result": _organizations(client)}
@@ -3217,10 +3261,17 @@ def _client_command(
             client=client,
             application_id=_application_id(client, arguments.application),
         )
+    if arguments.command == "sessions":
+        return sessions_command(
+            arguments,
+            client=client,
+            application_id=_application_id(client, arguments.application),
+        )
     if arguments.command == "compass":
         return compass_command(
             arguments,
             client=client,
+            recovery_arguments=_cloud_recovery_arguments(arguments),
             is_transient=_transient_api_error,
             transient_limit=_SERVICE_POLL_TRANSIENT_LIMIT,
             validate_wait=_validate_wait,
@@ -3589,6 +3640,10 @@ def _use_organization(arguments: argparse.Namespace, organization_id: str) -> di
             "use an API key of that Organization.",
         )
     _require_login_for(store.load(), api_url=api_url)
+    if context_path is None:
+        _require_default_cloud_address(
+            _configured_cloud_api_url(arguments, context=None, context_path=None)
+        )
     credentials = switch_cloud_organization(
         store, organization_id, timeout_seconds=arguments.timeout_seconds
     )
@@ -3634,22 +3689,14 @@ def _hosts(arguments: argparse.Namespace) -> dict[str, Any]:
     if arguments.application is not None:
 
         def lookup() -> str:
+            # `_cloud_client` acts on the Cloud this lists or refuses (`context_api_mismatch`),
+            # so the Agent's hosts are never another install's.
             client = _cloud_client(
                 arguments,
                 context=context,
                 context_path=context_path,
                 organization=arguments._cloud_organization,
             )
-            # A saved login acts on the Cloud it was made for, which CAYU_CLOUD_API_URL doesn't
-            # change; an Agent looked up there would mix two installs' hosts in one list.
-            signed_in_at = _normalized_api_url(client.api_url)
-            if signed_in_at != api_url:
-                raise CloudCommandError(
-                    "context_api_mismatch",
-                    f"Looking up the Agent would sign in to {signed_in_at}, not to {api_url}, "
-                    f"whose hosts this lists. Sign in to {api_url} with `cayu cloud login "
-                    "--api-url URL`, or select its context, and run this again.",
-                )
             return agent_address(client, _application_id(client, arguments.application))
 
     return hosts_command(
@@ -3816,6 +3863,21 @@ def _require_login_for(
             + (" to sign in to production." if api_url == _PRODUCTION_API_URL else "."),
         )
     return credentials
+
+
+def _require_default_cloud_address(configured_api_url: str | None) -> None:
+    """Refuse a `CAYU_CLOUD_API_URL` other than `_PRODUCTION_API_URL`, the default Cloud URL
+    that the saved login without a context is for; ``configured_api_url`` is in its one
+    spelling (`_normalized_api_url`)."""
+
+    if configured_api_url is None or configured_api_url == _PRODUCTION_API_URL:
+        return
+    raise CloudAuthError(
+        "context_api_mismatch",
+        f"CAYU_CLOUD_API_URL names {configured_api_url}, but the saved login is for "
+        f"{_PRODUCTION_API_URL}. Sign in to {configured_api_url} with "
+        f"`{_login_command(configured_api_url)}`, or select its context, and run this again.",
+    )
 
 
 def _login_command(api_url: str) -> str:
@@ -4996,6 +5058,13 @@ def _deploy(
         result["deploy_check"] = deploy_check
     if running_tasks is not None:
         result["running_tasks"] = running_tasks
+    if not arguments.no_wait:
+        # Followed past its admission, the Release has the tool guards' decision, if any.
+        tool_guard = _release_tool_guard(
+            client, application_id=str(application["id"]), release=deployment
+        )
+        if tool_guard is not None:
+            result["tool_guard"] = tool_guard
     safe_result = recorder.redact(result)
     response: dict[str, Any] = {
         "evidence_id": None,
@@ -5013,6 +5082,7 @@ def _deploy(
         # A rerun that found the release already selected replaced no worker.
         replaced=selected_before != deployment.get("id"),
     )
+    warnings.extend(_tool_guard_warnings(result))
     if warnings:
         response["warnings"] = warnings
     try:
@@ -5131,6 +5201,41 @@ def _deploy_handoff_warnings(
             warnings.append(notice)
     warnings.extend(drain_warnings(service, replaced_by=str(deployment.get("id"))))
     return warnings
+
+
+def _release_tool_guard(
+    client: CloudApiClient, *, application_id: str, release: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The Organization's tool guards' decision at the Release's admission, as its read by id
+    answers it (`tool_guard`): the one ``release`` carries, else read once, best effort, since
+    Cloud's other Release answers carry null. None when no guard was on, or Cloud predates tool
+    guards, whose answers have no such field and so are never read again for it."""
+
+    if "tool_guard" not in release:
+        return None
+    decision = release.get("tool_guard")
+    if isinstance(decision, dict):
+        return decision
+    try:
+        read = client.request(
+            "GET", f"/v1/applications/{application_id}/deployments/{release['id']}"
+        )
+    except (CloudApiError, CloudAuthError):
+        # The deploy has already succeeded; only the warning is lost.
+        return None
+    decision = read.get("tool_guard") if isinstance(read, dict) else None
+    return decision if isinstance(decision, dict) else None
+
+
+def _tool_guard_warnings(release: dict[str, Any]) -> list[str]:
+    """Cloud's warning for each tool guard it couldn't check the Release for, so admitted it
+    unchecked (`tool_guard.warnings`); none for a Cloud without the field."""
+
+    decision = release.get("tool_guard")
+    warnings = decision.get("warnings") if isinstance(decision, dict) else None
+    if not isinstance(warnings, list):
+        return []
+    return [item for item in warnings if isinstance(item, str) and item]
 
 
 def _release_handoff_warnings(
@@ -6004,7 +6109,10 @@ def _deployment(
     if arguments.deployment_command == "status":
         result = client.request("GET", base)
         _deployment_status(result)
-        warnings = _release_handoff_warnings(client, application_id=application_id, release=result)
+        warnings = [
+            *_tool_guard_warnings(result),
+            *_release_handoff_warnings(client, application_id=application_id, release=result),
+        ]
         if warnings:
             return {"operation": "deployment.status", "result": result, "warnings": warnings}
     elif arguments.deployment_command == "discard":
@@ -8400,7 +8508,12 @@ def _cloud_client(
         )
 
     auth_store = CloudAuthStore()
-    if auth_store.load() is not None:
+    saved = auth_store.load()
+    if saved is not None:
+        # The saved login without a context is for the default Cloud URL: one made for another
+        # Cloud is refused first, so the address refusal below names the Cloud it is really for.
+        _require_login_for(saved, api_url=_PRODUCTION_API_URL)
+        _require_default_cloud_address(configured_api_url)
         return _login_client(
             arguments, auth_store, api_url=_PRODUCTION_API_URL, organization=organization
         )
@@ -8742,6 +8855,25 @@ def _correlation_id(operation: str) -> str:
 
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+# One line per `cayu cloud service` command for its --help listing; descriptions say more.
+_SERVICE_HELP = {
+    "check": "Run the Agent's own post-deploy check.",
+    "database": "Show where the Agent's database time goes.",
+    "credentials": "Show the Agent's Developer dashboard login.",
+    "destroy": "Remove the Agent's services and schedules, keeping its releases.",
+    "health": "Show the Agent's task, inbox and service health.",
+    "logs": "Read the Agent's process output.",
+    "pause": "Stop the worker and schedules; the web process keeps serving.",
+    "redeploy": "Publish the selected Release again with current bindings.",
+    "restart": "Restart the service on its selected Release.",
+    "quarantine": "Cut the Agent off at once and keep it for review, or lift that.",
+    "resume": "Start a paused worker and schedules again.",
+    "sleep": "Scale the web service to zero.",
+    "status": "Show the web, worker, schedule and endpoint state.",
+    "wake": "Start the web service.",
+}
 
 
 def _application_slug(value: str) -> str:

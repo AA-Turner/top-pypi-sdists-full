@@ -32,7 +32,12 @@ class SQLiteNoticeStore(NoticeStore):
         path: str | Path,
         *,
         schema_mode: schema.SchemaMode = schema.SchemaMode.CREATE,
+        read_only: bool = False,
     ) -> None:
+        """Open the notice store at ``path``. ``read_only=True`` opens an existing database
+        for reading only, as ``cayu knowledge`` inspects it; it requires
+        ``schema_mode=SchemaMode.VALIDATE``, and writes fail."""
+
         require_sqlite_store_allowed("SQLiteNoticeStore")
         if isinstance(path, Path):
             db_path = path
@@ -42,10 +47,19 @@ class SQLiteNoticeStore(NoticeStore):
             raise TypeError("SQLiteNoticeStore path must be a nonblank path.")
         if not isinstance(schema_mode, schema.SchemaMode):
             raise TypeError("schema_mode must be a SchemaMode.")
+        if type(read_only) is not bool:
+            raise TypeError("read_only must be a bool.")
+        if read_only and schema_mode is not schema.SchemaMode.VALIDATE:
+            raise ValueError("read_only SQLite stores require schema_mode=validate.")
         self.path = db_path
         self._lock = TimedStoreLock()
         self._closed = False
-        self._connection = sqlite_connection.connect(db_path)
+        if not read_only:
+            self._connection = sqlite_connection.connect(db_path)
+        elif sqlite_support.current_diagnostic_store_inspection() is not None:
+            self._connection = sqlite_connection.connect_read_only_inspection(db_path)
+        else:
+            self._connection = sqlite_connection.connect(db_path, read_only=True)
         try:
             sqlite_support.reconcile_schema(
                 self._connection, schema_mode, app_min_supported=NOTICE_REVISION
@@ -92,6 +106,28 @@ class SQLiteNoticeStore(NoticeStore):
                     f"SELECT notice_json FROM {NOTICES_TABLE} WHERE status IN ({marks}) "
                     "AND notice_key > ? ORDER BY notice_key LIMIT ?",
                     (*statuses, "" if after is None else after, limit),
+                ).fetchall()
+            return [Notice.model_validate_json(row[0]) for row in rows]
+
+        return await self._run(load)
+
+    async def _list_prefixed(
+        self,
+        ranges: tuple[tuple[str, str], ...],
+        statuses: tuple[NoticeStatus, ...],
+        after: str | None,
+        limit: int,
+    ) -> list[Notice]:
+        marks = ", ".join("?" for _ in statuses)
+        within = " OR ".join("(notice_key > ? AND notice_key < ?)" for _ in ranges)
+        bounds = tuple(bound for pair in ranges for bound in pair)
+
+        def load(connection: sqlite3.Connection) -> list[Notice]:
+            with sqlite_connection._transaction(connection, begin_immediate=False):
+                rows = connection.execute(
+                    f"SELECT notice_json FROM {NOTICES_TABLE} WHERE status IN ({marks}) "
+                    f"AND notice_key > ? AND ({within}) ORDER BY notice_key LIMIT ?",
+                    (*statuses, "" if after is None else after, *bounds, limit),
                 ).fetchall()
             return [Notice.model_validate_json(row[0]) for row in rows]
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aa-memberaudit-dashboard
-Version: 2.0.1
+Version: 2.1.0
 Summary: Dashboard Addon for Member Audit
 Project-URL: Changelog, https://github.com/Geuthur/aa-memberaudit-dashboard/blob/master/CHANGELOG.md
 Project-URL: Discord, https://discord.gg/WrHzA4rnxA
@@ -693,115 +693,121 @@ Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
-Requires-Python: <3.15,>=3.10
+Requires-Python: <3.15,>=3.12
 Requires-Dist: aa-memberaudit
 Requires-Dist: allianceauth-app-utils>=1.33
-Requires-Dist: allianceauth>=5.2
+Requires-Dist: allianceauth>=5.5
+Provides-Extra: tests-allianceauth-development
+Requires-Dist: aa-evesde-factory; extra == 'tests-allianceauth-development'
+Requires-Dist: allianceauth<7,>=6.0.0a1; extra == 'tests-allianceauth-development'
+Requires-Dist: coverage; extra == 'tests-allianceauth-development'
+Requires-Dist: factory-boy; extra == 'tests-allianceauth-development'
 Provides-Extra: tests-allianceauth-latest
+Requires-Dist: aa-evesde-factory; extra == 'tests-allianceauth-latest'
 Requires-Dist: coverage; extra == 'tests-allianceauth-latest'
 Requires-Dist: factory-boy; extra == 'tests-allianceauth-latest'
 Description-Content-Type: text/markdown
 
-# AA Memberaudit Dashboard.<a name="aa-memberaudit-dashboard"></a>
+<div align="center">
 
-![Release](https://img.shields.io/pypi/v/aa-memberaudit-dashboard?label=release)
-![Licence](https://img.shields.io/github/license/geuthur/aa-memberaudit-dashboard)
-![Python](https://img.shields.io/pypi/pyversions/aa-memberaudit-dashboard)
-![Django](https://img.shields.io/pypi/frameworkversions/django/aa-memberaudit-dashboard.svg?label=django)
-[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Geuthur/aa-memberaudit-dashboard/master.svg)](https://results.pre-commit.ci/latest/github/Geuthur/aa-memberaudit-dashboard/master)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+# 🩺 AA Memberaudit Dashboard
+
+**Dashboard widget for [Alliance Auth](https://gitlab.com/allianceauth/allianceauth) and [Member Audit](https://gitlab.com/ErikKalkoken/aa-memberaudit).**
+Members see right on the dashboard which of their characters are not registered in Member Audit or failed their last update.
+
+[![Release](https://img.shields.io/pypi/v/aa-memberaudit-dashboard?label=release)](https://pypi.org/project/aa-memberaudit-dashboard/)
+[![Python](https://img.shields.io/pypi/pyversions/aa-memberaudit-dashboard)](https://pypi.org/project/aa-memberaudit-dashboard/)
+[![Django](https://img.shields.io/pypi/frameworkversions/django/aa-memberaudit-dashboard.svg?label=django)](https://pypi.org/project/aa-memberaudit-dashboard/)
+[![License](https://img.shields.io/github/license/geuthur/aa-memberaudit-dashboard)](LICENSE)
+<br>
 [![Checks](https://github.com/Geuthur/aa-memberaudit-dashboard/actions/workflows/autotester.yml/badge.svg)](https://github.com/Geuthur/aa-memberaudit-dashboard/actions/workflows/autotester.yml)
 [![codecov](https://codecov.io/gh/Geuthur/aa-memberaudit-dashboard/graph/badge.svg?token=B3BSovXASa)](https://codecov.io/gh/Geuthur/aa-memberaudit-dashboard)
+[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Geuthur/aa-memberaudit-dashboard/master.svg)](https://results.pre-commit.ci/latest/github/Geuthur/aa-memberaudit-dashboard/master)
 [![Translation status](https://weblate.geuthur.de/widget/allianceauth/aa-memberaudit-dashboard/svg-badge.svg)](https://weblate.geuthur.de/engage/allianceauth/)
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W7W810Q5J4)
+[Features](#-features) · [Installation](#-installation) · [Permissions](#-permissions) · [Updating](#-updating) · [Translations](#-translations)
 
-Simple Dashboard Memberaudit Addon to display not registred Chars
+![Dashboard widget](https://github.com/Geuthur/aa-memberaudit-dashboard/assets/761682/4fe45fc5-c260-4c9e-bc7a-29a6c9e8cdd1)
+
+</div>
 
 ______________________________________________________________________
 
-<!-- mdformat-toc start --slug=github --maxlevel=6 --minlevel=1 -->
+## ✨ Features
 
-- [AA Memberaudit Dashboard.](#aa-memberaudit-dashboard)
-  - [Introduce](#introduce)
-  - [Features](#features)
-  - [Installation](#installation)
-    - [Step 1 - Install the Package](#step-1---install-the-package)
-    - [Step 2 - Configure Alliance Auth](#step-2---configure-alliance-auth)
-    - [Step 3 - Migrate App and collect static](#step-3---migrate-app-and-collect-static)
-  - [Highlights](#highlights)
-  - [Translations](#translations)
-  - [Contributing](#contributing)
+|     | Check             | What you get                                                                                                       |
+| :-: | :---------------- | :----------------------------------------------------------------------------------------------------------------- |
+| ❌  | **Registration**  | Lists every character of the user that is not registered in Member Audit, with a link to the Member Audit launcher |
+| ⚠️  | **Update issues** | Lists registered characters whose last Member Audit update failed, with the hint to re-register the character      |
+| ✅  | **All good**      | Shows a confirmation when every character is registered and no update issue is found                               |
+| 🌍  | **Translations**  | Translated into several languages via Weblate                                                                      |
 
-<!-- mdformat-toc end -->
+The widget only shows the characters of the logged-in user.
 
-## Introduce<a name="introduce"></a>
+## 📦 Installation
 
-Everyone knows the issue that some people not register correctly now the members see on the Dashboard that something is wrong...
+> [!IMPORTANT]
+> **Requirements:** Alliance Auth **5.5** or newer, Python 3.12 to 3.14 and [Member Audit](https://gitlab.com/ErikKalkoken/aa-memberaudit) (`aa-memberaudit`), which is installed as a dependency.
+> Member Audit has to be set up already.
 
-## Features<a name="features"></a>
+### 1. Install the package
 
-- Show not registred Characters on Dashboard
-- Member Audit Character Issue Checker
-
-## Installation<a name="installation"></a>
-
-> [!NOTE]
-> AA MemberAudit Dashboard needs at least Alliance Auth v5
-> Please make sure to update your Alliance Auth before you install this APP
-
-### Step 1 - Install the Package<a name="step-1---install-the-package"></a>
-
-Make sure you're in your virtual environment (venv) of your Alliance Auth then install the pakage.
+Activate the virtual environment of your Alliance Auth, then:
 
 ```shell
 pip install aa-memberaudit-dashboard
 ```
 
-### Step 2 - Configure Alliance Auth<a name="step-2---configure-alliance-auth"></a>
-
-Configure your Alliance Auth settings (`local.py`) as follows:
+### 2. Add the app to `local.py`
 
 ```python
-INSTALLED_APPS = [
-    # other apps
-    "memberaudit",  # only if it not already existing
+INSTALLED_APPS += [
+    "memberaudit",  # skip if already installed
     "madashboard",
-    # other apps?
 ]
 ```
 
-### Step 3 - Migrate App and collect static<a name="step-3---migrate-app-and-collect-static"></a>
+The app has no models, no scheduled tasks, no settings and no static files of its own, so there is nothing to migrate or collect.
 
-Migrate the app and collect static.
+### 3. Restart Alliance Auth
+
+Restart your supervisor services (or containers) so the new app is loaded.
+
+### 4. Give permissions
+
+The widget appears on the dashboard for users who have the Member Audit permission `memberaudit.basic_access` (see [Permissions](#-permissions)).
+
+## 🔐 Permissions
+
+AA Memberaudit Dashboard defines no permissions of its own.
+
+| Permission                 | Who should get it | Grants                                                       |
+| :------------------------- | :---------------- | :----------------------------------------------------------- |
+| `memberaudit.basic_access` | All members       | See the widget on the dashboard (permission of Member Audit) |
+
+## 🔄 Updating
 
 ```shell
-python manage.py migrate madashboard
-python manage.py collectstatic --noinput
+pip install -U aa-memberaudit-dashboard
 ```
 
-## Highlights<a name="highlights"></a>
+Then restart Alliance Auth. Check the [CHANGELOG](CHANGELOG.md) for breaking changes first.
 
-![Screenshot 2024-07-05 093013](https://github.com/Geuthur/aa-memberaudit-dashboard/assets/761682/4fe45fc5-c260-4c9e-bc7a-29a6c9e8cdd1)
-
-## Translations<a name="translations"></a>
+## 🌍 Translations
 
 [![Translations](https://weblate.geuthur.de/widget/allianceauth/aa-memberaudit-dashboard/multi-auto.svg)](https://weblate.geuthur.de/engage/allianceauth/)
 
-Help us translate this app into your language or improve existing translations. Join our team!"
+Help translate AA Memberaudit Dashboard into your language on [Weblate](https://weblate.geuthur.de/engage/allianceauth/).
 
-## Contributing<a name="contributing"></a>
+## 🤝 Contributing
 
-You want to improve the project?
-Please ensure you read the [Contribution Guidelines]
+Bug reports and ideas are welcome in the [issues](https://github.com/Geuthur/aa-memberaudit-dashboard/issues). Before a pull request, please read the [contribution guidelines](CONTRIBUTING.md).
 
-<!-- MD Links -->
+If you like the app, you can support it here:
 
-[contribution guidelines]: https://github.com/Geuthur/aa-memberaudit-dashboard/blob/master/CONTRIBUTING.md "Contribution Guidelines"
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W7W810Q5J4)

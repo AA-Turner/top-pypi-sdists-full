@@ -20,25 +20,51 @@ from .policy import SendPolicy
 from .resend_rule import is_resend_safe, mint_sent_write, to_fallback
 
 
-#: True inside `queue_only()`: this thread's writes are queued, never sent (a sync client's included).
-_queue_only: ContextVar[bool] = ContextVar("probe_queue_only", default=False)
+class QueuedWrites:
+    """What the outbox did with the writes of one `queue_only()` block, read by the block's own caller: no
+    client-wide counter another thread moves meanwhile (review of #6881 L2)."""
+
+    def __init__(self) -> None:
+        self.n_landed = 0
+        self.n_dropped = 0
+
+    @property
+    def is_all_landed(self) -> bool:
+        """Whether a write landed in the outbox and none was dropped (nothing reached it: not landed)."""
+        return self.n_landed > 0 and self.n_dropped == 0
+
+
+#: Set inside `queue_only()`: this thread's writes are queued, never sent (a sync client's included).
+_queue_only: ContextVar[QueuedWrites | None] = ContextVar("probe_queue_only", default=None)
 
 
 @contextmanager
-def queue_only() -> Iterator[None]:
+def queue_only() -> Iterator[QueuedWrites]:
     """Writes in this block are journal appends only, never a network call: for a caller that
     holds a lock a close waits on (the run-open snapshot's gate). A write the outbox refuses is
-    dropped and counted, as any refused write is."""
-    token = _queue_only.set(True)
+    dropped and counted, as any refused write is. Yields what landed and what was dropped."""
+    queued = QueuedWrites()
+    token = _queue_only.set(queued)
     try:
-        yield
+        yield queued
     finally:
         _queue_only.reset(token)
 
 
 def is_queue_only() -> bool:
     """Whether this thread is inside `queue_only()`."""
-    return _queue_only.get()
+    return _queue_only.get() is not None
+
+
+def count_queued_write(is_landed: bool) -> None:
+    """Count one outbox append on the enclosing `queue_only()` block, if any (`QueuedSink.enqueue`)."""
+    queued = _queue_only.get()
+    if queued is None:
+        return
+    if is_landed:
+        queued.n_landed += 1
+    else:
+        queued.n_dropped += 1
 
 
 #: True inside `as_command_writes()`: this thread's queued writes are a CLI command's own.
@@ -80,7 +106,7 @@ class Sender:
         the policy does not raise is queued and reported (`write`'s fail-open path), as the same op
         and key the send used (T9.1, D1): `resend_rule.py` says when that is safe."""
         client = self._client
-        if _queue_only.get():
+        if is_queue_only():
             # Under a lock a close waits on (the run-open snapshot gate): queued, never sent.
             client._enqueue(method, path, body, blocking=blocking, prepared=True, admitted=admitted)
             return None

@@ -343,6 +343,8 @@ _ACCEL_HEADERS = [
     # moments share, and the cross moments (the 1410 TU and its core twin).
     "src/momwire/_exact_kernel_ring2_inline.h",
     "src/momwire/_exact_kernel_coaxial_cross_inline.h",
+    # momwire#2291: the line key plan both cross rows classes read.
+    "src/momwire/_exact_kernel_line_plan_inline.h",
     "src/momwire/_bspline_static_moments_inline.h",
     "src/momwire/_bspline_ek_moments_inline.h",
     "src/momwire/_contour_engine_inline.h",
@@ -438,6 +440,8 @@ _ACCEL_HEADERS = [
     "src/momwire/_near_interface_eval.h",
     "src/momwire/_crossing_table_core.h",
     "src/momwire/_crossing_table_inline.h",
+    # `crossing_cheb`'s table, included into `_near_interface_eval.cpp`.
+    "src/momwire/_crossing_cheb_inline.h",
     "src/momwire/_near_interface_point_core.h",
     "src/momwire/_near_buried_core.h",
     # The column machinery the near-interface core's twin reads (momwire#1512
@@ -490,6 +494,8 @@ _ACCEL_HEADERS = [
     # census's tables are.
     "src/momwire/_sin_pair_reuse_core.h",
     "src/momwire/_int_groups_core.h",
+    # momwire#2289: the TripleMemo store as `_accel_aca.cpp` reaches it.
+    "src/momwire/_triple_table_bridge.h",
     "src/momwire/_sinusoidal_transmitted_core.h",
     # numpy's complex sin / cos / log as the C library's (momwire#1607 B6a).
     "src/momwire/_libm_complex_inline.h",
@@ -511,6 +517,7 @@ _ACCEL_HEADERS = [
     "src/momwire/_somm_proj_core.h",
     "src/momwire/_somm_remainder_core.h",
     "src/momwire/_somm_pairs_core.h",
+    "src/momwire/_remainder_graded_core.h",
     "src/momwire/_somm_pairs_owned_core.h",
     "src/momwire/_somm_grid_core.h",
     "src/momwire/_cpu_count.h",
@@ -565,6 +572,11 @@ _ACCEL_SOURCES = [
     # The graded rule's inner integral and the pair-order scan (momwire#1517
     # step 3); `_accel_somm_pairs.cpp` / `_accel_qp_pairs.cpp` bind them.
     "src/momwire/_somm_pairs_core.cpp",
+    # The remainder's per-pair rule, one core for bs2 and razor2p
+    # (momwire#2298): the graded panels' layout and the point observers'
+    # listing and moments. Its own TU: it calls the kernels above across a
+    # TU boundary.
+    "src/momwire/_remainder_graded_core.cpp",
     # The owned-pair projection, its own TU for `proj_one`'s inlining
     # (momwire#1718 S5b); `_accel_somm_pairs.cpp` binds it.
     "src/momwire/_somm_pairs_owned_core.cpp",
@@ -664,6 +676,8 @@ _ACCEL_SOURCES = [
     # momwire#1497: the fused elementwise complex multiply (`_cmul.cmul`). Its
     # own TU so that no existing kernel's codegen can move with it.
     "src/momwire/_accel_cmul.cpp",
+    # momwire#2289: the crossing fill's far-block ACA through the fill's memo.
+    "src/momwire/_accel_aca.cpp",
     # The razor2p solve prototype: every fill window and the LU in one C++
     # call (`_razor_solve_core.cpp`, Python-free) and its binding. Their own
     # TUs: they only CALL the razor kernels, across a TU boundary, so no

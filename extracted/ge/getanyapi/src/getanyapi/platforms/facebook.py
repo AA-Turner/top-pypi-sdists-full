@@ -152,6 +152,8 @@ class FacebookCompanyAdsInput(TypedDict, total=False):
     """Company's Ad Library page ID. Provide either pageId or companyName."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["extraLinks", "extraVideos"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `extraLinks`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be empty on an ad that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sortBy: NotRequired[Literal["impressions", "recent"]]
     """Sort order: impressions (highest first, the default) or recent (most recent)."""
     source: NotRequired[list[str]]
@@ -1287,6 +1289,16 @@ class FacebookCompanyAdsAd(BaseModel):
         description="Populated whenever the provider has data for the entity.",
     )
     end_date: int = Field(alias="endDate", description="Epoch seconds.")
+    extra_links: list[str] | None = Field(
+        default=None,
+        alias="extraLinks",
+        description="Further destination links the ad carries beyond linkUrl, for example one per variant. Empty when it has none; absent when the source that served this request does not report them.",
+    )
+    extra_videos: list[FacebookCompanyAdsExtraVideo] | None = Field(
+        default=None,
+        alias="extraVideos",
+        description="Further video variants of the ad beyond those in media. Empty when it has none; absent when the source that served this request does not report them.",
+    )
     id: str = Field(
         description="Ad Library archive ID. Populated whenever the provider has data for the entity."
     )
@@ -1388,6 +1400,16 @@ class FacebookCompanyAdsCreative(BaseModel):
         default=None,
         alias="videoUrl",
         description="Card video file URL (HD when supplied, otherwise SD). Present only on video cards.",
+    )
+
+
+class FacebookCompanyAdsExtraVideo(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL, at the highest quality the source gives.",
     )
 
 
@@ -2355,7 +2377,7 @@ class FacebookPostData(BaseModel):
         description="Playable video file URL of the post's reel or video. Null when the post carries no video or this source cannot read it.",
     )
     views: int | None = Field(
-        description="Number of views on the post's video. Null when the source cannot report an exact count, for example when it gives only a rounded figure such as 14K."
+        description="Number of views on the post's video. Some sources give only a rounded figure such as 3.6M, served as 3600000, so the count can be approximate. Null when the source does not report it."
     )
 
 

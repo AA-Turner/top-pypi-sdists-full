@@ -21,7 +21,7 @@ dependencies = [
     "watchfiles>=0.13",
     "uvloop>=0.18.0; platform_system != 'Windows'",
     "httptools>=0.5.0; platform_system != 'Windows'",
-    "langgraph>=0.4.10,<2",
+    "langgraph>=1.2.6,<2",
     "langgraph-checkpoint>=3.0.1,<5",
     "orjson>=3.9.7",
     "uvicorn>=0.29.0",
@@ -37,9 +37,8 @@ dependencies = [
     "jsonschema-rs>=0.35.0,<0.45",
     "structlog>=24.1.0,<26",
     "pyjwt>=2.15.0",
-    # cryptography 49+ ships no Intel macOS wheels.
-    "cryptography>=48.0.1,<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
-    "cryptography>=50.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # cryptography 49+ ships no Intel macOS wheels; Intel Macs build it from the sdist.
+    "cryptography>=50.0.0",
     "langgraph-sdk>=0.4.4",
     "mcp>=2.3.0,<3",
     "packaging>=23.2",
@@ -63,9 +62,7 @@ dependencies = [
 [project.optional-dependencies]
 inmem = [
     "blockbuster>=1.5.24,<2.0.0",
-    # Go core drops the pending sends that langgraph<0.5 keeps in checkpoints.
-    "langgraph>=0.5",
-    "langgraph-api-core-bin>=0.19.0.dev0,<0.20.0.dev0",
+    "langgraph-api-core-bin>=0.20.0.dev0,<0.21.0.dev0",
 ]
 
 [project.scripts]
@@ -99,8 +96,6 @@ dev = [
     "syrupy>=5.0.0",
     "langgraph-grpc-common",
     "langgraph-api-core-bin",
-    # Python in-memory runtime, still reachable with FF_INMEM_CORE=false.
-    "langgraph-runtime-inmem",
 ]
 
 
@@ -108,7 +103,6 @@ dev = [
 default-groups = ["dev"]
 
 [tool.uv.sources]
-langgraph-runtime-inmem = { path = "../runtime_inmem", editable = true }
 langgraph-api-core-bin = { path = "../core/python", editable = true }
 langgraph-grpc-common = { path = "../grpc_common_py", editable = true }
 [tool.hatch.build]
@@ -171,7 +165,6 @@ timeout = 30
 markers = [
     "asyncio: mark async tests managed by pytest-asyncio",
     "grpc: include test in gRPC persistence test suite",
-    "sqlite_grpc: tests compatible with SQLite gRPC backend",
     "xdist_group: pytest-xdist group for serializing related tests",
 ]
 
@@ -196,9 +189,7 @@ invalid-argument-type = "ignore"
 invalid-return-type = "ignore"
 invalid-assignment = "ignore"
 unresolved-attribute = "ignore"
-missing-typed-dict-key = "ignore"
 invalid-method-override = "ignore"
-invalid-key = "ignore"
 parameter-already-assigned = "ignore"
 no-matching-overload = "ignore"
 invalid-type-form = "ignore"
@@ -207,6 +198,17 @@ call-top-callable = "ignore"
 not-iterable = "ignore"
 unsupported-operator = "ignore"
 not-subscriptable = "ignore"
+
+# The transcript's records are TypedDicts with Literal statuses, so a wrong or
+# missing key, or a value outside its Literal, is a bug.
+[[tool.ty.overrides]]
+include = ["langgraph_api/transcript/**"]
+
+[tool.ty.overrides.rules]
+invalid-key = "error"
+missing-typed-dict-key = "error"
+invalid-argument-type = "error"
+invalid-assignment = "error"
 
 [tool.pytest-watcher]
 now = true

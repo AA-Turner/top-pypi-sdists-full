@@ -4,7 +4,9 @@ The commands mirror Cayu Cloud's operator `compass` commands and call the same
 customer API routes (`/v1/compass/agents/...`, and the paged `/v1/compass/findings` and
 `/v1/compass/passes`) with the `cayu cloud login` (or a selected context's API key). Compass routes need a developer or an organization
 administrator. `grants` (`_cloud_compass_grants`) reads and decides the grants Compass
-proposes. Writes take `--idempotency-key`; without one a fresh key is chosen
+proposes. `model-runs` and `probe` (`_cloud_compass_probes`) let a signed-in person allow
+Compass to run the model on an Agent and plan, start and read probes. Writes take
+`--idempotency-key`; without one a fresh key is chosen
 and printed, on an error too, so a write whose answer was lost can be repeated
 with it.
 
@@ -17,22 +19,34 @@ run the model: a person starts a fork that does. `enroll` no longer takes `--all
 or `--fork-budget-usd`, and refuses either one, before anything is sent, saying so. `show` and
 `agents` print what Cloud answers, so an enrollment saved before keeps showing that it allowed
 model runs until it is saved again.
+
+Turning continuous improvement off pauses the Organization's own Compass and its enrollments,
+and turning it on brings them back as they were. Meanwhile Cloud refuses every Compass call,
+enrolling included, with 409 `compass_paused`, and `agents` and `show` answer from Cloud's own
+records with `compass_error` `paused` and each enrollment's `paused` (why, the feature, who
+changed it and when). Both print Cloud's JSON as it is and say on standard error, in plain
+words, that Compass is paused and how it comes back (`paused_notes`). A Cloud from before
+pausing sends neither field, and nothing more is said.
 """
 
 from __future__ import annotations
 
 import argparse
 import secrets
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
 
 from cayu.cli import _cloud_compass_findings as findings_cli
 from cayu.cli import _cloud_compass_grants as grants_cli
 from cayu.cli import _cloud_compass_passes as passes_cli
+from cayu.cli import _cloud_compass_probes as probes_cli
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
-from cayu.cli._cloud_features import _reworded
+from cayu.cli._cloud_features import _reworded, resume_command
+from cayu.cli._cloud_settings import _cell
+from cayu.cli._output import terminal_safe
 
 WAIT_DEFAULT_POLL_SECONDS = 5.0
 WAIT_DEFAULT_SECONDS = 30 * 60.0
@@ -55,6 +69,14 @@ _RETIRED_ENROLL_OPTIONS = ("--allow-model-runs", "--fork-budget-usd")
 _RETIRED_MODEL_RUNS = (
     "An enrollment can't allow model runs: it lets Compass read and prepare only, and a person "
     "starts a fork that runs the model. Enroll without {options}."
+)
+# What `agents` and `show` say when Cloud answers from its own records because the
+# Organization's Compass is paused (`compass_error` `paused`).
+_COMPASS_PAUSED = (
+    "Compass is paused because continuous improvement is turned off for this Organization, so "
+    "this is Cayu Cloud's own record of each enrollment, without Compass's counts and passes. "
+    "Nothing about an enrollment is lost: each comes back as it was when an Organization admin "
+    "turns the feature on again ({command})."
 )
 # `findings accept` options, which set the request fields of the same names.
 _ACCEPT_TEXT = ("note", "requirement", "hypothesis", "expected_effect", "risk")
@@ -237,6 +259,14 @@ def add_compass_parser(
     passes_cli.add_passes_arguments(pass_listing)
 
     grants_cli.add_grants_parser(actions, application=application)
+    probes_cli.add_model_runs_parser(actions, application=application)
+    probes_cli.add_probe_parser(
+        actions,
+        application=application,
+        seconds=seconds,
+        poll_seconds=WAIT_DEFAULT_POLL_SECONDS,
+        wait_seconds=WAIT_DEFAULT_SECONDS,
+    )
 
     findings = actions.add_parser("findings", description="What Compass found, and its review.")
     finding_actions = findings.add_subparsers(dest="findings_command", required=True)
@@ -333,15 +363,60 @@ def compass_command(
     is_transient: Callable[[CloudApiError], bool],
     transient_limit: int,
     validate_wait: Callable[[float, float], None],
+    recovery_arguments: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Run one `cayu cloud compass` command and return its JSON answer."""
+    """Run one `cayu cloud compass` command and return its JSON answer. ``recovery_arguments``
+    are the command's own ``--context``, ``--api-key-file`` and ``--organization``, which a
+    command it suggests keeps, so a copied one acts where this one read."""
 
+    try:
+        return _run(
+            arguments,
+            client=client,
+            is_transient=is_transient,
+            transient_limit=transient_limit,
+            validate_wait=validate_wait,
+            recovery_arguments=recovery_arguments,
+        )
+    except CloudApiError as exc:
+        raise _paused_here(exc, recovery_arguments) or exc from None
+
+
+def _paused_here(exc: CloudApiError, recovery_arguments: Sequence[str]) -> CloudApiError | None:
+    """Cloud's `compass_paused` refusal, which names a plain `cayu cloud features enable
+    improvement`, with that command for the Cloud and Organization this one acted in when they
+    differ from the saved login's, so a copied one turns the feature on where it is off. None
+    for any other error, or a command that named neither."""
+
+    if exc.status_code != 409 or exc.code != "compass_paused":
+        return None
+    here = resume_command("improvement", "feature_off", recovery_arguments)
+    if here is None or here == resume_command("improvement", "feature_off"):
+        return None
+    message = f"{exc} Where this command acted, that is `{terminal_safe(here)}`."
+    if isinstance(exc, CompassWriteError):
+        reworded = CompassWriteError(_reworded(exc, message), idempotency_key=exc.idempotency_key)
+        reworded.details = exc.details
+        return reworded
+    return _reworded(exc, message)
+
+
+def _run(
+    arguments: argparse.Namespace,
+    *,
+    client: CloudApiClient,
+    is_transient: Callable[[CloudApiError], bool],
+    transient_limit: int,
+    validate_wait: Callable[[float, float], None],
+    recovery_arguments: Sequence[str],
+) -> dict[str, Any]:
     action = arguments.compass_command
     if action == "agents":
-        return _answer("agents", client.request("GET", "/v1/compass/agents"))
+        answer = _answer("agents", client.request("GET", "/v1/compass/agents"))
+        return _said_if_paused(answer, recovery_arguments)
     path = _agent_path(arguments.application)
     if action == "show":
-        return _answer(action, client.request("GET", path))
+        return _said_if_paused(_answer(action, client.request("GET", path)), recovery_arguments)
     if action == "disable":
         return _answer(action, client.request("DELETE", path))
     if action == "job":
@@ -350,6 +425,15 @@ def compass_command(
         return passes_cli.list_passes(client, arguments.application, arguments)
     if action == "grants":
         return _grants(client, arguments, path)
+    if action in {"model-runs", "probe"}:
+        return _probes(
+            client,
+            arguments,
+            path,
+            is_transient=is_transient,
+            transient_limit=transient_limit,
+            validate_wait=validate_wait,
+        )
     if action == "missions":
         query = _query(status=arguments.status)
         return _answer(action, client.request("GET", f"{path}/missions", query=query))
@@ -465,6 +549,102 @@ def _grants(client: CloudApiClient, arguments: argparse.Namespace, path: str) ->
     return grants_cli.grants_command(client, arguments, path, answer=_answer, write=write)
 
 
+def _probes(
+    client: CloudApiClient,
+    arguments: argparse.Namespace,
+    path: str,
+    *,
+    is_transient: Callable[[CloudApiError], bool],
+    transient_limit: int,
+    validate_wait: Callable[[float, float], None],
+) -> dict[str, Any]:
+    """`model-runs` and `probe`, with Cloud's refusals a person can act on in plain words.
+    `probe plan|run --wait` follow the job Compass queued (`_follow_probe_job`)."""
+
+    action = arguments.compass_command
+    waits = action == "probe" and arguments.probe_command != "show" and arguments.wait
+    if waits:
+        validate_wait(arguments.poll_seconds, arguments.wait_seconds)
+
+    def write(
+        operation: str, target: str, payload: dict[str, object], query: dict[str, str] | None
+    ) -> dict[str, Any]:
+        return _write(client, operation, arguments, "POST", target, payload, query=query)
+
+    try:
+        if action == "model-runs":
+            return probes_cli.model_runs_command(client, arguments, answer=_answer)
+        answer = probes_cli.probe_command(client, arguments, path, answer=_answer, write=write)
+    except CloudApiError as exc:
+        message = probes_cli.refusal(exc, action, arguments.application)
+        reworded = (
+            probes_cli.not_found(exc, arguments) if message is None else _reworded(exc, message)
+        )
+        if reworded is None:
+            raise
+        if isinstance(exc, CompassWriteError):
+            raise CompassWriteError(reworded, idempotency_key=exc.idempotency_key) from None
+        raise reworded from None
+    if not waits:
+        return answer
+    return _follow_probe_job(
+        client,
+        arguments,
+        answer,
+        path=path,
+        is_transient=is_transient,
+        transient_limit=transient_limit,
+    )
+
+
+def _follow_probe_job(
+    client: CloudApiClient,
+    arguments: argparse.Namespace,
+    answer: dict[str, Any],
+    *,
+    path: str,
+    is_transient: Callable[[CloudApiError], bool],
+    transient_limit: int,
+) -> dict[str, Any]:
+    """`probe plan|run --wait`: the answer once the queued job is done, with the job's
+    ``result`` (the plan's checkpoints, or the probe) as its own and the job's id beside it.
+    A failed job fails the command with Compass's error and `error_code`, as `verify` does."""
+
+    key = answer["idempotency_key"]
+    queued = answer["result"].get("job")
+    if not isinstance(queued, dict):
+        raise CompassWriteError(
+            CloudApiError("api_response_invalid", "Cayu Cloud answered without the probe's job."),
+            idempotency_key=key,
+        )
+    try:
+        job = _wait_for_jobs(
+            client,
+            arguments,
+            queued,
+            path=path,
+            is_transient=is_transient,
+            transient_limit=transient_limit,
+        )
+    except CloudApiError as exc:
+        # The job is queued: repeating the command with this key answers it again instead of
+        # queueing another, and `compass job` reads it.
+        raise CompassWriteError(exc, idempotency_key=key, job_ids=_job_ids(queued)) from None
+    if job.get("status") == _JOB_FAILED:
+        raise CompassWriteError(
+            CloudApiError("compass_job_failed", f"Job {_job_failure(job)}"),
+            idempotency_key=key,
+            job_ids=_job_ids(job),
+            details={"job": job, "error_code": job.get("error_code")},
+        )
+    return {
+        **answer,
+        "result": job.get("result") or {},
+        "agent": answer["result"].get("agent"),
+        "job_id": job.get("job_id"),
+    }
+
+
 def _disabled(exc: CompassWriteError, application: str) -> CompassWriteError | None:
     """Compass's refusal of a job on a disabled enrollment (409 `disabled`), which Cloud passes
     on in words that don't say so, as what it is and the command that enables it again."""
@@ -494,6 +674,66 @@ def _dismiss_by_rule(
 
 def _answer(operation: str, result: dict[str, Any]) -> dict[str, Any]:
     return {"operation": f"compass.{operation}", "result": result}
+
+
+def _said_if_paused(
+    answer: dict[str, Any], recovery_arguments: Sequence[str] = ()
+) -> dict[str, Any]:
+    """``answer`` as Cloud gave it, after saying on standard error what `paused_notes` says."""
+
+    for note in paused_notes(answer["operation"], answer["result"], recovery_arguments):
+        print(f"cayu cloud: {note}", file=sys.stderr)
+    return answer
+
+
+def paused_notes(
+    operation: str, result: Mapping[str, Any], recovery_arguments: Sequence[str] = ()
+) -> list[str]:
+    """What `agents` or `show` says about a paused Compass, in plain words: once when
+    ``compass_error`` is ``paused`` (Cloud answered from its own records), and once for each
+    enrollment that carries ``paused``. A Cloud from before pausing sends neither, and nothing
+    is said. Each command it names keeps ``recovery_arguments``."""
+
+    rows = result.get("items") if operation == "compass.agents" else [result]
+    if not isinstance(rows, list):
+        return []
+    rows = [row for row in rows if isinstance(row, dict)]
+    notes = []
+    if any(row.get("compass_error") == "paused" for row in rows):
+        command = resume_command("improvement", "feature_off", recovery_arguments)
+        assert command is not None
+        notes.append(_COMPASS_PAUSED.format(command=f"`{terminal_safe(command)}`"))
+    for row in rows:
+        enrollment = row.get("enrollment")
+        pause = enrollment.get("paused") if isinstance(enrollment, dict) else None
+        if isinstance(pause, dict):
+            notes.append(_enrollment_paused(row.get("application_id"), pause, recovery_arguments))
+    return notes
+
+
+def _enrollment_paused(
+    application: object, pause: Mapping[str, Any], recovery_arguments: Sequence[str]
+) -> str:
+    reason = pause.get("reason")
+    command = resume_command(pause.get("feature"), reason, recovery_arguments)
+    named = "the feature" if command is None else f"the {pause['feature']} feature"
+    by, at = pause.get("changed_by"), pause.get("changed_at")
+    who = "" if by is None else f" by {_cell(by)}"
+    if reason == "feature_off":
+        why = f"{named} was turned off{who}"
+        back = "turns the feature on again"
+    elif reason == "not_in_level":
+        why = f"{named} was set to a level without Compass{who}"
+        back = "sets the feature to a level that includes Compass"
+    else:
+        why = f"of {named} ({_cell(reason)}){who}"
+        back = "turns the feature on again"
+    since = "" if at is None else f" since {_cell(at)}"
+    shown = "" if command is None else f" (`{terminal_safe(command)}`)"
+    return (
+        f"{_cell(application)}'s Compass enrollment is paused{since}, because {why}. It comes "
+        f"back as it was when an Organization admin {back}{shown}."
+    )
 
 
 def _query(**parameters: str | None) -> dict[str, str] | None:

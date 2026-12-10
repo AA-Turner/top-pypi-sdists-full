@@ -2303,6 +2303,7 @@ class Billing(BaseSDK):
                 models.BillingUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        charge_unbilled_usage: Optional[bool] = None,
         prorate_balances: Optional[
             Union[
                 models.BillingUpdateProrateBalances,
@@ -2349,6 +2350,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param charge_unbilled_usage: If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages.
         :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
@@ -2416,6 +2418,7 @@ class Billing(BaseSDK):
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.BillingUpdateCarryOverUsages]
             ),
+            charge_unbilled_usage=charge_unbilled_usage,
             prorate_balances=utils.get_pydantic_model(
                 prorate_balances, Optional[models.BillingUpdateProrateBalances]
             ),
@@ -2573,6 +2576,7 @@ class Billing(BaseSDK):
                 models.BillingUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        charge_unbilled_usage: Optional[bool] = None,
         prorate_balances: Optional[
             Union[
                 models.BillingUpdateProrateBalances,
@@ -2619,6 +2623,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param charge_unbilled_usage: If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages.
         :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
@@ -2686,6 +2691,7 @@ class Billing(BaseSDK):
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.BillingUpdateCarryOverUsages]
             ),
+            charge_unbilled_usage=charge_unbilled_usage,
             prorate_balances=utils.get_pydantic_model(
                 prorate_balances, Optional[models.BillingUpdateProrateBalances]
             ),
@@ -2843,6 +2849,7 @@ class Billing(BaseSDK):
                 models.PreviewUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        charge_unbilled_usage: Optional[bool] = None,
         prorate_balances: Optional[
             Union[
                 models.PreviewUpdateProrateBalances,
@@ -2889,6 +2896,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param charge_unbilled_usage: If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages.
         :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
@@ -2957,6 +2965,7 @@ class Billing(BaseSDK):
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewUpdateCarryOverUsages]
             ),
+            charge_unbilled_usage=charge_unbilled_usage,
             prorate_balances=utils.get_pydantic_model(
                 prorate_balances, Optional[models.PreviewUpdateProrateBalances]
             ),
@@ -3114,6 +3123,7 @@ class Billing(BaseSDK):
                 models.PreviewUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        charge_unbilled_usage: Optional[bool] = None,
         prorate_balances: Optional[
             Union[
                 models.PreviewUpdateProrateBalances,
@@ -3160,6 +3170,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param charge_unbilled_usage: If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages.
         :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
@@ -3228,6 +3239,7 @@ class Billing(BaseSDK):
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewUpdateCarryOverUsages]
             ),
+            charge_unbilled_usage=charge_unbilled_usage,
             prorate_balances=utils.get_pydantic_model(
                 prorate_balances, Optional[models.PreviewUpdateProrateBalances]
             ),

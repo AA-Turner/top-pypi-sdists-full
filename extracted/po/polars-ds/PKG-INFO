@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: polars_ds
-Version: 0.14.0
+Version: 0.14.1
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python
@@ -168,6 +168,7 @@ df.select(
 Other available simple models (non-persistent):
 
 - [x] Normal Linear Regression (pds.lin_reg)
+- [x] Non-rolling Quantile Regression (pds.quantile_reg)
 - [x] Lasso, Ridge, Elastic Net (pds.lin_reg, use l1_reg, l2_reg arguments)
 - [x] Rolling linear regression with skipping (pds.rolling_lin_reg)
 - [x] Recursive linear regression (pds.recursive_lin_reg)
@@ -360,7 +361,7 @@ df_pd["linear_regression_result"] = pds2.lin_reg(
 df_pd
 ```
 
-The magic here is the compat module and the fact that most eager dataframes implement the array protocal. 
+The magic here is the compat module and the fact that most eager dataframes implement the array protocol. 
 
 ### Other
 

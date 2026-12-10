@@ -129,14 +129,18 @@ class KeptKey:
                     locks.enter_context(file_lock(receipts / ".append.lock", timeout=_RECEIPT_LOCK_WAIT_S))
                 if not holds_nothing_unsent(self.folder) or (has_receipts and not _holds_no_receipt_work(receipts)):
                     return False
-                text = self.path.read_text()
+                try:
+                    text = self.path.read_bytes().decode("utf-8")
+                except UnicodeDecodeError:  # damaged: no key to `load` either, so nothing worth putting back
+                    text = None
                 self.path.unlink(missing_ok=True)
                 if not has_receipts and receipts.exists():
                     # Made since the look above, its lock not held: a receipt write there may have found the key
                     # still kept before this delete. Put back; the next pass decides under both locks.
-                    write_text_atomic(self.path, text, mode=0o600)
+                    if text is not None:
+                        write_text_atomic(self.path, text, mode=0o600)
                     return False
-        except Exception:  # noqa: BLE001 -- AppendLockBusy or OSError: kept for the next pass
+        except OSError:  # a busy lock (`AppendLockBusy`, a TimeoutError) or the disk: kept for the next pass
             return False
         return True
 
@@ -272,15 +276,31 @@ def keep_key_while_queued(journal: Any, settings: Any) -> None:
     journal.key_keeper = lambda: kept.save_if_missing(env)
 
 
+def _load_variables_to_use(journal: Any) -> dict | None:
+    """The kept key of ``journal``'s credential queue when it is usable and this environment holds none of the queue's
+    keys; else None."""
+    from probe.sdk.delivery.outbox.drainers.detached import _env_fingerprints
+
+    kept = KeptKey.find(journal.dir)
+    return None if kept is None or kept.folder.name in _env_fingerprints() else kept.load_usable()
+
+
+def get_kept_env(journal: Any) -> dict | None:
+    """The environment a foreground drain of ``journal`` resolves its credentials from (`_settings_for_op`'s ``env``):
+    this process's, the queue's kept key in place of every key variable. Never written into `os.environ`, which other
+    threads read. None when `use_kept_key` would take nothing."""
+    env = _load_variables_to_use(journal)
+    if env is None:
+        return None
+    return {**{name: value for name, value in os.environ.items() if name not in KEY_VARIABLES}, **env}
+
+
 @contextlib.contextmanager
 def use_kept_key(journal: Any) -> Iterator[bool]:
     """Inside: a credential queue's drainer whose environment holds none of its keys has the kept one in its
     environment, so its writes go out with the key they were written under, by `_settings_for_op`'s fingerprint
     match as with any env key. Yields whether it took one; the environment is put back as it was after."""
-    from probe.sdk.delivery.outbox.drainers.detached import _env_fingerprints
-
-    kept = KeptKey.find(journal.dir)
-    env = None if kept is None or kept.folder.name in _env_fingerprints() else kept.load_usable()
+    env = _load_variables_to_use(journal)
     if env is None:
         yield False
         return

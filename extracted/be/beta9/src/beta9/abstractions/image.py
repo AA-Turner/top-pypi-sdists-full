@@ -5,6 +5,7 @@ import re
 import shlex
 import sys
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Dict, List, Literal, NamedTuple, Optional, Sequence, Tuple, Union
 
@@ -507,7 +508,10 @@ class Image(BaseAbstraction):
             raise ValueError("Cannot use from_dockerfile and provide a custom base image.")
 
         if self.dockerfile_path or self.include_files_patterns:
-            terminal.detail("Syncing image build context...", dim=False)
+            if terminal.in_step():
+                terminal.update_progress("Syncing image build context")
+            else:
+                terminal.detail("Syncing image build context...", dim=False)
 
         if self.dockerfile_path:
             self.dockerfile = dockerfile_for_build(
@@ -612,6 +616,59 @@ class Image(BaseAbstraction):
         )
 
     @classmethod
+    def from_catalog(cls, name: str) -> "Image":
+        """
+        Create an Image from one of the platform's images, by name.
+
+        The gateway keeps a catalog of images and resolves the name when it builds
+        yours, so your code holds no registry address or tag, and the image is the
+        platform's current one. Naming an image makes no request of its own. The common
+        images have a constructor each: `Image.ubuntu()` and `Image.nvidia()`.
+
+        Parameters:
+            name: The image's name in the catalog. For a name the catalog lacks, the
+                build fails with the names it has.
+
+        Returns:
+            Image: The Image object, which you can add to like any other.
+
+        Example:
+            ```python
+            image = Image.from_catalog("ubuntu").apt_install("ffmpeg")
+            ```
+        """
+        return cls(base_image=f"catalog://{name}")
+
+    @classmethod
+    def ubuntu(cls) -> "Image":
+        """
+        Ubuntu 24.04, the image a VM boots when it is given none.
+
+        Example:
+            ```python
+            vm = VM(image=Image.ubuntu().apt_install("ffmpeg"))
+            ```
+        """
+        return cls.from_catalog("ubuntu")
+
+    @classmethod
+    def nvidia(cls) -> "Image":
+        """
+        Ubuntu 24.04 with the NVIDIA driver, for a VM with a GPU: CUDA, Vulkan, EGL/OpenGL
+        and NVENC work in it. A GPU VM boots it when it is given no image.
+
+        A VM has its GPU passed through to it, so its image has to bring the driver. A
+        container uses the driver of its host and needs no particular image.
+
+        Example:
+            ```python
+            image = Image.nvidia().apt_install("blender")
+            sandbox = Sandbox(use_vm=True, gpu="RTX4090", image=image)
+            ```
+        """
+        return cls.from_catalog("nvidia")
+
+    @classmethod
     def from_id(cls, image_id: str) -> "Image":
         """
         Create an Image from an existing image ID.
@@ -657,6 +714,10 @@ class Image(BaseAbstraction):
         *,
         quiet: bool = False,
     ) -> ImageBuildResult:
+        # Under a StepTracker step the outer spinner already owns the frame, so
+        # cache chatter and a second "Building image" header would double-print.
+        quiet = quiet or terminal.in_step()
+
         if is_notebook_env():
             if LOCAL_PYTHON_VERSION != self.python_version:
                 terminal.warn(
@@ -695,8 +756,12 @@ class Image(BaseAbstraction):
             )
 
         with sdk_timing("image.build_stream"):
-            terminal.header("Building image")
-            with terminal.progress("Building image"):
+            if quiet:
+                terminal.update_progress("Building image")
+            else:
+                terminal.header("Building image")
+            progress = nullcontext() if quiet else terminal.progress("Building image")
+            with progress:
                 last_response = BuildImageResponse(success=False)
                 output = ""
                 for r in self.stub.build_image(

@@ -22,6 +22,7 @@ from typing import Any
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 
 from .. import _rl_owner
+from .wrapping import GUARD
 from .runs import (
     PROBE_BACKEND,
     add_to_job_config,
@@ -151,7 +152,7 @@ class SigtermClose:
         @functools.wraps(init)
         def probe_ray_init(*args: Any, **kwargs: Any) -> Any:
             result = init(*args, **kwargs)
-            self.install()
+            GUARD.call("the SIGTERM close", self.install)  # after Ray's own call, never around it (D32)
             return result
 
         ray.init = probe_ray_init

@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 # import apis into sdk package
 from unitycatalog.client.api.catalogs_api import CatalogsApi
@@ -76,6 +76,7 @@ from unitycatalog.client.models.delta_uniform_iceberg import DeltaUniformIceberg
 from unitycatalog.client.models.dependency import Dependency
 from unitycatalog.client.models.dependency_list import DependencyList
 from unitycatalog.client.models.external_location_info import ExternalLocationInfo
+from unitycatalog.client.models.external_location_settings import ExternalLocationSettings
 from unitycatalog.client.models.finalize_model_version import FinalizeModelVersion
 from unitycatalog.client.models.function_dependency import FunctionDependency
 from unitycatalog.client.models.function_info import FunctionInfo
@@ -84,6 +85,8 @@ from unitycatalog.client.models.function_parameter_infos import FunctionParamete
 from unitycatalog.client.models.function_parameter_mode import FunctionParameterMode
 from unitycatalog.client.models.function_parameter_type import FunctionParameterType
 from unitycatalog.client.models.gcp_oauth_token import GcpOauthToken
+from unitycatalog.client.models.gcp_service_account_key_request import GcpServiceAccountKeyRequest
+from unitycatalog.client.models.gcp_service_account_key_response import GcpServiceAccountKeyResponse
 from unitycatalog.client.models.generate_temporary_model_version_credential import GenerateTemporaryModelVersionCredential
 from unitycatalog.client.models.generate_temporary_path_credential import GenerateTemporaryPathCredential
 from unitycatalog.client.models.generate_temporary_table_credential import GenerateTemporaryTableCredential
@@ -108,6 +111,9 @@ from unitycatalog.client.models.principal_type import PrincipalType
 from unitycatalog.client.models.privilege import Privilege
 from unitycatalog.client.models.privilege_assignment import PrivilegeAssignment
 from unitycatalog.client.models.registered_model_info import RegisteredModelInfo
+from unitycatalog.client.models.s3_compatible_access_key_request import S3CompatibleAccessKeyRequest
+from unitycatalog.client.models.s3_compatible_access_key_response import S3CompatibleAccessKeyResponse
+from unitycatalog.client.models.s3_compatible_settings import S3CompatibleSettings
 from unitycatalog.client.models.schema_info import SchemaInfo
 from unitycatalog.client.models.securable_type import SecurableType
 from unitycatalog.client.models.staging_table_info import StagingTableInfo
@@ -119,10 +125,12 @@ from unitycatalog.client.models.temporary_credentials import TemporaryCredential
 from unitycatalog.client.models.update_catalog import UpdateCatalog
 from unitycatalog.client.models.update_credential_request import UpdateCredentialRequest
 from unitycatalog.client.models.update_external_location import UpdateExternalLocation
+from unitycatalog.client.models.update_function import UpdateFunction
 from unitycatalog.client.models.update_model_version import UpdateModelVersion
 from unitycatalog.client.models.update_permissions import UpdatePermissions
 from unitycatalog.client.models.update_registered_model import UpdateRegisteredModel
 from unitycatalog.client.models.update_schema import UpdateSchema
+from unitycatalog.client.models.update_table import UpdateTable
 from unitycatalog.client.models.update_volume_request_content import UpdateVolumeRequestContent
 from unitycatalog.client.models.volume_info import VolumeInfo
 from unitycatalog.client.models.volume_operation import VolumeOperation

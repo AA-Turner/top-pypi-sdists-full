@@ -122,6 +122,11 @@ def sync_detailed(
 
     Requires `sites.view` **and** `sites.delete` - ending a machine is a different order of trust from
     paying for one.
+    A `failed` order that was never built and never billed, where ONE fresh supplier read finds no
+    machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
+    name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
+    as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -177,6 +182,11 @@ def sync(
 
     Requires `sites.view` **and** `sites.delete` - ending a machine is a different order of trust from
     paying for one.
+    A `failed` order that was never built and never billed, where ONE fresh supplier read finds no
+    machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
+    name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
+    as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -227,6 +237,11 @@ async def asyncio_detailed(
 
     Requires `sites.view` **and** `sites.delete` - ending a machine is a different order of trust from
     paying for one.
+    A `failed` order that was never built and never billed, where ONE fresh supplier read finds no
+    machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
+    name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
+    as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -280,6 +295,11 @@ async def asyncio(
 
     Requires `sites.view` **and** `sites.delete` - ending a machine is a different order of trust from
     paying for one.
+    A `failed` order that was never built and never billed, where ONE fresh supplier read finds no
+    machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
+    name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
+    as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,

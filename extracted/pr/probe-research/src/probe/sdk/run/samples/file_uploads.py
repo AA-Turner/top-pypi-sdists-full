@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ...artifact.filetype import kind_to_send
+from ...delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ..files.uploads import collect_unstored
 from ..losses import LossKind
 from .bundles import Bundle, get_artifact_kind
@@ -52,11 +53,19 @@ class FileUploads:
     def _send_file(self, what: str, fields: dict[str, Any]) -> bool:
         """Upload one file; when that ended as a pointer row, hand it to the outbox. True when the file may go (its
         bytes stored, or copied into the outbox); False keeps it, the outbox reading it in place or, when nothing
-        could take it, counted on `run.losses` with where it is and how to send it."""
+        could take it, counted on `run.losses` with where it is and how to send it. A name Probe refuses is never sent
+        or queued (refused on every resend, T2): warned once by name, and the file stays."""
+        from probe.sdk.guard import raise_to_caller
+
         self._remove_sent()
+        problem = get_name_refusal(fields["name"])
+        if problem is not None:
+            warn_skipped_name(fields["name"], problem)
+            return False
         with collect_unstored() as unstored:
             try:
-                self._run.log_artifact(**fields, strict=False)
+                with raise_to_caller("a sample's file"):  # a failure here hands the file to the outbox below
+                    self._run.log_artifact(**fields, strict=False)
             except Exception as exc:  # noqa: BLE001 -- fail open: the outbox gets the file below
                 self._record_failure(what, exc)
                 unstored.append(fields["name"])

@@ -28,6 +28,6 @@ test = [
 
 [tool.maturin]
 features = ["pyo3/extension-module", "pyo3/generate-import-lib"]
-python-source = "python"
 module-name = "eppo_client._eppo_client"
 manifest-path = "python-sdk/Cargo.toml"
+python-source = "python"

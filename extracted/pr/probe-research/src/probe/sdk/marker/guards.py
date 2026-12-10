@@ -775,11 +775,11 @@ CLI_GATE_LEAVES_TO_HOOK = frozenset(
 
 #: How an agent spells this chat's switch and the new-chat default (the npx
 #: spelling: the launcher's floor picks a CLI that strips `--directed`).
-SWITCH_COMMAND = "npx -y probe-research session state <on|read|off|inline> --directed"
+SWITCH_COMMAND = f"{AGENT_COMMAND} session state <on|read|off|inline> --directed"
 
 #: Where the default for new chats is set, said in each switch refusal: `/probe` reaches only this chat.
 SWITCH_DEFAULT_HINT = (
-    "`/probe` moves only this chat; `npx -y probe-research session default on|read|off` sets what new chats "
+    f"`/probe` moves only this chat; `{AGENT_COMMAND} session default on|read|off` sets what new chats "
     "start as (`read` and `off` with `--directed`, once the person said yes)."
 )
 
@@ -810,7 +810,7 @@ RESEARCHER_SWITCH_DENY = (
 SKILL_SWITCH_DENY = (
     "`{matched}` is your own call of the Probe switch, and it would make this chat record less (or flip it), "
     "so it was refused before it ran: only the person moves it that way. Ask the person first; if they say "
-    "yes, run `npx -y probe-research session state {target} --directed`. "
+    f"yes, run `{AGENT_COMMAND} session state {{target}} --directed`. "
     + SWITCH_DEFAULT_HINT
 )
 

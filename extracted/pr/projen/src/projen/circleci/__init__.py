@@ -264,7 +264,7 @@ class Docker:
         aws_auth: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
         command: typing.Optional[typing.Sequence[builtins.str]] = None,
         entrypoint: typing.Optional[typing.Sequence[builtins.str]] = None,
-        environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+        environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
         name: typing.Optional[builtins.str] = None,
         user: typing.Optional[builtins.str] = None,
     ) -> None:
@@ -359,13 +359,13 @@ class Docker:
     @builtins.property
     def environment(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]:
         '''(experimental) A map of environment variable names and values.
 
         :stability: experimental
         '''
         result = self._values.get("environment")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
@@ -555,7 +555,7 @@ class Job:
         identifier: builtins.str,
         circleci_ip_ranges: typing.Optional[builtins.bool] = None,
         docker: typing.Optional[typing.Sequence[typing.Union["Docker", typing.Dict[builtins.str, typing.Any]]]] = None,
-        environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+        environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
         machine: typing.Optional[typing.Union["Machine", typing.Dict[builtins.str, typing.Any]]] = None,
         macos: typing.Optional[typing.Union["Macos", typing.Dict[builtins.str, typing.Any]]] = None,
         parallelism: typing.Optional[jsii.Number] = None,
@@ -662,13 +662,13 @@ class Job:
     @builtins.property
     def environment(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]:
         '''(experimental) A map of environment variable names and values.
 
         :stability: experimental
         '''
         result = self._values.get("environment")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]], result)
 
     @builtins.property
     def machine(self) -> typing.Optional["Machine"]:
@@ -912,7 +912,7 @@ class Matrix:
         self,
         *,
         alias: typing.Optional[builtins.str] = None,
-        parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.Sequence[builtins.str], typing.Sequence[jsii.Number]]]] = None,
+        parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.Sequence[jsii.Number], typing.Sequence[builtins.str]]]] = None,
     ) -> None:
         '''(experimental) The matrix stanza allows you to run a parameterized job multiple times with different arguments.
 
@@ -946,13 +946,13 @@ class Matrix:
     @builtins.property
     def parameters(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.List[builtins.str], typing.List[jsii.Number]]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.List[jsii.Number], typing.List[builtins.str]]]]:
         '''(experimental) A map of parameter names to every value the job should be called with.
 
         :stability: experimental
         '''
         result = self._values.get("parameters")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.List[builtins.str], typing.List[jsii.Number]]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.List[jsii.Number], typing.List[builtins.str]]]], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -976,7 +976,7 @@ class PipelineParameter:
         self,
         *,
         type: "PipelineParameterType",
-        default: typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]] = None,
+        default: typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]] = None,
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''(experimental) Parameters are declared by name under a job, command, or executor.
@@ -1014,7 +1014,7 @@ class PipelineParameter:
     @builtins.property
     def default(
         self,
-    ) -> typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]]:
+    ) -> typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]]:
         '''(experimental) The default value for the parameter.
 
         If not present, the parameter is implied to be required.
@@ -1022,7 +1022,7 @@ class PipelineParameter:
         :stability: experimental
         '''
         result = self._values.get("default")
-        return typing.cast(typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]], result)
+        return typing.cast(typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
@@ -1548,7 +1548,7 @@ class WorkflowJob:
         filters: typing.Optional[typing.Union[builtins.str, typing.Union["Filter", typing.Dict[builtins.str, typing.Any]]]] = None,
         matrix: typing.Optional[typing.Union["Matrix", typing.Dict[builtins.str, typing.Any]]] = None,
         name: typing.Optional[builtins.str] = None,
-        orb_parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+        orb_parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
         requires: typing.Optional[typing.Sequence[builtins.str]] = None,
         type: typing.Optional["JobType"] = None,
     ) -> None:
@@ -1651,13 +1651,13 @@ class WorkflowJob:
     @builtins.property
     def orb_parameters(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]:
         '''(experimental) Parameters passed to job when referencing a job from orb.
 
         :stability: experimental
         '''
         result = self._values.get("orb_parameters")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]], result)
 
     @builtins.property
     def requires(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -1751,7 +1751,7 @@ def _typecheckingstub__01002e199af73f14cb99914c29f5c88976ddb7c3567b6f98f72eab066
     aws_auth: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     command: typing.Optional[typing.Sequence[builtins.str]] = None,
     entrypoint: typing.Optional[typing.Sequence[builtins.str]] = None,
-    environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+    environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
     name: typing.Optional[builtins.str] = None,
     user: typing.Optional[builtins.str] = None,
 ) -> None:
@@ -1779,7 +1779,7 @@ def _typecheckingstub__97531d78e2f2b3c8448832e412f0f67b6d3bebdd7fffb6c833ae2f029
     identifier: builtins.str,
     circleci_ip_ranges: typing.Optional[builtins.bool] = None,
     docker: typing.Optional[typing.Sequence[typing.Union[Docker, typing.Dict[builtins.str, typing.Any]]]] = None,
-    environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+    environment: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
     machine: typing.Optional[typing.Union[Machine, typing.Dict[builtins.str, typing.Any]]] = None,
     macos: typing.Optional[typing.Union[Macos, typing.Dict[builtins.str, typing.Any]]] = None,
     parallelism: typing.Optional[jsii.Number] = None,
@@ -1810,7 +1810,7 @@ def _typecheckingstub__ed4f40484bb7d08edd22d95fc5819356e6a1dc781d345e50bdc4e18b7
 def _typecheckingstub__9fed56caa15ccb04aa2e24693becc1edac083f1a34e5f4a0e2caf8c3b5b21c79(
     *,
     alias: typing.Optional[builtins.str] = None,
-    parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.Sequence[builtins.str], typing.Sequence[jsii.Number]]]] = None,
+    parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[typing.Sequence[jsii.Number], typing.Sequence[builtins.str]]]] = None,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -1818,7 +1818,7 @@ def _typecheckingstub__9fed56caa15ccb04aa2e24693becc1edac083f1a34e5f4a0e2caf8c3b
 def _typecheckingstub__01127749913d95b4e7f45fa3bc48b191b3477ff11336e9b4e0f0ef6c16158a1e(
     *,
     type: PipelineParameterType,
-    default: typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]] = None,
+    default: typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]] = None,
     description: typing.Optional[builtins.str] = None,
 ) -> None:
     """Type checking stubs"""
@@ -1877,7 +1877,7 @@ def _typecheckingstub__c171cfd438ea2ad47145a9a03f2eb8778481bbc92f3764eb6e7f7f614
     filters: typing.Optional[typing.Union[builtins.str, typing.Union[Filter, typing.Dict[builtins.str, typing.Any]]]] = None,
     matrix: typing.Optional[typing.Union[Matrix, typing.Dict[builtins.str, typing.Any]]] = None,
     name: typing.Optional[builtins.str] = None,
-    orb_parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+    orb_parameters: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
     requires: typing.Optional[typing.Sequence[builtins.str]] = None,
     type: typing.Optional[JobType] = None,
 ) -> None:

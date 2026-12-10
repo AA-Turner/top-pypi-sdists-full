@@ -1,6 +1,7 @@
 from .. import context
 import json
 from ..input_helpers import get_org_from_input_or_ctx, strip_none
+from ..model_helpers.patch import NO_CHANGE, diff_model
 import agilicus
 from ..output.table import (
     spec_column,
@@ -35,13 +36,18 @@ def add_host(ctx, hostname, labels, port=None, **kwargs):
             result = json.loads(body)
             guid = agilicus.find_guid(result)
             req = apiclient.hosts_api.get_host(guid, org_id=org_id)
+            before = req.to_dict()
             if not req.spec.labels:
                 req.spec.labels = []
             for label in labels:
                 req.spec.labels.append(agilicus.TrustedCertificateLabelName(label))
-            return apiclient.hosts_api.replace_host(
+            patch = diff_model(before, req.to_dict())
+            if patch is NO_CHANGE:
+                return req
+            return apiclient.hosts_api.patch_host_merge(
                 req.metadata.id,
-                req,
+                org_id,
+                patch,
             )
         else:
             raise
@@ -130,11 +136,15 @@ def add_bundle_label(ctx, bundle_id, label, label_org_id=None, exclude=None, **k
     if exclude is not None:
         bundle_label.exclude = exclude
 
+    before = bundle.to_dict()
     if not bundle.spec.labels:
         bundle.spec.labels = []
 
     bundle.spec.labels.append(bundle_label)
-    return apiclient.hosts_api.replace_host_bundle(bundle_id, bundle)
+    patch = diff_model(before, bundle.to_dict())
+    if patch is NO_CHANGE:
+        return bundle
+    return apiclient.hosts_api.patch_host_bundle_merge(bundle_id, org_id, patch)
 
 
 def delete_bundle(ctx, bundle_id, **kwargs):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import queue
@@ -17,13 +18,21 @@ from tensor_grep.cli.lsp_proof_fields import (
     _attach_lsp_proof_fields as _attach_lsp_proof_fields,
 )
 from tensor_grep.cli.lsp_proof_fields import (
+    _document_symbol_result_contains as _document_symbol_result_contains,
+)
+from tensor_grep.cli.lsp_proof_fields import (
+    _lookup_configuration_section,
+    build_available_unverified_provider_status,
+    build_missing_provider_status,
+)
+from tensor_grep.cli.lsp_proof_fields import (
     _provider_health_status as _provider_health_status,
 )
 from tensor_grep.cli.lsp_provider_setup import (
     canonical_language,
     direct_managed_node_command,
+    inspect_provider_command,
     managed_provider_env,
-    resolved_provider_command,
     wrap_windows_batch_command,
 )
 from tensor_grep.cli.lsp_provider_setup import (
@@ -56,6 +65,15 @@ from tensor_grep.core.config import configured_positive_int
 
 class LSPTransportError(RuntimeError):
     pass
+
+
+class _RustupProxyMissingComponentError(FileNotFoundError):
+    """Missing rust-analyzer binary caused by a component-less rustup proxy."""
+
+    def __init__(self, message: str, *, command_source: str, remediation: str | None) -> None:
+        super().__init__(message)
+        self.command_source = command_source
+        self.remediation = remediation
 
 
 _DEFAULT_LSP_REQUEST_TIMEOUT_SECONDS = 15.0
@@ -129,11 +147,8 @@ def _write_message(stream: Any, payload: dict[str, Any]) -> None:
         raise LSPTransportError(f"LSP write failed: {exc}") from exc
 
 
-def _provider_command(language: str) -> list[str]:
+def _provider_command(language: str, *, workspace_root: Path | None = None) -> list[str]:
     normalized = canonical_language(language)
-    command = resolved_provider_command(normalized, managed_root=_managed_provider_root())
-    if command is not None:
-        return command
     missing_binary_by_language = {
         "python": "pyright-langserver",
         "javascript": "typescript-language-server",
@@ -149,9 +164,28 @@ def _provider_command(language: str) -> list[str]:
         "swift": "sourcekit-lsp",
         "lua": "lua-language-server",
     }
-    if normalized in missing_binary_by_language:
-        raise FileNotFoundError(f"{missing_binary_by_language[normalized]} binary not found")
-    raise ValueError(f"Unsupported LSP language: {language}")
+    if normalized not in missing_binary_by_language:
+        raise ValueError(f"Unsupported LSP language: {language}")
+    inspection = inspect_provider_command(
+        normalized, managed_root=_managed_provider_root(), workspace_root=workspace_root
+    )
+    if inspection["available"] and inspection["command"]:
+        return list(inspection["command"])
+    if inspection["command_source"] == "rustup_proxy_missing_component":
+        raise _RustupProxyMissingComponentError(
+            "rustup proxy 'rust-analyzer' lacks the rust-analyzer component "
+            "for the active toolchain",
+            command_source=str(inspection["command_source"]),
+            remediation=inspection["remediation"],
+        )
+    raise FileNotFoundError(f"{missing_binary_by_language[normalized]} binary not found")
+
+
+def _call_provider_command(language: str, *, workspace_root: Path | None = None) -> list[str]:
+    params = inspect.signature(_provider_command).parameters.values()
+    if any(p.name == "workspace_root" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+        return _provider_command(language, workspace_root=workspace_root)
+    return _provider_command(language)
 
 
 def _configuration_settings(language: str) -> dict[str, Any]:
@@ -268,35 +302,6 @@ def _health_probe_document(language: str, workspace_root: Path) -> dict[str, str
     }
 
 
-def _document_symbol_names(result: object) -> list[str]:
-    names: list[str] = []
-    if not isinstance(result, list):
-        return names
-    for item in result:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        if isinstance(name, str):
-            names.append(name)
-        names.extend(_document_symbol_names(item.get("children")))
-    return names
-
-
-def _document_symbol_result_contains(result: object, expected_symbol: str) -> bool:
-    return expected_symbol in _document_symbol_names(result)
-
-
-def _lookup_configuration_section(settings: dict[str, Any], section: object) -> Any:
-    if not isinstance(section, str) or not section:
-        return settings
-    current: Any = settings
-    for part in section.split("."):
-        if not isinstance(current, dict) or part not in current:
-            return None
-        current = current[part]
-    return current
-
-
 class ExternalLSPClient(ReadinessMixin, SessionBackedState):
     def __init__(
         self,
@@ -310,7 +315,7 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
     ) -> None:
         self.language = language
         self.workspace_root = workspace_root.resolve()
-        self.command = _provider_command(language)
+        self.command = _call_provider_command(language, workspace_root=self.workspace_root)
         self._session = ProviderSession()
         self._request_id = 0
         self._lock = threading.Lock()
@@ -358,6 +363,7 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
         self.containment_error: str | None = None  # set when the tree could not be contained
         self.last_error: str | None = None
         self.disabled_until_monotonic = 0.0
+        self._last_stderr_tail: list[str] = []
 
     def enable_debug_trace(self) -> None:
         with client_lock(self, lock=self._stderr_trace_lock):
@@ -374,7 +380,7 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
         return cast(ProviderSession, self._session)
 
     def stderr_tail(self) -> list[str]:
-        return list(self._session.stderr_tail)
+        return self._snapshot_stderr_tail(self._session)
 
     def _record_debug_trace(
         self,
@@ -484,6 +490,8 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
         try:
             with client_lock(self):
                 self._session = session  # NEW state: stale teardowns/readers cannot reach it
+                with client_lock(self, lock=self._stderr_trace_lock, follow_deadline=False):
+                    self._last_stderr_tail = []
                 if self.probe_budget is not None:
                     self.probe_budget.bind(session)
         except BaseException:
@@ -596,6 +604,8 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
             return
         try:
             if self._session is session:  # the ONLY shared write; a replacement is never touched
+                with client_lock(self, lock=self._stderr_trace_lock, follow_deadline=False):
+                    self._last_stderr_tail = list(session.stderr_tail)
                 self._session = ProviderSession(session.generation)
         finally:
             self._lock.release()
@@ -736,13 +746,7 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
                 detail: dict[str, Any] = {}
                 if returncode is not None:
                     detail["returncode"] = returncode
-                raise self._reject(
-                    "request_closed",
-                    method,
-                    request_id,
-                    reason,
-                    **detail,
-                )
+                raise self._reject("request_closed", method, request_id, reason, **detail)
             if "error" in message:
                 raise self._reject(
                     "receive_error",
@@ -884,11 +888,15 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
             "last_error": self.last_error,
             "opened_documents": len(session.opened_documents),
             "max_open_documents": self._max_open_documents,
-            "stderr_tail": list(session.stderr_tail),
+            "stderr_tail": self._snapshot_stderr_tail(session),
             "request_timeout_seconds": self.request_timeout_seconds,
             "initialize_timeout_seconds": self.initialize_timeout_seconds,
             "cooldown_remaining_s": max(0.0, self.disabled_until_monotonic - time.monotonic()),
         }
+
+    def _snapshot_stderr_tail(self, session: ProviderSession) -> list[str]:
+        with client_lock(self, lock=self._stderr_trace_lock, follow_deadline=False):
+            return list(session.stderr_tail or self._last_stderr_tail)
 
     def _writable(self, session: ProviderSession | None) -> ProviderSession:
         """The session a transport write targets; the caller holds the client lock. A write for a
@@ -1148,18 +1156,19 @@ class ExternalLSPClient(ReadinessMixin, SessionBackedState):
                 if not text:
                     continue
                 text_bytes = len(text.encode("utf-8", errors="replace"))
-                while session.stderr_tail and (
-                    len(session.stderr_tail) >= _LSP_STDERR_MAX_LINES
-                    or session.stderr_tail_bytes + text_bytes > _LSP_STDERR_MAX_TEXT_BYTES
-                ):
+                with client_lock(self, lock=self._stderr_trace_lock, follow_deadline=False):
+                    while session.stderr_tail and (
+                        len(session.stderr_tail) >= _LSP_STDERR_MAX_LINES
+                        or session.stderr_tail_bytes + text_bytes > _LSP_STDERR_MAX_TEXT_BYTES
+                    ):
+                        if self._session is not session:
+                            return
+                        removed = session.stderr_tail.pop(0)
+                        session.stderr_tail_bytes -= len(removed.encode("utf-8", errors="replace"))
                     if self._session is not session:
                         return
-                    removed = session.stderr_tail.pop(0)
-                    session.stderr_tail_bytes -= len(removed.encode("utf-8", errors="replace"))
-                session.stderr_tail.append(text)
-                session.stderr_tail_bytes += text_bytes
-                if self._session is not session:
-                    return
+                    session.stderr_tail.append(text)
+                    session.stderr_tail_bytes += text_bytes
                 self._record_debug_trace(event="stderr", detail={"message": text})
         except Exception as exc:
             if self._session is not session:
@@ -1242,41 +1251,20 @@ class ExternalLSPProviderManager:
             status["health_status"] = _provider_health_status(status)
             status["health_check"] = "cached-client"
             return _attach_lsp_proof_fields(status)
+        request_timeout_seconds, initialize_timeout_seconds = _configured_timeouts()
         try:
-            command = _provider_command(language)
+            command = _call_provider_command(language, workspace_root=workspace_root)
         except (FileNotFoundError, ValueError) as exc:
-            return _attach_lsp_proof_fields({
-                "language": language.lower(),
-                "workspace_root": str(workspace_root.resolve()),
-                "available": False,
-                "health_status": "missing",
-                "health_check": "not_run",
-                "running": False,
-                "command": [],
-                "command_source": "missing",
-                "managed_provider_root": str(_managed_provider_root()),
-                "initialized": False,
-                "capabilities": {},
-                "last_error": str(exc),
-                "opened_documents": 0,
-                "request_timeout_seconds": _configured_timeout_seconds(
-                    _LSP_REQUEST_TIMEOUT_ENV_VAR,
-                    _DEFAULT_LSP_REQUEST_TIMEOUT_SECONDS,
-                ),
-                "initialize_timeout_seconds": _configured_timeout_seconds(
-                    _LSP_INITIALIZE_TIMEOUT_ENV_VAR,
-                    _DEFAULT_LSP_INITIALIZE_TIMEOUT_SECONDS,
-                ),
-                "cooldown_remaining_s": 0.0,
-            })
-        request_timeout_seconds = _configured_timeout_seconds(
-            _LSP_REQUEST_TIMEOUT_ENV_VAR,
-            _DEFAULT_LSP_REQUEST_TIMEOUT_SECONDS,
-        )
-        initialize_timeout_seconds = _configured_timeout_seconds(
-            _LSP_INITIALIZE_TIMEOUT_ENV_VAR,
-            _DEFAULT_LSP_INITIALIZE_TIMEOUT_SECONDS,
-        )
+            return build_missing_provider_status(
+                language=language,
+                workspace_root=str(workspace_root.resolve()),
+                managed_provider_root=str(_managed_provider_root()),
+                last_error=str(exc),
+                request_timeout_seconds=request_timeout_seconds,
+                initialize_timeout_seconds=initialize_timeout_seconds,
+                command_source=getattr(exc, "command_source", "missing"),
+                remediation=getattr(exc, "remediation", None),
+            )
         if verify_health:
             probe_request_timeout = (
                 max(float(probe_timeout_seconds), 0.0)
@@ -1297,24 +1285,15 @@ class ExternalLSPProviderManager:
                 stop_after_probe=True,
                 deadline_monotonic=deadline_monotonic,
             )
-        return _attach_lsp_proof_fields({
-            "language": language.lower(),
-            "workspace_root": str(workspace_root.resolve()),
-            "available": True,
-            "health_status": "available_unverified",
-            "health_check": "not_run",
-            "running": False,
-            "command": command,
-            "command_source": _command_source(command),
-            "managed_provider_root": str(_managed_provider_root()),
-            "initialized": False,
-            "capabilities": {},
-            "last_error": None,
-            "opened_documents": 0,
-            "request_timeout_seconds": request_timeout_seconds,
-            "initialize_timeout_seconds": initialize_timeout_seconds,
-            "cooldown_remaining_s": 0.0,
-        })
+        return build_available_unverified_provider_status(
+            language=language,
+            workspace_root=str(workspace_root.resolve()),
+            command=command,
+            command_source=_command_source(command),
+            managed_provider_root=str(_managed_provider_root()),
+            request_timeout_seconds=request_timeout_seconds,
+            initialize_timeout_seconds=initialize_timeout_seconds,
+        )
 
     def provider_debug_trace(
         self,
@@ -1323,14 +1302,7 @@ class ExternalLSPProviderManager:
         workspace_root: Path,
         probe_timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
-        request_timeout_seconds = _configured_timeout_seconds(
-            _LSP_REQUEST_TIMEOUT_ENV_VAR,
-            _DEFAULT_LSP_REQUEST_TIMEOUT_SECONDS,
-        )
-        initialize_timeout_seconds = _configured_timeout_seconds(
-            _LSP_INITIALIZE_TIMEOUT_ENV_VAR,
-            _DEFAULT_LSP_INITIALIZE_TIMEOUT_SECONDS,
-        )
+        request_timeout_seconds, initialize_timeout_seconds = _configured_timeouts()
         timeout = (
             max(float(probe_timeout_seconds), 0.0)
             if probe_timeout_seconds is not None
@@ -1462,6 +1434,17 @@ class ExternalLSPProviderManager:
         clients = self._pop_all_clients()
         for client in clients:
             client.stop()
+
+
+def _configured_timeouts() -> tuple[float, float]:
+    return (
+        _configured_timeout_seconds(
+            _LSP_REQUEST_TIMEOUT_ENV_VAR, _DEFAULT_LSP_REQUEST_TIMEOUT_SECONDS
+        ),
+        _configured_timeout_seconds(
+            _LSP_INITIALIZE_TIMEOUT_ENV_VAR, _DEFAULT_LSP_INITIALIZE_TIMEOUT_SECONDS
+        ),
+    )
 
 
 def _command_source(command: list[str]) -> str:

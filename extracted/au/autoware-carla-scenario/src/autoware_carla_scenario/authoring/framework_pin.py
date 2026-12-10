@@ -56,6 +56,14 @@ _SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 #: The scp-like form ``git@host:owner/repo.git``, which has no scheme.  A
 #: ``scheme://`` URL is split by :func:`_split_url` instead.
 _SCP_URL_PATTERN = re.compile(r"git@([^:/]+)[:/](.+?)(?:\.git)?/?")
+#: Git's scp-like form with any user, or none: ``[user@]host:owner/repo.git``
+#: (a ``:`` before any ``/``), as an SSH config alias or a gitolite remote
+#: spells it.  Left as it was, uv refused it as a relative URL (#3241).  A
+#: one-letter host is a drive letter, not a host; a bracketed one is left as
+#: it is rather than half-read.
+_SCP_ANY_USER_PATTERN = re.compile(
+    r"(?:[^@:/\[\]]+@)?([^@:/\[\]]{2,}):(?!//)(.+?)(?:\.git)?/?"
+)
 
 #: Ports implied by an http(s) scheme, dropped when a URL spells them out.
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
@@ -212,17 +220,22 @@ def normalize_repository_url(url: str) -> str:
     The result is written into an exported package that is meant to be shared,
     so credentials never survive:
 
-    * ``git@host:owner/repo.git`` becomes ``https://host/owner/repo``;
+    * ``git@host:owner/repo.git`` becomes ``https://host/owner/repo``, as
+      does the scp-like form with another user or none
+      (``me@host:owner/repo.git``, ``host:owner/repo``);
     * ``ssh://user@host:2222/owner/repo.git`` becomes ``https://host/owner/repo``
       -- the user and the SSH port mean nothing over HTTPS;
     * ``http(s)://`` URLs lose their userinfo (a token or ``user:password``),
-      query and fragment, keep a non-default port, and lose a ``.git`` suffix;
+      query and fragment, keep a non-default port, and lose a trailing ``/``
+      and a ``.git`` suffix;
     * any other ``scheme://`` URL loses its userinfo and is otherwise kept.
 
     Anything else (a local path) is returned stripped.
     """
     stripped = url.strip()
     match = _SCP_URL_PATTERN.fullmatch(stripped)
+    if match is None and "://" not in stripped:
+        match = _SCP_ANY_USER_PATTERN.fullmatch(stripped)
     if match:
         host, path = match.groups()
         return f"https://{host}/{path}"
@@ -238,7 +251,7 @@ def normalize_repository_url(url: str) -> str:
         return f"https://{host}/{path}"
     if scheme in ("http", "https"):
         netloc = host if port in ("", _DEFAULT_PORTS[scheme]) else f"{host}:{port}"
-        return f"{scheme}://{netloc}{raw_path.removesuffix('.git')}"
+        return f"{scheme}://{netloc}{_strip_repo_path(raw_path)}"
     if host_port == raw_netloc:
         return stripped
     return stripped.replace(raw_netloc, host_port, 1)

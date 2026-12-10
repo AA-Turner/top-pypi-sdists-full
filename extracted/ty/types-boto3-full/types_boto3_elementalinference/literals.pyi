@@ -56,7 +56,7 @@ __all__ = (
 
 BedrockApiType = Literal["INVOKE_MODEL"]
 ContextTypeType = Literal["CLIP_METADATA", "CONTEXTUAL_METADATA", "FRAMES", "SUBTITLES"]
-DataSourceSportType = Literal["american-football", "basketball"]
+DataSourceSportType = Literal["american-football", "basketball", "ice-hockey", "soccer"]
 DictionaryLanguageType = Literal["ara", "deu", "eng", "fra", "ita", "por", "spa"]
 DictionaryStatusType = Literal["AVAILABLE", "CREATING", "DELETED", "DELETING", "REFERENCED"]
 EventBridgeDeliveryModeType = Literal["DISABLED", "ENABLED"]

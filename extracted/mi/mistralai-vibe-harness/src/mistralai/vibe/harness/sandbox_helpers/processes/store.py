@@ -1,18 +1,22 @@
 """Durable records, operation receipts, and output logs for one process server."""
 
 import contextlib
-import errno
 import hashlib
 import json
 import os
 import stat
-import tempfile
 from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from ..state_root import (
+    STATE_ROOT_NAME,
+    open_managed_state_root,
+    open_user_state_root,
+    secure_posix_directory,
+)
 from .protocol import (
     TERMINAL_PROCESS_STATUSES,
     JsonObject,
@@ -21,8 +25,7 @@ from .protocol import (
 )
 
 _STORE_VERSION = 1
-_MANAGED_STATE_ROOT = Path("mistralai-vibe-harness") / "processes"
-_FALLBACK_STATE_ROOT = "mistralai-vibe-harness-processes"
+_PROCESSES_STATE = "processes"
 OUTPUT_SEGMENT_BYTES = 8 * 1024 * 1024
 RETAINED_OUTPUT_SEGMENTS = 8
 TERMINAL_OUTPUT_BUDGET_BYTES = 500 * 1024 * 1024
@@ -65,22 +68,11 @@ def resolve_state_directory(
         )
     directory_name = f"session-{hashlib.sha256(session_id.encode('utf-8')).hexdigest()}"
     if state_root is not None:
-        managed_root = Path(state_root) / _MANAGED_STATE_ROOT
-        root_descriptor = _open_managed_state_root(managed_root)
+        managed_root = Path(state_root) / STATE_ROOT_NAME / _PROCESSES_STATE
+        root_descriptor = open_managed_state_root(managed_root)
         degraded = False
     else:
-        xdg_state_home = os.environ.get("XDG_STATE_HOME")
-        preferred_base = (
-            Path(xdg_state_home) if xdg_state_home else Path.home() / ".local" / "state"
-        )
-        managed_root = preferred_base / _MANAGED_STATE_ROOT
-        try:
-            root_descriptor = _open_managed_state_root(managed_root)
-            degraded = False
-        except OSError:
-            managed_root = Path(tempfile.gettempdir()) / _FALLBACK_STATE_ROOT
-            root_descriptor = _open_managed_state_root(managed_root)
-            degraded = True
+        managed_root, root_descriptor, degraded = open_user_state_root(_PROCESSES_STATE)
 
     directory = managed_root / directory_name
     try:
@@ -639,29 +631,6 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _open_managed_state_root(path: Path) -> int | None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if os.name == "nt":
-        path.mkdir(exist_ok=True, mode=0o700)
-        from .windows import protect_state_directory
-
-        protect_state_directory(path)
-        return None
-
-    with contextlib.suppress(FileExistsError):
-        os.mkdir(path, mode=0o700)
-    descriptor = os.open(
-        path,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-    )
-    try:
-        _secure_posix_directory(descriptor, path)
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return descriptor
-
-
 def _create_session_directory(path: Path, root_descriptor: int | None) -> None:
     if os.name == "nt":
         path.mkdir(exist_ok=True, mode=0o700)
@@ -680,22 +649,9 @@ def _create_session_directory(path: Path, root_descriptor: int | None) -> None:
         dir_fd=root_descriptor,
     )
     try:
-        _secure_posix_directory(descriptor, path)
+        secure_posix_directory(descriptor, path)
     finally:
         os.close(descriptor)
-
-
-def _secure_posix_directory(descriptor: int, path: Path) -> None:
-    status = os.fstat(descriptor)
-    if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.geteuid():
-        raise PermissionError(
-            errno.EACCES,
-            "process state directory must be owned by the effective user",
-            path,
-        )
-    os.fchmod(descriptor, 0o700)
-    if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
-        raise PermissionError(errno.EACCES, "process state directory is not private", path)
 
 
 def _chmod_private(path: Path, mode: int) -> None:

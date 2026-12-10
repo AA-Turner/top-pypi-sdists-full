@@ -27,11 +27,8 @@ def _replace_surrogates(o: Any) -> Any:
     """Recursively replace lone-surrogate codepoints (orjson rejects them).
 
     Mirrors ``_sanitise`` in ``langgraph_grpc_common.serde`` so metadata
-    encode falls back gracefully instead of raising. Without this,
-    fixtures that intentionally embed surrogates (e.g.
-    ``test_thread_copy``'s ``"surrogate"`` field on
-    ``langgraph==0.4.10`` which mirrors input into metadata) crash the
-    whole put.
+    encode falls back gracefully instead of raising, so metadata carrying
+    a lone surrogate doesn't crash the whole put.
     """
     if isinstance(o, str):
         return _SURROGATE_RE.sub("?", o) if _SURROGATE_RE.search(o) else o

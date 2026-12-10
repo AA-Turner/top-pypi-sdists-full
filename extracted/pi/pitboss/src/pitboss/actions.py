@@ -1,80 +1,393 @@
-"""The state-changing actions on GitHub (keyword: action-matrix).
+"""Actions: each acts on one kind of state and does not branch.
 
-Seen on promise#73: a merge made around a runner-pressure hold, with a raw ``gh``
-call no pitboss command saw. Every action that changes a PR on GitHub is one of
-``Action``, goes through ``pitboss act``, and writes a ledger record; the sweep
-names each GitHub event of these kinds that has no record (``unledgered``). What
-allows an action is the decision lookup of ``gateverbs`` (``carriedby`` names the
-verb each step carries); there is no state x action table.
+What it would branch on is already in the state the parser gave.
 """
 
-import enum
-from typing import Mapping, Sequence
+from collections.abc import Sequence
 
-VERBS = ("merge", "undraft", "dispatch", "close", "label", "push", "rerun", "delete")
-EXEMPT: Mapping[str, str] = {  # an action word of the register that is no Action
-    "rerun": "a re-run of a CI job is not an action on a PR; the rule C13 and the"
-    " stuck-CI line say when",
-    "delete": "a branch is deleted by the owner's own command (bats stale"
-    " branches), not by a PR step",
-}
+from . import composed
+from . import kinds
+from .handles import Handle
+from . import states as s
+from . import ticket_states
+from .asks import Ask as Ask
+from .writes import Hub as Hub
+from .writes import Write as Write
+from .writes import written as written
+from .outcomes import Done as Done
+from .outcomes import Outcome as Outcome
+from .kinds import Action as Verb
 
-
-class Action(enum.Enum):
-    """What changes a PR on GitHub.
-
-    Attributes:
-        PUSH: push commits to its branch.
-        MERGE: merge it.
-        UNDRAFT: mark it ready for review.
-        DISPATCH: dispatch a workflow on its branch.
-        CLOSE: close it.
-        LABEL: put a label on it.
-        ARM: arm auto-merge again (keyword: dropped-from-queue).
-    """
-
-    PUSH = enum.auto()
-    MERGE = enum.auto()
-    UNDRAFT = enum.auto()
-    DISPATCH = enum.auto()
-    CLOSE = enum.auto()
-    LABEL = enum.auto()
-    ARM = enum.auto()
+# The states each action is written for (``dispatch`` guards them).
+Branching = s.Plain | s.Behind
+Pushing = s.NoSections | s.CheckRed | s.Rejected
+Reviewing = composed.Reviewable
+PlanChecking = s.Subjected | s.PlanRefused
+# Ready for review, then auto-merge (keyword: undraft-arms).
+UNDRAFT_WRITES = (Verb.UNDRAFT, Verb.ENQUEUE)
 
 
-def word(action: Action) -> str:
-    """The word of an action on the command line and in the ledger.
+def merge_at_head(pr: Handle, hub: Hub) -> Outcome:
+    """Merge a PR at the head that was read: GitHub refuses it when the head moved.
 
     Args:
-        action: the action.
+        pr: the PR.
+        hub: the edge that writes.
 
     Returns:
-        Its name in lower case.
+        ``Done``.
     """
-    return action.name.lower()
+    return written(hub, Write(do=Verb.MERGE, number=pr.number, head=pr.head))
 
 
-def findings(
-    wording: Sequence[str], exempt: Mapping[str, str] = EXEMPT
-) -> Sequence[str]:
-    """What the register's action words get wrong.
+def pins_checked(pr: Handle, hub: Hub) -> Outcome:
+    """Run ``bats pins-check`` on a PR's head; a check that fails raises.
 
     Args:
-        wording: the words of the rules of the register.
-        exempt: the action words that are no ``Action``, each with its reason.
+        pr: the PR.
+        hub: the edge that checks.
 
     Returns:
-        A finding for each verb of an action that some rule's words use and that is
-        neither an ``Action`` nor exempt.
+        ``Done``.
     """
-    known = {word(each) for each in Action} | set(exempt)
-    used = {
-        verb
-        for words in wording
-        for verb in VERBS
-        if verb in words.lower().replace("-", "")
-    }
-    return [
-        f"the register uses the action word {verb!r}: add it to Action or to EXEMPT"
-        for verb in sorted(used - known)
+    return written(
+        hub, Write(do=Verb.PINS_CHECK, number=pr.number, branch=pr.base, head=pr.head)
+    )
+
+
+def merge(state: s.Plain, ask: Ask, hub: Hub) -> Outcome:
+    """Merge the PR.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return merge_at_head(state.pr, hub)
+
+
+def enqueue(state: s.Queueable, ask: Ask, hub: Hub) -> Outcome:
+    """Enable auto-merge on the PR, so the merge queue takes it.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return written(hub, Write(do=Verb.ENQUEUE, number=state.pr.number))
+
+
+def undraft(state: s.Plain, ask: Ask, hub: Hub) -> Outcome:
+    """Mark the PR ready, then enable its auto-merge, so it merges on green.
+
+    GitHub arms no draft and no PR already green, so this is the moment
+    (keyword: undraft-arms, pitboss#667).
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    [written(hub, Write(do=d, number=state.pr.number)) for d in UNDRAFT_WRITES]
+    return Done(do=Verb.UNDRAFT)
+
+
+def update_branch(state: Branching, ask: Ask, hub: Hub) -> Outcome:
+    """Merge the base into the PR's branch.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return written(hub, Write(do=Verb.UPDATE_BRANCH, number=state.pr.number))
+
+
+def dispatch(state: s.Plain, ask: Ask, hub: Hub) -> Outcome:
+    """Start the checks on the PR's branch.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return written(hub, Write(do=Verb.DISPATCH, branch=state.pr.branch))
+
+
+def push(
+    state: Pushing,
+    ask: Ask,
+    hub: Hub,
+) -> Outcome:
+    """Push the checked-out head to the PR's branch.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that pushes.
+
+    Returns:
+        ``Done``.
+    """
+    return written(
+        hub,
+        Write(
+            do=Verb.PUSH,
+            number=state.pr.number,
+            branch=state.pr.branch,
+            head=state.pr.head,
+        ),
+    )
+
+
+def writes(hub: Hub, do: Verb, number: int, texts: Sequence[str]) -> Outcome:
+    """Write each comment; the first that is refused or fails raises and stops it.
+
+    Args:
+        hub: the edge that writes.
+        do: the action.
+        number: the PR.
+        texts: the comments, in order.
+
+    Returns:
+        ``Done``.
+    """
+    [written(hub, Write(do=do, number=number, text=t)) for t in texts]
+    return Done(do=do)
+
+
+def review_as(do: Verb, state: composed.Reviewable, ask: Ask, hub: Hub) -> Outcome:
+    """Post the review comments of a state under one verb.
+
+    Args:
+        do: the action.
+        state: the PR.
+        ask: the grades and the grounds.
+        hub: the edge that writes.
+
+    Returns:
+        What the writes gave.
+    """
+    texts = composed.each_form(ask, state)
+    return writes(hub, do, state.pr.number, texts)
+
+
+def review(
+    state: Reviewing,
+    ask: Ask,
+    hub: Hub,
+) -> Outcome:
+    """Post a review of the head: the Plan and the Execution.
+
+    Args:
+        state: the PR.
+        ask: the grades and the grounds.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return review_as(Verb.REVIEW, state, ask, hub)
+
+
+def review_plan(
+    state: Reviewing,
+    ask: Ask,
+    hub: Hub,
+) -> Outcome:
+    """Post a review of the Plan of a draft, which grades no Execution.
+
+    Args:
+        state: the PR.
+        ask: the grade of the Plan and the grounds.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return review_as(Verb.REVIEW_PLAN, state, ask, hub)
+
+
+def rerun(state: s.Outdated, ask: Ask, hub: Hub) -> Outcome:
+    """Comment, which runs the checks that listen for comments again.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    writes(hub, Verb.RERUN, state.pr.number, composed.rerun_texts(state))
+    [
+        written(hub, Write(do=Verb.RERUN_JOB, number=state.pr.number, job=j.id))
+        for j in state.jobs
     ]
+    return Done(do=Verb.RERUN)
+
+
+def rerun_job(state: s.RecheckReady, ask: Ask, hub: Hub) -> Outcome:
+    """Run the job of the failed ``check-ready`` again (keyword: check-ready).
+
+    Args:
+        state: the PR and the job.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    return written(
+        hub, Write(do=Verb.RERUN_JOB, number=state.pr.number, job=state.job.id)
+    )
+
+
+def block(number: int, ask: Ask, hub: Hub) -> Outcome:
+    """State what the PR cannot be worked on until.
+
+    Args:
+        number: the PR.
+        ask: the items.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    text = composed.blocked_text(ask.on)
+    return written(hub, Write(do=Verb.BLOCK, number=number, text=text))
+
+
+def block_ticket(number: int, body: str, ask: Ask, hub: Hub) -> Outcome:
+    """State what the ticket cannot be worked on until, in its body.
+
+    Args:
+        number: the ticket.
+        body: its body as it is.
+        ask: the items.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    new = composed.blocked_body(body, ask.on)
+    return written(hub, Write(do=Verb.BLOCK_TICKET, number=number, body=new))
+
+
+def plan_check(state: PlanChecking, ask: Ask, hub: Hub) -> Outcome:
+    """Post a plan check.
+
+    Args:
+        state: the PR.
+        ask: what the check says.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    text = composed.plan_check_text(ask, state)
+    return written(hub, Write(do=Verb.PLAN_CHECK, number=state.pr.number, text=text))
+
+
+def steps_done(state: s.RulingSteps, ask: Ask, hub: Hub) -> Outcome:
+    """Say that the steps of the newest ruling are done.
+
+    Args:
+        state: the PR and the ruling's steps.
+        ask: unused.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    text = composed.steps_done_text(state)
+    return written(hub, Write(do=Verb.STEPS_DONE, number=state.pr.number, text=text))
+
+
+def ruling(state: s.RejectedAgain, ask: Ask, hub: Hub) -> Outcome:
+    """Post the ruling.
+
+    Args:
+        state: the PR.
+        ask: the ruling.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    text = composed.ruling_text(ask, state)
+    return written(hub, Write(do=Verb.RULING, number=state.pr.number, text=text))
+
+
+def pr_create(state: ticket_states.TicketNeedsPr, ask: Ask, hub: Hub) -> Outcome:
+    """Open a draft PR for the ticket.
+
+    Args:
+        state: the ticket.
+        ask: the branch.
+        hub: the edge that writes.
+
+    Returns:
+        ``Done``.
+    """
+    w = Write(
+        do=Verb.PR_CREATE, number=state.number, text=state.form.title, branch=ask.branch
+    )
+    return written(hub, w)
+
+
+def merge_relock(state: s.Plain, ask: Ask, hub: Hub) -> Outcome:
+    """Run ``bats pins-check`` on the relock's PR, then merge it.
+
+    A pins-check that exits non-zero stops it (``Unpinning``), so the merge is never
+    written. The merge names the head the check read: GitHub refuses it (409) when
+    the branch moved since.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that checks and writes.
+
+    Returns:
+        ``Done``.
+    """
+    pins_checked(state.pr, hub)
+    merge_at_head(state.pr, hub)
+    return Done(do=Verb.MERGE_RELOCK)
+
+
+def gate_relock(state: s.Plain, ask: Ask, hub: Hub) -> Outcome:
+    """Run ``bats pins-check`` on the relock's PR, then post the gate's review.
+
+    The review is the comment in the gate's form that ``check-ready`` turns into the
+    ``adversarial-review`` status; a pins-check that exits non-zero (``Unpinning``)
+    writes none. The merge follows once the status is green.
+
+    Args:
+        state: the PR.
+        ask: unused.
+        hub: the edge that checks and writes.
+
+    Returns:
+        ``Done``.
+    """
+    pr = state.pr
+    pins_checked(pr, hub)
+    said = f"`bats pins-check origin/{pr.base} {pr.head}` exited zero: only pins moved."
+    text = composed.gate_text(Ask(text=said, plan=kinds.Grade.APPROVED), state)
+    return writes(hub, Verb.GATE_RELOCK, pr.number, [text])

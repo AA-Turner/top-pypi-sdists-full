@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mistralai-otel-observability
-Version: 0.6.0
+Version: 0.6.1
 Summary: OTLP-first Mistral AI observability SDK
 Project-URL: Homepage, https://mistral.ai
 Project-URL: Documentation, https://docs.mistral.ai
@@ -481,31 +481,6 @@ the full OpenTelemetry shape, including distinct request and response model attr
 Use standard OpenTelemetry propagation helpers, such as `opentelemetry.propagate.extract(...)`, when reading inbound
 trace context. When no explicit context is passed to SDK methods, the current OpenTelemetry context is used so upstream
 `traceparent` values are preserved.
-
-## Publishing
-
-Releases run from the `OTLP Observability SDK` workflow via **Run workflow** (`workflow_dispatch`), not by pushing a
-tag. The package version is not stored in code: it is derived from the release tag through `uv-dynamic-versioning`
-(tag prefix `otel-observability-sdk/`) and stamped onto the build at release time, so cutting a release never needs a
-version-bump PR.
-
-To release:
-
-1. Open the `OTLP Observability SDK` workflow and choose **Run workflow**.
-2. Select a `main` or `mais-*` branch as the ref.
-3. Enter the `version` to publish (for example `0.1.0` or `1.0.0rc1`).
-4. Leave `publish_pypi` / `publish_gemfury` at their defaults, or untick one to publish to a single index.
-
-The workflow validates the ref and version, fails fast if `otel-observability-sdk/v<version>` already exists, then
-builds the package once. A reviewer must approve the `observability-publish` GitHub Environment before the same artifact
-is published to the selected indexes (Gemfury and/or public PyPI); PyPI publishes from a clean job via trusted
-publishing. Once at least one selected index publishes successfully, the workflow creates the
-`otel-observability-sdk/v<version>` tag to record the released commit.
-
-For dogfooding, publish an `rc` version (for example `1.0.0rc1`) to Gemfury only by unticking `publish_pypi`; the rc is
-still tagged so the build is traceable to a commit. The `otel-observability-sdk/vX.Y.Z` tag prefix is intentionally
-distinct from the older `observability-sdk/vX.Y.Z` release line used by the AI Studio observability SDK, and this package
-does not publish to Cloudsmith.
 
 ## SDK Shape
 

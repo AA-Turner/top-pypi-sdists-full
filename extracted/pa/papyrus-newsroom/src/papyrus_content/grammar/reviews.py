@@ -1,6 +1,6 @@
 """The ``papyrus reviews`` commands: requests for a person's judgment, and the answers (PPY-9ee137, PPY-50ce3b)."""
 from ._wrapped import wrapped
-from ..command_registry import CLI_ANY, OPERATOR_WRITE, Former, Group, Verb, RID, PAGE_HELP
+from ..command_registry import OPERATOR_WRITE, Group, Verb, RID, PAGE_HELP
 
 GROUP = Group("reviews", "Daily & Discovery", "Requests for a person's judgment, and the answers.", ("Discover", "Decide", "Raise & Route"), cli_migrated=True)
 
@@ -10,14 +10,14 @@ VERBS: tuple[Verb, ...] = (
          "or hard-gate (the review's mode), publish-approval (the requests that wait for a person to approve publishing, which need no subject), or handoff, which lists the handoffs "
          "(requests to an agent for work) on the Story named by --subject-type story and --subject-id, in place of reviews. --kind and --mode are not given together. On the command line, "
          "--raised-by lists every review request the named person or agent raised, with no subject needed. " + PAGE_HELP,
-         ("papyrus reviews list --subject-type story --subject-id story-1 --state open", "papyrus reviews list --kind publish-approval --state open"), cli_flags={"raisedBy": "raised-by"}),
+         ("papyrus reviews list --subject-type story --subject-id story-1 --state open", "papyrus reviews list --kind publish-approval --state open"), cli_flags={"raisedBy": "raised-by"}, card=True),
     Verb("reviews:show", "reviews", "show", "Discover", "Read one review request with its revision.",
-         "Read a review request. The revision it prints is what reviews answer must quote.", ("papyrus reviews show review-5",), positionals=(RID,)),
+         "Read a review request. The revision it prints is what reviews answer must quote.", ("papyrus reviews show review-5",), positionals=(RID,), card=True),
     Verb("reviews:answer", "reviews", "answer", "Decide", "Answer a review request.",
          "Answer a review request with --decision. --revision is the one reviews show printed; a stale one is refused as a stale revision, so read the review again and retry. --feedback explains "
          "the decision to the requester, and --steer gives guidance for later work. A publish approval needs a person: an agent is refused. The answer is recorded under your name when you are a person "
          "and as an agent when you are one.",
-         ('papyrus reviews answer review-5 --revision 2026-12-07T10:00:00Z --decision approve --feedback "Ready"',), positionals=(RID,), flags={"expectedRevision": "revision"}),
+         ('papyrus reviews answer review-5 --revision 2026-12-07T10:00:00Z --decision approve --feedback "Ready"',), positionals=(RID,), flags={"expectedRevision": "revision"}, card=True),
 )
 
 
@@ -50,10 +50,3 @@ VERBS += (
              "Usage: --message-id ID [--note TEXT] [--author-label NAME] [--dry-run]. It needs operator credentials: the Message model is append-only for editors.", lane=OPERATOR_WRITE, writes=True),
 )
 
-FORMER = (
-    Former("reviews steering", ("reviews list-steering",)), Former("reviews applied", ("reviews mark-applied",)),
-    Former("reviews recipients", ("reviews show-recipients", "reviews set-recipients")), Former("reviews index-backfill", ("reviews backfill-state-index",)),
-    # --- remaining editorial groups (PPY-e509d3): the form submission commands of the old messages group ---
-    Former("messages list", ("reviews list-submissions",)), Former("messages handle", ("reviews mark-submission-handled",)),
-    # --- end remaining editorial groups ---
-)

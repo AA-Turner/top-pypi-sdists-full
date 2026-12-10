@@ -62,6 +62,8 @@ class ToolsClient:
         read-only and can only be reached through the read tool. Files are written
         through the /v1/files routes, which also create images. Only a parser
         job's run can write a parser table, and it can write only parser tables.
+        That includes an execution an off-platform script opens under the job,
+        when a write with a personal API key names it in job_execution_id.
 
         Requires an API key with the `write` scope.
 
@@ -256,6 +258,8 @@ class AsyncToolsClient:
         read-only and can only be reached through the read tool. Files are written
         through the /v1/files routes, which also create images. Only a parser
         job's run can write a parser table, and it can write only parser tables.
+        That includes an execution an off-platform script opens under the job,
+        when a write with a personal API key names it in job_execution_id.
 
         Requires an API key with the `write` scope.
 

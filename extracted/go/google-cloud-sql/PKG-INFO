@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: google-cloud-sql
-Version: 0.1.5
+Version: 0.1.6
 Summary: Google Cloud Sql API client library
 Home-page: https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-sql
 Author: Google LLC
@@ -45,7 +45,7 @@ Python Client for Cloud SQL Admin
 
 |preview| |pypi| |versions|
 
-`Cloud SQL Admin`_: Cloud SQL Admin API
+`Cloud SQL Admin`_: Cloud SQL Admin API.
 
 - `Client Library Documentation`_
 - `Product Documentation`_

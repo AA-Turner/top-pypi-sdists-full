@@ -142,7 +142,7 @@ class AlertFiredDelivery(object):
     def kind(self):
         """Gets the kind of this AlertFiredDelivery.  # noqa: E501
 
-        firing, escalated, reminder, resolved, ended or test.  # noqa: E501
+        firing, escalated, reminder, resolved, ended, ai_analysis or test.  # noqa: E501
 
         :return: The kind of this AlertFiredDelivery.  # noqa: E501
         :rtype: str
@@ -153,7 +153,7 @@ class AlertFiredDelivery(object):
     def kind(self, kind):
         """Sets the kind of this AlertFiredDelivery.
 
-        firing, escalated, reminder, resolved, ended or test.  # noqa: E501
+        firing, escalated, reminder, resolved, ended, ai_analysis or test.  # noqa: E501
 
         :param kind: The kind of this AlertFiredDelivery.  # noqa: E501
         :type: str

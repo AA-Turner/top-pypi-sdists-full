@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
+from probe.sdk.guard import Guard
 from probe.sdk.run.commands.pause import do_commands, restart_progress, run_commands
 from probe.sdk.run.commands.ranks import RankChannel, get_world
 
@@ -21,6 +22,10 @@ BUILT_IN = ("checkpoint", "config", "stop", "pause", "resume")
 LR_KEYS = ("lr", "learning_rate")
 
 
+#: Rank 0's own Probe calls between the ranks' meetings (take, answer, refuse, declare): a failure warns and is counted,
+#: and rank 0 still meets the others at the next gather or hold. Never raised, PROBE_STRICT=1 too: a rank that raised
+#: before a meeting would leave every other rank waiting in it, which no hook guard outside can undo.
+RANK_ZERO_GUARD = Guard("commands", subject="Probe's run commands")
 #: How many ranks a refusal names before it says "and N more".
 _NAMED_RANKS = 4
 #: How much of a rank's error a refusal carries.
@@ -122,14 +127,14 @@ class TrainerCommands:
         from probe.sdk.run.commands.commands import RUN_KINDS
 
         chosen = [kind.value for kind in RUN_KINDS] if kinds is None else list(kinds)
-        run._add_handlers(dict.fromkeys(chosen, _refuse_outside_step_end), should_replace=False)
-        run._commands.is_shared = True
+        RANK_ZERO_GUARD.call("the commands it takes", _send_kinds, run, chosen)
 
     def take(self, run: Any, step: int) -> list[dict]:
         """At a step every rank reaches: the commands to act on here (rank 0's, handed to every rank)."""
         if not self.channel.is_handoff(step):
             return []
-        return self._exchange(run, run._take_due_commands() if self._is_claimer(run) else [])
+        mine = RANK_ZERO_GUARD.call("the run's commands", run._take_due_commands) if self._is_claimer(run) else None
+        return self._exchange(run, mine or [])
 
     def run(self, run: Any, step: int, apply: Callable[[dict], None]) -> None:
         """At a step every rank reaches: do and answer this step's commands with `apply` now (a pause reads paused at
@@ -165,7 +170,8 @@ class TrainerCommands:
 
     def _take_held(self, run: Any, timeout: float) -> list[dict]:
         """While held: rank 0's asks once one arrives or `timeout` passed, handed to every rank."""
-        return self._exchange(run, run._wait_for_due(timeout) if self._is_claimer(run) else [])
+        mine = RANK_ZERO_GUARD.call("the run's commands", run._wait_for_due, timeout) if self._is_claimer(run) else None
+        return self._exchange(run, mine or [])
 
     def _is_claimer(self, run: Any) -> bool:
         return run is not None and get_world()[0] == 0 and hasattr(run, "_commands")
@@ -173,18 +179,19 @@ class TrainerCommands:
     def _exchange(self, run: Any, mine: list[dict]) -> list[dict]:
         commands, refused = self.channel.exchange(mine)
         if refused and mine:
-            run._refuse_commands(mine, refused)
+            RANK_ZERO_GUARD.call("a command's refusal", run._refuse_commands, mine, refused)
         return commands
 
     def answer(self, run: Any, command: dict, *, result: dict | None = None, reason: str | None = None) -> None:
         """Rank 0's answer: `done` with `result`, or `refused` with `reason`."""
         if run is not None:
-            run._send_answer(command, "refused" if reason else "done", reason, result or {})
+            RANK_ZERO_GUARD.call("a command's answer", run._send_answer, command, "refused" if reason else "done",
+                                 reason, result or {})
 
     def run_declared(self, run: Any, command: dict) -> None:
         """A kind the script registered itself: its handler, on rank 0."""
         if run is not None:
-            run._answer_command(command)
+            RANK_ZERO_GUARD.call("a command the script declared", run._answer_command, command)
 
     def apply_config(self, run: Any, command: dict, setter: LrSetter) -> float | None:
         """Every rank, with the same command: set the asked learning rate through ``setter``, on every rank or on none
@@ -265,8 +272,13 @@ def apply_resume_overrides(run: Any, optimizers: Iterable[Any], schedulers: Iter
     set_learning_rate(float(overrides[lr_key]), optimizers, schedulers)
     applied = {lr_key: overrides[lr_key]}
     if run is not None and hasattr(run, "confirm_resume_overrides"):
-        run.confirm_resume_overrides(applied)
+        RANK_ZERO_GUARD.call("the resume's learning rate", run.confirm_resume_overrides, applied)
     return applied
+
+
+def _send_kinds(run: Any, kinds: list[str]) -> None:
+    run._add_handlers(dict.fromkeys(kinds, _refuse_outside_step_end), should_replace=False)
+    run._commands.is_shared = True
 
 
 def _to_rate(value: Any) -> float | None:

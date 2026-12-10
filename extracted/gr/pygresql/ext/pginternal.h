@@ -28,16 +28,39 @@
 #define PYGRES_OTHER 11
 /* Array types */
 #define PYGRES_ARRAY 16
+void
+init_codecs(void);
+int
+get_client_encoding(connObject *cnx);
+const char *
+get_codec_name(int encoding);
 PyObject *
 get_decoded_string(const char *str, Py_ssize_t size, int encoding);
 PyObject *
+get_decoded_string_or_bytes(const char *str, Py_ssize_t size, int encoding);
+PyObject *
+get_decoded_text(const char *str, int encoding);
+PyObject *
+get_decoded_message(const char *msg, int encoding);
+PyObject *
+get_encoded_arg(PyObject *obj, int encoding, const char *usage);
+PyObject *
+get_encoded_name(PyObject *name, int encoding, const char *usage);
+PyObject *
 get_encoded_string(PyObject *unicode_obj, int encoding);
+PyObject *
+get_encoded_text(PyObject *text, int encoding);
+PyObject *
+get_encoded_value(PyObject *obj, int encoding);
+int
+get_field_number(const PGresult *res, PyObject *name, int encoding,
+                 const char *usage);
 
 /* Result/Type helpers */
 int *
 get_col_types(PGresult *result, int nfields);
 PyObject *
-format_result(const PGresult *res);
+format_result(const PGresult *res, int encoding);
 
 /* Casting helpers */
 PyObject *
@@ -55,7 +78,7 @@ PyObject *
 cast_array(char *s, Py_ssize_t size, int encoding, int type, PyObject *cast,
            char delim);
 PyObject *
-cast_record(char *s, Py_ssize_t size, int encoding, int *type, PyObject *cast,
+cast_record(char *s, Py_ssize_t size, int encoding, PyObject *cast,
             Py_ssize_t len, char delim);
 PyObject *
 cast_hstore(char *s, Py_ssize_t size, int encoding);
@@ -64,7 +87,16 @@ cast_hstore(char *s, Py_ssize_t size, int encoding);
 void
 set_error_msg(PyObject *type, const char *msg);
 void
+set_error_msg_encoded(PyObject *type, const char *msg, int encoding,
+                      const char *default_msg);
+void
 set_error(PyObject *type, const char *msg, PGconn *cnx, PGresult *result);
+void
+set_error_text(PyObject *type, const char *msg, PGconn *cnx);
+const char *
+get_new_error_message(PGconn *cnx, size_t offset);
+void
+set_result_error(const PGresult *result, int encoding);
 
 /* SSL attributes helper */
 PyObject *

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ha-mcp
-Version: 9.4.0
+Version: 9.5.0
 Summary: Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants.
 Keywords: mcp,home-assistant,ai,automation,smart-home
 Author: Julien
@@ -52,6 +52,46 @@ Requires-Dist: cryptography>=48.0.0,<51
 Requires-Dist: pydantic-monty==0.0.18
 Requires-Dist: tzdata>=2024.1
 Requires-Dist: packaging>=24.0
+Requires-Dist: annotated-types<=0.8.0
+Requires-Dist: authlib<=1.9.11
+Requires-Dist: cachetools<=7.3.6
+Requires-Dist: certifi<=2026.11.20
+Requires-Dist: click<=8.1.8 ; sys_platform != 'emscripten'
+Requires-Dist: colorama<=0.4.6 ; sys_platform == 'win32'
+Requires-Dist: dnspython<=2.9.2
+Requires-Dist: docstring-parser<=0.18.0
+Requires-Dist: idna<=3.21
+Requires-Dist: jaraco-classes<=3.4.0
+Requires-Dist: jaraco-context<=6.1.2
+Requires-Dist: jaraco-functools<=4.6.0
+Requires-Dist: jeepney<=0.9.0 ; sys_platform == 'linux'
+Requires-Dist: joserfc<=1.8.0
+Requires-Dist: jsonschema<=4.26.0
+Requires-Dist: jsonschema-specifications<=2025.9.1
+Requires-Dist: keyring<=25.7.0
+Requires-Dist: markdown-it-py<=4.3.0
+Requires-Dist: mdurl<=0.1.2
+Requires-Dist: more-itertools<=11.2.1
+Requires-Dist: opentelemetry-api<=1.46.1
+Requires-Dist: packaging<=26.4
+Requires-Dist: platformdirs<=4.14.9
+Requires-Dist: psutil<=7.2.2
+Requires-Dist: pycparser<=3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+Requires-Dist: pydantic-settings<=2.16.4
+Requires-Dist: pygments<=2.21.0
+Requires-Dist: python-dotenv<=1.2.4
+Requires-Dist: python-multipart<=0.0.34
+Requires-Dist: referencing<=0.37.0
+Requires-Dist: rich<=15.0.0
+Requires-Dist: rpds-py<=2026.9.1
+Requires-Dist: secretstorage<=3.5.0 ; sys_platform == 'linux'
+Requires-Dist: socksio<=1.0.0
+Requires-Dist: sse-starlette<=3.7.1
+Requires-Dist: starlette<=1.10.0
+Requires-Dist: typing-extensions<=4.16.0
+Requires-Dist: typing-inspection<=0.4.5
+Requires-Dist: tzdata<=2026.6
+Requires-Dist: uvicorn<=0.56.0 ; sys_platform != 'emscripten'
 Requires-Python: >=3.14, <3.15
 Project-URL: Homepage, https://github.com/homeassistant-ai/ha-mcp
 Project-URL: Bug Tracker, https://github.com/homeassistant-ai/ha-mcp/issues
@@ -101,9 +141,9 @@ The recommended way to run ha-mcp is the **HA-MCP integration**. It installs int
 
 **Quick start:**
 
-> HA-MCP requires Home Assistant Core 2026.12 or newer, including December prereleases. Of the versions that meet it, the current stable release is supported, and the next beta while one is out.
+> HA-MCP requires Home Assistant Core 2026.12.1 or newer. Of the versions that meet it, the current stable release is supported, and the next beta while one is out.
 
-1. Install the **HA-MCP integration** (requires **Home Assistant 2026.12 or newer**; see [compatibility details](docs/in-process-server.md#requirements)).
+1. Install the **HA-MCP integration** (requires **Home Assistant 2026.12.1 or newer**; see [compatibility details](docs/in-process-server.md#requirements)).
    Open **Settings → Marketplace**, accept its first-run warning, and search for **HA-MCP**, then **Install**. HA-MCP is in the default catalog, so installing it and receiving its updates do not require connecting GitHub or adding a custom repository. The badge above also opens its catalog page.
    Already installed from the earlier `homeassistant-ai/ha-mcp-integration` repository? It keeps receiving the same releases. Keep GitHub connected in the Marketplace for its background checks on that custom repository.
    Older installed releases may still appear as **HA-MCP Custom Component**; searching for **HA-MCP** matches both names.
@@ -275,9 +315,10 @@ separately, for example `domain="light"` and `service="turn_on"`. Use the exact
 lowercase names returned by `ha_list_services`, including any hyphens.
 
 Z-Wave configuration values can be read through `ha_manage_radio` with
-`action="get_config_params"` or `action="get_config_param"`, even when their
-configuration entities are disabled or absent. Reads use the Z-Wave JS cache
-by default; a single full root parameter can explicitly request a device read.
+`command="zwave_js/get_config_parameters"` or
+`command="zwave_js/get_raw_config_parameter"`, even when their configuration
+entities are disabled or absent. The first reads the Z-Wave JS cache; the
+second asks the device for one full root parameter.
 See [parameter reads, freshness, and examples](docs/zwave-parameter-reads.md).
 
 ---
@@ -318,6 +359,8 @@ The **HA-MCP integration** also powers a set of privileged tools that standard H
 
 Template helper edit backups and restores also require the component, using either its Server entry or File & YAML Tools entry. These five tools return an error with installation instructions if the component is missing.
 
+When the server runs as the HA-MCP app, `ha_manage_app` reaches another app's web UI through Ingress only with the component: Supervisor opens Ingress sessions for Home Assistant, not for apps. Without it, the call returns the installation hint; an app's own exposed port (`port`) still works.
+
 A server that runs outside Home Assistant (the app, Docker or pip) needs the component of its own release for these tools. After a server update, update HA-MCP in the Marketplace and restart Home Assistant; until then they return an error that says so. The in-process server always runs the release its component ships with.
 
 These tools also require beta feature flags. See **[Beta Features](docs/beta.md)** for how to enable them — including the `ENABLE_BETA_FEATURES` master flag, which must be on before the filesystem/YAML sub-flags take effect.
@@ -328,7 +371,7 @@ Install the **HA-MCP File & YAML Tools** entry from the same **HA-MCP integratio
 
 [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=homeassistant-ai&repository=ha-mcp&category=integration)
 
-Requires **Home Assistant 2026.12 or newer**; see [compatibility details](docs/in-process-server.md#requirements) for manual installs. Open **Marketplace**, accept the first-run warning, search for **HA-MCP**, and **Install**. The main repository is in the default catalog. Or copy `custom_components/ha_mcp_tools/` from this repository into your HA `config/custom_components/` directory.
+Requires **Home Assistant 2026.12.1 or newer**; see [compatibility details](docs/in-process-server.md#requirements) for manual installs. Open **Marketplace**, accept the first-run warning, search for **HA-MCP**, and **Install**. The main repository is in the default catalog. Or copy `custom_components/ha_mcp_tools/` from this repository into your HA `config/custom_components/` directory.
 
 After installing, restart Home Assistant, then open **Settings** > **Devices & Services** > **Add Integration**, search for **HA-MCP**, and add the **HA-MCP File & YAML Tools** entry.
 

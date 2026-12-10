@@ -14,8 +14,10 @@
 
 """Module for managing global state."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+import dataclasses
 import logging
+import random
 import threading
 import time
 from typing import Any, Dict, Optional
@@ -24,6 +26,7 @@ from google_cloud_mldiagnostics import _version
 from google_cloud_mldiagnostics.clients import control_plane_client
 from google_cloud_mldiagnostics.clients import logging_client
 from google_cloud_mldiagnostics.clients import self_hosted_diagon_service_client
+from google_cloud_mldiagnostics.custom_types import exceptions
 from google_cloud_mldiagnostics.custom_types import metric_types
 from google_cloud_mldiagnostics.custom_types import mlrun_types
 from google_cloud_mldiagnostics.exporters import base_exporter
@@ -41,6 +44,22 @@ _GKE_RESPONSE_FIELD_MAP = (
     ("namespace", "namespace"),
     ("createTime", "creation-timestamp"),
 )
+
+
+def _should_write_to_control_plane(
+    mlrun: mlrun_types.MLRun,
+    *,
+    is_local_master: bool | None = None,
+) -> bool:
+  """Returns True if the current host/process should write to control plane."""
+  self_contained = bool(mlrun.control_plane_url)
+  if (
+      mlrun.orchestrator == mlrun_types.Orchestrator.GKE or self_contained
+  ) and not host_utils.is_master_host(mlrun.framework, mlrun.serving_engine):
+    return False
+  if is_local_master is not None:
+    return is_local_master
+  return host_utils.is_local_master_process(mlrun.framework)
 
 
 def _merge_workload_details_from_response(
@@ -86,6 +105,10 @@ class GlobalRunManager:
   _instance: Optional["GlobalRunManager"] = None
   _lock = threading.RLock()
   _PROFILER_SESSION_CREATION_TIMEOUT_SEC = 20
+  # The control plane runs one mutation per ML run and queues at most one more,
+  # so it rejects concurrent reports from other hosts with HTTP 409 until
+  # earlier reports finish. Large jobs need minutes.
+  _CONTINUOUS_PROFILING_START_TIMEOUT_SEC = 600
   _MAX_GET_ML_RUN_ATTEMPTS = 2
 
   def __new__(cls, *args, **kwargs) -> "GlobalRunManager":
@@ -110,6 +133,8 @@ class GlobalRunManager:
           ) = None
           cls._instance._timer_ps_creation: threading.Timer | None = None  # pyrefly: ignore[bad-assignment]
           cls._instance._ps_creation_start_time: float | None = None  # pyrefly: ignore[bad-assignment]
+          cls._instance._timer_cp_start: threading.Timer | None = None  # pyrefly: ignore[bad-assignment]
+          cls._instance._cp_start_time: float | None = None  # pyrefly: ignore[bad-assignment]
           cls._instance._run_synced: bool = False  # pyrefly: ignore[bad-assignment]
     return cls._instance
 
@@ -140,6 +165,8 @@ class GlobalRunManager:
       ) = None
       self._timer_ps_creation: threading.Timer | None = None
       self._ps_creation_start_time: float | None = None
+      self._timer_cp_start: threading.Timer | None = None
+      self._cp_start_time: float | None = None
       self._run_synced: bool = False
 
     if not hasattr(self, "_accelerator_type") or accelerator_type is not None:
@@ -189,22 +216,17 @@ class GlobalRunManager:
             environment=mlrun.environment,
         )
 
-      is_master = True
       is_local_master = host_utils.is_local_master_process(mlrun.framework)
-      if (
-          (mlrun.orchestrator == mlrun_types.Orchestrator.GKE or self_contained)
-          and not host_utils.is_master_host(
-              mlrun.framework, mlrun.serving_engine
-          )
-          or not is_local_master
-      ):
+      is_master = _should_write_to_control_plane(
+          mlrun, is_local_master=is_local_master
+      )
+      if not is_master:
         logger.info(
             "Skipping ML run initialization on control plane (run_group=%s,"
             " name=%s): Current host is not the master host.",
             mlrun.run_group,
             mlrun.name,
         )
-        is_master = False
         if not self._is_run_sync_needed(mlrun):
           self._run_synced = True
         elif is_local_master:
@@ -428,6 +450,41 @@ class GlobalRunManager:
           self._ml_run.workload_details, resp_workload_details
       )
 
+    if "autoCaptureSettings" in response:
+      resp_auto_capture = response.get("autoCaptureSettings")
+      if isinstance(resp_auto_capture, Mapping):
+        # pylint: disable=protected-access
+        known_settings = {
+            k: v
+            for k, v in resp_auto_capture.items()
+            if k in mlrun_types._AUTO_CAPTURE_KEY_MAP
+        }
+        # pylint: enable=protected-access
+        if known_settings:
+          known_settings.setdefault("enabled", False)
+        elif (
+            not resp_auto_capture
+            and self._ml_run.auto_capture_settings is not None
+            and self._ml_run.auto_capture_settings.enabled is not None
+            and not self._ml_run.auto_capture_settings.enabled
+        ):
+          known_settings["enabled"] = False
+        if known_settings:
+          try:
+            self._ml_run.auto_capture_settings = (
+                mlrun_types.AutoCaptureSettings.from_dict(known_settings)
+            )
+          except exceptions.MLRunConfigurationError:
+            logger.warning(
+                "Ignoring invalid autoCaptureSettings in control plane"
+                " response: %s",
+                resp_auto_capture,
+            )
+        else:
+          self._ml_run.auto_capture_settings = None
+      else:
+        self._ml_run.auto_capture_settings = None
+
   def _is_run_sync_needed(self, mlrun: mlrun_types.MLRun) -> bool:
     """Returns True if the ML run requires resolution from the control plane."""
     if self._control_plane_client is None:
@@ -525,6 +582,11 @@ class GlobalRunManager:
 
     if mlrun.rl_orchestrator != mlrun_types.RlOrchestrator.NONE:
       labels["rl_orchestrator"] = mlrun.rl_orchestrator.value.lower()
+    auto_capture_settings = None
+    if isinstance(
+        mlrun.auto_capture_settings, mlrun_types.AutoCaptureSettings
+    ):
+      auto_capture_settings = mlrun.auto_capture_settings.to_dict()
     try:
       response = self._control_plane_client.create_ml_run(  # pyrefly: ignore[missing-attribute]
           name=mlrun.name,
@@ -538,6 +600,7 @@ class GlobalRunManager:
           orchestrator=mlrun.orchestrator,
           workload_details=mlrun.workload_details,
           workload_targets=mlrun.workload_targets,
+          auto_capture_settings=auto_capture_settings,
       )
       logger.info(
           "Successfully created ML run: %s",
@@ -561,6 +624,7 @@ class GlobalRunManager:
             labels=labels,
             configs=mlrun.configs,
             workload_targets=mlrun.workload_targets,
+            auto_capture_settings=auto_capture_settings,
         )
         self._update_ml_run_from_response(response)
       else:
@@ -792,6 +856,266 @@ class GlobalRunManager:
         self._ps_creation_start_time = None
         raise
 
+  def _start_continuous_profiling_timer(
+      self,
+      wait_time_sec: float,
+      sweep_id: str,
+      start_time: float,
+      session_phase: str,
+      device_tracer_level: str,
+      xprof_server_port: int,
+      status: Optional[Dict[str, Any]],
+      stop_local: Optional[Callable[[], None]] = None,
+  ) -> None:
+    """Starts a timer to retry reporting continuous profiling."""
+    if (
+        self._cp_start_time is not None
+        and time.time() - self._cp_start_time
+        > self._CONTINUOUS_PROFILING_START_TIMEOUT_SEC
+    ):
+      self._give_up_continuous_profiling(stop_local)
+      raise TimeoutError(
+          "Continuous profiling report time exceeded wait time of"
+          f" {self._CONTINUOUS_PROFILING_START_TIMEOUT_SEC} seconds."
+      )
+    logger.info(
+        "Starting continuous profiling report timer with wait time: %s",
+        wait_time_sec,
+    )
+    self._timer_cp_start = threading.Timer(
+        wait_time_sec,
+        self.start_continuous_profiling,
+        args=(
+            sweep_id,
+            start_time,
+            session_phase,
+            device_tracer_level,
+            xprof_server_port,
+            status,
+            stop_local,
+        ),
+    )
+    # Pending retries must not keep the process alive after the workload ends.
+    self._timer_cp_start.daemon = True
+    self._timer_cp_start.start()
+
+  def _give_up_continuous_profiling(
+      self, stop_local: Optional[Callable[[], None]]
+  ) -> None:
+    """Stops tracking the report and, if given, stops local profiling.
+
+    Continuous profiling that the control plane never recorded can't be
+    snapshotted or stopped by it, so it is stopped locally (in the background,
+    since stopping drains the trace buffers).
+
+    Args:
+        stop_local: Stops the local continuous profiling, or None.
+    """
+    self._cp_start_time = None
+    if stop_local is not None:
+      threading.Thread(
+          target=stop_local,
+          name="mldiagnostics-stop-continuous-profiling",
+          daemon=True,
+      ).start()
+
+  def start_continuous_profiling(
+      self,
+      sweep_id: str,
+      start_time: float,
+      session_phase: str,
+      device_tracer_level: str,
+      xprof_server_port: int,
+      status: Optional[Dict[str, Any]] = None,
+      stop_local: Optional[Callable[[], None]] = None,
+  ) -> None:
+    """Reports continuous profiling started on this host for the ML run.
+
+    Args:
+        sweep_id: The continuous profiling sweep ID shared by all hosts.
+        start_time: When continuous profiling was started.
+        session_phase: The result of the local start ("SUCCEEDED", "FAILED").
+        device_tracer_level: The `DeviceTracerLevel` name of the profiling.
+        xprof_server_port: The port of the local profiler server.
+        status: An optional `google.rpc.Status` dict of the local start.
+        stop_local: Stops the local continuous profiling if the report can't be
+          recorded, or None if it wasn't started.
+    """
+    with self._lock:
+      timer = self._timer_cp_start
+      if timer is not None:
+        logger.info("Cancelling continuous profiling report timer.")
+        timer.cancel()
+        self._timer_cp_start = None
+
+      if self._cp_start_time is None:
+        self._cp_start_time = time.time()
+
+      if (
+          not self._initialized
+          or self._ml_run is None
+          or self._control_plane_client is None
+      ):
+        logger.warning(
+            "Prerequisites not met for continuous profiling report. Retrying"
+            " after 0.2 seconds."
+        )
+        self._start_continuous_profiling_timer(
+            0.2,
+            sweep_id,
+            start_time,
+            session_phase,
+            device_tracer_level,
+            xprof_server_port,
+            status,
+            stop_local,
+        )
+        return
+
+      client = self._control_plane_client
+      if isinstance(
+          client,
+          self_hosted_diagon_service_client.SelfHostedDiagonServiceClient,
+      ):
+        logger.warning(
+            "Continuous profiling is not supported with a self-hosted control"
+            " plane; not reporting sweep %r.",
+            sweep_id,
+        )
+        self._give_up_continuous_profiling(stop_local)
+        return
+
+      try:
+        if not self._ml_run.gcs_path:
+          logger.error(
+              "No GCS path found for ML Run %r, aborting continuous profiling"
+              " report.",
+              self._ml_run.name,
+          )
+          self._give_up_continuous_profiling(stop_local)
+          return
+
+        hostname = host_utils.get_hostname()
+        if not self._run_synced:
+          self.ensure_run_synced(max_attempts=2, initial_delay_sec=0.0)
+        profiler_target = _find_profiler_target(
+            self._ml_run.workload_details, hostname
+        )
+        if profiler_target is None:
+          # Attempt to fetch targets, and if missing, try updating
+          # workload_details and fetch again as the backend might populate it.
+          for i in range(self._MAX_GET_ML_RUN_ATTEMPTS):
+            resp = client.get_ml_run(self._ml_run.name)
+            workload_details = _merge_workload_details_from_response(
+                self._ml_run.workload_details,
+                resp.get("workloadDetails") or {},
+            )
+            self._ml_run.workload_details = workload_details
+            profiler_target = _find_profiler_target(workload_details, hostname)
+            if profiler_target is not None:
+              break
+
+            if i == 0:
+              logger.info(
+                  "No targets found in ML Run workload details, trying to"
+                  " update ML Run."
+              )
+              client.update_ml_run(
+                  name=self._ml_run.name,
+                  force=True,
+                  run_phase=mlrun_types.RunPhase.PHASE_ACTIVE.value,
+                  update_mask="workload_details",
+                  workload_targets=self._ml_run.workload_targets,
+              )
+              continue
+
+            if not workload_details.get("targets"):
+              logger.error(
+                  "No targets found in ML Run workload details even after"
+                  " update ML Run, aborting continuous profiling report."
+              )
+              self._give_up_continuous_profiling(stop_local)
+              return
+        if profiler_target:
+          # The full profiler target resource name, as the UI sends it.
+          profiler_target = (
+              f"projects/{client.project_id}/locations/{client.location}"
+              f"/machineLearningRuns/{self._ml_run.name}/profilerTargets/"
+              f"{profiler_target}"
+          )
+
+        if not profiler_target:
+          logger.error(
+              "No profiler target found for hostname %r, aborting continuous"
+              " profiling report.",
+              hostname,
+          )
+          self._give_up_continuous_profiling(stop_local)
+          return
+
+        client.start_continuous_profiling(
+            ml_run_id=self._ml_run.name,
+            sweep_id=sweep_id,
+            profiler_target=profiler_target,
+            start_time=start_time,
+            session_phase=session_phase,
+            device_tracer_level=device_tracer_level,
+            xprof_server_port=xprof_server_port,
+            status=status,
+        )
+        logger.info(
+            "Successfully reported continuous profiling sweep %r to Control"
+            " Plane.",
+            sweep_id,
+        )
+        self._cp_start_time = None
+      except requests.exceptions.HTTPError as e:
+        response = e.response
+        if response is not None and response.status_code == 409:
+          # Another report or mutation of the run is running and one is
+          # queued; retry after a jittered delay to spread the hosts.
+          delay = random.uniform(0.5, 5.0)
+          logger.info(
+              "Control Plane is busy with another mutation of the run,"
+              " retrying continuous profiling report in %.1f seconds.",
+              delay,
+          )
+          self._start_continuous_profiling_timer(
+              delay,
+              sweep_id,
+              start_time,
+              session_phase,
+              device_tracer_level,
+              xprof_server_port,
+              status,
+              stop_local,
+          )
+          return
+        if response is not None and response.status_code == 404:
+          logger.warning(
+              "ML Run or Target not found, retrying continuous profiling"
+              " report..."
+          )
+          self._start_continuous_profiling_timer(
+              0.5,
+              sweep_id,
+              start_time,
+              session_phase,
+              device_tracer_level,
+              xprof_server_port,
+              status,
+              stop_local,
+          )
+          return
+
+        logger.exception("Failed to report continuous profiling")
+        self._give_up_continuous_profiling(stop_local)
+        raise
+      except Exception:
+        logger.exception("Unexpected error reporting continuous profiling")
+        self._give_up_continuous_profiling(stop_local)
+        raise
+
   def has_active_run(self) -> bool:
     """Check if there's an active run.
 
@@ -800,6 +1124,16 @@ class GlobalRunManager:
     """
     with self._lock:
       return self._initialized and self._ml_run is not None
+
+  def is_run_synced(self) -> bool:
+    """Returns whether the run ID is synced with the control plane."""
+    with self._lock:
+      return self._run_synced
+
+  def is_continuous_profiling_report_pending(self) -> bool:
+    """Returns whether a continuous profiling report is still being retried."""
+    with self._lock:
+      return self._cp_start_time is not None
 
   def is_initialized(self) -> bool:
     """Check if the manager has been initialized."""
@@ -893,6 +1227,97 @@ class GlobalRunManager:
         return getattr(self._control_plane_client, "last_updated_run", None)
       return None
 
+  def update_auto_capture_settings(
+      self,
+      auto_capture_settings: (
+          mlrun_types.AutoCaptureSettings | Mapping[str, Any] | None
+      ),
+  ) -> dict[str, Any] | None:
+    """Updates auto_capture_settings for the currently active ML run.
+
+    Args:
+        auto_capture_settings: The new AutoCaptureSettings (or dict) to apply,
+          or None to clear auto_capture_settings on the control plane.
+
+    Returns:
+        The updated MLRun dictionary from the control plane, or None if
+        skipped on a non-master host/process or when using a self-hosted
+        control plane client.
+
+    Raises:
+        exceptions.NoActiveRunError: If no active ML run is initialized.
+        exceptions.ControlPlaneClientNotInitializedError: If the control plane
+          client is not initialized on the master host.
+        exceptions.MLRunConfigurationError: If auto_capture_settings is invalid
+          or enabled when metric_only_run is True.
+    """
+    validated_settings = mlrun_types.validate_auto_capture_settings(
+        auto_capture_settings
+    )
+    with self._lock:
+      if not self._initialized or self._ml_run is None:
+        raise exceptions.NoActiveRunError(
+            "No active ML run found. Please initialize an ML run before"
+            " updating auto_capture_settings."
+        )
+      if (
+          self._ml_run.metric_only_run
+          and validated_settings is not None
+          and validated_settings.enabled
+      ):
+        raise exceptions.MLRunConfigurationError(
+            "auto_capture_settings cannot be enabled when"
+            " metric_only_run=True. Automatic profile capture requires the"
+            " XProf profiling tool."
+        )
+      if not _should_write_to_control_plane(self._ml_run):
+        logger.info(
+            "Skipping auto_capture_settings update on control plane"
+            " (name=%s): Current host is not the master host.",
+            self._ml_run.name,
+        )
+        self._ml_run.auto_capture_settings = validated_settings
+        return None
+      if self._control_plane_client is None:
+        raise exceptions.ControlPlaneClientNotInitializedError(
+            "Control plane client is not initialized on the master host."
+        )
+      serialized_settings = (
+          validated_settings.to_dict()
+          if validated_settings is not None
+          else None
+      )
+      if serialized_settings is not None and isinstance(
+          auto_capture_settings, Mapping
+      ):
+        for raw_key, raw_val in auto_capture_settings.items():
+          if raw_val is None:
+            # pylint: disable=protected-access
+            camel_key = mlrun_types._AUTO_CAPTURE_CAMEL_CASE_MAP.get(
+                raw_key, raw_key
+            )
+            # pylint: enable=protected-access
+            serialized_settings[camel_key] = None
+      response = self._control_plane_client.update_ml_run(
+          name=self._ml_run.name,
+          auto_capture_settings=serialized_settings,
+          update_mask="auto_capture_settings",
+      )
+      if (
+          validated_settings is not None
+          and serialized_settings
+          and validated_settings.enabled is None
+          and self._ml_run.auto_capture_settings is not None
+          and self._ml_run.auto_capture_settings.enabled is not None
+          and not self._ml_run.auto_capture_settings.enabled
+      ):
+        validated_settings = dataclasses.replace(
+            validated_settings, enabled=False
+        )
+      self._ml_run.auto_capture_settings = validated_settings
+      self._update_ml_run_from_response(response)
+      return response
+
   def clear(self) -> None:
     """Clear the current run state."""
     with self._lock:
@@ -901,6 +1326,10 @@ class GlobalRunManager:
         self._timer_ps_creation.cancel()
         self._timer_ps_creation = None
       self._ps_creation_start_time = None
+      if self._timer_cp_start is not None:
+        self._timer_cp_start.cancel()
+        self._timer_cp_start = None
+      self._cp_start_time = None
       self._run_synced = False
       self._ml_run = None
       self._resource_attributes = None
@@ -1008,3 +1437,13 @@ def ensure_run_synced(
   get_global_run_manager().ensure_run_synced(
       max_attempts=max_attempts, initial_delay_sec=initial_delay_sec
   )
+
+
+def update_auto_capture_settings(
+    auto_capture_settings: (
+        mlrun_types.AutoCaptureSettings | Mapping[str, Any] | None
+    ),
+) -> dict[str, Any] | None:
+  """Update auto_capture_settings on the active MLRun via the global manager."""
+  manager = get_global_run_manager()
+  return manager.update_auto_capture_settings(auto_capture_settings)

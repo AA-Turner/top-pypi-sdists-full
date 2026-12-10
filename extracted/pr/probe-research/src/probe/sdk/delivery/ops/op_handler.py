@@ -402,27 +402,44 @@ def _send_resolving_refs(client, op: dict, body: Any, ack: dict, run_ids: dict[s
 
 _SUMMARY_PATH = re.compile(r"^/v1/projects/[^/]+(?:/experiments/[^/]+)?/summary$")
 _PANE_PATH = re.compile(r"^/v1/projects/[^/]+/panes/[^/]+$")
+_VISUALS_PATH = re.compile(r"^/v1/projects/[^/]+(?:/experiments/[^/]+)?/visuals$")
 
 
 @functools.cache
 def _get_page_rule_codes() -> tuple[tuple[re.Pattern, frozenset[str]], ...]:
     """Per page write route (PUT), the 422 codes that refuse its text alone, so the same text is refused again. Not
-    the ones that read Probe's data, which can pass once queued runs or metrics land: a summary's `series_refused` and
-    `no_chart`, any `visuals_refused` (one code for both kinds), a pane that failed in the browser (its draw reads
+    the ones that read Probe's data (`_get_page_data_codes`), nor a pane that failed in the browser (its draw reads
     data). Lazy: the generated enums stay off the service's start path."""
-    from ....generated.enums import PaneErrorCode, PaneRule, SummaryRefusalCode as Summary
+    from ....generated.enums import PaneErrorCode, PaneRule, SummaryRefusalCode as Summary, VisualsRefusalCode
 
+    # `series_refused` and `no_chart`: a page written wrong (T21); data still on its way is `series_not_known_yet`.
     summary = (Summary.kept_block_missing, Summary.kept_block_reordered, Summary.too_long, Summary.credential_shape,
-               Summary.empty, Summary.page_refused, Summary.script_refused)
+               Summary.empty, Summary.page_refused, Summary.script_refused, Summary.series_refused, Summary.no_chart)
     # `preview_shape`: a `--preview` page that is not one outer <svg viewBox> (static, judged on the HTML alone).
     pane = (PaneErrorCode.pane_refused, PaneRule.preview_shape)
     return ((_SUMMARY_PATH, frozenset(code.value for code in summary)),
-            (_PANE_PATH, frozenset(code.value for code in pane)))
+            (_PANE_PATH, frozenset(code.value for code in pane)),
+            (_VISUALS_PATH, frozenset({VisualsRefusalCode.visuals_refused.value})))
 
 
-def get_page_text_refusal(op: dict, exc: BaseException) -> str | None:
-    """The page rule's code when ``exc`` is Probe refusing a queued page write for its text alone (sent again, the
-    same text is refused again), else None. Judged on this answer: the stamp and the dead letter both read it."""
+@functools.cache
+def _get_page_data_codes() -> tuple[tuple[re.Pattern, frozenset[str]], ...]:
+    """Per page write route (PUT), the 422 codes that read Probe's data, so they can pass once queued runs or metrics
+    land: a summary's `series_not_known_yet` (T21), a visuals list's `visuals_not_known_yet` (#10)."""
+    from ....generated.enums import SummaryRefusalCode as Summary, VisualsRefusalCode
+
+    return ((_SUMMARY_PATH, frozenset({Summary.series_not_known_yet.value})),
+            (_VISUALS_PATH, frozenset({VisualsRefusalCode.visuals_not_known_yet.value})))
+
+
+def get_page_data_refusal(op: dict, exc: BaseException) -> str | None:
+    """The code when ``exc`` is Probe refusing a queued page write for data not landed yet (it may pass later, T19),
+    else None. Its loss counts only once its automatic retries give up (`auto_retries.COUNT_AT_GIVE_UP_KEY`)."""
+    return _get_page_code(op, exc, _get_page_data_codes())
+
+
+def _get_page_code(op: dict, exc: BaseException, routes: tuple[tuple[re.Pattern, frozenset[str]], ...]) -> str | None:
+    """The 422 `code` of ``exc`` on ``op``'s page PUT when ``routes`` lists it for that route, else None."""
     if not isinstance(exc, errors.ValidationError) or errors.get_idempotency_code(exc) is not None:
         return None
     if str(op.get("method")).upper() != "PUT":
@@ -430,11 +447,20 @@ def get_page_text_refusal(op: dict, exc: BaseException) -> str | None:
     detail = exc.detail if isinstance(exc.detail, dict) else {}
     code = detail.get("code")
     path = str(op.get("path") or "").split("?", 1)[0]
-    if not isinstance(code, str) or not any(pattern.match(path) and code in codes
-                                            for pattern, codes in _get_page_rule_codes()):
+    if not isinstance(code, str) or not any(pattern.match(path) and code in codes for pattern, codes in routes):
         return None  # a non-string code (a list) would raise in the set lookup, inside the dead letter
+    return code
+
+
+def get_page_text_refusal(op: dict, exc: BaseException) -> str | None:
+    """The page rule's code when ``exc`` is Probe refusing a queued page write for its text alone (sent again, the
+    same text is refused again), else None. Judged on this answer: the stamp and the dead letter both read it."""
+    code = _get_page_code(op, exc, _get_page_rule_codes())
+    if code is None:
+        return None
     from ....generated.enums import PaneErrorCode, PaneRule
 
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
     violations = detail.get("violations") if isinstance(detail.get("violations"), list) else []
     if any(isinstance(item, dict) and item.get("rule") == PaneRule.failed_in_browser.value for item in violations):
         return None
@@ -500,6 +526,8 @@ def _send_upload(
             # notes now); the op replays as usual.
             span_id=upload.get("span_id"),
             step_index=upload.get("step_index"),
+            coords=upload.get("coords") or None,
+            labels=upload.get("labels") or None,
             **({"direct": True} if direct and upload["anchor"] == "run" else {}),
         )
 

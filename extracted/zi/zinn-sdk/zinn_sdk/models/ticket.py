@@ -10,6 +10,9 @@ from attrs import field as _attrs_field
 
 from ..models.ticket_kind_value import TicketKindValue
 from ..models.ticket_priority import TicketPriority
+from ..models.ticket_rating_type_1 import TicketRatingType1
+from ..models.ticket_rating_type_2_type_1 import TicketRatingType2Type1
+from ..models.ticket_rating_type_3_type_1 import TicketRatingType3Type1
 from ..models.ticket_status import TicketStatus
 from ..types import UNSET, Unset
 
@@ -63,6 +66,8 @@ class Ticket:
             filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement"). Free text from the
             customer's own session, shown to staff as-is; it grants nothing and is never resolved against another tenant's
             data. Null when the ticket was not opened from a product screen.
+        rating (None | TicketRatingType1 | TicketRatingType2Type1 | TicketRatingType3Type1 | Unset): How the customer
+            rated the way it ended.
     """
 
     id: UUID
@@ -86,6 +91,7 @@ class Ticket:
     category: str | Unset = UNSET
     kind: TicketKindValue | Unset = UNSET
     context: None | TicketContextType0 | Unset = UNSET
+    rating: None | TicketRatingType1 | TicketRatingType2Type1 | TicketRatingType3Type1 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -184,6 +190,18 @@ class Ticket:
         else:
             context = self.context
 
+        rating: None | str | Unset
+        if isinstance(self.rating, Unset):
+            rating = UNSET
+        elif isinstance(self.rating, TicketRatingType1):
+            rating = self.rating.value
+        elif isinstance(self.rating, TicketRatingType2Type1):
+            rating = self.rating.value
+        elif isinstance(self.rating, TicketRatingType3Type1):
+            rating = self.rating.value
+        else:
+            rating = self.rating
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -221,6 +239,8 @@ class Ticket:
             field_dict["kind"] = kind
         if context is not UNSET:
             field_dict["context"] = context
+        if rating is not UNSET:
+            field_dict["rating"] = rating
 
         return field_dict
 
@@ -401,6 +421,41 @@ class Ticket:
 
         context = _parse_context(d.pop("context", UNSET))
 
+        def _parse_rating(
+            data: object,
+        ) -> None | TicketRatingType1 | TicketRatingType2Type1 | TicketRatingType3Type1 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_1 = TicketRatingType1(data)
+
+                return rating_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_2_type_1 = TicketRatingType2Type1(data)
+
+                return rating_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_3_type_1 = TicketRatingType3Type1(data)
+
+                return rating_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | TicketRatingType1 | TicketRatingType2Type1 | TicketRatingType3Type1 | Unset, data)
+
+        rating = _parse_rating(d.pop("rating", UNSET))
+
         ticket = cls(
             id=id,
             org_id=org_id,
@@ -423,6 +478,7 @@ class Ticket:
             category=category,
             kind=kind,
             context=context,
+            rating=rating,
         )
 
         ticket.additional_properties = d

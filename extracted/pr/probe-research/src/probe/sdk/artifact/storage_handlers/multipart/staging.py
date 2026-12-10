@@ -9,7 +9,7 @@ from typing import Any
 
 from .... import errors
 from .....foundation.durable.durable import file_lock, fsync_directory, try_clone
-from probe.sdk.artifact.storage_handlers.multipart.queue import _live_op_ids, list_letters_waiting_for_run
+from probe.sdk.artifact.storage_handlers.multipart.queue import _live_op_ids, list_letters, list_letters_waiting_for_run
 #: An orphaned staged copy (its op gone) is kept this long before gc.
 _ORPHAN_GRACE_SECONDS = 3600
 
@@ -56,12 +56,16 @@ def _floor(journal: Any) -> int:
 
 
 def _pinned(journal: Any, directory: Path) -> tuple[int, int]:
-    """(bytes, count) of the staged copies of uploads still queued."""
+    """(bytes, count) of the staged copies of uploads still queued (`<op id>.src`, or a rename's `<op id>.<tag>.src`)."""
     live = _live_op_ids(journal)
     total = count = 0
-    for op_id in live:
+    try:
+        names = [name for name in os.listdir(directory) if name.endswith(".src") and name.split(".", 1)[0] in live]
+    except OSError:
+        return 0, 0
+    for name in names:
         try:
-            total += (directory / f"{op_id}.src").stat().st_size
+            total += (directory / name).stat().st_size
             count += 1
         except OSError:
             continue
@@ -72,14 +76,19 @@ class StageRefused(Exception):
     """Could not stage within the budget; the caller records a reference row and warns."""
 
 
-def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True) -> dict:
+def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True, can_link: bool = True,
+          staged_name: str | None = None) -> dict:
     """Make the immutable copy the upload reads. Returns the op's ``multipart`` staging
     fields; raises `StageRefused` with the reason.
 
     ``allow_copy=False`` refuses rather than copy: output capture stages at run close
-    on the caller's thread, where a gigabyte cross-filesystem copy has no deadline (D18); it keeps a pointer."""
+    on the caller's thread, where a gigabyte cross-filesystem copy has no deadline (D18); it keeps a pointer.
+    ``can_link=False`` never hardlinks: a private copy (reflink or copy) the caller's later writes cannot change,
+    for bytes whose digest is pinned (`probe outbox rename`). ``staged_name``: the copy's file name stem when not
+    ``op_id`` (`<op id>.<tag>`: a renamed letter keeps its op id, and `<op id>.src` may be the copy it is staged from)."""
     directory = _private(staged_dir(journal))
-    dest = directory / f"{op_id}.src"
+    stem = staged_name or op_id
+    dest = directory / f"{stem}.src"
     size = os.stat(src).st_size
     floor = _floor(journal)
     free = _free_bytes(directory)
@@ -93,9 +102,11 @@ def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True) -> dic
         )
     mode = "hardlink"
     try:
+        if not can_link:
+            raise OSError("a private copy is asked for")
         os.link(src, dest)
     except OSError:
-        temporary = directory / f".{op_id}.tmp"
+        temporary = directory / f".{stem}.tmp"
         temporary.unlink(missing_ok=True)
         try:
             if try_clone(src, str(temporary)):
@@ -109,6 +120,8 @@ def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True) -> dic
                 shutil.copyfile(src, temporary)
                 mode = "copy"
             os.chmod(temporary, 0o600)
+            with open(temporary, "rb+") as handle:  # its bytes durable before its name (as `snapshot_file`)
+                os.fsync(handle.fileno())
             os.replace(temporary, dest)
         finally:
             temporary.unlink(missing_ok=True)
@@ -124,7 +137,8 @@ def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True) -> dic
 def gc_staging(journal: Any, *, now: float | None = None) -> int:
     """Delete staged files nothing will read: a copy whose op is gone and a kill-cut
     partial (``.<op>.tmp``), once `_ORPHAN_GRACE_SECONDS` old. A LIVE op's copy is
-    left (the op gives up after 7 days, `advance`). Ages by ctime (a hardlink's
+    left: the op gives up 7 days after its first create (`get_ttl_start`), and one never
+    sent keeps it until it is sent or dead-lettered. Ages by ctime (a hardlink's
     mtime is its source's). Returns how many went."""
     directory = staged_dir(journal)
     try:
@@ -135,21 +149,44 @@ def gc_staging(journal: Any, *, now: float | None = None) -> int:
     # Under the queue's append lock, as `outbox/held` moves an op between ops/ and held/: a move
     # between this scan's two listings would read as no op at all and lose the copy (R9).
     with file_lock(Path(journal.dir) / ".append.lock"):
-        return _remove_unread(directory, names, _live_op_ids(journal) | _list_kept_for_their_run(journal, now), now)
+        kept = _live_op_ids(journal) | _list_kept_for_their_run(journal, now) | _list_renames_stopped(journal)
+        return _remove_unread(directory, names, kept, now)
+
+
+def _list_renames_stopped(journal: Any) -> set[str]:
+    """Op ids of letters in `multipart/failed/` a stopped `probe outbox rename` owns (`RENAME_PENDING_KEY`): the copy
+    it staged is what the next rename sends, its file perhaps gone since."""
+    from probe.sdk.delivery.ops.ops import RENAME_PENDING_KEY
+
+    return {str(op.get("op_id")) for _path, op in list_letters(journal) if RENAME_PENDING_KEY in op}
 
 
 def _list_kept_for_their_run(journal: Any, now: float) -> set[str]:
     """Op ids set aside with their deferred run's refused create (`list_letters_waiting_for_run`) whose copy is kept:
-    only within `STAGED_TTL_SECONDS` of staging, the limit `advance` holds a queued op to, and while the run is not
-    discarded (`CREATE_DISCARDED_KEY`). Past either nothing would send the copy, so it goes (#6897 F1)."""
+    only within `STAGED_TTL_SECONDS` of `_get_kept_since`, the limit `advance` holds a queued op to, and while the run
+    is not discarded (`CREATE_DISCARDED_KEY`). Past either nothing would send the copy, so it goes (#6897 F1)."""
     from probe.sdk.artifact.storage_handlers.multipart.multipart import STAGED_TTL_SECONDS  # call time: it imports this
     from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY
 
     return {
         str(op.get("op_id")) for _path, op in list_letters_waiting_for_run(journal)
         if not op.get(CREATE_DISCARDED_KEY)
-        and now - float((op.get("multipart") or {}).get("staged_at") or 0) < STAGED_TTL_SECONDS
+        and now - _get_kept_since(op.get("multipart") or {}) < STAGED_TTL_SECONDS
     }
+
+
+def get_ttl_start(state: dict) -> float | None:
+    """When an upload's `STAGED_TTL_SECONDS` starts: the server first took it (#33), not its staging, so a run that
+    lands a week late still sends its bytes. An upload an older release started: its staging. None: not sent yet."""
+    if state.get("first_send_at") is not None:
+        return float(state["first_send_at"])
+    return float(state.get("staged_at") or 0) if state.get("upload_id") else None
+
+
+def _get_kept_since(state: dict) -> float:
+    """A set-aside copy's start: its TTL's, or its staging when never sent (nothing else would end it, #6897 F1)."""
+    started = get_ttl_start(state)
+    return float(state.get("staged_at") or 0) if started is None else started
 
 
 def _remove_unread(directory: Path, names: list, live: set, now: float) -> int:
@@ -186,9 +223,23 @@ def release_staged(state: dict) -> None:
     Path(path).unlink(missing_ok=True)
 
 
+class StagedChanged(errors.ValidationError):
+    """A HARDLINKED staged copy changed: the caller rewrote its file in place. Still a 422 for old callers; the queued
+    upload's drain skips it for a newer version, or restarts from the newest bytes (newest wins, DESIGN.md)."""
+
+
+def get_staged_identity(state: dict) -> dict | None:
+    """The staged copy's identity now, or None when it is gone."""
+    try:
+        return _identity(os.stat(state["staged_path"]))
+    except OSError:
+        return None
+
+
 def _check_staged(state: dict) -> None:
     """The staged copy is unchanged, or nothing more is sent (permanent: the drain records a reference row).
-    A fenced caller's drain reads only a copy staged in its outbox (H1, `need_staged_bytes`)."""
+    A changed hardlink raises `StagedChanged`; a reflink or copy is private, so a change there is corruption, and the
+    sync door (``none``) has its caller waiting. A fenced caller's drain reads only a copy staged in its outbox (H1)."""
     from probe.sdk.delivery.journal.uploads import need_staged_bytes
 
     need_staged_bytes(state["staged_path"])
@@ -199,7 +250,8 @@ def _check_staged(state: dict) -> None:
             "the staged copy of this artifact is gone", status=422
         ) from None
     if _identity(st) != state["identity"]:
-        raise errors.ValidationError(
+        changed = StagedChanged if state.get("stage_mode") == "hardlink" else errors.ValidationError
+        raise changed(
             "the staged copy of this artifact changed while it was uploading (a hardlink "
             "shares the file the program rewrote in place); nothing more is sent",
             status=422,

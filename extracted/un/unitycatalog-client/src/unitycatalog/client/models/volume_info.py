@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
 from unitycatalog.client.models.volume_type import VolumeType
@@ -28,6 +28,7 @@ class VolumeInfo(BaseModel):
     """
     VolumeInfo
     """ # noqa: E501
+    browse_only: Optional[StrictBool] = Field(default=None, description="True when the response contains only discovery metadata authorized by BROWSE.")
     catalog_name: Optional[StrictStr] = Field(default=None, description="The name of the catalog where the schema and the volume are")
     schema_name: Optional[StrictStr] = Field(default=None, description="The name of the schema where the volume is")
     name: Optional[StrictStr] = Field(default=None, description="The name of the volume")
@@ -41,7 +42,7 @@ class VolumeInfo(BaseModel):
     volume_type: Optional[VolumeType] = None
     storage_location: Optional[StrictStr] = Field(default=None, description="The storage location of the volume")
     full_name: Optional[StrictStr] = Field(default=None, description="Full name of volume, in form of __catalog_name__.__schema_name__.__volume_name__.")
-    __properties: ClassVar[List[str]] = ["catalog_name", "schema_name", "name", "comment", "owner", "created_at", "created_by", "updated_at", "updated_by", "volume_id", "volume_type", "storage_location", "full_name"]
+    __properties: ClassVar[List[str]] = ["browse_only", "catalog_name", "schema_name", "name", "comment", "owner", "created_at", "created_by", "updated_at", "updated_by", "volume_id", "volume_type", "storage_location", "full_name"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -94,6 +95,7 @@ class VolumeInfo(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "browse_only": obj.get("browse_only"),
             "catalog_name": obj.get("catalog_name"),
             "schema_name": obj.get("schema_name"),
             "name": obj.get("name"),

@@ -48,11 +48,12 @@ DOT = base64.b64decode(
 )
 PICTURE = {"name": "dot.png", "mimeType": "image/png", "buffer": DOT}
 CODE = "def hello():\n    return 'hi'"
+# No language named, though highlight.js would guess one: stays plain.
+GUESSED = "function add(a, b) {\n  return a + b;\n}"
 ANSWER = (
     "Here:\n\n"
     f"```python\n{CODE}\n\n\n```\n\n"
-    # No language, and none highlight.js can place: `language-undefined`.
-    "```\nlorem ipsum dolor\n```\n\n"
+    f"```\n{GUESSED}\n```\n\n"
     "```mermaid\nthis is not a diagram at all\n```\n"
 )
 
@@ -92,30 +93,45 @@ def test_a_code_block_names_its_language_and_copies_its_code(
     expect(blocks).to_have_count(3)
     python, plain, mermaid = blocks.nth(0), blocks.nth(1), blocks.nth(2)
     expect(python.locator(".lv-code-lang")).to_have_text("python")
-    copy = python.locator("button.lv-btn-copy-code")  # its name turns to "Copied!"
-    expect(copy).to_have_text("Copy")
+    # An icon: its words are the tooltip and the name, never shown text.
+    copy = python.get_by_role("button", name="Copy", exact=True)
     expect(copy).to_have_attribute("title", "Copy")
+    expect(copy).to_have_text("")
     expect(plain.get_by_role("button", name="Copy")).to_have_count(1)
-    expect(plain.locator("code")).to_have_class(re.compile(r"\blanguage-undefined\b"))
+    # Named, it is highlighted; unnamed, it stays plain text, unlabelled —
+    # highlight.js would guess a language for it (JavaScript), often wrongly.
+    expect(python.locator(".hljs-keyword").first).to_have_text("def")
+    expect(plain.locator("code")).not_to_have_class(re.compile(r"\b(hljs|language-)"))
+    expect(plain.locator("code [class^='hljs-']")).to_have_count(0)
     expect(plain.locator(".lv-code-lang")).to_have_count(0)
+    # With no label there is no header row: the code starts by the Copy icon,
+    # beside it, never under it.
+    gap = plain.evaluate(
+        """pre => {
+          const code = pre.querySelector('code').getBoundingClientRect();
+          const icon = pre.querySelector('.lv-btn-copy-code').getBoundingClientRect();
+          return { above: code.top - icon.top, clear: icon.left - code.right };
+        }"""
+    )
+    assert gap["above"] < 8 and gap["clear"] >= 0, gap
     # A mermaid source is a diagram (here one that does not parse, so its
     # source stays on the page): no language, no Copy.
     expect(mermaid).to_contain_text("this is not a diagram at all")
     expect(mermaid.locator(".lv-code-lang")).to_have_count(0)
     expect(mermaid.get_by_role("button")).to_have_count(0)
-    copy.click()
-    expect(copy).to_have_class(COPIED)
-    expect(copy).to_have_text("Copied!")
-    # The code alone, its trailing blank lines dropped; neither the label
-    # nor the button's own text.
+    button = python.locator("button.lv-btn-copy-code")
+    button.click()
+    expect(button).to_have_class(COPIED)
+    expect(button).to_have_attribute("aria-label", "Copied!")
+    # The code alone, its trailing blank lines dropped; not the label.
     assert clipboard(page) == CODE
     # And back, a moment later.
-    expect(copy).not_to_have_class(COPIED)
-    expect(copy).to_have_text("Copy")
+    expect(button).not_to_have_class(COPIED)
+    expect(button).to_have_attribute("aria-label", "Copy")
     plain.get_by_role("button", name="Copy").click()
     page.wait_for_function(
         "(want) => navigator.clipboard.readText().then((t) => t === want)",
-        arg="lorem ipsum dolor",
+        arg=GUESSED,
     )
 
 

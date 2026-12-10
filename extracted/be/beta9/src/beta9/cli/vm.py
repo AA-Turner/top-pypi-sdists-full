@@ -877,16 +877,63 @@ def remove_vm(service, names):
     is_flag=True,
     help="Clone live RAM directly from a running or paused VM.",
 )
+@click.option(
+    "--request-id",
+    type=click.UUID,
+    help="Reuse a UUID to retry forking safely.",
+)
+@click.option(
+    "--volumes",
+    "volume_policy",
+    type=click.Choice(["share", "omit", "reject"]),
+    help="Handle attached workspace volumes: share, omit, or reject.",
+)
+@click.option(
+    "--secret",
+    "secrets",
+    multiple=True,
+    metavar="NAME",
+    help="Runtime secret for the fork. Repeatable and replaces inherited secrets.",
+)
+@click.option(
+    "--no-secrets",
+    is_flag=True,
+    help="Give the fork no runtime secrets.",
+)
 @click.option("--json", "as_json", is_flag=True)
 @extraclick.pass_service_client
-def fork_vm(service, source, name, as_json, cpu_tier, memory):
+def fork_vm(
+    service,
+    source,
+    name,
+    as_json,
+    cpu_tier,
+    memory,
+    request_id=None,
+    volume_policy=None,
+    secrets=(),
+    no_secrets=False,
+):
     """Create an independent VM from a VM or snapshot."""
+    if secrets and no_secrets:
+        raise click.UsageError("Choose --secret or --no-secrets, not both.")
+    options = {}
+    if request_id is not None:
+        options["request_id"] = str(request_id)
+    if volume_policy is not None:
+        options["volume_policy"] = volume_policy
+    if secrets or no_secrets:
+        options["secrets"] = [] if no_secrets else list(secrets)
     with _progress("Forking VM", "VM ready", as_json):
         snapshots = VM(_service=service)._api("GET", "/artifacts/snapshot")
         if any(item["id"] == source for item in snapshots):
-            vm = VM(name, snapshot=source, cpu_tier=cpu_tier, _service=service).create()
+            if memory or volume_policy is not None:
+                raise click.UsageError(
+                    "--memory and --volumes apply when forking a VM, not a snapshot."
+                )
+            vm = VM(name, snapshot=source, cpu_tier=cpu_tier, _service=service, **options).create()
         else:
-            vm = _vm(service, source).fork(name, cpu_tier=cpu_tier, memory=memory)
+            vm = _vm(service, source).fork(name, cpu_tier=cpu_tier, memory=memory, **options)
         _ready(vm)
     _show(vm.info, as_json)
 

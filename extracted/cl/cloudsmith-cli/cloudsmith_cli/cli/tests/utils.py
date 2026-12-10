@@ -1,0 +1,12 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+
+def random_str():
+    """Return a random string."""
+    return "cli-test-" + str(uuid4())
+
+
+def random_bool():
+    """Return a random bool."""
+    return datetime.now(tz=UTC).microsecond % 2 == 0

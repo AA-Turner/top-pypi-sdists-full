@@ -12,12 +12,13 @@ from typing_extensions import TypedDict
 
 from langgraph_api import config as api_config
 from langgraph_api.auth.noop import UnauthenticatedUser
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
 from langgraph_api.graph import (
     GRAPHS,
     get_assistant_id,
     inject_current_dd_trace_context,
 )
+from langgraph_api.grpc.ops import Runs, Threads
+from langgraph_api.harness.graph import is_harness_graph
 from langgraph_api.otel_context import inject_current_trace_context
 from langgraph_api.schema import (
     All,
@@ -40,11 +41,6 @@ from langgraph_api.utils.headers import get_configurable_headers
 from langgraph_api.utils.uuids import uuid7
 from langgraph_api.validation import strip_reserved
 from langgraph_api.webhook import validate_or_drop_webhook
-
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Runs
-else:
-    from langgraph_runtime.ops import Runs
 
 if TYPE_CHECKING:
     from starlette.authentication import BaseUser
@@ -187,6 +183,18 @@ def assign_defaults(
     return stream_mode, multitask_strategy, prevent_insert_if_inflight
 
 
+async def refuse_harness_rollback(thread_id: UUID | str) -> None:
+    """Rollback isn't supported on harness threads: the agent program's own
+    session can't be reset to before the run."""
+    if is_harness_graph(await Threads.get_graph_id(thread_id)):
+        await Threads.get(None, thread_id, read_mask_paths=[])
+        raise HTTPException(
+            status_code=409,
+            detail=f"Thread '{thread_id}' runs an agent program, whose runs can't be"
+            " rolled back. Interrupt the run instead.",
+        )
+
+
 async def create_valid_run(
     conn: AsyncConnectionProto,
     thread_id: str | None,
@@ -225,6 +233,8 @@ async def create_valid_run(
     stream_mode, multitask_strategy, prevent_insert_if_inflight = assign_defaults(
         payload
     )
+    if multitask_strategy == "rollback" and thread_id_ is not None:
+        await refuse_harness_rollback(thread_id_)
     # assign custom headers and checkpoint to config
     config = payload.get("config") or {}
     context = payload.get("context") or {}

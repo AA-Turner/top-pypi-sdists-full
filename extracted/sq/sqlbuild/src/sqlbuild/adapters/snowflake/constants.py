@@ -31,6 +31,10 @@ USAGE_UNAVAILABLE_REASON: str = (
 )
 CHAINS_NOT_FOLLOWED_NOTICE: str = "view chains not followed: grant SNOWFLAKE.OBJECT_VIEWER"
 SQLBUILD_QUERY_TAG_FRAGMENT: str = f'"app":"{SQLBUILD_QUERY_TAG_APP}"'
+SQLBUILD_RESOURCE_TAG_FRAGMENT: str = '"resource_type":'
+SESSION_PARAMETERS_KEY: str = "session_parameters"
+QUERY_TAG_PARAMETER: str = "QUERY_TAG"
+QUERY_TAG_CHARACTERS: int = 2_000
 _CLONE_IDENTIFIER: str = r'("[^"]*"|[A-Za-z_][A-Za-z0-9_$]*)'
 _CLONE_NAME: str = _CLONE_IDENTIFIER + r"(\s*\.\s*" + _CLONE_IDENTIFIER + r"){0,2}"
 _LEADING_COMMENTS: str = "(\\s|--[^\n]*\n|//[^\n]*\n|/\\*([^*]|\\*+[^*/])*\\*+/)*"
@@ -89,3 +93,10 @@ LIST_PRICES: dict[str, tuple[str, str, str]] = {
     "AZURE_JAPANEAST": ("2.85", "4.30", "5.70"),
     "GCP_US_CENTRAL1": ("2.00", "3.00", "4.00"),
 }
+RUN_QUERIES_SQL: str = (
+    "SELECT QUERY_ID FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY_BY_USER("
+    "USER_NAME => CURRENT_USER(), RESULT_LIMIT => 1000)) "
+    "WHERE EXECUTION_STATUS IN ('RUNNING', 'QUEUED', 'RESUMING_WAREHOUSE', 'BLOCKED') "
+    "AND CONTAINS(QUERY_TAG, {needle})"
+)
+CANCEL_QUERY_SQL: str = "SELECT SYSTEM$CANCEL_QUERY({query_id})"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -10,6 +10,10 @@ from attrs import field as _attrs_field
 
 from ..models.uptime_incident_reason import UptimeIncidentReason
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.uptime_incident_story import UptimeIncidentStory
+
 
 T = TypeVar("T", bound="UptimeIncident")
 
@@ -30,6 +34,9 @@ class UptimeIncident:
             locations agreed on.
         escalated_at (datetime.datetime | None | Unset): ANS-123 slice 4: when this outage was escalated to the
             monitor's escalation destinations; null if it never was. An outage escalates at most once.
+        story (UptimeIncidentStory | Unset): P7-259: the plain account of this outage, built only from recorded facts.
+            Each step is `{code, at, params}`; the client renders the sentence for `code` in the customer's language. No
+            supplier is ever named (vantages are a count).
     """
 
     id: UUID
@@ -40,6 +47,7 @@ class UptimeIncident:
     detail: str | Unset = UNSET
     confirmed_by: list[str] | Unset = UNSET
     escalated_at: datetime.datetime | None | Unset = UNSET
+    story: UptimeIncidentStory | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +85,10 @@ class UptimeIncident:
         else:
             escalated_at = self.escalated_at
 
+        story: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.story, Unset):
+            story = self.story.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -96,11 +108,15 @@ class UptimeIncident:
             field_dict["confirmed_by"] = confirmed_by
         if escalated_at is not UNSET:
             field_dict["escalated_at"] = escalated_at
+        if story is not UNSET:
+            field_dict["story"] = story
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_incident_story import UptimeIncidentStory  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -155,6 +171,13 @@ class UptimeIncident:
 
         escalated_at = _parse_escalated_at(d.pop("escalated_at", UNSET))
 
+        _story = d.pop("story", UNSET)
+        story: UptimeIncidentStory | Unset
+        if isinstance(_story, Unset):
+            story = UNSET
+        else:
+            story = UptimeIncidentStory.from_dict(_story)
+
         uptime_incident = cls(
             id=id,
             started_at=started_at,
@@ -164,6 +187,7 @@ class UptimeIncident:
             detail=detail,
             confirmed_by=confirmed_by,
             escalated_at=escalated_at,
+            story=story,
         )
 
         uptime_incident.additional_properties = d

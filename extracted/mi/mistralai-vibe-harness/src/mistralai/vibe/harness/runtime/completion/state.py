@@ -1,14 +1,15 @@
 """Serializable model-input state used to apply revisioned Core updates."""
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, JsonValue, field_validator
+from pydantic import Field, JsonValue, TypeAdapter, field_validator, model_validator
 
 from ...core import protocol as core_protocol
 from ..model import RuntimeModel
 from .connector_references import MountedConnector
+from .models import CompletionToolDefinition
 from .profile import (
     CatalogueEntry,
     InputModality,
@@ -67,12 +68,33 @@ class CompletionHistoryPrefix(RuntimeModel):
     sha256: Annotated[str, Field(min_length=1)]
 
 
+# How one model call handles `request.tools` against the completion history sequence:
+# - "store": `request.tools` travels inline and the activity appends a tool-catalog snapshot.
+# - "read": `request.tools` is omitted and the activity restores it from `base`.
+type CompletionToolCatalogAction = Literal["store", "read"]
+
+
 class CompletionHistoryHead(RuntimeModel):
     """The model messages a Session stored outside its state, up to one Core message revision."""
 
     ref: CompletionHistoryRef
     revision: Annotated[int, Field(ge=0)]
     prefix: CompletionHistoryPrefix | None = Field(default=None, exclude_if=_unset)
+    tool_catalog_sha256: Annotated[str, Field(min_length=1)] | None = Field(
+        default=None, exclude_if=_unset
+    )
+
+
+class StoredToolCatalogRecord(RuntimeModel):
+    """Tagged tool catalog snapshot stored inside a completion history sequence."""
+
+    type: Literal["tool_catalog"] = "tool_catalog"
+    tools: list[CompletionToolDefinition]
+
+
+STORED_COMPLETION_HISTORY_RECORD_ADAPTER: TypeAdapter[
+    core_protocol.Message | StoredToolCatalogRecord
+] = TypeAdapter(core_protocol.Message | StoredToolCatalogRecord)
 
 
 class CompletionHistoryRequest(RuntimeModel):
@@ -93,6 +115,13 @@ class CompletionHistoryRequest(RuntimeModel):
     sequence_key: str
     # False for messages that do not continue the history (e.g. compaction).
     append: bool
+    tool_catalog: CompletionToolCatalogAction | None = Field(default=None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def _validate_tool_catalog(self) -> Self:
+        if self.tool_catalog == "read" and self.base is None:
+            raise ValueError("tool_catalog='read' requires a base head")
+        return self
 
 
 class CompletionCatalogueSnapshot(RuntimeModel):
@@ -163,11 +192,14 @@ class CompletionCatalogueSnapshot(RuntimeModel):
 
 
 __all__ = [
+    "STORED_COMPLETION_HISTORY_RECORD_ADAPTER",
     "CompletionCatalogueSnapshot",
     "CompletionHistoryHead",
     "CompletionHistoryMode",
     "CompletionHistoryPrefix",
     "CompletionHistoryRef",
     "CompletionHistoryRequest",
+    "CompletionToolCatalogAction",
     "ModelInputCache",
+    "StoredToolCatalogRecord",
 ]

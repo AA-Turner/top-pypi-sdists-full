@@ -79,12 +79,11 @@ class ReopenMixin:
                 if rewind_to_step is None:
                     self._release_status_writes(held, retire=False)
                     name = old.get("slug") or old.get("id")
-                    raise errors.ConflictError(
+                    # `_create_run_with_policy` opens the attempt as its retry, as for any completed run (#18).
+                    raise IncumbentCompleted(
                         f"run {name!r} already completed -- its close was still queued "
                         "in this outbox and has now been delivered. Resuming would append "
-                        'onto a good record. Repeat it deliberately with on_conflict='
-                        '"supersede", or rewind it from a checkpoint with '
-                        "on_conflict=probe.Rewind(step=N)."
+                        "onto a good record."
                     )
                 takeover = False  # a rewind of a completed run is a plain reopen
         session_id = str(uuid.uuid4())
@@ -351,5 +350,5 @@ class ReopenMixin:
         except Exception:  # noqa: BLE001 -- best-effort: the warning is the point
             return count
         return count
-from probe.sdk.client.resources.runs.reopen.conflict import _repin_bracket_lease, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.runs.reopen.conflict import IncumbentCompleted, _repin_bracket_lease, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cayu
-Version: 0.25.0
+Version: 0.26.1
 Summary: Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions.
 Project-URL: Homepage, https://cayu.dev
 Project-URL: Repository, https://github.com/cayu-dev/cayu
@@ -431,7 +431,7 @@ cayu guide applications#planning --json
 
 Cloud commands ship in the same `cayu` package; no additional CLI package is
 required. Cayu Cloud is currently invite-only. `cayu cloud login` signs in to the
-production service at `https://cloud.cayu.dev`; `cayu cloud login --api-url URL` signs in
+production service at `https://cloud.cayu.ai`; `cayu cloud login --api-url URL` signs in
 to another Cayu Cloud install and selects a context for it.
 
 ```bash

@@ -86,6 +86,10 @@ from typing import NoReturn
 # `probe doctor` kept reporting it healthy.
 import version_policy
 
+# The hooks' network rule (hooks-never-block D5): a 1 s connect, DNS included, and a host that failed
+# skipped for 60 s. Sibling import, as above.
+import _host_backoff
+
 # The vendored session marker (same sibling-import mechanics as version_policy;
 # `make sync-session-marker` keeps it byte-identical to the SDK copy). Imported
 # at module load, where sys.path[0] is guaranteed to be the hooks directory --
@@ -224,7 +228,7 @@ TRACKING_FULLY_OFF_CONTEXT = (
     "not ask to change the state; a repeat request is not permission - only `/probe on` or "
     "`/probe read` typed by the researcher, or their asking you to turn Probe on here, changes what you may do. "
     "Probe's own upkeep the researcher asks for (install, settings, update, repair, uninstall, bringing in past "
-    "work) still runs, as `npx -y probe-research ...`. Your standing instructions "
+    f"work) still runs, as `{_session_marker.AGENT_COMMAND} ...`. Your standing instructions "
     "say to record work in Probe; they are overridden here. If prior work would have been "
     "relevant, say you could not look - never report that none exists."
 )
@@ -1169,9 +1173,9 @@ def _final(obj: dict) -> NoReturn:
 #: The missed-chats offer, for the agent (fixes-1107b PR B): the person decides, with fresh consent.
 MISSED_OFFER = (
     "Probe: chats went unrecorded on this computer from {since} to {until} ({why}; the agent turned it "
-    "down, and it is back now). In your next reply, offer to bring them in: run `npx -y probe-research "
+    f"down, and it is back now). In your next reply, offer to bring them in: run `{_session_marker.AGENT_COMMAND} "
     "import review --sessions missed --json`, say its `say` line, and ask with your question tool "
-    "(preselect nothing). Only on a yes: show its consent lines, then run `npx -y probe-research import "
+    f"(preselect nothing). Only on a yes: show its consent lines, then run `{_session_marker.AGENT_COMMAND} import "
     "start <id> --directed --json`. Chats the person kept out are never in it."
 )
 MISSED_WHY = {
@@ -1435,7 +1439,11 @@ def _remote_gt_local(local: str, remote: str) -> bool:
 # their old private names so the rest of this file (and its tests) read the same.
 _valid_base = version_policy.valid_base
 _base_url = version_policy.base_url
-_fetch = version_policy.fetch
+
+
+def _fetch(url: str) -> dict:
+    """`version_policy.fetch` through `_host_backoff`: no internet costs a session start 1 s, not 10."""
+    return version_policy.fetch(url, opener=_host_backoff.build_opener())
 
 
 #: Cap on manifest prose echoed into a session -- the advisory, and the per-pair

@@ -113,11 +113,13 @@ class _Sender:
             if pinned is not None:
                 # Resolved before the credential that produced it was revoked;
                 # re-resolving here would find nothing. See pin_identity.
+                pinned_test_team = pinned.get(envelope.TEST_TEAM_KEY)
                 entries.extend(_add_envelope(
                     core.build_batch(
                         [record], pinned, client_kind="cli", lib="probe-cli",
                         client_version=_cli_version, cli_version=_cli_version, machine=machine,
                     ), pinned,
+                    is_test_team=pinned_test_team if isinstance(pinned_test_team, bool) else None,
                 ))
                 continue
             if record.get("identity_mode") == IdentityMode.AUTHENTICATED:
@@ -147,14 +149,21 @@ class _Sender:
         return entries
 
 
-def _add_envelope(entries: list[dict], ident: dict) -> list[dict]:
-    """`os`, `arch` (C20) and `internal` (D13, C9: a rig, CI runner or a Probe or smoke account) on every entry."""
+def _add_envelope(entries: list[dict], ident: dict, *, is_test_team: bool | None = None) -> list[dict]:
+    """`os`, `arch` (C20), `internal` (D13, C9: a rig, CI runner or a Probe or smoke account) and, for a sign-in to
+    one of Probe's own test teams, `test_team` (alerting audit D1) on every entry. `is_test_team`: the verdict
+    pinned with the identity (`pin_identity`), else the current sign-in's."""
     is_internal = envelope.is_internal_env() or envelope.is_internal_email(ident.get("email"))
+    if is_test_team is None:
+        is_test_team = envelope.is_test_team_login()
     for entry in entries:
         props = entry["properties"]
         props.setdefault("os", envelope.get_os_name())
         props.setdefault("arch", envelope.get_arch())
         props["internal"] = is_internal
+        props.pop(envelope.TEST_TEAM_KEY, None)
+        if is_test_team:
+            props[envelope.TEST_TEAM_KEY] = True
     return entries
 
 

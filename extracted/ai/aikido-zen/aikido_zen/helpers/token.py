@@ -3,6 +3,8 @@ Helper module for token
 """
 
 import os
+import re
+from aikido_zen.helpers.logging import logger
 
 
 class Token:
@@ -23,10 +25,16 @@ def get_token_from_env():
     """
     Fetches the token from the env variable "AIKIDO_TOKEN"
     """
-    aikido_token_env = os.getenv("AIKIDO_TOKEN")
-    if aikido_token_env is not None:
-        return Token(aikido_token_env)
-    return None
+    aikido_token_env = os.getenv("AIKIDO_TOKEN", "").strip()
+    if not aikido_token_env:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", aikido_token_env):
+        logger.warning(
+            "You supplied an invalid AIKIDO_TOKEN, so Zen will not report to Aikido. "
+            "Please check that it matches the token in your Zen app settings (AIK_RUNTIME_...)."
+        )
+        return None
+    return Token(aikido_token_env)
 
 
 def extract_region_from_token(token):

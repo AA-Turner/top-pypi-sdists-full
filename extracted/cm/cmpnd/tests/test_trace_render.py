@@ -358,15 +358,11 @@ def test_handle_show_arrivals_is_a_rendering_choice_not_a_request_change(capsys)
             self.calls.append((path, kw))
             return self.resp
 
-    client = _Recording(
-        {
-            "trace": _trace(start_time=_STARTED, created_at=_ARRIVED),
-            "spans": [_span("root", None, start=_STARTED, created_at=_ARRIVED)],
-        }
-    )
+    root = _span("root", None, start=_STARTED, created_at=_ARRIVED)
+    client = _Recording({**_trace(start_time=_STARTED, created_at=_ARRIVED), "spans": [{**root, "children": []}]})
     args = SimpleNamespace(id="x", tree=True, timeline=False, notebook=False, arrivals=True)
     assert traces.handle_show(client, args) is None
-    assert client.calls == [("/api/v1/traces/x", {})]
+    assert client.calls == [("/api/v1/traces/x/tree", {})]
     assert "+3.5s" in capsys.readouterr().out
 
 

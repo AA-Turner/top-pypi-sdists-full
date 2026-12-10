@@ -148,6 +148,7 @@ class ScheduleController(BaseController):
             workload_type=Workload.SCHEDULED_JOBS,
             compute_config_id=schedule_config.compute_config_id,
             log=self.log,
+            project_id=schedule_config.project_id,
         )
 
         return schedule_config

@@ -386,6 +386,40 @@ def test_a_sender_whose_loop_cannot_be_built_never_holds_up_the_caller() -> None
     )
 
 
+def test_a_trace_that_finishes_while_the_sender_thread_starts_leaves_at_once() -> None:
+    """A finished trace wakes its lane, and the sender thread starts on a process's
+    first record. A trace that finished before the thread's loop ran found no loop to
+    wake, so it waited out the flush interval. Its lane's task now runs a turn at once
+    when a wake came before the task existed, as it does for a flush."""
+    out = _run(
+        """
+        from cmpnd_ingest import sender
+        from cmpnd_ingest.exporter_http import BatchExporter
+
+        real_loop = sender._new_event_loop
+        finished = threading.Event()
+
+        def held_loop():
+            # The sender thread builds its loop only once the trace has finished.
+            finished.wait(10.0)
+            return real_loop()
+
+        sender._new_event_loop = held_loop
+        server = IngestServer()
+        exporter = BatchExporter(Config(endpoint=server.url, flush_interval_seconds=60.0))
+        exporter.start()
+        exporter.export_trace_start(Start("t-first"))
+        exporter.export_trace_finalize(Trace("t-first", streaming=True))
+        assert not sender.current().running, "the loop ran before the trace finished"
+        finished.set()
+        # Well short of the 60 s interval, and long enough for a loaded machine.
+        assert server.wait_for(2, timeout=10.0), "the finished trace waited for the flush interval"
+        print(sorted(server.paths))
+        """
+    )
+    assert out.strip() == "['/api/v1/traces/t-first/finalize', '/api/v1/traces/t-first/start']"
+
+
 def test_a_sender_that_cannot_start_warns_once_counts_its_drops_and_retries() -> None:
     _run(
         """

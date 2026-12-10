@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-viewflow
-Version: 2.4.0
+Version: 2.5.0
 Summary: Reusable library to build business applications fast
 Author: Mikhail Podgurskiy
 Author-email: kmmbvnr@gmail.com
@@ -11,11 +11,9 @@ Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Framework :: Django
-Classifier: Framework :: Django :: 4.2
-Classifier: Framework :: Django :: 5.0
-Classifier: Framework :: Django :: 5.1
 Classifier: Framework :: Django :: 5.2
 Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.10
@@ -27,7 +25,9 @@ Classifier: License :: OSI Approved :: GNU Affero General Public License v3 or l
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: Django>=4.2
+Requires-Dist: Django>=5.2
+Requires-Dist: django-fsm<6,>=5.0.0
+Requires-Dist: django-jsonstore>=26.7.0
 Requires-Dist: django-filter>=2.3.0
 Dynamic: author
 Dynamic: author-email
@@ -56,7 +56,7 @@ Build full-featured business applications in a few lines of code. Viewflow ships
 as one package with everything included. Each part works on its own, but they
 all work well together.
 
-GPT assisted with Viewflow documentation: [Viewflow Pair Programming Buddy][gpt]
+Using an AI coding assistant? Install the [Viewflow skill](skill/) for Claude, or point any assistant at [llms-full.txt](https://docs.viewflow.io/llms-full.txt).
 
 Viewflow comes in two versions:
 
@@ -75,7 +75,7 @@ Viewflow comes in two versions:
 
 ## Installation
 
-Viewflow works with Python 3.10+ and Django 4.2+
+Viewflow works with Python 3.10+ and Django 5.2+
 
 Viewflow:
 
@@ -97,7 +97,7 @@ Add to INSTALLED_APPS in settings.py:
 
 ## Quick start
 
-Here is a pizza ordering workflow example.
+Here is a pizza ordering workflow example. Full runnable source: [demo/helloworld](demo/helloworld).
 
 ### 1. Create a model for process data
 
@@ -214,9 +214,6 @@ allows commercial use and distribution of the software. It is similar to the GNU
 GCC Runtime Library license, and it includes additional permissions that make it
 more friendly for commercial development.
 
-You can read more about AGPL and its compatibility with commercial use at the
-[AGPL FAQ](http://www.affero.org/oagf.html)
-
 If you use Linux already, this package license likely won't bring anything new to your stack.
 
 Viewflow PRO has a commercial-friendly license allowing private forks and
@@ -226,6 +223,42 @@ modifications of Viewflow. You can find the commercial license terms in
 ## Changelog
 
 For older releases, see [CHANGELOG.rst](./CHANGELOG.rst).
+
+## 2.5.0 2026-12-10
+
+A security and maintenance release. Upgrading is recommended for everyone who
+uses workflow permissions.
+
+**Permissions**
+
+- A user can no longer start a process or claim a task of a flow they have no
+  view access to. Before, a node without `.Permission(...)` was open to any
+  logged-in user, so in a `WorkflowAppViewset` a user admitted by one flow could
+  start and execute another. Bulk assign/unassign accept only the tasks of the
+  viewset's own flows
+- Task cancel, undo, revive, unassign and reassign pass the process to
+  `Flow.has_manage_permission(user, obj)`, so per-process manage rules apply to
+  task actions
+- The process chart checks `Flow.has_view_permission(user, obj)` for the
+  process, like the detail page, and returns 404 for a missing process
+- Task URLs return 404 when the process id in the URL is not the task's process
+- Bulk delete checks `has_delete_permission(user, obj)` for every selected row
+- Autocomplete and dependent select requests of the update view check the
+  change permission for the object
+- The object detail card no longer shows a user model's `password` field
+
+**Changes**
+
+- `viewflow.jsonstore` moved to its own package,
+  [django-jsonstore](https://github.com/viewflow/jsonstore), now a dependency.
+  `from viewflow import jsonstore` keeps working with no code or data change
+- Subclassing a viewset no longer reorders its URL patterns, which moved a
+  `WorkflowAppViewset` subclass's landing page to a bulk-action URL
+- Tested with Django 6.1
+- The [Viewflow skill](skill/) for Claude replaces the custom GPT, which stopped
+  working on 11 December 2026. In Claude Code: `/plugin marketplace add
+  viewflow/viewflow`, then `/plugin install viewflow@viewflow`
+- Frontend dependencies updated to their latest within-major versions
 
 ## 2.4.0 2026-07-30
 
@@ -354,5 +387,4 @@ full list.
 [py-versions]: https://img.shields.io/pypi/pyversions/django-viewflow.svg
 [requirements-svg]: https://requires.io/github/viewflow/viewflow/requirements.svg?branch=v2
 [requirements]: https://requires.io/github/viewflow/viewflow/requirements/?branch=v2
-[gpt]: https://chatgpt.com/g/g-8UHAnOpE3-viewflow-pair-programming
 [newsletter]: https://robustarush.substack.com/?utm_source=github&utm_medium=readme&utm_campaign=viewflow_oss

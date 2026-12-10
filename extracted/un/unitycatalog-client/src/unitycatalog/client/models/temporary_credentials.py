@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from unitycatalog.client.models.aws_credentials import AwsCredentials
 from unitycatalog.client.models.azure_user_delegation_sas import AzureUserDelegationSAS
+from unitycatalog.client.models.external_location_settings import ExternalLocationSettings
 from unitycatalog.client.models.gcp_oauth_token import GcpOauthToken
 from typing import Optional, Set
 from typing_extensions import Self
@@ -30,11 +31,12 @@ class TemporaryCredentials(BaseModel):
     TemporaryCredentials
     """ # noqa: E501
     aws_temp_credentials: Optional[AwsCredentials] = None
+    external_location_settings: Optional[ExternalLocationSettings] = None
     azure_user_delegation_sas: Optional[AzureUserDelegationSAS] = None
     gcp_oauth_token: Optional[GcpOauthToken] = None
-    expiration_time: Optional[StrictInt] = Field(default=None, description="Server time when the credential will expire, in epoch milliseconds. The API client is advised to cache the credential given this expiration time. ")
+    expiration_time: Optional[StrictInt] = Field(default=None, description="Server time when the credential will expire, in epoch milliseconds. The API client is advised to cache the credential given this expiration time. For S3-compatible storage without `role_arn`, it is a refetch time an hour ahead, not when the keys expire: a vended key pair stays valid until the storage rotates or revokes it, and a vend without keys has none to expire. A running client need not fetch again then; the UC Hadoop connector picks up a changed endpoint on its first table load after this time. ")
     url: Optional[StrictStr] = Field(default=None, description="The normalized URL of the storage path the temporary credential was generated for.")
-    __properties: ClassVar[List[str]] = ["aws_temp_credentials", "azure_user_delegation_sas", "gcp_oauth_token", "expiration_time", "url"]
+    __properties: ClassVar[List[str]] = ["aws_temp_credentials", "external_location_settings", "azure_user_delegation_sas", "gcp_oauth_token", "expiration_time", "url"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -78,6 +80,9 @@ class TemporaryCredentials(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of aws_temp_credentials
         if self.aws_temp_credentials:
             _dict['aws_temp_credentials'] = self.aws_temp_credentials.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of external_location_settings
+        if self.external_location_settings:
+            _dict['external_location_settings'] = self.external_location_settings.to_dict()
         # override the default output from pydantic by calling `to_dict()` of azure_user_delegation_sas
         if self.azure_user_delegation_sas:
             _dict['azure_user_delegation_sas'] = self.azure_user_delegation_sas.to_dict()
@@ -97,6 +102,7 @@ class TemporaryCredentials(BaseModel):
 
         _obj = cls.model_validate({
             "aws_temp_credentials": AwsCredentials.from_dict(obj["aws_temp_credentials"]) if obj.get("aws_temp_credentials") is not None else None,
+            "external_location_settings": ExternalLocationSettings.from_dict(obj["external_location_settings"]) if obj.get("external_location_settings") is not None else None,
             "azure_user_delegation_sas": AzureUserDelegationSAS.from_dict(obj["azure_user_delegation_sas"]) if obj.get("azure_user_delegation_sas") is not None else None,
             "gcp_oauth_token": GcpOauthToken.from_dict(obj["gcp_oauth_token"]) if obj.get("gcp_oauth_token") is not None else None,
             "expiration_time": obj.get("expiration_time"),

@@ -2,6 +2,7 @@ from .. import context
 from datetime import date
 import json
 from ..input_helpers import get_org_from_input_or_ctx, strip_none
+from ..model_helpers.patch import NO_CHANGE, diff_model
 import agilicus
 import pem
 from cryptography.hazmat.backends import default_backend
@@ -55,14 +56,19 @@ def _add_certificate_pem(ctx, certificate, labels, **kwargs):
             result = json.loads(body)
             guid = agilicus.find_guid(result)
             req = apiclient.trusted_certs_api.get_trusted_cert(guid, org_id=org_id)
+            before = req.to_dict()
             req.spec.certificate = str(certificate)
             if not req.spec.labels:
                 req.spec.labels = []
             for label in labels:
                 req.spec.labels.append(agilicus.TrustedCertificateLabelName(label))
-            updated_cert = apiclient.trusted_certs_api.replace_trusted_cert(
+            patch = diff_model(before, req.to_dict())
+            if patch is NO_CHANGE:
+                return req
+            updated_cert = apiclient.trusted_certs_api.patch_trusted_cert_merge(
                 req.metadata.id,
-                req,
+                org_id,
+                patch,
             )
             return updated_cert
         raise
@@ -197,11 +203,15 @@ def add_bundle_label(ctx, bundle_id, label, label_org_id=None, exclude=None, **k
     if exclude is not None:
         bundle_label.exclude = exclude
 
+    before = bundle.to_dict()
     if not bundle.spec.labels:
         bundle.spec.labels = []
 
     bundle.spec.labels.append(bundle_label)
-    return apiclient.trusted_certs_api.replace_bundle(bundle_id, bundle)
+    patch = diff_model(before, bundle.to_dict())
+    if patch is NO_CHANGE:
+        return bundle
+    return apiclient.trusted_certs_api.patch_bundle_merge(bundle_id, org_id, patch)
 
 
 def delete_bundle(ctx, bundle_id, **kwargs):

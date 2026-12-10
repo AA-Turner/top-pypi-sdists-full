@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "windmill-api"
-version = "1.905.0"
+version = "1.906.0"
 description = "A client library for accessing Windmill API"
 license = "Apache-2.0"
 

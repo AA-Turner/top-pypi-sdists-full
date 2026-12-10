@@ -50,6 +50,7 @@ class TestJobSpec(unittest.TestCase):
                 pagination_options = arthur_client.api_bindings.models.connector_pagination_options.ConnectorPaginationOptions(
                     page = 1.0, 
                     page_size = 1.0, ),
+                level = 'trace',
                 scope_model_id = '',
                 policy_assignment_id = '',
                 connector_id = '',

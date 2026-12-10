@@ -417,6 +417,65 @@ class TestStatus:
         assert "Optimizing" in out
         assert "Awaiting" in out
 
+    _DID = "abc12300-0000-0000-0000-000000000001"
+
+    def _answers(self, deployment: dict[str, Any], worker: dict[str, Any] | Exception):
+        """A client whose deployment read answers deployment and whose worker read answers worker."""
+
+        def get(path: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            if path == f"/api/v1/deployments/{self._DID}/status":
+                if isinstance(worker, Exception):
+                    raise worker
+                return worker
+            assert path == f"/api/v1/deployments/{self._DID}", path
+            return deployment
+
+        c = _fake_client()
+        c.get.side_effect = get
+        return c
+
+    def test_shows_the_workers_state_and_a_failed_parse_phase(self, capsys):
+        c = self._answers(
+            {"deployment_id": self._DID, "status": "parsing", "created_at": _now_iso(20)},
+            {
+                "deployment_id": self._DID,
+                "held": True,
+                "status": "failed",
+                "phase": "signature_extraction",
+                "error": "ImportError: foo",
+            },
+        )
+        top.cmd_status(c, self._ns())
+        out = capsys.readouterr().out
+        assert "Worker:        failed (phase: signature_extraction)" in out
+        assert "Worker error:  ImportError: foo" in out
+
+    def test_says_when_no_worker_holds_the_program(self, capsys):
+        c = self._answers(
+            {"deployment_id": self._DID, "status": "pending", "created_at": _now_iso(5)},
+            {"deployment_id": self._DID, "held": False},
+        )
+        top.cmd_status(c, self._ns())
+        assert "Worker:        holds no copy of the program" in capsys.readouterr().out
+
+    def test_a_worker_that_does_not_answer_leaves_the_record(self, capsys):
+        c = self._answers(
+            {"deployment_id": self._DID, "status": "ready", "created_at": _now_iso(60)},
+            CliError("the worker did not answer", status_code=502),
+        )
+        top.cmd_status(c, self._ns())
+        out = capsys.readouterr().out
+        assert "Worker:        did not answer" in out
+        assert "Ready to invoke" in out
+
+    def test_json_carries_the_workers_answer(self, capsys):
+        worker = {"deployment_id": self._DID, "held": True, "status": "ready", "lm": {"model": "groq/x"}}
+        c = self._answers({"deployment_id": self._DID, "status": "ready", "created_at": _now_iso(60)}, worker)
+        top.cmd_status(c, self._ns(json=True))
+        import json as _json
+
+        assert _json.loads(capsys.readouterr().out)["worker"] == worker
+
     def test_follow_loop_honors_timeout(self, capsys, monkeypatch):
         # Without an upper bound, a stuck-in-parsing deployment would spin
         # forever — Ctrl+C is a poor UX contract. With --timeout=0 the

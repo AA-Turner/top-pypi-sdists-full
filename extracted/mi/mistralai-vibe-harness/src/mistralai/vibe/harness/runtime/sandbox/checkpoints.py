@@ -101,7 +101,12 @@ class SandboxDurability(Protocol):
         ...
 
     async def checkpoint(self, is_idle: Callable[[], bool]) -> None:
-        """Run when the Session is idle or ``checkpoint_due()``, never twice at once."""
+        """Run when the Session is idle or ``checkpoint_due()``, never twice at once.
+
+        Retry only while ``is_idle()`` reads True: it reads False once serving stops, and a
+        checkpoint that takes the stop's cancellation for a failure must then return, or serving
+        never ends.
+        """
         ...
 
     async def before_release(self, still_unused: Callable[[], bool]) -> bool:

@@ -206,6 +206,21 @@ PREFILL_FLAG_SPECS: dict[str, FlagSpec] = {
         "anyway, requests wider than the scratch) keep the bf16 fresh phase.",
         _parse_bool,
     ),
+    "prefill_int8_relbias_mma": _spec(
+        "TKV_PREFILL_INT8_RELBIAS_MMA",
+        True,
+        "bool",
+        "int8 prefill, pre-decoded build, a relative bias given as factors and a table: "
+        "evaluate the bias of each tile inside the table's extent as one fp16 tensor-core "
+        "product per token offset (the m-tile's factors times the band of the table the "
+        "tile's distances span, staged in shared memory) instead of a 16-term scalar chain "
+        "per score. NOT bitwise the scalar chain: the factors (with log2 e folded in) and "
+        "the table are rounded to fp16 and the 16 terms sum in the tensor core's order "
+        "(docs/records/relbias-on-tensor-cores.md). Default ON; '0' is the ablation seam "
+        "back to the scalar chain. In-loop builds and the per-distance logits form are "
+        "unchanged.",
+        _parse_bool,
+    ),
     "prefill_int8_window_build": _spec(
         "TKV_PREFILL_INT8_WINDOW_BUILD",
         True,

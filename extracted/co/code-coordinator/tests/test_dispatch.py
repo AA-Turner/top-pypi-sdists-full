@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import replace as dataclasses_replace
 from unittest.mock import patch, MagicMock
 
 import pytest
+
+from coord import github_ops
 
 from coord.config import (
     AcceptanceConfig,
@@ -30,6 +33,7 @@ from coord.dispatch import (
     DispatchRefused,
     backend_capability_from_title,
     dispatch,
+    dispatch_with_retry,
     enforce_epic_dispatch_guard,
     enforce_model_provider_compatibility,
     enforce_oracle_readiness,
@@ -371,6 +375,145 @@ class TestDispatch:
         dispatch(proposal, config)
         payload = mock_post.call_args.kwargs["json"]
         assert "target_branch" not in payload
+
+    @patch("coord.dispatch.httpx.post")
+    def test_pr_liveness_ensurer_called_for_a_branch_continuation(
+        self, mock_post: MagicMock, config: Config,
+    ) -> None:
+        """#4350: a follow-up dispatch landing on an EXISTING branch
+        (`target_branch` set) must give *pr_liveness_ensurer* a chance to
+        self-heal a closed PR before the leg's result lands there."""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        mock_post.return_value = mock_resp
+
+        calls: list[tuple[str, str]] = []
+
+        def _ensurer(repo_github: str, branch: str) -> dict:
+            calls.append((repo_github, branch))
+            return {"number": 2090, "reopened": True}
+
+        p = Proposal(
+            id=1, machine_name="laptop", repo_name="api",
+            issue_number=206, issue_title="[fix-3] follow-up",
+            rationale="follow-up",
+            target_branch="issue-206-existing-branch",
+        )
+        dispatch(p, config, pr_liveness_ensurer=_ensurer)
+        assert calls == [("acme/api", "issue-206-existing-branch")]
+        # The dispatch itself must still go through unaffected.
+        mock_post.assert_called_once()
+
+    @patch("coord.dispatch.httpx.post")
+    def test_pr_liveness_ensurer_not_called_for_a_fresh_branch(
+        self, mock_post: MagicMock, config: Config, proposal: Proposal,
+    ) -> None:
+        """A brand-new branch (no `target_branch`) has never had a PR —
+        nothing to self-heal yet, so the ensurer must not fire (that would
+        risk opening a PR for a branch with no commits)."""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        mock_post.return_value = mock_resp
+
+        def _ensurer(repo_github: str, branch: str) -> dict:
+            raise AssertionError("must not be called for a fresh branch")
+
+        dispatch(proposal, config, pr_liveness_ensurer=_ensurer)
+        mock_post.assert_called_once()
+
+    @patch("coord.dispatch.httpx.post")
+    def test_pr_liveness_ensurer_omitted_by_default_is_a_no_op(
+        self, mock_post: MagicMock, config: Config,
+    ) -> None:
+        """`None` (the default) performs no check at all — same opt-in
+        shape as *status_fetcher*/*credential_fetcher*/*issue_liveness_
+        fetcher*: every existing caller is unaffected until it opts in."""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        mock_post.return_value = mock_resp
+
+        p = Proposal(
+            id=1, machine_name="laptop", repo_name="api",
+            issue_number=206, issue_title="[fix-3] follow-up",
+            rationale="follow-up",
+            target_branch="issue-206-existing-branch",
+        )
+        dispatch(p, config)  # no pr_liveness_ensurer passed
+        mock_post.assert_called_once()
+
+    @patch("coord.dispatch.httpx.post")
+    def test_pr_liveness_ensurer_failure_never_blocks_dispatch(
+        self, mock_post: MagicMock, config: Config,
+    ) -> None:
+        """#4350: self-healing is best-effort — GitHub being unreachable
+        (or any other failure inside the ensurer) must never prevent the
+        underlying leg from being dispatched."""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        mock_post.return_value = mock_resp
+
+        def _ensurer(repo_github: str, branch: str) -> dict:
+            raise RuntimeError("gh: unreachable")
+
+        p = Proposal(
+            id=1, machine_name="laptop", repo_name="api",
+            issue_number=206, issue_title="[fix-3] follow-up",
+            rationale="follow-up",
+            target_branch="issue-206-existing-branch",
+        )
+        result = dispatch(p, config, pr_liveness_ensurer=_ensurer)
+        assert result["ok"] is True
+        mock_post.assert_called_once()
+
+    @patch("coord.dispatch.httpx.post")
+    def test_pr_liveness_ensurer_wired_to_the_real_implementation(
+        self, mock_post: MagicMock, config: Config,
+    ) -> None:
+        """#4350 review (blocking #1): the docstring says
+        `coord.github_ops.ensure_live_pr_for_branch` IS the real
+        implementation for *pr_liveness_ensurer*, and is callable exactly
+        as `dispatch()` calls it — `(repo.github, branch)`, no `base`/
+        `title`/`body`. Wire the real function through, with only `gh`
+        mocked, and confirm it actually reopens a closed PR end to end."""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        mock_post.return_value = mock_resp
+
+        open_pr_reads = {"n": 0}
+
+        def _fake_gh(*args: str, **_kwargs) -> str:
+            if args[:2] == ("pr", "list"):
+                state_idx = args.index("--state") + 1
+                if args[state_idx] == "open":
+                    open_pr_reads["n"] += 1
+                    if open_pr_reads["n"] == 1:
+                        return "[]"  # no OPEN PR yet
+                    return json.dumps([{"number": 2090, "url": "https://x/pull/2090"}])
+                return json.dumps(  # --state all, for find_latest_pr_for_branch
+                    [{"number": 2090, "url": "https://x/pull/2090", "state": "CLOSED"}]
+                )
+            raise AssertionError(f"unexpected gh args: {args}")
+
+        def _fake_run(cmd, **_kwargs):
+            assert cmd[:3] == ["gh", "pr", "reopen"]
+            return MagicMock(returncode=0, stderr="")
+
+        p = Proposal(
+            id=1, machine_name="laptop", repo_name="api",
+            issue_number=206, issue_title="[fix-3] follow-up",
+            rationale="follow-up",
+            target_branch="issue-206-existing-branch",
+        )
+        with patch("coord.github_ops._gh", side_effect=_fake_gh), \
+             patch("coord.github_ops.subprocess.run", side_effect=_fake_run):
+            result = dispatch(
+                p, config, pr_liveness_ensurer=github_ops.ensure_live_pr_for_branch,
+            )
+        assert result["ok"] is True
+        mock_post.assert_called_once()
+        # The initial check found nothing OPEN, then the post-reopen
+        # confirmation found it OPEN — exactly two `--state open` reads.
+        assert open_pr_reads["n"] == 2
 
     @patch("coord.dispatch.httpx.post")
     def test_payload_carries_issue_labels_when_set(
@@ -1052,6 +1195,27 @@ class TestDispatch:
         with pytest.raises(ValueError, match="repo_path") as exc:
             dispatch(p, cfg)
         assert not isinstance(exc.value, DispatchRefused)
+
+
+class TestDispatchWithRetryForwardsPrLivenessEnsurer:
+    """#4350: `dispatch_with_retry` must forward *pr_liveness_ensurer*
+    to `dispatch()` untouched, the same way it already forwards every
+    other opt-in fetcher (`status_fetcher`/`credential_fetcher`/
+    `issue_liveness_fetcher`/`board`)."""
+
+    def test_forwards_pr_liveness_ensurer_unchanged(
+        self, config: Config, proposal: Proposal,
+    ) -> None:
+        captured: dict = {}
+
+        def _fake_dispatch(p, cfg, **kwargs):
+            captured.update(kwargs)
+            return {"ok": True}
+
+        sentinel = object()
+        with patch("coord.dispatch.dispatch", _fake_dispatch):
+            dispatch_with_retry(proposal, config, pr_liveness_ensurer=sentinel)
+        assert captured["pr_liveness_ensurer"] is sentinel
 
 
 class TestFixLegShouldRunAsWorkflow:
@@ -5809,6 +5973,45 @@ class TestDispatchTestReservationRouting:
         with pytest.raises(ValueError, match="reserved for a sole-capability Test leg"):
             dispatch(p, cfg, board=board)
         mock_post.assert_not_called()
+
+
+class TestIsTestReservationRefusalReason:
+    """#4353: `coord.drive_queue` tells this ONE `dispatch()` refusal apart
+    from every other dispatch-layer failure by this marker, so the queue
+    can park it without spending an attempt (the reservation clears on its
+    own) instead of charging it like a real dispatch failure."""
+
+    def test_recognises_the_real_refusal_message(self) -> None:
+        from coord.dispatch import is_test_reservation_refusal_reason
+
+        cfg = Config(
+            repos=[Repo(name="quadraui", github="acme/quadraui", depends_on=[])],
+            machines=[_sole_cap_machines()[0]],
+        )
+        board = Board(
+            repos=cfg.repos, machines=cfg.machines, active=[_test_leg("macmini")],
+        )
+        p = Proposal(
+            id=1, machine_name="macmini", repo_name="quadraui", issue_number=42,
+            issue_title="Fix a bug", rationale="", type="work",
+        )
+        with pytest.raises(ValueError) as excinfo:
+            dispatch(p, cfg, board=board)
+        assert is_test_reservation_refusal_reason(str(excinfo.value))
+
+    def test_does_not_match_an_unrelated_dispatch_failure(self) -> None:
+        from coord.dispatch import is_test_reservation_refusal_reason
+
+        assert not is_test_reservation_refusal_reason(
+            "no machine can take this 'quadraui' dispatch right now — every "
+            "capable machine is unreachable (#3353)"
+        )
+
+    def test_none_and_empty_text_do_not_match(self) -> None:
+        from coord.dispatch import is_test_reservation_refusal_reason
+
+        assert not is_test_reservation_refusal_reason(None)
+        assert not is_test_reservation_refusal_reason("")
 
 
 class TestDispatchLivenessRouting:

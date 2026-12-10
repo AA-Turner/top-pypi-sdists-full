@@ -1,31 +1,30 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: pypsexec
-Version: 0.3.0
+Version: 0.4.0
 Summary: Run commands on a remote Windows host using SMB/RPC
-Home-page: https://github.com/jborean93/pypsexec
-Author: Jordan Borean
-Author-email: jborean93@gmail.com
-License: MIT
-Keywords: windows psexec paexec remote python
-Platform: UNKNOWN
+Author-email: Jordan Borean <jborean93@gmail.com>
+License-Expression: MIT
+Project-URL: homepage, https://github.com/jborean93/pypsexec
+Keywords: windows,psexec,paexec,remote,python
 Classifier: Development Status :: 4 - Beta
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.6
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Requires-Python: >=3.6
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: smbprotocol
+Dynamic: license-file
 
 # Python PsExec Library
 
 [![Test workflow](https://github.com/jborean93/pypsexec/actions/workflows/ci.yml/badge.svg)](https://github.com/jborean93/pypsexec/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/jborean93/pypsexec/branch/master/graph/badge.svg?token=Hi2Nk4RfMF)](https://codecov.io/gh/jborean93/pypsexec)
+[![codecov](https://codecov.io/gh/jborean93/pypsexec/branch/main/graph/badge.svg?token=Hi2Nk4RfMF)](https://codecov.io/gh/jborean93/pypsexec)
 [![PyPI version](https://badge.fury.io/py/pypsexec.svg)](https://badge.fury.io/py/pypsexec)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jborean93/pypsexec/blob/master/LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jborean93/pypsexec/blob/main/LICENSE)
 
 This library can run commands on a remote Windows host through Python. This
 means that it can be run on any host with Python and does not require any
@@ -100,7 +99,7 @@ decoded by someone who knows the protocol.
 
 ## Requirements
 
-* Python 3.6+
+* Python 3.11+
 * [smbprotocol](https://github.com/jborean93/smbprotocol)
 
 To install pypsexec, simply run
@@ -235,7 +234,7 @@ before the policies are enacted.
 Here is an example of how to run a command with this library
 
 ```python
-from pypsexec.client import Client
+from pypsexec import Client
 
 # creates an encrypted connection to the host with the username and password
 c = Client("hostname", username="username", password="password")
@@ -251,8 +250,10 @@ c = Client("hostname")
 # without a password
 c = Client("hostname", username="username@DOMAIN.LOCAL")
 
-c.connect()
-try:
+# using the client as a context manager connects on entry and on exit will
+# remove the service if create_service() was called and then disconnect, even
+# if an exception is raised
+with Client("hostname", ...) as c:
     c.create_service()
 
     # After creating the service, you can run multiple exe's without
@@ -276,28 +277,31 @@ try:
                                           username="local-user",
                                           password="password",
                                           run_elevated=True)
-finally:
-    c.remove_service()
-    c.disconnect()
+
+    # stream the output to a file and discard stderr
+    with open("output.txt", mode="wb") as fd:
+        _, _, rc = c.run_executable("cmd.exe",
+                                    arguments="/c dir C:\\Windows",
+                                    stdout=fd,
+                                    stderr=None)
 ```
 
 In the case of a fatal failure, this project may leave behind some the PAExec
-payload in `C:\Windows` or the service still installed. As these are uniquely
-named they can build up over time. They can be manually removed but you can
+payload in `C:\Windows` or the service still installed. Each `Client` names
+its service and executable `PAExec-<service_id>`, where `service_id` defaults
+to a random UUID, so these can build up over time. They can be manually removed but you can
 also use pypsexec to cleanup them all up at once. To do this run
 
 ```python
-from pypsexec.client import Client
+from pypsexec import Client
 
-c = Client("server", username="username", password="password")
-c.connect()
-c.cleanup()  # this is where the magic happens
-c.disconnect()
+with Client("server", username="username", password="password") as c:
+    c.cleanup()  # this is where the magic happens
 ```
 
 The script will delete any files that match `C:\Windows\PAExec-*` and any
 services that match `PAExec-*`. For an individual run, the `remove_service()`
-function should still be used.
+function, or using the `Client` as a context manager, should still be used.
 
 ### Client Options
 
@@ -309,6 +313,7 @@ options that can be set to control the process. These args are;
 * `password`: The password for `username`. Can be `None` if `python-gssapi` is installed and a ticket has been granted for the user specified
 * `port`: Override the default port of `445` when connecting to the server
 * `encrypt`: Whether to encrypt the messages or not, default is `True`. Server 2008, 2008 R2 and Windows 7 hosts do not support SMB Encryption and need this to be set to `False`
+* `service_id`: (keyword only) A unique identifier used to name the remote service and executable as `PAExec-<service_id>`, defaults to a random UUID. It can only contain `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-` and must be no more than 128 characters. Clients connecting to the same host at the same time must use a different id
 
 
 ### Run Executable Options
@@ -333,8 +338,8 @@ how the remote process will work. These args are;
 * `priority`: (pypsexec.ProcessPriority) The priority level of the process, default `NORMAL_PRIORITY_CLASS`
 * `remote_log_path`: (string) A path on the remote host to log the PAExec service details
 * `timeout_seconds`: (int) The maximum time the process can run for, default is `0` (no timeout)
-* `stdout`: (pipe.OutputPipe) A class that implements pipe.OutputPipe that controls how the stdout output is processed and returned, will default to returning the byte string of the stdout. Is ignored when `interactive=True` and `asynchronous=True`
-* `stderr`: (pipe.OutputPipe) A class that implements pipe.OutputPipe that controls how the stderr output is processed and returned, will default to returning the byte string of the stderr. Is ignored when `interactive=True` and `asynchronous=True`
+* `stdout`: Controls how the stdout output is handled, default `pypsexec.CAPTURE` returns the output as a byte string. Set to `None` to discard the output or to an object with a `write(bytes)` method, like `io.BytesIO` or a file opened in binary mode, to have the output written to it as it is received; the returned stdout is then `None`. The object is written to from a background thread and is not closed. Passing a `pipe.OutputPipe` class is deprecated, the returned stdout is then the value of its `get_output()`. Is ignored when `interactive=True` and `asynchronous=True`
+* `stderr`: Controls how the stderr output is handled, same options as `stdout`. The same object can be passed to both `stdout` and `stderr` to merge the output. Is ignored when `interactive=True` and `asynchronous=True`
 * `stdin`: (bytes/generator) A byte string or generator that yields a byte string to send over the stdin pipe, does not work with `interactive=True` and `asynchronous=True`
 * `wow64`: (bool) Set to `True` to run the executable in 32-bit mode on 64-bit systems. This does nothing on 32-bit systems, default `False`
 
@@ -370,24 +375,14 @@ is sent out from the client but this level can get really verbose.
 
 ## Testing
 
-To this module, you need to install some pre-requisites first. This can be done
-by running;
+Dependencies are managed with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pip install -r requirements-test.txt
-
-# you can also run tox by installing tox
-pip install tox
+uv sync
+uv run pytest -v --cov pypsexec --cov-report term-missing
 ```
 
-From there to run the basic tests run;
-
-```bash
-py.test -v --cov pypsexec --cov-report term-missing
-
-# or with tox
-tox
-```
+Run `uv lock` after changing the dependencies in `pyproject.toml`.
 
 There are extra tests that only run when certain environment variables are set.
 To run these tests set the following variables;
@@ -396,8 +391,15 @@ To run these tests set the following variables;
 * `PYPSEXEC_USERNAME`: The username to use authenticate with
 * `PYPSEXEC_PASSWORD`: The password for `PYPSEXEC_USERNAME`
 
-From there, you can just run `tox` or `py.test` with these environment
+From there, you can just run `pytest` with these environment
 variables to run the integration tests.
+
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and push a matching `v*` tag.
+2. CI builds and tests the release and attaches it to a draft GitHub release.
+3. Publishing the draft release uploads it to PyPI.
 
 
 ## Future
@@ -405,5 +407,3 @@ variables to run the integration tests.
 Some things I would be interested in looking at adding in the future would be
 
 * Add a Python script that can be called to run adhoc commands like `PsExec.exe`
-
-

@@ -4,18 +4,18 @@
 Main entry point to the converter from the *scikit-learn* to *onnx*.
 """
 
-__version__ = "1.20.0"
-__author__ = "Microsoft"
+__version__ = "1.21.0"
+__author__ = "ONNX Contributors"
 __producer__ = "skl2onnx"
 __producer_version__ = __version__
 __domain__ = "ai.onnx"
 __model_version__ = 0
-__max_supported_opset__ = 22  # Converters are tested up to this version.
+__max_supported_opset__ = 26  # Converters are tested up to this version.
 
 
 from .convert import convert_sklearn, to_onnx, wrap_as_onnx_mixin
 from ._supported_operators import update_registered_converter, get_model_alias
-from ._parse import update_registered_parser
+from ._parse import update_registered_parser, parse_sklearn_submodel
 from .proto import get_latest_tested_opset_version
 
 

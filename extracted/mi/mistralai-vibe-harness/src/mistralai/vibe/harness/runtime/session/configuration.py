@@ -208,6 +208,7 @@ between Turns only, and with the compaction model, which must name the same prov
 WRITABLE_CONFIG_FIELDS = frozenset(
     {
         "auto_compact_threshold",
+        "max_iterations",
         "tools",
         "hooks",
         "mcps",

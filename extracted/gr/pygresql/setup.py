@@ -5,10 +5,23 @@
 You can build the PyGreSQL distribution like this:
 
     pip install build
-    python -m build -C strict -C memory-size
+    python -m build
+
+For development, you can build the C extension in place like this:
+
+    python setup.py build_ext --inplace --strict --pedantic
+
+The custom build_ext options are --strict (treat compiler warnings as
+errors), --pedantic (enable extra compiler warnings), --analyze (run the
+static analyzer of gcc, slow), --coverage (instrument the C extension for
+coverage measurement with gcov) and --memory-size or --no-memory-size
+(enabled by default if supported). Note that build frontends do not
+pass these options through as simple config settings.
+You need to pass them as build options instead, like this:
+
+    python -m build -C--build-option=build_ext -C--build-option=--strict
 """
 
-import contextlib
 import os
 import platform
 import re
@@ -18,8 +31,9 @@ import warnings
 
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
+from setuptools.errors import OptionError
 
-min_py_version = 3, 8  # supported: Python >= 3.8
+min_py_version = 3, 10  # supported: Python >= 3.10
 max_py_version = 4, 0  # and < 4.0
 min_pg_version = 12, 0  # supported: PostgreSQL >= 12.0
 
@@ -34,54 +48,11 @@ def project_version():
     raise Exception("Cannot determine PyGreSQL version")
 
 
-def project_readme():
-    """Get the content of the README file."""
-    with open('README.rst') as f:
-        return f.read()
-
-
 version = project_version()
 
 if not min_py_version <= sys.version_info[:2] < max_py_version:
     raise Exception(
         f"Sorry, PyGreSQL {version} does not support this Python version")
-
-
-def patch_pyproject_toml():
-    """Patch pyproject.toml to make it work with old setuptools versions.
-    
-    This allows building PyGreSQL with Python < 3.9 which only supports
-    setuptools up to version 75, since our pyproject.toml requires version 77.
-    """
-    from setuptools import __version__ as version
-
-    try:
-        version = int(version.split('.', 1)[0])
-    except (IndexError, TypeError, ValueError):
-        return
-    if not 61 <= version < 77:  # only needed for setuptools 61 to 76
-        return
-
-    try:
-        from setuptools.config import pyprojecttoml
-    except ImportError:
-        return
-
-    load_file = pyprojecttoml.load_file
-
-    def load_file_patched(filepath):
-        d = load_file(filepath)
-        with contextlib.suppress(KeyError):
-            p = d['project']
-            t = p['license']
-            f = p.pop('license-files')
-            p['license'] = {'text': t, 'files': f[0]}
-        return d
-
-    pyprojecttoml.load_file = load_file_patched
-
-
-patch_pyproject_toml()  # needed for Python < 3.9
 
 
 # For historical reasons, PyGreSQL does not install itself as a single
@@ -117,6 +88,7 @@ library_dirs = [sysconfig.get_path("purelib"), pg_config('libdir')]
 define_macros = [('PYGRESQL_VERSION', version)]
 undef_macros = []
 extra_compile_args = ['-O2', '-funsigned-char', '-Wall', '-Wconversion']
+extra_link_args = []
 
 
 class BuildPgExt(build_ext):
@@ -126,11 +98,15 @@ class BuildPgExt(build_ext):
 
     user_options = [*build_ext.user_options,  # noqa: RUF012
         ('strict', None, "count all compiler warnings as errors"),
+        ('pedantic', None, "enable extra compiler warnings"),
+        ('analyze', None, "run the static analyzer of gcc (slow)"),
+        ('coverage', None,
+         "instrument the C extension for coverage measurement with gcov"),
         ('memory-size', None, "enable memory size function"),
         ('no-memory-size', None, "disable memory size function")]
 
     boolean_options = [*build_ext.boolean_options,  # noqa: RUF012
-        'strict', 'memory-size']
+        'strict', 'pedantic', 'analyze', 'coverage', 'memory-size']
 
     negative_opt = {  # noqa: RUF012
         'no-memory-size': 'memory-size'}
@@ -139,6 +115,9 @@ class BuildPgExt(build_ext):
         """Initialize the supported options with default values."""
         super().initialize_options()
         self.strict = False
+        self.pedantic = False
+        self.analyze = False
+        self.coverage = False
         self.memory_size = None
         supported = pg_version >= min_pg_version
         if not supported:
@@ -148,11 +127,30 @@ class BuildPgExt(build_ext):
 
     def finalize_options(self):
         """Set values for all build_pg options.
-        
+
         Some values are set in build_extensions() since they depend
         on the compiler version which is not yet known at this point.
         """
         super().finalize_options()
+        if self.pedantic:
+            extra_compile_args.extend([
+                '-Wextra', '-pedantic', '-Wshadow', '-Wmissing-prototypes'])
+        if self.analyze:
+            # optimizations hide problems such as a NULL check after a
+            # dereference, so the analysis must be done without them
+            extra_compile_args[extra_compile_args.index('-O2')] = '-O0'
+            extra_compile_args.append('-fanalyzer')
+        if self.coverage:
+            if self.analyze:
+                raise OptionError(
+                    "The options --analyze and --coverage cannot be combined")
+            # optimizations merge or remove lines, which makes the
+            # coverage report misleading; some tests use threads, so the
+            # counters must be updated atomically
+            extra_compile_args[extra_compile_args.index('-O2')] = '-O0'
+            extra_compile_args.extend(
+                ['--coverage', '-fprofile-update=atomic'])
+            extra_link_args.append('--coverage')
         if self.strict:
             extra_compile_args.append('-Werror')
         wanted = self.memory_size
@@ -178,51 +176,17 @@ class BuildPgExt(build_ext):
                 if platform.architecture()[0] == '64bit':  # needs MinGW-w64
                     define_macros.append(('MS_WIN64', None))
             elif compiler_type == 'msvc':  # Microsoft Visual C++
-                extra_compile_args[1:] = [
-                    '-J', '-W3', '-WX', '-wd4391',
-                    '-Dinline=__inline']  # needed for MSVC 9
+                if self.coverage:
+                    raise OptionError(
+                        "The option --coverage needs gcc or clang")
+                extra_compile_args[1:] = ['-J', '-W3', '-WX', '-wd4391']
         super().build_extensions()
 
 
+# All project metadata is defined in pyproject.toml.
+# We only need to specify the C extension module and how to build it here.
+
 setup(
-    name='PyGreSQL',
-    version=version,
-    description='Python PostgreSQL Interfaces',
-    long_description=project_readme(),
-    long_description_content_type='text/x-rst',
-    keywords='pygresql postgresql database api dbapi',
-    author="D'Arcy J. M. Cain",
-    author_email="darcy@PyGreSQL.org",
-    url='https://pygresql.github.io/',
-    download_url='https://pygresql.github.io/download/',
-    project_urls={
-        'Documentation': 'https://pygresql.github.io/contents/',
-        'Issue Tracker': 'https://github.com/PyGreSQL/PyGreSQL/issues/',
-        'Mailing List': 'https://mail.vex.net/mailman/listinfo/pygresql',
-        'Source Code': 'https://github.com/PyGreSQL/PyGreSQL'},
-    classifiers=[
-        'Development Status :: 6 - Mature',
-        'Intended Audience :: Developers',
-        'Operating System :: OS Independent',
-        'Programming Language :: C',
-        'Programming Language :: Python',
-        'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3.8',
-        'Programming Language :: Python :: 3.9',
-        'Programming Language :: Python :: 3.10',
-        'Programming Language :: Python :: 3.11',
-        'Programming Language :: Python :: 3.12',
-        'Programming Language :: Python :: 3.13',
-        'Programming Language :: Python :: 3.14',
-        'Programming Language :: SQL',
-        'Topic :: Database',
-        'Topic :: Database :: Front-Ends',
-        'Topic :: Software Development :: Libraries :: Python Modules'],
-    license='PostgreSQL',
-    license_files=['LICENSE.txt'],
-    zip_safe=False,
-    packages=["pg", "pgdb"],
-    package_data={"pg": ["py.typed"], "pgdb": ["py.typed"]},
     ext_modules=[Extension(
         'pg._pg', [
             "ext/pgmodule.c",
@@ -235,6 +199,7 @@ setup(
         ],
         include_dirs=include_dirs, library_dirs=library_dirs,
         define_macros=define_macros, undef_macros=undef_macros,
-        libraries=libraries, extra_compile_args=extra_compile_args)],
+        libraries=libraries, extra_compile_args=extra_compile_args,
+        extra_link_args=extra_link_args)],
     cmdclass=dict(build_ext=BuildPgExt),
 )

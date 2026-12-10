@@ -136,6 +136,7 @@ class PrivateJobSDK(WorkloadSDK):
         autopopulate_in_workspace: bool = True,
         cloud_id: str,
         workspace_requirements_path: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Populates a runtime_env from the config.
 
@@ -165,6 +166,7 @@ class PrivateJobSDK(WorkloadSDK):
                 additional_py_modules=config.py_modules,
                 py_executable_override=config.py_executable,
                 cloud_resource_name=cloud_resource_names[0],
+                project_id=project_id,
             )
         else:
             [runtime_env] = self.override_and_upload_local_dirs_multi_cloud_resource(
@@ -176,6 +178,7 @@ class PrivateJobSDK(WorkloadSDK):
                 additional_py_modules=config.py_modules,
                 py_executable_override=config.py_executable,
                 cloud_resource_names=cloud_resource_names,
+                project_id=project_id,
             )
         [runtime_env] = self.override_and_load_requirements_files(
             [runtime_env],
@@ -230,6 +233,7 @@ class PrivateJobSDK(WorkloadSDK):
         compute_config_id: str,
         connection_ids: Optional[List[str]] = None,
         connection_config_ids: Optional[List[str]] = None,
+        project_id: Optional[str] = None,
     ) -> ProductionJobConfig:
         build_id = None
         if config.containerfile is not None:
@@ -281,6 +285,7 @@ class PrivateJobSDK(WorkloadSDK):
             config,
             cloud_id=cloud_id,
             workspace_requirements_path=requirements_path_to_be_populated_in_runtime_env,
+            project_id=project_id,
         )
 
         return ProductionJobConfig(
@@ -390,6 +395,7 @@ class PrivateJobSDK(WorkloadSDK):
             compute_config_id=compute_config_id,
             connection_ids=connection_ids,
             connection_config_ids=connection_config_ids,
+            project_id=project_id,
         )
 
         job: InternalProductionJob = self.client.submit_job(

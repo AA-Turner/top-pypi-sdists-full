@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Optional, Sequence, TYPE_CHECKING
 from rapidata.rapidata_client.benchmark.rapidata_benchmark import RapidataBenchmark
 from rapidata.rapidata_client.benchmark.benchmark_view import (
@@ -8,11 +9,12 @@ from rapidata.rapidata_client.benchmark.benchmark_view import (
     ParticipantGroup,
     BenchmarkViewResult,
     build_benchmark_view_input,
+    build_benchmark_view_url,
     convert_benchmark_view_output,
 )
 from rapidata.rapidata_client.benchmark._vote_filters import (
     demographic_filters,
-    in_filter,
+    tags_filter,
     include_deprecated_filter,
 )
 from rapidata.rapidata_client.benchmark.prompt_metadata import Origin, Tag
@@ -93,6 +95,11 @@ class RapidataBenchmarkManager:
             if not isinstance(name, str):
                 raise ValueError("Name must be a string.")
 
+            # Before the benchmark exists: a rejected argument must not leave an empty one behind.
+            to_upload = RapidataBenchmark._validate_and_pair_prompts(
+                identifiers, prompts, prompt_assets, tags, origins
+            )
+
             logger.info("Creating new benchmark %s", name)
 
             benchmark_result = (
@@ -109,7 +116,7 @@ class RapidataBenchmarkManager:
                 name, benchmark_result.id, self.__openapi_service
             )
 
-            benchmark.add_prompts(identifiers, prompts, prompt_assets, tags, origins)
+            benchmark._register_prompts(to_upload)
 
             return benchmark
 
@@ -195,7 +202,8 @@ class RapidataBenchmarkManager:
                 benchmarks. If None or empty, participants whose names match form one model.
                 The result's ``models`` has the same shape.
             use_weighted_scoring: Weight each vote by the voter's reliability. (default: False)
-            tags: Only count match-ups on prompts carrying one of these tags.
+            tags: Only count match-ups on prompts carrying one of these tags. If None, all
+                match-ups count; if an empty list, none do.
             country: Only count votes from these countries (ISO-2 codes).
             language: Only count votes from these languages.
             gender: Only count votes from voters of these (estimated) genders.
@@ -223,11 +231,12 @@ class RapidataBenchmarkManager:
         with tracer.start_as_current_span(
             "RapidataBenchmarkManager.query_benchmark_view"
         ):
+            view_input = build_benchmark_view_input(
+                benchmarks, leaderboards, models, use_weighted_scoring
+            )
             output = self.__openapi_service.leaderboard.benchmark_view_api.benchmark_view_query_post(
-                query_benchmark_view_endpoint_input=build_benchmark_view_input(
-                    benchmarks, leaderboards, models, use_weighted_scoring
-                ),
-                tags=in_filter(tags),
+                query_benchmark_view_endpoint_input=view_input,
+                tags=tags_filter(tags),
                 **demographic_filters(
                     country, language, gender, age_bucket, occupation
                 ),
@@ -235,4 +244,36 @@ class RapidataBenchmarkManager:
                     include_deprecated
                 ),
             )
-            return convert_benchmark_view_output(output)
+            view = convert_benchmark_view_output(output)
+            filters = {
+                "tags": tags,
+                "demoCountry": country,
+                "demoLanguage": language,
+                "demoGender": (
+                    [g._to_backend_model().value for g in gender] if gender else None
+                ),
+                "demoAge": (
+                    [a._to_backend_model().value for a in age_bucket]
+                    if age_bucket
+                    else None
+                ),
+                "demoOccupation": occupation,
+                "weighted": use_weighted_scoring,
+                "deprecated": include_deprecated,
+            }
+
+            def link_to_dashboard() -> str:
+                suggestion = None
+                if view_input.leaderboards or view_input.models:
+                    suggestion = convert_benchmark_view_output(
+                        self.__openapi_service.leaderboard.benchmark_view_api.benchmark_view_query_post(
+                            query_benchmark_view_endpoint_input=build_benchmark_view_input(
+                                benchmarks, None, None, False
+                            )
+                        )
+                    )
+                return build_benchmark_view_url(
+                    self.__openapi_service.environment, view, suggestion, filters
+                )
+
+            return replace(view, _dashboard_link=link_to_dashboard)

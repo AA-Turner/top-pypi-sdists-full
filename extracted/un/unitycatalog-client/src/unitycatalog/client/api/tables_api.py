@@ -24,6 +24,7 @@ from unitycatalog.client.models.create_table import CreateTable
 from unitycatalog.client.models.list_tables_response import ListTablesResponse
 from unitycatalog.client.models.staging_table_info import StagingTableInfo
 from unitycatalog.client.models.table_info import TableInfo
+from unitycatalog.client.models.update_table import UpdateTable
 
 from unitycatalog.client.api_client import ApiClient, RequestSerialized
 from unitycatalog.client.api_response import ApiResponse
@@ -855,6 +856,7 @@ class TablesApi:
         full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
         read_streaming_table_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Streaming Tables as Managed tables. ")] = None,
         read_materialized_view_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Materialized Views as Managed tables. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -878,6 +880,8 @@ class TablesApi:
         :type read_streaming_table_as_managed: bool
         :param read_materialized_view_as_managed: Whether to read Materialized Views as Managed tables. 
         :type read_materialized_view_as_managed: bool
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -904,6 +908,7 @@ class TablesApi:
             full_name=full_name,
             read_streaming_table_as_managed=read_streaming_table_as_managed,
             read_materialized_view_as_managed=read_materialized_view_as_managed,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -930,6 +935,7 @@ class TablesApi:
         full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
         read_streaming_table_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Streaming Tables as Managed tables. ")] = None,
         read_materialized_view_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Materialized Views as Managed tables. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -953,6 +959,8 @@ class TablesApi:
         :type read_streaming_table_as_managed: bool
         :param read_materialized_view_as_managed: Whether to read Materialized Views as Managed tables. 
         :type read_materialized_view_as_managed: bool
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -979,6 +987,7 @@ class TablesApi:
             full_name=full_name,
             read_streaming_table_as_managed=read_streaming_table_as_managed,
             read_materialized_view_as_managed=read_materialized_view_as_managed,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1005,6 +1014,7 @@ class TablesApi:
         full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
         read_streaming_table_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Streaming Tables as Managed tables. ")] = None,
         read_materialized_view_as_managed: Annotated[Optional[StrictBool], Field(description="Whether to read Materialized Views as Managed tables. ")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1028,6 +1038,8 @@ class TablesApi:
         :type read_streaming_table_as_managed: bool
         :param read_materialized_view_as_managed: Whether to read Materialized Views as Managed tables. 
         :type read_materialized_view_as_managed: bool
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1054,6 +1066,7 @@ class TablesApi:
             full_name=full_name,
             read_streaming_table_as_managed=read_streaming_table_as_managed,
             read_materialized_view_as_managed=read_materialized_view_as_managed,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1075,6 +1088,7 @@ class TablesApi:
         full_name,
         read_streaming_table_as_managed,
         read_materialized_view_as_managed,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1106,6 +1120,10 @@ class TablesApi:
         if read_materialized_view_as_managed is not None:
             
             _query_params.append(('read_materialized_view_as_managed', read_materialized_view_as_managed))
+            
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
             
         # process the header parameters
         # process the form parameters
@@ -1150,6 +1168,7 @@ class TablesApi:
         schema_name: Annotated[StrictStr, Field(description="Parent schema of tables.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of tables to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1175,6 +1194,8 @@ class TablesApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1202,6 +1223,7 @@ class TablesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1229,6 +1251,7 @@ class TablesApi:
         schema_name: Annotated[StrictStr, Field(description="Parent schema of tables.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of tables to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1254,6 +1277,8 @@ class TablesApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1281,6 +1306,7 @@ class TablesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1308,6 +1334,7 @@ class TablesApi:
         schema_name: Annotated[StrictStr, Field(description="Parent schema of tables.")],
         max_results: Annotated[Optional[Annotated[int, Field(le=50, strict=True)]], Field(description="Maximum number of tables to return. - when set to a value greater than 0, the page length is the minimum of this value and a server configured value; - when set to 0, the page length is set to a server configured value; - when set to a value less than 0, an invalid parameter error is returned; ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque token to send for the next page of results (pagination).")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1333,6 +1360,8 @@ class TablesApi:
         :type max_results: int
         :param page_token: Opaque token to send for the next page of results (pagination).
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1360,6 +1389,7 @@ class TablesApi:
             schema_name=schema_name,
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1382,6 +1412,7 @@ class TablesApi:
         schema_name,
         max_results,
         page_token,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1420,6 +1451,10 @@ class TablesApi:
             
             _query_params.append(('page_token', page_token))
             
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1441,6 +1476,294 @@ class TablesApi:
         return self.api_client.param_serialize(
             method='GET',
             resource_path='/tables',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    async def update_table(
+        self,
+        full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
+        update_table: UpdateTable,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> TableInfo:
+        """Update a table owner
+
+        Transfers ownership of a table or view to an existing user.
+
+        :param full_name: Full name of the table. (required)
+        :type full_name: str
+        :param update_table: (required)
+        :type update_table: UpdateTable
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._update_table_serialize(
+            full_name=full_name,
+            update_table=update_table,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "TableInfo",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        await response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    async def update_table_with_http_info(
+        self,
+        full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
+        update_table: UpdateTable,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[TableInfo]:
+        """Update a table owner
+
+        Transfers ownership of a table or view to an existing user.
+
+        :param full_name: Full name of the table. (required)
+        :type full_name: str
+        :param update_table: (required)
+        :type update_table: UpdateTable
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._update_table_serialize(
+            full_name=full_name,
+            update_table=update_table,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "TableInfo",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        await response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    async def update_table_without_preload_content(
+        self,
+        full_name: Annotated[StrictStr, Field(description="Full name of the table.")],
+        update_table: UpdateTable,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Update a table owner
+
+        Transfers ownership of a table or view to an existing user.
+
+        :param full_name: Full name of the table. (required)
+        :type full_name: str
+        :param update_table: (required)
+        :type update_table: UpdateTable
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._update_table_serialize(
+            full_name=full_name,
+            update_table=update_table,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "TableInfo",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _update_table_serialize(
+        self,
+        full_name,
+        update_table,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if full_name is not None:
+            _path_params['full_name'] = full_name
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if update_table is not None:
+            _body_params = update_table
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+        ]
+
+        return self.api_client.param_serialize(
+            method='PATCH',
+            resource_path='/tables/{full_name}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,

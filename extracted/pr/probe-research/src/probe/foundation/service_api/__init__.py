@@ -141,6 +141,7 @@ _HOMES = {
     "need_hook_ack": "probe.foundation.service_api.params",
     "need_hook_proxy": "probe.foundation.service_api.params",
     "need_hook_proxy_v2": "probe.foundation.service_api.params",
+    "need_hook_proxy_shim2": "probe.foundation.service_api.params",
     "need_hook_proxy_queue": "probe.foundation.service_api.params",
     "need_hook_queue": "probe.foundation.service_api.params",
     "need_hook_run": "probe.foundation.service_api.params",
@@ -203,6 +204,7 @@ _HOMES = {
     "subprocess": "probe.foundation.service_api.start",
     "sys": "probe.foundation.service_api.start",
     "uninstall_barrier": "probe.foundation.service_api.start",
+    "is_retired": "probe.foundation.service_api.start",
     "write_runtime": "probe.foundation.service_api.start",
     # probe.foundation.service_api.calls
     "CHECK_NOW_WAIT_S": "probe.foundation.service_api.calls",

@@ -617,13 +617,12 @@ def memory_op(store: str, kind: str = "read"):
             counts[op] = counts.get(op, 0) + 1
             span = obs.start_span(f"memory.{op}", ctx["session_id"], input={"kind": kind, "args": sorted(kwargs)},
                                   parent_span_id=ctx.get("span_id"))
-            error = None
+            error, result = None, None
             try:
                 result = await fn(*args, **kwargs)
                 return result
-            except Exception as e:
-                error = f"{type(e).__name__}: {e}"
-                result = None
+            except BaseException as e:   # CancelledError too: the read cancelled with its activity (aiops recon, 10 Dec)
+                error = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                 raise
             finally:
                 summary = error or _memory_summary(result)

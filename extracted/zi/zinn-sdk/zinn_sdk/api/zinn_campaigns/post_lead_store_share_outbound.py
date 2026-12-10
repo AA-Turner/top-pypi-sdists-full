@@ -109,8 +109,9 @@ def sync_detailed(
     days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
     extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
     holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. Nothing is sent before the owner
-    approves the exact copy. At most 5000 rows.
+    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
+    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
+    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -160,8 +161,9 @@ def sync(
     days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
     extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
     holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. Nothing is sent before the owner
-    approves the exact copy. At most 5000 rows.
+    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
+    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
+    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -206,8 +208,9 @@ async def asyncio_detailed(
     days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
     extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
     holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. Nothing is sent before the owner
-    approves the exact copy. At most 5000 rows.
+    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
+    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
+    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -255,8 +258,9 @@ async def asyncio(
     days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
     extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
     holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. Nothing is sent before the owner
-    approves the exact copy. At most 5000 rows.
+    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
+    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
+    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):

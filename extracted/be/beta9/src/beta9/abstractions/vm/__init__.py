@@ -240,6 +240,7 @@ class VM:
         allow_list: Optional[List[str]] = None,
         protected_ports: Optional[List[int]] = None,
         public_ports: Optional[List[int]] = None,
+        hooks: Optional[Dict[str, List[Dict[str, Any]]]] = None,
         request_id: Optional[str] = None,
         disks: Optional[List[DurableDisk]] = None,
         volumes: Optional[List[Volume]] = None,
@@ -248,7 +249,7 @@ class VM:
     ):
         config = get_config_context(context) if isinstance(context, str) else context
         self._owns_service = _service is None
-        self._service = _service or ServiceClient(config)
+        self._service = _service or ServiceClient(config or get_config_context())
         self.name = name
         self.image = image
         self.template = template
@@ -293,6 +294,7 @@ class VM:
             "allow_list": allow_list,
             "protected_ports": protected_ports,
             "public_ports": public_ports,
+            "hooks": copy.deepcopy(hooks),
             "disks": (
                 [disk.export().to_dict(casing=betterproto.Casing.SNAKE) for disk in disks]
                 if disks is not None
@@ -307,7 +309,11 @@ class VM:
         transport_retries = 0
         body = kwargs.get("json") or {}
         replayable = method == "GET" or (
-            method == "POST" and (path.endswith("/start") or (not path and body.get("request_id")))
+            method == "POST"
+            and (
+                path.endswith("/start")
+                or ((not path or path.endswith("/fork")) and body.get("request_id"))
+            )
         )
         while True:
             try:
@@ -664,12 +670,21 @@ class VM:
             raise
 
     def update(
-        self, *, ttl=None, idle_action=None, auto_resume=None, metadata=None, cpu_tier=None
+        self,
+        *,
+        ttl=None,
+        idle_action=None,
+        auto_resume=None,
+        metadata=None,
+        cpu_tier=None,
+        hooks=None,
     ) -> "VM":
-        """Change idle stopping, metadata or a stopped VM's CPU tier without replacing the VM or URLs.
+        """Change idle stopping, metadata, hooks or a stopped VM's CPU tier without replacing the VM or URLs.
 
         Metadata replaces the complete map; pass {} to clear it. It is visible
         in management responses, so use workspace secrets for credentials.
+        Fork cleanup hooks run as the VM's workload user with its environment
+        and bound secrets, before a memory clone joins the network.
         """
         body = {
             "idle_timeout": ttl,
@@ -677,6 +692,7 @@ class VM:
             "auto_resume": auto_resume,
             "metadata": metadata,
             "cpu_tier": cpu_tier,
+            "hooks": hooks,
         }
         return self._set(
             self._api(
@@ -761,13 +777,30 @@ class VM:
             **_given(memory=memory),
         )
 
-    def fork(self, name=None, wait=True, *, cpu_tier=None, memory: bool = False) -> "VM":
-        info = self._action(
-            "fork",
-            name=name or "",
-            ssh_public_key=public_key(),
-            **_given(cpu_tier=cpu_tier, memory=memory),
-        )
+    def fork(
+        self,
+        name=None,
+        wait=True,
+        *,
+        cpu_tier=None,
+        memory: bool = False,
+        request_id: Optional[str] = None,
+        volume_policy: Optional[str] = None,
+        secrets: Optional[List[str]] = None,
+    ) -> "VM":
+        body: Dict[str, Any] = {
+            "name": name or "",
+            "ssh_public_key": public_key(),
+            **_given(
+                cpu_tier=cpu_tier,
+                memory=memory,
+                request_id=request_id,
+                volume_policy=volume_policy,
+            ),
+        }
+        if secrets is not None:
+            body["secrets"] = list(secrets)
+        info = self._action("fork", **body)
         # SDK-owned children have independent connections; caller-owned
         # clients retain their explicit shared lifetime.
         child = (

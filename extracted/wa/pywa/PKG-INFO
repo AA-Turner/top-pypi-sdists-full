@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pywa
-Version: 4.6.0
+Version: 4.6.1
 Summary: 🚀 Build WhatsApp Bots in Python • Fast, Effortless, Powerful
 Keywords: whatsapp,whatsapp-cloud-api,meta-whatsapp-api,whatsapp-webhook,whatsapp-templates,whatsapp-flows,whatsapp-calling,whatsapp-bot,pywa,asyncio,async,chatbot-framework,webhook-handler,automation
 Author: David Lev

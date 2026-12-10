@@ -93,6 +93,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence, TypedDict
 
 from coord.decomposition_chat import is_size_triage_pending_reason
+from coord.dispatch import is_test_reservation_refusal_reason
 from coord.dispatch_liveness import is_credential_probe_refusal_reason
 from coord.drive_state import TERMINAL_STATUSES, WORK_LIKE
 from coord.entry_truth import (
@@ -3232,6 +3233,16 @@ def _after_satisfied(
     :data:`STATE_DONE_LIKE`: a `"done"` member's anchor has landed, so the
     edge is satisfied rather than deferred (see that function's own
     docstring).
+
+    #4346: every path below that would otherwise call *key* satisfied — a
+    `MARK_DONE` *prereq_truth*, a row reaching `STATE_DONE_LIKE`, or *key*
+    being absent from *all_entries* altogether (the "may have landed long
+    ago" reading above) — first checks :func:`is_release_gated_upstream_gap`
+    and reads as unsatisfied instead when it says so. Without this,
+    `DriveQueueSummary.eligible` (built from this function) and
+    `_resolve_prereqs`'s own verdict could disagree on the identical
+    release-gated row (#2096) — the summary would count it eligible while
+    the next tick still blocks it.
     """
     for key in entry.after:
         if (tranche_members or {}).get(key) is not None:
@@ -3248,6 +3259,8 @@ def _after_satisfied(
         truth = (prereq_truth or {}).get(key)
         if truth is not None and truth.next_action != NEXT_ACTION_UNKNOWN:
             if truth.next_action == NEXT_ACTION_MARK_DONE:
+                if is_release_gated_upstream_gap(entry.repo, entry.issue, key):
+                    return False
                 continue
             if not (
                 truth.next_action == NEXT_ACTION_ESCALATE
@@ -3261,6 +3274,8 @@ def _after_satisfied(
             for other in all_entries
         )
         if unsatisfied:
+            return False
+        if is_release_gated_upstream_gap(entry.repo, entry.issue, key):
             return False
     return True
 
@@ -5032,6 +5047,118 @@ def is_merged_partial_remainder_upstream_parked(dep_repo: str, dep_issue: int) -
     return entry_key(dep_repo, dep_issue) in upstream_parked_keys(decisions)
 
 
+_RELEASE_DEPS_CACHE: dict[tuple[str, int], dict[str, frozenset[str]]] = {}
+
+
+def _release_dependencies(repo_name: str) -> frozenset[str]:
+    """The repo names *repo_name* declares in ``coordinator.yml`` as
+    ``release_dependencies`` — repos it consumes only as a published
+    package release (:attr:`coord.models.Repo.release_dependencies`).
+
+    Cached on the resolved config file's path and mtime, so the per-tick,
+    per-dep callers in `_resolve_prereqs` re-parse the YAML only when the
+    file actually changes. An unloadable config reads as "nothing
+    declared": every other drive-queue config read fails the same way, and
+    the per-issue ledger check in :func:`is_release_gated_upstream_gap`
+    still applies regardless.
+    """
+    from coord.config import load as _load_config  # noqa: PLC0415
+    from coord.config import resolve_config_path  # noqa: PLC0415
+
+    try:
+        path = resolve_config_path().expanduser()
+        cache_key = (str(path), path.stat().st_mtime_ns)
+    except Exception:  # noqa: BLE001 — no readable config: nothing declared
+        return frozenset()
+    by_repo = _RELEASE_DEPS_CACHE.get(cache_key)
+    if by_repo is None:
+        try:
+            config = _load_config(path)
+        except Exception:  # noqa: BLE001 — invalid config: nothing declared
+            return frozenset()
+        by_repo = {r.name: frozenset(r.release_dependencies) for r in config.repos}
+        _RELEASE_DEPS_CACHE.clear()
+        _RELEASE_DEPS_CACHE[cache_key] = by_repo
+    return by_repo.get(repo_name, frozenset())
+
+
+def is_release_gated_upstream_gap(entry_repo: str, entry_issue: int, dep: str) -> bool:
+    """Real seam for #4346: does *dep* closing/merging fail to satisfy
+    *entry_repo*#*entry_issue*'s ``after=`` edge to it, because what the
+    dependent actually needs is a published release of *dep*'s repo?
+
+    True when EITHER:
+
+    * *dep*'s repo is one of *entry_repo*'s configured
+      ``release_dependencies`` (:func:`_release_dependencies`) — the
+      dependency relationship itself, so this holds for ANY edge into that
+      repo however it was added: chained by hand with
+      ``coord drive-queue add --after``, by an epic, or copied from another
+      downstream's auto-filed gap; or
+    * *dep* is the upstream issue *entry_repo*#*entry_issue*'s own
+      ``BLOCKED_ON_UPSTREAM`` marker auto-filed
+      (:func:`coord.upstream_gaps.is_upstream_gap_prereq`) — that marker's
+      premise (#3676) is already "this repo consumes *dep*'s repo as a
+      package", so it needs no config declaration.
+
+    Either way *dep*'s own issue closing is GitHub's witness that a PR
+    merged, never that anything was released: quadraui-style repos close
+    the linked issue the moment a PR merges to ``develop`` while
+    PyPI/crates.io/npm stays on whatever was last tagged, and resuming the
+    dependent then only burns a leg re-confirming the still-missing
+    release.
+
+    `_resolve_prereqs` below uses this to keep a landed-but-unreleased dep
+    from satisfying the edge it names. It deliberately does NOT attempt the
+    harder half — auto-detecting that a release actually shipped (a PyPI/
+    crates.io/npm poll) is coord#3927, still unbuilt — so a dep this
+    returns `True` for blocks the dependent until a human confirms the
+    release and clears it by hand, `coord drive-queue remove` + `add`
+    without the stale edge, same as any other terminal `after=` cause.
+
+    Public (not ``_``-prefixed) for the same #2096 reason as
+    :func:`is_ordering_only_after_edge`: a caller computing this fact
+    outside `_resolve_prereqs` — `coord.upstream_gaps` itself, or a future
+    `coord drive-queue list`/`status` rendering — must get the identical
+    answer, not re-derive its own.
+    """
+    parsed = parse_key(dep)
+    if (
+        parsed is not None
+        and parsed[0] != entry_repo
+        and parsed[0] in _release_dependencies(entry_repo)
+    ):
+        return True
+
+    from coord.upstream_gaps import is_upstream_gap_prereq  # noqa: PLC0415
+
+    return is_upstream_gap_prereq(entry_repo, entry_issue, dep)
+
+
+def _release_gate_verdict(entry: "QueueEntry", dep: str) -> "_Verdict | None":
+    """``None`` unless *dep* is release-gated (see
+    :func:`is_release_gated_upstream_gap`) — the shared check every
+    `_resolve_prereqs` branch that would otherwise treat *dep* as landed
+    consults before treating that landing as satisfying the edge (#4346):
+    `facts.landed`/`already_done`, `dep_state in STATE_DONE_LIKE`, a
+    `MARK_DONE` *prereq_truth*, and both `live_prereq_terminal` branches
+    (#2850 in-queue, #2602 not-queued)."""
+    if not is_release_gated_upstream_gap(entry.repo, entry.issue, dep):
+        return None
+    return _Verdict(
+        False,
+        True,
+        f"{dep} is closed/merged, but this after= edge is release-gated "
+        "(#4346: a configured release_dependencies repo, or an auto-filed "
+        "BLOCKED_ON_UPSTREAM gap) — a closed upstream issue "
+        "only proves a PR merged, not that a release was published. "
+        f"Confirm {dep}'s repo actually shipped a new release (not just "
+        "source landing on its default branch) before clearing this — "
+        "`coord drive-queue remove` + `add` without the stale edge; "
+        "nothing here auto-resumes on the issue close alone.",
+    )
+
+
 def _resolve_prereqs(
     entry: QueueEntry,
     board: BoardView,
@@ -5200,6 +5327,26 @@ def _resolve_prereqs(
     branch they guard is rare (only a dep that is BOTH merged-partial AND
     still open) — unlike the common-case checks this function runs for
     every ``waiting`` entry on every tick.
+
+    #4346: EVERY place below that would otherwise treat *dep* as landed
+    purely off a close/merge witness — never an actual-release one — first
+    consults :func:`_release_gate_verdict`: the `facts.landed`/
+    `already_done` branch, the `dep_state in STATE_DONE_LIKE` branch, the
+    `dep_truth.satisfied` (`NEXT_ACTION_MARK_DONE`) branch, and BOTH
+    `live_prereq_terminal` branches (the #2850 in-queue recheck and the
+    #2602 not-queued recovery recheck) — deliberately, since
+    *live_prereq_terminal* exists to fire in exactly the window a release
+    gate must survive: the dep has just closed/merged and the board cache
+    has not caught up, which is precisely when an un-gated recheck would
+    otherwise race the gate and win. A *dep* :func:`is_release_gated_
+    upstream_gap` returns `True` for is an auto-filed `BLOCKED_ON_UPSTREAM`
+    package dependency, for which a closed/merged issue is not the same
+    fact as a published release; such a dep blocks the dependent instead of
+    satisfying it, however it reads as landed, through whichever of these
+    signals. Every OTHER dep — the overwhelming majority, any plain
+    operator/epic `after=` edge — is unaffected: :func:`is_release_gated_
+    upstream_gap` returns `False` for it and every one of these checks is a
+    no-op.
     """
     if entry.key in cycle_keys:
         return _Verdict(False, True, cycle_keys[entry.key])
@@ -5279,6 +5426,14 @@ def _resolve_prereqs(
             # finding did not actually finish the work — must stop this
             # edge from releasing, the same claude-coordinator#3380 shape
             # `landed` already guards against.
+            #
+            # #4346: UNLESS *dep* is release-gated — an auto-filed
+            # `BLOCKED_ON_UPSTREAM` dependency, where `landed`/`already_done`
+            # read a closed/merged issue, never a published release. See
+            # `_release_gate_verdict`'s own docstring.
+            gate = _release_gate_verdict(entry, dep)
+            if gate is not None:
+                return gate
             continue
         dep_state = states.get(dep)
         if dep_state == STATE_MERGED_PARTIAL and facts.open:
@@ -5328,6 +5483,14 @@ def _resolve_prereqs(
             # check just above already returned for the still-open case, so
             # a `STATE_MERGED_PARTIAL` dep that reaches here is one whose
             # issue is already closed.)
+            #
+            # #4346: the SAME release gate as the `facts.landed` branch
+            # above — the queue's own row reaching `done` is still only a
+            # merge/close witness, not a release one, for a dep this is
+            # release-gated on.
+            gate = _release_gate_verdict(entry, dep)
+            if gate is not None:
+                return gate
             continue
         tranche_master = (tranche_members or {}).get(dep)
         if tranche_master is not None and not (live_prereq_terminal or {}).get(dep):
@@ -5354,6 +5517,13 @@ def _resolve_prereqs(
             truth_verdict = _prereq_truth_verdict(dep, dep_truth)
             if truth_verdict is not None:
                 if truth_verdict.satisfied:
+                    # #4346: a live EntryTruth MARK_DONE is still only a
+                    # close/merge witness for a release-gated dep — the
+                    # SAME gate as every other "treat *dep* as landed"
+                    # branch in this function.
+                    gate = _release_gate_verdict(entry, dep)
+                    if gate is not None:
+                        return gate
                     continue
                 return truth_verdict
         if dep_state is not None:
@@ -5370,6 +5540,15 @@ def _resolve_prereqs(
                 # recovery check meant to catch exactly this. A dependent
                 # must never be blocked by a pre-req that demonstrably
                 # landed, whatever its queue row claims.
+                #
+                # #4346: UNLESS *dep* is release-gated — a live terminal
+                # re-check is still only a close/merge witness, the exact
+                # window this gate exists to catch (the board cache has
+                # not caught up to the close yet, but the release gate
+                # still applies once it does).
+                gate = _release_gate_verdict(entry, dep)
+                if gate is not None:
+                    return gate
                 continue
             if dep_state in (STATE_BLOCKED, STATE_FAILED):
                 dep_reason = (dep_reasons or {}).get(dep)
@@ -5453,6 +5632,13 @@ def _resolve_prereqs(
             # not blocked. An `--after` naming a pre-req that has already
             # left the queue must never wait on `/board`'s own refresh
             # cadence to catch up; see the docstring above.
+            #
+            # #4346: UNLESS *dep* is release-gated — same gate, same reason
+            # as the #2850 in-queue branch above: a live terminal re-check
+            # only proves close/merge, never a published release.
+            gate = _release_gate_verdict(entry, dep)
+            if gate is not None:
+                return gate
             continue
         return _Verdict(
             False,
@@ -5581,18 +5767,38 @@ def diagnose_blocked_after(
     *ride_along_members* (#4243 part 7) is the identical pass-through for a
     named pre-req riding (or anchoring) an in-flight ride-along bundle
     instead of a tranche row.
+
+    #4346: a dep that reads landed via ANY of these signals — `facts.landed`/
+    `already_done`, its own queue row reaching `STATE_DONE_LIKE`,
+    *live_prereq_terminal*, or a `MARK_DONE` *prereq_truth* — stays in
+    ``unsatisfied`` when :func:`is_release_gated_upstream_gap` says so: a
+    release-gated dep that merely closed/merged is not actually satisfied,
+    whichever of these signals is the one that fired, and showing it as
+    dropped out of the caption while ``dependency_reason`` below (via
+    `_resolve_prereqs`, which applies the identical gate to every one of
+    its own matching branches) still names it as the block would disagree
+    with itself.
     """
     live_terminal = live_prereq_terminal or {}
     truth_map = prereq_truth or {}
 
-    unsatisfied = tuple(
-        dep for dep in entry.after
-        if not board.facts(dep).landed
-        and not (board.facts(dep).already_done and not board.facts(dep).reopened)
-        and not live_terminal.get(dep)
-        and not _truth_is_done(truth_map.get(dep))
-        and states.get(dep) not in STATE_DONE_LIKE
-    )
+    def _dep_landed(dep: str) -> bool:
+        facts = board.facts(dep)
+        landed_witness = facts.landed or (facts.already_done and not facts.reopened)
+        state_done = states.get(dep) in STATE_DONE_LIKE
+        satisfying = (
+            landed_witness
+            or state_done
+            or bool(live_terminal.get(dep))
+            or _truth_is_done(truth_map.get(dep))
+        )
+        if satisfying and is_release_gated_upstream_gap(
+            entry.repo, entry.issue, dep
+        ):
+            return False
+        return satisfying
+
+    unsatisfied = tuple(dep for dep in entry.after if not _dep_landed(dep))
     if not entry.after:
         return BlockedAfterDiagnosis(unsatisfied)
     verdict = _resolve_prereqs(
@@ -8081,6 +8287,46 @@ def _reconcile_running(
             f"{own_reason} — parking without spending an attempt; the queue "
             "resumes it automatically once the backoff clears, no operator "
             "needed (#2977)"
+        )
+        return (
+            Reconcile(
+                entry.key,
+                "parked",
+                reason,
+                occupies=False,
+                updates={
+                    "state": STATE_PARKED,
+                    "last_reason": reason,
+                    "session_name": None,
+                },
+            ),
+            None,
+        )
+
+    # #4353: the SAME "fleet-wide, self-clearing, this entry had nothing to
+    # do with it" shape as the #2977 throttle-skip park just above, for
+    # `coord.dispatch.route_work_by_test_reservation`'s refusal (#4130):
+    # every candidate machine was reserved for the ONE sole-capability Test
+    # leg it exists to protect, which clears the instant that leg finishes —
+    # typically minutes, not an operator-fixable condition at all. Before
+    # this, the refusal reached here as a bare non-zero exit indistinguishable
+    # from a genuine dispatch-layer crash, so it fell through to the generic
+    # `_dispatch_produced_nothing` accounting below and spent an attempt —
+    # two independent rows (quadraui#1943, quadraui#3253) each burned their
+    # whole 2-attempt budget on it within minutes and parked `NEEDS OPERATOR`
+    # for a condition that had already cleared by the time anyone looked.
+    # Parks WITHOUT spending an attempt; `plan_tick`'s parked-entry sweep
+    # resumes it on its own once `DISPATCH_FAILURE_MIN_BACKOFF_SECONDS` has
+    # passed (see that check, just below the #2977 one it sits next to) —
+    # no live re-check needed, unlike #4004's `credential_blocked`, because
+    # the reservation is re-evaluated for free the next time `coord drive`
+    # actually tries to dispatch.
+    if own_reason and is_test_reservation_refusal_reason(own_reason):
+        reason = (
+            f"{own_reason} — parking without spending an attempt; the "
+            "reservation is expected to clear on its own once the Test leg "
+            "it protects finishes, so the queue retries after a backoff "
+            "with no operator needed (#4353)"
         )
         return (
             Reconcile(
@@ -11816,6 +12062,53 @@ def plan_tick(
                     "expiry left to trust — resuming rather than parking "
                     "indefinitely (#2977)"
                 )
+            )
+            reconciles.append(
+                Reconcile(
+                    entry.key,
+                    "resumed",
+                    reason,
+                    occupies=False,
+                    updates={
+                        "state": STATE_WAITING,
+                        "attempts": 0,
+                        "last_reason": reason,
+                    },
+                )
+            )
+            states[entry.key] = STATE_WAITING
+            effective_attempts[entry.key] = 0
+            continue
+        # #4353: the test-reservation park (`coord.dispatch.
+        # is_test_reservation_refusal_reason`) has NO wall-clock expiry to
+        # read the way the throttle-skip park just above does — the
+        # reservation lifts whenever the Test leg it protects happens to
+        # finish, which nothing here can predict in advance. Unlike the
+        # CI-pending default below (which needs a live gate re-check because
+        # it cannot know when checks will report either), relaunching
+        # `coord drive` IS itself the re-check here: `route_work_by_test_
+        # reservation` re-reads the board fresh on every dispatch attempt,
+        # so simply waiting out a fixed backoff and resuming is sufficient —
+        # a still-reserved host just re-parks here again next tick, still
+        # without spending an attempt. `DISPATCH_FAILURE_MIN_BACKOFF_SECONDS`
+        # is reused rather than a new constant: it already encodes "give a
+        # transient, code-independent dispatch condition real time to clear
+        # before trying again" for the generic dispatch-failure path, and
+        # the reservation (minutes, bounded by one Test leg's run time) is
+        # comfortably inside the window that constant already waits out.
+        # `now is None` degrades to "never resume this tick", same posture
+        # the throttle-skip check just above uses for the same input.
+        if is_test_reservation_refusal_reason(entry.last_reason):
+            if now is None:
+                continue
+            age = now - entry.reason_at if entry.reason_at is not None else None
+            if age is None or age < DISPATCH_FAILURE_MIN_BACKOFF_SECONDS:
+                continue
+            reason = (
+                f"the sole-capability Test-host reservation that parked "
+                f"{entry.key} has had {DISPATCH_FAILURE_MIN_BACKOFF_SECONDS / 60:.0f}m+ "
+                "to clear on its own — resuming without spending an attempt "
+                "(#4353)"
             )
             reconciles.append(
                 Reconcile(

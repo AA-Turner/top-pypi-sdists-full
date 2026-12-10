@@ -137,7 +137,7 @@ def optimization_outcome(
     ``no_change`` neither is present and the baseline stands. Shared by the SDK runtime and the
     workflow plugin so both write the same shape.
 
-    ``change_descriptor`` — a best-effort ``{summary, rationale}`` of the winning change (OBS-2150) —
+    ``change_descriptor`` — a best-effort ``{summary, rationale}`` of the winning change —
     is included only when generated (present on ``success``/``best_attempt``, absent otherwise).
     """
 

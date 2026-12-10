@@ -1734,8 +1734,8 @@ class BaseCompose(InvocationRngOwner, Serializable):
 
         new_instance = self.__class__(**reconstruction_kwargs)
 
-        # Copy random state from original instance to new instance
-        if hasattr(self, "random_generator") and hasattr(self, "py_random"):
+        # An unused unseeded instance has no stream to hand over; the new instance takes its own on first use.
+        if self._rng_process_id is not None:
             new_instance.set_random_state(
                 self.random_generator,
                 self.py_random,
@@ -2067,11 +2067,13 @@ class Compose(BaseCompose, HubMixin):
         """
 
         def check_transform(transform: TransformType) -> None:
-            if hasattr(transform, "invalid_args") and transform.invalid_args:
+            if isinstance(transform, BasicTransform) and transform.invalid_args:
                 message = (
                     f"Argument(s) '{', '.join(transform.invalid_args)}' "
                     f"are not valid for transform {transform.__class__.__name__}"
                 )
+                if transform.invalid_args_hints:
+                    message += f". {transform.invalid_args_hints.rstrip()}"
                 raise ValueError(message)
             if isinstance(transform, BaseCompose):
                 for t in transform.transforms:

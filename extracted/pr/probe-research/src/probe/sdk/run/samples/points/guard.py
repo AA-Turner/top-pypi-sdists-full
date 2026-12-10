@@ -1,35 +1,17 @@
-"""Fail open inside a framework's training loop: a per-sample metrics hook body that raises warns once per hook, is
-counted, and never reaches training. What it costs is said truthfully: that update's per-sample metrics are missing
-(the capture reads partial or not recorded); sample capture is untouched."""
+"""`TrainingGuard`, kept for one release (D30): the SDK's one guard (`probe.sdk.guard.Guard`), saying what a per-sample
+metrics hook's failure costs. Sample capture is untouched by it."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from ....guard import Guard
 
-from .....foundation.safe_warn import safe_warn as _diagnostics
+#: What a per-sample metrics hook that raised costs (the capture reads partial or not recorded).
+PER_SAMPLE_COST = "the per-sample training metrics of the updates it hit read as partial or not recorded"
 
 
-class TrainingGuard:
+class TrainingGuard(Guard):
+    """The old name of `Guard` for a training loop's per-sample metrics hooks."""
+
     def __init__(self, framework: str) -> None:
+        super().__init__(framework, cost=PER_SAMPLE_COST)
         self.framework = framework
-        self.failures = 0
-        self._warned: set[str] = set()
-
-    def call(self, what: str, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        try:
-            return function(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001 -- fail open: a Probe error never stops training
-            self.record_failure(what, exc)
-            return None
-
-    def record_failure(self, what: str, exc: BaseException) -> None:
-        self.failures += 1
-        if what in self._warned:
-            return
-        self._warned.add(what)
-        _diagnostics.warn(
-            f"probe: the {self.framework} adapter could not record {what} ({type(exc).__name__}: {exc}); training "
-            "continues, and the per-sample training metrics of the updates it hit read as partial or not recorded. "
-            "Later failures here are counted, not shown."
-        )

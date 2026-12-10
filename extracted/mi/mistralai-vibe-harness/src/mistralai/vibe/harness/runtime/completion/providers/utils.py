@@ -412,67 +412,51 @@ def require_no_tool_call_continuation(provider: str, part: CompletionAssistantTo
         )
 
 
+type VisibleRun = list[CompletionMessageContentPart]
+"""Visible parts the model wrote one after the other, with no reasoning or tool call between."""
+
+type AssistantSegment = CompletionReasoningPart | CompletionAssistantToolCallPart | VisibleRun
+
+
 def split_assistant_message_without_reasoning(
     provider: str,
     message: CompletionAssistantMessage,
 ) -> tuple[CompletionMessageContent | None, list[CompletionAssistantToolCallPart]]:
-    """Separate visible content and tool calls; tool calls keep no position.
+    """Separate visible content and tool calls, for a wire that keeps no order between them.
 
     Visible parts keep their order, also when a tool call sits between them: a wire
     with a content field and a tool-call field has no order between the two, and a
     provider on such a wire can stream text after a tool call. Earlier reasoning is
     left out: these wires take no reasoning input, and the reasoning may come from
-    another model the Session ran on before.
-
-    Content after a tool call is not rejected: a caller whose wire is an ordered list
-    must call `require_terminal_assistant_tool_calls` first, or that content moves in
-    front of the calls.
+    another model the Session ran on before. An ordered wire (Anthropic content blocks,
+    OpenAI Responses items) walks `assistant_message_segments` instead.
     """
 
-    segments, tool_calls = _assistant_message_segments(provider, message)
-    visible = [part for segment in segments if isinstance(segment, list) for part in segment]
-    return _visible_content(visible), tool_calls
+    segments = assistant_message_segments(provider, message)
+    tool_calls = [
+        segment for segment in segments if isinstance(segment, CompletionAssistantToolCallPart)
+    ]
+    return segments_content(segments), tool_calls
 
 
-def split_assistant_message_with_reasoning(
+def assistant_message_segments(
     provider: str,
     message: CompletionAssistantMessage,
-) -> tuple[
-    list[CompletionReasoningPart | CompletionMessageContent | None],
-    list[CompletionAssistantToolCallPart],
-]:
-    """Reasoning parts and visible content runs in message order, then the tool calls.
+) -> list[AssistantSegment]:
+    """Reasoning parts, tool calls and runs of visible parts, in message order.
 
-    Tool calls keep no position, as in `split_assistant_message_without_reasoning`: a
-    caller whose wire is an ordered list must call `require_terminal_assistant_tool_calls`
-    first. A run is never empty, so its content is not `None` in practice.
+    A run ends at a reasoning part or a tool call, so an ordered wire can send each
+    part where the model wrote it. A run is never empty.
     """
 
-    segments, tool_calls = _assistant_message_segments(provider, message)
-    return [
-        segment if isinstance(segment, CompletionReasoningPart) else _visible_content(segment)
-        for segment in segments
-    ], tool_calls
-
-
-def _assistant_message_segments(
-    provider: str,
-    message: CompletionAssistantMessage,
-) -> tuple[
-    list[CompletionReasoningPart | list[CompletionMessageContentPart]],
-    list[CompletionAssistantToolCallPart],
-]:
-    """Reasoning parts and runs of visible parts in message order, then the tool calls."""
-
-    segments: list[CompletionReasoningPart | list[CompletionMessageContentPart]] = []
-    tool_calls: list[CompletionAssistantToolCallPart] = []
+    segments: list[AssistantSegment] = []
     for part in message.content:
         if isinstance(part, CompletionReasoningPart):
             segments.append(part)
             continue
         if isinstance(part, CompletionAssistantToolCallPart):
             require_no_tool_call_continuation(provider, part)
-            tool_calls.append(part)
+            segments.append(part)
             continue
         if isinstance(part, CompletionAudioContentPart):
             raise UnsupportedCompletionRequestError(
@@ -486,7 +470,18 @@ def _assistant_message_segments(
             segments[-1].append(part)
         else:
             segments.append([part])
-    return segments, tool_calls
+    return segments
+
+
+def segments_content(segments: Sequence[AssistantSegment]) -> CompletionMessageContent | None:
+    """The message content of the visible runs among `segments`, joined in order.
+
+    Reasoning parts and tool calls are left out.
+    """
+
+    return _visible_content(
+        [part for segment in segments if isinstance(segment, list) for part in segment]
+    )
 
 
 def _visible_content(
@@ -499,27 +494,6 @@ def _visible_content(
     if all(isinstance(part, CompletionTextContentPart) for part in parts):
         return "\n".join(part.text for part in parts if isinstance(part, CompletionTextContentPart))
     return resource_link_text_fallback(list(parts))
-
-
-def require_terminal_assistant_tool_calls(
-    provider: str,
-    message: CompletionAssistantMessage,
-) -> None:
-    """Reject content after the first tool call, for an adapter that would move it.
-
-    An ordered wire (Anthropic content blocks, OpenAI Responses items) could keep the
-    position, but its adapter sends text before tool calls, so it refuses the message.
-    """
-
-    tool_call_seen = False
-    for part in message.content:
-        if isinstance(part, CompletionAssistantToolCallPart):
-            tool_call_seen = True
-            continue
-        if tool_call_seen:
-            raise UnsupportedCompletionRequestError(
-                f"{provider} cannot replay assistant content after a tool call"
-            )
 
 
 def is_retryable_httpx_error(exc: BaseException) -> bool:

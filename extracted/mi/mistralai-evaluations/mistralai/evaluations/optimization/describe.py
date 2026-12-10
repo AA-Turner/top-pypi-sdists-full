@@ -5,7 +5,7 @@ best-effort (a failure never fails the search — the optimization just goes wit
 
 1. :func:`generate_metadata` — a human-friendly ``name`` + ``description`` from the goal prompt
    (``steer``), the system being optimized, and the objectives. Computed before the create-first
-   POST so the optimization reads legibly from the moment it appears in AI Studio (see OBS-2150).
+   POST so the optimization reads legibly from the moment it appears in AI Studio.
 2. :func:`generate_change_descriptor` — a short ``summary`` of the system-prompt changes plus a
    ``rationale`` for why the winner is better, diffing the baseline vs winner params, plus the code
    patches of the winner's lineage when the optimizer sent diffs. Computed at finalize
@@ -33,7 +33,7 @@ logger = structlog.get_logger(__name__)
 
 _MAX_VALUE_CHARS = 2000  # per-field cap so a long system prompt can't blow up the metadata prompt
 _MAX_NAME_CHARS = 100  # matches CreateOptimizationRequest.name's StringConstraints(max_length=100)
-_MAX_DESCRIPTION_CHARS = 2000  # matches Dora's DESCRIPTION_MAX_LENGTH
+_MAX_DESCRIPTION_CHARS = 2000  # matches the backend's DESCRIPTION_MAX_LENGTH
 _MAX_PATCH_CHARS = 4000  # per trial patch in the change descriptor prompt
 _MAX_CODE_CHANGES_CHARS = 12000  # all trial patches together
 # A param whose value is a commit id on both sides is a pointer, not the change: the patch says what moved.

@@ -40,7 +40,9 @@ class CreateInternalProductionJob(object):
         'job_queue_config': 'CreateJobQueueConfig',
         'tags': 'dict(str, str)',
         'workspace_id': 'str',
-        'source_job_id': 'str'
+        'source_job_id': 'str',
+        'entry_point': 'str',
+        'source_workspace_id': 'str'
     }
 
     attribute_map = {
@@ -51,10 +53,12 @@ class CreateInternalProductionJob(object):
         'job_queue_config': 'job_queue_config',
         'tags': 'tags',
         'workspace_id': 'workspace_id',
-        'source_job_id': 'source_job_id'
+        'source_job_id': 'source_job_id',
+        'entry_point': 'entry_point',
+        'source_workspace_id': 'source_workspace_id'
     }
 
-    def __init__(self, name=None, description=None, project_id=None, config=None, job_queue_config=None, tags=None, workspace_id=None, source_job_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, description=None, project_id=None, config=None, job_queue_config=None, tags=None, workspace_id=None, source_job_id=None, entry_point=None, source_workspace_id=None, local_vars_configuration=None):  # noqa: E501
         """CreateInternalProductionJob - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -68,6 +72,8 @@ class CreateInternalProductionJob(object):
         self._tags = None
         self._workspace_id = None
         self._source_job_id = None
+        self._entry_point = None
+        self._source_workspace_id = None
         self.discriminator = None
 
         self.name = name
@@ -84,6 +90,10 @@ class CreateInternalProductionJob(object):
             self.workspace_id = workspace_id
         if source_job_id is not None:
             self.source_job_id = source_job_id
+        if entry_point is not None:
+            self.entry_point = entry_point
+        if source_workspace_id is not None:
+            self.source_workspace_id = source_workspace_id
 
     @property
     def name(self):
@@ -270,6 +280,55 @@ class CreateInternalProductionJob(object):
         """
 
         self._source_job_id = source_job_id
+
+    @property
+    def entry_point(self):
+        """Gets the entry_point of this CreateInternalProductionJob.  # noqa: E501
+
+        Where in the console the submit started, for product analytics only: rca_open_job_config, duplicate_menu or create_page. A plain string, so a new value needs no API change. It does not change the job.  # noqa: E501
+
+        :return: The entry_point of this CreateInternalProductionJob.  # noqa: E501
+        :rtype: str
+        """
+        return self._entry_point
+
+    @entry_point.setter
+    def entry_point(self, entry_point):
+        """Sets the entry_point of this CreateInternalProductionJob.
+
+        Where in the console the submit started, for product analytics only: rca_open_job_config, duplicate_menu or create_page. A plain string, so a new value needs no API change. It does not change the job.  # noqa: E501
+
+        :param entry_point: The entry_point of this CreateInternalProductionJob.  # noqa: E501
+        :type: str
+        """
+        if (self.local_vars_configuration.client_side_validation and
+                entry_point is not None and len(entry_point) > 64):
+            raise ValueError("Invalid value for `entry_point`, length must be less than or equal to `64`")  # noqa: E501
+
+        self._entry_point = entry_point
+
+    @property
+    def source_workspace_id(self):
+        """Gets the source_workspace_id of this CreateInternalProductionJob.  # noqa: E501
+
+        The id of the workspace this job was copied from, recorded as lineage only: unlike workspace_id, the job does not run as a job submitted from that workspace, so it takes none of the workspace's storage mounts or network treatment. The workspace must exist and be readable by the caller; the request fails otherwise.  # noqa: E501
+
+        :return: The source_workspace_id of this CreateInternalProductionJob.  # noqa: E501
+        :rtype: str
+        """
+        return self._source_workspace_id
+
+    @source_workspace_id.setter
+    def source_workspace_id(self, source_workspace_id):
+        """Sets the source_workspace_id of this CreateInternalProductionJob.
+
+        The id of the workspace this job was copied from, recorded as lineage only: unlike workspace_id, the job does not run as a job submitted from that workspace, so it takes none of the workspace's storage mounts or network treatment. The workspace must exist and be readable by the caller; the request fails otherwise.  # noqa: E501
+
+        :param source_workspace_id: The source_workspace_id of this CreateInternalProductionJob.  # noqa: E501
+        :type: str
+        """
+
+        self._source_workspace_id = source_workspace_id
 
     def to_dict(self):
         """Returns the model properties as a dict"""

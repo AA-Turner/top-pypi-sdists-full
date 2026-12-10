@@ -241,6 +241,11 @@ def hint_evals(verb: str, *args: str) -> str:
     return " ".join(("cmpnd evals", verb, *args))
 
 
+def hint_org_keys(verb: str, *args: str) -> str:
+    """How to run a ``cmpnd org keys`` verb with ARGS. The shell has no org keys verb, so this is the CLI form."""
+    return " ".join(("cmpnd org keys", verb, *args))
+
+
 def hint_credentials(verb: str, *args: str) -> str:
     """How to run a ``cmpnd credentials`` verb with ARGS. The shell has no credentials verb, so this is the CLI form."""
     return " ".join(("cmpnd credentials", verb, *args))
@@ -442,6 +447,33 @@ def cmd_ps(client: api_client.ApiClient, args: Any) -> None:
 # --------------------------------------------------------------------------
 
 
+def _worker_status(client: api_client.ApiClient, deployment_id: str) -> dict[str, Any] | None:
+    """What the worker holding the deployment reports now, or None when it did not answer.
+
+    The deployment's own answer is serve's record. The worker's word is extra:
+    a worker that does not answer leaves the record to speak.
+    """
+    try:
+        return client.get(f"/api/v1/deployments/{deployment_id}/status")
+    except api_client.CliError:
+        return None
+
+
+def _render_worker(worker: dict[str, Any] | None) -> None:
+    if worker is None:
+        print(f"  Worker:        {_c('did not answer', 'dim')}")
+        return
+    if not worker.get("held"):
+        print(f"  Worker:        {_c('holds no copy of the program', 'dim')}")
+        return
+    line = f"  Worker:        {_status(worker.get('status', '—'))}"
+    if worker.get("phase"):
+        line += f" (phase: {worker['phase']})"
+    print(line)
+    if worker.get("error"):
+        print(f"  Worker error:  {worker['error']}")
+
+
 def _render_status(d: dict[str, Any], endpoint: str) -> None:
     did = d["deployment_id"]
     short = _short_id(did)
@@ -461,6 +493,8 @@ def _render_status(d: dict[str, Any], endpoint: str) -> None:
         # (Rails UUID) which the rest of the CLI uses.
         print(f"  Deploy prog:   {deploy_program_id}")
     print(f"  Status:        {_status(d.get('status', '—'))}  ({age})")
+    if "worker" in d:
+        _render_worker(d["worker"])
     print(f"  Created:       {d.get('created_at', '—')}")
     # The caller's deploy(metadata=…) blob, if any — the
     # checkpoint/cursor that produced this program. Omitted when empty ({}).
@@ -520,7 +554,9 @@ def cmd_status(client: api_client.ApiClient, args: Any) -> None:
     did = _resolve_id(client, args.id)
 
     def _fetch() -> dict[str, Any]:
-        return client.get(f"/api/v1/deployments/{did}")
+        d = client.get(f"/api/v1/deployments/{did}")
+        d["worker"] = _worker_status(client, did)
+        return d
 
     d = _fetch()
     if args.json:
@@ -1602,7 +1638,8 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         "status",
         help="Show a deployment's lifecycle status",
         description=(
-            "Render a deployment's current status. Use -f to block until it reaches "
+            "Render a deployment's current status, and what the worker holding it reports now "
+            "(its state, and a failed parse's phase and error). Use -f to block until it reaches "
             "ready or failed — the headless replacement for the SDK's blocking deploy_program()."
         ),
         epilog=(

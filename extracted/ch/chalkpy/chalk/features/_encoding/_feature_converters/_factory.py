@@ -19,7 +19,7 @@ from typing import (
 
 import pyarrow as pa
 
-from chalk.features._encoding.pyarrow import pyarrow_to_primitive, rich_to_pyarrow
+from chalk.features._encoding.pyarrow import UnsupportedDecimalDTypeError, pyarrow_to_primitive, rich_to_pyarrow
 from chalk.features.feature_wrapper import FeatureWrapper, UnresolvedFeature
 from chalk.utils.attrs_utils import attrs_fields, is_attrs_class
 from chalk.utils.collections import is_namedtuple, unwrap_annotated_if_needed, unwrap_optional_and_annotated_if_needed
@@ -212,6 +212,8 @@ def make_feature_converter(
             raise ValueError("Either the `rich_type` or `pyarrow_dtype` must be provided")
         pyarrow_dtype = rich_to_pyarrow(rich_type, "" if name is None else name)
     assert pyarrow_dtype is not None, "pyarrow_dtype must be set by this point"
+    if pa.types.is_decimal(pyarrow_dtype):
+        raise UnsupportedDecimalDTypeError(pyarrow_dtype, name)
 
     specialized_default = primitive_default
     if rich_type is ...:

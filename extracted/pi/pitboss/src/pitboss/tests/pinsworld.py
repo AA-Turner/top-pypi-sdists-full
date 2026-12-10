@@ -1,186 +1,128 @@
-"""A world whose PR 3 is a relock or pins-only PR with a pins-check (pitboss#34)."""
+"""Files in a temporary tree and ``lint pins`` run over them (keyword: lint-pins).
 
+The cases are bats-lang/bats ``tests/check-pins/check.sh``'s, the texts written as
+it writes them.
+"""
+
+import contextlib
 import dataclasses
-import json
-import shutil
-from typing import Sequence
+import io
+import pathlib
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
 
-from . import cleanworld, decisionline, fakes, quietworld, world, worldcomments
-from .test_commands import sweep
-from .test_slot_commands import next_output
+from pitboss import hub, pins_cli
+from pitboss.pins_tree import Tree
 
-HEAD = "3" * 40
-RELOCK_BRANCH = "relock/2026-11-07"
-OK_COMMAND = "echo OK: {base}...{head} changes only pins"
-FILES_PAGE = fakes.page("/".join([world.PROJECT, "pulls", "3", "files"]))
-OK_ANSWER = f"OK: origin/main...{HEAD} changes only pins"
-PIN_FILES = [{"filename": "bats.lock"}, {"filename": ".github/bats-version"}]
-BATS_OK = '#!/bin/sh\necho "OK: bats $*"\n'
-MIXED_FILES = [{"filename": "bats.lock"}, {"filename": "src/a.py"}]
+from .doubles import fail
+from .pinstexts import NAME
 
 
-def relock_table(command: str, extra: str = "") -> str:
-    """The ``[relock]`` table of a configuration.
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class Linted:
+    """What one run of ``lint pins`` did.
+
+    Attributes:
+        status: its exit status.
+        out: what it printed on standard output, by line.
+        err: what it printed on standard error, by line.
+    """
+
+    status: int
+    out: Sequence[str]
+    err: Sequence[str]
+
+
+@contextlib.contextmanager
+def planted(files: Mapping[str, str]) -> Iterator[pathlib.Path]:
+    """Write files, each followed by a newline as ``printf '%s\\n'`` does.
+
+    An empty text makes an empty file.
 
     Args:
-        command: ``pins_check_command``.
-        extra: more lines of the table.
+        files: each file's text by its path.
 
-    Returns:
-        The TOML.
+    Yields:
+        The directory they are in.
     """
-    return f"\n[relock]\npins_check_command = {json.dumps(command)}\n{extra}"
+    with tempfile.TemporaryDirectory() as where:
+        root = pathlib.Path(where)
+        for path, text in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text + "\n" if text else "")
+        yield root
 
 
-def make(
-    branch: str,
-    command: str,
-    names: Sequence[object] = (),
-    extra: str = "",
-    **changes: object,
-) -> world.World:
-    """A world whose PR 3 is on a branch, with the pins-check command configured.
-
-    Its origin serves ``pull/3/head``, as GitHub does.
+def no_git(args: Sequence[str]) -> str:
+    """Fail as git would outside a repository.
 
     Args:
-        branch: PR 3's head branch.
-        command: ``[relock] pins_check_command``; empty for the default.
-        names: the files PR 3 changes, as the API gives them.
-        extra: more lines of the ``[relock]`` table.
-        **changes: changes to PR 3's JSON.
+        args: unused.
 
     Returns:
-        The world.
+        Never: it always raises.
     """
-    here = world.make_world()
-    head = {"sha": HEAD, "ref": branch}
-    here.bodies[f"{world.PROJECT}/pulls/3"] = fakes.pull_body(3, head=head, **changes)
-    files(here, names)
-    table = relock_table(command, extra)
-    fakes.settings(here.workspace, world.EXTRA.format(ledger=here.ledger) + table)
-    fakes.run_git(world.origin_of(here.clone), "update-ref", "refs/pull/3/head", "main")
-    return quietworld.calm(here)
+    return fail(128, "not a git repository")
 
 
-def relock(command: str) -> world.World:
-    """A world whose PR 3 is on a relock branch.
+def lint(root: pathlib.Path, names: Sequence[str], git: hub.Runner = no_git) -> Linted:
+    """Run ``lint pins`` over files of a tree.
 
     Args:
-        command: ``[relock] pins_check_command``.
+        root: the tree.
+        names: the arguments.
+        git: runs ``git``.
 
     Returns:
-        The world.
+        What it did.
     """
-    return make(RELOCK_BRANCH, command, PIN_FILES)
-
-
-def with_bats(here: world.World, script: str = BATS_OK) -> world.World:
-    """Give the world's commands a PATH with git, env and sh, and a ``bats``.
-
-    Args:
-        here: the world.
-        script: the ``bats`` on the PATH; empty for none.
-
-    Returns:
-        The world, whose commands run with that PATH only.
-    """
-    tools = fakes.directory() / "tools"
-    tools.mkdir()
-    for name in ("git", "env", "sh"):
-        (tools / name).symlink_to(str(shutil.which(name)))
-    if script:
-        stub = tools / "bats"
-        stub.write_text(script)
-        stub.chmod(0o755)
-    path = fakes.FakeProcesses(
-        bodies=here.bodies,
-        calls=here.calls,
-        answers=fakes.TRACEFS_FOUND,
-        cwd=here.clone,
-        path=str(tools),
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = pins_cli.lint(Tree(root=root), names, git)
+    return Linted(
+        status=status,
+        out=out.getvalue().splitlines(),
+        err=err.getvalue().splitlines(),
     )
-    return dataclasses.replace(here, processes=path)
 
 
-def without_bats() -> world.World:
-    """A world whose PR 3 is on a relock branch, with no command and no bats.
-
-    Returns:
-        The world.
-    """
-    return with_bats(relock(""), script="")
-
-
-def swept(here: world.World) -> str:
-    """What a sweep of the world prints.
+def lint_planted(files: Mapping[str, str], names: Sequence[str]) -> Linted:
+    """Run ``lint pins`` over files planted in a tree of their own.
 
     Args:
-        here: the world.
+        files: each file's text by its path.
+        names: the arguments.
 
     Returns:
-        Its output.
+        What it did.
     """
-    return sweep(here).out
+    with planted(files) as root:
+        return lint(root, names)
 
 
-def files(here: world.World, names: Sequence[object]) -> world.World:
-    """Set the files PR 3 changes.
+def one(text: str, name: str = NAME) -> Linted:
+    """Run ``lint pins`` over one file.
 
     Args:
-        here: the world.
-        names: the files, as the API gives them.
+        text: the file's text.
+        name: its name.
 
     Returns:
-        The same world.
+        What it did.
     """
-    here.bodies[FILES_PAGE] = list(names)
-    return here
+    with planted({name: text}) as root:
+        return lint(root, [name])
 
 
-def offered(here: world.World) -> str:
-    """PR 3's decision in ``slots next``.
+def alone(names: Sequence[str], git: hub.Runner = no_git) -> Linted:
+    """Run ``lint pins`` in an empty tree.
 
     Args:
-        here: the world.
+        names: the arguments.
+        git: runs ``git``.
 
     Returns:
-        The line, empty when PR 3 is in no answer.
+        What it did.
     """
-    return decisionline.of(next_output(here), "owner/project#3")
-
-
-def ran_commands(here: world.World) -> Sequence[Sequence[str]]:
-    """The pins-check commands the world ran.
-
-    Args:
-        here: the world.
-
-    Returns:
-        Every command line that starts with ``env -C``.
-    """
-    return [each for each in here.calls if each[:2] == ["env", "-C"]]
-
-
-def with_library(here: world.World) -> world.World:
-    """Give the library a PR 4 that only moves pins, and a checkout to run in.
-
-    Args:
-        here: the world.
-
-    Returns:
-        The same world.
-    """
-    origin = world.origin_of(here.clone)
-    commands = [
-        (origin, ["update-ref", "refs/pull/4/head", "main"]),
-        (here.workspace, ["clone", "-q", str(origin), str(here.workspace / "lib")]),
-    ]
-    for directory, words in commands:
-        fakes.run_git(directory, *words)
-    tails = {
-        "issues/4/comments": [worldcomments.CLEAN_CHECK],
-        "pulls/4/files": PIN_FILES,
-    }
-    here.bodies.update({cleanworld.library_page(k): v for k, v in tails.items()})
-    return here
+    with planted({}) as root:
+        return lint(root, names, git)

@@ -67,7 +67,15 @@ struct NodePair {
     const double *below;
     size_t n_below;
 };
-SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, double wire_radius);
+// What the census guarded and declined, in rows (`_SHEET_STATS`' keys of
+// the same names), for a Python fill that plans through this route
+// (momwire#2289); `cancel_flag` a CancelToken's int32, polled where the
+// Python census polls (ni_core::Aborted).
+struct PlanStats {
+    int64_t guarded_rows = 0, declined_rows = 0, cone_declined_rows = 0;
+};
+SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, double wire_radius,
+                     PlanStats *stats = nullptr, uintptr_t cancel_flag = 0);
 
 // An open-addressing map from an exact triple's bits (each `x + 0.0`, so
 // -0.0 and 0.0 are one key) to a dense index: what `_unique_rows` and the
@@ -104,6 +112,8 @@ class TripleIndex {
     size_t mask_ = 0, n_ = 0;
 };
 
+class CrossingCheb;
+
 // One fill's memo (`ProductMemo` / `TripleMemo`): exact-triple keyed, with
 // the fill's sheet plan and column cache.
 class Memo {
@@ -132,6 +142,11 @@ class Memo {
     SheetPlan plan;
     bool have_plan = false;
     std::unique_ptr<ni_core::ColumnCache> cache;
+    // `crossing_cheb` on bs2's crossing serve: the fill's table, which then
+    // takes every fresh row `designed_index` would hand `evaluate_fresh`
+    // (`CrossingCheb::serve`); the memo, the plan and the cache are not read
+    // for them. Not owned.
+    CrossingCheb *cheb = nullptr;
     size_t size() const { return vals_.size(); }
 
   private:
@@ -167,8 +182,15 @@ void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const do
 void point_tables(const Evaluator &ev, const SheetPlan *plan, const double *rows, size_t m, cd *out);
 
 // `_evaluate_fresh` over distinct rows (m, 3): (m, 6).
+// What `_evaluate_fresh` adds to `_SHEET_STATS` (momwire#2289, for a Python
+// fill evaluating through this route): the rows the column twin took, the
+// rows a sheet served, of those a height's, the sheets used (planes, heights
+// and cones with rows in the call) and the rows a cone served.
+struct FreshStats {
+    int64_t exact_rows = 0, sheet_rows = 0, height_rows = 0, sheet_planes = 0, cone_rows = 0;
+};
 void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int64_t *labels,
-                    const SheetPlan *plan, ni_core::ColumnCache *cache, Six *out);
+                    const SheetPlan *plan, ni_core::ColumnCache *cache, Six *out, FreshStats *stats = nullptr);
 
 // TEST-ONLY (momwire#1595 option A): one cone surface's table as the fills
 // build it (`ConeSheet`), grown to u_max: its u cell edges and its values,
@@ -187,7 +209,8 @@ void cone_table(double k_p, cd k_m, double d, double zf, double beta, double a,
 // this route evaluates (a buried near field, say) sees every one off. All
 // false is the route before momwire#1860 bit for bit. Requested from the
 // start: the default-on ones (`Feature.default`: factored_columns,
-// height_sheet_recal, kcl_nullspace), as in Python.
+// height_sheet_recal, kcl_nullspace, crossing_above_rule, crossing_cheb), as
+// in Python.
 //
 // Written by the thread that runs the fill, before any parallel region of
 // it starts; the fill's worker threads only read it.
@@ -204,7 +227,9 @@ struct Features {
     bool factored_columns = false;    // L1: the twin's grid route (`mw899::Grid`)
     bool height_sheet_recal = false;  // L2: the recalibrated height census
     bool crossing_table = false;      // L5: the crossing rows from one table
-    bool crossing_above_rule = false;  // B1: bspline's above x above rule
+    // B1: bspline's above x above rule on a crossing deck; on by default
+    // since 2026-12-08 (momwire#2298, `default_requested`)
+    bool crossing_above_rule = false;
     bool crossing_sheet_retune = false;  // momwire#1956: the sheets' build weights retuned
     // momwire#1898: bspline's junction rows eliminated before the factor.
     // Not a fill lever: `bspline::solve_ports` reads it from the REQUESTED
@@ -221,6 +246,13 @@ struct Features {
     // (`_razor_crossing_core.h`, `set_band_plan`); not a near-interface lever
     // either: the crossing fill reads it from the active features.
     bool crossing_anchors = false;
+    // The cross blocks from one crossing table a fill builds (`CrossingCheb`
+    // below): razor2p's contracted directly (`_razor_crossing_core.cpp`),
+    // bs2's through its memo (`Memo::cheb`, `_bspline_crossing_core.cpp`);
+    // not a near-interface lever: each crossing fill reads it from the
+    // active features. On by default since 2026-12-09 (`default_requested`),
+    // on a fill inside its size scope (`crossing_cheb_in_scope`).
+    bool crossing_cheb = false;
     // The one fill-reuse switch (momwire#1982, #2063 step 4). Not a
     // near-interface lever: carried here because this is where an
     // executable's requested features live, and each route reads it from
@@ -320,6 +352,48 @@ class FeatureRequest {
     Features saved_;
 };
 
+// A Python fill's own levers around a C++ route it calls inside that fill
+// (momwire#2289: the crossing ACA's samples, the direct groups' tables, the
+// census): `active_features()` answers `f` on THIS thread for the scope's
+// lifetime, then what it answered before. The Python fill holds its levers
+// in contextvars, which this route cannot read, so the caller hands them in.
+//
+// It never writes the process-wide active set: a C++ fill on another thread
+// (`FeatureFill`) neither reads these levers nor has its own save / restore
+// pair interleaved with this one. Every read on these routes is on the
+// calling thread (the column twin and the sheets take the levers as
+// arguments), so the thread's own set is the whole of it.
+class ActiveFeatures {
+  public:
+    explicit ActiveFeatures(const Features &f);
+    ~ActiveFeatures();
+    ActiveFeatures(const ActiveFeatures &) = delete;
+    ActiveFeatures &operator=(const ActiveFeatures &) = delete;
+
+  private:
+    Features mine_;
+    const Features *saved_;
+};
+
+// The plane, height and cone sheets built while it lives are dropped when it
+// ends; those the process held before stay. An executable lets its sheets
+// live until it exits; a Python fill that evaluates through this route
+// (momwire#2289) holds one around its call, as its own sheets end with its
+// fill (`SheetPlan.sheets`), so a long-lived process does not keep a set per
+// frequency. A sheet's nodes depend on its key alone, so one built again
+// holds the same values.
+class SheetScope {
+  public:
+    SheetScope();
+    ~SheetScope();
+    SheetScope(const SheetScope &) = delete;
+    SheetScope &operator=(const SheetScope &) = delete;
+
+  private:
+    struct Held;
+    std::unique_ptr<Held> held_;
+};
+
 // Whether the running fill has taken L5's crossing table (`_CrossingFill.taken`).
 bool crossing_table_taken();
 
@@ -338,6 +412,147 @@ class CrossingEndsFirst {
   private:
     bool after_main_;
 };
+
+// The opt-in feature `crossing_cheb`'s table (`_crossing_cheb_inline.h`): one
+// a fill, at one wavenumber, over the fill's extents in rho_eff, height z
+// above and depth d below the interface. The column twin it is built from is
+// not reentrant, so it is used in three phases and never calls the twin from
+// inside a caller's parallel region:
+//   1. `mark` (any thread; the table only read): what some rows need -- the
+//      boxes they read, and the rows the twin takes (the corner zone, any row
+//      outside the extents) -- into the caller's own `Need`;
+//   2. `prepare` (one thread, outside any parallel region; the twin threads
+//      inside it): the needs built and evaluated, in an order fixed by the
+//      needs alone (boxes ascending, twin rows sorted by their bits), so no
+//      value depends on the thread count;
+//   3. `rows` (any thread; read only): rows a `prepare` covered. A row none
+//      covered throws std::logic_error rather than reach the twin.
+class CrossingCheb {
+  public:
+    // Thrown by `prepare` when the fill's rows need more boxes or twin rows
+    // than a table holds: the caller declines the table and fills the shipped
+    // way (nothing it formed from this table may reach the matrix).
+    struct Declined : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+    struct Need {
+        std::vector<char> box;      // boxes to build
+        std::vector<double> exact;  // (n, 3) rows for the twin, repeats allowed
+    };
+    CrossingCheb(const Evaluator &ev, double rho_max, double z_max, double d_max);
+    ~CrossingCheb();
+    CrossingCheb(const CrossingCheb &) = delete;
+    CrossingCheb &operator=(const CrossingCheb &) = delete;
+    // False when the extents need more boxes than a table indexes: the
+    // caller fills the shipped way.
+    bool ok() const;
+    Need need() const;
+    void mark(const double *rows, size_t m, Need &n) const;
+    static void merge(Need &into, Need &from);
+    void prepare(Need &n);
+    void rows(const double *rows, size_t m, Six *out) const;
+    // The three phases in one serial call, for a caller whose rows arrive
+    // where no parallel region is open (a memo's fresh rows, `Memo::cheb`):
+    // the boxes these rows read that no earlier call built, built in one
+    // twin call, the twin's rows evaluated, then every row read. A row
+    // outside z >= 0 >= z', or not finite, is the twin's. Throws Declined
+    // past a limit, and the twin's abort on the evaluator's cancel flag.
+    void serve(const double *rows, size_t m, Six *out);
+    // Every built box against the column twin at `per_box` fixed interior
+    // points (not nodes): the worst error over the six keys scaled by the
+    // point's largest key, where it was, and the points over 1e-8. Serial;
+    // a test's check, not part of a fill.
+    struct Check {
+        int64_t points = 0, over_1e8 = 0;
+        double worst = 0.0;
+        double at[3] = {0.0, 0.0, 0.0};
+    };
+    Check check(int per_box);
+    // After a fill's last row: the self-check a test asked for
+    // (`crossing_cheb_set_check`), into the counts. Serial.
+    void finish();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+// What the tables did since the last reset, summed as each one ends: the
+// fills that built one and those that declined it (`ok` false), boxes built,
+// nodes evaluated, and rows read from boxes and from the twin's rows.
+// With a self-check asked for, the points checked, those over 1e-8 and the
+// worst (`CrossingCheb::Check`) over every fill.
+// `small`: the fills under the size scope (`crossing_cheb_in_scope`), which
+// built none and took the shipped route.
+struct CrossingChebCounts {
+    int64_t fills = 0, declined = 0, boxes = 0, nodes = 0, table_rows = 0, exact_rows = 0, small = 0;
+    int64_t check_points = 0, check_over_1e8 = 0;
+    double check_worst = 0.0;
+};
+CrossingChebCounts crossing_cheb_counts(bool reset);
+void crossing_cheb_declined();
+// A test's hook: every later fill's table checked at `per_box` points a box
+// as it finishes (0: none, the default). Returns the previous setting.
+int crossing_cheb_set_check(int per_box);
+// A test's hook: the boxes a table may build before its fill declines it
+// (`xcheb::MAX_BUILT`; 0 restores it). Returns the previous setting.
+size_t crossing_cheb_set_max_built(size_t boxes);
+
+// `crossing_cheb`'s size scope (on by default since 2026-12-09, Steve,
+// momwire#1173): a crossing fill builds a table only when its crossing is
+// large enough to repay one. The measure is a count of the deck's own near
+// quadrature (`near_axis_size` in `_crossing_shared_inline.h`, bs2's
+// `axis_data` knobs, used by both crossing fills): per crossing axis, the
+// nodes on its segments and those on its segments with an end on the plane.
+// A fill takes the table when EITHER
+//   * all node pairs, above x below, reach CROSSING_CHEB_MIN_NODE_PAIRS, or
+//   * the plane node pairs, above x below, reach CROSSING_CHEB_MIN_PLANE_PAIRS
+//     (the graded panels at a crossing: the pairs the shipped route pays
+//     most for, and the table least).
+// Under both the fill is the shipped route, bit for bit, whatever asked for
+// the feature. Known before any table work, from the segments alone, so
+// neither the thread count nor the platform moves it, and read by the one
+// C++ route the executables and the Python solvers share.
+//
+// The measurement (Haswell i7-4770K, the nec5-bs2 and nec5-razor2p avx2
+// executables from 502d85f8, 4 threads, a fresh Sommerfeld store per run,
+// wall time with the table forced off against forced on; medians of 5 near
+// the bounds, single runs elsewhere): every deck either route takes the table
+// on under tests/fixtures and tests/data, the radial-field benches, and
+// seven invented decks placed near the bounds (hub3/4/6, dan5/6/8,
+// rod2r_field). Taken:
+//   - plane pairs >= 4,320: hub3 4.4x / 5.4x (bs2 / razor2p), hub4 2.8x /
+//     3.4x, hub6 5.8x / 6.6x, hub8 7.5x, rf8_crossing 2.5x / 4.1x;
+//     d4_slant (4,608) 0.99x / 1.00x, inside its run-to-run spread.
+//   - node pairs over the bound (none measured between 100,192 and 160,000
+//     without the plane pairs too): shallow_s200 1.26x / 1.12x, radial8_pair_reuse
+//     2.7x, aca_vertical_screen 1.07x, radial_field_n8 2.2x, rf16 8.5x.
+// Left on the shipped route: every deck under 45,000 node pairs with few
+// plane pairs lost 20-60 ms to the table (0.58x-0.98x: rod2r, the hub1
+// family, the Dan family, b01/b02, buried_near_field, d3_hub); between
+// 47,000 and 101,000 node pairs (fat_hub, fat_slant, dan5/6/8, stub radials,
+// wa7ark, rod2r_field) the table moved the time by -30 to +90 ms, and in
+// opposite directions on the two fills (dan6: bs2 0.88x, razor2p 1.20x;
+// fat_slant 1.06x, 0.79x), which no count of the geometry tried separates.
+constexpr int64_t CROSSING_CHEB_MIN_NODE_PAIRS = 131072;
+constexpr int64_t CROSSING_CHEB_MIN_PLANE_PAIRS = 4096;
+// One crossing axis's count (`near_axis_size`).
+struct ChebAxisSize {
+    int64_t nodes = 0, plane = 0;
+};
+// A crossing's size: the above axis's count times the below axis's.
+struct ChebSize {
+    int64_t node_pairs = 0, plane_pairs = 0;
+    ChebSize(const ChebAxisSize &above, const ChebAxisSize &below)
+        : node_pairs(above.nodes * below.nodes), plane_pairs(above.plane * below.plane) {}
+};
+// Whether a fill of this size takes the table: the scope above, or the
+// test hook's bound in place of both. One that does not is counted
+// (`small`).
+bool crossing_cheb_in_scope(const ChebSize &size);
+// A test's hook: one bound, in place of both of the scope's, for every
+// later fill (0 restores the scope). Returns the previous setting.
+int64_t crossing_cheb_set_min_node_pairs(int64_t pairs);
 
 // Python's repr of a float (the refusals' numbers).
 std::string py_repr(double x);

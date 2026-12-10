@@ -362,6 +362,7 @@ class InstagramPostInput(TypedDict, total=False):
                 "durationSeconds",
                 "hasAudio",
                 "height",
+                "locationAddress",
                 "locationId",
                 "locationLat",
                 "locationLng",
@@ -484,6 +485,7 @@ class InstagramProfileContactInput(TypedDict, total=False):
         list[
             Literal[
                 "bioLinks",
+                "contactMethod",
                 "followers",
                 "following",
                 "isBusiness",
@@ -531,7 +533,9 @@ class InstagramReelsSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Search keyword (e.g. "crossfit")."""
-    requireFields: NotRequired[list[Literal["reposts", "saves"] | str]]
+    requireFields: NotRequired[
+        list[Literal["captionLanguage", "captionsUrl", "reposts", "saves"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `saves`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -628,6 +632,8 @@ class InstagramSearchHashtagInput(TypedDict, total=False):
     """Filter by media type. One of all, reel."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["previewComments"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `previewComments`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -795,13 +801,18 @@ class InstagramTaggedPostsInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "captionLanguage",
                 "carouselCount",
+                "countsHidden",
                 "displayName",
+                "locationAddress",
+                "locationCity",
                 "media",
                 "reposts",
                 "reshares",
                 "saves",
                 "sponsors",
+                "totalCount",
             ]
             | str
         ]
@@ -861,9 +872,11 @@ class InstagramUserPostsInput(TypedDict, total=False):
             Literal[
                 "audioId",
                 "carouselCount",
+                "coauthors",
                 "countsHidden",
                 "durationSeconds",
                 "isPinned",
+                "locationAddress",
                 "locationId",
                 "locationLat",
                 "locationLng",
@@ -901,6 +914,7 @@ class InstagramUserReelsInput(TypedDict, total=False):
             Literal[
                 "countsHidden",
                 "isPinned",
+                "locationAddress",
                 "locationId",
                 "locationLat",
                 "locationLng",
@@ -2151,6 +2165,11 @@ class InstagramPostData(BaseModel):
         description="Populated whenever the provider has data for the entity."
     )
     likes: int
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Street address of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -2240,6 +2259,11 @@ class InstagramPostData(BaseModel):
 class InstagramPostCoauthor(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="Profile picture URL of the coauthor account. Absent when the serving source does not report it.",
+    )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Account display name."
     )
@@ -2258,6 +2282,11 @@ class InstagramPostCoauthor(BaseModel):
 class InstagramPostMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: float | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Video duration of this item in seconds. Absent on photos, or when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -2510,6 +2539,11 @@ class InstagramProfileLatestPost(BaseModel):
         description="Whether the post is pinned to the top of a profile grid. On a collaboration post this can be true because a coauthor pinned it to their own profile. Null when the serving source does not report it.",
     )
     likes: int | None = None
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Street address of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -2587,6 +2621,11 @@ class InstagramProfileLatestPost(BaseModel):
 class InstagramProfileCoauthor(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="Profile picture URL of the coauthor account. Absent when the serving source does not report it.",
+    )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Account display name."
     )
@@ -2646,6 +2685,11 @@ class InstagramProfileContactData(BaseModel):
         default=None,
         alias="bioLinks",
         description="Every link the account publishes in its bio, in the order Instagram returns them. Null when this source does not report them.",
+    )
+    contact_method: str | None = Field(
+        default=None,
+        alias="contactMethod",
+        description="The contact button Instagram shows on the profile, for example CALL, TEXT, EMAIL, or UNKNOWN. Absent when the account exposes no contact button. Null when the serving source does not report it.",
     )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Account display name."
@@ -2855,6 +2899,16 @@ class InstagramReelsSearchReel(BaseModel):
     )
     caption: str = Field(
         description="Reel caption text. Populated whenever the provider has data for the entity."
+    )
+    caption_language: str | None = Field(
+        default=None,
+        alias="captionLanguage",
+        description="Language Instagram detected for the caption, as a code such as en. Absent when Instagram detected none. Null when the serving source does not report it.",
+    )
+    captions_url: str | None = Field(
+        default=None,
+        alias="captionsUrl",
+        description="Signed link to the reel's auto-generated caption track (SRT). Null when the reel has no caption track, or when the serving source does not report it.",
     )
     comments: int = Field(description="Number of comments on the reel.")
     counts_hidden: bool | None = Field(
@@ -3193,6 +3247,11 @@ class InstagramSearchHashtagPost(BaseModel):
         alias="paidPartnership",
         description="True when the post is tagged as a paid partnership. Null when this source does not report it.",
     )
+    preview_comments: list[InstagramSearchHashtagPreviewComment] | None = Field(
+        default=None,
+        alias="previewComments",
+        description="The few comments Instagram previews under the post, not the full thread (instagram.post_comments lists that). Null when the serving source does not report it.",
+    )
     product_type: str | None = Field(
         default=None,
         alias="productType",
@@ -3224,6 +3283,38 @@ class InstagramSearchHashtagPost(BaseModel):
         default=None,
         alias="videoUrl",
         description="Playable video file URL. Present only on video posts.",
+    )
+
+
+class InstagramSearchHashtagPreviewComment(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str = Field(
+        description="Username of the commenting account, without the leading @."
+    )
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="Profile picture URL of the commenting account.",
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="When the comment was posted, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    id: str = Field(description="Comment id.")
+    likes: int | None = Field(
+        default=None, description="Number of likes on the comment."
+    )
+    text: str = Field(description="Comment text.")
+    user_id: str | None = Field(
+        default=None,
+        alias="userId",
+        description="Instagram user id of the commenting account.",
+    )
+    verified: bool | None = Field(
+        default=None,
+        description="Whether the commenting account carries Instagram's verified badge.",
     )
 
 
@@ -3748,6 +3839,11 @@ class InstagramTaggedPostsData(BaseModel):
     posts: list[InstagramTaggedPostsPost] = Field(
         description="Posts that tag the requested account, newest first. Populated whenever the provider has data for the entity."
     )
+    total_count: int | None = Field(
+        default=None,
+        alias="totalCount",
+        description="Total number of posts the account is tagged in, as Instagram counts them. Null when the serving source does not report it.",
+    )
 
 
 class InstagramTaggedPostsPost(BaseModel):
@@ -3769,12 +3865,22 @@ class InstagramTaggedPostsPost(BaseModel):
     caption: str = Field(
         description="The post's caption text. Empty when the post has none. Populated whenever the provider has data for the entity."
     )
+    caption_language: str | None = Field(
+        default=None,
+        alias="captionLanguage",
+        description="Language Instagram detected for the caption, as a code such as en. Absent when Instagram detected none. Null when the serving source does not report it.",
+    )
     carousel_count: int | None = Field(
         default=None,
         alias="carouselCount",
         description="Number of slides, present on carousel posts only. Null when the serving source does not report it.",
     )
     comments: int = Field(description="Number of comments on the post.")
+    counts_hidden: bool | None = Field(
+        default=None,
+        alias="countsHidden",
+        description="Whether the author has hidden the like and view counts. Null when the serving source does not report it.",
+    )
     created_utc: float = Field(
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
@@ -3798,6 +3904,16 @@ class InstagramTaggedPostsPost(BaseModel):
     )
     likes: int | None = Field(
         description="Number of likes on the post. Null when the source does not report it, including when the owner hides like counts."
+    )
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Street address of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
+    )
+    location_city: str | None = Field(
+        default=None,
+        alias="locationCity",
+        description="City of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
     )
     location_id: str | None = Field(
         default=None,
@@ -3884,6 +4000,11 @@ class InstagramTaggedPostsPost(BaseModel):
 class InstagramTaggedPostsMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: float | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Video duration of this item in seconds. Absent on photos, or when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -4117,6 +4238,11 @@ class InstagramUserPostsPost(BaseModel):
         description="Whether the post is pinned to the top of a profile grid. On a collaboration post this can be true because a coauthor pinned it to their own profile. Null when the serving source does not report it.",
     )
     likes: int
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Street address of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -4194,6 +4320,11 @@ class InstagramUserPostsPost(BaseModel):
 class InstagramUserPostsCoauthor(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="Profile picture URL of the coauthor account. Absent when the serving source does not report it.",
+    )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Account display name."
     )
@@ -4303,6 +4434,11 @@ class InstagramUserReelsReel(BaseModel):
         description="Whether the post is pinned to the top of a profile grid. On a collaboration post this can be true because a coauthor pinned it to their own profile. Null when the serving source does not report it.",
     )
     likes: int
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Street address of the place the post is tagged at, as Instagram lists it. Absent when the place lists none. Null when the serving source does not report it.",
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -4386,6 +4522,11 @@ class InstagramUserReelsReel(BaseModel):
 class InstagramUserReelsCoauthor(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="Profile picture URL of the coauthor account. Absent when the serving source does not report it.",
+    )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Account display name."
     )

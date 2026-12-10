@@ -317,6 +317,7 @@ class _ContentGate:
         self.total_budget = _budget_seconds(SNAPSHOT_SCAN_BUDGET_ENV, SNAPSHOT_SCAN_BUDGET_SEC)
         self.seconds = 0.0
         self._queued: list[_Queued] = []
+        self._verdicts: CleanVerdicts | None = None
 
     def entry(
         self,
@@ -344,18 +345,24 @@ class _ContentGate:
         threshold = self._pick_threshold()
         self._planned = None if self.budget is None else self._count_uploaded_bytes(threshold)
         queued, self._queued = self._queued, []
-        for item in queued:
-            try:
-                item.entry.update(self._read_entry(
-                    item.full,
-                    item.rel,
-                    reference_over_bytes=item.get_limit(threshold),
-                    reserved=item.get_reserved(threshold),
-                    is_tracked=item.is_tracked,
-                    **item.extra,
-                ))
-            except FileNotFoundError:
-                item.entry.clear()
+        loaded = CleanVerdicts.load() if self.scan else None
+        self._verdicts = loaded if loaded is not None and loaded.path is not None else None  # off: one read a file
+        try:
+            for item in queued:
+                try:
+                    item.entry.update(self._read_entry(
+                        item.full,
+                        item.rel,
+                        reference_over_bytes=item.get_limit(threshold),
+                        reserved=item.get_reserved(threshold),
+                        is_tracked=item.is_tracked,
+                        **item.extra,
+                    ))
+                except FileNotFoundError:
+                    item.entry.clear()
+        finally:
+            if self._verdicts is not None:
+                self._verdicts.save()  # what was scanned before a failure is not scanned again
 
     def _count_uploaded_bytes(self, threshold: int) -> int:
         """The queued bytes a threshold leaves to upload (withheld files count: the scan reads them)."""
@@ -429,6 +436,35 @@ class _ContentGate:
         )
         return 0
 
+    def _read_scanned(self, full: str, name: str, limit: int) -> tuple[str, int, tuple[str, ...], float, bool]:
+        """`_read_for_capture`, skipped for content a past snapshot found clean under the same rules (T9d). A
+        hash-only read looks it up. On a miss the one-read scan runs, and its verdict is kept only when the lookup
+        read, the scan read and a read after the scan (an archive's members are read by path again) all hashed the
+        same bytes: a file that changed meanwhile, or got a different depth of scan, is never recorded clean."""
+        verdicts = self._verdicts
+        sha: str | None = None
+        if verdicts is not None and os.path.getsize(full) > limit:
+            verdicts = None  # never scanned, so never cached: read it once
+        if verdicts is not None:
+            from .archive import _file_sha256
+
+            sha, size = _file_sha256(full)
+            if size <= limit and verdicts.is_clean(make_key(name, sha)):
+                return sha, size, (), 0.0, False
+        result = _read_for_capture(
+            full,
+            name,
+            scan=self.scan,
+            limit=limit,
+            file_budget=self.file_budget,
+            total_left=self.total_budget - self.seconds,
+        )
+        scanned_sha, scanned_size, rules, _, cut_short = result
+        if verdicts is not None and scanned_size <= limit and not rules and not cut_short and scanned_sha == sha:
+            if _file_sha256(full)[0] == sha:
+                verdicts.add_clean(make_key(name, sha))
+        return result
+
     def _read_entry(
         self,
         full: str,
@@ -446,14 +482,7 @@ class _ContentGate:
         The size limit does not depend on ``scan``: which files are copied, and so
         the tree's identity, must not change with whether a scan ran."""
         limit = min(reference_over_bytes, CONTENT_SCAN_MAX_BYTES)
-        sha, size, rules, seconds, out_of_time = _read_for_capture(
-            full,
-            os.path.basename(rel),
-            scan=self.scan,
-            limit=limit,
-            file_budget=self.file_budget,
-            total_left=self.total_budget - self.seconds,
-        )
+        sha, size, rules, seconds, out_of_time = self._read_scanned(full, os.path.basename(rel), limit)
         self.seconds += seconds
         if self._planned is not None and size <= limit:
             limit = self._fit_growth(rel, limit, reserved, size)
@@ -507,3 +536,4 @@ from probe.sdk.capture.code.scanners.source_code import (  # noqa: E402 -- piece
     _utf16_codec,
     credential_rules,
 )
+from probe.sdk.capture.code.scanners.verdicts import CleanVerdicts, make_key  # noqa: E402 -- pieces need each other; the front door loads this one first

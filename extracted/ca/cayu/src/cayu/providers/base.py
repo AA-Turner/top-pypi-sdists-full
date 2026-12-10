@@ -6,7 +6,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from enum import StrEnum
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import (
     BaseModel,
@@ -47,6 +47,7 @@ from cayu.messages import (
     ToolResultPart,
     _without_structured_output_parts,
 )
+from cayu.providers._limit_refusals import limit_fields
 from cayu.providers._rejection_diagnostics import rejection_fields
 from cayu.providers._thinking import copy_preflight_thinking
 from cayu.providers.cache import CachePolicy, RequestCacheProjection
@@ -73,6 +74,9 @@ from cayu.providers.operations import (
 )
 from cayu.providers.request_controls import ModelRequestControls
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
+
+if TYPE_CHECKING:
+    from cayu.budgets.pricing import ModelCatalog
 
 _REQUEST_FOOTPRINT_SAFE_PROVIDER_OPTION_KEYS = frozenset(
     {
@@ -388,6 +392,10 @@ class ModelProviderError(RuntimeError):
     identity (`error_type`, `error_code`, `request_id`) without re-parsing
     message text. `retryable` is tri-state: ``None`` means the provider did not
     classify the failure, leaving the decision to runtime retry policy.
+    `limit_refusal` holds the checked ``provider_limit_*`` fields a provider gave
+    for a limit that refused the request (its scope, when it resets, its name and
+    who can change it); it is empty when the provider named none, and it never
+    decides a retry.
     """
 
     def __init__(
@@ -403,6 +411,7 @@ class ModelProviderError(RuntimeError):
         retry_after_s: float | None = None,
         response_body: str | None = None,
         rejection_diagnostic: dict[str, str] | None = None,
+        limit_refusal: dict[str, str] | None = None,
     ) -> None:
         super().__init__(require_nonblank(message, "message"))
         self.provider = require_clean_nonblank(provider, "provider")
@@ -429,6 +438,7 @@ class ModelProviderError(RuntimeError):
         self.retry_after_s = retry_after_s
         self.response_body = response_body
         self.rejection_diagnostic = rejection_fields(rejection_diagnostic)
+        self.limit_refusal = limit_fields(limit_refusal)
 
     def error_payload_fields(self) -> dict[str, Any]:
         """JSON-safe structured fields for model stream error payloads.
@@ -439,6 +449,7 @@ class ModelProviderError(RuntimeError):
         """
         payload: dict[str, Any] = {"provider": self.provider}
         payload.update(rejection_fields(self.rejection_diagnostic))
+        payload.update(limit_fields(self.limit_refusal))
         if self.status_code is not None:
             payload["status_code"] = self.status_code
         if self.error_type is not None:
@@ -1521,6 +1532,11 @@ class ModelProvider(ABC):
     ``json_schema`` response format). The runtime rejects ``NATIVE`` specs
     before running when the resolved provider does not set this.
     """
+    serves_model_limits: bool = False
+    """Whether ``served_model_catalog()`` can give model limits. A context policy that
+    finds no bundled limits for this provider's model waits for that read, on the
+    model's first request, rather than refusing the model when it is built.
+    """
 
     def output_token_option_path(self) -> tuple[str, ...] | None:
         """Where this adapter reads a request's output-token cap in ``options``.
@@ -1690,6 +1706,17 @@ class ModelProvider(ABC):
         """
 
         del request
+        return None
+
+    async def served_model_catalog(self) -> ModelCatalog | None:
+        """The context window and output limit this provider's service gives each model.
+
+        A context policy whose compactor runs on this provider awaits it on the first
+        request for a model the bundled catalog doesn't list, never when it is built.
+        It must not block the event loop. ``None``, the default, means the service
+        publishes none, or they could not be read.
+        """
+
         return None
 
     def preflight_model_target(self, *, model: str) -> None:

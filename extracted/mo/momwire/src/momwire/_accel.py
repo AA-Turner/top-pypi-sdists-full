@@ -462,6 +462,8 @@ _CANCELLABLE_KERNELS = (
     # fused source-side moments.
     "remainder_field_proj_owned",
     "remainder_graded_inner",
+    # momwire#2298: the point observers' raised pairs on the same rule.
+    "remainder_point_moments",
     # momwire#1348: the below/below and below->above grid fills' contour
     # batches, polled per node.
     "below_six_integrals_batch",
@@ -484,6 +486,17 @@ _CANCELLABLE_KERNELS = (
     "class_sums",
     "stable_tile_order",
     "late_sandwich_rows",
+    # momwire#2289: the crossing fill's far-block ACA, its samples' column
+    # twin and sheets included.
+    "aca_far_designed",
+    # momwire#2289 stage 2: the sheet census for a Python fill.
+    "sheet_plan_designed",
+    # momwire#2289 stage 3: a direct group's tables for a Python fill.
+    "designed_tables_on_memo",
+    # crossing_cheb: RazorSolver's cross terms and BSplineSolver's crossing
+    # serve from the C++ table route.
+    "razor_crossing_cheb",
+    "bspline_crossing_cheb",
 )
 
 # Methods of the extension's classes that take `cancel_flag`, as (class,

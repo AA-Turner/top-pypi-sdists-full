@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-mcp-server"
-version = "0.251.0"
+version = "0.259.0"
 description = "Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,7 +16,7 @@ keywords = [
     "carddav",
 ]
 dependencies = [
-    "nextcloud-client==0.251.0",
+    "nextcloud-client==0.259.0",
     "mcp[cli] (>=2.3,<2.4)",
     "httpx2>=2.5.0",
     "anyio>=4.0",
@@ -70,9 +70,6 @@ Documentation = "https://github.com/cbcoutinho/nextcloud-mcp-server#readme"
 Repository = "https://github.com/cbcoutinho/nextcloud-mcp-server"
 "Bug Tracker" = "https://github.com/cbcoutinho/nextcloud-mcp-server/issues"
 Changelog = "https://github.com/cbcoutinho/nextcloud-mcp-server/blob/master/CHANGELOG.md"
-
-[project.entry-points."nextcloud_mcp_server.plugins"]
-sar = "nextcloud_mcp_server.sar_plugin:plugin"
 
 [project.scripts]
 nextcloud-mcp-server = "nextcloud_mcp_server.cli:cli"
@@ -163,13 +160,17 @@ msg = "Use httpx2 -- httpx exceptions never match httpx2 errors (see CLAUDE.md)"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLC0415"]
+"plugins/*/tests/**" = ["PLC0415"]
 
 [tool.deptry]
 ignore = [
     "DEP002",
     "DEP004",
 ]
-extend_exclude = ["packages"]
+extend_exclude = [
+    "packages",
+    "plugins",
+]
 
 [tool.deptry.per_rule_ignores]
 DEP001 = ["pytesseract"]
@@ -179,9 +180,18 @@ module-name = "nextcloud_mcp_server"
 module-root = ""
 
 [tool.uv.workspace]
-members = ["packages/nextcloud-client"]
+members = [
+    "packages/nextcloud-client",
+    "plugins/*",
+]
 
 [tool.uv.sources.nextcloud-client]
+workspace = true
+
+[tool.uv.sources.nextcloud-mcp-example]
+workspace = true
+
+[tool.uv.sources.nextcloud-mcp-sar]
 workspace = true
 
 [[tool.uv.index]]
@@ -195,8 +205,11 @@ requires = ["uv_build>=0.13.3,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+plugin-example = ["nextcloud-mcp-example"]
+plugin-sar = ["nextcloud-mcp-sar"]
 dev = [
     "nextcloud-mcp-server[semantic]",
+    "nextcloud-mcp-sar",
     "commitizen>=4.8.2",
     "deptry>=0.20.0",
     "ipython>=9.2.0",

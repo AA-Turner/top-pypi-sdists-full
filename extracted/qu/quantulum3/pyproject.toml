@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantulum3"
-version = "0.11.1"
+version = "0.12.0"
 description = "Extract quantities from unstructured text."
 readme = "README.md"
 license = "MIT"
@@ -54,11 +54,7 @@ potion = [
   "tokenizers",
 ]
 # alias of "potion" (the TF-IDF classifier it used to install was replaced by potion)
-classifier = [
-  "numpy",
-  "onnxruntime; python_version < '3.15'",
-  "tokenizers",
-]
+classifier = ["quantulum3[potion]"]
 # training the potion backend (quantulum3-training, scripts/build.py) and
 # downloading Wikipedia training pages
 train = [

@@ -12,7 +12,7 @@ from rapidata.rapidata_client.benchmark._detail_mapper import (
 )
 from rapidata.rapidata_client.benchmark._vote_filters import (
     demographic_filters,
-    in_filter,
+    tags_filter,
     include_deprecated_filter,
 )
 from rapidata.rapidata_client.benchmark.leaderboard.vote_aggregation import (
@@ -362,7 +362,7 @@ class RapidataLeaderboard:
             )
             participants = self.__openapi_service.leaderboard.leaderboard_api.leaderboard_leaderboard_id_standings_query_get(
                 leaderboard_id=self.id,
-                tags=in_filter(tags),
+                tags=tags_filter(tags),
                 **votes,
                 include_deprecated_participants=include_deprecated_filter(
                     include_deprecated
@@ -371,22 +371,23 @@ class RapidataLeaderboard:
 
             import pandas as pd
 
-            standings = []
-            for participant in participants.items:
-                standings.append(
-                    {
-                        "name": participant.name,
-                        "wins": participant.wins,
-                        "total_matches": participant.total_matches,
-                        "score": (
+            return pd.DataFrame(
+                {
+                    "name": [participant.name for participant in participants.items],
+                    "wins": [participant.wins for participant in participants.items],
+                    "total_matches": [
+                        participant.total_matches for participant in participants.items
+                    ],
+                    "score": [
+                        (
                             round(participant.score, 2)
                             if participant.score is not None
                             else None
-                        ),
-                    }
-                )
-
-            return pd.DataFrame(standings)
+                        )
+                        for participant in participants.items
+                    ],
+                }
+            )
 
     def get_win_loss_matrix(
         self,
@@ -441,7 +442,7 @@ class RapidataLeaderboard:
             )
             result = self.__openapi_service.leaderboard.leaderboard_api.leaderboard_leaderboard_id_matrix_query_get(
                 leaderboard_id=self.id,
-                tags=in_filter(tags),
+                tags=tags_filter(tags),
                 use_weighted_scoring=use_weighted_scoring,
                 **votes,
                 include_deprecated_participants=include_deprecated_filter(

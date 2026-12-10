@@ -12,9 +12,13 @@ record a ruling and act on it.
 from __future__ import annotations
 
 import json
+import os
+import pwd
 import re
+import sqlite3
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache, cached_property
@@ -30,6 +34,7 @@ from cc_transcript.tools import AskUserQuestionResult, parse_tool_result
 
 from captain_hook.tickets.records import Answer, Evidence, Proposal
 from captain_hook.transcripts import LazyTranscript, root_excerpt
+from captain_hook.turn import text_envelope
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
@@ -43,6 +48,9 @@ REPLIED_SHOWN = 400
 RULINGS_TIMEOUT = 5
 CCN_NOT_FOUND = 3
 PRESENT = "cc-present"
+PRESENT_SCOPE = "cc-present"
+PRESENT_DIR = ".cc-present"
+INTERACT_NAMESPACE = "cc-interact-v1"
 REPLACED = "an instruction the user typed while rejecting the agent's call"
 QUESTION_TOOL = "AskUserQuestion"
 CARD_SERVER = "plugin:cc-slack:cc-slack"
@@ -54,18 +62,6 @@ CARD_TAP = re.compile(
 )
 VERDICTS = {"approved": "", "rejected": ""}
 OPTION_NUMBER = re.compile(r"\s*(\d+)\b")
-MACHINE_ENVELOPES = (
-    "<task-notification",
-    "<teammate-message",
-    "<agent-message",
-    "<channel ",
-    "<system-reminder",
-    "<local-command",
-    "<command-name",
-    "<command-message",
-    "<user-prompt-submit-hook",
-    "Caveat: The messages below",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +99,7 @@ def call_id(evt: BaseHookEvent) -> str:
 
 def machine_written(text: str, markers: Sequence[str] = ()) -> bool:
     """Whether a prompt is a harness envelope or carries a tool's marker, so it is never the user's words."""
-    return text.lstrip().startswith(MACHINE_ENVELOPES) or any(marker in text for marker in markers)
+    return text_envelope(text) is not None or any(marker in text for marker in markers)
 
 
 def squeezed(text: str) -> str:
@@ -371,7 +367,28 @@ def card_answer(payload: dict[str, Any], at: datetime | None) -> Answer | None:
     )
 
 
+def present_state_db() -> Path:
+    base = reqenv.getenv("DAEMONKIT_HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    return Path(base) / PRESENT_DIR / INTERACT_NAMESPACE / "state.db"
+
+
+def has_board(tree: str) -> bool:
+    if not (session := tree.strip()) or not (db := present_state_db()).is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM subjects WHERE session_id = ? AND scope = ? LIMIT 1",
+                (session, PRESENT_SCOPE),
+            ).fetchone()
+            return row is not None
+    except sqlite3.OperationalError:
+        return True
+
+
 def board_state(tree: str, cwd: Path | None) -> dict[str, Any]:
+    if not has_board(tree):
+        return {}
     argv = [PRESENT, "outcomes", "--all", "--session", tree]
     try:
         done = subprocess.run(
@@ -418,7 +435,7 @@ def session_started(evt: BaseHookEvent) -> datetime:
 
 
 def ccn_answers(evt: BaseHookEvent, term: str) -> list[dict[str, Any]]:
-    argv = ["ccn", "answer", "search", term, "--json", "--limit", "0", "-R", str(evt.cwd or reqenv.cwd())]
+    argv = ["ccn", "answer", "search", term, "--phrase", "--json", "--limit", "0", "-R", str(evt.cwd or reqenv.cwd())]
     done = subprocess.run(
         argv, capture_output=True, text=True, timeout=RULINGS_TIMEOUT, env=reqenv.env_map(), check=False
     )

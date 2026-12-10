@@ -64,16 +64,19 @@ def test_rlm_records_each_repl_cell_as_an_interpreter_execute_span(server_client
     assert trace_id, "the RLM prediction carries no cmpnd trace id"
 
     flush_and_wait()
-    spans = server_client.get_trace(trace_id, ready=spans_ready({"interpreter_execute": 1}))["spans"]
+    # The run executes two cells, the scripted print and the SUBMIT. Serve admits
+    # spans page by page in arrival order, so wait for both before reading either.
+    spans = server_client.get_trace(trace_id, ready=spans_ready({"interpreter_execute": 2}))["spans"]
 
     saw = sorted({s.get("span_type") for s in spans})
     execs = [s for s in spans if s.get("span_type") == "interpreter_execute"]
     assert execs, f"served trace has no interpreter_execute span for a real RLM code run; saw {saw}"
 
-    # The executed cell's code and its captured stdout ride on the span.
-    blob = str(execs[0])
-    assert "print(" in blob, f"cell code missing from the interpreter_execute span: {execs[0]!r}"
-    assert "hello from cell 1" in blob, f"cell stdout missing from the interpreter_execute span: {execs[0]!r}"
+    # The executed cell's code and its captured stdout ride on its span.
+    blobs = [str(s) for s in execs]
+    assert any("print(" in b and "hello from cell 1" in b for b in blobs), (
+        f"no interpreter_execute span carries the printed cell's code and stdout: {execs!r}"
+    )
 
 
 class Math(dspy.Signature):

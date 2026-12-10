@@ -10,9 +10,14 @@ pub(crate) const CHECK_DECLARED_COLUMNS_KEY: &str = "check_declared_columns";
 pub(crate) const LEGACY_COLUMN_CONTRACT_MODE_KEY: &str = "column_contract_mode";
 pub(crate) const REQUIRE_SQL_ANALYSIS_KEY: &str = "require_sql_analysis";
 pub(crate) const ALLOW_WAREHOUSE_ROUND_TRIPS_KEY: &str = "allow_warehouse_round_trips";
+/// Whether builds write model, seed and snapshot descriptions to the warehouse as comments.
+pub(crate) const WAREHOUSE_COMMENTS_KEY: &str = "warehouse_comments";
 /// The `[settings]` keys that are shared project policy, which only the project file may set.
-pub(crate) const SHARED_POLICY_SETTINGS: [&str; 2] =
-    [REQUIRE_SQL_ANALYSIS_KEY, ALLOW_WAREHOUSE_ROUND_TRIPS_KEY];
+pub(crate) const SHARED_POLICY_SETTINGS: [&str; 3] = [
+    REQUIRE_SQL_ANALYSIS_KEY,
+    ALLOW_WAREHOUSE_ROUND_TRIPS_KEY,
+    WAREHOUSE_COMMENTS_KEY,
+];
 pub(crate) const QUERY_CHANGE_TRACKING_KEY: &str = "query_change_tracking";
 pub(crate) const CONCURRENCY_KEY: &str = "concurrency";
 pub(crate) const LEGACY_CONCURRENCY_KEY: &str = "max_concurrency";
@@ -56,6 +61,8 @@ pub(crate) const SCENARIO_TIMEOUT_KEY: &str = "scenario_timeout";
 pub(crate) const IGNORE_AUDIT_FAILURES_KEY: &str = "ignore_audit_failures";
 /// Whether a build runs SQL unit tests before their models; `[settings]` and each target may set it.
 pub(crate) const RUN_TESTS_KEY: &str = "run_tests";
+/// Whether a build creates the functions it selects or calls; `[settings]` and each target may set it.
+pub(crate) const BUILD_FUNCTIONS_KEY: &str = "build_functions";
 /// A target whose dynamic models stay paused between builds, refreshed only by builds.
 pub(crate) const PAUSE_DYNAMIC_KEY: &str = "pause_dynamic";
 /// The env file a project or target loads into the environment at start-up; `""` turns it off.
@@ -74,7 +81,7 @@ pub(crate) const SCENARIO_RUN_ON_KEY: &str = "scenario_run_on";
 /// The places a test or scenario may run; `auto` picks per test.
 pub(crate) const RUN_ON_CHOICES: [&str; 3] = ["auto", "local", "warehouse"];
 pub(crate) const DEFAULT_RUN_ON: &str = "auto";
-pub(crate) const SETTINGS_KEYS: [&str; 22] = [
+pub(crate) const SETTINGS_KEYS: [&str; 24] = [
     "sql_analysis",
     "require_sql_analysis",
     "query_change_tracking",
@@ -94,9 +101,11 @@ pub(crate) const SETTINGS_KEYS: [&str; 22] = [
     "allow_warehouse_round_trips",
     IGNORE_AUDIT_FAILURES_KEY,
     RUN_TESTS_KEY,
+    BUILD_FUNCTIONS_KEY,
     RECORD_RUN_HOST_KEY,
     TEST_RUN_ON_KEY,
     SCENARIO_RUN_ON_KEY,
+    WAREHOUSE_COMMENTS_KEY,
 ];
 pub(crate) const DEFAULTS_KEYS: [&str; 34] = [
     "append_cursor_inclusive",
@@ -219,7 +228,7 @@ pub(crate) const MAX_POOL_LIMIT: i64 = 10_000;
 pub(crate) const PLAN_FROM_KEY: &str = "plan_from";
 /// What `plan_from` may name; `live` is the default.
 pub(crate) const PLAN_FROM_SOURCES: [&str; 2] = ["live", "synced_state"];
-pub(crate) const TARGET_KEYS: [&str; 33] = [
+pub(crate) const TARGET_KEYS: [&str; 34] = [
     "connection",
     "catalog_connection",
     "vars",
@@ -247,6 +256,7 @@ pub(crate) const TARGET_KEYS: [&str; 33] = [
     POOLS_KEY,
     IGNORE_AUDIT_FAILURES_KEY,
     RUN_TESTS_KEY,
+    BUILD_FUNCTIONS_KEY,
     PLAN_FROM_KEY,
     PAUSE_DYNAMIC_KEY,
     ENV_FILE_KEY,

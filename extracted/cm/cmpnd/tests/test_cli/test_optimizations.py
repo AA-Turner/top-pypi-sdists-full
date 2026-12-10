@@ -12,7 +12,7 @@ import pytest
 
 import cmpnd
 from cmpnd import _http
-from cmpnd.cli.api_client import ApiClient, CliError
+from cmpnd.cli.api_client import ApiClient, ApiError, CliError
 from cmpnd.cli.commands import optimizations, top
 from cmpnd.cli.commands.optimizations import (
     handle_cancel,
@@ -113,12 +113,227 @@ class TestOptimizationsList:
             handle_list(mock_client, args)
 
 
+_WRIGHT_MAP = {
+    "run_id": "op_abc",
+    "winner_id": "ca_win",
+    "seed_id": "ca_seed",
+    "improvement_pts": 12.5,
+    "winner_vs_seed": {"won": 8, "lost": 2, "verdict": "gain"},
+    "penalized": False,
+    "converged": True,
+    "candidates": [
+        {
+            "id": "ca_win",
+            "idx": 3,
+            "letter": "A",
+            "picks": ["most_accurate"],
+            "tier": "primary",
+            "is_winner": True,
+            "is_seed": False,
+            "accuracy": 82.5,
+            "logit": 1.234,
+            "logit_se": 0.31,
+        },
+        {
+            "id": "ca_seed",
+            "idx": 0,
+            "tier": "primary",
+            "is_winner": False,
+            "is_seed": True,
+            "accuracy": 70.0,
+            "logit": -0.5,
+            "logit_se": 0.28,
+        },
+    ],
+    "examples": [
+        {"id": "e1", "name": "q1", "reservoir": "saturated", "solved_count": 2, "scored_count": 2},
+        {"id": "e2", "name": "q2", "solved_count": 1, "scored_count": 2, "logit": 0.2, "inconsistent": True},
+        {"id": "e3", "name": "q3", "reservoir": "unsolved", "solved_count": 0, "scored_count": 2},
+    ],
+    "scores": [[1, 1, 0], [1, 0, 0]],
+}
+
+_DECISION_SETTINGS = {
+    "outputs": [
+        {
+            "iteration": 0,
+            "predictor": "classify",
+            "field": "is_spam",
+            "kind": "noul",
+            "start": {"threshold": 0.5},
+            "fitted": {"threshold": 0.62},
+            "kept": True,
+            "moved": True,
+        },
+        {
+            "iteration": 1,
+            "predictor": "grade",
+            "field": "label",
+            "kind": "choice",
+            "start": {"weights": {"a": 1.0, "b": 1.0}},
+            "fitted": {"weights": {"a": 1.0, "b": 1.4}},
+            "kept": False,
+            "moved": False,
+            "reason": "no training gain",
+        },
+    ],
+    "train_score_before": 0.71,
+    "train_score_after": 0.78,
+    "train_examples": 40,
+    "moved": 1,
+    "evidence_traces": 40,
+}
+
+
+def _routes(answers: dict[str, object]):
+    """A `get` that answers each path from answers, and raises an answer that is an error."""
+
+    def get(path: str, *args: object, **kwargs: object) -> object:
+        answer = answers[path]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    return get
+
+
 class TestOptimizationsShow:
     def test_calls_correct_endpoint(self, mock_client):
         mock_client.get.return_value = {"optimization_run_id": "abc"}
         args = argparse.Namespace(id="abc")
         handle_show(mock_client, args)
         mock_client.get.assert_called_once_with("/api/v1/optimizations/abc")
+
+    def test_wright_map_and_decision_settings_join_the_run(self, mock_client):
+        mock_client.get.side_effect = _routes(
+            {
+                "/api/v1/optimizations/op_abc": {"run_id": "op_abc", "status": "completed"},
+                "/api/v1/optimizations/op_abc/wright-map": _WRIGHT_MAP,
+                "/api/v1/optimizations/op_abc/decision-settings": _DECISION_SETTINGS,
+            }
+        )
+        args = _build_parser().parse_args(["optimizations", "show", "op_abc", "--wright-map", "--decision-settings"])
+        result = handle_show(mock_client, args)
+        assert [c.args[0] for c in mock_client.get.call_args_list] == [
+            "/api/v1/optimizations/op_abc",
+            "/api/v1/optimizations/op_abc/wright-map",
+            "/api/v1/optimizations/op_abc/decision-settings",
+        ]
+        assert result == {
+            "run_id": "op_abc",
+            "status": "completed",
+            "wright_map": _WRIGHT_MAP,
+            "decision_settings": _DECISION_SETTINGS,
+        }
+
+    def test_without_the_flags_reads_the_run_alone(self, mock_client):
+        mock_client.get.return_value = {"run_id": "op_abc"}
+        result = handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc"]))
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/op_abc")
+        assert result == {"run_id": "op_abc"}
+
+    @pytest.mark.parametrize(
+        ("flag", "path", "key", "code"),
+        [
+            ("--wright-map", "wright-map", "wright_map", "wright_map_not_found"),
+            ("--decision-settings", "decision-settings", "decision_settings", "decision_settings_not_found"),
+        ],
+    )
+    def test_a_run_without_one_answers_null(self, mock_client, flag, path, key, code):
+        mock_client.get.side_effect = _routes(
+            {
+                "/api/v1/optimizations/op_abc": {"run_id": "op_abc"},
+                f"/api/v1/optimizations/op_abc/{path}": ApiError("none here", status_code=404, error_code=code),
+            }
+        )
+        result = handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc", flag]))
+        assert result == {"run_id": "op_abc", key: None}
+
+    def test_a_map_serve_cannot_fit_is_refused(self, mock_client):
+        refusal = ApiError("scores out of range", status_code=422, error_code="wright_map_scores_out_of_range")
+        mock_client.get.side_effect = _routes(
+            {
+                "/api/v1/optimizations/op_abc": {"run_id": "op_abc"},
+                "/api/v1/optimizations/op_abc/wright-map": refusal,
+            }
+        )
+        with pytest.raises(ApiError) as raised:
+            handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc", "--wright-map"]))
+        assert raised.value is refusal
+
+    def test_text_prints_the_map_and_the_settings(self, mock_client, capsys):
+        mock_client.get.side_effect = _routes(
+            {
+                "/api/v1/optimizations/op_abc": {"run_id": "op_abc", "status": "completed", "program_name": "spam"},
+                "/api/v1/optimizations/op_abc/wright-map": _WRIGHT_MAP,
+                "/api/v1/optimizations/op_abc/decision-settings": _DECISION_SETTINGS,
+            }
+        )
+        args = _build_parser().parse_args(
+            ["optimizations", "show", "op_abc", "--text", "--wright-map", "--decision-settings"]
+        )
+        assert handle_show(mock_client, args) is None
+        out = capsys.readouterr().out
+        assert "op_abc  completed  spam" in out
+        assert "Wright map: winner ca_win vs seed ca_seed, +12.5 pts (better on 8, worse on 2: gain)" in out
+        assert re.search(r"A\s+ca_win\s+3\s+82\.5\s+1\.23 ± 0\.31\s+primary\s+winner", out)
+        assert re.search(r"ca_seed\s+0\s+70\.0\s+-0\.50 ± 0\.28\s+primary\s+seed", out)
+        assert "Examples: 1 fitted, 1 every candidate solves, 1 none solves, 1 inconsistent" in out
+        assert "Decision settings: training score 0.710 → 0.780 over 40 examples, 1 of 2 outputs moved" in out
+        assert re.search(r"classify\.is_spam\s+noul\s+threshold 0\.5\s+threshold 0\.62\s+kept", out)
+        assert re.search(r"grade\.label\s+choice\s+a 1, b 1\s+a 1, b 1\.4\s+not kept: no training gain", out)
+
+    def test_text_says_when_a_run_has_neither(self, mock_client, capsys):
+        mock_client.get.side_effect = _routes(
+            {
+                "/api/v1/optimizations/op_abc": {"run_id": "op_abc", "status": "running"},
+                "/api/v1/optimizations/op_abc/wright-map": ApiError(
+                    "no Wright map: the run has not completed", status_code=404, error_code="wright_map_not_found"
+                ),
+                "/api/v1/optimizations/op_abc/decision-settings": ApiError(
+                    "no ReAnchor run with this id", status_code=404, error_code="decision_settings_not_found"
+                ),
+            }
+        )
+        args = _build_parser().parse_args(
+            ["optimizations", "show", "op_abc", "--text", "--wright-map", "--decision-settings"]
+        )
+        handle_show(mock_client, args)
+        out = capsys.readouterr().out
+        assert "Wright map: none. The run has not completed, or fewer than two candidates carry" in out
+        assert "Decision settings: none. Only a ReAnchor run has them." in out
+
+
+class TestOptimizationsShowOverHTTP:
+    """The flags read the routes serve mounts, over a real client."""
+
+    def test_the_flags_send_the_three_reads(self):
+        paths: list[str] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            if request.url.path.endswith("/wright-map"):
+                return httpx.Response(200, json=_WRIGHT_MAP)
+            if request.url.path.endswith("/decision-settings"):
+                return httpx.Response(
+                    404,
+                    json={"error": "no ReAnchor run with this id", "error_code": "decision_settings_not_found"},
+                )
+            return httpx.Response(200, json={"run_id": "op_abc"})
+
+        real = httpx.Client
+        with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+            client = ApiClient(api_key="k", endpoint="http://serve.test")
+            result = handle_show(
+                client,
+                _build_parser().parse_args(["optimizations", "show", "op_abc", "--wright-map", "--decision-settings"]),
+            )
+        assert paths == [
+            "/api/v1/optimizations/op_abc",
+            "/api/v1/optimizations/op_abc/wright-map",
+            "/api/v1/optimizations/op_abc/decision-settings",
+        ]
+        assert result == {"run_id": "op_abc", "wright_map": _WRIGHT_MAP, "decision_settings": None}
 
     def test_text_prints_the_priced_floor_and_the_breakdown(self, mock_client, capsys):
         mock_client.get.return_value = {
@@ -1136,3 +1351,163 @@ class TestOptimizationsCandidate:
         ):
             assert want in out, (want, out)
         assert "Rank them." not in out, "an unchanged component prints no text"
+
+
+class TestOptimizationsIteration:
+    """`cmpnd optimizations iteration` reads one iteration's reflective evidence."""
+
+    _EVIDENCE = {
+        "optimization_run_id": "op_1",
+        "iteration": 4,
+        "instructions": {
+            "parent_score": "40%",
+            "proposed_score": "60%",
+            "delta": "+20.0%",
+            "delta_direction": "up",
+            "groups": [{"component": "respond", "base": "Be helpful.", "candidate": "Be terse.", "changed": True}],
+        },
+        "reflective": [
+            {
+                "component": "respond",
+                "examples": [
+                    {
+                        "index": 0,
+                        "inputs": [{"name": "q", "value": "two plus two"}],
+                        "outputs": [{"name": "a", "value": "five"}],
+                        "feedback": "The answer is four.",
+                        "score": "0%",
+                        "passed": False,
+                        "has_score": True,
+                    }
+                ],
+            }
+        ],
+    }
+
+    def test_reads_the_iteration_route(self, mock_client):
+        mock_client.get.return_value = self._EVIDENCE
+        args = _build_parser().parse_args(["optimizations", "iteration", "op_1", "4"])
+        assert args.func(mock_client, args) == self._EVIDENCE
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/op_1/iterations/4", params=None)
+
+    def test_include_names_one_part(self, mock_client):
+        mock_client.get.return_value = self._EVIDENCE
+        args = _build_parser().parse_args(["optimizations", "iteration", "op_1", "4", "--include", "reflective"])
+        args.func(mock_client, args)
+        assert mock_client.get.call_args[1]["params"] == {"include": "reflective"}
+
+    def test_text_prints_the_proposal_and_the_feedback(self, mock_client, capsys):
+        mock_client.get.return_value = self._EVIDENCE
+        args = _build_parser().parse_args(["optimizations", "iteration", "op_1", "4", "--text"])
+        assert args.func(mock_client, args) is None
+        out = capsys.readouterr().out
+        assert "iteration 4 of op_1" in out
+        assert "- Be helpful." in out and "+ Be terse." in out
+        assert "40% -> 60% (+20.0%)" in out
+        assert "The answer is four." in out
+
+
+class TestOptimizationsDiff:
+    """`cmpnd optimizations diff` diffs two candidates of a run."""
+
+    _DIFF = {
+        "optimization_run_id": "op_1",
+        "candidate": {"candidate_id": "ca_twoAAAAAAAAA", "idx": 2},
+        "base": {"candidate_id": "ca_oneAAAAAAAAA", "idx": 1},
+        "groups": [
+            {"component": "respond", "base": "Be terse.", "candidate": "Be exact.", "changed": True},
+            {"component": "rank", "base": "Rank them.", "candidate": "Rank them.", "changed": False},
+        ],
+    }
+
+    def test_reads_the_diff_route(self, mock_client):
+        mock_client.get.return_value = self._DIFF
+        args = _build_parser().parse_args(
+            ["optimizations", "diff", "op_1", "ca_twoAAAAAAAAA", "--base", "ca_oneAAAAAAAAA"]
+        )
+        assert args.func(mock_client, args) == self._DIFF
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/op_1/candidates/ca_twoAAAAAAAAA/diff", params={"base": "ca_oneAAAAAAAAA"}
+        )
+
+    def test_base_is_required(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "diff", "op_1", "ca_twoAAAAAAAAA"])
+
+    def test_text_prints_each_changed_component(self, mock_client, capsys):
+        mock_client.get.return_value = self._DIFF
+        args = _build_parser().parse_args(
+            ["optimizations", "diff", "op_1", "ca_twoAAAAAAAAA", "--base", "ca_oneAAAAAAAAA", "--text"]
+        )
+        args.func(mock_client, args)
+        out = capsys.readouterr().out
+        assert "ca_twoAAAAAAAAA (2) against ca_oneAAAAAAAAA (1)" in out
+        assert "- Be terse." in out and "+ Be exact." in out
+        assert "rank: unchanged" in out
+
+
+class TestOptimizationsCompareGroups:
+    """`cmpnd optimizations compare groups` lists the comparison groups."""
+
+    _GROUPS = {
+        "groups": [
+            {
+                "program_name": "Solver",
+                "component_signature_hash": "c0ffee",
+                "valset_identity_hash": "va15e7",
+                "metric_hash": "m3tr1c",
+                "model_names": ["openai/gpt-4o", "openai/gpt-4o-mini"],
+                "run_count": 2,
+                "best_score_pct": "80.0%",
+                "worst_score_pct": "60.0%",
+                "gain_pct": "+20.0%",
+                "latest_run_relative": "3h ago",
+                "latest_run_at": "2026-12-10T09:00:00Z",
+            }
+        ]
+    }
+
+    def test_reads_the_groups_route(self, mock_client):
+        mock_client.get.return_value = self._GROUPS
+        args = _build_parser().parse_args(["optimizations", "compare", "groups"])
+        assert args.func(mock_client, args) == self._GROUPS
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/compare/groups", params={})
+
+    def test_program_and_limit_narrow_the_list(self, mock_client):
+        mock_client.get.return_value = self._GROUPS
+        args = _build_parser().parse_args(["optimizations", "compare", "groups", "--program", "Solver", "--limit", "5"])
+        args.func(mock_client, args)
+        assert mock_client.get.call_args[1]["params"] == {"program_name": "Solver", "limit": 5}
+
+    def test_a_program_id_narrows_by_id(self, mock_client):
+        mock_client.get.return_value = self._GROUPS
+        args = _build_parser().parse_args(["optimizations", "compare", "groups", "--program", "p_abc123def456"])
+        args.func(mock_client, args)
+        assert mock_client.get.call_args[1]["params"] == {"program_id": "p_abc123def456"}
+
+    def test_text_names_the_compare_command(self, mock_client, capsys):
+        mock_client.get.return_value = self._GROUPS
+        args = _build_parser().parse_args(["optimizations", "compare", "groups", "--text"])
+        args.func(mock_client, args)
+        out = capsys.readouterr().out
+        assert "Solver" in out and "80.0%" in out
+        assert (
+            "cmpnd optimizations compare --component-signature-hash c0ffee "
+            "--valset-identity-hash va15e7 --metric-hash m3tr1c"
+        ) in out
+
+    def test_reaches_the_server_with_its_query(self, monkeypatch):
+        """Through the real client: the request names the route and its query."""
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=self._GROUPS)
+
+        real = _http.new_client
+        monkeypatch.setattr(_http, "new_client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+        client = ApiClient("ct_test_key", "http://serve.test")
+        args = _build_parser().parse_args(["optimizations", "compare", "groups", "--program", "Solver"])
+        assert args.func(client, args) == self._GROUPS
+        assert seen[0].url.path == "/api/v1/optimizations/compare/groups"
+        assert seen[0].url.params["program_name"] == "Solver"

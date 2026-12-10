@@ -450,8 +450,29 @@ def test_a_refusal_that_lands_while_a_flush_is_marked_is_charged_to_it():
 
 @pytest.mark.parametrize("status", [500, 401, 400])
 def test_a_flush_whose_records_the_server_refused_returns_false(status: int):
-    """A flush is True only when the server accepted every record it covers."""
-    exporter = _make_exporter(lambda request: httpx.Response(status, json={"error": "no"}))
+    """A flush is True only when the server accepted every record it covers.
+
+    The finished trace wakes the lane at once, so the server answers only after the
+    flush is marked. A batch that finished before the mark is not the flush's, and
+    ``test_a_flush_after_a_refused_one_reports_only_its_own_records`` pins that.
+    """
+    marked = threading.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        deadline = time.monotonic() + 5.0
+        while not marked.is_set() and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        return httpx.Response(status, json={"error": "no"})
+
+    exporter = _make_exporter(handler)
+    real_mark_flush = exporter._mark_flush
+
+    def mark_flush() -> int:
+        target = real_mark_flush()
+        marked.set()
+        return target
+
+    exporter._mark_flush = mark_flush  # type: ignore[method-assign]
     exporter.start()
     try:
         exporter.export_span(_make_span(uuid4()))
@@ -1288,7 +1309,9 @@ class TestAFinishedTraceLeavesAtOnce:
             time.sleep(0.01)
         return len(sent) >= count
 
-    def test_a_trace_that_finishes_is_sent_with_its_start_without_waiting_for_the_interval(self):
+    def test_a_trace_that_finishes_is_sent_with_its_start_without_waiting_for_the_interval(self, monkeypatch):
+        # The start stays held for the whole test, however slowly a loaded machine runs it.
+        monkeypatch.setattr(exporter_http, "_START_HELD_SECONDS", 60.0)
         sent, handler = self._recording()
         exporter = _make_exporter(handler, flush_interval_seconds=60.0)
         exporter.start()
@@ -1319,10 +1342,13 @@ class TestAFinishedTraceLeavesAtOnce:
         finally:
             exporter.shutdown(timeout=1.0)
 
-    def test_a_finished_trace_does_not_carry_the_starts_of_traces_still_running(self):
+    def test_a_finished_trace_does_not_carry_the_starts_of_traces_still_running(self, monkeypatch):
         """Each start sent on its own is a request. A wake on a finished trace that took
         every queued start sent one request per running trace, which under a server's
         concurrency multiplied requests and held up the finished traces behind them."""
+        # The running traces' starts stay held for the whole test, however slowly a
+        # loaded machine runs it, so only a wake could send them.
+        monkeypatch.setattr(exporter_http, "_START_HELD_SECONDS", 60.0)
         sent, handler = self._recording()
         exporter = _make_exporter(handler, flush_interval_seconds=60.0)
         exporter.start()

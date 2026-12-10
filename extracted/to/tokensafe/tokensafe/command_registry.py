@@ -118,6 +118,11 @@ COMMANDS: Tuple[Command, ...] = (
     _c("usage", "Per-session output, context and cache-miss report.",
        _ED, "tokensafe usage [--session ID] [--json] [--backfill] [--calibrate [--write]]",
        aliases=("output",)),
+    _c("prices", "Provider price table the spend report uses.",
+       _ED, "tokensafe prices [--json]",
+       aliases=("pricing",),
+       details="USD per 1M tokens for fresh, cache-read, cache-write and output. "
+               "Override any entry in data/pricing.json without a release."),
     _c("budget", "Context window headroom and Quality Score (S–F).",
        _ED, "tokensafe budget [MODEL] [--transcript=FILE.jsonl]",
        aliases=("quality", "score")),
@@ -145,9 +150,11 @@ COMMANDS: Tuple[Command, ...] = (
        _ED, "tokensafe dict <lint|coverage|show|apply> --locale L [--base en] [--json]",
        aliases=("i18n",),
        details="Never read a whole catalog: lint returns only suspect keys and apply "
-               "preserves formatting byte-for-byte. --root picks the project.",
+               "preserves formatting byte-for-byte. --patch takes @file or inline JSON; "
+               "--add --after <key> inserts a new flat key. --root picks the project.",
        examples=("tokensafe dict lint --locale ru",
-                 "tokensafe dict apply --locale ru --patch patch.json --dry-run")),
+                 "tokensafe dict apply --locale ru --patch @patch.json --dry-run",
+                 "tokensafe dict apply --locale ru --patch @patch.json --add --after reviewGate.hero")),
     _c("wrap", "Run any command and fold its output (tests, builds, logs).",
        _ED, "tokensafe wrap \"<command>\"",
        details="One green line on success, failures with root cause. The folded tail is "

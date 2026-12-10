@@ -34,6 +34,8 @@ class Transfer(AppwriteModel):
         ID of the only recipient that can claim the resource. Empty when any recipient of the recipient type can claim it.
     recipientname : str
         Name of the only recipient that can claim the resource. Empty when any recipient of the recipient type can claim it.
+    status : str
+        Transfer status. Possible values: pending, accepted. An accepted transfer can&#039;t be claimed again.
     expire : str
         Transfer expiration date in ISO 8601 format.
     secret : str
@@ -52,6 +54,7 @@ class Transfer(AppwriteModel):
     recipienttype: str = Field(..., alias='recipientType')
     recipientid: str = Field(..., alias='recipientId')
     recipientname: str = Field(..., alias='recipientName')
+    status: str = Field(..., alias='status')
     expire: str = Field(..., alias='expire')
     secret: str = Field(..., alias='secret', json_schema_extra={'format': 'password'})
 
@@ -86,6 +89,8 @@ class Transfer(AppwriteModel):
             data['recipientId'] = ''
         if 'recipientName' not in data and 'recipientname' not in data:
             data['recipientName'] = ''
+        if 'status' not in data:
+            data['status'] = ''
         if 'expire' not in data:
             data['expire'] = ''
         if 'secret' not in data:

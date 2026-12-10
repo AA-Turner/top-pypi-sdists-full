@@ -371,8 +371,10 @@ async def _serve(sender: Sender, ref: weakref.ref[BatchExporter], epoch: int) ->
             return
         interval = max(0.01, float(lane._config.flush_interval_seconds))
         # A flush asked for before this task existed, as one is while the thread
-        # starts, had no task to wake. The first turn serves it at once.
-        flush_waiting = first and lane._flush_requested_gen > lane._flush_completed_gen
+        # starts, had no task to wake. Nor had a wake for a settled record or a full
+        # batch: Sender.wake drops one that comes before the loop runs, and the lane
+        # sends no other until a turn clears _wake_sent. The first turn serves both at once.
+        turn_now = first and (lane._flush_requested_gen > lane._flush_completed_gen or lane._wake_sent)
         first = False
         try:
             wake: asyncio.Event | None = lane._task_wake()
@@ -383,7 +385,7 @@ async def _serve(sender: Sender, ref: weakref.ref[BatchExporter], epoch: int) ->
         if wake is None:
             await asyncio.sleep(interval)
             continue
-        if not flush_waiting and not await _sleep_until_due(ref, wake, interval):
+        if not turn_now and not await _sleep_until_due(ref, wake, interval):
             return
         wake.clear()
         lane = ref()

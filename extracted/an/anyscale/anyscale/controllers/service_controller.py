@@ -338,6 +338,7 @@ class ServiceController(BaseController):
                     workload_type=Workload.SERVICES,
                     compute_config_id=config.compute_config_id,
                     log=self.log,
+                    project_id=config.project_id,
                 )
 
         else:
@@ -349,6 +350,7 @@ class ServiceController(BaseController):
                 workload_type=Workload.SERVICES,
                 compute_config_id=config.compute_config_id,
                 log=self.log,
+                project_id=config.project_id,
             )
 
     def rollback(self, service_id: str, max_surge_percent: Optional[int] = None):

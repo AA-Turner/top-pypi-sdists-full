@@ -288,7 +288,7 @@ def _print_schedule_list_diagnostics(  # noqa: PLR0913
                     "id": "cronjob_abc123",
                     "name": "my-schedule",
                     "state": "ENABLED",
-                    "cron_expression": "0 0 * * * *",
+                    "cron_expression": "0 0 * * *",
                     "timezone": "UTC",
                     "project": "default",
                 }

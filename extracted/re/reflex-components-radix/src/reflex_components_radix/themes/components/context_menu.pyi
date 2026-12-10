@@ -305,7 +305,7 @@ class ContextMenuContent(RadixThemesComponent):
             as_child: Change the default rendered element for the one passed as a child, merging their props and behavior. Defaults to False.
             loop: When True, keyboard navigation will loop from last item to first, and vice versa. Defaults to False.
             force_mount: Used to force mounting when more control is needed. Useful when controlling animation with React animation libraries.
-            side: The preferred side of the trigger to render against when open. Will be reversed when collisions occur and `avoid_collisions` is enabled.The position of the tooltip. Defaults to "top".
+            side: The preferred side of the trigger to render against when open. Will be reversed when collisions occur and `avoid_collisions` is enabled.
             side_offset: The distance in pixels from the trigger. Defaults to 0.
             align: The preferred alignment against the trigger. May change when collisions occur. Defaults to "center".
             align_offset: An offset in pixels from the "start" or "end" alignment options.

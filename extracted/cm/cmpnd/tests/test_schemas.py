@@ -306,3 +306,76 @@ class TestApiErrorEnvelopeContract:
         remedy = Remedy.from_body(body)
         assert remedy is not None
         assert remedy.as_json() == body["remedy"]
+
+
+# ---------------------------------------------------------------------------
+# Caller notices: what an answer asks of its caller without refusing the call
+# ---------------------------------------------------------------------------
+#
+# api-caller-notice.schema.json names cmpnd/caller_notices.py as its consumer.
+# serve validates the notices it writes against the same file.
+
+_CALLER_NOTICE_SCHEMA = "api-caller-notice.schema.json"
+
+
+class TestCallerNoticeContract:
+    def test_the_client_reads_a_notice_the_schema_accepts(self, schema_registry):
+        from cmpnd.caller_notices import CallerNotice
+
+        body = {
+            "notice": "You have not accepted version 2 of the Cmpnd Terms of Service.",
+            "notice_code": "terms_not_accepted",
+            "version": "2",
+            "terms_url": "https://cmpnd.example/legal/terms",
+            "remedy": {
+                "steps": [
+                    {"kind": "link", "url": "https://cmpnd.example/legal/terms"},
+                    {"kind": "command", "command": "cmpnd auth terms accept"},
+                    {
+                        "kind": "request",
+                        "method": "POST",
+                        "path": "/api/v1/auth/terms",
+                        "body": '{"accepted": true, "version": "2"}',
+                    },
+                ]
+            },
+        }
+        _validate(body, _load_schema(_CALLER_NOTICE_SCHEMA), schema_registry)
+
+        notice = CallerNotice.from_json(body)
+        assert notice is not None
+        assert notice.code == "terms_not_accepted"
+        assert notice.values == {"version": "2", "terms_url": "https://cmpnd.example/legal/terms"}
+        assert notice.remedy is not None
+        assert notice.remedy.as_json() == body["remedy"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"notice": "x", "notice_code": "x"},
+            {"notice": "x", "notice_code": "TermsNotAccepted", "remedy": {"steps": []}},
+            {"notice": "x", "notice_code": "x", "remedy": {"steps": [{"kind": "request", "method": "POST"}]}},
+            {"notice": "x", "notice_code": "x", "remedy": {"steps": [{"kind": "link"}]}},
+            {"notice": "x", "notice_code": "x", "remedy": {"steps": []}, "terms": {"version": "2"}},
+        ],
+    )
+    def test_the_shapes_the_schema_rules_out_do_not_validate(self, body, schema_registry):
+        with pytest.raises(jsonschema.ValidationError):
+            _validate(body, _load_schema(_CALLER_NOTICE_SCHEMA), schema_registry)
+
+    def test_a_refusal_remedy_may_link_and_name_a_request(self, schema_registry):
+        body = {
+            "error": "x",
+            "error_code": "terms_not_accepted",
+            "remedy": {
+                "steps": [
+                    {"kind": "link", "url": "https://cmpnd.example/legal/terms"},
+                    {"kind": "request", "method": "POST", "path": "/api/v1/auth/terms"},
+                ]
+            },
+        }
+        _validate(body, _load_schema(_API_ERROR_SCHEMA), schema_registry)
+        remedy = Remedy.from_body(body)
+        assert remedy is not None
+        # The CLI prints the link and leaves the request to a direct API caller.
+        assert remedy.describe() == "  https://cmpnd.example/legal/terms"

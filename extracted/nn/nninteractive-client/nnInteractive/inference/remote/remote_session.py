@@ -50,6 +50,12 @@ from nnInteractive.inference.remote._protocol import (
 )
 from nnInteractive.inference.remote.serialization import pack_array, unpack_array
 
+# ZSTD level of the image upload (set_image; the filter is still picked per image by pack_array's trial). Level 1
+# instead of pack_array's default 3 compresses images 1.5-3x faster (CT, MRI and microscopy images, 8 and 32 threads)
+# at sizes 2% smaller to 3% larger. Masks and segmentations keep level 3: level 1 makes them 17-43% larger and is
+# no faster on them.
+_IMAGE_UPLOAD_CLEVEL = 1
+
 
 def _compression_threads() -> int:
     """blosc2 thread count for client-side upload compression.
@@ -167,9 +173,11 @@ class nnInteractiveRemoteInferenceSession:
     pool_timeout:
         Seconds to wait for an httpx connection from the pool.
 
-    Undo availability is decided by the server at startup (``--no-undo``): when
-    the server disables it, ``supports_undo`` reports ``False`` and ``undo()``
-    returns ``False``. There is no per-client undo toggle.
+    Undo availability is decided by the server at startup (``--no-undo``,
+    ``--undo-levels``): when the server disables it, ``supports_undo`` reports
+    ``False`` and ``undo()`` returns ``False``. ``undo_levels`` says how many of the
+    most recent interactions ``undo()`` can revert. There is no per-client undo
+    toggle.
     """
 
     def __init__(
@@ -254,6 +262,8 @@ class nnInteractiveRemoteInferenceSession:
         # GUI can disable undo instead of issuing requests that would 404. Also False when the
         # server was started with --no-undo (undo disabled server-wide).
         self.supports_undo: bool = bool(caps.get("supports_undo", False))
+        # Servers before 2.8.0 omit this and keep only the last interaction.
+        self.undo_levels: int = int(caps.get("undo_levels", 1 if self.supports_undo else 0))
 
         self.original_image_shape: Optional[Tuple[int, ...]] = None
         self.target_buffer: Union[np.ndarray, "torch.Tensor", None] = None
@@ -373,7 +383,7 @@ class nnInteractiveRemoteInferenceSession:
         resp = self._post_binary(
             PATH_SET_IMAGE,
             meta,
-            pack_array(image, nthreads=_compression_threads()),
+            pack_array(image, clevel=_IMAGE_UPLOAD_CLEVEL, nthreads=_compression_threads()),
             timeout=self._set_image_timeout,
         )
         info = resp.json()
@@ -402,9 +412,10 @@ class nnInteractiveRemoteInferenceSession:
         self._post_json(PATH_RESET_INTERACTIONS, {})
 
     def undo(self) -> bool:
-        """Revert the most recent interaction. Patches the local target buffer with the changed
-        region returned by the server. Returns True if something was undone, False if there was
-        nothing to undo (mirrors the local session's undo())."""
+        """Revert the most recent interaction. Call it repeatedly to go further back, up to
+        ``undo_levels`` interactions. Patches the local target buffer with the changed region
+        returned by the server. Returns True if something was undone, False if there was nothing
+        (left) to undo (mirrors the local session's undo())."""
         resp = self._post_json(PATH_UNDO, {})
         return self._apply_prediction_response(resp)
 

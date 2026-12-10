@@ -112,6 +112,24 @@ _INBOX_REFUSALS = frozenset(
     }
 )
 
+# What a paused Compass's refusals mean and how they end, for when Cloud's own message, which
+# says the same, can't be shown.
+_PAUSED_REFUSALS = {
+    (409, "compass_paused"): (
+        "This Organization turned continuous improvement off, so its Compass and every Agent's "
+        "enrollment in it are paused, and an Agent can't be enrolled now; nothing about an "
+        "enrollment is lost. An Organization admin brings them back as they were with "
+        "`cayu cloud features enable improvement` (with `--organization` for an Organization "
+        "other than the saved login's)."
+    ),
+    (409, "reach_paused"): (
+        "The calling Agent is a built-in Agent paused with its feature, so its grants are "
+        "paused too; nothing about them is lost. Each works again, as it was, once an "
+        "Organization admin turns the feature on again in that Organization "
+        "(`cayu cloud features enable FEATURE --organization ORGANIZATION`)."
+    ),
+}
+
 # Cloud's documented refusals of a candidate release, whose own message names the releases.
 CANDIDATE_REFUSAL_CODES = frozenset({"candidate_baseline_changed", "candidate_expired"})
 
@@ -159,6 +177,13 @@ _REPORTED_API_REFUSALS = frozenset(
         (422, "over_organization_ceiling"),
         # `cayu cloud organizations limits set`: an amount that isn't a ceiling.
         (422, "invalid_ceiling"),
+        # `cayu cloud organizations telemetry enable` where the install runs no collector; the
+        # message names the install's setting.
+        (409, "telemetry_not_offered"),
+        # `cayu cloud organizations tool-guards`: a guard the install's operator requires, which
+        # its message names, and an exemption that isn't there.
+        (409, "tool_guard_required_by_install"),
+        (404, "exemption_not_found"),
         # `cayu cloud compass grants`: why Compass proposes no grant, or a decision found the
         # proposal in another status (its `proposal` is the proposal as it is now).
         (409, "compass_revision_unsupported"),
@@ -169,6 +194,20 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "proposal_changed"),
         (409, "release_source_unreadable"),
         (409, "service_busy"),
+        # `cayu cloud compass model-runs` and `compass probe`: an Agent not enrolled in
+        # Compass, caps Cloud doesn't take, no allowance on, an agent Compass can't fork, a
+        # probe request Cloud or Compass refuses, an enrollment watching several agents with
+        # none named, or a Compass too old to serve probes (`_cloud_compass_probes`); a
+        # disabled enrollment and a request Compass can't run are registered above.
+        (409, "compass_not_enrolled"),
+        (409, "cost_budget_unpriced"),
+        (409, "model_runs_not_allowed"),
+        (409, "model_unpriced"),
+        (409, "not_forkable"),
+        (409, "probes_unsupported"),
+        (422, "agent_required"),
+        (422, "fork_budget_above_total"),
+        (422, "invalid_probe_request"),
         # `cayu cloud compass`: Compass's own refusal, which Cloud passes on with its own
         # message (`compass_refused` when Compass gave no code), Compass's answer Cloud can't
         # read, an --idempotency-key Cloud doesn't take, or an Agent that sets only one of its
@@ -324,6 +363,12 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "builtin_feature_unavailable"),
         (409, "compass_busy"),
         (409, "compass_enrollments_active"),
+        # ... or, with continuous improvement turned off after the Organization's own Compass
+        # served, a Compass call (enrolling too) while that Compass and its enrollments are
+        # paused, or a paused built-in's fetch of a grant's token. Both end when an
+        # Organization admin turns the feature on again (`_PAUSED_REFUSALS`).
+        (409, "compass_paused"),
+        (409, "reach_paused"),
         (409, "compound_busy"),
         (409, "compound_missions_active"),
         (503, "compound_missions_unknown"),
@@ -362,8 +407,13 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "start_in_progress"),
         # ... a start the Organization's own Compound can't take yet (still setting up, no
         # Gateway, no evaluation grants or no run settings), a Release whose sealed eval
-        # cohort is spent, or as many open missions as the host allows.
+        # cohort is spent, or as many open missions as the host allows; or a start or plan
+        # approval the Organization's Compound has no sandboxes for, because it may hold fewer
+        # than a mission needs or because other missions are open on it. Cloud's message says
+        # which, and the CLI words it itself only when that message can't be shown
+        # (`_sandbox_limit_detail`).
         (409, "compound_setting_up"),
+        (409, "sandbox_limit_below_mission"),
         (409, "sealed_cohort_spent"),
         (409, "too_many_open_missions"),
         (503, "compound_gateway_required"),
@@ -1245,13 +1295,63 @@ def _safe_api_error_detail(
                 for pair in pairs
             )
             return "Agent resources exceed supported sizes. Valid manifest pairs: " + options + "."
+    if status_code == 409 and code == "sandbox_limit_below_mission":
+        return _reported_message(
+            detail.get("message"), _ROOM_REFUSAL_LIMIT
+        ) or _sandbox_limit_detail(detail.get("refused_by"))
     allowlisted = _SAFE_API_ERROR_DETAILS.get((status_code, code))
     if allowlisted is None and (
         (status_code, code) in _REPORTED_API_REFUSALS
         or (status_code == 409 and code in CANDIDATE_REFUSAL_CODES)
     ):
-        return _reported_message(detail.get("message"))
+        return _reported_message(detail.get("message")) or _PAUSED_REFUSALS.get((status_code, code))
     return allowlisted
+
+
+# A limit's name as Cloud gives it in a refusal's `refused_by`: a setting such as `a.b_c`.
+_LIMIT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+
+
+# Cloud's `sandbox_limit_below_mission` message names each mission open on the Compound and
+# ends with what to do (wait for one to end, or stop it), so it may run past
+# `_CONFLICT_DETAIL_LIMIT`, which would cut exactly that ending.
+_ROOM_REFUSAL_LIMIT = 2048
+
+
+def _sandbox_limit_detail(refused_by: Any) -> str:
+    """What `sandbox_limit_below_mission` means and who can lift it, in plain words, for when
+    Cloud's own message can't be shown (missing, or refused by the filter).
+
+    Cloud refuses a Compound start (or a plan's approval) its Organization's Compound has no
+    sandboxes for: one it may never hold, or one beside the missions open on it. Its message
+    says which and what to do; without it the CLI can describe only the first. Its `refused_by`
+    names the limit and who changes it: an Organization admin (the Compound Agent's own
+    setting) or the install's operator (the Organization's or the install's limit).
+    """
+
+    what = (
+        "This Organization's Compound may hold fewer sandboxes at once than a mission needs, "
+        "so the mission wasn't started. A mission needs at least 2 at once: one its builder "
+        "keeps for its whole session, and one for each check or trial the builder waits on."
+    )
+    limit: str | None = None
+    changed_by: object = None
+    if isinstance(refused_by, dict):
+        name = refused_by.get("limit")
+        if isinstance(name, str) and _LIMIT_NAME.fullmatch(name):
+            limit = name
+        changed_by = refused_by.get("changed_by")
+    named = "" if limit is None else f" (`{limit}`)"
+    if changed_by == "organization_admin":
+        lift = f"An Organization admin can raise the Compound Agent's sandbox limit{named}"
+    elif changed_by == "operator":
+        lift = f"Ask the install's operator to raise the sandbox limit{named}"
+    else:
+        lift = (
+            "Raise the Organization's or the Compound Agent's sandbox limit, or ask the "
+            "install's operator to"
+        )
+    return f"{what} {lift}, then start the mission again."
 
 
 def _echoes_credential(response: httpx.Response, text: str) -> bool:
@@ -1283,7 +1383,7 @@ def _unregistered_code(
     return candidate if _CLOUD_ERROR_CODE.fullmatch(candidate) else None
 
 
-def _reported_message(value: object) -> str | None:
+def _reported_message(value: object, limit: int = _CONFLICT_DETAIL_LIMIT) -> str | None:
     """A refusal's message, or its first line when the whole message can't be shown.
 
     An Agent's refusal that Cloud passes on can run to many lines of guidance (an
@@ -1292,16 +1392,16 @@ def _reported_message(value: object) -> str | None:
     to whole sentences that fit, rather than leaving the caller with a bare "HTTP 409".
     """
 
-    whole = safe_text(value, _CONFLICT_DETAIL_LIMIT)
+    whole = safe_text(value, limit)
     if whole is not None or not isinstance(value, str):
         return whole
     first = value.split("\n", 1)[0].strip()
     try:
-        while len(first.encode()) > _CONFLICT_DETAIL_LIMIT and ". " in first:
+        while len(first.encode()) > limit and ". " in first:
             first = first.rsplit(". ", 1)[0] + "."
     except UnicodeError:
         return None
-    return safe_text(first, _CONFLICT_DETAIL_LIMIT)
+    return safe_text(first, limit)
 
 
 def _safe_conflict_detail(response: httpx.Response) -> str | None:

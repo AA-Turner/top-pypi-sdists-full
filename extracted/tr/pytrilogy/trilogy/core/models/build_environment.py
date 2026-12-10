@@ -140,14 +140,21 @@ class SpanScope:
     # plan: its row universe (spans it can pad for, families, witnessed
     # spellings)
     keyspace: Keyspace = field(default_factory=Keyspace)
-    # spans whose extension rows another group of this plan, or the plan
-    # reading it (a rowset body's reader), holds: no merge built here extends
-    # them, and their padding and rows are not its own
+    # spans whose rows are not this scope's: a holder's (a region's domain or
+    # lone source) that no parent the group is built from reads
+    # (`strategy_builder._parent_reads`), or the plan reading this one (a
+    # rowset body's reader). No merge built here extends them, and their padding and
+    # rows are not its own
     held: frozenset[str] = frozenset()
     # spans whose regions hold no row for this scope: nothing in the
-    # statement demands them, or (a group's) none of its grouping's values
-    # exists on them (`absent_spans`), whoever holds their rows
+    # statement demands them, (a group's) none of its grouping's values
+    # exists on them (`absent_spans`), or FINAL joins the group onto rows
+    # already holding every member (`ExtentOwnership.lookups`), whoever
+    # holds their rows
     unextended: frozenset[str] = frozenset()
+    # holder spans the group reads through a parent it is built from: a merge
+    # extends one only where it joins the holder's rows (`merge_node.joined_scope`)
+    reads: frozenset[str] = frozenset()
 
     @property
     def declined(self) -> frozenset[str]:

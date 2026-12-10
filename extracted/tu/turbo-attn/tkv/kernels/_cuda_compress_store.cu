@@ -433,18 +433,18 @@ __device__ __forceinline__ void warp_compress_regs_sc(
     //
     // Two searches, selected by width:
     //
-    //   BW == 4 (VQ_NCENT=256) — GRID LOOKUP WITH EXACT FALLBACK. Each
-    //     lane resolves its own EPT/2 pairs independently; there is no
-    //     cross-lane traffic. A per-pair 256-way scan unrolled into
-    //     registers would need more live state than a thread has, so the
-    //     common case instead probes a VQ2_LUT_G x VQ2_LUT_G grid over
-    //     the pair plane (built on the host by _vq2_grid_lut): the cell
-    //     holding (p0,p1) names at most 4 candidate codewords, packed one
-    //     byte each into a 32-bit word, and only those 4 are compared.
-    //     A point off the grid, or a cell the builder could not bound to
-    //     four candidates (the VQ2_LUT_EXACT_SCAN marker), takes a plain
-    //     runtime 256-way scan over the shared-memory codebook instead,
-    //     so the result is the exact nearest codeword for every input.
+    //   BW == 3 || BW == 4 (VQ_NCENT=64 or 256) — GRID LOOKUP WITH EXACT
+    //     FALLBACK. Each lane resolves its own EPT/2 pairs independently;
+    //     there is no cross-lane traffic. A per-pair 64- or 256-way scan
+    //     would spend dozens of iterations per pair, so the common case
+    //     instead probes a VQ2_LUT_G x VQ2_LUT_G grid over the pair plane
+    //     (built on the host by _vq2_grid_lut): the cell holding (p0,p1)
+    //     names at most 4 candidate codewords, packed one byte each into a
+    //     32-bit word, and only those 4 are compared. A point off the grid,
+    //     or a cell the builder could not bound to four candidates (the
+    //     VQ2_LUT_EXACT_SCAN marker), takes a plain runtime VQ_NCENT-way
+    //     scan over the shared-memory codebook instead, so the result is
+    //     the exact nearest codeword for every input.
     //
     //     Tie-break: both paths scan candidates in ascending codeword
     //     index with a strict "<", so equal distances keep the smallest
@@ -452,18 +452,19 @@ __device__ __forceinline__ void warp_compress_regs_sc(
     //     builder stores each cell's four candidates sorted ascending by
     //     index, which this ordering depends on.
     //
-    //   BW != 4 — STREAMING SEARCH. The grid table is only built for the
-    //     256-entry codebook. This arm holds NO centroid in a register
-    //     across iterations: one runtime (NOT unrolled) pass over the
-    //     codebook keeps only the running (best distance, best index) per
-    //     owned pair, so live state is 2*(EPT/2) floats regardless of
-    //     VQ_NCENT. Every lane reads the same vq_centroids[j] at the same
-    //     step, so the load is a warp-uniform broadcast out of L1 rather
-    //     than 32 divergent addresses. Loop order is centroid-major
-    //     (codebook read once, reused across the lane's own pairs).
+    //   other BW (e.g. BW == 2, VQ_NCENT=16) — STREAMING SEARCH. The grid
+    //     table is only built for the 64- and 256-entry codebooks. This arm
+    //     holds NO centroid in a register across iterations: one runtime
+    //     (NOT unrolled) pass over the codebook keeps only the running
+    //     (best distance, best index) per owned pair, so live state is
+    //     2*(EPT/2) floats regardless of VQ_NCENT. Every lane reads the
+    //     same vq_centroids[j] at the same step, so the load is a
+    //     warp-uniform broadcast out of L1 rather than 32 divergent
+    //     addresses. Loop order is centroid-major (codebook read once,
+    //     reused across the lane's own pairs).
     //
     //     Ascending-j scan with strict "<" keeps the smallest-index
-    //     minimum, the same total order as the BW=4 paths.
+    //     minimum, the same total order as the BW=3/4 paths.
     // ────────────────────────────────────────────────────────────────
     int buckets[EPT];
     if constexpr (VQMODE) {
@@ -475,14 +476,14 @@ __device__ __forceinline__ void warp_compress_regs_sc(
         uint32_t pair_idx[EPT / 2];
         float cent_ssq_local = 0.0f;
 
-        if constexpr (BW == 4) {
+        if constexpr (BW == 3 || BW == 4) {
             // GRID-BUCKETED EXACT SEARCH.  The rotated vector is unit-norm,
             // so every pair (p0,p1) is an iid-Gaussian-like 2D point with
             // sigma = 1/sqrt(D_STORE).  On a VQ2_LUT_G x VQ2_LUT_G grid over
             // +-VQ2_LUT_SIGMAS sigma, the builder proves per cell (interval
             // bound, see _vq2_grid_lut) which codewords can win anywhere in
-            // it; where that set fits four, the 256-way scan collapses to a
-            // 4-way one plus one 32-bit table read.
+            // it; where that set fits four, the VQ_NCENT-way scan collapses
+            // to a 4-way one plus one 32-bit table read.
             //
             // The result is the exact nearest codeword for every input, under
             // the same ascending-index tie-break, because the two cases the

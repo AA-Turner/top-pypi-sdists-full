@@ -6,8 +6,10 @@ from ..enums.authentication_factor import AuthenticationFactor
 from ..enums.id_token_provider import IdTokenProvider
 from ..enums.o_auth_provider import OAuthProvider
 from ..enums.analytics_property_type import AnalyticsPropertyType
+from ..enums.analytics_goal_type import AnalyticsGoalType
 from ..enums.analytics_interval import AnalyticsInterval
 from ..enums.analytics_dimension import AnalyticsDimension
+from ..enums.usage_range import UsageRange
 from ..enums.browser import Browser
 from ..enums.credit_card import CreditCard
 from ..enums.flag import Flag
@@ -51,7 +53,6 @@ from ..enums.monitor_tls_mode import MonitorTlsMode
 from ..enums.organization_key_scopes import OrganizationKeyScopes
 from ..enums.region import Region
 from ..enums.addon_key import AddonKey
-from ..enums.usage_range import UsageRange
 from ..enums.project_auth_method_id import ProjectAuthMethodId
 from ..enums.environment_resource import EnvironmentResource
 from ..enums.project_ldap_encryption import ProjectLDAPEncryption
@@ -72,10 +73,10 @@ from ..enums.project_service_id import ProjectServiceId
 from ..enums.project_smtp_secure import ProjectSMTPSecure
 from ..enums.video_codec_id import VideoCodecId
 from ..enums.schedule_resource_type import ScheduleResourceType
-from ..enums.status import Status
 from ..enums.invalidation_type import InvalidationType
 from ..enums.status_code import StatusCode
 from ..enums.proxy_resource_type import ProxyResourceType
+from ..enums.sandbox_image import SandboxImage
 from ..enums.framework import Framework
 from ..enums.build_runtime import BuildRuntime
 from ..enums.adapter import Adapter
@@ -127,13 +128,17 @@ from ..enums.platform_type import PlatformType
 from ..enums.proxy_rule_deployment_resource_type import ProxyRuleDeploymentResourceType
 from ..enums.proxy_rule_status import ProxyRuleStatus
 from ..enums.proxy_rule_protocol import ProxyRuleProtocol
+from ..enums.console_o_auth2_provider_parameter_type import ConsoleOAuth2ProviderParameterType
 from ..enums.message_status import MessageStatus
 from ..enums.video_timeline_status import VideoTimelineStatus
 from ..enums.video_rendition_status import VideoRenditionStatus
 from ..enums.video_caption_status import VideoCaptionStatus
 from ..enums.billing_plan_group import BillingPlanGroup
+from ..enums.sso_domain_status import SsoDomainStatus
+from ..enums.sso_provider_type import SsoProviderType
 from ..enums.domain_transfer_status_enum import DomainTransferStatusEnum
 from ..enums.domain_purchase_status import DomainPurchaseStatus
+from ..enums.ai_region import AIRegion
 from ..enums.waf_rule_action import WafRuleAction
 
 
@@ -160,10 +165,16 @@ class ValueClassEncoder(json.JSONEncoder):
         if isinstance(o, AnalyticsPropertyType):
             return o.value
 
+        if isinstance(o, AnalyticsGoalType):
+            return o.value
+
         if isinstance(o, AnalyticsInterval):
             return o.value
 
         if isinstance(o, AnalyticsDimension):
+            return o.value
+
+        if isinstance(o, UsageRange):
             return o.value
 
         if isinstance(o, Browser):
@@ -295,9 +306,6 @@ class ValueClassEncoder(json.JSONEncoder):
         if isinstance(o, AddonKey):
             return o.value
 
-        if isinstance(o, UsageRange):
-            return o.value
-
         if isinstance(o, ProjectAuthMethodId):
             return o.value
 
@@ -358,9 +366,6 @@ class ValueClassEncoder(json.JSONEncoder):
         if isinstance(o, ScheduleResourceType):
             return o.value
 
-        if isinstance(o, Status):
-            return o.value
-
         if isinstance(o, InvalidationType):
             return o.value
 
@@ -368,6 +373,9 @@ class ValueClassEncoder(json.JSONEncoder):
             return o.value
 
         if isinstance(o, ProxyResourceType):
+            return o.value
+
+        if isinstance(o, SandboxImage):
             return o.value
 
         if isinstance(o, Framework):
@@ -523,6 +531,9 @@ class ValueClassEncoder(json.JSONEncoder):
         if isinstance(o, ProxyRuleProtocol):
             return o.value
 
+        if isinstance(o, ConsoleOAuth2ProviderParameterType):
+            return o.value
+
         if isinstance(o, MessageStatus):
             return o.value
 
@@ -538,10 +549,19 @@ class ValueClassEncoder(json.JSONEncoder):
         if isinstance(o, BillingPlanGroup):
             return o.value
 
+        if isinstance(o, SsoDomainStatus):
+            return o.value
+
+        if isinstance(o, SsoProviderType):
+            return o.value
+
         if isinstance(o, DomainTransferStatusEnum):
             return o.value
 
         if isinstance(o, DomainPurchaseStatus):
+            return o.value
+
+        if isinstance(o, AIRegion):
             return o.value
 
         if isinstance(o, WafRuleAction):

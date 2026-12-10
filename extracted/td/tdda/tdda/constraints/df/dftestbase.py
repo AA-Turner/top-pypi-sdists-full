@@ -177,7 +177,7 @@ class DFVerifyBase(DFTestBase):
                 vdf.sort('field').write_csv(), f'{ref_stem}_polars.csv'
             )
         else:
-            vdf.sort_values('field', inplace=True)
+            vdf = vdf.sort_values('field')
             self.assertStringCorrect(vdf.to_string(), f'{ref_stem}.df')
 
     def testElements92(self):
@@ -550,7 +550,7 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
             report='fields',
             outpath=detectfile,
             output_fields=['Z'],
-            rowindex_is_index=False,
+            rownumber_is_index=False,
         )
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
@@ -570,7 +570,7 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
             outpath=detectfile,
             output_fields=['Z'],
             per_constraint=True,
-            rowindex_is_index=False,
+            rownumber_is_index=False,
         )
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
@@ -583,7 +583,7 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
         df = load_df(csv_path, engine=self.engine)
         constraints_path = os.path.join(TESTDATADIR, 'elements92rex.tdda')
         v = detect(
-            df, constraints_path, output_fields=['Z'], rowindex_is_index=False
+            df, constraints_path, output_fields=['Z'], rownumber_is_index=False
         )
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
@@ -604,7 +604,7 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
         constraints_path = os.path.join(TESTDATADIR, 'elements92rex.tdda')
         constraints = DatasetConstraints(loadpath=constraints_path)
         v = detect(
-            df, constraints, output_fields=['Z'], rowindex_is_index=False
+            df, constraints, output_fields=['Z'], rownumber_is_index=False
         )
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
@@ -729,6 +729,32 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
             output_original_fields(output_fields=['realField', 'id']),
             ['realField', 'id'],
         )
+
+    def testDetectIndexColumn(self):
+        # Index is 0-based (default Pandas index; Polars positions);
+        # RowNumber is 1-based. Same for both engines.
+        df = self._make_df({'x': [1, 2, -9, 4, -9]})
+        cdict = {'fields': {'x': {'type': 'int', 'sign': 'positive'}}}
+        cases = (
+            (True, 'Index', ['2', '4']),
+            (False, 'RowNumber', ['3', '5']),
+        )
+        for rownumber_is_index, name, expected in cases:
+            outpath = os.path.join(
+                self.tmp_dir, f'index_{self.engine}_{name}.csv'
+            )
+            detect(
+                df,
+                cdict,
+                outpath=outpath,
+                index=True,
+                rownumber_is_index=rownumber_is_index,
+                verbose=False,
+            )
+            with open(outpath) as f:
+                rows = [line.strip().split(',') for line in f]
+            self.assertEqual(rows[0][0], name)
+            self.assertEqual([r[0] for r in rows[1:]], expected)
 
     def testDetectWithWrongTypes(self):
         df = self._make_df(

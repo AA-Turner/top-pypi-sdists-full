@@ -456,8 +456,9 @@ def configured_public_authority_alias_codec() -> PublicAuthorityAliasCodec | Non
 def configured_memory_evidence_key() -> str:
     """Resolve private memory-key material at the configuration boundary.
 
-    Deployments must set CAYU_MEMORY_EVIDENCE_KEY: the local key file is
-    git-ignored and never reaches a deployed copy of the project.
+    A deployment needs CAYU_MEMORY_EVIDENCE_KEY, because the local key file is
+    git-ignored and never reaches a deployed copy of the project. Cayu Cloud sets it
+    for each deployed Agent; any other deployment must set it to a stable secret.
     """
 
     key = os.environ.get("CAYU_MEMORY_EVIDENCE_KEY")
@@ -793,10 +794,11 @@ _AGENT_REGISTRATION_PY = '''"""Explicit agent, tool, policy, and runtime registr
 from cayu import AgentSpec, CayuApp
 from cayu.providers import ModelProvider
 from cayu.context import (
-    CheckpointCompactionContextPolicy,
+    AdaptiveCompactionContextPolicy,
     ContextPolicy,
     ModelCompactor,
 )
+from cayu.evals import ScriptedModelProvider
 from cayu.connections import ModelSlot
 import warnings
 
@@ -839,24 +841,46 @@ def _primary_model_slot(app: CayuApp, model: str) -> str | None:
     return "primary"
 
 
-def build_context_overflow_policy(app: CayuApp, agent: AgentSpec) -> ContextPolicy:
+def build_context_overflow_policy(
+    app: CayuApp, agent: AgentSpec
+) -> ContextPolicy | None:
     """How a step's request is rebuilt when the model says it is too long.
 
     Without this policy a context-window overflow fails the session. With it,
     Cayu rebuilds that request once: the agent's own model summarizes the older
-    messages, and the newest messages that fit in about 48,000 tokens follow the
-    summary. The summary is kept in the session checkpoint; the transcript itself
-    is not changed. The summary is one extra model call, made only on overflow.
-    For a model with a smaller context window, lower both token figures.
+    messages, and the newest messages that fit follow the summary. The summary is
+    kept in the session checkpoint; the transcript itself is not changed. The
+    summary is one extra model call, made only on overflow.
+
+    How much recent context is kept comes from the model's context window and
+    output limit in Cayu's model catalog, budgeted the way policies/context.py
+    budgets compaction: the window less room for the reply and the summary, and
+    at most half of that kept verbatim. A model the catalog doesn't list, or one
+    whose window can't hold the reply, the summary and recent context, can't be
+    budgeted, so this returns None (with a warning for a live provider) and an
+    overflow fails the session. To recover for an unlisted model, pass
+    model_catalog= with a ModelInfo for it to AdaptiveCompactionContextPolicy
+    below; for a large output limit, cap the reply in the agent's provider
+    options. Return None to turn recovery off.
     """
 
-    return CheckpointCompactionContextPolicy(
-        compactor=ModelCompactor(
-            provider=app.get_provider(agent.provider_name), model=agent.model
-        ),
-        compact_after_estimated_context_tokens=96_000,
-        max_recent_context_tokens=48_000,
-    )
+    provider = app.get_provider(agent.provider_name)
+    try:
+        budgeting = AdaptiveCompactionContextPolicy(
+            compactor=ModelCompactor(provider=provider, model=agent.model)
+        )
+        budget = budgeting.resolve_agent_budget(agent, provider)
+    except ValueError as error:
+        # A scripted provider (in tests, or before a provider is set up) runs no
+        # real model, so only a live one is worth a warning.
+        if not isinstance(provider, ScriptedModelProvider):
+            warnings.warn(
+                "This agent does not recover from a context overflow "
+                f"(see build_context_overflow_policy): {error}",
+                stacklevel=2,
+            )
+        return None
+    return budgeting.checkpoint_policy(budget)
 
 
 def register_agents(
@@ -921,9 +945,20 @@ def build_compaction_policy(app: CayuApp, agent: AgentSpec) -> ContextPolicy | N
     compact for an unlisted model, pass model_catalog= with a ModelInfo for it; for
     a large output limit, cap the reply in the agent's provider options. Return
     None to turn compaction off.
+
+    A provider that serves its models' limits (the Cayu Gateway does) is sized from
+    them instead, read on the agent's first request rather than here. If they
+    can't size the model then, the agent runs without compaction and the worker
+    logs one warning saying why (uncompacted_if_unsized=True), rather than failing
+    its requests.
     """
 
     provider = app.get_provider(agent.provider_name)
+    if provider.serves_model_limits:
+        return AdaptiveCompactionContextPolicy(
+            compactor=ModelCompactor(provider=provider, model=agent.model),
+            uncompacted_if_unsized=True,
+        )
     try:
         # Keep ModelCompactor's default prompt: a custom prompt makes the compaction's
         # identity local to this process, so a paused session can't resume after a
@@ -2261,7 +2296,27 @@ _OWNERSHIP_FILES: dict[str, str] = {
     "knowledge/__init__.py": '"""Reviewed durable knowledge and retrieval behavior."""\n',
     "knowledge/retrieval.py": '"""Knowledge retrieval sources and ranking configuration."""\n',
     "knowledge/curation.py": '"""Knowledge review, curation, and publication behavior."""\n',
-    "knowledge/maintenance.py": '"""Knowledge maintenance planning and execution behavior."""\n',
+    "knowledge/maintenance.py": (
+        '"""Knowledge maintenance planning and execution behavior.\n'
+        "\n"
+        "Keeping kept knowledge true is off until you register a check: until then\n"
+        "every entry is used as it was written. A check reads again what an entry\n"
+        "rests on and says still correct, wrong (a flag on that revision) or can't\n"
+        "tell. Example: flag entries whose valid-until date has passed. Call\n"
+        "register_knowledge_checks(app) where the app is built; every path that\n"
+        "shows kept knowledge to the model then runs the checks first. Flags are kept\n"
+        "for people in the notice store open_application_stores builds beside the\n"
+        "project's other stores. See\n"
+        "`uv run --no-sync cayu guide knowledge-upkeep`.\n"
+        '"""\n'
+        "\n"
+        "# from cayu import CayuApp\n"
+        "# from cayu.knowledge.checks import valid_until_check\n"
+        "#\n"
+        "#\n"
+        "# def register_knowledge_checks(app: CayuApp) -> None:\n"
+        "#     app.knowledge_checks.register(valid_until_check())\n"
+    ),
     "knowledge/seeds/.gitkeep": "",
     "memory/__init__.py": '"""Model-facing context, recall, compaction, and memory attribution."""\n',
     "memory/context.py": '"""Context assembly and memory-attribution wiring."""\n',
@@ -2380,8 +2435,10 @@ __APPLICATION_TABLES__- `data/` locally and `/data` in a deployment hold files: 
   to a direct server address for the task-admission `LISTEN` connection.
 """
 
-_MEMORY_KEY_GUIDANCE = """- Deployments must set `CAYU_MEMORY_EVIDENCE_KEY`. The local
+_MEMORY_KEY_GUIDANCE = """- A deployment needs `CAYU_MEMORY_EVIDENCE_KEY`, because the local
   `data/memory-evidence.key` is git-ignored and never reaches a deployment.
+  Cayu Cloud sets it for each deployed Agent, from a stable key of the Agent's
+  own; any other deployment must set it to a stable secret.
   Where neither exists, such as a CI checkout, the root `conftest.py` gives the
   tests a throwaway key, and `cayu check` and `cayu inspect` borrow one and say
   so, so all of them run without setup.

@@ -283,10 +283,10 @@ class Script(object):
         """
         data_length = None
         if isinstance(script, bytes):
-            data_length = len(script) // 2
+            data_length = len(script)
             script = BytesIO(script)
         elif isinstance(script, str):
-            data_length = len(script)
+            data_length = len(script) // 2
             script = BytesIO(bytes.fromhex(script))
         return cls.parse_bytesio(script, message, env_data, data_length, is_locking, strict, _level)
 
@@ -327,7 +327,11 @@ class Script(object):
         chb = script.read(1)
         ch = int.from_bytes(chb, 'big')
         data = None
-        if chb == b'\x30' and 69 <= data_length <= 74:
+        if is_locking:
+            # A locking script is never a bare signature or key, skip guessing below. Otherwise for instance an
+            # OP_RETURN with 62 bytes of data, which is 64 bytes long, is mistaken for a Schnorr signature.
+            data_length = 0
+        elif chb == b'\x30' and 69 <= data_length <= 74:
             data = chb + script.read(data_length - 1)
         elif ((chb == b'\x02' or chb == b'\x03') and data_length == 33) or \
                 (chb == b'\x04' and data_length == 65):
@@ -539,7 +543,7 @@ class Script(object):
                 if 0 < ival <= 16:
                     s_items.append(ival.to_bytes(1, 'big'))
                 else:
-                    s_items.append(int_to_varbyteint(ival))
+                    s_items.append(encode_num(ival) if ival else b'\0')
             elif item.startswith('OP_'):
                 s_items.append(getattr(op, item.lower(), 'unknown-command-%s' % item))
             else:
@@ -633,7 +637,7 @@ class Script(object):
                 clist.append(bytes(cmd))
         return clist
 
-    def view(self, blueprint=False, as_list=False, op_code_numbers=False, show_1_byte_data_as_int=True):
+    def view(self, blueprint=False, as_list=False, op_code_numbers=False, show_small_data_as_int=True):
         """
         View script as string in human-readable format.
 
@@ -665,11 +669,10 @@ class Script(object):
                     else:
                         s_items.append('data-%d' % len(command))
                 else:
-                    chex = command.hex()
-                    if len(chex) == 2 and show_1_byte_data_as_int:
-                        s_items.append(int(chex, 16))
+                    if len(command) <= 3 and show_small_data_as_int:
+                        s_items.append(decode_num(command))
                     else:
-                        s_items.append(chex)
+                        s_items.append(command.hex())
             i += 1
 
         return s_items if as_list else ' '.join(str(i) for i in s_items)
@@ -719,10 +722,17 @@ class Script(object):
             if trace:
                 print("----------")
                 print("Stack:")
-                [print(f"- {i.hex()}") for i in self.stack]
-                cmd = opcodenames[command] if isinstance(command, int) else command.hex()
-                print(f"Command: {cmd}")
-                print("\n")
+                for i in self.stack:
+                    item = i.hex()
+                    item += f" ({decode_num(i)})" if len(i) <= 3 else ""
+                    print(f"- {item}")
+                if isinstance(command, int):
+                    cmd = opcodenames[command]
+                else:
+                    cmd = command.hex()
+                    if len(command) < 4:
+                        cmd += f" ({decode_num(command)})"
+                print(f"Command: {cmd}\n")
             if isinstance(command, int):
                 if command == op.op_0:  # OP_0
                     self.stack.append(encode_num(0))

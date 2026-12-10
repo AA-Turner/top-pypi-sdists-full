@@ -414,6 +414,47 @@ class Organizations(Service):
 
         return self._parse_response(response, model=Addon)
 
+    def create_sso_addon(
+        self,
+        organization_id: str,
+    ) -> Addon:
+        """
+        Create a Single sign-on addon for an organization. It lets the organization set up single sign-on for the Console and sign its members in through its identity providers.
+
+        Parameters
+        ----------
+        organization_id : str
+            Organization ID
+        Returns
+        -------
+        Addon
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/organizations/{organizationId}/addons/sso'
+        api_params = {}
+        if organization_id is None or organization_id == '':
+            raise AppwriteException('Missing required parameter: "organization_id"')
+        api_path = api_path.replace('{organizationId}', self._encode_path(organization_id))
+
+        response = self.client.call(
+            'post',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'content-type': 'application/json',
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return self._parse_response(response, model=Addon)
+
     def get_addon(
         self,
         organization_id: str,
@@ -600,6 +641,7 @@ class Organizations(Service):
 
         return self._parse_response(response, model=AddonPrice)
 
+    @deprecated("This API has been deprecated since 2.7.2. Please use `organizations.list_invoices` instead.")
     def list_aggregations(
         self,
         organization_id: str,
@@ -609,6 +651,8 @@ class Organizations(Service):
         """
         Get a list of all aggregations for an organization.
 
+        .. deprecated::2.7.2
+            This API has been deprecated since 2.7.2. Please use `organizations.list_invoices` instead.
         Parameters
         ----------
         organization_id : str
@@ -650,6 +694,7 @@ class Organizations(Service):
 
         return self._parse_response(response, model=AggregationTeamList)
 
+    @deprecated("This API has been deprecated since 2.7.2. Please use `organizations.get_invoice` instead.")
     def get_aggregation(
         self,
         organization_id: str,
@@ -660,6 +705,8 @@ class Organizations(Service):
         """
         Get a specific aggregation using it's aggregation ID.
 
+        .. deprecated::2.7.2
+            This API has been deprecated since 2.7.2. Please use `organizations.get_invoice` instead.
         Parameters
         ----------
         organization_id : str
@@ -2298,6 +2345,57 @@ class Organizations(Service):
         )
 
         return self._parse_response(response, model=ConsoleRegionList)
+
+    def update_review_credits(
+        self,
+        organization_id: str,
+        overage: bool,
+        model_type: Type[T] = dict,
+    ) -> Organization[T]:
+        """
+        Choose whether code reviews keep running past the plan's included review credits. When `overage` is true, reviews continue and the extra credits are billed with the organization's usage, up to its budget cap. When false, reviews stop once the included credits are used and no extra credits are billed.
+
+        Parameters
+        ----------
+        organization_id : str
+            Organization ID.
+        overage : bool
+            Whether code reviews keep running past the included review credits and bill the extra credits.
+        model_type : Type[T], optional
+            Pydantic model class for the user-defined data. Defaults to dict for backward compatibility.
+
+        Returns
+        -------
+        Organization[T]
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/organizations/{organizationId}/review-credits'
+        api_params = {}
+        if organization_id is None or organization_id == '':
+            raise AppwriteException('Missing required parameter: "organization_id"')
+        if overage is None:
+            raise AppwriteException('Missing required parameter: "overage"')
+        api_path = api_path.replace('{organizationId}', self._encode_path(organization_id))
+        api_params['overage'] = self._normalize_value(overage)
+
+        response = self.client.call(
+            'patch',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'content-type': 'application/json',
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return Organization.with_data(response, model_type)
 
     def get_scopes(
         self,

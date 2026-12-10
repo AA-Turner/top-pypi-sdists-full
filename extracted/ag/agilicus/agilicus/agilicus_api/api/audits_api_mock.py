@@ -10,6 +10,9 @@ class AuditsApiMock:
         self.mock_list_audit_destinations = MagicMock()
         self.mock_list_audits = MagicMock()
         self.mock_list_auth_records = MagicMock()
+        self.mock_patch_audit_destination = MagicMock()
+        self.mock_patch_audit_destination_merge = MagicMock()
+        self.mock_patch_audit_destination_json = MagicMock()
         self.mock_replace_audit_destination = MagicMock()
 
     def bulk_create_events(self, *args, **kwargs):
@@ -53,6 +56,24 @@ class AuditsApiMock:
         This method mocks the original api AuditsApi.list_auth_records with MagicMock.
         """
         return self.mock_list_auth_records(self, *args, **kwargs)
+
+    def patch_audit_destination(self, *args, **kwargs):
+        """
+        This method mocks the original api AuditsApi.patch_audit_destination with MagicMock.
+        """
+        return self.mock_patch_audit_destination(self, *args, **kwargs)
+
+    def patch_audit_destination_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api AuditsApi.patch_audit_destination_merge with MagicMock.
+        """
+        return self.mock_patch_audit_destination_merge(self, *args, **kwargs)
+
+    def patch_audit_destination_json(self, *args, **kwargs):
+        """
+        This method mocks the original api AuditsApi.patch_audit_destination_json with MagicMock.
+        """
+        return self.mock_patch_audit_destination_json(self, *args, **kwargs)
 
     def replace_audit_destination(self, *args, **kwargs):
         """

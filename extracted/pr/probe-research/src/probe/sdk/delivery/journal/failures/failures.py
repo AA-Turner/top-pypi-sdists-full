@@ -217,69 +217,110 @@ class FailuresMixin:
 
             stamp_awaited(self, op)
         letter = make_dead_letter(op, error=error, reason=errors.KEY_NOT_KEPT, exc=exc)
-        self._ensure()
         # Bounded as a `log()` append is (`AppendLockBusy`): a wedged lock never hangs a training thread.
-        with self._lock_append_bounded():
+        return self._save_dead_letter(op, letter, is_bounded=True)
+
+    def _save_dead_letter(self, op: dict, letter: dict, *, is_bounded: bool) -> dict:
+        """Write ``op`` straight to `failed/` with its record (``letter``), for the worker's next pass to report, as a
+        waiting upload's letter (D1). ``is_bounded``: wait for the append lock as a `log()` append does, else however
+        long it takes. Returns ``letter``."""
+        self._ensure()
+        with (self._lock_append_bounded() if is_bounded else file_lock(self.append_lock)):
             write_text_atomic(self.failed_dir / self._op_filename(op["op_id"]), json.dumps(op, indent=2) + "\n",
                               mode=0o600)
             fsync_directory(self.failed_dir)
-            # The worker's next pass reports it, as a waiting upload's letter (D1).
             self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
         return letter
 
+    def set_aside_unsendable(self, method: str, path: str, body: dict | None, refused: errors.UnsendableName) -> dict:
+        """Keep a write whose artifact name Probe refuses (T2) as a dead letter, never sent: the old spool's
+        (`import_spool`), written before the name check. Built as `append_http` builds it (`_build_http_op`: its key,
+        its binding to a queued create), so `probe outbox rename` lists it and requeues it under a name Probe takes;
+        nothing resends it by itself (`_get_scheduled_at`). Its error and record say why, never the name, which stays
+        in its body only: they reach the stall report. Waits for the append lock however long, as the import does.
+        Returns its record."""
+        from probe.sdk.delivery.journal.append import _prepare_http_body
+        from probe.sdk.delivery.ops.classify import _redact
+
+        _refuse_after_removal()
+        path = routes.unplaced_experiment_path(path)
+        prepared = _prepare_http_body(method, path, body)
+        body, validation_error = prepared if prepared is not None else (body, None)
+        op = self._build_http_op(method, path, body, validation_error=validation_error, is_admitted=True)
+        error = _redact(f"UnsendableName: artifact {refused.problem}")
+        op["last_error"] = error
+        letter = make_dead_letter(op, error=error, reason=RefusalReason.INVALID_REQUEST, exc=refused)
+        return self._save_dead_letter(op, letter, is_bounded=False)
+
     def retry_failed(
-        self, op_id: str | None = None, *, run_ref: str | None = None, waits_for_run: str | None = None
+        self, op_id: str | None = None, *, run_ref: str | None = None, waits_for_run: str | None = None,
+        should_restart_clock: bool,
     ) -> int:
         """Requeue dead letters (one op, one run's, those waiting for a run that has landed, or all). Files keep their
         names, so a retried op re-enters at its original FIFO position. A letter set aside because it may already be
-        in Probe (`key_expired`) moves only when ``op_id`` names it: a retry of many would resend it blind."""
+        in Probe (`key_expired`) moves only when ``op_id`` names it: a retry of many would resend it blind.
+
+        ``should_restart_clock``: whether its 7 days of automatic retries (`FIRST_REFUSED_KEY`, D8) start again. Only a
+        person's requeue restarts them (`probe outbox retry`, `probe sync --project`, its run landing, which removes
+        what it was refused for); a resend no person asked for (a slug lookup, a resumed delivery) keeps them."""
         children_moved = sum(
-            child.retry_failed(op_id, run_ref=run_ref, waits_for_run=waits_for_run) for child in self.namespaces()[1:]
+            child.retry_failed(op_id, run_ref=run_ref, waits_for_run=waits_for_run, should_restart_clock=should_restart_clock)
+            for child in self.namespaces()[1:]
         )
-        moved = 0
         with file_lock(self.append_lock):
-            if waits_for_run is not None and op_id is None and run_ref is None:
-                moved += self._move_back_uploads_waiting_for(waits_for_run)
-            for path, op in self._read_dir(self.failed_dir):
-                if op_id is not None and op.get("op_id") != op_id:
-                    continue
-                if op_id is None and op.get(KEY_EXPIRED_KEY):
-                    # May already be in Probe with no key to keep a resend single: sent again only by
-                    # a retry naming it, after a person checked (`get_set_aside_text`).
-                    continue
-                if run_ref is not None and op.get("run_ref") != run_ref:
-                    continue
-                if waits_for_run is not None and op.get(WAITS_FOR_RUN_KEY) != waits_for_run:
-                    continue
-                if ("first_failed_at" in op or AUTO_RETRY_KEY in op or NOTE_REFUSAL_KEY in op or KEY_EXPIRED_KEY in op
-                        or SETTING_REFUSAL_KEY in op or PAGE_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op
-                        or CREATE_DISCARDED_KEY in op or SHAPE_REFUSAL_KEY in op):
-                    # A human asked for another try: the transient budget's clock restarts, or an op
-                    # dead-lettered by the budget would be dead-lettered again by its first failure.
-                    # Its automatic retries' count starts again too, and a note change's refusal is
-                    # forgotten (a failure before its handler runs must not leave it never retried).
-                    op.pop("first_failed_at", None)
-                    op.pop(AUTO_RETRY_KEY, None)
-                    op.pop(NOTE_REFUSAL_KEY, None)
-                    op.pop(SETTING_REFUSAL_KEY, None)
-                    op.pop(PAGE_REFUSAL_KEY, None)
-                    op.pop(SHAPE_REFUSAL_KEY, None)
-                    op.pop(WAITS_FOR_RUN_KEY, None)
-                    op.pop(CREATE_DISCARDED_KEY, None)
-                    if op.pop(KEY_EXPIRED_KEY, None):
-                        # A person resends a write past its key life: their decision, so its clock restarts.
-                        op.pop(FIRST_SENT_KEY, None)
-                    write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
-                os.replace(path, self.ops_dir / path.name)
-                moved += 1
-            if moved:
-                fsync_directory(self.ops_dir)
-                fsync_directory(self.failed_dir)
-                self._write_status_locked()
-                self._record_dead_letters()
+            moved = self._retry_failed_locked(op_id, run_ref=run_ref, waits_for_run=waits_for_run,
+                                              should_restart_clock=should_restart_clock)
         return moved + children_moved
 
-    def _move_back_uploads_waiting_for(self, waits_for_run: str) -> int:
+    def _retry_failed_locked(self, op_id: str | None, *, run_ref: str | None, waits_for_run: str | None,
+                             should_restart_clock: bool) -> int:
+        """`retry_failed` for this queue alone, under its append lock (held by the caller)."""
+        moved = 0
+        if waits_for_run is not None and op_id is None and run_ref is None:
+            moved += self._move_back_uploads_waiting_for(waits_for_run, should_restart_clock=should_restart_clock)
+        for path, op in self._read_dir(self.failed_dir):
+            if op_id is not None and op.get("op_id") != op_id:
+                continue
+            if op_id is None and op.get(KEY_EXPIRED_KEY):
+                # May already be in Probe with no key to keep a resend single: sent again only by
+                # a retry naming it, after a person checked (`get_set_aside_text`).
+                continue
+            if run_ref is not None and op.get("run_ref") != run_ref:
+                continue
+            if waits_for_run is not None and op.get(WAITS_FOR_RUN_KEY) != waits_for_run:
+                continue
+            if ("first_failed_at" in op or AUTO_RETRY_KEY in op or NOTE_REFUSAL_KEY in op or KEY_EXPIRED_KEY in op
+                    or SETTING_REFUSAL_KEY in op or PAGE_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op
+                    or CREATE_DISCARDED_KEY in op or SHAPE_REFUSAL_KEY in op or FIRST_REFUSED_KEY in op
+                    or RENAME_PENDING_KEY in op):
+                # Another try: the transient budget's clock restarts, or an op dead-lettered by the budget would
+                # be dead-lettered again by its first failure. Its automatic retries' count starts again too (their
+                # 7 days only for a person, `should_restart_clock`), and a note change's refusal is forgotten (a failure
+                # before its handler runs must not leave it never retried).
+                op.pop("first_failed_at", None)
+                op.pop(AUTO_RETRY_KEY, None)
+                _set_first_refusal_kept(op, should_restart_clock)
+                op.pop(NOTE_REFUSAL_KEY, None)
+                op.pop(SETTING_REFUSAL_KEY, None)
+                op.pop(PAGE_REFUSAL_KEY, None)
+                op.pop(SHAPE_REFUSAL_KEY, None)
+                op.pop(RENAME_PENDING_KEY, None)
+                op.pop(WAITS_FOR_RUN_KEY, None)
+                op.pop(CREATE_DISCARDED_KEY, None)
+                if op.pop(KEY_EXPIRED_KEY, None):
+                    # A person resends a write past its key life: their decision, so its clock restarts.
+                    op.pop(FIRST_SENT_KEY, None)
+                write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+            os.replace(path, self.ops_dir / path.name)
+            moved += 1
+        if moved:
+            fsync_directory(self.ops_dir)
+            fsync_directory(self.failed_dir)
+            self._write_status_locked()
+            self._record_dead_letters()
+        return moved
+
+    def _move_back_uploads_waiting_for(self, waits_for_run: str, *, should_restart_clock: bool) -> int:
         """Big files set aside with ``waits_for_run``'s refused create, back to their own queue with their staged
         copy (#6897 R2). Under the append lock, as the gc of staged copies reads these letters."""
         from probe.sdk.artifact.storage_handlers import multipart
@@ -290,9 +331,14 @@ class FailuresMixin:
                 continue
             for key in ("first_failed_at", AUTO_RETRY_KEY, WAITS_FOR_RUN_KEY):
                 op.pop(key, None)
+            _set_first_refusal_kept(op, should_restart_clock)
             write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
             os.replace(path, multipart.ops_dir(self) / path.name)
             moved += 1
+        if moved:
+            # As the main queue's moves: the rename reaches the disk before the caller reports it (#38).
+            fsync_directory(multipart.ops_dir(self))
+            fsync_directory(multipart.failed_dir(self))
         return moved
 
     @property
@@ -323,11 +369,12 @@ class FailuresMixin:
             if record.get(UNREPORTED) is True
         ]
 
-    def _record_dead_letters(self, new: list[dict] | None = None) -> None:
+    def _record_dead_letters(self, new: list[dict] | None = None, *, sync: str = SYNC_NONE) -> bool:
         """Append ``new`` and forget entries whose op is no longer a dead letter (retried or
         discarded). Under the append lock. A record for an op already kept replaces it (the newest
         wins: a drain's report clears the waiting room's `UNREPORTED` this way); one naming no op
-        is never merged."""
+        is never merged. Returns whether the file was written: a caller that must not go on past an
+        unsaved record checks it (`auto_retries._count_given_up`); the rest let it be best effort."""
         try:
             present = {
                 name for name in os.listdir(self.failed_dir) if name.endswith(".json")
@@ -350,25 +397,43 @@ class FailuresMixin:
             ids = {name.rsplit("-", 1)[-1][: -len(".json")] for name in present}
             kept = [r for r in kept if str(r.get("op_id")) in ids]
         # The cap keeps the newest reported records but never an `UNREPORTED` one: dropped before the
-        # worker's pass, its loss was never counted (D1). Still bounded: each names a file in failed/.
-        reported = [r for r in kept if r.get(UNREPORTED) is not True]
+        # worker's pass, its loss was never counted (D1). Nor a given-up count: dropped while its letter
+        # kept its key, the next look would count it again (`COUNTED_AT_GIVE_UP_KEY`). Still bounded:
+        # each names a file in failed/.
+        def is_pinned(record: dict) -> bool:
+            return record.get(UNREPORTED) is True or record.get(COUNTED_AT_GIVE_UP_KEY) is True
+
+        reported = [r for r in kept if not is_pinned(r)]
         recent = {id(r) for r in reported[-_RECENT_DEAD_LETTERS:]}
-        kept = [r for r in kept if r.get(UNREPORTED) is True or id(r) in recent]
+        kept = [r for r in kept if is_pinned(r) or id(r) in recent]
         try:
             if kept:
                 write_text_atomic(
                     self.dead_letters_file,
                     json.dumps(kept, separators=(",", ":")) + "\n",
                     mode=0o600,
-                    sync=SYNC_NONE,
+                    sync=sync,
                 )
             else:
                 self.dead_letters_file.unlink(missing_ok=True)
         except OSError:
-            pass
-from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+            return False
+        return True
+
+
+def _set_first_refusal_kept(op: dict, should_restart_clock: bool) -> None:
+    """A dead letter going back in line: its 7 days (`FIRST_REFUSED_KEY`) start again at its next refusal, or are
+    kept through it (`KEEPS_FIRST_REFUSAL_KEY`) when no person asked for the resend."""
+    if should_restart_clock or FIRST_REFUSED_KEY not in op:
+        op.pop(FIRST_REFUSED_KEY, None)
+        op.pop(KEEPS_FIRST_REFUSAL_KEY, None)
+    else:
+        op[KEEPS_FIRST_REFUSAL_KEY] = True
+
+
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY, COUNTED_AT_GIVE_UP_KEY, FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.idempotency import MAX_KEYED_BODY_BYTES, is_covered  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import _refuse_after_removal  # noqa: E402 -- pieces need each other; the front door loads this one first

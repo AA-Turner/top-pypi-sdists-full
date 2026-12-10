@@ -765,6 +765,11 @@ pub(crate) const ENTRIES: &[HostEntry] = &[
         edge: HostEdge::Executor,
     },
     HostEntry {
+        name: "invocation_tags_scope",
+        kind: HostKind::Function,
+        edge: HostEdge::Executor,
+    },
+    HostEntry {
         name: "lifecycle_event_from_json",
         kind: HostKind::Function,
         edge: HostEdge::Executor,
@@ -872,6 +877,11 @@ pub(crate) const ENTRIES: &[HostEntry] = &[
     HostEntry {
         name: "held_names",
         kind: HostKind::Function,
+        edge: HostEdge::Executor,
+    },
+    HostEntry {
+        name: "LostRunStatements",
+        kind: HostKind::Class,
         edge: HostEdge::Executor,
     },
 ];

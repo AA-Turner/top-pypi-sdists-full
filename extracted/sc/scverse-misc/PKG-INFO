@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: scverse-misc
-Version: 0.1.9
+Version: 0.1.10
 Summary: Miscellaneous utility code used by scverse packages
-Project-URL: Documentation, https://scverse-misc.readthedocs.io/
+Project-URL: Documentation, https://misc.scverse.org/
 Project-URL: Homepage, https://github.com/scverse/scverse-misc
 Project-URL: Source, https://github.com/scverse/scverse-misc
 Author: Ilia Kats
@@ -118,7 +118,7 @@ If you found a bug, please use the [issue tracker][].
 [issue tracker]: https://github.com/scverse/scverse-misc/issues
 [tests]: https://github.com/scverse/scverse-misc/actions/workflows/test.yaml
 [codecov]: https://codecov.io/gh/scverse/scverse-misc
-[documentation]: https://scverse-misc.readthedocs.io
-[changelog]: https://scverse-misc.readthedocs.io/page/changelog.html
-[api documentation]: https://scverse-misc.readthedocs.io/page/api.html
+[documentation]: https://misc.scverse.org
+[changelog]: https://misc.scverse.org/page/changelog.html
+[api documentation]: https://misc.scverse.org/page/api.html
 [pypi]: https://pypi.org/project/scverse-misc

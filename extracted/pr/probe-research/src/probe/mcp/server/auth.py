@@ -193,6 +193,8 @@ def _identity_from_me(body: dict) -> dict | None:
         # falsy, so None means "not limited / not applicable".
         "workspace_id": None,
         "authenticated": True,
+        # One of Probe's own test teams (alerting audit D1): its tool calls say `test_team`.
+        "test_team": body.get("test_team") is True,
     }
 
 

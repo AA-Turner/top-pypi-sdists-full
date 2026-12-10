@@ -198,8 +198,9 @@ _CheckpointTagName = Annotated[
 ]
 _CHECKPOINT_TAG: TypeAdapter[str | None] = TypeAdapter(_CheckpointTagName | None)
 # Keep in sync with the `blokhus` extra. From 0.214.0 the SDK reads no BLOKHUS_API_URL or BLOKHUS_API_KEY,
-# so the worker token cannot be sent to a host the environment picks.
-_BLOKHUS_SDK_VERSIONS = ">=0.214.0,<1"
+# so the worker token cannot be sent to a host the environment picks. 0.446 drops aiohttp and the `client`
+# argument this module passes to `Sandbox.create` and `Sandbox.get`.
+_BLOKHUS_SDK_VERSIONS = ">=0.214.0,<0.446"
 # Outlives every retry of the create activity, which reuses the sandbox through its idempotency key.
 _PROVISIONAL_TTL_SECONDS = (
     int((KOYEB_SANDBOX_CREATE_ATTEMPT_TIMEOUT * KOYEB_SANDBOX_CREATE_MAX_ATTEMPTS).total_seconds()) + 30 * 60

@@ -3,7 +3,8 @@ nothing of Probe's makes it again here: no queued write, no capture file, no ser
 
 Stdlib only. A folder counts as removed when this process saw it and it is gone or replaced
 (another inode: a reinstall in between) the next time it looks. Once one is, `was_removed` holds
-for the rest of the process. Why and the traps: DESIGN.md (removal.py).
+for the rest of the process in the home that folder lies in: a process has one home, so for the
+whole process. Why and the traps: DESIGN.md (removal.py).
 """
 
 from __future__ import annotations
@@ -16,16 +17,28 @@ _lock = threading.Lock()
 #: str(path) -> st_ino of each watched folder, as this process first saw it (never st_dev: a
 #: remounted network home keeps its inodes and may change its device number).
 _seen: dict[str, int] = {}
-_has_seen_removal = False
+#: str(path) of each watched folder seen removed. Only ever added to, and only in `is_removed`.
+_removed: set[str] = set()
+
+
+def _get_home() -> str:
+    """`~` as `get_watched_folder` names it (`Path.home()` reads HOME on POSIX)."""
+    return str(Path(os.path.expanduser("~")))
+
+
+def _is_removed_in(home: str) -> bool:
+    """Was a watched folder in `home` removed? A removal counts for its own home only: a thread
+    still holding another home's folder (a test whose HOME is gone) never stops this one's writes."""
+    prefix = home.rstrip(os.sep) + os.sep
+    return any(folder == home or folder.startswith(prefix) for folder in tuple(_removed))
 
 
 def is_removed(path: str | os.PathLike) -> bool:
     """Was `path` removed under this process? One `stat`; remembers the folder the first time it
-    is there. True also once anything watched was removed (`was_removed`)."""
-    global _has_seen_removal
-    if _has_seen_removal:
-        return True
+    is there. True also once anything watched in this home was removed (`was_removed`)."""
     key = str(Path(path))
+    if key in _removed or was_removed():
+        return True
     try:
         found: int | None = os.stat(key).st_ino
     except FileNotFoundError:
@@ -38,8 +51,8 @@ def is_removed(path: str | os.PathLike) -> bool:
             if found is not None:
                 _seen[key] = found
         elif found != seen:
-            _has_seen_removal = True  # only ever set here: another thread's True stays
-        return _has_seen_removal
+            _removed.add(key)
+    return key in _removed or was_removed()
 
 
 def get_watched_folder() -> Path | None:
@@ -59,14 +72,13 @@ def get_watched_folder() -> Path | None:
 
 
 def was_removed() -> bool:
-    """Has a watched folder been removed under this process (no file is touched)?"""
-    return _has_seen_removal
+    """Has a watched folder in this process's home been removed under it (no file is touched)?"""
+    return bool(_removed) and _is_removed_in(_get_home())  # nothing removed: no home read on a write
 
 
 def forget() -> None:
     """This process removed it itself (`probe uninstall`, an installer finishing one and going
     on): it is no bystander, and may make Probe's state again."""
-    global _has_seen_removal
     with _lock:
         _seen.clear()
-        _has_seen_removal = False
+        _removed.clear()

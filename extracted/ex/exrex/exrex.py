@@ -319,7 +319,8 @@ def _is_atom(sre_obj):
     if len(sre_obj) != 1:
         return False
     op, av = sre_obj[0]
-    if op in (sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT):
+    if op in (sre_parse.AT, sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT,
+              getattr(sre_parse, 'POSSESSIVE_REPEAT', None)):
         return False
     if op == sre_parse.SUBPATTERN and not av[0]:
         return _is_atom(av[3] if IS_PY36_OR_GREATER else av[1])
@@ -328,7 +329,7 @@ def _is_atom(sre_obj):
 
 def _repeated(sre_obj):
     ret = sre_to_string(sre_obj)
-    if _is_atom(sre_obj):
+    if ret and _is_atom(sre_obj):
         return ret
     return '(?:{0})'.format(ret)
 
@@ -351,6 +352,10 @@ def _class_to_string(items):
     return ret
 
 
+def _flag_letters(mask):
+    return ''.join(c for c in sorted(sre_parse.FLAGS) if sre_parse.FLAGS[c] & mask)
+
+
 def sre_to_string(sre_obj, paren=True):
     """sre_parse object to string
 
@@ -367,7 +372,11 @@ def sre_to_string(sre_obj, paren=True):
             ret += u'[{0}{1}]'.format(prefix, _class_to_string(i[1]))
         elif i[0] == sre_parse.LITERAL:
             u = unichr(i[1])
-            ret += u if u not in sre_parse.SPECIAL_CHARS else '\\{0}'.format(u)
+            # Spaces and '#' are also special inside verbose-mode groups.
+            if u in sre_parse.SPECIAL_CHARS or u in ' #\t\n\r\v\f':
+                ret += '\\' + u
+            else:
+                ret += u
         elif i[0] == sre_parse.CATEGORY:
             ret += REVERSE_CATEGORIES[i[1]]
         elif i[0] == sre_parse.ANY:
@@ -393,15 +402,21 @@ def sre_to_string(sre_obj, paren=True):
                 ret += '{0}'.format(branch)
         elif i[0] == sre_parse.SUBPATTERN:
             subexpr = i[1][1]
-            if IS_PY36_OR_GREATER and i[0] == sre_parse.SUBPATTERN:
-                subexpr = i[1][3]
+            if IS_PY36_OR_GREATER:
+                add_flags, del_flags, subexpr = i[1][1:]
+                if add_flags or del_flags:
+                    flags = _flag_letters(add_flags)
+                    if del_flags:
+                        flags += '-' + _flag_letters(del_flags)
+                    ret += '(?{0}:{1})'.format(flags, sre_to_string(subexpr, paren=False))
+                    continue
             if i[1][0]:
                 ret += '({0})'.format(sre_to_string(subexpr, paren=False))
             else:
                 ret += '{0}'.format(sre_to_string(subexpr, paren=paren))
         elif i[0] == sre_parse.NOT_LITERAL:
             ret += '[^{0}]'.format(_class_char(i[1]))
-        elif i[0] == sre_parse.MAX_REPEAT:
+        elif i[0] in (sre_parse.MAX_REPEAT, getattr(sre_parse, 'POSSESSIVE_REPEAT', None)):
             if i[1][0] == i[1][1]:
                 range_str = '{{{0}}}'.format(i[1][0])
             else:
@@ -413,6 +428,8 @@ def sre_to_string(sre_obj, paren=True):
                     range_str = '{{{0},}}'.format(i[1][0])
                 else:
                     range_str = '{{{0},{1}}}'.format(i[1][0], i[1][1])
+            if i[0] != sre_parse.MAX_REPEAT:
+                range_str += '+'
             ret += _repeated(i[1][2]) + range_str
         elif i[0] == sre_parse.MIN_REPEAT:
             if i[1][0] == 0 and i[1][1] == sre_parse.MAXREPEAT:
@@ -424,17 +441,19 @@ def sre_to_string(sre_obj, paren=True):
             else:
                 range_str = '{{{0},{1}}}?'.format(i[1][0], i[1][1])
             ret += _repeated(i[1][2]) + range_str
+        elif i[0] == getattr(sre_parse, 'ATOMIC_GROUP', None):
+            ret += '(?>{0})'.format(sre_to_string(i[1], paren=False))
         elif i[0] == sre_parse.GROUPREF:
-            ret += '\\{0}'.format(i[1])
+            # Keep a following literal digit out of the group number.
+            ret += '(?:\\{0})'.format(i[1])
         elif i[0] == sre_parse.AT:
             ret += _ANCHORS.get(i[1], '')
-        elif i[0] == sre_parse.ASSERT:
-            if i[1][0]:
-                ret += '(?={0})'.format(sre_to_string(i[1][1], paren=False))
-            else:
-                ret += '{0}'.format(sre_to_string(i[1][1], paren=paren))
-        elif i[0] == sre_parse.ASSERT_NOT:
-            pass
+        elif i[0] in (sre_parse.ASSERT, sre_parse.ASSERT_NOT):
+            direction, subexpr = i[1]
+            behind = '<' if direction < 0 else ''
+            operator = '=' if i[0] == sre_parse.ASSERT else '!'
+            ret += '(?{0}{1}{2})'.format(behind, operator,
+                                          sre_to_string(subexpr, paren=False))
         else:
             print('[!] cannot handle expression "%s"' % str(i))
     return ret

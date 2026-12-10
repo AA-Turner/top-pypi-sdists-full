@@ -296,8 +296,9 @@ class RolloutResult(BaseModel):
     test_output: list[TrialFile] = Field(default_factory=list)
 
 
+# Its Details: D20.
 class EpisodeRollout(BaseModel):
-    """One agent's attempt in the play, with its Details (D20): reward and its parts, activity, usage, state, and the
+    """One agent's attempt in the play, with its Details: reward and its parts, activity, usage, state, and the
     JSON the script and environment wrote (`timing`, `metrics`, `extras`)."""
 
     attempt_key: str
@@ -347,8 +348,9 @@ class EpisodeDetail(EpisodeLabels):
     is_truncated: bool = False
 
 
+# R5: old rollout, trial and sample links.
 class EpisodeLink(BaseModel):
-    """`GET /v1/runs/{id}/episodes/find`: the episode an old rollout, trial or sample link opens (R5)."""
+    """`GET /v1/runs/{id}/episodes/find`: the episode an old rollout, trial or sample link opens."""
 
     episode_key: str
     step: int | None = None

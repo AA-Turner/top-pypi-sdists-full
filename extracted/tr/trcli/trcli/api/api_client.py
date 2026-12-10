@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import platform
 import os
 import base64
 
@@ -16,6 +15,7 @@ from json import JSONDecodeError
 from requests.exceptions import RequestException, Timeout, ConnectionError, ProxyError, SSLError, InvalidProxyURL
 from trcli.constants import FAULT_MAPPING
 from trcli.settings import DEFAULT_API_CALL_TIMEOUT, DEFAULT_API_CALL_RETRIES
+from trcli.telemetry import build_usage_metadata, normalize_arch, normalize_os
 from dataclasses import dataclass
 
 
@@ -303,21 +303,30 @@ class APIClient:
             self.timeout = DEFAULT_API_CALL_TIMEOUT
 
     @staticmethod
-    def build_uploader_metadata(version: str) -> str:
+    def build_uploader_metadata(version: str, environment=None) -> str:
         """
         Build uploader metadata as base64-encoded JSON.
 
         :param version: Application version
+        :param environment: Optional Environment. When given, the command that ran and the options
+            used (names only, never values) are added as "command" and "features". Failing to
+            collect them never affects the rest of the metadata.
         :returns: Base64-encoded metadata string
         """
         data = {
             "app_name": "trcli",
             "app_version": version,
-            "os": platform.system().lower(),
-            "arch": platform.machine(),
+            "os": normalize_os(),
+            "arch": normalize_arch(),
             "run_mode": "ci" if os.getenv("CI") else "other",
             "container": os.path.exists("/.dockerenv"),
         }
+
+        if environment is not None:
+            try:
+                data.update(build_usage_metadata(environment))
+            except Exception:
+                pass
 
         return base64.b64encode(json.dumps(data).encode()).decode()
 

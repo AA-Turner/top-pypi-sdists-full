@@ -16,6 +16,16 @@ def is_today(time, system_time_zone):
     return arrow.now(system_time_zone).floor("day") == arrow.get(time).to(system_time_zone).floor("day")
 
 
+def config_limit(app, name: str, default: int) -> int:
+    """從服務設定（含 SSM 蓋過的值）讀一個上限；Celery 的 fake_app 等沒有 config 時用預設值。"""
+    cfg = getattr(getattr(app, "state", None), "config", None)
+    try:
+        value = int(getattr(cfg, name, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
 def get_tz_day_boundary(date_time, time_zone, out_tz="UTC"):
     """
     傳入date_time，取其在dt_tz時區的當天的floor與ceil，以out_tz時區回傳

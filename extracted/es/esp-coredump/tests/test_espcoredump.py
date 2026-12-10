@@ -10,6 +10,7 @@ import sys
 import time
 
 import pytest
+from analysis_helpers import ANALYSIS_CASES, analysis_args, analysis_paths, no_source_env, without_banner
 
 try:
     from esp_coredump import CoreDump
@@ -60,11 +61,18 @@ def get_coredump_kwargs(
     return kwargs
 
 
-def get_expected_output(target: str, bin_fmt: bool = False):
-    expected_output_file = os.path.join(TEST_DIR_ABS_PATH, target, 'expected_output' + ('_bin' if bin_fmt else ''))
-    with open(expected_output_file, encoding='utf-8') as file:
+def read_expected(path: str) -> str:
+    """An expected output, which a test skips without esp-riscv-trace when it shows the trace snapshot."""
+    with open(path, encoding='utf-8') as file:
         output = file.read()
+    # without esp-riscv-trace, which needs Python 3.11, the trace buffers print as task data
+    if 'RISC-V TRACE SNAPSHOT' in output:
+        pytest.importorskip('esp_riscv_trace')
     return output
+
+
+def get_expected_output(target: str, bin_fmt: bool = False):
+    return read_expected(os.path.join(TEST_DIR_ABS_PATH, target, 'expected_output' + ('_bin' if bin_fmt else '')))
 
 
 def get_output(
@@ -125,7 +133,7 @@ class TestESPCoreDumpDecode:
             stderr=subprocess.STDOUT,
         )
         expected_output = get_expected_output(target)
-        out = proc.stdout.decode().split('\n', 1)[1]  # remove first line with version
+        out = without_banner(proc.stdout)
         assert expected_output == out
 
     def test_coredump_print_vars(self, coverage_run):
@@ -158,10 +166,17 @@ class TestESPCoreDumpDecode:
             ],
             capture_output=True,
         )
-        out = proc.stdout.decode().split('\n', 1)[1]  # remove first line with version
-        with open(os.path.join(TEST_DIR_ABS_PATH, target, 'expected_output_print_vars'), encoding='utf-8') as f:
-            assert f.read() == out
+        out = without_banner(proc.stdout)
+        assert read_expected(os.path.join(TEST_DIR_ABS_PATH, target, 'expected_output_print_vars')) == out
         assert 'Some values are not in the core dump' in proc.stderr.decode()
+
+    @pytest.mark.parametrize('case', ANALYSIS_CASES)
+    def test_coredump_analyze(self, coverage_run, case, decoder):
+        """Same command as for expected_analysis* in README.md"""
+        proc = subprocess.run(coverage_run + analysis_args(case), capture_output=True, env=no_source_env())
+        assert proc.returncode == 0, proc.stderr.decode()
+        with open(analysis_paths(case)[2]) as f:
+            assert f.read() == without_banner(proc.stdout)
 
     @pytest.mark.parametrize('target', ['esp32', 'esp32c3'])
     def test_bin_coredump_decode(self, target):

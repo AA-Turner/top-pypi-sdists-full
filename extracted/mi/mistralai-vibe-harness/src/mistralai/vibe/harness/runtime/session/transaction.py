@@ -19,6 +19,7 @@ from uuid import NAMESPACE_OID, UUID, uuid5
 from pydantic import JsonValue, TypeAdapter
 
 from ...agent_messages import AgentResultInput, AgentSessionEndedInput
+from ...app_server.session import SessionTokenUsage
 from ...core import protocol as core_protocol
 from ...core._native import HarnessSession
 from ...session_values import CancelledCause, ForkedContext, SubagentContext
@@ -84,6 +85,7 @@ from .events.production import (
     build_relocation_checkpoint_event,
     build_rewind_events,
     build_session_notice_event,
+    committed_token_usage,
     project_held_input,
     project_transition,
     publish_usage_change,
@@ -237,12 +239,14 @@ class SessionTransaction:
         A new Session that continues one an earlier Runtime already published events
         for takes a `continuation`. Its id epoch sets the batch and history ids it counts
         from zero apart from the earlier ones; `effective_config` carries the same value as
-        its `action_id_namespace`. Its shown notices are not added to history again.
-        A restore ignores it.
+        its `action_id_namespace`. Its shown notices are not added to history again. Its
+        usage is the usage Core counts on from, and counts as published, so the new
+        Session publishes usage once Core's differs from it. A restore ignores it.
         """
 
         state = restored_state
         if state is None:
+            starting_usage = continuation.usage if continuation is not None else None
             core = HarnessSession.create(
                 effective_config.model_dump_json(exclude_none=True),
                 json.dumps(
@@ -252,6 +256,7 @@ class SessionTransaction:
                     ]
                 ),
                 conversation.model_dump_json(by_alias=True) if conversation is not None else None,
+                _core_token_usage_json(starting_usage),
             )
             state = RuntimeSessionState(
                 session_id=effective_config.task_id,
@@ -265,6 +270,7 @@ class SessionTransaction:
                     session_created_at=created_at_unix_ms,
                     id_epoch=continuation.id_epoch if continuation is not None else None,
                     next_history_index=initial_history_entry_count,
+                    usage=starting_usage,
                 ),
                 capability_materializations=capability_materializations,
                 had_stdio_mcp_source=any(
@@ -2100,6 +2106,23 @@ def moved_checkpoint(
         core.close()
 
 
+def export_checkpoint_conversation(
+    config: core_protocol.HarnessConfig,
+    checkpoint: str,
+) -> core_protocol.ConversationSeed:
+    """Export a full `ConversationSeed` from `checkpoint` restored under `config`."""
+    core = HarnessSession.restore(
+        config.model_dump_json(exclude_none=True),
+        checkpoint,
+    )
+    try:
+        return core_protocol.ConversationSeed.model_validate_json(
+            core.export_conversation(ForkedContext(mode="forked", turns="all").model_dump_json())
+        )
+    finally:
+        core.close()
+
+
 def _clear_pending_history_plans(
     state: RuntimeSessionState,
     inspection: core_protocol.SessionInspection,
@@ -2217,6 +2240,12 @@ def _moved_from_context_json(config: core_protocol.HarnessConfig | None) -> str 
     if config is None:
         return None
     return config.settings.context.model_dump_json(exclude_none=True)
+
+
+def _core_token_usage_json(usage: SessionTokenUsage | None) -> str | None:
+    """Return the usage a new Core counts on from, as Core's committed token usage JSON."""
+    committed = committed_token_usage(usage)
+    return committed.model_dump_json() if committed is not None else None
 
 
 def _tool_call_revisions(pending_actions: list[PendingAction]) -> dict[str, int]:

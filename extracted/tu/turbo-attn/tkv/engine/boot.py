@@ -750,16 +750,31 @@ def fold_o_proj(
         return report
     adapter = plan.adapter
     seen = 0
-    for layer in adapter.layers() if layers is None else layers:
+    layer_list = list(adapter.layers() if layers is None else layers)
+    resolved: list[tuple[LayerFacts, Any, OProjTarget | None]] = []
+    o_proj_refcount: dict[int, int] = {}
+    for layer in layer_list:
         ops = ops_of(layer)
         if ops is None:
             continue
         target: OProjTarget | None = adapter.locate_o_proj(layer)
+        resolved.append((layer, ops, target))
+        if target is not None:
+            oid = id(target.o_proj)
+            o_proj_refcount[oid] = o_proj_refcount.get(oid, 0) + 1
+    for layer, ops, target in resolved:
         if target is not None and id(target.o_proj) in report._folded_o_projs:
             continue
         seen += 1
         if target is None:
             folded, status, msg = False, "unresolved", f"layer {layer.layer_id}: no o_proj found"
+        elif o_proj_refcount.get(id(target.o_proj), 0) > 1:
+            folded, status, msg = (
+                False,
+                "shared_weight",
+                f"layer {layer.layer_id}: shared o_proj across looped layers — "
+                "runtime rotate_output remains active",
+            )
         else:
             folded, status, msg = fold_o_proj_weight(
                 target.o_proj,

@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
+from ...guard import guard_methods, mark_forwarder
 from ....models import (
     SpanBatch,
     SpanCreate)
@@ -204,7 +205,18 @@ class SpanHandle(str):
 
 
 #: How long `Run._flush_for_span` waits for the drain lock before it lets the upload go on (its presign retries).
+def _return_span(span: SpanHandle, *_args: Any) -> SpanHandle:
+    return span
+
+
+# Entering or closing a span never stops the block for a Probe reason; the block's own error always passes.
+guard_methods(SpanHandle, prefix="span", fallbacks={"__enter__": _return_span}, run_of=lambda span, *_a: span._run)
+
 SPAN_FLUSH_SECONDS = 10.0
+
+
+#: The `/steps` record's fields `step` passes on from ``**kw`` (the server's `StepCreate`; its writer fence is stamped).
+STEP_FIELDS = frozenset({"attributes", "summary_metrics", "summary"})
 
 
 class SpansMixin:
@@ -326,6 +338,7 @@ class SpansMixin:
             failure_values=unit_context.failure_values(self.id, coords),
         )
 
+    @mark_forwarder(STEP_FIELDS)
     def step(self, step_index: int, *, name: str | None = None, strict: bool | None = None, **kw):
         """Upsert the step record. The per-step home for anything that is not a
         number, which is what :meth:`log` routes non-numeric values into.

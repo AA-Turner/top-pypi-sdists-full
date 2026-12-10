@@ -17,6 +17,8 @@ class SandboxToolSucceeded(TypedDict, total=False):
     output: JsonValue
     content: list[JsonValue]
     annotations: dict[str, JsonValue]
+    duration_ms: int
+    """How long the operation ran in the sandbox, in milliseconds."""
 
 
 class SandboxToolFailed(TypedDict, total=False):
@@ -24,6 +26,8 @@ class SandboxToolFailed(TypedDict, total=False):
     failure: Required[SandboxToolFailure]
     output: JsonValue
     annotations: dict[str, JsonValue]
+    duration_ms: int
+    """How long the operation ran in the sandbox, in milliseconds."""
 
 
 type SandboxToolResponse = SandboxToolSucceeded | SandboxToolFailed

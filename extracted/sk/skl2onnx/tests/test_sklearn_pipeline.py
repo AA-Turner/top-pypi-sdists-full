@@ -50,6 +50,7 @@ from sklearn.naive_bayes import MultinomialNB
 from sklearn.svm import SVC, LinearSVC
 from skl2onnx import convert_sklearn, to_onnx
 from skl2onnx.common.data_types import (
+    DoubleTensorType,
     FloatTensorType,
     Int64TensorType,
     StringTensorType,
@@ -62,7 +63,8 @@ from test_utils import (
     InferenceSessionEx as InferenceSession,
     ReferenceEvaluatorEx,
 )
-from onnxruntime import __version__ as ort_version
+from onnxruntime import SessionOptions, __version__ as ort_version
+import onnx
 
 # pv.Version does not work with development versions
 ort_version = ".".join(ort_version.split(".")[:2])
@@ -99,6 +101,29 @@ class PipeConcatenateInput:
 
 
 class TestSklearnPipeline(unittest.TestCase):
+    @unittest.skipIf(
+        onnx.defs.onnx_opset_version() < 26
+        or pv.Version(ort_version) < pv.Version("1.30"),
+        reason="ONNX opset 26 requires ONNX 1.23 and ONNX Runtime 1.30",
+    )
+    def test_pipeline_opset_26(self):
+        data = numpy.array([[0, 0], [1, 1]], dtype=numpy.float32)
+        model = Pipeline([("scaler", StandardScaler())]).fit(data)
+        model_onnx = convert_sklearn(
+            model,
+            initial_types=[("input", FloatTensorType([None, 2]))],
+            target_opset=26,
+        )
+        self.assertEqual(model_onnx.ir_version, 13)
+        self.assertEqual(
+            next(op.version for op in model_onnx.opset_import if op.domain == ""), 26
+        )
+        onnx.checker.check_model(model_onnx)
+        result = InferenceSession(
+            model_onnx.SerializeToString(), providers=["CPUExecutionProvider"]
+        ).run(None, {"input": data})[0]
+        assert_almost_equal(result, model.transform(data))
+
     @ignore_warnings(category=FutureWarning)
     def test_pipeline(self):
         data = numpy.array([[0, 0], [0, 0], [1, 1], [1, 1]], dtype=numpy.float32)
@@ -306,24 +331,6 @@ class TestSklearnPipeline(unittest.TestCase):
             basename="SklearnPipelineColumnTransformerPipeliner",
         )
 
-        if __name__ == "__main__":
-            try:
-                from onnx.tools.net_drawer import GetPydotGraph, GetOpNodeProducer
-            except ImportError:
-                return
-
-            pydot_graph = GetPydotGraph(
-                model_onnx.graph,
-                name=model_onnx.graph.name,
-                rankdir="TP",
-                node_producer=GetOpNodeProducer("docstring"),
-            )
-            pydot_graph.write_dot("graph.dot")
-
-            import os
-
-            os.system("dot -O -G=300 -Tpng graph.dot")
-
     @unittest.skipIf(
         ColumnTransformer is None, reason="ColumnTransformer not available in 0.19"
     )
@@ -493,6 +500,65 @@ class TestSklearnPipeline(unittest.TestCase):
         dump_data_and_model(
             X, model, model_onnx, basename="SklearnColumnTransformerWeights-Dec4"
         )
+
+    @unittest.skipIf(
+        ColumnTransformer is None, reason="ColumnTransformer not available in 0.19"
+    )
+    def test_column_transformer_selected_column_order(self):
+        for dtype, tensor_type in [
+            (numpy.float32, FloatTensorType),
+            (numpy.float64, DoubleTensorType),
+        ]:
+            train = numpy.array([[0, 10, -8], [2, 20, 8]], dtype=dtype)
+            data = numpy.array([[0.5, 15, 4], [1.5, 12, -4]], dtype=dtype)
+            for columns in [[0, 1, 2], [2, 0, 1], [1, 1, 0], [2, 0]]:
+                for transformer in ["passthrough", MinMaxScaler()]:
+                    with self.subTest(
+                        dtype=dtype, columns=columns, transformer=transformer
+                    ):
+                        model = ColumnTransformer(
+                            [("selected", transformer, columns)]
+                        ).fit(train)
+                        model_onnx = to_onnx(
+                            model,
+                            initial_types=[("input", tensor_type([None, 3]))],
+                            target_opset=TARGET_OPSET,
+                        )
+                        onnx.checker.check_model(model_onnx)
+                        session = InferenceSession(model_onnx.SerializeToString())
+                        result = session.run(None, {"input": data})[0]
+                        numpy.testing.assert_allclose(
+                            result, model.transform(data), rtol=1e-6, atol=1e-7
+                        )
+                        if columns == [0, 1, 2]:
+                            self.assertNotIn(
+                                "ArrayFeatureExtractor",
+                                [node.op_type for node in model_onnx.graph.node],
+                            )
+
+    @unittest.skipIf(
+        ColumnTransformer is None, reason="ColumnTransformer not available in 0.19"
+    )
+    def test_column_transformer_boolean_mask(self):
+        train = numpy.array([[0, 10], [2, 20]], dtype=numpy.float32)
+        data = numpy.array([[1, 15]], dtype=numpy.float32)
+        for columns in [[True, False], numpy.array([True, False])]:
+            for remainder in ["drop", "passthrough"]:
+                with self.subTest(columns=columns, remainder=remainder):
+                    model = ColumnTransformer(
+                        [("scale", MinMaxScaler(), columns)], remainder=remainder
+                    ).fit(train)
+                    model_onnx = to_onnx(model, train[:1], target_opset=TARGET_OPSET)
+                    onnx.checker.check_model(model_onnx)
+                    options = SessionOptions()
+                    options.intra_op_num_threads = options.inter_op_num_threads = 1
+                    session = InferenceSession(
+                        model_onnx.SerializeToString(), sess_options=options
+                    )
+                    result = session.run(None, {session.get_inputs()[0].name: data})[0]
+                    numpy.testing.assert_allclose(
+                        result, model.transform(data), rtol=1e-6, atol=1e-7
+                    )
 
     @unittest.skipIf(
         ColumnTransformer is None, reason="ColumnTransformer not available in 0.19"

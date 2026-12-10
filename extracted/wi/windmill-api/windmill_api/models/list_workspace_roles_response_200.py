@@ -6,6 +6,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.list_workspace_roles_response_200_instance_hub import ListWorkspaceRolesResponse200InstanceHub
     from ..models.list_workspace_roles_response_200_instance_mcp import ListWorkspaceRolesResponse200InstanceMcp
     from ..models.list_workspace_roles_response_200_my_capabilities import ListWorkspaceRolesResponse200MyCapabilities
     from ..models.list_workspace_roles_response_200_overrides import ListWorkspaceRolesResponse200Overrides
@@ -24,6 +25,8 @@ class ListWorkspaceRolesResponse200:
             instance does not define adds a workspace-only role (EE).
         instance_mcp (ListWorkspaceRolesResponse200InstanceMcp): The instance's own MCP limit of each role that has one
             (EE). In `roles` a workspace override replaces it.
+        instance_hub (ListWorkspaceRolesResponse200InstanceHub): The instance's own Hub setting of each role that has
+            one. In `roles` a workspace override replaces it.
         custom_roles_enabled (bool): Whether this workspace may add roles of its own.
         my_capabilities (ListWorkspaceRolesResponse200MyCapabilities):
         my_role (Union[Unset, None, str]):
@@ -32,6 +35,7 @@ class ListWorkspaceRolesResponse200:
     roles: List["ListWorkspaceRolesResponse200RolesItem"]
     overrides: "ListWorkspaceRolesResponse200Overrides"
     instance_mcp: "ListWorkspaceRolesResponse200InstanceMcp"
+    instance_hub: "ListWorkspaceRolesResponse200InstanceHub"
     custom_roles_enabled: bool
     my_capabilities: "ListWorkspaceRolesResponse200MyCapabilities"
     my_role: Union[Unset, None, str] = UNSET
@@ -48,6 +52,8 @@ class ListWorkspaceRolesResponse200:
 
         instance_mcp = self.instance_mcp.to_dict()
 
+        instance_hub = self.instance_hub.to_dict()
+
         custom_roles_enabled = self.custom_roles_enabled
         my_capabilities = self.my_capabilities.to_dict()
 
@@ -60,6 +66,7 @@ class ListWorkspaceRolesResponse200:
                 "roles": roles,
                 "overrides": overrides,
                 "instance_mcp": instance_mcp,
+                "instance_hub": instance_hub,
                 "custom_roles_enabled": custom_roles_enabled,
                 "my_capabilities": my_capabilities,
             }
@@ -71,6 +78,7 @@ class ListWorkspaceRolesResponse200:
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.list_workspace_roles_response_200_instance_hub import ListWorkspaceRolesResponse200InstanceHub
         from ..models.list_workspace_roles_response_200_instance_mcp import ListWorkspaceRolesResponse200InstanceMcp
         from ..models.list_workspace_roles_response_200_my_capabilities import (
             ListWorkspaceRolesResponse200MyCapabilities,
@@ -90,6 +98,8 @@ class ListWorkspaceRolesResponse200:
 
         instance_mcp = ListWorkspaceRolesResponse200InstanceMcp.from_dict(d.pop("instance_mcp"))
 
+        instance_hub = ListWorkspaceRolesResponse200InstanceHub.from_dict(d.pop("instance_hub"))
+
         custom_roles_enabled = d.pop("custom_roles_enabled")
 
         my_capabilities = ListWorkspaceRolesResponse200MyCapabilities.from_dict(d.pop("my_capabilities"))
@@ -100,6 +110,7 @@ class ListWorkspaceRolesResponse200:
             roles=roles,
             overrides=overrides,
             instance_mcp=instance_mcp,
+            instance_hub=instance_hub,
             custom_roles_enabled=custom_roles_enabled,
             my_capabilities=my_capabilities,
             my_role=my_role,

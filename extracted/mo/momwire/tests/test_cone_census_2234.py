@@ -315,6 +315,9 @@ def test_the_two_radius_crossing_plans_once(monkeypatch):
 
     monkeypatch.setattr(ni, "sheet_plan", counted_plan)
     monkeypatch.setattr(ni, "_cone_census", counted_census)
+    # The count is of the Python census's calls; the C++ census (momwire#2289)
+    # is held to it in tests/test_sheet_plan_cxx_2289.py.
+    monkeypatch.setattr(ni, "_PLAN_CXX", False)
     deck = _radial_field_deck()
     got = {}
     for shared in (True, False):
@@ -342,3 +345,14 @@ def test_the_two_radius_crossing_plans_once(monkeypatch):
     assert {k: v for k, v in s1.items() if k != "plans_shared"} == {
         k: v for k, v in s2.items() if k != "plans_shared"
     }
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _shipped_crossing_route():
+    """This module's subject is the crossing fill's own route: crossing_cheb,
+    on by default since 2026-12-09 (momwire#1173) on a fill over its size
+    scope, is held off, so every deck here still takes that route. Module
+    scope, so the module's own module-scoped fills see it too."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("MOMWIRE_X_CROSSING_CHEB", "0")
+        yield

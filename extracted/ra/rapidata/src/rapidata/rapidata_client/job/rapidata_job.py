@@ -105,7 +105,9 @@ class RapidataJob:
         try:
             return self._fetch_job().failure_message
         except Exception:
-            logger.debug("Failed to get job failure message", self, exc_info=True)
+            logger.debug(
+                "Failed to get the failure message of job '%s'", self, exc_info=True
+            )
             return None
 
     def _raise_for_blocking_status(self, job: GetJobByIdEndpointOutput) -> None:
@@ -186,7 +188,8 @@ class RapidataJob:
             f"({self.audience_id}), which can never produce responses: no annotators "
             f"have graduated and none are being recruited. A job only receives "
             f"responses from graduated annotators, and annotators only graduate once "
-            f"the audience has at least 3 qualification examples and recruiting has "
+            f"the audience has as many qualification examples as its min_tasks (10 by "
+            f"default, never fewer than 3) and recruiting has "
             f"started, so the job will never complete. Add examples and call "
             f'start_recruiting(), or assign the job to the ready-to-go "global" '
             f"audience for tasks that need no special qualification."
@@ -197,6 +200,7 @@ class RapidataJob:
         operation: Callable[[], T],
         max_retries: int = 10,
         retry_delay: float = 2,
+        retry_on: type[Exception] = Exception,
     ) -> T:
         """
         Unified retry logic for all operations with failure message handling.
@@ -205,6 +209,7 @@ class RapidataJob:
             operation: The operation to retry
             max_retries: Maximum number of retry attempts
             retry_delay: Delay between retries in seconds
+            retry_on: The exception that means "try again"; any other one is raised at once
 
         Returns:
             The result of the operation
@@ -217,7 +222,7 @@ class RapidataJob:
         for attempt in range(max_retries):
             try:
                 return operation()
-            except Exception as e:
+            except retry_on as e:
                 last_exception = e
                 if attempt < max_retries - 1:
                     sleep(retry_delay)
@@ -252,7 +257,7 @@ class RapidataJob:
                 (``ManualApproval``, ``SpendLimited``, ``Paused`` or ``Blocked``) while a different status is
                 being awaited — with the review reason when the API provides one.
         """
-        self._raise_if_audience_cannot_produce_responses()
+        audience_checked = False
         while True:
             job = self._fetch_job()
             current_status = job.state.value
@@ -260,6 +265,10 @@ class RapidataJob:
                 return current_status
             if current_status in self._BLOCKING_STATUSES:
                 self._raise_for_blocking_status(job)
+            # Only a job that still waits needs annotators; a finished one keeps its results.
+            if not audience_checked:
+                self._raise_if_audience_cannot_produce_responses()
+                audience_checked = True
             if status_message:
                 logger.debug(status_message, self, current_status)
             sleep(check_interval)
@@ -450,7 +459,11 @@ class RapidataJob:
             StartPreliminaryDownloadEndpointInput,
         )
         from rapidata.api_client.exceptions import ApiException
+        from rapidata.rapidata_client.exceptions.rapidata_error import RapidataError
         from rapidata.rapidata_client.results.rapidata_results import RapidataResults
+
+        class StillPending(Exception):
+            pass
 
         pipeline_api = self._openapi_service.pipeline.pipeline_api
         try:
@@ -460,16 +473,29 @@ class RapidataJob:
 
             # Parse raw_data: the deserialized `.data` is a Python repr of the JSON, not JSON.
             def check_results() -> RapidataResults:
-                response = pipeline_api.pipeline_preliminary_download_preliminary_download_id_get_with_http_info(
-                    preliminary_download_id=download_id
-                )
+                with suppress_rapidata_error_logging():
+                    response = pipeline_api.pipeline_preliminary_download_preliminary_download_id_get_with_http_info(
+                        preliminary_download_id=download_id
+                    )
                 if response.status_code != 200:
-                    raise Exception(
+                    raise StillPending(
                         f"Preliminary download not ready (HTTP {response.status_code})"
                     )
                 return RapidataResults(json.loads(response.raw_data))
 
-            return self._retry_operation(check_results, max_retries=60, retry_delay=1)
+            # Only "still pending" is worth another poll: an error answer stays the same.
+            return self._retry_operation(
+                check_results, max_retries=60, retry_delay=1, retry_on=StillPending
+            )
+        except RapidataError as e:
+            reason = e.details.get("title") if isinstance(e.details, dict) else None
+            raise RapidataError(
+                status_code=e.status_code,
+                message=f"Failed to get preliminary results: {reason or e.message}",
+                original_exception=e,
+                details=e.details,
+                trace_id=e.trace_id,
+            ) from e
         except (ApiException, json.JSONDecodeError) as e:
             raise Exception(f"Failed to get preliminary results: {str(e)}") from e
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ida-hcli
-Version: 0.29.2
+Version: 0.29.3
 Summary: HCLI - Hex-Rays CLI Utility
 Author-email: Hex-Rays SA <support@hex-rays.com>
 License-Expression: MIT
@@ -26,6 +26,7 @@ Requires-Dist: tomli>=1.2.0; python_version < "3.11"
 Requires-Dist: tenacity>=8.0.0
 Requires-Dist: truststore>=0.10.4
 Requires-Dist: zstandard>=0.22
+Requires-Dist: ida-packs<0.2,>=0.1.0; (sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")) or (sys_platform == "darwin" and (platform_machine == "x86_64" or platform_machine == "arm64")) or (sys_platform == "win32" and (platform_machine == "AMD64" or platform_machine == "ARM64"))
 Provides-Extra: dev
 Requires-Dist: taskipy>=1.14.1; extra == "dev"
 Requires-Dist: python-semantic-release>=10.3.1; extra == "dev"

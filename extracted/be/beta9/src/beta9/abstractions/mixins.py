@@ -70,14 +70,14 @@ class DeployableMixin:
         ):
             return {}, False
 
-        terminal.header("Deploying")
-        deploy_response: DeployStubResponse = self.parent.gateway_stub.deploy_stub(
-            DeployStubRequest(
-                stub_id=self.parent.stub_id,
-                name=self.parent.name,
-                rollout=rollout,
+        with terminal.progress("Deploying"):
+            deploy_response: DeployStubResponse = self.parent.gateway_stub.deploy_stub(
+                DeployStubRequest(
+                    stub_id=self.parent.stub_id,
+                    name=self.parent.name,
+                    rollout=rollout,
+                )
             )
-        )
 
         self.parent.deployment_id = deploy_response.deployment_id
         warn_msg = deploy_response.warn_msg if isinstance(deploy_response.warn_msg, str) else ""
@@ -89,7 +89,7 @@ class DeployableMixin:
         if deploy_response.ok:
             if warn_msg:
                 terminal.warn(warn_msg)
-            terminal.done(f"{self.parent.name} · deployment accepted", deploy_started_at)
+            terminal.done(f"{self.parent.name} · deployed", deploy_started_at)
             if invocation_details_func:
                 invocation_details_func(
                     **invocation_details_options,

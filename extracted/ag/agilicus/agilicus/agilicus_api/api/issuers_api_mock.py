@@ -33,6 +33,27 @@ class IssuersApiMock:
         self.mock_list_upstream_aliases = MagicMock()
         self.mock_list_upstream_group_mappings = MagicMock()
         self.mock_list_wellknown_issuer_info = MagicMock()
+        self.mock_patch_client = MagicMock()
+        self.mock_patch_client_merge = MagicMock()
+        self.mock_patch_client_json = MagicMock()
+        self.mock_patch_issuer = MagicMock()
+        self.mock_patch_issuer_merge = MagicMock()
+        self.mock_patch_issuer_json = MagicMock()
+        self.mock_patch_policy = MagicMock()
+        self.mock_patch_policy_merge = MagicMock()
+        self.mock_patch_policy_json = MagicMock()
+        self.mock_patch_policy_rule = MagicMock()
+        self.mock_patch_policy_rule_merge = MagicMock()
+        self.mock_patch_policy_rule_json = MagicMock()
+        self.mock_patch_root = MagicMock()
+        self.mock_patch_root_merge = MagicMock()
+        self.mock_patch_root_json = MagicMock()
+        self.mock_patch_upstream_alias = MagicMock()
+        self.mock_patch_upstream_alias_merge = MagicMock()
+        self.mock_patch_upstream_alias_json = MagicMock()
+        self.mock_patch_upstream_group_mapping = MagicMock()
+        self.mock_patch_upstream_group_mapping_merge = MagicMock()
+        self.mock_patch_upstream_group_mapping_json = MagicMock()
         self.mock_replace_client = MagicMock()
         self.mock_replace_issuer = MagicMock()
         self.mock_replace_policy = MagicMock()
@@ -224,6 +245,132 @@ class IssuersApiMock:
         This method mocks the original api IssuersApi.list_wellknown_issuer_info with MagicMock.
         """
         return self.mock_list_wellknown_issuer_info(self, *args, **kwargs)
+
+    def patch_client(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_client with MagicMock.
+        """
+        return self.mock_patch_client(self, *args, **kwargs)
+
+    def patch_client_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_client_merge with MagicMock.
+        """
+        return self.mock_patch_client_merge(self, *args, **kwargs)
+
+    def patch_client_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_client_json with MagicMock.
+        """
+        return self.mock_patch_client_json(self, *args, **kwargs)
+
+    def patch_issuer(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_issuer with MagicMock.
+        """
+        return self.mock_patch_issuer(self, *args, **kwargs)
+
+    def patch_issuer_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_issuer_merge with MagicMock.
+        """
+        return self.mock_patch_issuer_merge(self, *args, **kwargs)
+
+    def patch_issuer_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_issuer_json with MagicMock.
+        """
+        return self.mock_patch_issuer_json(self, *args, **kwargs)
+
+    def patch_policy(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy with MagicMock.
+        """
+        return self.mock_patch_policy(self, *args, **kwargs)
+
+    def patch_policy_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy_merge with MagicMock.
+        """
+        return self.mock_patch_policy_merge(self, *args, **kwargs)
+
+    def patch_policy_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy_json with MagicMock.
+        """
+        return self.mock_patch_policy_json(self, *args, **kwargs)
+
+    def patch_policy_rule(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy_rule with MagicMock.
+        """
+        return self.mock_patch_policy_rule(self, *args, **kwargs)
+
+    def patch_policy_rule_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy_rule_merge with MagicMock.
+        """
+        return self.mock_patch_policy_rule_merge(self, *args, **kwargs)
+
+    def patch_policy_rule_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_policy_rule_json with MagicMock.
+        """
+        return self.mock_patch_policy_rule_json(self, *args, **kwargs)
+
+    def patch_root(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_root with MagicMock.
+        """
+        return self.mock_patch_root(self, *args, **kwargs)
+
+    def patch_root_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_root_merge with MagicMock.
+        """
+        return self.mock_patch_root_merge(self, *args, **kwargs)
+
+    def patch_root_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_root_json with MagicMock.
+        """
+        return self.mock_patch_root_json(self, *args, **kwargs)
+
+    def patch_upstream_alias(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_alias with MagicMock.
+        """
+        return self.mock_patch_upstream_alias(self, *args, **kwargs)
+
+    def patch_upstream_alias_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_alias_merge with MagicMock.
+        """
+        return self.mock_patch_upstream_alias_merge(self, *args, **kwargs)
+
+    def patch_upstream_alias_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_alias_json with MagicMock.
+        """
+        return self.mock_patch_upstream_alias_json(self, *args, **kwargs)
+
+    def patch_upstream_group_mapping(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_group_mapping with MagicMock.
+        """
+        return self.mock_patch_upstream_group_mapping(self, *args, **kwargs)
+
+    def patch_upstream_group_mapping_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_group_mapping_merge with MagicMock.
+        """
+        return self.mock_patch_upstream_group_mapping_merge(self, *args, **kwargs)
+
+    def patch_upstream_group_mapping_json(self, *args, **kwargs):
+        """
+        This method mocks the original api IssuersApi.patch_upstream_group_mapping_json with MagicMock.
+        """
+        return self.mock_patch_upstream_group_mapping_json(self, *args, **kwargs)
 
     def replace_client(self, *args, **kwargs):
         """

@@ -166,7 +166,7 @@ CapabilityStatusType = Literal[
 ]
 CapabilityTypeType = Literal["ACK", "ARGOCD", "KRO"]
 CapacityTypesType = Literal["CAPACITY_BLOCK", "ON_DEMAND", "SPOT"]
-CategoryType = Literal["MISCONFIGURATION", "ROLLBACK_READINESS", "UPGRADE_READINESS"]
+CategoryType = Literal["CA_ROTATION", "MISCONFIGURATION", "ROLLBACK_READINESS", "UPGRADE_READINESS"]
 CertificateAuthorityActivatedByType = Literal["CUSTOMER", "EKS"]
 CertificateAuthorityCreatedByType = Literal["CUSTOMER", "EKS"]
 CertificateAuthorityDistributionStatusType = Literal[
@@ -711,6 +711,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",
@@ -816,6 +817,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

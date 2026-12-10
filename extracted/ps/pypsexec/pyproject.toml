@@ -1,0 +1,80 @@
+[build-system]
+requires = [
+    "setuptools >= 77.0.3",  # license and license-files alignment
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pypsexec"
+version = "0.4.0"
+description = "Run commands on a remote Windows host using SMB/RPC"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Jordan Borean", email = "jborean93@gmail.com" }
+]
+keywords = ["windows", "psexec", "paexec", "remote", "python"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = [
+    "smbprotocol",
+]
+
+[project.urls]
+homepage = "https://github.com/jborean93/pypsexec"
+
+[dependency-groups]
+dev = [
+    "basedpyright >= 1.40.2",
+    "pytest",
+    "pytest-cov",
+    "pytest-mock",
+    "ruff >= 0.16.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pypsexec = ["py.typed"]
+
+[tool.basedpyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+reportAny = false
+# typing.override is 3.12+, and the 3.11 floor would need typing_extensions for it.
+reportImplicitOverride = false
+# smbprotocol has no type information, its types are inferred from the source.
+reportMissingTypeStubs = false
+reportPrivateUsage = false
+reportUnannotatedClassAttribute = false
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnusedCallResult = false
+
+[tool.ruff]
+line-length = 120
+extend-exclude = [
+    "*.md",
+]
+
+[tool.ruff.lint]
+select = [
+    "I",  # isort
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pypsexec"]
+
+[tool.pytest.ini_options]
+testpaths = "tests"
+addopts = "--import-mode=importlib"

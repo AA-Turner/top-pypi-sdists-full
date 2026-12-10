@@ -203,13 +203,16 @@ class TrlTracker:
         @functools.wraps(find_columns)
         def call_find_columns(*args: Any, **kwargs: Any) -> Any:
             result = find_columns(*args, **kwargs)
-            kept = getattr(trainer, "_signature_columns", None)
-            if isinstance(kept, list):
-                kept.extend(name for name in self.rows.get_columns(getattr(trainer, "train_dataset", None))
-                            if name not in kept)
+            self.guard.call("the task columns", self._keep_task_columns, trainer)  # after TRL's own call (D32)
             return result
 
         self.install(trainer, "_set_signature_columns_if_needed", call_find_columns)
+
+    def _keep_task_columns(self, trainer: Any) -> None:
+        kept = getattr(trainer, "_signature_columns", None)
+        if isinstance(kept, list):
+            kept.extend(name for name in self.rows.get_columns(getattr(trainer, "train_dataset", None))
+                        if name not in kept)
 
     def is_recording(self) -> bool:
         """The world-zero process with an open run: parts can go."""

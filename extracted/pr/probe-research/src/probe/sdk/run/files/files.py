@@ -6,16 +6,18 @@ import errno
 from contextlib import nullcontext
 import os
 import stat
+import threading
 from datetime import datetime, timezone
 from typing import Any
 from ...secret_gate import (
     CredentialBlocked,
     CredentialInPath,
-    # scanning disabled: _check_path as _check_upload_path,
+    _check_path as _check_upload_path,
     check_upload,
     InspectionResult,
     PreparedUpload)
 from ...artifact.storage_handlers import multipart as _multipart
+from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
 from ...artifact.filetype import artifact_kind_for, name_with_extension
 from ...artifact.hashing import reference_fields
@@ -68,6 +70,84 @@ def _require_upload_source(path: str, *, allow_missing: bool) -> bool:
     return True
 
 
+#: How much of a refused artifact name its refusal shows: a 300-character name buried the reason (G18).
+_SHOWN_NAME_CHARS = 40
+
+
+def _require_artifact_name(name: str) -> None:
+    """Raise `errors.PlainRefusal` (a ValueError) for a name the server refuses (422): a mistake in the call, so it
+    raises here instead of being queued and dead-lettered later with nobody watching."""
+    from ... import errors
+    from ...delivery.journal.artifact_names.artifact_names import get_name_refusal
+
+    problem = get_name_refusal(name)
+    if problem is None:
+        return
+    base = os.path.basename(name.rstrip("/")) if name.startswith("/") else ""
+    hint = f"; pass a relative name, e.g. {base!r}" if base and get_name_refusal(base) is None else ""
+    shown = name if len(name) <= _SHOWN_NAME_CHARS else f"{name[:_SHOWN_NAME_CHARS]}…"
+    raise errors.PlainRefusal(f"Probe refuses the artifact name {shown!r}: {problem}{hint}")
+
+
+#: Bare names already warned about, by run: a loop logging the same name says it once (plan E8), and only the first
+#: `_BARE_NAME_WARN_CAP` names of a run are named, so a per-step name (`f"eval-{step}"`) cannot warn every step, and
+#: one run's names never use up the next run's warnings (a notebook or sweep opens many in one process).
+_BARE_NAME_WARNED: dict[str, set[str]] = {}
+_BARE_NAME_WARN_CAP = 3
+_BARE_NAME_LOCK = threading.Lock()
+
+
+def _reset_bare_name_warnings() -> None:
+    """A forked child's own record and lock: a lock another thread held at the fork is never released there."""
+    global _BARE_NAME_LOCK, _BARE_NAME_WARNED
+    _BARE_NAME_LOCK = threading.Lock()
+    _BARE_NAME_WARNED = {}
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_bare_name_warnings)
+
+
+def _find_bare_name_file(name: str, run_key: str) -> str | None:
+    """The file a bare `log_artifact(name)` (no path, uri, hash, size or reference) means: `name` itself when it is a
+    readable regular file relative to the working directory, as MLflow's `log_artifact(local_path)` reads it. None,
+    with a warning, when there is no such file (or it is a folder, or cannot be read): the row is still recorded, as
+    before, and nothing raises."""
+    try:
+        mode = os.stat(name).st_mode
+    except (OSError, ValueError):  # missing, or a name no filesystem takes (a NUL)
+        why = f"no file {name!r} here"
+    else:
+        if stat.S_ISDIR(mode):
+            why = f"{name!r} here is a folder"
+        elif not stat.S_ISREG(mode):
+            why = f"{name!r} here is not a regular file"
+        elif not os.access(name, os.R_OK):
+            why = f"{name!r} here is not readable"
+        else:
+            return name
+    _warn_bare_name(name, why, run_key)
+    return None
+
+
+def _warn_bare_name(name: str, why: str, run_key: str) -> None:
+    """Say a bare name recorded no bytes: once per name, for the first `_BARE_NAME_WARN_CAP` names of the run
+    ``run_key``."""
+    with _BARE_NAME_LOCK:
+        warned = _BARE_NAME_WARNED.setdefault(run_key, set())
+        if name in warned or len(warned) >= _BARE_NAME_WARN_CAP:
+            return
+        warned.add(name)
+        is_last = len(warned) == _BARE_NAME_WARN_CAP
+    more = " Later names with no bytes are not shown." if is_last else ""
+    _diagnostics.warn(
+        # The run in the text: Python shows one text from one line once, so a second run's same typo needs its own.
+        f"log_artifact({name!r}) recorded a name with no bytes on run {run_key}: {why}. Pass path= to upload a file, "
+        f"uri= for one stored elsewhere, or has_bytes=False for a row with no file.{more}",
+        stacklevel=_diagnostics.get_user_stacklevel(),  # the user's log_artifact line
+    )
+
+
 class FilesMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
@@ -87,6 +167,7 @@ class FilesMixin:
         reference: bool = False,
         hash_content: bool = False,
         allow_missing: bool = False,
+        has_bytes: bool = True,
         span_id: str | None = None,
         step_index: int | None = None,
         meta: dict | None = None,
@@ -107,9 +188,9 @@ class FilesMixin:
         :meth:`log`), merged over the ambient :meth:`unit` context and sent as
         top-level ``ArtifactCreate`` fields — the server hashes coords into the
         cross-table join key and mirrors both maps into ``meta`` for display, so
-        the client never folds them into ``meta`` itself. The presign *uploads*
-        door does not accept them (its request model has no such fields), so a
-        byte upload records them only if it falls back to a reference artifact.
+        the client never folds them into ``meta`` itself. A byte upload sends them
+        too, through every door (presign, queue, multipart), so an uploaded file --
+        a bare name's included -- joins its unit's metric points.
 
         With ``path`` and no ``uri`` and no ``reference``: the real presign upload flow
         (fold #16) runs, fingerprint -> presign -> PUT bytes to R2 -> confirm.
@@ -121,8 +202,16 @@ class FilesMixin:
         checkpoint or a TB of files an agent on the same volume resolves locally. Raises
         ``FileNotFoundError`` if the path is missing unless ``allow_missing``.
 
-        With ``uri`` (object already in a bucket) or no bytes: a metadata-only reference
-        artifact is recorded, as before.
+        With ``uri`` (object already in a bucket), or ``has_bytes=False``: a metadata-only row is
+        recorded, as before (a ``uri`` one is a reference).
+
+        A bare name -- no ``path``, ``uri``, ``content_hash``, ``size_bytes``, ``is_reference`` or
+        ``reference`` -- is the file of that name: ``log_artifact("latest.pt")`` uploads ``./latest.pt``
+        exactly as ``path="latest.pt"`` would (MLflow's ``log_artifact(local_path)``). With no such readable
+        file (or a folder) it records the name with no bytes and warns, once per name, for the first three
+        names in a run. ``has_bytes=False`` says a metadata-only row is meant: neither runs, and passing it
+        with a non-empty ``path=`` (and no ``uri`` or ``reference``) is refused: nothing is uploaded or recorded,
+        with a warning (a ``ValueError`` under ``strict``/``PROBE_STRICT=1``).
 
         ``kind`` left out is read from the file's extension (``artifact_kind_for``):
         a ``.ckpt``/``.safetensors``/``.pt``/``.pth`` is a ``checkpoint``, anything
@@ -149,6 +238,26 @@ class FilesMixin:
         # `scrub_string`, not `scrub_text`: see `Client.upload`.
         # scanning disabled: name = scrub_string(name_with_extension(name, path))
         name = name_with_extension(name, path)
+        _require_artifact_name(name)
+        if not has_bytes and not path:
+            path = None  # `path=""` names no file: the row with no file has_bytes=False asks for
+        if not has_bytes and path is not None and uri is None and not reference:
+            # A mistake in the call, raised like a fingerprint that does not match: uploading the file would send
+            # what has_bytes=False says not to (a checkpoint of many GB), and ignoring path= would drop what it named.
+            raise ValueError(
+                f"log_artifact({name!r}): has_bytes=False records a row with no file, but path= names a file to "
+                "upload. Leave out path= for a row with no file, or has_bytes=False to upload the file."
+            )
+        if (
+            has_bytes
+            and path is None
+            and uri is None
+            and content_hash is None
+            and size_bytes is None
+            and is_reference is None
+            and not reference
+        ):
+            path = _find_bare_name_file(name, str(self.id))
         if kind is None:
             kind = artifact_kind_for(name, path)
         # scanning disabled: meta = default_scrub(dict(meta or {}))
@@ -223,7 +332,17 @@ class FilesMixin:
                 # that takes multipart uploads gets the file in parts -- staged
                 # now, sent by the outbox in the background. Otherwise (an old
                 # server, an offline run) `check_upload` below refuses it and
-                # 0.7's warning + reference row stands.
+                # 0.7's warning + reference row stands. The path is checked first, as `check_upload` does
+                # below: a staged op keeps it, and a declined upload's pointer row would send it (#6897 R6).
+                try:
+                    _check_upload_path(path)
+                except CredentialInPath as exc:
+                    # Noted as logged, so output capture skips the file too: its big-file and pointer routes would
+                    # send the path at the close (review of #6960).
+                    self._note_logged(path)
+                    if strict_resolved:
+                        raise
+                    return refused(str(exc), withhold_path=True)
                 handled = self._maybe_multipart(
                     name,
                     path,
@@ -235,6 +354,8 @@ class FilesMixin:
                     strict=strict_resolved,
                     sync=sync,
                     refused=refused,
+                    coords=coords,
+                    labels=labels,
                 )
                 if handled is not _NOT_QUEUED:
                     self._note_logged(path)
@@ -252,6 +373,8 @@ class FilesMixin:
                     strict=strict,
                     sync=sync,
                     verbatim=verbatim,
+                    coords=coords,
+                    labels=labels,
                 )
                 if queued is not _NOT_QUEUED:
                     # After the queue took it, never before: a log_artifact that
@@ -305,9 +428,12 @@ class FilesMixin:
                     self._note_logged(path, digest)
                     return uploaded
             except CredentialBlocked as exc:
+                withhold_path = isinstance(exc, CredentialInPath)
+                if withhold_path:
+                    self._note_logged(path)  # as above: capture never sends the path either
                 if strict_resolved:
                     raise
-                return refused(str(exc), withhold_path=isinstance(exc, CredentialInPath))
+                return refused(str(exc), withhold_path=withhold_path)
         elif path is not None:
             # A uri AND a local copy: fingerprint for metadata, keep uri as the pointer.
             digest, size = _fingerprint(path)

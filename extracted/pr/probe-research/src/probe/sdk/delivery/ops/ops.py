@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ... import routes
+from ... import errors, routes
 from ....foundation.idempotency import idempotency as idempotency_routes
 
 if TYPE_CHECKING:
@@ -58,6 +58,10 @@ PAGE_REFUSAL_KEY = "page_refusal"
 #: no newer CLI can fix it. Not stamped while a ref lookup may still find its row (`classify.RefNotFound`), on a write
 #: built at send time, or for fields only a newer server knows (`settle._is_shape_refused_for_good`).
 SHAPE_REFUSAL_KEY = "shape_refusal"
+#: On a dead letter `probe outbox rename` gave a new artifact name, until that rename's requeue: the name it was
+#: refused under. A rename stopped between the two is finished by the next one, its fallback reference found by this
+#: name (`outbox_rename`); `retry_failed` drops it as it requeues the letter.
+RENAME_PENDING_KEY = "rename_pending"
 #: On a dead letter set aside because the deferred run it needs was refused (`create_run.RunNeverCreated`): that
 #: run's `local:` ref. Its create landing requeues every letter naming it (`retry_failed(waits_for_run=)`), any run's.
 WAITS_FOR_RUN_KEY = "waits_for_run"
@@ -70,6 +74,10 @@ CREATES_KEY = "creates"
 #: On a queued write that needs an earlier queued op first (T9.13, `ops/awaited.py`): ``{"op:<op id>": the slug
 #: it names that op's created id by, or None for order alone (a dataset's manifest)}``.
 AFTER_KEY = "after"
+#: On an op: another ref of the run than the one it is filed under (the petname typed or read for it, or the id read
+#: for a petname), which a later `probe run end` with Probe down finds its queued close by (`journal.set_typed_ref`,
+#: #6959). Never sent.
+TYPED_REF_KEY = "typed_ref"
 #: On a queued write the server reads as of when it was made (a use of `dataset:x` or `@latest`, or a registration
 #: whose `composition` names one; outbox T9.22): the refs of its `AFTER_KEY` that are registrations of that dataset
 #: queued here before it (`awaited.stamp_read_after`). It waits while one is queued or dead-lettered with no answer
@@ -166,6 +174,12 @@ class SentWrite:
 def is_http_op(op: Any) -> bool:
     """Whether ``op`` is one HTTP request, keyed or not (kind `http` or `keyed_http`)."""
     return isinstance(op, dict) and op.get("kind") in ("http", KEYED_HTTP)
+
+
+def is_unfinished_rename(op: dict) -> bool:
+    """Whether a stopped `probe outbox rename` still owns this dead letter (`RENAME_PENDING_KEY`). Not once it may
+    have reached Probe since (an older CLI requeued it): it is an ordinary letter again, auto-retried as one."""
+    return isinstance(op.get(RENAME_PENDING_KEY), str) and FIRST_SENT_KEY not in op and KEY_EXPIRED_KEY not in op
 DELIVERY_NAMESPACE = "delivery-v1"
 #: Where a client that stamps its credential (#2035) queues, one directory per credential
 #: fingerprint: `<outbox>/credential-v1/<fingerprint>/`. No earlier release looks here, so
@@ -262,6 +276,56 @@ def _is_run_close(op: dict) -> bool:
         # A hand-edited or corrupt status (a list) is not a close, never a crash of every pass.
         return isinstance(status, str) and status in _TERMINAL_RUN_STATUSES
     return op.get("method") == "POST" and write is routes.WriteOp.WRITER_RELEASE
+
+
+#: The run's status a stale-writer 409 names (server: `app/runs/api/patch.py`, `deferred_close.save_status_close`).
+STALE_RUN_STATUS_KEY = "run_status"
+
+
+#: A close's fields its run already reflects once it ended with that status: the status and end (B4c's
+#: `remove_close` drops them too), the epoch, and the tags the draining beacon read off the server to restore.
+_REPEATED_CLOSE_FIELDS = frozenset({"status", "ended_at", "write_epoch", "tags", "summary", "summary_metrics"})
+#: `probe_finish` keys beyond a close's own facts (`CLOSE_FACT_KEYS`) that count no loss.
+_LOSSLESS_FINISH_KEYS = frozenset({"direct_sends"})
+#: `probe_finish` loss counts (`close._count_close_accounting`): a zero or empty one counts no loss. Any other key, whatever
+#: its value, is something new and keeps the report (review L1 of #7021: `all_delivered: False` is a loss).
+_LOSS_COUNT_KEYS = frozenset({"dropped_writes", "dead_lettered", "set_aside", "losses"})
+
+
+def is_repeated_close(op: dict, exc: BaseException) -> bool:
+    """Whether ``op`` is a past attempt's run close the server already holds: refused as superseded, its 409 naming
+    the run's status, and that status the one ``op`` sends (closing follow-ups T3). Not a lease release (no status),
+    nor any 409 from a server that names no status, nor a close carrying more (`_is_bare_close`)."""
+    if not _is_run_close(op) or not errors.names_stale_write_epoch(exc):
+        return False
+    detail = getattr(exc, "detail", None)
+    run_status = detail.get(STALE_RUN_STATUS_KEY) if isinstance(detail, dict) else None
+    body = op.get("body")
+    return (
+        isinstance(run_status, str)
+        and isinstance(body, dict)
+        and body.get("status") == run_status
+        and _is_bare_close(body)
+    )
+
+
+def _is_bare_close(body: dict) -> bool:
+    """Whether a close carries only its end: no person-chosen end, no summary metric, no loss count, no other field.
+    Mirrors the server's repeat rule (`deferred_close.is_repeated_close`, which lands every other field)."""
+    from probe.sdk.run.summary import CLOSE_FACT_KEYS, FINISH_KEY
+
+    if body.get("ended_at_named") or not set(body) <= _REPEATED_CLOSE_FIELDS:
+        return False
+    lossless = CLOSE_FACT_KEYS | _LOSSLESS_FINISH_KEYS
+    for field in ("summary_metrics", "summary"):
+        summary = body.get(field) or {}
+        finish = (summary.get(FINISH_KEY) or {}) if isinstance(summary, dict) else None
+        if not isinstance(summary, dict) or set(summary) - {FINISH_KEY} or not isinstance(finish, dict):
+            return False
+        for key, value in finish.items():
+            if key not in lossless and (key not in _LOSS_COUNT_KEYS or value):
+                return False
+    return True
 
 
 def _write_epoch_of(op: dict) -> int | None:

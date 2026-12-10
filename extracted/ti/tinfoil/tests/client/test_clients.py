@@ -17,8 +17,10 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PublicKey
 from ehbp import ServerIdentity
-from ehbp.protocol import KEYS_MEDIA_TYPE, KEYS_PATH
+from ehbp.protocol import ENCAPSULATED_KEY_HEADER, KEYS_MEDIA_TYPE, KEYS_PATH
 
 from tests import document_builder
 from tests.client.helpers import (
@@ -45,12 +47,15 @@ from tinfoil._clients import (
 from tinfoil._ehbp import NO_HYBRID_KEM
 from tinfoil._errors import AttestationError, ConfigurationError, NetworkError, TinfoilError
 from tinfoil._gateway import Catalog, CatalogEntry, ModelPin, ReplicaVerification, rank
+from tinfoil._keys import is_key_rejection
 from tinfoil._tls import PinnedTransport
 from tinfoil._transport import CLIENT_CLOSED
 from tinfoil._trust import AuthorizedBy, EitherPin, EmbeddedConfig, ProjectPin, RepoPin, SignedBy, Trust
 from tinfoil._types import EHBP
 from tinfoil.verifier import (
+    CRYPTO_MATERIAL_ID_HPKE_PQ,
     KEY_MLKEM768_X25519_HPKE_V1_FORMAT,
+    KEY_X25519_HPKE_V1_FORMAT,
     LAYER_PROVENANCE,
     CryptoMaterialItem,
     EndorsedArtifacts,
@@ -61,11 +66,14 @@ from tinfoil.verifier import (
     VerifiedFacts,
     Verifier,
 )
+from tinfoil.verifier._document.collateral.collateral import FORMAT_V2, FORMAT_V3
 
 Handler = Callable[[httpx.Request], httpx.Response]
 ATTESTATION_PATH = "/.well-known/tinfoil-attestation"
-PINS = {"m": ModelPin("tinfoilsh/m")}
+PINS = {"m": ModelPin(project="tinfoil-inference/m")}
 """Pins the model that the gateway tests' catalogs list."""
+REPO_PIN_DEPRECATED = pytest.mark.filterwarnings("ignore:ModelPin.repo is deprecated:DeprecationWarning")
+"""Marks a test of the deprecated repository pins."""
 REJECT = b"reject:"
 """Begins the document that the router endpoint serves for a router whose verification fails."""
 
@@ -511,13 +519,15 @@ class TestGatewayClient:
             {"url": "https://gateway.example/v1/?x=1"},
             {"url": "https://gateway.example/v1/#f"},
             {"url": "/v1/"},
-            {"model_pins": {"m": ModelPin("acme/m")}},
-            {"model_pins": {"m": ModelPin("tinfoilsh/m@")}},
+            {"model_pins": {"m": ModelPin(project="acme/m")}},
+            {"model_pins": {"m": ModelPin(project="tinfoilsh/m")}},
+            {"model_pins": {"m": ModelPin(project="tinfoil-inference/m@")}},
+            {"model_pins": {"m": ModelPin()}},
             {"policy": bad_policy()},
             {"policy": "strict"},
-            {"model_pins": {"m": ModelPin("tinfoilsh/m", bad_policy())}},
-            {"model_pins": {"m": "tinfoilsh/m"}},
-            {"model_pins": {"m": ModelPin("tinfoilsh/m", Policy())}, "policy": bad_policy()},
+            {"model_pins": {"m": ModelPin(project="tinfoil-inference/m", policy=bad_policy())}},
+            {"model_pins": {"m": "tinfoil-inference/m"}},
+            {"model_pins": {"m": ModelPin(project="tinfoil-inference/m", policy=Policy())}, "policy": bad_policy()},
         ],
     )
     def test_rejects_invalid_options(self, network: Network, options: dict[str, object]) -> None:
@@ -542,7 +552,7 @@ class TestGatewayClient:
         with pytest.raises(NetworkError):
             GatewayHTTPClient(model_pins=PINS, url="https://gateway.example/")
         assert network.hosts() == ["gateway.example"]
-        network.handler = lambda _: response(200, b'{"m": {"repo": "tinfoilsh/m", "hosts": ["a.example"]}}')
+        network.handler = lambda _: response(200, b'{"m": {"project": "tinfoil-inference/m", "hosts": ["a.example"]}}')
         client = GatewayHTTPClient(model_pins=PINS, url="https://gateway.example")
         assert client.base_url == "https://gateway.example/"
         assert client.models() == ["m"]
@@ -570,7 +580,7 @@ class TestGatewayClient:
 
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url) == root + "catalog":
-                return response(200, b'{"m": {"repo": "tinfoilsh/m", "hosts": ["replica.example"]}}')
+                return response(200, b'{"m": {"project": "tinfoil-inference/m", "hosts": ["replica.example"]}}')
             raise NetworkError("no replica in this test")
 
         network.handler = handler
@@ -600,13 +610,16 @@ class TestGatewayClient:
 
     def test_serves_pinned_models_without_network(self, network: Network) -> None:
         entries: Catalog = {
-            "pinned": CatalogEntry("tinfoilsh/pinned", ("a.example",)),
+            "pinned": CatalogEntry(project="tinfoil-inference/pinned", hosts=("a.example",)),
             "unpinned": CatalogEntry("tinfoilsh/unpinned", ("b.example",)),
             "project": CatalogEntry(project="tinfoil-inference/project", hosts=("c.example",)),
         }
         client = GatewayHTTPClient(
             catalog=lambda: entries,
-            model_pins={"pinned": ModelPin("tinfoilsh/pinned@v1"), "absent": ModelPin("tinfoilsh/absent")},
+            model_pins={
+                "pinned": ModelPin(project="tinfoil-inference/pinned@v1"),
+                "absent": ModelPin(project="tinfoil-inference/absent"),
+            },
             user_cache_secret="test-secret",
         )
         assert client.base_url == "https://inference-gateway.tinfoil.sh/"
@@ -623,16 +636,15 @@ class TestGatewayClient:
         client.close()
 
     def test_verifies_a_replica_through_the_gateway(self, network: Network) -> None:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
         network.serve("replica.example")
         client = GatewayHTTPClient(
             model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
         )
         verified = facts_of(client.ensure_verified("m"))
         assert verified.code_tag == "replica.example"
-        assert network.pins == [Pin(repo="tinfoilsh/m", project="tinfoilsh/m")], (
-            "a model reference is pinned in both namespaces"
-        )
+        assert network.pins == [Pin(project="tinfoil-inference/m")], "a model pin names its project only"
+        assert [v.reference for v in client.replicas()] == ["tinfoil-inference/m"]
         fetched = network.requests[-1]
         assert fetched.url.host == "gateway.example", "attestation is fetched through the gateway"
         assert fetched.url.params["enclave"] == "replica.example"
@@ -640,6 +652,200 @@ class TestGatewayClient:
         client.close()
         with pytest.raises(ConfigurationError, match="closed"):
             client.models()
+
+    @REPO_PIN_DEPRECATED
+    @pytest.mark.parametrize(
+        ("collateral", "want"),
+        [
+            # A registry project named like the pinned repository has an unrelated owner.
+            (FORMAT_V3, "only a GitHub repository is pinned"),
+            # The pinned repository's own collateral satisfies the pin and reaches its reference values, which
+            # this document lacks.
+            (FORMAT_V2, "sigstore-code/v1 reference-values entry"),
+        ],
+    )
+    def test_a_pinned_model_is_verified_against_its_repository_only(
+        self, network: Network, monkeypatch: pytest.MonkeyPatch, collateral: str, want: str
+    ) -> None:
+        def verify(self: Verifier, doc: bytes, nonce: bytes, pin: Pin) -> VerificationReport:
+            network.pins.append(pin)
+            _, document = document_builder.build(nonce, collateral_format=collateral, collateral_entries=[])
+            return _REAL_VERIFY(Verifier(), document, nonce, pin)
+
+        monkeypatch.setattr(Verifier, "verify_v3", verify)
+        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",), "tinfoil-inference/m")}
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins={"m": ModelPin("tinfoilsh/m")},
+            url="https://gateway.example/",
+            catalog=lambda: entries,
+            user_cache_secret="s",
+        )
+        with pytest.raises(AttestationError) as rejected:
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert isinstance(rejected.value.__cause__, VerificationError)
+        assert rejected.value.__cause__.layer == LAYER_PROVENANCE
+        assert re.search(want, str(rejected.value.__cause__)), rejected.value.__cause__
+        assert set(network.pins) == {Pin(repo="tinfoilsh/m")}, "every attempt pins the repository only"
+        assert not any(r.url.path.endswith("/chat/completions") for r in network.requests), "the body is not sent"
+        client.close()
+
+    @pytest.mark.parametrize(
+        ("collateral", "want"),
+        [
+            # A GitHub repository named like the pinned project has an unrelated owner.
+            (FORMAT_V2, "only a registry project is pinned"),
+            # The pinned project's own collateral satisfies the pin and reaches its config, which this document
+            # lacks.
+            (FORMAT_V3, "no 'tinfoil-config' reference-values entry"),
+        ],
+    )
+    def test_a_project_pin_is_verified_against_its_project_only(
+        self, network: Network, monkeypatch: pytest.MonkeyPatch, collateral: str, want: str
+    ) -> None:
+        def verify(self: Verifier, doc: bytes, nonce: bytes, pin: Pin) -> VerificationReport:
+            network.pins.append(pin)
+            _, document = document_builder.build(nonce, collateral_format=collateral, collateral_entries=[])
+            return _REAL_VERIFY(Verifier(), document, nonce, pin)
+
+        monkeypatch.setattr(Verifier, "verify_v3", verify)
+        entries: Catalog = {"m": CatalogEntry("tinfoil-inference/m", ("replica.example",), "tinfoil-inference/m")}
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
+        )
+        with pytest.raises(AttestationError) as rejected:
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert isinstance(rejected.value.__cause__, VerificationError)
+        assert rejected.value.__cause__.layer == LAYER_PROVENANCE
+        assert re.search(want, str(rejected.value.__cause__)), rejected.value.__cause__
+        assert set(network.pins) == {Pin(project="tinfoil-inference/m")}, "every attempt pins the project only"
+        assert not any(r.url.path.endswith("/chat/completions") for r in network.requests), "the body is not sent"
+        client.close()
+
+    def test_a_project_pin_is_verified_against_its_complete_reference(
+        self, network: Network, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The verifier receives the pinned revision and digest; one that the replica's config doesn't match fails
+        verification, and the request body is not sent."""
+        pinned = "tinfoil-inference/m@v1@sha256:" + "ab" * 32
+        served = {"replica.example": pinned}
+
+        def verify(self: Verifier, doc: bytes, nonce: bytes, pin: Pin) -> VerificationReport:
+            if pin.project != served[doc.decode()]:
+                network.pins.append(pin)
+                raise VerificationError(LAYER_PROVENANCE, "config revision or digest differs from the pin")
+            return network.verify(doc, nonce, pin)
+
+        monkeypatch.setattr(Verifier, "verify_v3", verify)
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
+        network.serve("replica.example")
+        policy = Policy(freshness_max_age=timedelta(hours=1))
+        client = GatewayHTTPClient(
+            model_pins={"m": ModelPin(project=pinned, policy=policy)},
+            url="https://gateway.example/",
+            catalog=lambda: entries,
+            user_cache_secret="s",
+        )
+        client.ensure_verified("m")
+        assert network.pins == [Pin(project=pinned)], "the complete reference is pinned"
+        [replica] = client.replicas()
+        assert replica.reference == pinned
+        client.close()
+
+        network.pins, network.requests = [], []
+        served["replica.example"] = "tinfoil-inference/m@v2@sha256:" + "cd" * 32
+        client = GatewayHTTPClient(
+            model_pins={"m": ModelPin(project=pinned)},
+            url="https://gateway.example/",
+            catalog=lambda: entries,
+            user_cache_secret="s",
+        )
+        with pytest.raises(AttestationError, match="differs from the pin"):
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert set(network.pins) == {Pin(project=pinned)}
+        assert not any(r.url.path.endswith("/chat/completions") for r in network.requests), "the body is not sent"
+        client.close()
+
+    def test_a_project_pin_whose_entry_names_only_a_repository_contacts_nothing(self, network: Network) -> None:
+        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
+        )
+        assert client.models() == []
+        with pytest.raises(ConfigurationError, match='model "m" has no valid bare tinfoil-inference/ project'):
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        with pytest.raises(ConfigurationError, match='model "m" has no valid bare tinfoil-inference/ project'):
+            client.ensure_verified("m")
+        assert network.requests == [], "no replica is contacted"
+        assert client.replicas() == []
+        client.close()
+
+    def test_a_catalog_project_that_differs_from_the_pin_uses_no_cached_replica(self, network: Network) -> None:
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
+        )
+        network.handler = network.ehbp.handle
+        client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert [v.host for v in client.replicas()] == ["replica.example"], "the replica is cached"
+        entries = {"m": CatalogEntry(project="tinfoil-inference/other", hosts=("replica.example",))}
+        network.requests = []
+        want = 'model "m": expected project "tinfoil-inference/m", gateway offered "tinfoil-inference/other"'
+        with pytest.raises(AttestationError, match=want):
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        with pytest.raises(AttestationError, match=want):
+            client.ensure_verified("m")
+        assert network.requests == [], "no evidence is fetched and no body is sent"
+        client.close()
+
+    def test_a_project_pin_and_an_unpinned_model_of_one_project_are_verified_independently(
+        self, network: Network
+    ) -> None:
+        entries: Catalog = {
+            "pinned": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",)),
+            "unpinned": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",)),
+        }
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins={
+                "pinned": ModelPin(project="tinfoil-inference/m", policy=Policy(freshness_max_age=timedelta(hours=1)))
+            },
+            url="https://gateway.example/",
+            catalog=lambda: entries,
+            user_cache_secret="s",
+        )
+        client.ensure_verified("pinned")
+        client.ensure_verified("unpinned")
+        assert network.pins == [Pin(project="tinfoil-inference/m")] * 2, "each is verified on its own"
+        assert sorted((v.host, v.reference, v.pinned_model) for v in client.replicas()) == [
+            ("replica.example", "tinfoil-inference/m", "pinned"),
+            ("replica.example", "tinfoil-inference/m", "unpinned"),
+        ]
+        client.close()
+
+    @REPO_PIN_DEPRECATED
+    def test_a_repository_pin_still_serves_its_model(self, network: Network) -> None:
+        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",), "tinfoil-inference/m")}
+        network.serve("replica.example")
+        client = GatewayHTTPClient(
+            model_pins={"m": ModelPin("tinfoilsh/m")},
+            url="https://gateway.example/",
+            catalog=lambda: entries,
+            user_cache_secret="s",
+        )
+        network.handler = network.ehbp.handle
+        client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert network.pins == [Pin(repo="tinfoilsh/m")], "the entry's project is not used"
+        assert [v.reference for v in client.replicas()] == ["tinfoilsh/m"]
+        entries = {"m": CatalogEntry("tinfoilsh/other", ("replica.example",))}
+        network.requests = []
+        with pytest.raises(AttestationError, match='expected repository "tinfoilsh/m", gateway offered'):
+            client.http_client.post(client.base_url + "chat/completions", json={"model": "m"})
+        assert network.requests == [], "no evidence is fetched and no body is sent"
+        client.close()
 
     def test_verifies_an_unpinned_model_against_its_catalog_project(self, network: Network) -> None:
         entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
@@ -651,7 +857,7 @@ class TestGatewayClient:
         client.close()
 
     def test_failed_refresh_discards_the_replicas_verification(self, network: Network) -> None:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
         first = network.serve("replica.example", deadline=datetime.now(UTC) + timedelta(seconds=0.2))
         client = GatewayHTTPClient(
             model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
@@ -726,7 +932,7 @@ async def test_async_clients(network: Network) -> None:
     assert router.enclave == "router.example"
     await router.close()
 
-    entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+    entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
     network.serve("replica.example")
     entries = {**entries, "unpinned": CatalogEntry("tinfoilsh/unpinned", ("unpinned.example",))}
     requests = len(network.requests)
@@ -945,7 +1151,7 @@ class TestVerificationReports:
         client.close()
 
     def test_a_gateway_keeps_each_replicas_last_attempt(self, network: Network) -> None:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("a.example", "b.example"))}
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("a.example", "b.example"))}
         network.documents["a.example"] = NetworkError("a.example is down")
         network.documents["b.example"] = NetworkError("b.example is down")
         attempts = Attempts()
@@ -1086,7 +1292,7 @@ async def test_async_clients_report_every_attempt(network: Network, monkeypatch:
     assert last_facts(router) is chosen
     await router.close()
 
-    entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+    entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
     network.serve("replica.example")
     replicas = Attempts()
     gateway = await AsyncGatewayHTTPClient.create(
@@ -1141,7 +1347,10 @@ class TestGatewayReverify:
     HOSTS = ("a.example", "b.example")
 
     def gateway(self, network: Network) -> tuple[GatewayHTTPClient, list[str]]:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", self.HOSTS), "other": CatalogEntry("tinfoilsh/o", ("o",))}
+        entries: Catalog = {
+            "m": CatalogEntry(project="tinfoil-inference/m", hosts=self.HOSTS),
+            "other": CatalogEntry("tinfoilsh/o", ("o",)),
+        }
         order = list(rank(self.HOSTS, "m", ""))
         for host in order:
             network.serve(host, tag=f"{host}#1")
@@ -1207,7 +1416,7 @@ class TestGatewayReverify:
         client.close()
 
     def test_a_replicas_current_verification_expires(self, network: Network) -> None:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("replica.example",))}
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("replica.example",))}
         first = network.serve("replica.example", deadline=datetime.now(UTC) + timedelta(seconds=0.1))
         client = GatewayHTTPClient(
             model_pins=PINS, url="https://gateway.example/", catalog=lambda: entries, user_cache_secret="s"
@@ -1225,7 +1434,7 @@ class TestGatewayReverify:
 @pytest.mark.asyncio
 async def test_async_gateway_reverify(network: Network) -> None:
     hosts = ("a.example", "b.example")
-    entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", hosts)}
+    entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=hosts)}
     order = list(rank(hosts, "m", ""))
     for host in order:
         network.serve(host, tag=f"{host}#1")
@@ -1328,7 +1537,7 @@ class TestReportHost:
         client.close()
 
     def test_a_gateways_reports_name_each_replica(self, network: Network) -> None:
-        entries: Catalog = {"m": CatalogEntry("tinfoilsh/m", ("a.example", "b.example"))}
+        entries: Catalog = {"m": CatalogEntry(project="tinfoil-inference/m", hosts=("a.example", "b.example"))}
         order = list(rank(("a.example", "b.example"), "m", ""))
         network.documents[order[0]] = AttestationError("document fails verification")
         network.serve(order[1])
@@ -1369,7 +1578,7 @@ async def test_async_gateway_joins_its_endpoints_under_its_url(network: Network)
 
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == root + "catalog":
-            return response(200, b'{"m": {"repo": "tinfoilsh/m", "hosts": ["replica.example"]}}')
+            return response(200, b'{"m": {"project": "tinfoil-inference/m", "hosts": ["replica.example"]}}')
         raise NetworkError("no replica in this test")
 
     network.handler = handler
@@ -1491,3 +1700,167 @@ class TestHPKEKeyFormats:
         assert hybrid.plaintexts == []
         assert client.current_verification() is not None
         client.close()
+
+
+class TestHPKEPQItem:
+    """The optional ``hpke-pq`` item: EHBP seals to it where MLKEM768-X25519 is available and to the ``hpke`` key
+    otherwise, and an ``hpke-pq`` key that fails its checks never falls back to the ``hpke`` key."""
+
+    @staticmethod
+    def serve_both(network: Network, pq_key: str | None = None) -> tuple[EHBPServer, EHBPServer | None]:
+        """Serves a document with an X25519 ``hpke`` item and an ``hpke-pq`` item, and makes the enclave a server
+        that holds both keys and opens a body sealed to either, choosing the key by the length of the encapsulated
+        key. ``pq_key`` replaces the ``hpke-pq`` key, and the enclave then holds only the X25519 key. The enclave
+        also answers key discovery with an X25519 config, which a client must not consult."""
+        legacy = network.ehbp
+        hybrid = EHBPServer(hybrid=True) if pq_key is None else None
+        document = network.serve("enclave.example", hpke=legacy.public_key_hex)
+        pq = hybrid.public_key_hex if hybrid is not None else pq_key
+        assert pq is not None
+        item = CryptoMaterialItem(CRYPTO_MATERIAL_ID_HPKE_PQ, KEY_MLKEM768_X25519_HPKE_V1_FORMAT, pq)
+        network.documents["enclave.example"] = dataclasses.replace(
+            document, crypto_material=(*document.crypto_material, item)
+        )
+        config = ServerIdentity.from_public_key_hex(legacy.public_key_hex).marshal_public_config()
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path == KEYS_PATH:
+                return response(200, config, {"Content-Type": KEYS_MEDIA_TYPE})
+            enc = request.headers.get(ENCAPSULATED_KEY_HEADER, "")
+            if hybrid is not None and len(enc) == 2 * 1120:
+                return hybrid.handle(request)
+            return legacy.handle(request)
+
+        network.handler = handle
+        return legacy, hybrid
+
+    @requires_mlkem
+    def test_both_items_seal_to_the_hpke_pq_key(self, network: Network) -> None:
+        legacy, hybrid = self.serve_both(network)
+        assert hybrid is not None
+        with EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP()) as client:
+            facts = facts_of(client.ensure_verified())
+            assert facts.hpke_pq_public_key == hybrid.public_key_hex
+            assert facts.hpke_public_key == legacy.public_key_hex
+            assert client.http_client.post("https://enclave.example/v1/x", content=b"hi").content == b"echo:hi"
+        assert [len(enc) for enc in hybrid.encapsulated_keys] == [1120], "kem_id 0x647a: sealed to the hpke-pq key"
+        assert legacy.encapsulated_keys == []
+        assert all(r.url.path != KEYS_PATH for r in network.requests), "key discovery is not consulted"
+
+    @requires_mlkem
+    @pytest.mark.asyncio
+    async def test_async_both_items_seal_to_the_hpke_pq_key(self, network: Network) -> None:
+        legacy, hybrid = self.serve_both(network)
+        assert hybrid is not None
+        async with await AsyncEnclaveHTTPClient.create(
+            "enclave.example", RepoPin("org/repo"), transport=EHBP()
+        ) as client:
+            assert (await client.http_client.post("https://enclave.example/v1/x", content=b"hi")).content == b"echo:hi"
+        assert [len(enc) for enc in hybrid.encapsulated_keys] == [1120]
+        assert legacy.encapsulated_keys == []
+
+    def test_without_mlkem768_x25519_both_items_seal_to_the_hpke_key(
+        self, network: Network, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without ML-KEM, the hpke-pq key is ignored, not checked, and the X25519 hpke key is used. The hpke-pq
+        key here is arbitrary bytes, which a client that sealed to it or checked it would refuse."""
+        monkeypatch.setattr(_transport, "hybrid_kem_supported", lambda: False)
+        legacy, _ = self.serve_both(network, pq_key="ff" * 1216)
+        with EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP()) as client:
+            assert client.http_client.post("https://enclave.example/v1/x", content=b"hi").content == b"echo:hi"
+            assert facts_of(client.ensure_verified()).hpke_pq_public_key == "ff" * 1216, "the item is preserved"
+        assert [len(enc) for enc in legacy.encapsulated_keys] == [32], "kem_id 0x0020: sealed to the hpke key"
+        assert all(r.url.path != KEYS_PATH for r in network.requests)
+
+    @requires_mlkem
+    def test_hpke_pq_key_failing_the_mlkem_check_doesnt_fall_back(self, network: Network) -> None:
+        raw = bytearray(bytes.fromhex(EHBPServer(hybrid=True).public_key_hex))
+        raw[1150] |= 0xF0  # the last ML-KEM-768 coefficient becomes 4095, at or above q = 3329
+        raw[1151] = 0xFF
+        legacy, _ = self.serve_both(network, pq_key=raw.hex())
+        with pytest.raises(AttestationError, match="HPKE public key"):
+            EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP())
+        assert {r.url.path for r in network.requests} == {ATTESTATION_PATH}, "only attestation was fetched"
+        assert legacy.encapsulated_keys == [], "nothing was sealed to the hpke key instead"
+
+    @pytest.mark.parametrize("transport", [None, EHBP()], ids=["tls", "ehbp"])
+    @pytest.mark.parametrize(
+        ("pq_format", "pq_key", "message"),
+        [
+            (KEY_X25519_HPKE_V1_FORMAT, "01" * 32, '"hpke-pq" has format "https://tinfoil.sh/key/x25519-hpke/v1"'),
+            ("https://example.com/key/v9", "01" * 32, '"hpke-pq" has format "https://example.com/key/v9"'),
+        ],
+        ids=["x25519", "unknown"],
+    )
+    def test_hpke_pq_item_in_another_format_is_an_attestation_error(
+        self, network: Network, transport: EHBP | None, pq_format: str, pq_key: str, message: str
+    ) -> None:
+        document = network.serve("enclave.example")
+        item = CryptoMaterialItem(CRYPTO_MATERIAL_ID_HPKE_PQ, pq_format, pq_key)
+        network.documents["enclave.example"] = dataclasses.replace(
+            document, crypto_material=(*document.crypto_material, item)
+        )
+        with pytest.raises(AttestationError, match=re.escape(message)):
+            EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=transport)
+
+    @pytest.mark.parametrize("with_pq", [False, True], ids=["tls-only", "hpke-pq-only"])
+    def test_a_document_without_an_hpke_item_fails_only_under_ehbp(self, network: Network, with_pq: bool) -> None:
+        document = network.serve("enclave.example")
+        items = tuple(item for item in document.crypto_material if item.id != "hpke")
+        if with_pq:
+            items += (CryptoMaterialItem(CRYPTO_MATERIAL_ID_HPKE_PQ, KEY_MLKEM768_X25519_HPKE_V1_FORMAT, "ff" * 1216),)
+        network.documents["enclave.example"] = dataclasses.replace(document, crypto_material=items)
+        with EnclaveHTTPClient("enclave.example", RepoPin("org/repo")) as tls:
+            assert facts_of(tls.ensure_verified()).hpke_public_key is None, "the TLS transport needs no HPKE key"
+        network.requests = []
+        with pytest.raises(AttestationError, match='endorses no "hpke" key'):
+            EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP())
+        assert {r.url.path for r in network.requests} == {ATTESTATION_PATH}, "nothing but attestation is sent"
+
+    def test_mlkem_refused_at_runtime_is_a_configuration_error_without_fallback(
+        self, network: Network, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An OpenSSL that was built with ML-KEM can still refuse it at runtime, for example under a FIPS-only
+        provider: loading the hpke-pq key then raises UnsupportedAlgorithm. Every EHBP request is a
+        ConfigurationError, nothing is sent, the enclave isn't verified again and the hpke key isn't used."""
+        monkeypatch.setattr(_transport, "hybrid_kem_supported", lambda: True)
+
+        def refuse(_: bytes) -> None:
+            raise UnsupportedAlgorithm("ML-KEM is not available under this provider")
+
+        monkeypatch.setattr(MLKEM768PublicKey, "from_public_bytes", staticmethod(refuse))
+        legacy, _ = self.serve_both(network, pq_key="ff" * 1216)
+        client = EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP())
+        assert network.hosts() == ["enclave.example"], "the document verifies once"
+        for _ in range(2):
+            with pytest.raises(ConfigurationError, match=re.escape(NO_HYBRID_KEM)):
+                client.http_client.post("https://enclave.example/v1/x", content=b"hi")
+        assert network.requests == [], "nothing is sent and the enclave isn't verified again"
+        assert legacy.encapsulated_keys == [], "nothing is sealed to the hpke key instead"
+        assert client.current_verification() is not None
+        client.close()
+
+    @requires_mlkem
+    def test_a_rejected_hpke_pq_request_never_falls_back_to_the_hpke_key(self, network: Network) -> None:
+        """An enclave that answers every body sealed to the hpke-pq key with a key configuration mismatch: the
+        client verifies again and replays once, sealed to the hpke-pq key each time, and the request fails. No
+        attempt is sealed with kem_id 0x0020."""
+        legacy, hybrid = self.serve_both(network)
+        assert hybrid is not None
+        served = network.handler
+        hybrid_encs: list[int] = []
+
+        def reject_hybrid(request: httpx.Request) -> httpx.Response:
+            enc = request.headers.get(ENCAPSULATED_KEY_HEADER, "")
+            if len(enc) == 2 * 1120:
+                hybrid_encs.append(len(enc) // 2)
+                hybrid.rotated = True
+            return served(request)
+
+        network.handler = reject_hybrid
+        with EnclaveHTTPClient("enclave.example", RepoPin("org/repo"), transport=EHBP()) as client:
+            with pytest.raises(AttestationError) as err:
+                client.http_client.post("https://enclave.example/v1/x", content=b"hi")
+            assert is_key_rejection(err.value)
+        assert hybrid_encs == [1120, 1120], "the first attempt and its one replay, both sealed to the hpke-pq key"
+        assert legacy.encapsulated_keys == [], "no attempt is sealed with kem_id 0x0020"

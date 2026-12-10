@@ -95,7 +95,10 @@ class DashboardPublisher:
         }
         try:
             try:
-                result = self.run.log_artifact(name, path=str(path), strict=True, sync=True, **fields)
+                from probe.sdk.guard import raise_to_caller
+
+                with raise_to_caller("a dashboard file"):  # Probe not answering stages it in the outbox below
+                    result = self.run.log_artifact(name, path=str(path), strict=True, sync=True, **fields)
             except Exception as exc:
                 # Probe did not answer: the outbox copies the bytes and the cursor moves on (outbox T9.10, A20).
                 # A refusal, or no room to stage, raises as before: no pointer row, and the cursor stays.

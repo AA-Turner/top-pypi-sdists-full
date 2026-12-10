@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mistralai-vibe-harness
-Version: 0.1.39
+Version: 0.1.40
 Requires-Dist: httpx>=0.27
 Requires-Dist: jsonpatch>=1.33,<2
 Requires-Dist: mcp>=1.30.0,!=2.0.*,!=2.1.*,!=2.2.*,<3

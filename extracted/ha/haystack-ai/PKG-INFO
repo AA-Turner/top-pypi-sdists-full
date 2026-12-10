@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: haystack-ai
-Version: 3.5.0
+Version: 3.6.0
 Summary: LLM framework to build customizable, production-ready LLM applications. Connect components (models, vector DBs, file converters) to pipelines or agents that can interact with your data.
 Project-URL: CI: GitHub, https://github.com/deepset-ai/haystack/actions
 Project-URL: Docs: RTD, https://haystack.deepset.ai/overview/intro
@@ -39,6 +39,7 @@ Requires-Dist: networkx
 Requires-Dist: numpy
 Requires-Dist: openai>=3.26.0
 Requires-Dist: posthog!=3.12.0
+Requires-Dist: pydantic-core
 Requires-Dist: pydantic>=2.12.0
 Requires-Dist: pydantic>=2.14.0; python_version >= '3.15'
 Requires-Dist: python-dateutil
@@ -48,7 +49,7 @@ Requires-Dist: tqdm
 Description-Content-Type: text/markdown
 
 <div align="center">
-  <a href="https://haystack.deepset.ai/"><img src="https://raw.githubusercontent.com/deepset-ai/haystack/main/images/banner.png" alt="Blue banner with the Haystack logo and the text ‘haystack by deepset – The Open Source AI Framework for Production Ready RAG & Agents’ surrounded by abstract icons representing search, documents, agents, pipelines, and cloud systems."></a>
+  <a href="https://haystack-wrapped.deepset.ai"><img src="https://raw.githubusercontent.com/deepset-ai/haystack/main/images/banner.png" alt="Haystack Wrapped banner: What kind of Haystack builder are you? Get your card at haystack-wrapped.deepset.ai, with three builder cards: Breakpoint Hunter, Agent Orchestrator and Context Engineer."></a>
 
 |         |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

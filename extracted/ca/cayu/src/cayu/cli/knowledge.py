@@ -4,31 +4,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from cayu.cli._knowledge_readers import (
-    MAX_KNOWLEDGE_PAGE,
-    ApiKnowledgeReader,
-    KnowledgeListRequest,
-    KnowledgeReader,
-    open_store_knowledge_reader,
-)
+from cayu.cli._knowledge_readers import MAX_KNOWLEDGE_PAGE
 from cayu.cli._output import (
     add_output_options,
+    note,
     print_table,
     terminal_safe,
 )
 from cayu.cli._read_targets import ReadTarget, add_read_target_options, run_read_command
-from cayu.cli.session import _parse_labels, _redact_sensitive
 from cayu.knowledge.records import KnowledgeStatus
-from cayu.storage.knowledge_review import (
-    DEFAULT_KNOWLEDGE_CLUSTER_ENTRIES as DEFAULT_GROUPED_PROPOSALS,
-)
-from cayu.storage.knowledge_review import (
-    MAX_KNOWLEDGE_CLUSTER_ENTRIES as MAX_GROUPED_PROPOSALS,
-)
+from cayu.storage.knowledge_review import MAX_KNOWLEDGE_CLUSTER_ENTRIES as MAX_GROUPED_PROPOSALS
+
+if TYPE_CHECKING:
+    from cayu.cli._knowledge_readers import KnowledgeListRequest, KnowledgeReader
 
 CLI_SCHEMA_VERSION = "1"
 _PREVIEW_CHARS = 60
@@ -37,6 +30,10 @@ _LISTED_STATUSES = (KnowledgeStatus.ACTIVE, KnowledgeStatus.PENDING, KnowledgeSt
 
 def add_knowledge_parser(subparsers: Any) -> None:
     """Register the ``cayu knowledge`` command group."""
+
+    from cayu.storage.knowledge_review import (
+        DEFAULT_KNOWLEDGE_CLUSTER_ENTRIES as DEFAULT_GROUPED_PROPOSALS,
+    )
 
     knowledge = subparsers.add_parser(
         "knowledge",
@@ -171,6 +168,29 @@ def add_knowledge_parser(subparsers: Any) -> None:
     )
     add_parser.add_argument("--source-uri", help="Where the text comes from, recorded with it.")
     add_parser.add_argument(
+        "--basis",
+        action="append",
+        nargs="+",
+        default=[],
+        metavar=("KIND REFERENCE", "FINGERPRINT"),
+        help=(
+            "Something the entry rests on, so it can be rechecked: a kind (such as file, "
+            "symbol or reference_row), a reference, and optionally the version seen (a "
+            "commit, hash or updated-at value). Repeat for several, e.g. --basis file "
+            "src/billing/invoice.py 3f2a9c1d."
+            " Required when the agent's knowledge store requires a basis "
+            "(KnowledgeBasisRequirement)."
+        ),
+    )
+    add_parser.add_argument(
+        "--valid-until",
+        metavar="TIME",
+        help=(
+            "Until when the entry is expected to hold (ISO 8601 with a timezone). It isn't "
+            "hidden after it; it is rechecked."
+        ),
+    )
+    add_parser.add_argument(
         "--pending",
         action="store_true",
         help="Add it as a proposal for review instead of keeping it at once.",
@@ -207,8 +227,9 @@ def add_knowledge_parser(subparsers: Any) -> None:
         description=(
             "List knowledge entries with a short preview: an entry's title, or the start "
             "of its text when it has none. `--json` gives both, as `title` and "
-            "`text_preview` (the start of the text). `cayu knowledge show ENTRY_ID` "
-            "prints one with its text."
+            "`text_preview` (the start of the text). `--full` adds each entry's whole "
+            "text; `cayu knowledge show ENTRY_ID` prints one with its text, and "
+            "`cayu knowledge export` writes every entry with its text."
         ),
     )
     list_parser.add_argument(
@@ -242,6 +263,17 @@ def add_knowledge_parser(subparsers: Any) -> None:
     )
     list_parser.add_argument("--cursor", help="Continue from a listing's next_cursor.")
     list_parser.add_argument(
+        "--full",
+        action="store_true",
+        help=(
+            "Add each entry's whole text, redacted as `show` redacts it, with what it rests "
+            "on (basis, valid_until, last_confirmed_at) and expires_at. A page ends before "
+            "the entry whose text would take it past 1 MiB. From an Agent, one whose text "
+            "alone does is read from its detail route; a row whose text can't be read now "
+            "(changed since it was listed) comes with text_omitted."
+        ),
+    )
+    list_parser.add_argument(
         "--group",
         action="store_true",
         help=(
@@ -262,10 +294,55 @@ def add_knowledge_parser(subparsers: Any) -> None:
     add_read_target_options(list_parser)
     add_output_options(list_parser, formats=("table", "json", "jsonl"), default="table")
 
+    export = commands.add_parser(
+        "export",
+        help="Write every knowledge entry with its whole text, as JSON Lines.",
+        description=(
+            "Write the entries `cayu knowledge list --full` lists, every page of them, one "
+            "JSON document per line: id, revision, kind, title, labels, the whole text "
+            "(redacted as `show` redacts it), timestamps, what it rests on (basis, "
+            "valid_until, last_confirmed_at) and, for kept entries, lookups and "
+            "last_used_at. It reads what `list` and `show` read, with the same access. It "
+            "reads page by page, so an entry changed during the export may be missed. On a "
+            "failure it prints a JSON error on stderr and exits 1, and the output is "
+            "incomplete."
+        ),
+    )
+    export.add_argument(
+        "--status",
+        choices=tuple(status.value for status in _LISTED_STATUSES),
+        default=KnowledgeStatus.ACTIVE.value,
+        help="Kept (active, the default), pending proposals, or archived entries.",
+    )
+    export.add_argument("--namespace", help="Only entries in this namespace.")
+    export.add_argument(
+        "--kind",
+        action="append",
+        default=[],
+        help="Only entries of this kind; repeat for any of several kinds.",
+    )
+    export.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Only entries with this label; repeat to require several.",
+    )
+    add_read_target_options(export)
+    add_output_options(export, formats=("jsonl",), default="jsonl")
+
     show_parser = commands.add_parser(
         "show",
         help="Show one knowledge entry with its text.",
-        description="Show one knowledge entry, whatever its status, with its text and chunks.",
+        description=(
+            "Show one knowledge entry, whatever its status, with its text and chunks, when it "
+            "was last confirmed, and the open flags on its current revision (reason and when "
+            "raised; `cayu knowledge flags show ENTRY_ID` shows them in full)."
+            " last_confirmed_by says who or what made that confirmation: a person, the "
+            "registered checks (with the ids of those that passed; model when an agent's "
+            "recheck was one), or nothing when it was written with the revision or no one "
+            "was named."
+        ),
     )
     show_parser.add_argument("entry_id")
     add_read_target_options(show_parser)
@@ -304,8 +381,28 @@ def add_knowledge_parser(subparsers: Any) -> None:
     )
     add_output_options(check_parser, formats=("table", "json"), default="table")
 
+    from cayu.cli._knowledge_changes import add_knowledge_change_parser
+    from cayu.cli._knowledge_flags import add_knowledge_flag_parsers
+    from cayu.cli._knowledge_outcomes import add_knowledge_outcome_parsers
+
+    add_knowledge_flag_parsers(commands)
+    add_knowledge_outcome_parsers(commands)
+    add_knowledge_change_parser(commands)
+
 
 def run_knowledge(args: argparse.Namespace) -> int:
+    if args.knowledge_command in {"flags", "confirm", "edit"}:
+        from cayu.cli._knowledge_flags import run_knowledge_flags
+
+        return run_knowledge_flags(args)
+    if args.knowledge_command == "outcomes":
+        from cayu.cli._knowledge_outcomes import run_knowledge_outcomes
+
+        return run_knowledge_outcomes(args)
+    if args.knowledge_command == "changed":
+        from cayu.cli._knowledge_changes import run_knowledge_changed
+
+        return run_knowledge_changed(args)
     if args.knowledge_command == "drop-duplicates":
         from cayu.cli._knowledge_duplicates import run_drop_duplicates
 
@@ -319,6 +416,8 @@ def run_knowledge(args: argparse.Namespace) -> int:
         _run_knowledge_command,
         error_code="KNOWLEDGE_INSPECTION_FAILED",
         schema_version=CLI_SCHEMA_VERSION,
+        # An export's output is entries only, so its error goes beside it.
+        errors_on_stderr=args.knowledge_command == "export",
     )
 
 
@@ -329,6 +428,8 @@ async def _run_knowledge_command(args: argparse.Namespace, target: ReadTarget) -
     try:
         if args.knowledge_command == "list":
             return await _list_entries(args, reader)
+        if args.knowledge_command == "export":
+            return await _export_entries(args, reader)
         return await _show_entry(args, reader)
     finally:
         await reader.close()
@@ -336,6 +437,8 @@ async def _run_knowledge_command(args: argparse.Namespace, target: ReadTarget) -
 
 def open_knowledge_reader(target: ReadTarget) -> KnowledgeReader:
     """The knowledge reader for a resolved ``--sqlite``/``--postgres``/``--application``."""
+
+    from cayu.cli._knowledge_readers import ApiKnowledgeReader, open_store_knowledge_reader
 
     if target.server_url is not None:
         from cayu.cli._cloud_agent_api import CayuApi
@@ -362,20 +465,29 @@ def open_knowledge_reader(target: ReadTarget) -> KnowledgeReader:
     return ApiKnowledgeReader(api, source={"kind": "cayu_cloud", "application": target.application})
 
 
-async def _list_entries(args: argparse.Namespace, reader: KnowledgeReader) -> int:
-    if args.group:
-        return await _list_clusters(args, reader)
+def _list_request(args: argparse.Namespace, **page: Any) -> KnowledgeListRequest:
+    from cayu.cli._knowledge_readers import KnowledgeListRequest
+    from cayu.cli.session import _parse_labels
+
     namespace = None if args.namespace is None else args.namespace.strip() or None
-    kinds = tuple(dict.fromkeys(kind.strip() for kind in args.kind if kind.strip()))
+    return KnowledgeListRequest(
+        status=KnowledgeStatus(args.status),
+        namespace=namespace,
+        kinds=tuple(dict.fromkeys(kind.strip() for kind in args.kind if kind.strip())),
+        labels=_parse_labels(args.label),
+        **page,
+    )
+
+
+async def _list_entries(args: argparse.Namespace, reader: KnowledgeReader) -> int:
+    from cayu.cli.session import _redact_sensitive
+
+    if args.group:
+        if args.full:
+            raise ValueError("--group lists previews; it takes no --full.")
+        return await _list_clusters(args, reader)
     page = await reader.list_entries(
-        KnowledgeListRequest(
-            status=KnowledgeStatus(args.status),
-            namespace=namespace,
-            kinds=kinds,
-            labels=_parse_labels(args.label),
-            limit=args.limit,
-            cursor=args.cursor,
-        )
+        _list_request(args, limit=args.limit, cursor=args.cursor, text=args.full)
     )
     payload = _redact_sensitive(
         {
@@ -393,7 +505,9 @@ async def _list_entries(args: argparse.Namespace, reader: KnowledgeReader) -> in
         for entry in payload["entries"]:
             print(json.dumps(entry, ensure_ascii=False, sort_keys=True))
     else:
-        if payload["entries"]:
+        if payload["entries"] and args.full:
+            _print_full(payload["entries"])
+        elif payload["entries"]:
             print_table(
                 ("entry_id", "kind", "namespace", "labels", "updated_at", "preview"),
                 [_table_row(entry) for entry in payload["entries"]],
@@ -411,22 +525,69 @@ async def _list_entries(args: argparse.Namespace, reader: KnowledgeReader) -> in
     return 0
 
 
+def _print_full(entries: list[dict[str, Any]]) -> None:
+    """Each entry's heading line, then its whole text."""
+
+    for entry in entries:
+        heading = " ".join(
+            _display(entry.get(name)) for name in ("entry_id", "kind", "namespace", "labels")
+        )
+        title = entry.get("title")
+        print(terminal_safe(f"== {heading}" + (f" | {title}" if title else "")))
+        text = entry.get("text")
+        if isinstance(text, str):
+            print(terminal_safe(text, keep_lines=True))
+        else:
+            print(
+                f"(text not available here; `cayu knowledge show {_display(entry.get('entry_id'))}`)"
+            )
+        print()
+
+
+async def _export_entries(args: argparse.Namespace, reader: KnowledgeReader) -> int:
+    from cayu.cli.session import _redact_sensitive
+
+    """Every page of the listing, each entry with its text, one JSON line each."""
+
+    cursor: str | None = None
+    # Pages follow a cursor, so an entry edited during the export can come round again.
+    written: set[str] = set()
+    while True:
+        page = await reader.list_entries(
+            _list_request(args, limit=MAX_KNOWLEDGE_PAGE, cursor=cursor, text=True)
+        )
+        for entry in page.entries:
+            if entry["entry_id"] in written:
+                continue
+            if not isinstance(entry.get("text"), str):
+                # Changed since it was listed, or unreadable: an export never leaves text out.
+                raise ValueError(
+                    f"Couldn't read the text of knowledge entry {entry['entry_id']}; it may "
+                    "have changed during the export. Run the export again."
+                )
+            written.add(entry["entry_id"])
+            row = {key: value for key, value in entry.items() if key != "text_preview"}
+            print(json.dumps(_redact_sensitive(row), ensure_ascii=False, sort_keys=True))
+        sys.stdout.flush()
+        if page.next_cursor is None:
+            if page.truncated:
+                raise ValueError(
+                    "More entries exist than the export can reach; narrow the filters."
+                )
+            break
+        cursor = page.next_cursor
+    note(f"Exported {len(written)} knowledge entries.")
+    return 0
+
+
 async def _list_clusters(args: argparse.Namespace, reader: KnowledgeReader) -> int:
+    from cayu.cli.session import _redact_sensitive
+
     if args.status != KnowledgeStatus.PENDING.value:
         raise ValueError("--group lists pending proposals: add --status pending.")
     if args.cursor is not None:
         raise ValueError("--group reads one bounded set of proposals; it takes no --cursor.")
-    namespace = None if args.namespace is None else args.namespace.strip() or None
-    kinds = tuple(dict.fromkeys(kind.strip() for kind in args.kind if kind.strip()))
-    grouped = await reader.list_clusters(
-        KnowledgeListRequest(
-            status=KnowledgeStatus.PENDING,
-            namespace=namespace,
-            kinds=kinds,
-            labels=_parse_labels(args.label),
-            limit=args.max_proposals,
-        )
-    )
+    grouped = await reader.list_clusters(_list_request(args, limit=args.max_proposals))
     payload = _redact_sensitive(
         {"schema_version": CLI_SCHEMA_VERSION, "source": reader.source, **grouped}
     )
@@ -461,12 +622,21 @@ async def _list_clusters(args: argparse.Namespace, reader: KnowledgeReader) -> i
 
 
 async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
+    from cayu.cli.session import _redact_sensitive
+
     entry = await reader.load_entry(args.entry_id)
     if entry is None:
         raise ValueError(f"Knowledge entry not found: {args.entry_id}")
     entry = {**entry, **_source_fields(entry.get("metadata"))}
+    # The open flags on the current revision; None where no flags are kept.
+    flags = await reader.open_flags(args.entry_id)
     payload = _redact_sensitive(
-        {"schema_version": CLI_SCHEMA_VERSION, "source": reader.source, "entry": entry}
+        {
+            "schema_version": CLI_SCHEMA_VERSION,
+            "source": reader.source,
+            "entry": entry,
+            "open_flags": flags,
+        }
     )
     if args.output_format == "json":
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
@@ -488,6 +658,8 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
         "created_at",
         "updated_at",
         "expires_at",
+        "valid_until",
+        "last_confirmed_at",
         "source_count",
     )
     rows = [
@@ -495,6 +667,9 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
         for name in fields
         if entry.get(name) not in (None, {}, [])
     ]
+    confirmer = entry.get("last_confirmed_by")
+    if isinstance(confirmer, dict):
+        rows.append({"field": "last_confirmed_by", "value": _confirmer_display(confirmer)})
     rows.extend(
         {
             "field": "corroborated_by",
@@ -510,7 +685,40 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
         }
         for source in entry.get("corroborations") or ()
     )
+    rows.extend(
+        {
+            "field": "rests_on",
+            "value": " ".join(
+                part
+                for part in (
+                    _display(item.get("kind")),
+                    _display(item.get("reference")),
+                    _display(item.get("fingerprint")),
+                    _display(item.get("observed_at")),
+                )
+                if part
+            ),
+        }
+        for item in entry.get("basis") or ()
+        if isinstance(item, dict)
+    )
     rows.extend(_review_rows(entry.get("metadata")))
+    rows.extend(_correction_rows(entry.get("metadata")))
+    rows.extend(_applied_correction_rows(entry.get("metadata"), entry.get("revision")))
+    flags = payload["open_flags"]
+    if flags is not None:
+        rows.append({"field": "open_flags", "value": str(len(flags))})
+        rows.extend(
+            {
+                "field": "flag",
+                "value": " ".join(
+                    _display(part)
+                    for part in (flag.get("reason"), flag.get("raised_at"), flag.get("title"))
+                    if part
+                ),
+            }
+            for flag in flags
+        )
     print_table(("field", "value"), rows)
     text = entry.get("text")
     if isinstance(text, str) and text:
@@ -557,6 +765,80 @@ def _review_rows(metadata: object) -> list[dict[str, Any]]:
     return []
 
 
+def _correction_rows(metadata: object) -> list[dict[str, Any]]:
+    """What a correction a knowledge check proposed corrects, and the check's evidence."""
+
+    from cayu.knowledge.corrections import KNOWLEDGE_CORRECTION_METADATA_KEY
+
+    if not isinstance(metadata, dict):
+        return []
+    recorded = cast("dict[str, Any]", metadata).get(KNOWLEDGE_CORRECTION_METADATA_KEY)
+    if not isinstance(recorded, dict):
+        return []
+    recorded = cast("dict[str, Any]", recorded)
+    evidence = recorded.get("evidence")
+    evidence = cast("dict[str, Any]", evidence) if isinstance(evidence, dict) else {}
+    # A model's correction (``flag_knowledge``) names its tool where a check names itself.
+    by_model = recorded.get("proposed_by") == "model"
+    return [
+        {"field": name, "value": value}
+        for name, value in (
+            (
+                "corrects",
+                f"{_display(recorded.get('entry_id'))} revision {_display(recorded.get('revision'))}",
+            ),
+            ("correction_reason", _display(recorded.get("reason"))),
+            (
+                ("proposed_by", f"model ({_display(recorded.get('check_id'))})")
+                if by_model
+                else ("proposed_by_check", _display(recorded.get("check_id")))
+            ),
+            ("session" if by_model else "", _display(recorded.get("session_id"))),
+            ("evidence_source", _display(evidence.get("source"))),
+            ("evidence", _display(evidence.get("summary"))),
+        )
+        if name and value
+    ]
+
+
+def _applied_correction_rows(metadata: object, revision: object) -> list[dict[str, Any]]:
+    """What a revision a check's correction published without review corrected."""
+
+    from cayu.knowledge._flag_settlement import KNOWLEDGE_EDIT_METADATA_KEY
+    from cayu.knowledge.corrections import KNOWLEDGE_CORRECTION_AUTHOR_PREFIX
+
+    edit = (
+        cast("dict[str, Any]", metadata).get(KNOWLEDGE_EDIT_METADATA_KEY)
+        if isinstance(metadata, dict)
+        else None
+    )
+    record = edit.get("correction") if isinstance(edit, dict) else None
+    if (
+        not isinstance(edit, dict)
+        or not isinstance(record, dict)
+        or record.get("applied_by") not in ("check", "model")
+        or type(revision) is not int
+        or record.get("revision") != revision - 1
+        or edit.get("edited_by") != f"{KNOWLEDGE_CORRECTION_AUTHOR_PREFIX}{record.get('check_id')}"
+    ):
+        return []
+    by_model = record.get("applied_by") == "model"
+    return [
+        {"field": name, "value": value}
+        for name, value in (
+            (
+                ("corrected_by", f"model ({_display(record.get('check_id'))})")
+                if by_model
+                else ("corrected_by_check", _display(record.get("check_id")))
+            ),
+            ("corrects", f"revision {_display(record.get('revision'))}"),
+            ("correction_reason", _display(record.get("reason"))),
+            ("session" if by_model else "recheck_session", _display(record.get("session_id"))),
+        )
+        if value
+    ]
+
+
 def _table_row(entry: dict[str, Any]) -> dict[str, Any]:
     preview = entry.get("title") or entry.get("text_preview") or ""
     preview = " ".join(str(preview).split())
@@ -576,6 +858,14 @@ def _display(value: object) -> str:
     if isinstance(value, dict):
         return ",".join(f"{key}={item}" for key, item in sorted(value.items()))
     return "" if value is None else str(value)
+
+
+def _confirmer_display(confirmer: dict[str, Any]) -> str:
+    """``identity (type)``, then the checks that found the revision still correct."""
+
+    shown = f"{_display(confirmer.get('identity'))} ({_display(confirmer.get('type'))})"
+    checks = confirmer.get("checks") or []
+    return f"{shown}: {', '.join(map(str, checks))}" if checks else shown
 
 
 def _revision(value: str) -> int:

@@ -6,9 +6,9 @@ use crate::authorization::main::decisions::authorize_person::authorize_person;
 use crate::credentials::models::{Action, AuditContext, DefaultRole, PermissionScope};
 use crate::runs::_helpers::groups::context::load_group;
 use crate::runs::_helpers::lifecycle::change_run::change_run_in;
-use crate::runs::_helpers::requests::permissions::authorize_execution;
+use crate::runs::_helpers::requests::permissions::{authorize_execution, authorize_run_cancel};
 use crate::runs::models::{
-    CancelMemberRequest, CancelRunRequest, RunAuthority, RunChange, RunChangeRequest, RunRequest,
+    CancelMemberRequest, CancelRunRequest, RunAuthority, RunChange, RunChangeRequest,
 };
 use crate::store::errors::ControlError;
 use crate::store::main::{begin::begin, commit::commit, query::query};
@@ -19,30 +19,17 @@ pub(crate) async fn cancel_person_run(
     credentials: (&AuditContext, Uuid),
     request: &CancelRunRequest,
 ) -> Result<bool, ControlError> {
-    let (transaction, rows) = query(
+    let (transaction, context) = authorize_run_cancel(
         begin(store, TransactionMode::Write).await?,
-        "SELECT request_json FROM sqb_runs WHERE run_id=$1",
-        vec![Parameter::Id(request.run_id)],
+        credentials,
+        request.run_id,
     )
     .await?;
-    let Some(source) = rows.into_iter().next() else {
-        authorize_person(
-            transaction,
-            credentials,
-            &PermissionScope::action(Action::RunCancel, None),
-            DefaultRole::None,
-        )
-        .await?;
-        return Err(ControlError::Invalid("run does not exist".into()));
-    };
-    let frozen: RunRequest = serde_json::from_value(source["request_json"].clone())
-        .map_err(|error| ControlError::Invalid(error.to_string()))?;
-    let (transaction, context) =
-        authorize_execution(transaction, credentials, (&frozen, Action::RunCancel)).await?;
     let (transaction, applied) = request_cancel(
         transaction,
         &context,
         (request.run_id, request.event_id, &request.reason),
+        request.force,
     )
     .await?;
     commit(transaction).await?;
@@ -110,6 +97,7 @@ pub(crate) async fn cancel_member_in(
             transaction,
             &context,
             (attempt, request.event_id, &request.reason),
+            request.force,
         )
         .await;
     }
@@ -129,16 +117,20 @@ pub(crate) async fn cancel_member_in(
             request.event_id,
             &request.reason,
         ),
+        request.force,
     )
     .await
 }
 
-/// Publish `context`'s cancel of run `run_id` with its audit.
+/// Publish `context`'s cancel of run `run_id` with its audit; a forced one only while the run is already being cancelled.
 async fn request_cancel(
     transaction: ControlTransaction,
     context: &AuditContext,
     (run_id, event_id, reason): (Uuid, Uuid, &str),
+    force: bool,
 ) -> Result<(ControlTransaction, bool), ControlError> {
+    let actor: String = context.actor.clone();
+    let reason: String = reason.to_owned();
     change_run_in(
         transaction,
         (
@@ -147,9 +139,10 @@ async fn request_cancel(
                 run_id,
                 event_id,
                 claim_id: None,
-                change: RunChange::CancelRequested {
-                    actor: context.actor.clone(),
-                    reason: reason.to_owned(),
+                change: if force {
+                    RunChange::ForceCancelRequested { actor, reason }
+                } else {
+                    RunChange::CancelRequested { actor, reason }
                 },
             },
         ),

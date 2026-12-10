@@ -160,6 +160,8 @@ def _tool(
                 # Named distinctly from the general shed so the two are
                 # separable in logs: this one means "too much browsing at once",
                 # which is a different operational fact from "the pod is busy".
+                accounting.note_tool(fn.__name__)  # a shed call is counted too, as `overloaded`
+                accounting.record_outcome(accounting.Outcome.OVERLOADED)
                 raise ToolError(
                     f"too many open-web reads in flight: waited "
                     f"{_QUEUE_TIMEOUT_S:.0f}s for one of "
@@ -180,6 +182,8 @@ def _tool(
             )
             if web_slot is not None:
                 web_slot.release()
+            accounting.note_tool(fn.__name__)  # a shed call is counted too, as `overloaded`
+            accounting.record_outcome(accounting.Outcome.OVERLOADED)
             raise ToolError(
                 f"server overloaded: waited {_QUEUE_TIMEOUT_S:.0f}s for a free "
                 "worker thread; retry shortly"

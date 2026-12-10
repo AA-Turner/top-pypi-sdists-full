@@ -11,7 +11,7 @@ import typing
 
 import httpx
 
-from .. import _http
+from .. import _http, caller_notices
 from . import api_client, deprecation, tree_help
 from .commands import (
     admin,
@@ -30,6 +30,7 @@ from .commands import (
     programs,
     provider_credentials,
     providers,
+    shares,
     skill,
     tool_servers,
     top,
@@ -130,10 +131,11 @@ def parse(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespac
     return args
 
 
-# The commands that have no JSON form, so they take no `--json`. The login commands
-# report a change to this machine's stored login in a sentence, and
+# The commands that have no JSON form, so they take no `--json`. `logout` and the
+# org commands report a change to this machine's stored login in a sentence, and
 # `deployments openapi` prints the YAML document serve answers, for a spec reader.
-COMMANDS_WITHOUT_JSON = frozenset({"login", "logout", "org switch", "org leave", "deployments openapi"})
+# `login` has a JSON form: an agent reads its link and code before it blocks.
+COMMANDS_WITHOUT_JSON = frozenset({"logout", "org switch", "org leave", "deployments openapi"})
 
 
 def _finish_tree(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()) -> None:
@@ -244,6 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
     kernel_lines.register(subparsers)
     assessments.register(subparsers)
     valsets.register(subparsers)
+    shares.register(subparsers)
 
     # Top-level Docker-style shortcuts (human-readable by default; --json opts in)
     top.register(subparsers)
@@ -260,6 +263,9 @@ def main() -> None:
         # verbs preloaded. See cmpnd.cli.shell for the namespace contract.
         from . import shell
 
+        # The shell's verbs print what the platform asks of the user as the
+        # commands do, in plain lines on stderr.
+        caller_notices.report_with(caller_notices.print_to_stderr)
         shell.launch(api_key=args.api_key, endpoint=args.endpoint)
         return
 
@@ -274,6 +280,11 @@ def main() -> None:
     # REPL — which calls handlers directly — never trips it.
     if dep := getattr(args, "_deprecated_as", None):
         deprecation.warn(*dep)
+
+    # What the platform asks of the user, such as accepting changed Terms of
+    # Service, goes to stderr once per command, so stdout and `--json` stay the
+    # answer alone. The commands that read and accept the Terms say nothing more.
+    caller_notices.report_with(None if clears_caller_notices(args) else caller_notices.print_to_stderr)
 
     try:
         # `login` / `logout` opt out of resolve_config: they don't have a key yet
@@ -318,6 +329,12 @@ def main() -> None:
         # then don't traceback at the user.
         print(f"Error: HTTP request failed: {e}", file=sys.stderr)
         sys.exit(1)
+
+
+def clears_caller_notices(args: argparse.Namespace) -> bool:
+    """Whether the command is one a caller notice names as its remedy, which
+    reports no notice: `cmpnd auth terms`, `show` and `accept`."""
+    return getattr(args, "resource", None) == "auth" and getattr(args, "action", None) == "terms"
 
 
 def report_refusal(error: BaseException, *, as_json: bool) -> None:

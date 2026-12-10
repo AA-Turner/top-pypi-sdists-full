@@ -14,6 +14,7 @@
 
 """HTTP client for the Self-Hosted Diagon Control Plane."""
 
+from collections.abc import Mapping
 import datetime
 import hashlib
 import logging
@@ -41,13 +42,14 @@ _TERMINAL_RUN_PHASES = frozenset({
 
 # Kubernetes workload kinds whose terminal state (STATE_SUCCEEDED /
 # STATE_FAILED / STATE_CANCELLED) is reported by the cluster agent. Other kinds
-# (Deployment, RayCluster, standalone Pods), unknown kinds, and agentless runs
-# are not closed by the cluster agent, so the SDK sends terminal states for
-# them.
+# (standalone Pods), unknown kinds, and agentless runs are not closed by the
+# cluster agent, so the SDK sends terminal states for them.
 _AGENT_TERMINAL_K8S_WORKLOAD_KINDS = frozenset({
+    "Deployment",
     "Job",
     "JobSet",
     "LeaderWorkerSet",
+    "RayCluster",
     "RayJob",
 })
 
@@ -143,7 +145,8 @@ class SelfHostedDiagonServiceClient:
 
   Terminal States:
     When `cluster_id` is set and the workload is a Slurm job or a Kubernetes
-    `Job`, `JobSet`, `LeaderWorkerSet`, or `RayJob`, the cluster agent reports
+    `Deployment`, `Job`, `JobSet`, `LeaderWorkerSet`, `RayCluster`, or
+    `RayJob`, the cluster agent reports
     the terminal workload state, so `update_ml_run` does not send
     `PHASE_COMPLETED` or `PHASE_FAILED`. For all other runs, including runs
     whose workload kind is unknown, the client sends terminal states.
@@ -262,6 +265,7 @@ class SelfHostedDiagonServiceClient:
       orchestrator: str | None = None,
       workload_details: dict[str, Any] | None = None,
       workload_targets: list[dict[str, Any]] | None = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
   ) -> dict[str, Any] | None:
     _ = (
         tools,
@@ -269,6 +273,11 @@ class SelfHostedDiagonServiceClient:
         orchestrator,
         workload_targets,
     )
+    if auto_capture_settings is not None:
+      logger.warning(
+          "auto_capture_settings is not supported by"
+          " SelfHostedDiagonServiceClient and will be ignored."
+      )
     workload_details = workload_details or {}
     workload_id = workload_details.get("id", "")
     if not workload_id:
@@ -458,6 +467,7 @@ class SelfHostedDiagonServiceClient:
       labels: dict[str, str] | None = None,
       configs: dict[str, Any] | None = None,
       workload_targets: list[dict[str, Any]] | None = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
       update_mask: str = "*",
   ) -> dict[str, Any] | None:
     _ = (
@@ -466,8 +476,14 @@ class SelfHostedDiagonServiceClient:
         tools,
         artifacts,
         workload_targets,
-        update_mask,
     )
+    if auto_capture_settings is not None or "auto_capture_settings" in (
+        m.strip() for m in update_mask.split(",")
+    ):
+      logger.warning(
+          "auto_capture_settings is not supported by"
+          " SelfHostedDiagonServiceClient and will be ignored."
+      )
     if not run_phase:
       return None
 

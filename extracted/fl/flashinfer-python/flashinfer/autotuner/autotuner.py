@@ -933,6 +933,7 @@ class TunableRunner(ABC):
         ``None`` preserves the existing assumption that the runner identity
         determines its tactic pool. A changed signature requires retuning,
         including for a single runner, without invalidating serving lookups.
+        ``rank_tactics(k > 1)`` also re-ranks a shortlist when it changes.
         """
         return None
 
@@ -950,6 +951,24 @@ class TunableRunner(ABC):
         ``forward(..., tactic=-1, do_preparation=True)`` once before profiling.
         """
         return False
+
+    def schedule_precompile(
+        self,
+        inputs: List[torch.Tensor],
+        profiles: List[OptimizationProfile],
+        tactic_filter: Callable[["TunableRunner", List[Any]], List[Any]],
+    ) -> None:
+        """Optionally start compile-only work for ``profiles`` in the background.
+
+        Called once per tuning call, before the first profile that misses the
+        cache is profiled, with that profile and the ones after it. ``inputs``
+        are the caller's inputs, not synthesized ones; ``tactic_filter(runner,
+        tactics)`` drops the tactics the autotuner would not profile (the
+        tactics blocklist). It must not block on the compilation, launch GPU
+        work or change what ``get_valid_tactics`` returns;
+        ``precompile_tactics`` still runs for every profiled profile.
+        """
+        return None
 
     def __call__(self, inputs, **kwargs):
         return self.forward(inputs, **kwargs)
@@ -1539,8 +1558,8 @@ def _sticky_cuda_error() -> Exception | None:
 
     The capture check comes before both: a device synchronize during capture
     does not merely fail, it invalidates the capture, and suppressing its
-    exception would hide that. ``rank_tactics`` reaches here with no capture
-    pre-check of its own, unlike ``choose_one``.
+    exception would hide that. ``choose_one`` and ``rank_tactics`` refuse to
+    start profiling during capture; this check remains as a backstop.
     """
     if not torch.cuda.is_initialized():
         return None
@@ -2059,8 +2078,9 @@ class AutoTuner:
         # Ranked shortlists are process-local. Persisted configs retain the
         # selected winner; a later tuning session rebuilds the shortlist when
         # compound refinement needs more than one candidate. Each shortlist is
-        # stored with the replay/L2 policy it was measured under, because the
-        # cache key does not include that policy.
+        # stored with the replay/L2 policy it was measured under and the
+        # runner's tactic-pool signature, because the cache key includes
+        # neither.
         self._ranked_tactics_cache: dict[
             ProfilingCacheKey, tuple[tuple[Any, ...], tuple[Any, ...]]
         ] = {}
@@ -2312,6 +2332,7 @@ class AutoTuner:
         custom_op: str,
         source: str,
         *,
+        legacy_key: bool = False,
         validation_profile: OptimizationProfile | None = None,
     ) -> bool:
         """Runner-contract revalidation of a cached (on-disk) tactic.
@@ -2327,15 +2348,20 @@ class AutoTuner:
         ``validate_tactic_for_profile(inputs, tactic, profile)``. This avoids
         checking a bucket's tactic against the original caller's row count.
         Other validators continue receiving the original inputs unchanged.
+        Legacy key aliases require a runner validator for the current inputs.
         """
         validate_profile = (
             getattr(runner, "validate_tactic_for_profile", None)
-            if validation_profile is not None
+            if validation_profile is not None and not legacy_key
             else None
         )
-        validate = getattr(runner, "validate_tactic", None)
+        validate = getattr(
+            runner,
+            "validate_cached_tactic" if legacy_key else "validate_tactic",
+            None,
+        )
         if validate_profile is None and validate is None:
-            return True
+            return not legacy_key
         try:
             ok = bool(
                 validate_profile(inputs, tactic, validation_profile)
@@ -2760,6 +2786,14 @@ class AutoTuner:
             rejections: list[str] | None = [] if report is not None else None
             requested_policy = self._profiling_policy(tuning_config)
             default_policy = self._default_profiling_policy(tuning_config)
+
+            def blocked(runner_name, tactic):
+                if not self._blocklist.is_blocked(custom_op, runner_name, tactic):
+                    return False
+                if rejections is not None and "blocklisted_tactic" not in rejections:
+                    rejections.append("blocklisted_tactic")
+                return True
+
             # 1. In-memory winners and provenance share the same partition.
             winners = self._winner_cache()
             winner_identity = self._winner_cache_identity()
@@ -2793,6 +2827,8 @@ class AutoTuner:
                             rejections.append("policy_mismatch")
                         continue
                     tactic, stored_profile = winners[cache_key]
+                    if blocked(type(r).__name__, tactic):
+                        continue
                     if not self._tactic_still_valid(
                         r,
                         inputs,
@@ -2829,14 +2865,34 @@ class AutoTuner:
                         )
                     return True, r_id, tactic, stored_profile
 
+            def persisted_keys():
+                for r_id, key in runner_keys:
+                    yield r_id, key, key
+                # Old keys are read-only replay aliases. New tuning and writes
+                # always use the architecture-qualified key.
+                if inputs is None or self.is_tuning_mode:
+                    return
+                for r_id, key in runner_keys:
+                    legacy = getattr(runners[r_id], "legacy_cache_key_extras", None)
+                    if (
+                        legacy is not None
+                        and key.file_key not in excluded_file_keys
+                        and (
+                            winner_identity is not None
+                            or key.file_key not in self._invalidated_file_keys
+                        )
+                    ):
+                        for extras in legacy(inputs):
+                            yield r_id, key, replace(key, extras=extras)
+
             # 2. User-loaded configs (from load_configs or autotune(cache=...)).
             #    Skipped wholesale when nothing was loaded, so the common
             #    serving path never builds a file_key string here.
             if (
                 self._file_configs or self._blocklisted_file_keys
             ) and not self._isolate_legacy_configs:
-                for r_id, cache_key in runner_keys:
-                    file_key = cache_key.file_key
+                for r_id, cache_key, stored_key in persisted_keys():
+                    file_key = stored_key.file_key
                     if file_key in excluded_file_keys:
                         continue
                     if file_key in self._file_configs:
@@ -2856,17 +2912,12 @@ class AutoTuner:
                             ):
                                 rejections.append("runner_mismatch")
                             continue
-                        if self._blocklist.is_blocked(custom_op, runner_name, tactic):
+                        if blocked(runner_name, tactic):
                             # The blocklist was loaded after this cache file
                             # (load_configs already drops listed entries).
                             self._drop_blocklisted_file_configs(
                                 "previously loaded cache files"
                             )
-                            if (
-                                rejections is not None
-                                and "blocklisted_tactic" not in rejections
-                            ):
-                                rejections.append("blocklisted_tactic")
                             continue
                         if not self._tactic_still_valid(
                             runners[r_id],
@@ -2874,6 +2925,7 @@ class AutoTuner:
                             tactic,
                             custom_op,
                             "config file",
+                            legacy_key=stored_key is not cache_key,
                             validation_profile=validation_profile,
                         ):
                             if (
@@ -2931,15 +2983,15 @@ class AutoTuner:
             managed_store = self._active_managed_store
             if managed_store is not None:
                 store_id = (str(managed_store.root), managed_store.env_hash)
-                for r_id, cache_key in runner_keys:
+                for r_id, cache_key, stored_key in persisted_keys():
                     # Warm path: memoise on the cheap hashable key_fields
                     # tuple, not the str() file_key, so steady-state serving
                     # rebuilds no string.  file_key is materialised only on a
                     # cold miss, to address the on-disk entry.
-                    memo_key = (*store_id, cache_key.key_fields)
+                    memo_key = (*store_id, stored_key.key_fields)
                     hit = self._managed_decoded.get(memo_key)
                     if hit is None:
-                        entry = managed_store._lookup_record(cache_key.file_key)
+                        entry = managed_store._lookup_record(stored_key.file_key)
                         if entry is not None:
                             hit = entry._replace(tactic=_json_to_tactic(entry.tactic))
                             self._managed_decoded[memo_key] = hit
@@ -2965,12 +3017,15 @@ class AutoTuner:
                         ):
                             rejections.append("runner_mismatch")
                         continue
+                    if blocked(runner_name, tactic):
+                        continue
                     if not self._tactic_still_valid(
                         runners[r_id],
                         inputs,
                         tactic,
                         custom_op,
                         "managed cache",
+                        legacy_key=stored_key is not cache_key,
                         validation_profile=validation_profile,
                     ):
                         if (
@@ -3025,20 +3080,23 @@ class AutoTuner:
                 and not self.is_tuning_mode
                 and not self._isolate_legacy_configs
             ):
-                for r_id, cache_key in runner_keys:
-                    if cache_key.file_key in excluded_file_keys or (
+                for r_id, cache_key, stored_key in persisted_keys():
+                    if stored_key.file_key in excluded_file_keys or (
                         winner_identity is None
-                        and cache_key.file_key in self._invalidated_file_keys
+                        and stored_key.file_key in self._invalidated_file_keys
                     ):
                         continue
-                    is_hit, _, file_tactic, _ = load_from_file(cache_key.file_key)
+                    is_hit, _, file_tactic, _ = load_from_file(stored_key.file_key)
                     if is_hit:
+                        if blocked(type(runners[r_id]).__name__, file_tactic):
+                            continue
                         if not self._tactic_still_valid(
                             runners[r_id],
                             inputs,
                             file_tactic,
                             custom_op,
                             "bundled config",
+                            legacy_key=stored_key is not cache_key,
                             validation_profile=validation_profile,
                         ):
                             if (
@@ -3532,7 +3590,11 @@ class AutoTuner:
                             # deterministic / realistic distribution before
                             # the per-tactic profile loop.
                             if tuning_config.inputs_pre_hook is not None:
-                                tensors = list(tuning_config.inputs_pre_hook(tensors))
+                                tensors = tuning_config.inputs_pre_hook(tensors)
+                                # List subclasses may bind immutable per-call
+                                # metadata needed for enumeration/cache writes.
+                                if not isinstance(tensors, list):
+                                    tensors = list(tensors)
                             prepared_input_batches = (
                                 self._prepare_input_tensors_with_batches(
                                     tensors, tuning_config
@@ -3576,6 +3638,23 @@ class AutoTuner:
                                 profile_inputs=tensors,
                             )
                         if pbar is None:
+                            # First profile to profile: let runners compile
+                            # ahead for it and the remaining profiles.
+                            for r in runners:
+                                try:
+                                    r.schedule_precompile(
+                                        inputs,
+                                        profiles[_step:],
+                                        functools.partial(
+                                            self._blocklist.filter, custom_op
+                                        ),
+                                    )
+                                except Exception as exc:  # noqa: BLE001 -- a hint only
+                                    logger.debug(
+                                        "[Autotuner]: schedule_precompile failed for %s: %s",
+                                        type(r).__name__,
+                                        exc,
+                                    )
                             pbar = tqdm.tqdm(
                                 total=len(profiles),
                                 initial=_step,
@@ -4139,10 +4218,14 @@ class AutoTuner:
                 )
 
             plan_error = None
+            # Read before enumeration, as choose_one() does, so a pool that
+            # changes during preparation is ranked again on the next pass.
+            tactic_key = None
             try:
                 input_shapes = tuple(self._get_input_sizes(inputs))
                 profiles = self._generate_optimization_profiles(tuning_config, inputs)
                 runner = runners[0]
+                tactic_key = runner.get_tactic_cache_key(inputs)
                 runner_arg_names = {
                     param.name
                     for param in inspect.signature(runner.forward).parameters.values()
@@ -4185,11 +4268,13 @@ class AutoTuner:
                 tuning_config,
                 runner.get_cache_key_extras(inputs),
             )
-            policy = self._profiling_policy(tuning_config)
+            # A shortlist is reused only for the same measurement policy and
+            # the same declared tactic pool (see get_tactic_cache_key).
+            shortlist_identity = (self._profiling_policy(tuning_config), tactic_key)
             ranked_cache = self._ranked_cache()
             cached = ranked_cache.get(cache_key)
             if _all_ranks_hit_cache(
-                cached is not None and cached[0] == policy,
+                cached is not None and cached[0] == shortlist_identity,
                 (type(runner).__name__, k, cached[1][:k]) if cached else None,
             ):
                 assert cached is not None
@@ -4204,9 +4289,18 @@ class AutoTuner:
             input_preparation_oom = False
             input_error = None
             try:
+                # As in choose_one(): a warm shortlist hit is safe during an
+                # outer capture, but synthesis or profiling would mutate the
+                # caller's graph, so a miss there fails instead of falling back.
+                if torch.cuda.is_current_stream_capturing():
+                    raise RuntimeError(
+                        "AutoTuner profiling cannot begin during an active outer CUDA Graph capture"
+                    )
                 tensors = self._prepare_input_tensors(profile, inputs)
                 if tuning_config.inputs_pre_hook is not None:
-                    tensors = list(tuning_config.inputs_pre_hook(tensors))
+                    tensors = tuning_config.inputs_pre_hook(tensors)
+                    if not isinstance(tensors, list):
+                        tensors = list(tensors)
             except (torch.cuda.OutOfMemoryError, MemoryError):
                 if _tune_process_group is None:
                     raise
@@ -4341,7 +4435,7 @@ class AutoTuner:
                 ranked[0],
                 self._selection_record([t for t, _ in scored], 0),
             )
-            ranked_cache[cache_key] = (policy, tuple(ranked))
+            ranked_cache[cache_key] = (shortlist_identity, tuple(ranked))
 
             return ranked[:k]
 

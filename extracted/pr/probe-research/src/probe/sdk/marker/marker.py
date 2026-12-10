@@ -86,21 +86,25 @@ MAX_LABEL_CHARS = 1024
 #: python can be older than the daemon's, and a newer emoji is unassigned there.
 _UNPRINTABLE = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co"})
 
+#: How an agent spells the Probe CLI: a copy of `probe.foundation.agent_command.AGENT_COMMAND`, as
+#: the hooks vendor this file stdlib-only (tests/test_agent_command_pinned.py keeps the two equal).
+AGENT_COMMAND = "npx -y probe-research@latest"
+
 #: How a message sends someone to fix this device from the chat (fixes-1107b): the
 #: command the agent runs itself, never the wizard or "a terminal"
 #: (tests/test_no_terminal_handoff.py). Here because every surface reaches this file
 #: (the SDK imports it, the hooks vendor it); the tap, the pi extension, safe_warn and
 #: two shell scripts copy SIGN_IN_HINT (tests/test_sign_in_hint_sync.py).
-SIGN_IN_HINT = "run `npx -y probe-research sign-in --json`"
-UPDATE_HINT = "run `npx -y probe-research update --json`"
+SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
+UPDATE_HINT = f"run `{AGENT_COMMAND} update --json`"
 #: The install, keeping every choice: it re-pairs capture and re-points the agents' MCP.
-INSTALL_HINT = "run `npx -y probe-research install --yes --json`"
+INSTALL_HINT = f"run `{AGENT_COMMAND} install --yes --json`"
 #: Checks every part of this machine's Probe and fixes what fails (the CLI's env included).
-REPAIR_HINT = "run `npx -y probe-research repair --json`"
+REPAIR_HINT = f"run `{AGENT_COMMAND} repair --json`"
 #: Who records -> the daemon again: its key from the sign-in, and its AI libraries. A
 #: `--who-records` change records less by the gate's rule, so only on the person's ask (UC2).
 DAEMON_HINT = ("ask your agent to set Who records to the daemon "
-               "(`npx -y probe-research install --yes --json --who-records daemon --directed`)")
+               f"(`{AGENT_COMMAND} install --yes --json --who-records daemon --directed`)")
 
 _ELLIPSIS = "…"  # …
 #: The status line's one glyph. Its colour says the kind of state (green on, yellow read, red off or broken); the words

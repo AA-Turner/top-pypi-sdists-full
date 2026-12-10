@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lbt-honeybee
-Version: 0.9.551
+Version: 0.9.553
 Summary: Installs a collection of Honeybee core and extension libraries.
 Home-page: https://github.com/ladybug-tools/lbt-honeybee
 Author: Ladybug Tools
@@ -21,7 +21,7 @@ License-File: LICENSE
 Requires-Dist: honeybee-radiance-postprocess==0.5.38
 Requires-Dist: honeybee-energy[openstudio,standards]==1.128.14
 Requires-Dist: honeybee-display==0.6.4
-Requires-Dist: lbt-ladybug==0.27.218
+Requires-Dist: lbt-ladybug==0.27.220
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

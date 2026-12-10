@@ -12,8 +12,8 @@ from autumn_sdk.types import (
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
-from typing import List, Literal, Optional, Union
-from typing_extensions import Annotated, NotRequired, TypedDict
+from typing import Dict, List, Literal, Optional, Union
+from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
 
 
 class UpdateInvoiceGlobalsTypedDict(TypedDict):
@@ -122,6 +122,50 @@ class UpdateInvoiceEntityFeature(BaseModel):
         return m
 
 
+class UpdateInvoiceEntityGroupTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class UpdateInvoiceEntityGroupTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class UpdateInvoiceEntityGroupTypedDict(TypedDict):
     value: Nullable[str]
     r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
@@ -133,8 +177,12 @@ class UpdateInvoiceEntityGroupTypedDict(TypedDict):
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    discount_allocated: NotRequired[float]
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
     features: NotRequired[List[UpdateInvoiceEntityFeatureTypedDict]]
     r"""The source features behind this value's credits. Only present on unit credit lines."""
+    tiers: NotRequired[List[UpdateInvoiceEntityGroupTierTypedDict]]
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
 
 
 class UpdateInvoiceEntityGroup(BaseModel):
@@ -153,12 +201,20 @@ class UpdateInvoiceEntityGroup(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
 
+    discount_allocated: Optional[float] = None
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
+
     features: Optional[List[UpdateInvoiceEntityFeature]] = None
     r"""The source features behind this value's credits. Only present on unit credit lines."""
 
+    tiers: Optional[List[UpdateInvoiceEntityGroupTier]] = None
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "features"])
+        optional_fields = set(
+            ["credits_applied", "discount_allocated", "features", "tiers"]
+        )
         nullable_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -182,6 +238,50 @@ class UpdateInvoiceEntityGroup(BaseModel):
         return m
 
 
+class UpdateInvoiceEntityTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class UpdateInvoiceEntityTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class UpdateInvoiceEntityTypedDict(TypedDict):
     entity_id: str
     r"""The entity this share of the line item is attributed to"""
@@ -191,10 +291,14 @@ class UpdateInvoiceEntityTypedDict(TypedDict):
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
     credits_applied: NotRequired[float]
     r"""The part of this entity's amount paid from a monetary credit balance"""
+    discount_allocated: NotRequired[float]
+    r"""This entity's share of its credit system's volume discount"""
     groups: NotRequired[List[UpdateInvoiceEntityGroupTypedDict]]
     r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
     stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
+    tiers: NotRequired[List[UpdateInvoiceEntityTierTypedDict]]
+    r"""The tiers of a graduated price this entity's usage fell in, when the line is split by entity only"""
 
 
 class UpdateInvoiceEntity(BaseModel):
@@ -210,15 +314,29 @@ class UpdateInvoiceEntity(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of this entity's amount paid from a monetary credit balance"""
 
+    discount_allocated: Optional[float] = None
+    r"""This entity's share of its credit system's volume discount"""
+
     groups: Optional[List[UpdateInvoiceEntityGroup]] = None
     r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
 
     stripe_line_id: OptionalNullable[str] = UNSET
     r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
 
+    tiers: Optional[List[UpdateInvoiceEntityTier]] = None
+    r"""The tiers of a graduated price this entity's usage fell in, when the line is split by entity only"""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "groups", "stripe_line_id"])
+        optional_fields = set(
+            [
+                "credits_applied",
+                "discount_allocated",
+                "groups",
+                "stripe_line_id",
+                "tiers",
+            ]
+        )
         nullable_fields = set(["quantity", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -245,11 +363,12 @@ class UpdateInvoiceEntity(BaseModel):
 UpdateInvoiceType = Union[
     Literal[
         "usage",
+        "discount",
         "credits_applied",
     ],
     UnrecognizedStr,
 ]
-r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
 
 class UpdateInvoiceGroupFeatureTypedDict(TypedDict):
@@ -293,6 +412,50 @@ class UpdateInvoiceGroupFeature(BaseModel):
         return m
 
 
+class UpdateInvoiceGroupTierTypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class UpdateInvoiceGroupTier(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class UpdateInvoiceGroupTypedDict(TypedDict):
     value: Nullable[str]
     r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
@@ -304,8 +467,12 @@ class UpdateInvoiceGroupTypedDict(TypedDict):
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    discount_allocated: NotRequired[float]
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
     features: NotRequired[List[UpdateInvoiceGroupFeatureTypedDict]]
     r"""The source features behind this value's credits. Only present on unit credit lines."""
+    tiers: NotRequired[List[UpdateInvoiceGroupTierTypedDict]]
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
 
 
 class UpdateInvoiceGroup(BaseModel):
@@ -324,12 +491,20 @@ class UpdateInvoiceGroup(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
 
+    discount_allocated: Optional[float] = None
+    r"""This value's share of its credit system's volume discount. Only present when a volume discount applied."""
+
     features: Optional[List[UpdateInvoiceGroupFeature]] = None
     r"""The source features behind this value's credits. Only present on unit credit lines."""
 
+    tiers: Optional[List[UpdateInvoiceGroupTier]] = None
+    r"""The tiers of a graduated price this value's usage fell in, assigned in the order the usage happened. Only present on tiered lines."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["credits_applied", "features"])
+        optional_fields = set(
+            ["credits_applied", "discount_allocated", "features", "tiers"]
+        )
         nullable_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
@@ -394,6 +569,121 @@ class UpdateInvoiceFeature(BaseModel):
         return m
 
 
+class UpdateInvoiceTier2TypedDict(TypedDict):
+    from_: float
+    r"""Where this tier starts, in the price's units"""
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+    unit_price: float
+    r"""Price per unit inside the tier"""
+    amount: float
+    r"""What the units inside the tier cost"""
+
+
+class UpdateInvoiceTier2(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this tier starts, in the price's units"""
+
+    to: Nullable[float]
+    r"""Where this tier ends. Null on the last one."""
+
+    quantity: float
+    r"""Units of this line that fell inside the tier"""
+
+    unit_price: float
+    r"""Price per unit inside the tier"""
+
+    amount: float
+    r"""What the units inside the tier cost"""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
+class UpdateInvoiceTier1TypedDict(TypedDict):
+    from_: float
+    r"""Where this threshold starts, in spend at list price"""
+    to: Nullable[float]
+    r"""Where this threshold ends. Null on the last one."""
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+    spend: float
+    r"""This invoice's spend that fell inside this threshold"""
+    discount: float
+    r"""What came off that spend"""
+    label: NotRequired[str]
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+
+class UpdateInvoiceTier1(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this threshold starts, in spend at list price"""
+
+    to: Nullable[float]
+    r"""Where this threshold ends. Null on the last one."""
+
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+
+    spend: float
+    r"""This invoice's spend that fell inside this threshold"""
+
+    discount: float
+    r"""What came off that spend"""
+
+    label: Optional[str] = None
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["label"])
+        nullable_fields = set(["to"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+UpdateInvoiceTierUnionTypedDict = TypeAliasType(
+    "UpdateInvoiceTierUnionTypedDict",
+    Union[UpdateInvoiceTier2TypedDict, UpdateInvoiceTier1TypedDict],
+)
+
+
+UpdateInvoiceTierUnion = TypeAliasType(
+    "UpdateInvoiceTierUnion", Union[UpdateInvoiceTier2, UpdateInvoiceTier1]
+)
+
+
 class UpdateInvoiceItemTypedDict(TypedDict):
     id: str
     r"""The Autumn invoice line item ID. Stable across reads, and can be used to reference this line in later calls."""
@@ -416,7 +706,7 @@ class UpdateInvoiceItemTypedDict(TypedDict):
     entities: List[UpdateInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
     type: NotRequired[UpdateInvoiceType]
-    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
     unit_price: NotRequired[Nullable[float]]
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
     credit_system_id: NotRequired[str]
@@ -429,12 +719,22 @@ class UpdateInvoiceItemTypedDict(TypedDict):
     r"""The source features behind a unit credit line: usage, credits and amount per feature"""
     credits_applied: NotRequired[float]
     r"""The part of a usage line's amount paid from a monetary credit balance"""
+    discount_allocated: NotRequired[float]
+    r"""The part of a usage line's amount its credit system's volume discount took off"""
+    tiers: NotRequired[List[UpdateInvoiceTierUnionTypedDict]]
+    r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+    counter_start: NotRequired[float]
+    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    counter_end: NotRequired[float]
+    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    counter_period: NotRequired[str]
+    r"""On a `discount` line: the period the counter runs over, as start/end dates"""
     balance_id: NotRequired[str]
     r"""On a `credits_applied` line: the balance that was drawn down"""
     remaining: NotRequired[float]
     r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
     applies_to: NotRequired[List[str]]
-    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+    r"""On a `credits_applied` or `discount` line: the ids of the usage lines it applies to"""
     stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
 
@@ -471,7 +771,7 @@ class UpdateInvoiceItem(BaseModel):
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
 
     type: Optional[UpdateInvoiceType] = None
-    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
     unit_price: OptionalNullable[float] = UNSET
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
@@ -491,6 +791,21 @@ class UpdateInvoiceItem(BaseModel):
     credits_applied: Optional[float] = None
     r"""The part of a usage line's amount paid from a monetary credit balance"""
 
+    discount_allocated: Optional[float] = None
+    r"""The part of a usage line's amount its credit system's volume discount took off"""
+
+    tiers: Optional[List[UpdateInvoiceTierUnion]] = None
+    r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+
+    counter_start: Optional[float] = None
+    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+
+    counter_end: Optional[float] = None
+    r"""On a `discount` line: spend at list price in the period including this invoice"""
+
+    counter_period: Optional[str] = None
+    r"""On a `discount` line: the period the counter runs over, as start/end dates"""
+
     balance_id: Optional[str] = None
     r"""On a `credits_applied` line: the balance that was drawn down"""
 
@@ -498,7 +813,7 @@ class UpdateInvoiceItem(BaseModel):
     r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
 
     applies_to: Optional[List[str]] = None
-    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+    r"""On a `credits_applied` or `discount` line: the ids of the usage lines it applies to"""
 
     stripe_line_id: OptionalNullable[str] = UNSET
     r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
@@ -514,6 +829,11 @@ class UpdateInvoiceItem(BaseModel):
                 "groups",
                 "features",
                 "credits_applied",
+                "discount_allocated",
+                "tiers",
+                "counter_start",
+                "counter_end",
+                "counter_period",
                 "balance_id",
                 "remaining",
                 "applies_to",
@@ -578,6 +898,8 @@ class UpdateInvoiceInvoiceTypedDict(TypedDict):
     r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
     entity_id: Nullable[str]
     r"""The ID of the entity this invoice belongs to, if entity-scoped"""
+    metadata: Nullable[Dict[str, str]]
+    r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
     processor_type: NotRequired[UpdateInvoiceProcessorType]
     r"""The billing processor that owns this invoice."""
     hosted_invoice_url: NotRequired[Nullable[str]]
@@ -624,6 +946,9 @@ class UpdateInvoiceInvoice(BaseModel):
     entity_id: Nullable[str]
     r"""The ID of the entity this invoice belongs to, if entity-scoped"""
 
+    metadata: Nullable[Dict[str, str]]
+    r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
+
     processor_type: Optional[UpdateInvoiceProcessorType] = "stripe"
     r"""The billing processor that owns this invoice."""
 
@@ -645,7 +970,13 @@ class UpdateInvoiceInvoice(BaseModel):
             ["processor_type", "hosted_invoice_url", "items", "discount_total", "tax"]
         )
         nullable_fields = set(
-            ["amount_paid", "hosted_invoice_url", "customer_id", "entity_id"]
+            [
+                "amount_paid",
+                "hosted_invoice_url",
+                "customer_id",
+                "entity_id",
+                "metadata",
+            ]
         )
         serialized = handler(self)
         m = {}
@@ -679,3 +1010,25 @@ class UpdateInvoiceResponse(BaseModel):
     r"""OK"""
 
     invoice: UpdateInvoiceInvoice
+
+
+try:
+    UpdateInvoiceEntityGroupTier.model_rebuild()
+except NameError:
+    pass
+try:
+    UpdateInvoiceEntityTier.model_rebuild()
+except NameError:
+    pass
+try:
+    UpdateInvoiceGroupTier.model_rebuild()
+except NameError:
+    pass
+try:
+    UpdateInvoiceTier2.model_rebuild()
+except NameError:
+    pass
+try:
+    UpdateInvoiceTier1.model_rebuild()
+except NameError:
+    pass

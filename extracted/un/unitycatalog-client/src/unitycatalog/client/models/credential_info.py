@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from unitycatalog.client.models.aws_iam_role_response import AwsIamRoleResponse
 from unitycatalog.client.models.credential_purpose import CredentialPurpose
+from unitycatalog.client.models.gcp_service_account_key_response import GcpServiceAccountKeyResponse
+from unitycatalog.client.models.s3_compatible_access_key_response import S3CompatibleAccessKeyResponse
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,6 +32,8 @@ class CredentialInfo(BaseModel):
     """ # noqa: E501
     name: Optional[StrictStr] = Field(default=None, description="The credential name. The name must be unique within the metastore.")
     aws_iam_role: Optional[AwsIamRoleResponse] = None
+    s3_compatible_access_key: Optional[S3CompatibleAccessKeyResponse] = None
+    gcp_service_account_key: Optional[GcpServiceAccountKeyResponse] = None
     comment: Optional[StrictStr] = Field(default=None, description="Comment associated with the credential.")
     owner: Optional[StrictStr] = Field(default=None, description="Username of current owner of credential.")
     full_name: Optional[StrictStr] = Field(default=None, description="The full name of the credential.")
@@ -39,7 +43,7 @@ class CredentialInfo(BaseModel):
     updated_at: Optional[StrictInt] = Field(default=None, description="Time at which this credential was last modified, in epoch milliseconds.")
     updated_by: Optional[StrictStr] = Field(default=None, description="Username of user who last modified the credential.")
     purpose: Optional[CredentialPurpose] = None
-    __properties: ClassVar[List[str]] = ["name", "aws_iam_role", "comment", "owner", "full_name", "id", "created_at", "created_by", "updated_at", "updated_by", "purpose"]
+    __properties: ClassVar[List[str]] = ["name", "aws_iam_role", "s3_compatible_access_key", "gcp_service_account_key", "comment", "owner", "full_name", "id", "created_at", "created_by", "updated_at", "updated_by", "purpose"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -83,6 +87,12 @@ class CredentialInfo(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of aws_iam_role
         if self.aws_iam_role:
             _dict['aws_iam_role'] = self.aws_iam_role.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of s3_compatible_access_key
+        if self.s3_compatible_access_key:
+            _dict['s3_compatible_access_key'] = self.s3_compatible_access_key.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of gcp_service_account_key
+        if self.gcp_service_account_key:
+            _dict['gcp_service_account_key'] = self.gcp_service_account_key.to_dict()
         return _dict
 
     @classmethod
@@ -97,6 +107,8 @@ class CredentialInfo(BaseModel):
         _obj = cls.model_validate({
             "name": obj.get("name"),
             "aws_iam_role": AwsIamRoleResponse.from_dict(obj["aws_iam_role"]) if obj.get("aws_iam_role") is not None else None,
+            "s3_compatible_access_key": S3CompatibleAccessKeyResponse.from_dict(obj["s3_compatible_access_key"]) if obj.get("s3_compatible_access_key") is not None else None,
+            "gcp_service_account_key": GcpServiceAccountKeyResponse.from_dict(obj["gcp_service_account_key"]) if obj.get("gcp_service_account_key") is not None else None,
             "comment": obj.get("comment"),
             "owner": obj.get("owner"),
             "full_name": obj.get("full_name"),

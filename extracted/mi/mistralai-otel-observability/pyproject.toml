@@ -50,8 +50,10 @@ packages = ["mistralai"]
 
 # Keep the Socket-backed dev lockfile out of the published sdist so internal
 # registry URLs never ship to public PyPI.
+# The sdist is public on PyPI: ship the code, README and license only. Tests,
+# examples, AGENTS.md, the Makefile and the lockfile stay in the repo.
 [tool.hatch.build.targets.sdist]
-exclude = ["uv.lock"]
+only-include = ["mistralai", "README.md", "LICENSE"]
 
 # The version is derived from the release tag (otel-observability-sdk/vX.Y.Z),
 # not stored in code, so releasing never needs a version-bump PR. The release

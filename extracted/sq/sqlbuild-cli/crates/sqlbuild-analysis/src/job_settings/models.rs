@@ -86,10 +86,14 @@ pub enum NodeConsumer {
     RefreshOverrides,
     /// The plan's SQL test entries, dropping the tests a job turns off.
     TestEntries,
+    /// The functions the build creates, leaving out the ones a job turns off.
+    FunctionEntries,
     /// Each audit entry's `ignore_failure`.
     AuditEntries,
     /// The warehouse each node runs on.
     NodeWarehouses,
+    /// The user's own text in each node's statement tags.
+    NodeQueryTags,
 }
 
 /// What the jobs a selection names give each of its nodes.

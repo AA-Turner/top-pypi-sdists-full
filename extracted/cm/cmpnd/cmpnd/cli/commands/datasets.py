@@ -55,6 +55,31 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     pagination.add_args(examples_list, with_page_aliases=False, default_limit=100)
     examples_list.set_defaults(func=handle_examples_list)
 
+    suggestions = sub.add_parser(
+        "suggestions",
+        help="Review the org's pending suggestions to merge two datasets",
+        description=(
+            "Serve suggests merging two datasets when their examples overlap, and never "
+            "merges on its own. With no action, list the pending suggestions."
+        ),
+    )
+    suggestions.set_defaults(func=handle_suggestions_list)
+    ssub = suggestions.add_subparsers(dest="suggestions_action")
+
+    suggestions_list = ssub.add_parser("list", help="List the pending suggestions, newest first")
+    suggestions_list.set_defaults(func=handle_suggestions_list)
+
+    accept = ssub.add_parser(
+        "accept",
+        help="Merge the suggestion's source dataset into its target, and delete the source",
+    )
+    accept.add_argument("id", help="Suggestion ID, from `cmpnd datasets suggestions`")
+    accept.set_defaults(func=handle_suggestions_accept)
+
+    dismiss = ssub.add_parser("dismiss", help="Dismiss the suggestion and keep both datasets")
+    dismiss.add_argument("id", help="Suggestion ID, from `cmpnd datasets suggestions`")
+    dismiss.set_defaults(func=handle_suggestions_dismiss)
+
     # Appending is deliberately absent. The route lands new rows inside the
     # dataset's CURRENT version rather than bumping it, so the content changes
     # while the recorded hash — the key eval runs are grouped and compared by —
@@ -100,3 +125,15 @@ def handle_examples_list(client: api_client.ApiClient, args: Any) -> Any:
     if version is not None:
         params["version"] = str(version)
     return client.get(f"/api/v1/datasets/{args.id}/examples", params=params)
+
+
+def handle_suggestions_list(client: api_client.ApiClient, _args: Any) -> Any:
+    return client.get("/api/v1/datasets/suggestions")
+
+
+def handle_suggestions_accept(client: api_client.ApiClient, args: Any) -> Any:
+    return client.post(f"/api/v1/datasets/suggestions/{args.id}/accept")
+
+
+def handle_suggestions_dismiss(client: api_client.ApiClient, args: Any) -> Any:
+    return client.post(f"/api/v1/datasets/suggestions/{args.id}/dismiss")

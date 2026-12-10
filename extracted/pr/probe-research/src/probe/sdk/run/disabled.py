@@ -8,15 +8,17 @@ hook is installed.
 
 The handle answers the calls a training script makes (``log``, ``span``,
 ``log_artifact``, ``finish``, ``with ... as run``) and any other public method
-with ``None``, so code written against a real run keeps running. It is NOT a
-fallback: ``probe.init()`` never switches to it on its own (D9) -- a run that
-silently records nothing is the failure this plan exists to remove.
+with ``None``, so code written against a real run keeps running. ``probe.init()``
+switches to it on its own only as the guard's last resort, with a warning: a failure
+before any run opened that neither offline nor deferred could take (`sdk/guard/DESIGN.md`).
 """
 
 from __future__ import annotations
 
 import contextlib
 import inspect
+import os
+import subprocess
 import uuid
 from typing import Any
 
@@ -31,7 +33,9 @@ class DisabledSpan(str):
     """What ``DisabledRun.span()`` returns: a span id usable as a context manager."""
 
     def __new__(cls) -> "DisabledSpan":
-        return super().__new__(cls, "disabled")
+        self = super().__new__(cls, "disabled")
+        self.attributes = {}  # what a block sets on its span, kept nowhere (`span.attributes["reward"] = ...`)
+        return self
 
     def __enter__(self) -> "DisabledSpan":
         return self
@@ -224,6 +228,18 @@ class DisabledRun:
         ref = DatasetRef(name=name if isinstance(name, str) else None)
         ref._done.set()
         return ref
+
+    def execute(self, argv: list[str], *, cwd: str | None = None, env: dict[str, str | None] | None = None,
+                **_kw: Any) -> subprocess.CompletedProcess:
+        """Run the command as a real run's ``execute`` does, recording nothing: it is the training call itself (D32),
+        so a run that records nothing never skips it. ``env``: a None value removes that variable."""
+        if not argv:
+            raise ValueError("argv must not be empty")
+        from .launch import program as _program
+
+        child_env = {**os.environ, **(env or {})}
+        return _program.run_program(list(argv), cwd=cwd,
+                                    env={name: value for name, value in child_env.items() if value is not None})
 
     def finish(self, status: str | None = None, **kw: Any) -> None:
         self.status = status or "completed"

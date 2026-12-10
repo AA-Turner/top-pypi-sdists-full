@@ -9,7 +9,7 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Mapping, MutableMapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Mapping, MutableMapping, Optional, Tuple, Union
 
 from . import terminal
 from .env import is_remote
@@ -70,6 +70,9 @@ class SDKSettings:
     # `login --environment X` signs in there and `--context X` uses it.
     # Tokenless; sign-in saves the token. The fields above are the default.
     environments: Dict[str, "ConfigContext"] = field(default_factory=dict)
+    # For a CLI with a command that sends its team a report: returns that
+    # command line, ready to fill in. An error ends with it, unless it is None.
+    feedback_command: Optional[Callable[[], Optional[str]]] = None
 
     @property
     def api_url(self) -> str:

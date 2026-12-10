@@ -42,8 +42,12 @@ def _open_and_bind(
         # being down for a minute is not a reason to kill the training job.
         # Capture after the run is open is carved out (`without_patience`).
         with patience(init_timeout_seconds()):
-            run = _attach_from_env(client, kw)
-            attached = run is not None
+            joined = _attach_or_say_why_not(client, kw)
+            attached = joined is not None
+            run = joined[0] if joined is not None else None
+            if joined is not None:
+                # Applying the script's choices is no part of joining: a failure warns, on the joined run (finding 9).
+                _set_up(None, run, "the script's choices for the run it joined", joined[1])
             if not attached:
                 run = open_past_held_home(
                     client,
@@ -62,69 +66,46 @@ def _open_and_bind(
 
                 mark_run_opened_during(run, in_flight=caller_in_flight)
             return run
-        if attached:
-            # Joining a run a launcher opened. On this host the launcher
-            # captures (unless we write elsewhere); on another machine -- a
-            # forwarded Modal secret, `sbatch --export` -- only we can.
-            run._set_ignore(ignore)
-            # A launcher on this host collects our reads and sweeps our folder
-            # with ITS rules: hand it ours (and say what code capture misses).
-            run._hand_ignore_to_launcher()
-            run._start_capture(outputs=outputs, capture_outputs=capture_outputs)
-            if _nonzero_global_rank() is not None:
-                # Interim rule until per-writer leases (plan 2.8): every rank of
-                # a distributed job attaches to the SAME run, so whichever rank
-                # exited first closed it for all of them, and a later rank's
-                # `completed` overwrote an earlier one's `failed`. Rank 0 (and
-                # the launcher that opened the run) own the verdict; this rank
-                # still delivers everything it logged, and its crash evidence.
-                run._sends_terminal_status = False
     except BaseException as exc:
         # A failed init must not leak the transport (and its heartbeat threads)
         # that only exists because init built it.
         if owned is not None:
             owned.close()
-        if _falls_back_offline(exc):
-            fallback = _fall_back_offline(
-                kw,
-                getattr(client, "_last_run_create", None),
-                getattr(client, "settings", None),
-                reinit_mode=reinit_mode,
-                capture={
-                    "capture_reads": capture_reads,
-                    "capture_outputs": capture_outputs,
-                    "ignore": ignore,
-                },
-            )
-            if fallback is not None:
-                if caller_in_flight is not None:
-                    from ...diagnostics import mark_run_opened_during
+        recovered = _recover_open(
+            exc, kw, client, reinit_mode=reinit_mode,
+            capture={"capture_reads": capture_reads, "capture_outputs": capture_outputs, "ignore": ignore},
+        )
+        if recovered is None:
+            raise
+        if caller_in_flight is not None:
+            from ...diagnostics import mark_run_opened_during
 
-                    mark_run_opened_during(fallback, in_flight=caller_in_flight)
-                return fallback
-        elif _should_defer_create(exc, client):
-            deferred = _defer_create(
-                kw,
-                client,
-                reinit_mode=reinit_mode,
-                capture={"capture_reads": capture_reads, "capture_outputs": capture_outputs, "ignore": ignore},
-            )
-            if deferred is not None:
-                if caller_in_flight is not None:
-                    from ...diagnostics import mark_run_opened_during
-
-                    mark_run_opened_during(deferred, in_flight=caller_in_flight)
-                return deferred
-        raise
+            mark_run_opened_during(recovered, in_flight=caller_in_flight)
+        return recovered
+    if attached:
+        _set_up(owned, run, "the capture of the run it joined", _join_capture, run, ignore, outputs, capture_outputs)
     binding = _Binding(run=run, close_client=owned, attached=attached)
     _bind_new(binding, reinit_mode)
-    _install_exit_hooks()
-    _install_sigterm_flush()
-    _arm_ray_trial_exit(run)
+    try:
+        _set_up_bound(run, capture_reads, capture_outputs)
+    except BaseException:
+        # Raised anyway (Ctrl-C, `PROBE_STRICT=1`): the run this init bound is let go with its client (finding 15).
+        from ..bindings import _release_quietly
+
+        _release_quietly(binding)
+        raise
+    return run
+
+
+def _set_up_bound(run: "Run", capture_reads: Any, capture_outputs: Any) -> None:
+    """The setup of a run that is open and bound: a step that fails warns, and the run stays (D32)."""
+    _set_up(None, run, "the run's exit hooks", _install_exit_hooks)
+    _set_up(None, run, "the run's SIGTERM flush", _install_sigterm_flush)
+    _set_up(None, run, "the run's Ray trial exit", _arm_ray_trial_exit, run)
     # Logging to W&B too: name that W&B run here, so an import or attachment later fills this run (plan A.5).
     from .wandb_link import link_active_wandb_run
 
-    link_active_wandb_run(run)
+    _set_up(None, run, "the run's W&B link", link_active_wandb_run, run)
     # What this process reads becomes the run's inputs (lineage). Never a
     # gate: a failure to start warns and the run goes on unrecorded.
     try:
@@ -153,16 +134,145 @@ def _open_and_bind(
     # swallows Exception but not KeyboardInterrupt, and an escape here would
     # leak the transport and its heartbeat threads that only exist because init
     # built them.
-    try:
-        from ... import diagnostics
+    from ... import diagnostics
 
-        diagnostics.sweep(run._client)
-        diagnostics.arm(run._client, run.id, write_epoch=getattr(run, "write_epoch", None))
+    _set_up(None, run, "the run's crash breadcrumb", _setup_breadcrumb, diagnostics, run)
+
+
+def _join_capture(run: "Run", ignore: Any, outputs: Any, capture_outputs: Any) -> None:
+    """Joining a run a launcher opened. On this host the launcher captures (unless we write elsewhere); on another
+    machine -- a forwarded Modal secret, `sbatch --export` -- only we can."""
+    if _nonzero_global_rank() is not None:
+        # Interim rule until per-writer leases (plan 2.8): every rank of
+        # a distributed job attaches to the SAME run, so whichever rank
+        # exited first closed it for all of them, and a later rank's
+        # `completed` overwrote an earlier one's `failed`. Rank 0 (and
+        # the launcher that opened the run) own the verdict; this rank
+        # still delivers everything it logged, and its crash evidence.
+        # First, so a capture failing below never leaves this rank owning it.
+        run._sends_terminal_status = False
+    run._set_ignore(ignore)
+    # A launcher on this host collects our reads and sweeps our folder
+    # with ITS rules: hand it ours (and say what code capture misses).
+    run._hand_ignore_to_launcher()
+    run._start_capture(outputs=outputs, capture_outputs=capture_outputs)
+
+
+def _setup_breadcrumb(diagnostics: Any, run: "Run") -> None:
+    diagnostics.sweep(run._client)
+    diagnostics.arm(run._client, run.id, write_epoch=getattr(run, "write_epoch", None))
+
+
+def _set_up(owned: "Client | None", run: "Run", what: str, step: Any, *args: Any) -> None:
+    """One setup step of a run that opened: a Probe failure warns, is counted on the run, and the run stays open and
+    bound (D32). What is raised anyway (Ctrl-C, `PROBE_STRICT=1`) must not leak the transport init built (``owned``,
+    before the run is bound; once bound, its binding is let go with it)."""
+    from ...guard import SDK_GUARD
+
+    try:
+        step(*args)
+    except Exception as exc:  # noqa: BLE001 -- fail open: setup is never a reason to stop training
+        if SDK_GUARD.should_swallow(exc):  # the run exists by now: nothing here is creating it
+            SDK_GUARD.record_failure(what, exc, run=run)
+            return
+        if owned is not None:
+            owned.close()
+        raise
     except BaseException:
         if owned is not None:
             owned.close()
         raise
-    return run
+
+
+def _attach_or_say_why_not(client: "Client", kw: dict) -> "tuple[Run, Any] | None":
+    """The run `PROBE_RUN_ID` names, joined, and what applies the script's choices to it (None when none is named).
+    Probe refusing that join (no such run, a per-run token for another) raises `errors.CannotJoinRun`, so
+    `probe.init()` opens a new run instead (Revision 5), except under a per-run token, which records one run only:
+    nothing is opened, and nothing written to the token's run in place of the one named. A problem with the key, its
+    access or the client, or Probe not answering, raises as it was."""
+    from ...guard import is_strict
+    from ...delivery.sender.resend_rule import is_queueable
+    from ..attach import _is_run_token
+
+    try:
+        return _join_from_env(client, kw)
+    except errors.RosError as exc:
+        critical = (errors.AuthError, errors.ScopeError, errors.ClientTooOldError)
+        if is_strict() or isinstance(exc, critical) or is_queueable(exc):
+            raise
+        named = os.environ.get("PROBE_RUN_ID", "").strip() or "the run its per-run PROBE_TOKEN records"
+        raise errors.CannotJoinRun(
+            f"PROBE_RUN_ID={named} could not be joined ({type(exc).__name__}: {exc})",
+            can_open_another=not _is_run_token(client),
+        ) from exc
+
+
+def _recover_open(exc: BaseException, kw: dict, client: Any, *, reinit_mode: str, capture: dict) -> "Run | None":
+    """`probe.init()`'s ladder, at the step that failed (D32): a CRITICAL problem stops; Probe unreachable opens the
+    run deferred (or offline under `PROBE_INIT_FALLBACK=offline`); any other refusal records it offline, with a
+    warning naming the queue and `probe sync`; an offline queue that cannot be written stops. None: init raises."""
+    from ...guard import find_critical, stop_run
+
+    if not isinstance(exc, Exception) or isinstance(exc, MemoryError):
+        return None
+    if find_critical(exc, is_creating=True) is not None:
+        stop_run(exc)
+        return None
+    if isinstance(exc, errors.ConflictError) and kw.get("on_conflict") == "error":
+        stop_run(exc)  # the caller asked for the bare 409: its contract, not a Probe problem (finding 19)
+        return None
+    try:
+        return _try_fallbacks(exc, kw, client, reinit_mode=reinit_mode, capture=capture)
+    except errors.ProbeCannotRecord as unwritable:  # decided at the queue's own write (finding 10)
+        raise stop_run(errors.ProbeCannotRecord(
+            f"probe: Probe could not open this run ({type(exc).__name__}: {exc}), and {unwritable}"
+        )) from exc
+
+
+def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, capture: dict) -> "Run | None":
+    from ...guard import is_strict
+
+    sent = getattr(client, "_last_run_create", None)
+    settings = getattr(client, "settings", None)
+    if _is_reopen_unknown(exc, sent):
+        # First, before any offline path (`PROBE_INIT_FALLBACK=offline` too): as `is_deferrable` (finding 7).
+        if not is_strict():
+            from ....foundation.safe_warn import safe_warn
+
+            safe_warn.warn(
+                f"probe: Probe answered this run's create and then got no answer to reopening the run it named "
+                f"({type(exc).__name__}: {exc}): whether it reopened is unknown, so it is not recorded offline (that "
+                "could be a second run). Check the run with `probe run get`."
+            )
+        return None
+    if _falls_back_offline(exc):
+        run = _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture)
+        if run is not None:
+            return run
+    elif _should_defer_create(exc, client):
+        run = _defer_create(kw, client, reinit_mode=reinit_mode, capture=capture)
+        if run is not None:
+            return run
+    if is_strict() or isinstance(exc, (errors.WaitsInOutbox, errors.HeldInDaemonOutbox, errors.CreateRefused)):
+        # Its home's create is pending in an outbox here (an offline run would make it twice), or Probe refused that
+        # create (an offline run would reach whoever holds the slug): never recorded offline (finding 19).
+        return None
+    if not isinstance(exc, errors.RosError) or isinstance(exc, (errors.BadArgument, errors.CannotJoinRun)):
+        # A bug in Probe's own code is no refusal (init warns and records nothing); an argument Probe cannot use goes
+        # back to init, which drops it with a warning and opens the run again without it, and so does a run named by
+        # PROBE_RUN_ID that cannot be joined: init opens a new one (Revision 5).
+        return None
+    why = f"Probe refused this run ({type(exc).__name__}: {exc})"
+    return _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture, why=why)
+
+
+def _is_reopen_unknown(exc: BaseException, sent: Any) -> bool:
+    """Probe refused this init's create (a 409 the client then resumed or rewound) and the request after it left and
+    got no answer: the run may have reopened, so neither an offline nor a deferred copy may be made (finding 7). One
+    that never got past connect reopened nothing."""
+    from ...delivery.transport.failures import outcome_unknown
+
+    return isinstance(sent, dict) and bool(sent.get("refused")) and outcome_unknown(exc)
 
 
 def _falls_back_offline(exc: BaseException) -> bool:
@@ -218,8 +328,10 @@ def _fall_back_offline(
     *,
     reinit_mode: str = "default",
     capture: dict | None = None,
+    why: str | None = None,
 ) -> "Run | None":
-    """`PROBE_INIT_FALLBACK=offline`: record offline what init could not open.
+    """Record offline what init could not open: `PROBE_INIT_FALLBACK=offline` after the API failed, or (``why``,
+    the ladder's rung 3) a refusal below the bar, which the queue's notice names beside `probe sync`.
 
     ``sent_create`` is the last run create this init sent, if it got that far
     (`Client._create_idempotently`). One that did not land is recorded as an
@@ -232,14 +344,15 @@ def _fall_back_offline(
 
     None -- and init raises its own failure -- when recording offline would be
     wrong: the create LANDED (init failed after it; a second, offline run would
-    duplicate it), or offline cannot do what init was asked (an ``on_conflict``
-    only the server can decide, including the default with an ``external_id``;
-    see `offline.open_offline_run`)."""
+    duplicate it), or offline cannot do what init was asked (an argument or a
+    `PROBE_RUN_ID` an offline run cannot take; see `offline.open_offline_run`).
+    An ``external_id`` with the default ``on_conflict`` opens as a linked retry (D33)."""
     from ....foundation.safe_warn import safe_warn
 
+    cause = "the API could not be reached (PROBE_INIT_FALLBACK=offline)" if why is None else why
     if sent_create is not None and sent_create.get("landed"):
         safe_warn.warn(
-            "probe: PROBE_INIT_FALLBACK=offline did not record this run offline: its "
+            f"probe: {cause}, and this run was not recorded offline: its "
             "create reached the server before init failed, so an offline copy would be "
             "a second run; raising the failure that ended init"
         )
@@ -250,18 +363,19 @@ def _fall_back_offline(
         return _init_offline(
             kw,
             sent=sent_create,
-            fallback=True,
+            # A reason in place of True: the queue's notice says why it records offline.
+            fallback=cause,
             settings=settings,
             reinit_mode=reinit_mode,
             capture=capture,
         )
-    except errors.ValidationError as why:
+    except errors.ValidationError as refused:
         safe_warn.warn(
-            f"probe: PROBE_INIT_FALLBACK=offline could not record this run offline ({why}); "
+            f"probe: {cause}, and this run could not be recorded offline ({refused}); "
             "raising the failure that ended init"
         )
         return None
-from probe.sdk.fluent.attach import _attach_from_env, _nonzero_global_rank  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.fluent.attach import _join_from_env, _nonzero_global_rank  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.fluent.bindings import _Binding, _bind_new  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.fluent.exit import _install_exit_hooks, _install_sigterm_flush  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.fluent.ray import _arm_ray_trial_exit  # noqa: E402 -- pieces need each other; the front door loads this one first

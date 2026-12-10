@@ -615,6 +615,33 @@ class TestProgramsRename:
             args.func(mock_client, args)
         mock_client.post.assert_not_called()
 
+    def test_clear_leaves_the_program_unnamed(self, mock_client):
+        mock_client.get.return_value = _named("p_0123456789Ab", "sketch-3fa9", trashed=False)
+        mock_client.delete.return_value = {"program_id": "p_0123456789Ab", "name": None}
+        args = _build_parser().parse_args(["programs", "rename", "sketch-3fa9", "--clear"])
+        assert args.func(mock_client, args) == {"program_id": "p_0123456789Ab", "name": None}
+        mock_client.get.assert_called_once_with("/api/v1/programs/by-name/sketch-3fa9")
+        mock_client.delete.assert_called_once_with("/api/v1/programs/p_0123456789Ab/name")
+        mock_client.post.assert_not_called()
+
+    @pytest.mark.parametrize("argv", [["p_0123456789Ab"], ["p_0123456789Ab", "triage", "--clear"]])
+    def test_clear_and_a_name_are_one_or_the_other(self, mock_client, argv):
+        args = _build_parser().parse_args(["programs", "rename", *argv])
+        with pytest.raises(CliError, match="either a new NAME or --clear"):
+            args.func(mock_client, args)
+        mock_client.get.assert_not_called()
+        mock_client.post.assert_not_called()
+        mock_client.delete.assert_not_called()
+
+    def test_a_deployed_program_keeps_its_name_and_says_why(self):
+        def handle(request: httpx.Request) -> httpx.Response:
+            assert (request.method, request.url.path) == ("DELETE", f"/api/v1/programs/{PROGRAM_ID}/name")
+            return httpx.Response(
+                409, json={"error": "a deployed program keeps its name", "error_code": "program_deployed"}
+            )
+
+        assert "a deployed program keeps its name" in self._over_http(handle, PROGRAM_ID, "--clear")
+
     def _over_http(self, handle, *argv: str) -> str:
         real = httpx.Client
         args = _build_parser().parse_args(["programs", "rename", *argv])

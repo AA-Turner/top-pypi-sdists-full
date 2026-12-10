@@ -4,6 +4,7 @@ from io import StringIO
 import json
 import pathlib
 import shlex
+import shutil
 import subprocess
 import tempfile
 from typing import Dict, List, Optional, Tuple
@@ -19,6 +20,7 @@ from anyscale._private.sdk import _LAZY_SDK_SINGLETONS
 from anyscale.authenticate import get_auth_api_client
 from anyscale.cli_logger import BlockLogger
 from anyscale.commands import command_examples, events_commands, resource_logs_commands
+from anyscale.commands.apply_commands import resolve_cloud_id
 from anyscale.commands.doc_metadata import (
     command_metadata,
     CommandExample,
@@ -45,6 +47,7 @@ from anyscale.commands.util import (
     parse_repeatable_tags_to_dict,
     parse_tags_kv_to_str_map,
 )
+from anyscale.controllers.kuberay_workload_controller import KuberayWorkloadController
 from anyscale.util import (
     AnyscaleJSONEncoder,
     confirm,
@@ -55,6 +58,14 @@ from anyscale.util import (
 from anyscale.utils.entity_arg_utils import validate_exactly_one_name_or_id
 from anyscale.utils.name_utils import validate_resource_name
 import anyscale.workspace
+from anyscale.workspace._private.clone import (
+    clone_workspace,
+    CloneError,
+    cr_problem,
+    Destination,
+    local_dir_problem,
+    SourceRef,
+)
 from anyscale.workspace._private.workspace_sdk import ANYSCALE_WORKSPACES_SSH_OPTIONS
 from anyscale.workspace.commands import _WORKSPACE_SDK_SINGLETON_KEY
 from anyscale.workspace.models import (
@@ -1643,6 +1654,269 @@ def push(  # noqa: PLR0913
         delete=delete,
         direct_ssh=direct_ssh,
     )
+
+
+@command_metadata(
+    status=ReleaseStatus.ALPHA,
+    since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Clone a workspace into a new workspace defined by a RayCluster CR.",
+            command="anyscale workspace_v2 clone --id expwrk_abc123 --to-cr workspace.yaml --to-cloud my-kuberay-cloud",
+        ),
+        CommandExample(
+            description="Clone a workspace into a new workspace on another cloud.",
+            command="anyscale workspace_v2 clone -n my-workspace --to-name my-workspace-copy --to-cloud other-cloud",
+        ),
+    ],
+)
+@workspace_cli.command(
+    name="clone",
+    short_help="Copy a workspace's files and settings into a new or existing workspace.",
+    cls=AnyscaleCommand,
+    hidden=True,
+)
+@click.option(
+    "--workspace-id", "--id", "id", required=False, help="ID of the workspace to copy from."
+)
+@click.option("--name", "-n", required=False, help="Name of the workspace to copy from.")
+@click.option(
+    "--cloud",
+    required=False,
+    default=None,
+    type=str,
+    help="Cloud of the workspace named by --name. Defaults to the organization default cloud.",
+)
+@click.option(
+    "--project",
+    required=False,
+    default=None,
+    type=str,
+    help="Project of the workspace named by --name. Defaults to the cloud's default project.",
+)
+@click.option(
+    "--to-cr",
+    "to_cr",
+    required=False,
+    default=None,
+    type=str,
+    help='Path to a RayCluster CR annotated anyscale.com/workspace: "true". Submits it as the new workspace.',
+)
+@click.option(
+    "-f",
+    "--to-config-file",
+    "to_config_file",
+    required=False,
+    default=None,
+    type=str,
+    help="Path to a workspace YAML config file for the new workspace, as `workspace_v2 create -f` takes.",
+)
+@click.option(
+    "--to-name",
+    required=False,
+    default=None,
+    type=str,
+    help="Name of the new workspace. Overrides the name in --to-config-file or the CR.",
+)
+@click.option(
+    "--to-cloud",
+    required=False,
+    default=None,
+    type=str,
+    help="Cloud for the new workspace. Defaults to the organization default cloud.",
+)
+@click.option(
+    "--to-project",
+    required=False,
+    default=None,
+    type=str,
+    help="Project for the new workspace. Defaults to the cloud's default project. Not used with --to-cr.",
+)
+@click.option(
+    "--to-id",
+    required=False,
+    default=None,
+    type=str,
+    help="ID of an existing workspace to copy into instead of creating one. It is started if stopped. "
+    "Use a new or unused workspace: the source's files, settings and env var values replace "
+    "those there. Running the clone again into it is safe.",
+)
+@click.option(
+    "--local-dir",
+    required=False,
+    default=None,
+    type=str,
+    help="Empty directory to stage the files in and keep afterwards. Defaults to a temporary directory.",
+)
+@click.option(
+    "--no-git-state",
+    is_flag=True,
+    default=False,
+    help="Leave out .git directories. By default git state is copied.",
+)
+@click.option(
+    "--start-source",
+    is_flag=True,
+    default=False,
+    help="Start the source workspace if it is not running. By default a stopped source is an error.",
+)
+@click.option(
+    "--include-editor-state",
+    is_flag=True,
+    default=False,
+    help="Also copy editor server settings and extensions (~/.vscode-server, "
+    "~/.vscode-server-insiders, ~/.cursor-server). These can be large.",
+)
+@click.option(
+    "--timeout-s",
+    required=False,
+    default=1800,
+    type=click.FloatRange(min=1),
+    help="Seconds to wait for each workspace to start running.",
+)
+@click.option(
+    "--direct-ssh",
+    is_flag=True,
+    default=False,
+    help="Use direct SSH connection (port 22) instead of SSH-over-HTTPS tunnel.",
+)
+def clone(  # noqa: PLR0913, PLR0912, C901
+    id: Optional[str],  # noqa: A002
+    name: Optional[str],
+    cloud: Optional[str],
+    project: Optional[str],
+    to_cr: Optional[str],
+    to_config_file: Optional[str],
+    to_name: Optional[str],
+    to_cloud: Optional[str],
+    to_project: Optional[str],
+    to_id: Optional[str],
+    local_dir: Optional[str],
+    no_git_state: bool,
+    start_source: bool,
+    include_editor_state: bool,
+    timeout_s: float,
+    direct_ssh: bool,
+) -> None:
+    """Copy a workspace's working directory and user items into a new or existing workspace.
+
+    Copies the working directory (including gitignored files and .venv), saved environment
+    variables, installed dependencies (pip-installed on the destination), ~/.workspacerc, ~/.vimrc,
+    ~/.tmux.conf, git config, and bash and zsh history. Existing copies of the dotfiles and
+    histories on the destination are overwritten. Environment variables take effect on the
+    destination's next start. The SSH key is never copied.
+
+    The files pass through this machine over the same connection `pull` and `push` use, so the
+    two workspaces can be on different clouds. The source must be running.
+
+    Name the destination with exactly one of --to-cr, --to-config-file or --to-name, or --to-id.
+    """
+    _validate_workspace_name_and_id(name=name, id=id)
+    if to_id is not None:
+        if to_cr or to_config_file or to_name or to_cloud or to_project:
+            raise click.ClickException(
+                "--to-id copies into an existing workspace; it can't be combined with "
+                "--to-cr, --to-config-file, --to-name, --to-cloud or --to-project."
+            )
+    elif to_cr is not None:
+        if to_config_file or to_project:
+            raise click.ClickException(
+                "--to-cr can't be combined with --to-config-file or --to-project."
+            )
+    elif not (to_config_file or to_name):
+        raise click.ClickException(
+            "Name the destination with --to-cr, --to-config-file, --to-name or --to-id."
+        )
+
+    if shutil.which("rsync") is None:
+        raise click.ClickException("clone needs rsync; install it and try again.")
+    if local_dir is not None:
+        problem = local_dir_problem(local_dir)
+        if problem:
+            raise click.ClickException(problem)
+
+    if to_id is not None:
+        try:
+            anyscale.workspace.get(id=to_id, include_config=False)
+        except ValueError as e:
+            raise click.ClickException(str(e)) from None
+        destination = Destination(workspace_id=to_id)
+    elif to_cr is not None:
+        try:
+            with open(to_cr) as f:
+                spec = yaml.safe_load(f)
+        except OSError as e:
+            raise click.ClickException(f"Could not read file '{to_cr}': {e}") from None
+        except yaml.YAMLError as e:
+            raise click.ClickException(f"'{to_cr}' is not valid YAML: {e}") from None
+        problem = cr_problem(spec, name=to_name)
+        if problem:
+            raise click.ClickException(problem)
+        controller = KuberayWorkloadController()
+        cloud_id = resolve_cloud_id(
+            controller, cloud=to_cloud, cloud_id=None, flag_hint="--to-cloud"
+        )
+
+        def submit_cr(cr_spec):
+            return controller.apply(
+                spec=cr_spec, cloud_id=cloud_id, project_id=None, name=to_name
+            ).workload_id
+
+        destination = Destination(cr_spec=spec, submit_cr=submit_cr)
+    else:
+        if to_config_file is not None:
+            if not pathlib.Path(to_config_file).is_file():
+                raise click.ClickException(f"Config file '{to_config_file}' not found.")
+            try:
+                config = WorkspaceConfig.from_yaml(to_config_file)
+            except (TypeError, ValueError) as e:
+                raise click.ClickException(str(e)) from None
+        else:
+            config = WorkspaceConfig()
+        if to_name is not None:
+            config = config.options(name=to_name)
+        if not config.name:
+            raise click.ClickException("The new workspace needs a name: pass --to-name.")
+        try:
+            validate_resource_name(config.name)
+        except ValueError as e:
+            raise click.ClickException(str(e)) from None
+        if to_cloud is not None:
+            config = config.options(cloud=to_cloud)
+        if to_project is not None:
+            config = config.options(project=to_project)
+        destination = Destination(config=config)
+
+    try:
+        result = clone_workspace(
+            source=SourceRef(id=id, name=name, cloud=cloud, project=project),
+            destination=destination,
+            local_dir=local_dir,
+            include_git_state=not no_git_state,
+            start_source=start_source,
+            timeout_s=timeout_s,
+            direct_ssh=direct_ssh,
+            log=log.info,
+            include_editor_state=include_editor_state,
+        )
+    except (CloneError, ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from None
+
+    verb = "Created" if result.created else "Updated"
+    log.info(
+        f"{verb} workspace '{result.destination_name}' (id: {result.destination_id}) with the "
+        f"working directory of '{result.source_name}' (id: {result.source_id})."
+    )
+    if result.local_dir:
+        log.info(f"A copy of the files stays in {result.local_dir}.")
+    log.info(f"Connect with: anyscale workspace_v2 ssh --id {result.destination_id}")
+    if result.warnings:
+        raise click.ClickException(
+            "The working directory was copied, but these items were not:\n  "
+            + "\n  ".join(result.warnings)
+            + f"\nRunning the clone again is safe and retries them:\n  {result.retry_command}"
+        )
 
 
 @command_metadata(

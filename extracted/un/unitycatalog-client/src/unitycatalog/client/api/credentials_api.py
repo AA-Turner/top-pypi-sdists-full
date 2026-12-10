@@ -62,7 +62,7 @@ class CredentialsApi:
     ) -> CredentialInfo:
         """Create a credential
 
-        Creates a new credential. The type of credential to be created is determined by the **purpose** field.
+        Creates a new credential. The credential type is determined by which credential field is set. Set exactly one of `aws_iam_role`, `s3_compatible_access_key` and `gcp_service_account_key`; otherwise the request fails with `INVALID_ARGUMENT`.  A `gcp_service_account_key` credential holds a Google Cloud service account key: the server encrypts its `private_key` with `server.credential-encryption-key` and never returns it, and its external locations must be `gs://` paths. A request for access under such a location is vended from the stored key. It fails with `FAILED_PRECONDITION` if Google rejects or refuses the key, `INVALID_ARGUMENT` if Google rejects the location, `UNAVAILABLE` if Google cannot be reached, and `INTERNAL` if Google rejects the server's clock.  An `s3_compatible_access_key` credential holds an access key pair of S3-compatible storage. The server stores its secret access key encrypted with the server property `server.credential-encryption-key`; without that key, a create or update request that sets `s3_compatible_access_key` fails with `FAILED_PRECONDITION`. The credential holds no S3 endpoint: the S3 endpoint of the storage is the `endpoint` of each external location that uses the credential, so one credential can serve locations on several storage hosts, and vended credentials carry that location `endpoint`. The credential's optional `sts_endpoint` is where the server itself calls STS; it is never vended. `sts_endpoint` is `http[s]://host[:port]`, without a path (not even a trailing `/`), user info, a query or a fragment; other values fail with `INVALID_ARGUMENT`. It is stored with the scheme and host in lowercase. With `role_arn`, the key pair signs AssumeRole on the storage's STS, and Unity Catalog vends short-lived credentials scoped to the requested path and privilege. Without it, the server property `server.s3-compatible-storage.static-key-vending` decides what clients receive:  * `endpoint-only` (default): the location's `external_location_settings`, but no keys;   engines bring their own. * `static-key`: the key pair itself. It is not scoped to the requested path or privilege,   and changing Unity Catalog permissions does not revoke a key pair already vended.  Vends with keys (`role_arn` sessions and `static-key` key pairs) suit only servers whose clients all read the vended `external_location_settings`: a client that does not would send the keys to AWS S3. Without `role_arn`, in both modes the vended `expiration_time` is a refetch time an hour ahead, not when the keys expire, and the Iceberg REST table config of a `static-key` vend carries no expiration. A running client need not fetch again then; the UC Hadoop connector picks up a changed endpoint on its first table load after `expiration_time`. The external locations of an `s3_compatible_access_key` credential must be `s3://` paths. Paths stay `s3://<bucket>/<path>` everywhere: a path reaches the storage at the `endpoint` of the external location covering it, so one bucket name can be on several storage systems under different, non-overlapping locations.
 
         :param create_credential_request:
         :type create_credential_request: CreateCredentialRequest
@@ -129,7 +129,7 @@ class CredentialsApi:
     ) -> ApiResponse[CredentialInfo]:
         """Create a credential
 
-        Creates a new credential. The type of credential to be created is determined by the **purpose** field.
+        Creates a new credential. The credential type is determined by which credential field is set. Set exactly one of `aws_iam_role`, `s3_compatible_access_key` and `gcp_service_account_key`; otherwise the request fails with `INVALID_ARGUMENT`.  A `gcp_service_account_key` credential holds a Google Cloud service account key: the server encrypts its `private_key` with `server.credential-encryption-key` and never returns it, and its external locations must be `gs://` paths. A request for access under such a location is vended from the stored key. It fails with `FAILED_PRECONDITION` if Google rejects or refuses the key, `INVALID_ARGUMENT` if Google rejects the location, `UNAVAILABLE` if Google cannot be reached, and `INTERNAL` if Google rejects the server's clock.  An `s3_compatible_access_key` credential holds an access key pair of S3-compatible storage. The server stores its secret access key encrypted with the server property `server.credential-encryption-key`; without that key, a create or update request that sets `s3_compatible_access_key` fails with `FAILED_PRECONDITION`. The credential holds no S3 endpoint: the S3 endpoint of the storage is the `endpoint` of each external location that uses the credential, so one credential can serve locations on several storage hosts, and vended credentials carry that location `endpoint`. The credential's optional `sts_endpoint` is where the server itself calls STS; it is never vended. `sts_endpoint` is `http[s]://host[:port]`, without a path (not even a trailing `/`), user info, a query or a fragment; other values fail with `INVALID_ARGUMENT`. It is stored with the scheme and host in lowercase. With `role_arn`, the key pair signs AssumeRole on the storage's STS, and Unity Catalog vends short-lived credentials scoped to the requested path and privilege. Without it, the server property `server.s3-compatible-storage.static-key-vending` decides what clients receive:  * `endpoint-only` (default): the location's `external_location_settings`, but no keys;   engines bring their own. * `static-key`: the key pair itself. It is not scoped to the requested path or privilege,   and changing Unity Catalog permissions does not revoke a key pair already vended.  Vends with keys (`role_arn` sessions and `static-key` key pairs) suit only servers whose clients all read the vended `external_location_settings`: a client that does not would send the keys to AWS S3. Without `role_arn`, in both modes the vended `expiration_time` is a refetch time an hour ahead, not when the keys expire, and the Iceberg REST table config of a `static-key` vend carries no expiration. A running client need not fetch again then; the UC Hadoop connector picks up a changed endpoint on its first table load after `expiration_time`. The external locations of an `s3_compatible_access_key` credential must be `s3://` paths. Paths stay `s3://<bucket>/<path>` everywhere: a path reaches the storage at the `endpoint` of the external location covering it, so one bucket name can be on several storage systems under different, non-overlapping locations.
 
         :param create_credential_request:
         :type create_credential_request: CreateCredentialRequest
@@ -196,7 +196,7 @@ class CredentialsApi:
     ) -> RESTResponseType:
         """Create a credential
 
-        Creates a new credential. The type of credential to be created is determined by the **purpose** field.
+        Creates a new credential. The credential type is determined by which credential field is set. Set exactly one of `aws_iam_role`, `s3_compatible_access_key` and `gcp_service_account_key`; otherwise the request fails with `INVALID_ARGUMENT`.  A `gcp_service_account_key` credential holds a Google Cloud service account key: the server encrypts its `private_key` with `server.credential-encryption-key` and never returns it, and its external locations must be `gs://` paths. A request for access under such a location is vended from the stored key. It fails with `FAILED_PRECONDITION` if Google rejects or refuses the key, `INVALID_ARGUMENT` if Google rejects the location, `UNAVAILABLE` if Google cannot be reached, and `INTERNAL` if Google rejects the server's clock.  An `s3_compatible_access_key` credential holds an access key pair of S3-compatible storage. The server stores its secret access key encrypted with the server property `server.credential-encryption-key`; without that key, a create or update request that sets `s3_compatible_access_key` fails with `FAILED_PRECONDITION`. The credential holds no S3 endpoint: the S3 endpoint of the storage is the `endpoint` of each external location that uses the credential, so one credential can serve locations on several storage hosts, and vended credentials carry that location `endpoint`. The credential's optional `sts_endpoint` is where the server itself calls STS; it is never vended. `sts_endpoint` is `http[s]://host[:port]`, without a path (not even a trailing `/`), user info, a query or a fragment; other values fail with `INVALID_ARGUMENT`. It is stored with the scheme and host in lowercase. With `role_arn`, the key pair signs AssumeRole on the storage's STS, and Unity Catalog vends short-lived credentials scoped to the requested path and privilege. Without it, the server property `server.s3-compatible-storage.static-key-vending` decides what clients receive:  * `endpoint-only` (default): the location's `external_location_settings`, but no keys;   engines bring their own. * `static-key`: the key pair itself. It is not scoped to the requested path or privilege,   and changing Unity Catalog permissions does not revoke a key pair already vended.  Vends with keys (`role_arn` sessions and `static-key` key pairs) suit only servers whose clients all read the vended `external_location_settings`: a client that does not would send the keys to AWS S3. Without `role_arn`, in both modes the vended `expiration_time` is a refetch time an hour ahead, not when the keys expire, and the Iceberg REST table config of a `static-key` vend carries no expiration. A running client need not fetch again then; the UC Hadoop connector picks up a changed endpoint on its first table load after `expiration_time`. The external locations of an `s3_compatible_access_key` credential must be `s3://` paths. Paths stay `s3://<bucket>/<path>` everywhere: a path reaches the storage at the `endpoint` of the external location covering it, so one bucket name can be on several storage systems under different, non-overlapping locations.
 
         :param create_credential_request:
         :type create_credential_request: CreateCredentialRequest
@@ -320,7 +320,7 @@ class CredentialsApi:
     async def delete_credential(
         self,
         name: Annotated[StrictStr, Field(description="Name of the credential.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -336,11 +336,11 @@ class CredentialsApi:
     ) -> object:
         """Delete a credential
 
-        Deletes a credential from the metastore. The caller must be a metastore admin or the owner of the credential.
+        Deletes a credential from the metastore. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential.
 
         :param name: Name of the credential. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external locations.
+        :param force: Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -391,7 +391,7 @@ class CredentialsApi:
     async def delete_credential_with_http_info(
         self,
         name: Annotated[StrictStr, Field(description="Name of the credential.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -407,11 +407,11 @@ class CredentialsApi:
     ) -> ApiResponse[object]:
         """Delete a credential
 
-        Deletes a credential from the metastore. The caller must be a metastore admin or the owner of the credential.
+        Deletes a credential from the metastore. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential.
 
         :param name: Name of the credential. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external locations.
+        :param force: Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -462,7 +462,7 @@ class CredentialsApi:
     async def delete_credential_without_preload_content(
         self,
         name: Annotated[StrictStr, Field(description="Name of the credential.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -478,11 +478,11 @@ class CredentialsApi:
     ) -> RESTResponseType:
         """Delete a credential
 
-        Deletes a credential from the metastore. The caller must be a metastore admin or the owner of the credential.
+        Deletes a credential from the metastore. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential.
 
         :param name: Name of the credential. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external locations.
+        :param force: Force deletion even if there are dependent external locations. The dependent external locations are kept, and they have no credential until they are updated with a new credential_name.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -1169,7 +1169,7 @@ class CredentialsApi:
     ) -> CredentialInfo:
         """Update a credential
 
-        Updates a credential.
+        Updates a credential. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential. Set at most one of `aws_iam_role` and `s3_compatible_access_key`; setting both fails with `INVALID_ARGUMENT`. Either one replaces the stored credential as a whole, with no field-level merge: an `s3_compatible_access_key` update carries `secret_access_key` again, and leaving out `role_arn` removes it. Either one can change the credential's type only while no external location uses it; otherwise the request fails with `INVALID_ARGUMENT`. Updates without either, such as of the name or comment, keep the stored credential.  A `gcp_service_account_key` credential cannot change its type or private key through this endpoint. Its name and comment can still be updated.  Whoever may update a credential is trusted with how the data under it is reached. Changing `sts_endpoint` of an `s3_compatible_access_key` credential moves where the credentials for every path under its external locations are issued, including for tables and volumes other principals own. The server itself connects to that endpoint.
 
         :param name: Name of the credential. (required)
         :type name: str
@@ -1240,7 +1240,7 @@ class CredentialsApi:
     ) -> ApiResponse[CredentialInfo]:
         """Update a credential
 
-        Updates a credential.
+        Updates a credential. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential. Set at most one of `aws_iam_role` and `s3_compatible_access_key`; setting both fails with `INVALID_ARGUMENT`. Either one replaces the stored credential as a whole, with no field-level merge: an `s3_compatible_access_key` update carries `secret_access_key` again, and leaving out `role_arn` removes it. Either one can change the credential's type only while no external location uses it; otherwise the request fails with `INVALID_ARGUMENT`. Updates without either, such as of the name or comment, keep the stored credential.  A `gcp_service_account_key` credential cannot change its type or private key through this endpoint. Its name and comment can still be updated.  Whoever may update a credential is trusted with how the data under it is reached. Changing `sts_endpoint` of an `s3_compatible_access_key` credential moves where the credentials for every path under its external locations are issued, including for tables and volumes other principals own. The server itself connects to that endpoint.
 
         :param name: Name of the credential. (required)
         :type name: str
@@ -1311,7 +1311,7 @@ class CredentialsApi:
     ) -> RESTResponseType:
         """Update a credential
 
-        Updates a credential.
+        Updates a credential. The caller must be a metastore admin, the credential owner, or have MANAGE on the credential. Set at most one of `aws_iam_role` and `s3_compatible_access_key`; setting both fails with `INVALID_ARGUMENT`. Either one replaces the stored credential as a whole, with no field-level merge: an `s3_compatible_access_key` update carries `secret_access_key` again, and leaving out `role_arn` removes it. Either one can change the credential's type only while no external location uses it; otherwise the request fails with `INVALID_ARGUMENT`. Updates without either, such as of the name or comment, keep the stored credential.  A `gcp_service_account_key` credential cannot change its type or private key through this endpoint. Its name and comment can still be updated.  Whoever may update a credential is trusted with how the data under it is reached. Changing `sts_endpoint` of an `s3_compatible_access_key` credential moves where the credentials for every path under its external locations are issued, including for tables and volumes other principals own. The server itself connects to that endpoint.
 
         :param name: Name of the credential. (required)
         :type name: str

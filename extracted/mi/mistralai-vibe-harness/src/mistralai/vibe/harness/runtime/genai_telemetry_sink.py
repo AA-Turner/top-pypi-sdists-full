@@ -178,6 +178,8 @@ class GenAITelemetrySink:
         self._provider_name_by_config_type: dict[str, str] = {
             "mistral": self._genai.PROVIDER_NAME_MISTRAL_AI,
             "openai_responses": self._genai.PROVIDER_NAME_OPENAI,
+            "vertex_anthropic": self._genai.PROVIDER_NAME_GCP_VERTEX_AI,
+            "bedrock_anthropic": self._genai.PROVIDER_NAME_AWS_BEDROCK,
         }
 
     def _error_text(self, message: str | None) -> str | None:

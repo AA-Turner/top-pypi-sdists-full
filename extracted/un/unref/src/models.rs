@@ -45,8 +45,11 @@ frameworks! {
     Django => "django",
     Drf => "rest-framework",
     Celery => "celery",
+    Locust => "locust",
+    FactoryBoy => "factory-boy",
     Click => "click",
     Typer => "typer",
+    Cyclopts => "cyclopts",
     Strawberry => "strawberry",
     ZopeInterface => "zope-interface",
 }

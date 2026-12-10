@@ -66,6 +66,25 @@ _FIRST_DELAY_SECONDS = 0.5
 # back up.
 _JITTER = 0.2
 
+# Scheduled downtime: an operator has put the platform down for minutes, and
+# says so with this ``error_code`` on a 503 (serve's apierr.ScheduledDowntime).
+# A trace sender waits it out with no budget, because the platform will come
+# back and the traces it holds are lost if it gives up.
+DOWNTIME_ERROR_CODE = "scheduled_downtime"
+
+# The longest single wait during downtime, its stretch by DOWNTIME_JITTER
+# included. Longer than MAX_DELAY_SECONDS, because downtime lasts minutes and a
+# client gains nothing by asking more often.
+DOWNTIME_MAX_DELAY_SECONDS = 120.0
+
+# The wait when a downtime answer names none.
+_DOWNTIME_DEFAULT_DELAY_SECONDS = 30.0
+
+# Each downtime wait is the server's hint stretched by up to this fraction, never
+# shortened. When downtime ends, the clients that were waiting come back spread
+# over that span instead of in one burst.
+DOWNTIME_JITTER = 0.5
+
 
 def is_retryable(response: httpx.Response) -> bool:
     """Whether this answer is worth re-sending, per the contract above."""
@@ -160,6 +179,35 @@ def delay_for(attempt: int, response: httpx.Response | None = None) -> float:
     return min(delay, MAX_DELAY_SECONDS)
 
 
+def is_downtime(response: httpx.Response) -> bool:
+    """Whether this answer says the platform is in scheduled downtime."""
+    body = _json_body(response)
+    return isinstance(body, dict) and body.get("error_code") == DOWNTIME_ERROR_CODE
+
+
+def downtime_message(response: httpx.Response) -> str:
+    """The operator's message in a downtime answer, or a plain sentence when it has none."""
+    body = _json_body(response)
+    message = body.get("error") if isinstance(body, dict) else None
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    return "The cmpnd platform is down for scheduled maintenance."
+
+
+def downtime_delay(response: httpx.Response) -> float:
+    """Seconds to wait before re-sending a request that met downtime.
+
+    The server's ``Retry-After``, stretched by up to DOWNTIME_JITTER so the clients
+    holding work do not all return at once when downtime ends. The stretched wait
+    is at most DOWNTIME_MAX_DELAY_SECONDS, so a hint longer than the cap allows
+    for its stretch is shortened first, and the clients stay spread.
+    """
+    asked = retry_after_seconds(response)
+    base = _DOWNTIME_DEFAULT_DELAY_SECONDS if asked is None else asked
+    base = min(max(base, 1.0), DOWNTIME_MAX_DELAY_SECONDS / (1.0 + DOWNTIME_JITTER))
+    return base * random.uniform(1.0, 1.0 + DOWNTIME_JITTER)  # noqa: S311 — spread, not secrecy
+
+
 class TransientTally:
     """The record of what a retry loop rode through.
 
@@ -174,6 +222,9 @@ class TransientTally:
         self.labels: dict[str, int] = {}
         self.first_at: float | None = None
         self.sample: str = ""
+        # Seconds spent waiting out scheduled downtime since first_at. They do
+        # not count against the budget.
+        self.paused: float = 0.0
 
     def record(self, label: str, at: float, sample: str = "") -> None:
         """Note one transient answer, labelled by status code or exception type."""
@@ -184,10 +235,16 @@ class TransientTally:
         if sample:
             self.sample = sample.strip()[:400]
 
+    def pause(self, seconds: float) -> None:
+        """Note time spent in scheduled downtime, its requests and waits both,
+        which the budget does not count."""
+        if self.first_at is not None:
+            self.paused += seconds
+
     def elapsed(self, now: float) -> float:
         if self.first_at is None:
             return 0.0
-        return max(0.0, now - self.first_at)
+        return max(0.0, now - self.first_at - self.paused)
 
     def exhausted(self, now: float) -> bool:
         return self.count >= MAX_ATTEMPTS or self.elapsed(now) >= BUDGET_SECONDS

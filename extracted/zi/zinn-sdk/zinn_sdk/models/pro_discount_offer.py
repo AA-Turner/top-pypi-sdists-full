@@ -23,6 +23,9 @@ class ProDiscountOffer:
         plugin (str): The free plugin it upgrades (the one installed on hosted sites). Example: tranzly.
         plugin_name (str):  Example: Tranzly.
         edition (str):  Example: tranzly-pro.
+        from_annual_minor (int): The cheapest paid plan's annual price, in minor units of `currency` (never a float).
+            The discount percent applies to the first payment. Example: 4900.
+        currency (str): ISO 4217 code, upper case. Example: USD.
         state (ProDiscountOfferState): `available` — ask for a code; `active` — you hold a live code; `redeemed` — you
             have used your discount for this plugin.
         code (None | ProDiscountCode):
@@ -33,6 +36,8 @@ class ProDiscountOffer:
     plugin: str
     plugin_name: str
     edition: str
+    from_annual_minor: int
+    currency: str
     state: ProDiscountOfferState
     code: None | ProDiscountCode
 
@@ -48,6 +53,10 @@ class ProDiscountOffer:
         plugin_name = self.plugin_name
 
         edition = self.edition
+
+        from_annual_minor = self.from_annual_minor
+
+        currency = self.currency
 
         state = self.state.value
 
@@ -66,6 +75,8 @@ class ProDiscountOffer:
                 "plugin": plugin,
                 "plugin_name": plugin_name,
                 "edition": edition,
+                "from_annual_minor": from_annual_minor,
+                "currency": currency,
                 "state": state,
                 "code": code,
             }
@@ -87,6 +98,10 @@ class ProDiscountOffer:
         plugin_name = d.pop("plugin_name")
 
         edition = d.pop("edition")
+
+        from_annual_minor = d.pop("from_annual_minor")
+
+        currency = d.pop("currency")
 
         state = ProDiscountOfferState(d.pop("state"))
 
@@ -111,6 +126,8 @@ class ProDiscountOffer:
             plugin=plugin,
             plugin_name=plugin_name,
             edition=edition,
+            from_annual_minor=from_annual_minor,
+            currency=currency,
             state=state,
             code=code,
         )

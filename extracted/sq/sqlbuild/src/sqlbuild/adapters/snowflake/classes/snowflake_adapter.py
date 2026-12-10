@@ -92,6 +92,7 @@ from sqlbuild.adapter.contract.models import (
     RowDiffSampling,
     RowDiffTolerance,
     RowDiffTolerances,
+    RunStatementsCancellation,
     SchemaDiffResult,
     SnapshotChangeTarget,
     SnapshotSqlDialect,
@@ -174,6 +175,7 @@ from sqlbuild.adapters.snowflake.classes.state_table_retention_fallbacks import 
 )
 from sqlbuild.adapters.snowflake.constants import (
     BASE_TABLE_METADATA_TYPE,
+    CANCEL_QUERY_SQL,
     CREDIT_PRICE_CACHE_DIR,
     CURRENT_DATABASE_ATTRIBUTE,
     DEFAULT_RATE_SOURCE,
@@ -185,8 +187,11 @@ from sqlbuild.adapters.snowflake.constants import (
     PLATFORM_DETECTION_DISABLED,
     PLATFORM_DETECTION_VARIABLE,
     PYTHON_TABLE_FUNCTION_HANDLER,
+    QUERY_TAG_PARAMETER,
+    RUN_QUERIES_SQL,
     SECONDARY_ROLES_ALL,
     SECONDARY_ROLES_NONE,
+    SESSION_PARAMETERS_KEY,
     SHOW_LIKE_ESCAPE_CHARACTER,
     SHOW_OBJECTS_TABLE_KIND,
     STATUS_COLUMN_NAME,
@@ -2118,7 +2123,18 @@ class SnowflakeAdapter(
             connect_config.pop("secondary_roles", None)
         )
         raw_connection: Any = snowflake.connector.connect(**connect_config)
-        connection: _SnowflakeConnection = _SnowflakeConnection(raw_connection)
+        session_parameters: dict[str, Any] = dict(config.get(SESSION_PARAMETERS_KEY) or {})
+        connection: _SnowflakeConnection = _SnowflakeConnection(
+            raw_connection,
+            session_query_tag=next(
+                (
+                    str(value)
+                    for name, value in session_parameters.items()
+                    if str(name).upper() == QUERY_TAG_PARAMETER
+                ),
+                None,
+            ),
+        )
         self._initialize_session(
             connection=connection,
             secondary_roles=secondary_roles,
@@ -3347,6 +3363,43 @@ class SnowflakeAdapter(
 
         connection.active_statements.cancel(raw_connection=connection.raw_connection)
         return True
+
+    def cancel_run_statements(
+        self,
+        *,
+        connection: Any,
+        run_id: str,
+        principal: str | None,
+        untagged_statements: int,
+    ) -> RunStatementsCancellation:
+        """Cancel the run's statements, found by the `run_id` in their QUERY_TAG."""
+
+        needle: str = self._quote_sql_string(
+            json.dumps({"run_id": run_id}, separators=(",", ":"))[1:-1]
+        )
+        return self._stop_own_run_statements(
+            untagged_statements=untagged_statements,
+            connection=connection,
+            run_id=run_id,
+            principal=principal,
+            statements="Snowflake statements",
+            list_running=lambda: tuple(
+                str(row[0])
+                for row in self.query(
+                    connection=connection,
+                    sql=RUN_QUERIES_SQL.format(needle=needle),
+                    limit=None,
+                ).rows
+            ),
+            cancel=lambda query_id: self._cancel_query(connection=connection, query_id=query_id),
+        )
+
+    def _cancel_query(self, *, connection: Any, query_id: str) -> None:
+        _ = self.query(
+            connection=connection,
+            sql=CANCEL_QUERY_SQL.format(query_id=self._quote_sql_string(query_id)),
+            limit=None,
+        )
 
     def create_sql_test_output(self, *, connection: Any, sql: str, name: str) -> str | None:
         """Run the output query once and read its persisted result through RESULT_SCAN."""

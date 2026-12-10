@@ -9,7 +9,7 @@ authors = [
 ]
 description = "A catalog of GPU pricing for different cloud providers"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
@@ -53,10 +53,10 @@ verda = [
 all = ["gpuhunt[aws,azure,verda,gcp,nebius,oci]"]
 dev = [
     "pre-commit",
-    "pytest~=7.0",
+    "pytest~=9.2",
     "pytest-mock",
-    "pyright==1.1.403",  # Should match the pinned version in CI
-    "ruff==0.5.3",  # Should match .pre-commit-config.yaml
+    "ty==1.1.0",
+    "ruff==0.17.6",  # Should match .pre-commit-config.yaml
     "requests-mock",
 ]
 
@@ -71,14 +71,15 @@ select = ['E', 'F', 'I' ,'Q', 'W', 'UP', 'PGH', 'FLY', 'S113']
 ignore = [
   'E501',
   'E712',
+  # `StrEnum` changes what `str()` and f-strings return for enum members.
+  'UP042',
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = ["gpuhunt"]
 combine-as-imports = true
 
-[tool.pyright]
-typeCheckingMode = "standard"
+[tool.ty.src]
 include = [
-    "src/"
+    "src",
 ]

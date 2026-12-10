@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from unitycatalog.client.models.aws_iam_role_request import AwsIamRoleRequest
+from unitycatalog.client.models.s3_compatible_access_key_request import S3CompatibleAccessKeyRequest
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -28,10 +29,11 @@ class UpdateCredentialRequest(BaseModel):
     UpdateCredentialRequest
     """ # noqa: E501
     comment: Optional[StrictStr] = Field(default=None, description="Comment associated with the credential.")
-    owner: Optional[StrictStr] = Field(default=None, description="Username of current owner of credential.")
+    owner: Optional[StrictStr] = Field(default=None, description="Username of the new owner. The user must already exist.")
     aws_iam_role: Optional[AwsIamRoleRequest] = None
+    s3_compatible_access_key: Optional[S3CompatibleAccessKeyRequest] = None
     new_name: Optional[StrictStr] = Field(default=None, description="New name for the credential.")
-    __properties: ClassVar[List[str]] = ["comment", "owner", "aws_iam_role", "new_name"]
+    __properties: ClassVar[List[str]] = ["comment", "owner", "aws_iam_role", "s3_compatible_access_key", "new_name"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -75,6 +77,9 @@ class UpdateCredentialRequest(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of aws_iam_role
         if self.aws_iam_role:
             _dict['aws_iam_role'] = self.aws_iam_role.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of s3_compatible_access_key
+        if self.s3_compatible_access_key:
+            _dict['s3_compatible_access_key'] = self.s3_compatible_access_key.to_dict()
         return _dict
 
     @classmethod
@@ -90,6 +95,7 @@ class UpdateCredentialRequest(BaseModel):
             "comment": obj.get("comment"),
             "owner": obj.get("owner"),
             "aws_iam_role": AwsIamRoleRequest.from_dict(obj["aws_iam_role"]) if obj.get("aws_iam_role") is not None else None,
+            "s3_compatible_access_key": S3CompatibleAccessKeyRequest.from_dict(obj["s3_compatible_access_key"]) if obj.get("s3_compatible_access_key") is not None else None,
             "new_name": obj.get("new_name")
         })
         return _obj

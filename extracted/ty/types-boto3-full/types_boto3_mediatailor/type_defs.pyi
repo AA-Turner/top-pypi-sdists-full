@@ -219,6 +219,7 @@ __all__ = (
     "PrefetchRetrievalTypeDef",
     "PrefetchRetrievalUnionTypeDef",
     "PrefetchScheduleTypeDef",
+    "ProgramStartEndMarkersTypeDef",
     "PutChannelPolicyRequestTypeDef",
     "PutFunctionRequestTypeDef",
     "PutFunctionResponseTypeDef",
@@ -237,6 +238,7 @@ __all__ = (
     "ScheduleAdBreakTypeDef",
     "ScheduleConfigurationTypeDef",
     "ScheduleEntryTypeDef",
+    "Scte35MarkersTypeDef",
     "SecretsManagerAccessTokenConfigurationTypeDef",
     "SegmentDeliveryConfigurationTypeDef",
     "SegmentationDescriptorTypeDef",
@@ -611,6 +613,10 @@ class TrafficShapingRetrievalWindowTypeDef(TypedDict):
 class TrafficShapingTpsConfigurationTypeDef(TypedDict):
     PeakTps: NotRequired[int]
     PeakConcurrentUsers: NotRequired[int]
+
+class ProgramStartEndMarkersTypeDef(TypedDict):
+    SegmentationUpidType: int
+    SegmentationUpid: str
 
 class PutChannelPolicyRequestTypeDef(TypedDict):
     ChannelName: str
@@ -1040,18 +1046,8 @@ class RecurringRetrievalTypeDef(TypedDict):
     TrafficShapingRetrievalWindow: NotRequired[TrafficShapingRetrievalWindowTypeDef]
     TrafficShapingTpsConfiguration: NotRequired[TrafficShapingTpsConfigurationTypeDef]
 
-class ScheduleEntryTypeDef(TypedDict):
-    Arn: str
-    ChannelName: str
-    ProgramName: str
-    SourceLocationName: str
-    ApproximateDurationSeconds: NotRequired[int]
-    ApproximateStartTime: NotRequired[datetime]
-    LiveSourceName: NotRequired[str]
-    ScheduleAdBreaks: NotRequired[list[ScheduleAdBreakTypeDef]]
-    ScheduleEntryType: NotRequired[ScheduleEntryTypeType]
-    VodSourceName: NotRequired[str]
-    Audiences: NotRequired[list[str]]
+class Scte35MarkersTypeDef(TypedDict):
+    ProgramStartEndMarkers: NotRequired[ProgramStartEndMarkersTypeDef]
 
 class ScheduleConfigurationTypeDef(TypedDict):
     Transition: TransitionTypeDef
@@ -1301,10 +1297,19 @@ class RecurringPrefetchConfigurationTypeDef(TypedDict):
     RecurringRetrieval: RecurringRetrievalTypeDef
     StartTime: NotRequired[TimestampTypeDef]
 
-class GetChannelScheduleResponseTypeDef(TypedDict):
-    Items: list[ScheduleEntryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
+class ScheduleEntryTypeDef(TypedDict):
+    Arn: str
+    ChannelName: str
+    ProgramName: str
+    SourceLocationName: str
+    ApproximateDurationSeconds: NotRequired[int]
+    ApproximateStartTime: NotRequired[datetime]
+    LiveSourceName: NotRequired[str]
+    ScheduleAdBreaks: NotRequired[list[ScheduleAdBreakTypeDef]]
+    ScheduleEntryType: NotRequired[ScheduleEntryTypeType]
+    VodSourceName: NotRequired[str]
+    Audiences: NotRequired[list[str]]
+    Scte35Markers: NotRequired[Scte35MarkersTypeDef]
 
 class AdBreakOutputTypeDef(TypedDict):
     OffsetMillis: int
@@ -1519,6 +1524,11 @@ RecurringPrefetchConfigurationUnionTypeDef = Union[
     RecurringPrefetchConfigurationTypeDef, RecurringPrefetchConfigurationOutputTypeDef
 ]
 
+class GetChannelScheduleResponseTypeDef(TypedDict):
+    Items: list[ScheduleEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class AlternateMediaOutputTypeDef(TypedDict):
     SourceLocationName: NotRequired[str]
     LiveSourceName: NotRequired[str]
@@ -1527,6 +1537,7 @@ class AlternateMediaOutputTypeDef(TypedDict):
     ScheduledStartTimeMillis: NotRequired[int]
     AdBreaks: NotRequired[list[AdBreakOutputTypeDef]]
     DurationMillis: NotRequired[int]
+    Scte35Markers: NotRequired[Scte35MarkersTypeDef]
 
 class AdBreakTypeDef(TypedDict):
     OffsetMillis: int
@@ -1575,6 +1586,7 @@ class CreateProgramResponseTypeDef(TypedDict):
     ClipRange: ClipRangeTypeDef
     DurationMillis: int
     AudienceMedia: list[AudienceMediaOutputTypeDef]
+    Scte35Markers: Scte35MarkersTypeDef
     Tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1591,6 +1603,7 @@ class DescribeProgramResponseTypeDef(TypedDict):
     ClipRange: ClipRangeTypeDef
     DurationMillis: int
     AudienceMedia: list[AudienceMediaOutputTypeDef]
+    Scte35Markers: Scte35MarkersTypeDef
     Tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1607,6 +1620,7 @@ class UpdateProgramResponseTypeDef(TypedDict):
     DurationMillis: int
     ScheduledStartTime: datetime
     AudienceMedia: list[AudienceMediaOutputTypeDef]
+    Scte35Markers: Scte35MarkersTypeDef
     Tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1618,6 +1632,7 @@ class AlternateMediaTypeDef(TypedDict):
     ScheduledStartTimeMillis: NotRequired[int]
     AdBreaks: NotRequired[Sequence[AdBreakUnionTypeDef]]
     DurationMillis: NotRequired[int]
+    Scte35Markers: NotRequired[Scte35MarkersTypeDef]
 
 AlternateMediaUnionTypeDef = Union[AlternateMediaTypeDef, AlternateMediaOutputTypeDef]
 
@@ -1636,6 +1651,7 @@ class CreateProgramRequestTypeDef(TypedDict):
     LiveSourceName: NotRequired[str]
     VodSourceName: NotRequired[str]
     AudienceMedia: NotRequired[Sequence[AudienceMediaUnionTypeDef]]
+    Scte35Markers: NotRequired[Scte35MarkersTypeDef]
     Tags: NotRequired[Mapping[str, str]]
 
 class UpdateProgramRequestTypeDef(TypedDict):
@@ -1644,3 +1660,4 @@ class UpdateProgramRequestTypeDef(TypedDict):
     ScheduleConfiguration: UpdateProgramScheduleConfigurationTypeDef
     AdBreaks: NotRequired[Sequence[AdBreakUnionTypeDef]]
     AudienceMedia: NotRequired[Sequence[AudienceMediaUnionTypeDef]]
+    Scte35Markers: NotRequired[Scte35MarkersTypeDef]

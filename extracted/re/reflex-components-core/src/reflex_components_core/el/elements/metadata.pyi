@@ -547,6 +547,9 @@ class Link(VoidBaseHTML):
         cross_origin: Literal["", "anonymous", "use-credentials"]
         | Var[Literal["", "anonymous", "use-credentials"]]
         | None = None,
+        fetch_priority: Literal["auto", "high", "low"]
+        | Var[Literal["auto", "high", "low"]]
+        | None = None,
         href: Var[str] | str | None = None,
         href_lang: Var[str] | str | None = None,
         integrity: Var[str] | str | None = None,
@@ -791,6 +794,7 @@ class Link(VoidBaseHTML):
         Args:
             *children: The children of the component.
             cross_origin: Specifies the CORS settings for the linked resource
+            fetch_priority: Priority of fetching the linked resource relative to others of its type
             href: Specifies the URL of the linked document/resource
             href_lang: Specifies the language of the text in the linked document
             integrity: Allows a browser to check the fetched link for integrity

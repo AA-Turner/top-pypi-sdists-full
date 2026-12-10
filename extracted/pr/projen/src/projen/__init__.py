@@ -11417,7 +11417,7 @@ class Tasks(Component, metaclass=jsii.JSIIMeta, jsii_type="projen.Tasks"):
     def run_task(
         self,
         name: builtins.str,
-        args: typing.Optional[typing.Sequence[typing.Union[builtins.str, jsii.Number]]] = None,
+        args: typing.Optional[typing.Sequence[typing.Union[jsii.Number, builtins.str]]] = None,
     ) -> None:
         '''(experimental) Runs the specified task.
 
@@ -16153,7 +16153,7 @@ def _typecheckingstub__6d89f9c18e161fdaa91f44df1e97af40e8a9831ed109d587ae4b18734
 
 def _typecheckingstub__c2811987738cd1e99bc7d61b8ab251e6bc7250e6d9044541d04c5c93d8822aef(
     name: builtins.str,
-    args: typing.Optional[typing.Sequence[typing.Union[builtins.str, jsii.Number]]] = None,
+    args: typing.Optional[typing.Sequence[typing.Union[jsii.Number, builtins.str]]] = None,
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,5 +1,6 @@
 """Canonical Session callback mapping and events around a Host-owned port."""
 
+import asyncio
 from collections.abc import Callable
 from typing import Annotated
 from uuid import NAMESPACE_URL, uuid5
@@ -173,11 +174,34 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         self._opened_callback_ids: set[str] = set()
         self._resolved_callback_ids: set[str] = set()
         self._callback_turns: dict[str, str] = {}
+        self._openings: dict[str, asyncio.Task[CapabilityCallbackRequest]] = {}
 
     def get_request(self, callback_id: str) -> CapabilityCallbackRequest | None:
         return self._delegate.get_request(callback_id)
 
     async def open(
+        self,
+        request: CapabilityCallbackOpenRequest,
+        *,
+        timeout_ms: int,
+    ) -> CapabilityCallbackRequest:
+        """Open the callback and publish its opening.
+
+        A stop of the caller does not cut the two apart: a callback the Host stored is
+        published as opened, so its later resolution never comes alone. An open of a callback
+        whose opening is still running, as from its Action started again, joins that opening.
+        """
+        opening = self._openings.get(request.callback_id)
+        if opening is None:
+            opening = asyncio.ensure_future(self._open(request, timeout_ms=timeout_ms))
+            self._openings[request.callback_id] = opening
+            opening.add_done_callback(lambda done: self._settle_opening(request.callback_id, done))
+        # asyncio.wait does not pass the caller's cancellation into the opening. Python 3.14's
+        # asyncio.shield logs a later failure of the opening once its only waiter is cancelled.
+        await asyncio.wait({opening})
+        return opening.result()
+
+    async def _open(
         self,
         request: CapabilityCallbackOpenRequest,
         *,
@@ -202,6 +226,14 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
             )
             self._opened_callback_ids.add(opened.callback_id)
         return opened
+
+    def _settle_opening(
+        self, callback_id: str, opening: asyncio.Task[CapabilityCallbackRequest]
+    ) -> None:
+        del self._openings[callback_id]
+        # Retrieve a failure whose waiter was cancelled, so asyncio does not log it.
+        if not opening.cancelled():
+            opening.exception()
 
     async def wait_for_result(
         self,
@@ -253,6 +285,9 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
     async def _close(
         self, callback_id: str, *, outcome: CallbackOutcome, turn_id: str | None
     ) -> None:
+        # A stopped caller leaves its opening running: the resolution follows the opening.
+        if (opening := self._openings.get(callback_id)) is not None:
+            await asyncio.wait({opening})
         await self._delegate.close(callback_id)
         await self._publish_resolved(callback_id, outcome=outcome, turn_id=turn_id)
 

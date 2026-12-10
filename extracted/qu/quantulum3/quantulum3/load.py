@@ -4,47 +4,90 @@
 :mod:`Quantulum` unit and entity loading functions.
 """
 
+import functools
 import json
 from collections import defaultdict
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, List, Tuple, Union
 
 from . import classes as c
 from . import language
 
-TOPDIR = Path(__file__).parent or Path(".")
+TOPDIR = Path(__file__).parent
 
 ###############################################################################
-_CACHE_DICT = defaultdict(dict)
+_CACHED_FUNCTIONS = []
+
+
+def cached(funct):
+    """
+    Decorator for caching language specific data (units, entities, regexes)
+    until the next `clear_cache`.
+    """
+    funct = functools.cache(funct)
+    _CACHED_FUNCTIONS.append(funct)
+    return funct
+
+
+def clear_cache():
+    for funct in _CACHED_FUNCTIONS:
+        funct.cache_clear()
 
 
 def clear_caches():
-    clear_units_cache()
-    clear_entities_cache()
     clear_cache()
     from . import model_disambiguation
 
     model_disambiguation.clear_cache()
 
 
+###############################################################################
+@dataclass(frozen=True)
+class Sources:
+    """
+    Which unit (or entity) definitions are loaded. They are merged in this
+    order, later ones overriding earlier ones:
+    - general: quantulum3/units.json (entities.json)
+    - per_language: quantulum3/_lang/<lang>/units.json (entities.json)
+    - additional: definitions added with add_custom_unit (add_custom_entity)
+    - custom: dicts or json files given to load_custom_units
+      (load_custom_entities) or CustomQuantities
+    """
+
+    general: bool = True
+    per_language: bool = True
+    additional: bool = True
+    custom: Tuple[Union[str, Path, dict], ...] = ()
+
+    def definitions(self, filename, additional, lang):
+        definitions = []
+        if self.general:
+            definitions.append(TOPDIR / filename)
+        if self.per_language:
+            definitions.append(language.topdir(lang) / filename)
+        if self.additional:
+            definitions.append(additional)
+        definitions.extend(self.custom)
+        return definitions
+
+
+UNIT_SOURCES = Sources()
+ENTITY_SOURCES = Sources()
+ADDITIONAL_UNITS = defaultdict(dict)
+ADDITIONAL_ENTITIES = defaultdict(dict)
+
+
 def reset_quantities():
-    global USE_GENERAL_UNITS, USE_GENERAL_ENTITIES, USE_LANGUAGE_UNITS, USE_LANGUAGE_ENTITIES, USE_CUSTOM_UNITS, USE_CUSTOM_ENTITIES, USE_ADDITIONAL_UNITS, USE_ADDITIONAL_ENTITIES
-
-    USE_GENERAL_UNITS = True
-    USE_GENERAL_ENTITIES = True
-    USE_LANGUAGE_UNITS = True
-    USE_LANGUAGE_ENTITIES = True
-    USE_CUSTOM_UNITS = False
-    USE_CUSTOM_ENTITIES = False
-    USE_ADDITIONAL_UNITS = True
-    USE_ADDITIONAL_ENTITIES = True
-
-
-def clear_cache():
     """
-    Useful for testing.
+    Load the default units and entities again (after load_custom_units or
+    load_custom_entities). Definitions added with add_custom_unit or
+    add_custom_entity are kept.
     """
-    _CACHE_DICT.clear()
+    global UNIT_SOURCES, ENTITY_SOURCES
+    UNIT_SOURCES, ENTITY_SOURCES = Sources(), Sources()
+    clear_cache()
 
 
 class CustomQuantities:
@@ -78,7 +121,7 @@ class CustomQuantities:
         self.use_additional_entities = use_additional_entities
 
     def __enter__(self):
-        self._record_current_state()
+        self.previous_sources = UNIT_SOURCES, ENTITY_SOURCES
 
         if self.custom_units:
             load_custom_units(
@@ -97,67 +140,19 @@ class CustomQuantities:
             )
 
     def __exit__(self, exc_type, exc_value, exc_tb):
-        # reset flags
-        self._reset_state()
-
-    def _record_current_state(self):
-        self.previous_general_units = USE_GENERAL_UNITS
-        self.previous_general_entities = USE_GENERAL_ENTITIES
-        self.previous_language_units = USE_LANGUAGE_UNITS
-        self.previous_language_entities = USE_LANGUAGE_ENTITIES
-        self.previous_custom_units = USE_CUSTOM_UNITS
-        self.previous_custom_entities = USE_CUSTOM_ENTITIES
-        self.previous_additional_units = USE_ADDITIONAL_UNITS
-        self.previous_additional_entities = USE_ADDITIONAL_ENTITIES
-
-    def _reset_state(self):
-        global USE_GENERAL_UNITS, USE_GENERAL_ENTITIES, USE_LANGUAGE_UNITS, USE_LANGUAGE_ENTITIES, USE_CUSTOM_UNITS, USE_CUSTOM_ENTITIES, USE_ADDITIONAL_UNITS, USE_ADDITIONAL_ENTITIES
-
-        USE_GENERAL_UNITS = self.previous_general_units
-        USE_GENERAL_ENTITIES = self.previous_general_entities
-        USE_LANGUAGE_UNITS = self.previous_language_units
-        USE_LANGUAGE_ENTITIES = self.previous_language_entities
-        USE_CUSTOM_UNITS = self.previous_custom_units
-        USE_CUSTOM_ENTITIES = self.previous_custom_entities
-        USE_ADDITIONAL_UNITS = self.previous_additional_units
-        USE_ADDITIONAL_ENTITIES = self.previous_additional_entities
+        global UNIT_SOURCES, ENTITY_SOURCES
+        UNIT_SOURCES, ENTITY_SOURCES = self.previous_sources
+        clear_cache()
 
 
-def cached(funct):
-    """
-    Decorator for caching language specific data
-    :param funct: the method, dynamically responding to language. Only
-                  parameter is lang
-    :return: the method, dynamically responding to language but also caching
-             results
-    """
-    assert callable(funct)
-
-    def cached_function(*args, **kwargs):
-        # create a hash of args and kwargs
-
-        args_hash = hash((args, frozenset(kwargs.items())))
-
-        try:
-            return _CACHE_DICT[id(funct)][args_hash]
-        except KeyError:
-            result = funct(*args, **kwargs)
-            _CACHE_DICT[id(funct)].update({args_hash: result})
-            return result
-
-    return cached_function
-
-
-def object_pairs_hook_defer_duplicate_keys(object_pairs: List[Tuple[str, Any]]):
+def reject_duplicate_keys(object_pairs: List[Tuple[str, Any]]):
+    """json object_pairs_hook: a name defined twice in one file is an error"""
     keys = [x[0] for x in object_pairs]
-    try:
-        assert len(set(keys)) == len(keys)
-    except AssertionError:
-        raise AssertionError(
-            "Dictionary has entries with same name: {}".format(
-                [object_pairs[i] for i, k in enumerate(keys) if keys.count(k) > 1]
-            )
-        )
+    assert len(set(keys)) == len(
+        keys
+    ), "Dictionary has entries with same name: {}".format(
+        [object_pairs[i] for i, k in enumerate(keys) if keys.count(k) > 1]
+    )
     return dict(object_pairs)
 
 
@@ -167,54 +162,13 @@ def _get_load(lang="en_US"):
     return language.get("load", lang)
 
 
-GENERAL_UNITS_PATH = TOPDIR.joinpath("units.json")
-USE_GENERAL_UNITS = True
-GENERAL_ENTITIES_PATH = TOPDIR.joinpath("entities.json")
-USE_GENERAL_ENTITIES = True
-
-
-def LANGUAGE_ENTITIES_PATH(lang="en_US"):
-    return TOPDIR.joinpath(language.topdir(lang), "entities.json")
-
-
-def LANGUAGE_UNITS_PATH(lang="en_US"):
-    return TOPDIR.joinpath(language.topdir(lang), "units.json")
-
-
-USE_LANGUAGE_UNITS = True
-USE_LANGUAGE_ENTITIES = True
-
-
-def _load_json(path_or_string: Union[Path, str]):
-    if isinstance(path_or_string, Path):
-        with path_or_string.open("r", encoding="utf-8") as jsonfile:
-            return jsonfile.read()
-    elif isinstance(path_or_string, str) and path_or_string.endswith(".json"):
-        with open(path_or_string, "r", encoding="utf-8") as jsonfile:
-            return jsonfile.read()
-    return path_or_string
-
-
 def _load_json_dict(path_or_string: Union[Path, str, dict]):
+    """A definitions dict, json file (path ending in .json) or json string"""
     if isinstance(path_or_string, dict):
         return path_or_string
-    return json.loads(
-        _load_json(path_or_string),
-        object_pairs_hook=object_pairs_hook_defer_duplicate_keys,
-    )
-
-
-CUSTOM_ENTITIES = defaultdict(dict)
-USE_CUSTOM_ENTITIES = True
-
-ADDITIONAL_ENTITIES = defaultdict(dict)
-USE_ADDITIONAL_ENTITIES = True
-
-CUSTOM_UNITS = defaultdict(dict)
-USE_CUSTOM_UNITS = True
-
-ADDITIONAL_UNITS = defaultdict(dict)
-USE_ADDITIONAL_UNITS = True
+    if isinstance(path_or_string, Path) or path_or_string.endswith(".json"):
+        path_or_string = Path(path_or_string).read_text(encoding="utf-8")
+    return json.loads(path_or_string, object_pairs_hook=reject_duplicate_keys)
 
 
 ###############################################################################
@@ -245,35 +199,36 @@ def number_to_words(count, lang="en_US"):
 
 
 ###############################################################################
+# Metric and binary prefixes: their word and size
 METRIC_PREFIXES = {
-    "Y": "yotta",
-    "Z": "zetta",
-    "E": "exa",
-    "P": "peta",
-    "T": "tera",
-    "G": "giga",
-    "M": "mega",
-    "k": "kilo",
-    "h": "hecto",
-    "da": "deca",
-    "d": "deci",
-    "c": "centi",
-    "m": "milli",
-    "µ": "micro",
-    "n": "nano",
-    "p": "pico",
-    "f": "femto",
-    "a": "atto",
-    "z": "zepto",
-    "y": "yocto",
-    "Ki": "kibi",
-    "Mi": "mebi",
-    "Gi": "gibi",
-    "Ti": "tebi",
-    "Pi": "pebi",
-    "Ei": "exbi",
-    "Zi": "zebi",
-    "Yi": "yobi",
+    "Y": ("yotta", Fraction(10) ** 24),
+    "Z": ("zetta", Fraction(10) ** 21),
+    "E": ("exa", Fraction(10) ** 18),
+    "P": ("peta", Fraction(10) ** 15),
+    "T": ("tera", Fraction(10) ** 12),
+    "G": ("giga", Fraction(10) ** 9),
+    "M": ("mega", Fraction(10) ** 6),
+    "k": ("kilo", Fraction(10) ** 3),
+    "h": ("hecto", Fraction(10) ** 2),
+    "da": ("deca", Fraction(10) ** 1),
+    "d": ("deci", Fraction(10) ** -1),
+    "c": ("centi", Fraction(10) ** -2),
+    "m": ("milli", Fraction(10) ** -3),
+    "µ": ("micro", Fraction(10) ** -6),
+    "n": ("nano", Fraction(10) ** -9),
+    "p": ("pico", Fraction(10) ** -12),
+    "f": ("femto", Fraction(10) ** -15),
+    "a": ("atto", Fraction(10) ** -18),
+    "z": ("zepto", Fraction(10) ** -21),
+    "y": ("yocto", Fraction(10) ** -24),
+    "Ki": ("kibi", Fraction(2) ** 10),
+    "Mi": ("mebi", Fraction(2) ** 20),
+    "Gi": ("gibi", Fraction(2) ** 30),
+    "Ti": ("tebi", Fraction(2) ** 40),
+    "Pi": ("pebi", Fraction(2) ** 50),
+    "Ei": ("exbi", Fraction(2) ** 60),
+    "Zi": ("zebi", Fraction(2) ** 70),
+    "Yi": ("yobi", Fraction(2) ** 80),
 }
 
 
@@ -287,7 +242,7 @@ def get_key_from_dimensions(derived):
 
 
 ###############################################################################
-class Entities(object):
+class Entities:
     def __init__(self, entity_dicts: List[Union[Path, str, dict]]):
         """
         Load entities from JSON file.
@@ -340,67 +295,27 @@ class Entities(object):
             else:
                 new_derived[item["base"]] += item["power"]
 
-        final = [
-            [{"base": i[0], "power": i[1]} for i in list(new_derived.items())],
-            derived,
-        ]
-        final = [sorted(i, key=lambda x: x["base"]) for i in final]
-
-        candidates = []
-        for item in final:
-            if item not in candidates:
-                candidates.append(item)
-
-        return candidates
+        expanded = sorted(
+            ({"base": base, "power": power} for base, power in new_derived.items()),
+            key=lambda x: x["base"],
+        )
+        derived = sorted(derived, key=lambda x: x["base"])
+        return [expanded] if expanded == derived else [expanded, derived]
 
 
-_CACHED_ENTITIES = {}
-
-
-def clear_entities_cache():
-    _CACHED_ENTITIES.clear()
-
-
-def entities(
-    lang: str = "en_US",
-) -> Entities:
+@cached
+def entities(lang: str = "en_US") -> Entities:
     """
-    Cached entity object
+    Cached entity object, loaded from ENTITY_SOURCES
 
     Parameters
     ----------
     lang : str
         Language code, loads the default and language specific entities.
-
-    Returns
-    -------
-    Entities
-        Entities object
     """
-
-    args_hash = hash(
-        (
-            lang,
-            USE_GENERAL_ENTITIES,
-            USE_LANGUAGE_ENTITIES,
-            USE_ADDITIONAL_ENTITIES,
-            USE_CUSTOM_ENTITIES,
-        )
+    return Entities(
+        ENTITY_SOURCES.definitions("entities.json", ADDITIONAL_ENTITIES, lang)
     )
-    if args_hash not in _CACHED_ENTITIES:
-        entities_list = []
-        if USE_GENERAL_ENTITIES:
-            entities_list.append(GENERAL_ENTITIES_PATH)
-        if USE_LANGUAGE_ENTITIES:
-            entities_list.append(LANGUAGE_ENTITIES_PATH(lang))
-        if USE_ADDITIONAL_ENTITIES:
-            entities_list.append(ADDITIONAL_ENTITIES)
-        if USE_CUSTOM_ENTITIES:
-            entities_list.extend(CUSTOM_ENTITIES)
-
-        _CACHED_ENTITIES[args_hash] = Entities(entities_list)
-
-    return _CACHED_ENTITIES[args_hash]
 
 
 ###############################################################################
@@ -428,7 +343,51 @@ def get_derived_units(names):
 
 
 ###############################################################################
-class Units(object):
+def compound_sizes(unit_dict):
+    """
+    Units of compound quantities ("6ft2in", "1 hour 30 minutes", "1 m 20 cm")
+    and their chain and size in the smallest unit of their chain: "foot" ->
+    (chain, 12). A chain are the units linked by their "subunit", how many of
+    which smaller unit are one of them ("foot": [12, "inch"]), and the units
+    of a unit with metric prefixes: a kilometre is 1000 metres, a metre 100
+    centimetres.
+    """
+    # links[a][b]: how many b are one a
+    links = defaultdict(dict)
+    for name, unit in unit_dict.items():
+        if "subunit" in unit:
+            count, small = unit["subunit"]
+            links[name][small] = Fraction(count)
+            links[small][name] = 1 / Fraction(count)
+        for word, size in METRIC_PREFIXES.values():
+            base = name[len(word) :]
+            if (
+                name.startswith(word)
+                and base in unit_dict
+                and unit_dict[base]["entity"] == unit["entity"]
+            ):
+                links[name][base] = size
+                links[base][name] = 1 / size
+    sizes, chains = {}, 0
+    for start in links:
+        if start in sizes:
+            continue
+        chain, todo = {start: Fraction(1)}, [start]
+        while todo:
+            name = todo.pop()
+            for other, count in links[name].items():
+                if other not in chain:
+                    chain[other] = chain[name] / count
+                    todo.append(other)
+                assert chain[other] == chain[name] / count, (name, other)
+        smallest = min(chain.values())
+        sizes.update({name: (chains, size / smallest) for name, size in chain.items()})
+        chains += 1
+    return sizes
+
+
+###############################################################################
+class Units:
     def __init__(self, unit_dict_json: List[Union[str, Path, dict]], lang="en_US"):
         """
         Load units from JSON file.
@@ -447,6 +406,8 @@ class Units(object):
         # names of all units
         self.names = {}
         self.symbols, self.symbols_lower = defaultdict(set), defaultdict(set)
+        # symbols that only match in their case
+        self.exact_symbols = set()
         self.surfaces, self.surfaces_lower = defaultdict(set), defaultdict(set)
         self.prefix_symbols, self.prefix_symbols_lower = defaultdict(set), defaultdict(
             set
@@ -463,10 +424,13 @@ class Units(object):
             self.load_unit(name, unit)
 
         self.derived = get_derived_units(self.names)
-
-        # symbols of all units
-        self.symbols_all = self.symbols.copy()
-        self.symbols_all.update(self.symbols_lower)
+        self.compound_sizes = compound_sizes(unit_dict)
+        # symbols written with the dot of an abbreviation ("6 ft. 2 in.")
+        self.abbreviations = {
+            name: unit["abbreviations"]
+            for name, unit in unit_dict.items()
+            if "abbreviations" in unit
+        }
 
         # surfaces of all units
         self.surfaces_all = self.surfaces.copy()
@@ -475,13 +439,28 @@ class Units(object):
     def __getitem__(self, name):
         return self.names[name]
 
-    def load_unit(self, name, unit):
-        try:
-            assert name not in self.names
-        except AssertionError:  # pragma: no cover
-            msg = "Two units with same name in units.json: %s" % name
-            raise Exception(msg)
+    def candidates(self, surface, prefix=False):
+        """
+        The units written as `surface`, exact matches first, or None.
+        `prefix`: the symbol is written before the amount, so it is a
+        currency ("R200" is rand, not roentgen).
+        """
+        if prefix:
+            return self.prefix_symbols.get(surface) or self.prefix_symbols_lower.get(
+                surface.lower()
+            )
+        return (
+            self.surfaces.get(surface)
+            or self.symbols.get(surface)
+            or self.surfaces_lower.get(surface.lower())
+            or self.symbols_lower.get(surface.lower())
+        )
 
+    def load_unit(self, name, unit):
+        # abbreviations are symbols, too
+        unit = dict(
+            unit, symbols=unit.get("symbols", []) + unit.get("abbreviations", [])
+        )
         obj = c.Unit(
             name=name,
             surfaces=unit.get("surfaces", []),
@@ -497,7 +476,14 @@ class Units(object):
 
         for symbol in unit.get("symbols", []):
             self.symbols[symbol].add(obj)
-            self.symbols_lower[symbol.lower()].add(obj)
+            # "u" typed for "µ" only in its case: "10uF", but "3 UF" is no
+            # microfarad
+            if symbol[:1] == "u" and {"µ" + symbol[1:], "μ" + symbol[1:]} & set(
+                unit.get("symbols", [])
+            ):
+                self.exact_symbols.add(symbol)
+            else:
+                self.symbols_lower[symbol.lower()].add(obj)
             if unit["entity"] == "currency":
                 self.prefix_symbols[symbol].add(obj)
                 self.prefix_symbols_lower[symbol.lower()].add(obj)
@@ -521,67 +507,32 @@ class Units(object):
                 len(unit["dimensions"]) <= 1
             ), "Prefixing not supported for multiple dimensions in {}".format(name)
 
-            uri = METRIC_PREFIXES[prefix].capitalize() + unit["URI"].lower()
+            uri = METRIC_PREFIXES[prefix][0].capitalize() + unit["URI"].lower()
             # we usually do not want the "_(unit)" postfix for prefixed units
             uri = uri.replace("_(unit)", "")
 
-            yield METRIC_PREFIXES[prefix] + name, {
-                "surfaces": [METRIC_PREFIXES[prefix] + i for i in unit["surfaces"]],
+            # "u" is the usual way to type µ: "10uF"
+            symbols = ["u", prefix] if prefix == "µ" else [prefix]
+            yield METRIC_PREFIXES[prefix][0] + name, {
+                "surfaces": [METRIC_PREFIXES[prefix][0] + i for i in unit["surfaces"]],
                 "entity": unit["entity"],
                 "URI": uri,
                 "dimensions": [],
-                "symbols": [prefix + i for i in unit["symbols"]],
+                "symbols": [p + i for i in unit["symbols"] for p in symbols],
             }
 
 
-_CACHED_UNITS = {}
-
-
-def clear_units_cache():
-    _CACHED_UNITS.clear()
-
-
-def units(
-    lang: str = "en_US",
-) -> Units:
+@cached
+def units(lang: str = "en_US") -> Units:
     """
-    Cached unit object
+    Cached unit object, loaded from UNIT_SOURCES
 
     Parameters
     ----------
     lang : str
         Language code, loads the default and language specific units.
-
-    Returns
-    -------
-    Units
-        Units object
     """
-
-    args_hash = hash(
-        (
-            lang,
-            USE_GENERAL_UNITS,
-            USE_LANGUAGE_UNITS,
-            USE_ADDITIONAL_UNITS,
-            USE_CUSTOM_UNITS,
-        )
-    )
-
-    if args_hash not in _CACHED_UNITS:
-        units_list = []
-        if USE_GENERAL_UNITS:
-            units_list.append(GENERAL_UNITS_PATH)
-        if USE_LANGUAGE_UNITS:
-            units_list.append(LANGUAGE_UNITS_PATH(lang))
-        if USE_ADDITIONAL_UNITS:
-            units_list.append(ADDITIONAL_UNITS)
-        if USE_CUSTOM_UNITS:
-            units_list.extend(CUSTOM_UNITS)
-
-        _CACHED_UNITS[args_hash] = Units(units_list, lang)
-
-    return _CACHED_UNITS[args_hash]
+    return Units(UNIT_SOURCES.definitions("units.json", ADDITIONAL_UNITS, lang), lang)
 
 
 ###############################################################################
@@ -608,7 +559,7 @@ def add_custom_unit(name: str, **kwargs):
     :param kwargs: properties of the unit as found in units.json, i.e. surfaces=["centimetre"]
     """
     ADDITIONAL_UNITS[name].update(kwargs)
-    clear_caches()
+    clear_cache()
 
 
 def remove_custom_unit(name: str):
@@ -618,7 +569,7 @@ def remove_custom_unit(name: str):
     :param name: Name of the unit to remove. This will not affect units that are loaded per default.
     """
     ADDITIONAL_UNITS.pop(name)
-    clear_caches()
+    clear_cache()
 
 
 def add_custom_entity(name: str, **kwargs):
@@ -630,7 +581,7 @@ def add_custom_entity(name: str, **kwargs):
     :param kwargs: properties of the entity as found in entities.json, i.e. surfaces=["centimetre"]
     """
     ADDITIONAL_ENTITIES[name].update(kwargs)
-    clear_caches()
+    clear_cache()
 
 
 def remove_custom_entity(name: str):
@@ -640,7 +591,7 @@ def remove_custom_entity(name: str):
     :param name: Name of the entity to remove. This will not affect entities that are loaded per default.
     """
     ADDITIONAL_ENTITIES.pop(name)
-    clear_caches()
+    clear_cache()
 
 
 def load_custom_units(
@@ -664,19 +615,14 @@ def load_custom_units(
         Whether to also load the additional units (from the add_custom_unit functions), by default True
     """
 
-    if not isinstance(unit_dict_json, list):
-        unit_dict_json = [unit_dict_json]
-
-    global USE_GENERAL_UNITS, USE_LANGUAGE_UNITS, USE_ADDITIONAL_UNITS, USE_CUSTOM_UNITS, CUSTOM_UNITS
-
-    USE_GENERAL_UNITS = use_general_units
-    USE_LANGUAGE_UNITS = use_language_units
-    USE_ADDITIONAL_UNITS = use_additional_units
-    USE_CUSTOM_UNITS = True
-
-    CUSTOM_UNITS = unit_dict_json
-
-    clear_units_cache()
+    global UNIT_SOURCES
+    UNIT_SOURCES = Sources(
+        use_general_units,
+        use_language_units,
+        use_additional_units,
+        _as_tuple(unit_dict_json),
+    )
+    clear_cache()
 
 
 def load_custom_entities(
@@ -700,16 +646,15 @@ def load_custom_entities(
         Whether to also load the additional entities (from the add_custom_entity functions), by default True
     """
 
-    if not isinstance(entity_dict_json, list):
-        entity_dict_json = [entity_dict_json]
+    global ENTITY_SOURCES
+    ENTITY_SOURCES = Sources(
+        use_general_entities,
+        use_language_entities,
+        use_additional_entities,
+        _as_tuple(entity_dict_json),
+    )
+    clear_cache()
 
-    global USE_GENERAL_ENTITIES, USE_LANGUAGE_ENTITIES, USE_ADDITIONAL_ENTITIES, USE_CUSTOM_ENTITIES, CUSTOM_ENTITIES
 
-    USE_GENERAL_ENTITIES = use_general_entities
-    USE_LANGUAGE_ENTITIES = use_language_entities
-    USE_ADDITIONAL_ENTITIES = use_additional_entities
-    USE_CUSTOM_ENTITIES = True
-
-    CUSTOM_ENTITIES = entity_dict_json
-
-    clear_entities_cache()
+def _as_tuple(definitions):
+    return tuple(definitions) if isinstance(definitions, list) else (definitions,)

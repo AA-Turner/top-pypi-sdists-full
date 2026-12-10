@@ -211,8 +211,11 @@ class Input(object):
         else:
             self.output_n_int = int.from_bytes(output_n, 'big')
             self.output_n = output_n
-        self.unlocking_script = b'' if unlocking_script is None else to_bytes(unlocking_script)
-        self.locking_script = b'' if locking_script is None else to_bytes(locking_script)
+        # Raw bytes are kept as-is: to_bytes() would unhexlify scripts that happen to be ASCII hex (e.g. b'\x65\x63')
+        self.unlocking_script = b'' if unlocking_script is None else \
+            unlocking_script if isinstance(unlocking_script, bytes) else to_bytes(unlocking_script)
+        self.locking_script = b'' if locking_script is None else \
+            locking_script if isinstance(locking_script, bytes) else to_bytes(locking_script)
         self.script = None
         self.hash_type = SIGHASH_ALL
         if isinstance(sequence, numbers.Number):
@@ -642,7 +645,8 @@ class Output(object):
         if not isinstance(network, Network):
             self.network = Network(network)
         self.value = value_to_satoshi(value, network=network)
-        self.lock_script = b'' if lock_script is None else to_bytes(lock_script)
+        self.lock_script = b'' if lock_script is None else \
+            lock_script if isinstance(lock_script, bytes) else to_bytes(lock_script)
         self.public_hash = to_bytes(public_hash)
         if isinstance(address, Address):
             self._address = address.address
@@ -977,6 +981,8 @@ class Transaction(object):
                 inputs[n].script = script if not inputs[n].script else inputs[n].script + script
                 inputs[n].keys = script.keys
                 inputs[n].signatures = script.signatures
+                if script.signatures:
+                    inputs[n].hash_type = script.signatures[0].hash_type
                 if not script.script_types:
                     inputs[n].script_type = 'unknown'
                 elif script.script_types[0][:13] == 'p2sh_multisig' or script.script_types[0] =='signature_multisig':
@@ -994,7 +1000,7 @@ class Transaction(object):
                 elif 'unknown' in script.script_types and not coinbase:
                     inputs[n].script_type = 'unknown'
 
-                inputs[n].update_scripts()
+                inputs[n].update_scripts(hash_type=inputs[n].hash_type)
 
         locktime_bytes = rawtx.read(4)[::-1]
         if len(locktime_bytes) != 4 and strict:
@@ -1057,6 +1063,8 @@ class Transaction(object):
         Load transaction object from file which has been stored with the :func:`save` method.
 
         Specify transaction ID or filename.
+
+        WARNING: Only load transaction objects from trusted sources! A transaction file can contain malicious code.
 
         :param txid: Transaction ID. Transaction object will be read from .bitcoinlib datadir
         :type txid: str
@@ -1501,6 +1509,13 @@ class Transaction(object):
 
         :return bytes: Transaction signature hash
         """
+        if witness_type is None:
+            witness_type = self.witness_type
+        if sign_id is not None and witness_type == 'legacy' and (hash_type & 0x1f) == SIGHASH_SINGLE and \
+                sign_id >= len(self.outputs):
+            # Legacy SIGHASH_SINGLE without an output at the same index signs the number 1 (consensus rule)
+            one = b'\x01' + b'\0' * 31
+            return one.hex() if as_hex else one
         return double_sha256(self.signature(sign_id, hash_type, witness_type), as_hex=as_hex)
 
     def signature(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None):
@@ -1555,11 +1570,12 @@ class Transaction(object):
         if (hash_type & 0x1f) != SIGHASH_SINGLE and (hash_type & 0x1f) != SIGHASH_NONE:
             for o in self.outputs:
                 outputs_serialized += int(o.value).to_bytes(8, 'little')
-                outputs_serialized += varstr(o.lock_script)
+                outputs_serialized += int_to_varbyteint(len(o.lock_script)) + o.lock_script
             hash_outputs = double_sha256(outputs_serialized)
-        elif (hash_type & 0x1f) != SIGHASH_SINGLE and sign_id < len(self.outputs):
+        elif (hash_type & 0x1f) == SIGHASH_SINGLE and sign_id < len(self.outputs):
             outputs_serialized += int(self.outputs[sign_id].value).to_bytes(8, 'little')
-            outputs_serialized += varstr(self.outputs[sign_id].lock_script)
+            outputs_serialized += int_to_varbyteint(len(self.outputs[sign_id].lock_script)) + \
+                self.outputs[sign_id].lock_script
             hash_outputs = double_sha256(outputs_serialized)
 
         is_coinbase = self.inputs[sign_id].script_type == 'coinbase'
@@ -1606,9 +1622,13 @@ class Transaction(object):
             r += b'\x00'  # marker (BIP 141)
             r += b'\x01'  # flag (BIP 141)
 
-        r += int_to_varbyteint(len(self.inputs))
+        hash_type_base = hash_type & 0x1f
+        inputs = self.inputs
+        if sign_id is not None and hash_type & SIGHASH_ANYONECANPAY:
+            inputs = [i for i in self.inputs if i.index_n == sign_id]
+        r += int_to_varbyteint(len(inputs))
         r_witness = b''
-        for i in self.inputs:
+        for i in inputs:
             r += i.prev_txid[::-1] + i.output_n[::-1]
             if i.witnesses and i.witness_type != 'legacy':
                 r_witness += int_to_varbyteint(len(i.witnesses)) + b''.join([bytes(varstr(w)) for w in i.witnesses])
@@ -1625,14 +1645,27 @@ class Transaction(object):
                     r += varstr(i.locking_script)
             else:
                 r += b'\0'
-            r += i.sequence.to_bytes(4, 'little')
+            if sign_id is not None and sign_id != i.index_n and hash_type_base in [SIGHASH_NONE, SIGHASH_SINGLE]:
+                r += b'\0\0\0\0'
+            else:
+                r += i.sequence.to_bytes(4, 'little')
 
-        r += int_to_varbyteint(len(self.outputs))
-        for o in self.outputs:
+        outputs = self.outputs
+        if sign_id is not None and hash_type_base == SIGHASH_NONE:
+            outputs = []
+        elif sign_id is not None and hash_type_base == SIGHASH_SINGLE:
+            outputs = self.outputs[:sign_id + 1]
+        r += int_to_varbyteint(len(outputs))
+        for n, o in enumerate(outputs):
             if o.value < 0:
                 raise TransactionError("Output value < 0 not allowed")
+            if sign_id is not None and hash_type_base == SIGHASH_SINGLE and n < sign_id:
+                # Outputs before the signed one are blanked: value -1 and an empty script (legacy SIGHASH_SINGLE)
+                r += b'\xff' * 8 + b'\0'
+                continue
             r += int(o.value).to_bytes(8, 'little')
-            r += varstr(o.lock_script)
+            # Not varstr(): it serializes b'\0' without length byte, which drops a 1-byte OP_0 output script
+            r += int_to_varbyteint(len(o.lock_script)) + o.lock_script
 
         if sign_id is None and witness_type == 'segwit':
             r += r_witness
@@ -1720,13 +1753,16 @@ class Transaction(object):
         :return None:
         """
 
-        if hash_type != SIGHASH_ALL:
-            raise TransactionError("Hash type othen than SIGHASH_ALL are not supported at the moment")
+        if (hash_type & ~SIGHASH_ANYONECANPAY) not in [SIGHASH_ALL, SIGHASH_NONE, SIGHASH_SINGLE]:
+            raise TransactionError("Unknown hash type %d" % hash_type)
 
         if index_n is None:
             tids = range(len(self.inputs))
         else:
             tids = [index_n]
+
+        if (hash_type & 0x1f) == SIGHASH_SINGLE and max(tids, default=-1) >= len(self.outputs):
+            raise TransactionError("SIGHASH_SINGLE needs an output with the same index as the input to sign")
 
         if keys is None:
             keys = []
@@ -1792,6 +1828,7 @@ class Transaction(object):
             if n_sigs_to_insert:
                 _logger.info("Some signatures are replaced with the signatures of the provided keys")
             self.inputs[tid].signatures = [s for s in sig_domain if s != '']
+            self.inputs[tid].hash_type = hash_type
             self.inputs[tid].update_scripts(hash_type)
 
     def sign_and_update(self, index_n=None):
@@ -1805,7 +1842,8 @@ class Transaction(object):
         """
 
         self.version = self.version_int.to_bytes(4, 'big')
-        self.sign(index_n=index_n, replace_signatures=True)
+        for tid in range(len(self.inputs)) if index_n is None else [index_n]:
+            self.sign(index_n=tid, hash_type=self.inputs[tid].hash_type, replace_signatures=True)
         self.txid = self.signature_hash()[::-1].hex()
         self.size = len(self.raw())
         self.calc_weight_units()
@@ -1928,7 +1966,7 @@ class Transaction(object):
         :return int: Transaction output number (output_n)
         """
 
-        lock_script = to_bytes(lock_script)
+        lock_script = lock_script if isinstance(lock_script, bytes) else to_bytes(lock_script)
         if output_n is None:
             output_n = len(self.outputs)
         if not float(value).is_integer():
@@ -2106,6 +2144,50 @@ class Transaction(object):
         for inp in input_list:
             self.inputs[inp].update_scripts()
 
+    def public(self):
+        """Return a copy of this transaction with all private information removed.
+
+        Private key material is removed from input keys, and signature
+        secrets and nonces are cleared. Use before serializing a
+        transaction for storage or export.
+        """
+        t = deepcopy(self)
+        for inp in t.inputs:
+            # 1) Replace private keys with their public counterparts
+            public_keys = []
+            for k in inp.keys:
+                if k is not None and k.is_private:
+                    public_keys.append(k.public())
+                else:
+                    public_keys.append(k)
+            inp.keys = public_keys
+
+            # 2) Strip secrets and nonces from Signature objects
+            public_sigs = []
+            for sig in inp.signatures:
+                if sig is None:
+                    continue
+                psig = copy(sig)  # shallow copy: signature blob stays shared
+                psig.secret = None  # private key
+                psig.k = None  # RFC6979 nonce (with the signature, recovers the key)
+                public_sigs.append(psig)
+            inp.signatures = public_sigs
+
+            # 3) The parsed input script keeps its own key and signature lists. Input.__init__ aliases Input.keys and
+            #    Input.signatures to them, so private keys passed to Input.__init__ (e.g. a p2sh-segwit input
+            #    imported by a wallet) end up here as well
+            if inp.script is not None:
+                inp.script.keys = [k.public() if k is not None and k.is_private else k for k in inp.script.keys]
+                script_sigs = []
+                for sig in inp.script.signatures:
+                    if sig is not None:
+                        sig = copy(sig)
+                        sig.secret = None
+                        sig.k = None
+                    script_sigs.append(sig)
+                inp.script.signatures = script_sigs
+        return t
+
     def save(self, filename=None):
         """
         Store transaction object as file, so it can be imported in bitcoinlib later with the :func:`load` method.
@@ -2122,7 +2204,7 @@ class Transaction(object):
             if not p.parent or str(p.parent) == '.':
                 p = Path(BCL_DATA_DIR, filename)
         f = p.open('wb')
-        pickle.dump(self, f)
+        pickle.dump(self.public(), f)
         f.close()
 
     def shuffle_inputs(self):

@@ -48,10 +48,11 @@ SERVER_STORING_FRESH_SECONDS = 60.0
 
 
 class DeliveryWaiter:
-    """One wait on one run. ``own_queue`` is the queue its client writes to; ``kick_own`` starts
+    """One wait on one run. ``journal`` is the queue its client writes to; ``kick_own`` starts
     that queue's worker with the client's credential (a token passed in code rides it, R5).
     ``on_poll`` runs after each progress line and once when the wait ends, so the client says what
-    the drain met meanwhile (a slowed team, O5)."""
+    the drain met meanwhile (a slowed team, O5). ``queues``: the worker queues counted, every one
+    of the outbox by default."""
 
     def __init__(
         self,
@@ -68,6 +69,7 @@ class DeliveryWaiter:
         outage_limit: float = OUTAGE_LIMIT_SECONDS,
         stall_limit: float = STALL_LIMIT_SECONDS,
         min_epoch: int | None = None,
+        queues: list | None = None,
     ) -> None:
         self.journal = journal
         self.run_ref = run_ref
@@ -79,7 +81,7 @@ class DeliveryWaiter:
         self.outage_limit, self.stall_limit = outage_limit, stall_limit
         #: This attempt's write epoch: an older attempt's writes are refused, never waited for.
         self.min_epoch = min_epoch
-        self.queues = worker_queues(journal)
+        self.queues = worker_queues(journal) if queues is None else queues
         self.line = ProgressLine(run_ref, clock=clock)
         self._view = RunView()
         self._kicks: dict[str, int] = {}

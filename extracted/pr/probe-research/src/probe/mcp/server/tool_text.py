@@ -235,7 +235,9 @@ _SK_SEARCH_IN_DOC = f"""Narrows the SEMANTIC channel only - the exact channel is
 
 _SK_TOP_K_DOC = (
     "Your recall dial. If results look thin, RAISE IT before concluding the "
-    "lab has not tried something. HOW TO READ WHAT COMES BACK: " + _CURATION_DOC
+    "lab has not tried something. `keyword_matches_beyond_backend_limit` means more matched than one "
+    "search returns (50 at most): narrow the query. `results_gone_since_last_page` means hits a cursor "
+    "named no longer match. HOW TO READ WHAT COMES BACK: " + _CURATION_DOC
 )
 
 

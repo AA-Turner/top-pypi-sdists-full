@@ -4,6 +4,8 @@
 #include "_nec5_bspline_seam_core.h"
 #include "_bspline_front_core.h"
 #include "_bspline_fill_core.h"
+#include "_exact_kernel_coaxial_core.h"
+#include "_exact_kernel_point_core.h"
 #include "_bspline_crossing_core.h"
 #include "_razor_buried_core.h"
 #include "_razor_crossing_core.h"
@@ -747,6 +749,13 @@ py::dict front_dict(const mw::razor::Front &f) {
         d["sig_b"] = np1(f.sig_b);
         d["r1_max"] = f.r1_max;
         d["n_qp_rem"] = f.n_qp_rem;
+        if (!f.raised_I_.empty()) {
+            // momwire#2298: the raised pairs and their moments
+            d["raised_I"] = np1(f.raised_I_);
+            d["raised_J"] = np1(f.raised_src);
+            d["raised_Q"] = np1(f.raised_q);
+            d["raised_mom"] = np2(f.raised_mom, static_cast<ptrdiff_t>(f.raised_I_.size()), 2);
+        }
     }
     d["window_rows"] = f.window_rows;
     d["k"] = f.k;
@@ -845,6 +854,206 @@ py::dict razor_buried_stages(py::dict kw, int64_t chunk_elems, std::string below
         out[py::str(st.reached[i])] = a;
     }
     return out;
+}
+
+// RazorSolver's opt-in `crossing_cheb` (razor.py `_crossing_cheb_terms`): the
+// cross blocks and node charges of the solver's front at wavenumber `k`, from
+// the C++ fill's table route alone (`crossing_terms_cheb`), added into Z (n x
+// n, complex, Fortran order) in place, so Python's matrix takes the same
+// operations, in the same order, as the executable's. The front is built
+// from the constructor's arguments (`_cxx_kwargs`) and must be the Python
+// fill's: the same segments (`seg_p0`) and wings (`wing_seg`); a sweep's k is
+// formed on it. Returns "" when the table's terms were added, else why not --
+// "small" for a fill under the size scope (`ni_eval::crossing_cheb_in_scope`),
+// "declined" for a deck that declines its table -- with Z untouched, and
+// Python fills its own cross terms under its own levers. The one lever the
+// table route reads is the column twin's momwire#1860 L1 (`factored_columns`,
+// the fill's own, handed in); no other feature reaches it.
+std::string razor_crossing_cheb(py::dict kw, double k, py::array Z, py::array_t<double> seg_p0,
+                                py::array_t<int64_t> wing_seg, bool factored_columns, int64_t chunk_elems,
+                                uintptr_t cancel_flag) {
+    mw::razor::FrontInputs in;
+    try {
+        in = front_inputs(kw);
+    } catch (Malformed &) {
+        return "malformed-args";
+    }
+    in.chunk_elems = chunk_elems;
+    mw::razor::Front f;
+    std::string why;
+    bool refused = false;
+    {
+        py::gil_scoped_release release;
+        // A front the C++ builder refuses (a bundle, say, which the Python
+        // fill fills and the solve then refuses or finds singular) is this
+        // route's decline, not the fill's error: on by default since
+        // 2026-12-09, the table must leave such a fill to its own route.
+        try {
+            why = f.build(in);
+        } catch (const mw::razor::FrontError &) {
+            refused = true;
+        }
+    }
+    if (refused) return "front-refused";
+    if (!why.empty() && why != mw::razor::BURIED_FILL_PENDING) return why;
+    if (f.buried != mw::razor::Buried::crossing && f.buried != mw::razor::Buried::detached) return "not-crossing";
+    const ptrdiff_t n = f.n_basis;
+    if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
+        !(Z.flags() & py::array::f_style) || !Z.writeable())
+        return "matrix";
+    const auto p0 = seg_p0.unchecked<2>();
+    const auto ws = wing_seg.unchecked<2>();
+    if (p0.shape(0) != f.n_seg || p0.shape(1) != 3 || ws.shape(0) != n || ws.shape(1) != 2) return "other-geometry";
+    for (ptrdiff_t g = 0; g < f.n_seg; g++)
+        for (ptrdiff_t q = 0; q < 3; q++)
+            if (p0(g, q) != f.seg_p0[static_cast<size_t>(3 * g + q)]) return "other-geometry";
+    for (ptrdiff_t m = 0; m < n; m++)
+        for (ptrdiff_t q = 0; q < 2; q++)
+            if (ws(m, q) != f.wing_seg[static_cast<size_t>(2 * m + q)]) return "other-geometry";
+    cd *z = static_cast<cd *>(Z.mutable_data());
+    bool served = false, aborted = false, small = false;
+    {
+        py::gil_scoped_release release;
+        ni_eval::Features lever = ni_eval::active_features();
+        lever.factored_columns = factored_columns;
+        const ni_eval::ActiveFeatures scope(lever);
+        try {
+            served = mw::razor::crossing_terms_cheb(f, k, z, cancel_flag, &small);
+        } catch (const ni_core::Aborted &) {
+            aborted = true;  // the column twin's abort, or the table loops'
+        }
+    }
+    // this module's `AcceleratorAborted`, which `_accel` maps to SolveAborted
+    if (aborted) throw AbortedError{};
+    if (small) return "small";
+    return served ? "" : "declined";
+}
+
+// BSplineSolver's opt-in `crossing_cheb` (`_below_interface`'s crossing
+// branch, `BuriedFills.crossing_cheb`): bs2's whole crossing serve -- the
+// cross blocks and the self completions -- by the C++ serve's table route
+// (`crossing_serve_cheb`), folded into Z in place, so Python's matrix takes
+// the same operations, in the same order, as the executables'. The serve's
+// inputs are the `CrossingContext`'s own arrays (the segments, the basis
+// polynomials, the medium, the radii), which are what the C++ fill reads of
+// its Geometry and Basis. Z is (n_basis, n_basis) complex, either order.
+// Returns "" when served, else why not -- "small" for a serve under the size
+// scope (`ni_eval::crossing_cheb_in_scope`), "declined" for a deck that
+// declines its table -- with Z untouched, and Python serves its own way. `blas`:
+// numpy's ILP64 cblas (dgemm, dgemv, ddot, zgemm, zgemv, zdotu_sub,
+// zdotc_sub), as `_aca.numpy_cblas` finds them: the self completions'
+// products and the far blocks' ACA call them where numpy does. `cross_keyed` is `CrossingContext.cross_keyed` (`pair_reuse`'s
+// keyed cross family); `factored_columns` the fill's momwire#1860 L1. No
+// other lever reaches the table route.
+std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_per_seg, darr tangents,
+                                  iarr seg_offsets, iarr supp_seg, darr polys, int degree, py::tuple medium,
+                                  double ground_z, double omega, double mu, double eps, iarr a_idx, iarr b_idx,
+                                  double a_wire, double a_above, double a_below, std::vector<double> wire_radius,
+                                  std::vector<uintptr_t> blas, bool cross_keyed, bool factored_columns,
+                                  uintptr_t cancel_flag) {
+    if (degree < 1 || supp_seg.ndim() != 2 || supp_seg.shape(1) != degree + 1 || polys.ndim() != 3 ||
+        polys.shape(0) != supp_seg.shape(0) || polys.shape(1) != degree + 1 || polys.shape(2) != degree + 1)
+        return "basis";
+    const int64_t n = supp_seg.shape(0);
+    if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
+        !Z.writeable())
+        return "matrix";
+    int64_t ds0, ds1;
+    if (Z.flags() & py::array::c_style) {
+        ds0 = n;
+        ds1 = 1;
+    } else if (Z.flags() & py::array::f_style) {
+        ds0 = 1;
+        ds1 = n;
+    } else {
+        return "matrix";
+    }
+    if (seg_offsets.ndim() != 1 || seg_offsets.shape(0) < 2) return "geometry";
+    const int64_t n_seg = seg_offsets.at(seg_offsets.shape(0) - 1);
+    if (seg_l.size() != 3 * n_seg || seg_r.size() != 3 * n_seg || tangents.size() != 3 * n_seg ||
+        h_per_seg.size() != n_seg)
+        return "geometry";
+    if (medium.size() != 6) return "medium";
+    mw::bspline::Geometry g;
+    g.per_wire.resize(static_cast<size_t>(seg_offsets.shape(0) - 1));
+    g.seg_offsets.assign(seg_offsets.data(), seg_offsets.data() + seg_offsets.size());
+    g.n_segs_total = n_seg;
+    g.seg_l.assign(seg_l.data(), seg_l.data() + seg_l.size());
+    g.seg_r.assign(seg_r.data(), seg_r.data() + seg_r.size());
+    g.h_per_seg.assign(h_per_seg.data(), h_per_seg.data() + h_per_seg.size());
+    g.tangents.assign(tangents.data(), tangents.data() + tangents.size());
+    mw::bspline::Basis b;
+    b.degree = degree;
+    b.n_basis = n;
+    b.supp_seg.assign(supp_seg.data(), supp_seg.data() + supp_seg.size());
+    b.polys.assign(polys.data(), polys.data() + polys.size());
+    for (int64_t s : b.supp_seg)
+        if (s < 0 || s >= n_seg) return "basis";
+    // `Medium(eps_t, eps_m, k_p, k_m, c2, a_m)`
+    mw::bspline::BuriedMedium bm;
+    bm.eps_t = medium[0].cast<cd>();
+    bm.eps_m = medium[1].cast<cd>();
+    bm.k_p = medium[2].cast<double>();
+    bm.k_m = medium[3].cast<cd>();
+    bm.c2 = medium[4].cast<cd>();
+    bm.a_m = medium[5].cast<cd>();
+    const std::vector<int64_t> ai(a_idx.data(), a_idx.data() + a_idx.size()), bi(b_idx.data(), b_idx.data() + b_idx.size());
+    for (const auto *v : {&ai, &bi})
+        for (int64_t s : *v)
+            if (s < 0 || s >= n_seg) return "geometry";
+    if (blas.size() != 7)
+        throw py::value_error("blas: numpy's cblas dgemm, dgemv, ddot, zgemm, zgemv, zdotu_sub, zdotc_sub");
+    mw::nec5::NumpyLinalg np;
+    np.dgemm = reinterpret_cast<mw::nec5::cblas_dgemm_fn>(blas[0]);
+    np.dgemv = reinterpret_cast<mw::nec5::cblas_dgemv_fn>(blas[1]);
+    np.ddot = reinterpret_cast<mw::nec5::cblas_ddot_fn>(blas[2]);
+    np.zgemm = reinterpret_cast<mw::nec5::cblas_zgemm_fn>(blas[3]);
+    np.zgemv = reinterpret_cast<mw::nec5::cblas_zgemv_fn>(blas[4]);
+    np.zdotu_sub = reinterpret_cast<mw::nec5::cblas_zdotu_sub_fn>(blas[5]);
+    np.zdotc_sub = reinterpret_cast<mw::nec5::cblas_zdotu_sub_fn>(blas[6]);
+    cd *z = static_cast<cd *>(Z.mutable_data());
+    bool served = false, aborted = false, small = false;
+    std::string not_ported;
+    {
+        py::gil_scoped_release release;
+        ni_eval::Features lever = ni_eval::active_features();
+        lever.factored_columns = factored_columns;
+        lever.pair_reuse = cross_keyed;
+        lever.crossing_cheb = true;
+        const ni_eval::ActiveFeatures scope(lever);
+        try {
+            served = mw::bspline::crossing_serve_cheb(z, ds0, ds1, g, b, a_wire, bm, ground_z, omega, mu, eps, ai, bi,
+                                                      np, nullptr, a_above, a_below,
+                                                      wire_radius.empty() ? nullptr : &wire_radius, cancel_flag,
+                                                      &small);
+        } catch (const ni_core::Aborted &) {
+            aborted = true;  // the table's twin calls saw the cancel flag
+        } catch (const mw::bspline::FrontNotPorted &e) {
+            // raised before any fold (a refused end): Z untouched, Python
+            // serves (and refuses) its own way
+            not_ported = e.what();
+        }
+    }
+    if (aborted) throw AbortedError{};
+    if (!not_ported.empty()) return "not-ported";
+    if (small) return "small";
+    return served ? "" : "declined";
+}
+
+py::dict crossing_cheb_counts(bool reset) {
+    const ni_eval::CrossingChebCounts c = ni_eval::crossing_cheb_counts(reset);
+    py::dict d;
+    d["fills"] = c.fills;
+    d["declined"] = c.declined;
+    d["boxes"] = c.boxes;
+    d["nodes"] = c.nodes;
+    d["table_rows"] = c.table_rows;
+    d["exact_rows"] = c.exact_rows;
+    d["small"] = c.small;
+    d["check_points"] = c.check_points;
+    d["check_over_1e8"] = c.check_over_1e8;
+    d["check_worst"] = c.check_worst;
+    return d;
 }
 
 py::dict front_port_solution(mw::razor::SolveContext &ctx, py::dict kw, int64_t chunk_elems,
@@ -1582,6 +1791,55 @@ bool bspline_share_two_radius_main(bool on) { return mw::bspline::set_share_two_
 // family); returns the previous setting.
 bool bspline_keyed_cross(bool on) { return mw::bspline::set_keyed_cross(on); }
 
+// TEST HOOK (momwire#2291): the line key plans of the core TU's coaxial cross
+// rows (`mw::ek::cross_plan_routes`), which the C++ bs2 route's exact
+// correction reads; `reset` zeroes them after reading.
+py::dict bspline_exact_cross_plans(bool reset) {
+    const mw::ek::CrossPlanRoutes r = mw::ek::cross_plan_routes(reset);
+    py::dict d;
+    d["built"] = r.built;
+    d["found"] = r.found;
+    d["declined"] = r.declined;
+    d["plan_windows"] = r.plan_windows;
+    d["legacy_windows"] = r.legacy_windows;
+    return d;
+}
+
+bool bspline_exact_cross_plan(bool on) { return mw::ek::set_cross_plan(on); }
+
+// TEST HOOK (momwire#2291): the line key plans of the core TU's point cross
+// rows (`mw::ek::point_cross_plan_routes`), which the C++ razor2p route's
+// exact correction reads; `reset` zeroes them after reading.
+py::dict razor_exact_cross_plans(bool reset) {
+    const mw::ek::PointCrossPlanRoutes r = mw::ek::point_cross_plan_routes(reset);
+    py::dict d;
+    d["built"] = r.built;
+    d["found"] = r.found;
+    d["declined"] = r.declined;
+    d["plan_windows"] = r.plan_windows;
+    d["legacy_windows"] = r.legacy_windows;
+    return d;
+}
+
+bool razor_exact_cross_plan(bool on) { return mw::ek::set_point_cross_plan(on); }
+
+int64_t razor_exact_cross_plan_keys(int64_t keys) { return mw::ek::set_point_cross_plan_keys(keys); }
+
+// TEST HOOK (momwire#2291): the exact correction's base subtraction on every
+// thread (`mw::bspline::base_rows_routes`); `reset` zeroes them after reading.
+py::dict bspline_base_rows_routes(bool reset) {
+    const mw::bspline::BaseRowsRoutes r = mw::bspline::base_rows_routes(reset);
+    py::dict d;
+    d["task_phases"] = r.task_phases;
+    d["tasks"] = r.tasks;
+    d["row_splits"] = r.row_splits;
+    return d;
+}
+
+bool bspline_base_rows_parallel(bool on, int64_t min_elements) {
+    return mw::bspline::set_base_rows_parallel(on, min_elements);
+}
+
 // TEST HOOK (momwire#1517 step 3c): per bspline Sommerfeld preparation, the
 // raised pairs and their graded / base-order moments in C++.
 py::list bspline_somm_pairs(py::bytes latin1, std::vector<uintptr_t> blas) {
@@ -2033,6 +2291,36 @@ void register_razor_solve(py::module_ &m) {
           py::arg("chunk_elems") = 2000000, py::arg("below_tables") = std::string(),
           "momwire#1512 step 3's gate: a buried solve's matrix at each stage the "
           "C++ fill reaches ('above', 'below', 'cross', 'final'), column-major.");
+    m.attr("crossing_cheb_1173") = true;
+    m.attr("crossing_cheb_bs2") = true;
+    m.def("razor_crossing_cheb", &razor_crossing_cheb, py::arg("kwargs"), py::arg("k"), py::arg("Z"),
+          py::arg("seg_p0"), py::arg("wing_seg"), py::arg("factored_columns"),
+          py::arg("chunk_elems") = 2000000, py::arg("cancel_flag") = 0,
+          "The opt-in crossing_cheb: the cross blocks and node charges from the C++ table route, "
+          "added into Z in place; '' when added, else why not.");
+    m.def("crossing_cheb_counts", &crossing_cheb_counts, py::arg("reset") = false,
+          "TEST HOOK (crossing_cheb): what the crossing tables did, per process.");
+    m.def("bspline_crossing_cheb", &bspline_crossing_cheb, py::arg("Z"), py::arg("seg_l"), py::arg("seg_r"),
+          py::arg("h_per_seg"), py::arg("tangents"), py::arg("seg_offsets"), py::arg("supp_seg"), py::arg("polys"),
+          py::arg("degree"), py::arg("medium"), py::arg("ground_z"), py::arg("omega"), py::arg("mu"), py::arg("eps"),
+          py::arg("a_idx"), py::arg("b_idx"), py::arg("a_wire"), py::arg("a_above") = 0.0, py::arg("a_below") = 0.0,
+          py::arg("wire_radius") = std::vector<double>(), py::arg("blas") = std::vector<uintptr_t>(),
+          py::arg("cross_keyed") = false, py::arg("factored_columns") = false, py::arg("cancel_flag") = 0,
+          "The opt-in crossing_cheb on bs2: the whole crossing serve by the C++ table route, folded into Z in "
+          "place; '' when served, else why not.");
+    m.def("crossing_cheb_set_max_built", &ni_eval::crossing_cheb_set_max_built, py::arg("boxes"),
+          "TEST HOOK (crossing_cheb): the boxes a table may build before its fill declines it (0: the "
+          "shipped limit); returns the previous setting.");
+    m.def("crossing_cheb_set_check", &ni_eval::crossing_cheb_set_check, py::arg("per_box"),
+          "TEST HOOK (crossing_cheb): check every later table's boxes against the column twin at "
+          "per_box points each (0: off); returns the previous setting.");
+    m.def("crossing_cheb_set_min_node_pairs", &ni_eval::crossing_cheb_set_min_node_pairs, py::arg("pairs"),
+          "TEST HOOK (crossing_cheb): one bound in place of both of the size scope's, node pairs and "
+          "plane pairs, for every later fill (0: the scope); returns the previous setting.");
+    // `crossing_cheb`'s size scope (`ni_eval::CROSSING_CHEB_MIN_NODE_PAIRS`,
+    // `CROSSING_CHEB_MIN_PLANE_PAIRS`), for the tests that place a deck
+    m.attr("crossing_cheb_min_node_pairs") = py::int_(ni_eval::CROSSING_CHEB_MIN_NODE_PAIRS);
+    m.attr("crossing_cheb_min_plane_pairs") = py::int_(ni_eval::CROSSING_CHEB_MIN_PLANE_PAIRS);
     m.def("razor_front_build", &razor_front_build, py::arg("kwargs"),
           py::arg("chunk_elems") = 2000000,
           "The front half alone (no fill, no LU): the same dict as "
@@ -2068,6 +2356,26 @@ void register_razor_solve(py::module_ &m) {
     m.def("bspline_share_two_radius_main", &bspline_share_two_radius_main, py::arg("on"),
           "TEST HOOK (momwire#2237 step 1b): share the one-radius two-radius main (TEST-ONLY off); "
           "returns the previous setting.");
+    m.def("bspline_exact_cross_plans", &bspline_exact_cross_plans, py::arg("reset") = false,
+          "TEST HOOK (momwire#2291): the C++ exact correction's line key plans, per process.");
+    m.def("razor_exact_cross_plans", &razor_exact_cross_plans, py::arg("reset") = false,
+          "TEST HOOK (momwire#2291): the C++ razor2p exact correction's line key plans, per "
+          "process.");
+    m.def("razor_exact_cross_plan", &razor_exact_cross_plan, py::arg("on"),
+          "TEST HOOK (momwire#2291): the C++ razor2p exact correction's line key plans "
+          "(TEST-ONLY off); returns the previous setting.");
+    m.def("razor_exact_cross_plan_keys", &razor_exact_cross_plan_keys, py::arg("keys"),
+          "TEST HOOK (momwire#2291): the most keys one of those plans holds (negative: the "
+          "default); returns the previous setting.");
+    m.def("bspline_exact_cross_plan", &bspline_exact_cross_plan, py::arg("on"),
+          "TEST HOOK (momwire#2291): the C++ exact correction's line key plans (TEST-ONLY off); "
+          "returns the previous setting.");
+    m.def("bspline_base_rows_routes", &bspline_base_rows_routes, py::arg("reset") = false,
+          "TEST HOOK (momwire#2291): the exact correction's parallel base subtraction, per process.");
+    m.def("bspline_base_rows_parallel", &bspline_base_rows_parallel, py::arg("on"),
+          py::arg("min_elements") = -1,
+          "TEST HOOK (momwire#2291): the exact correction's base subtraction on every thread "
+          "(TEST-ONLY off) and the size from which a subtraction is split; returns the previous on/off.");
     m.def("bspline_keyed_cross", &bspline_keyed_cross, py::arg("on"),
           "TEST HOOK (momwire#2237 step 6): key pair_reuse's buried cross family (TEST-ONLY off); "
           "returns the previous setting.");

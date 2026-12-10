@@ -16,12 +16,15 @@ class GetInstanceUiResponse200:
         accent_color (Union[Unset, Any]):
         api_base_url (Union[Unset, Any]):
         api_base_url_applies_to (Union[Unset, Any]):
+        public_app_domain (Union[Unset, None, str]): on Windmill Cloud, the domain anonymous apps are served from
+            (PUBLIC_APP_DOMAIN), null elsewhere
     """
 
     instance_banner: Union[Unset, Any] = UNSET
     accent_color: Union[Unset, Any] = UNSET
     api_base_url: Union[Unset, Any] = UNSET
     api_base_url_applies_to: Union[Unset, Any] = UNSET
+    public_app_domain: Union[Unset, None, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -29,6 +32,7 @@ class GetInstanceUiResponse200:
         accent_color = self.accent_color
         api_base_url = self.api_base_url
         api_base_url_applies_to = self.api_base_url_applies_to
+        public_app_domain = self.public_app_domain
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -41,6 +45,8 @@ class GetInstanceUiResponse200:
             field_dict["api_base_url"] = api_base_url
         if api_base_url_applies_to is not UNSET:
             field_dict["api_base_url_applies_to"] = api_base_url_applies_to
+        if public_app_domain is not UNSET:
+            field_dict["public_app_domain"] = public_app_domain
 
         return field_dict
 
@@ -55,11 +61,14 @@ class GetInstanceUiResponse200:
 
         api_base_url_applies_to = d.pop("api_base_url_applies_to", UNSET)
 
+        public_app_domain = d.pop("public_app_domain", UNSET)
+
         get_instance_ui_response_200 = cls(
             instance_banner=instance_banner,
             accent_color=accent_color,
             api_base_url=api_base_url,
             api_base_url_applies_to=api_base_url_applies_to,
+            public_app_domain=public_app_domain,
         )
 
         get_instance_ui_response_200.additional_properties = d

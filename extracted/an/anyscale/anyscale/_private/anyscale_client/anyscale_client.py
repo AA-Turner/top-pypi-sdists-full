@@ -1760,6 +1760,7 @@ class AnyscaleClient(AnyscaleClientInterface):
         zip_file_bytes: bytes,
         content_hash: str,
         overwrite_existing_file: bool,
+        project_id: Optional[str] = None,
     ) -> CloudDataBucketPresignedUrlResponse:
         file_name = RUNTIME_ENV_PACKAGE_FORMAT.format(content_hash=content_hash)
         request = CloudDataBucketPresignedUrlRequest(
@@ -1767,6 +1768,9 @@ class AnyscaleClient(AnyscaleClientInterface):
             file_name=file_name,
             access_mode=CloudDataBucketAccessMode.WRITE,
             cloud_resource_id=cloud_resource_id,
+            # The backend puts the zip under this project's folder when the cloud's bucket
+            # is organized by project; otherwise it ignores it.
+            project_id=project_id,
         )
         info: CloudDataBucketPresignedUrlResponse = self._internal_api_client.generate_cloud_data_bucket_presigned_url_api_v2_clouds_cloud_id_generate_cloud_data_bucket_presigned_url_post(
             cloud_id, request
@@ -1820,6 +1824,7 @@ class AnyscaleClient(AnyscaleClientInterface):
         excludes: Optional[List[str]] = None,
         overwrite_existing_file: bool = OVERWRITE_EXISTING_CLOUD_STORAGE_FILES,
         cloud_resource_name: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> str:
         if not pathlib.Path(local_dir).is_dir():
             raise RuntimeError(missing_local_dir_error_message(local_dir))
@@ -1857,6 +1862,7 @@ class AnyscaleClient(AnyscaleClientInterface):
                 zip_file_bytes=zip_file_bytes,
                 content_hash=content_hash,
                 overwrite_existing_file=overwrite_existing_file,
+                project_id=project_id,
             )
             return info.file_uri
 
@@ -1868,6 +1874,7 @@ class AnyscaleClient(AnyscaleClientInterface):
         cloud_resource_names: List[Optional[str]],
         excludes: Optional[List[str]] = None,
         overwrite_existing_file: bool = False,
+        project_id: Optional[str] = None,
     ) -> str:
         if not pathlib.Path(local_dir).is_dir():
             raise RuntimeError(missing_local_dir_error_message(local_dir))
@@ -1906,6 +1913,7 @@ class AnyscaleClient(AnyscaleClientInterface):
                     zip_file_bytes=zip_file_bytes,
                     content_hash=content_hash,
                     overwrite_existing_file=overwrite_existing_file,
+                    project_id=project_id,
                 )
                 bucket_paths.add(info.bucket_path)
 
@@ -2400,7 +2408,7 @@ class AnyscaleClient(AnyscaleClientInterface):
             raise ValueError(f"Workspace '{workspace_id}' not found.")
 
         if workspace_model.kuberay_cr_id:
-            # Suspends the RayCluster, keeping the CR and its storage for a later start. Not
+            # Deletes the RayCluster, keeping the workspace and its storage for a later start. Not
             # the sessions route, for the reason in start_workspace.
             return self._internal_api_client.terminate_workload_api_v2_kuberay_workloads_workload_id_terminate_post(
                 workload_id=workspace_model.id

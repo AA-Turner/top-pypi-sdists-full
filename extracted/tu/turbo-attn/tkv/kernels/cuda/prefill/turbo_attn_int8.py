@@ -906,6 +906,16 @@ def served_decode_kinds(bit_width: int, vq_mode: bool) -> tuple[int, ...]:
     return tuple(sorted(kinds))
 
 
+#: Build-key and module-name words of each relative-bias form past the bare ``relbias``.
+_RELBIAS_KEY = {1: (), 2: ("logits",), 3: ("mma",)}
+
+
+def factors_form() -> int:
+    """The build form of a relative bias given as factors and a table: 3 (the product on the fp16 tensor
+    cores, pre-decoded build) under ``TKV_PREFILL_INT8_RELBIAS_MMA``, else 1 (the scalar chain)."""
+    return 3 if launch_flags().prefill_int8_relbias_mma else 1
+
+
 def launch_tile(
     tile: dict | None,
     *,
@@ -915,7 +925,7 @@ def launch_tile(
     alibi: bool = False,
     relbias: int = 0,
 ) -> dict:
-    "Resolve the build key for a launch (``relbias``: 0 none, 1 factors and a table, 2 per-distance logits)."
+    "Resolve the build key for a launch (``relbias``: 0 none, 1 factors and a table, 2 per-distance logits, 3 factors on the tensor cores)."
     t = dict(tile or {})
     if softcap:
         t["softcap"] = 1
@@ -1267,8 +1277,14 @@ def _module_uncached(
     alibi = int(bool(tile.get("alibi", 0)))
     # NI8_RELBIAS: the low-rank relative bias (tkv.rel_bias.RelBias), exclusive with the two above.
     relbias = int(tile.get("relbias", 0))
-    if relbias not in (0, 1, 2):
-        raise ValueError(f"relbias is 0 (none), 1 (factors) or 2 (logits), got {relbias}")
+    if relbias not in (0, 1, 2, 3):
+        raise ValueError(
+            f"relbias is 0 (none), 1 (factors), 2 (logits) or 3 (factors on the tensor cores), got {relbias}"
+        )
+    # The tensor-core product is the pre-decoded mainloop's; every other build of a factors launch
+    # (in-loop decode, the fallback of a launch with no scratch) is the scalar chain.
+    if relbias == 3 and not int(tile.get("predec", 0)):
+        relbias = 1
     if relbias and (softcap or alibi or int(tile.get("fresh", 0))):
         raise ValueError("the relative bias build excludes softcap, ALiBi and the fresh build")
     # 16-row m-tiles per warp (NI8_WARP_MT): 2 = a warp owns 32 rows and each
@@ -1326,7 +1342,7 @@ def _module_uncached(
         predec,
         ring,
         *((softcap, alibi) if softcap or alibi else ()),
-        *((("relbias",) if relbias == 1 else ("relbias", "logits")) if relbias else ()),
+        *((("relbias", *_RELBIAS_KEY[relbias])) if relbias else ()),
         *(("fresh",) if fresh else ()),
         *((("warp_mt", warp_mt),) if warp_mt != 1 else ()),
         *(("sparse",) if sparse else ()),
@@ -1376,7 +1392,7 @@ def _module_uncached(
         + ("_recent" if ring else "")
         + ("_softcap" if softcap else "")
         + ("_alibi" if alibi else "")
-        + (("_relbias" if relbias == 1 else "_relbias_logits") if relbias else "")
+        + (("_".join(("", "relbias", *_RELBIAS_KEY[relbias]))) if relbias else "")
         + ("_fresh" if fresh else "")
         + (f"_wm{warp_mt}" if warp_mt != 1 else "")
         + ("_sparse" if sparse else "")
@@ -1931,7 +1947,7 @@ def turbo_attn_int8_paged_varlen(
         ring=ring is not None,
         softcap=bool(softcap),
         alibi=alibi_slopes is not None,
-        relbias=0 if rel_bias is None else 2 if is_logits_form(rel_bias) else 1,
+        relbias=0 if rel_bias is None else 2 if is_logits_form(rel_bias) else factors_form(),
     )
     # The Q quantiser, the first launch of a call that runs it, zeroes vmax
     # and sets the split / carry LSE to -inf (``Ni8Init`` in the .cu), so

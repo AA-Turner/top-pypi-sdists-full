@@ -33,24 +33,29 @@ class WorkspaceProxiedArtifactsMetadata(object):
                             and the value is json key in definition.
     """
     openapi_types = {
-        'secrets_masked': 'bool'
+        'secrets_masked': 'bool',
+        'unreadable_artifacts': 'list[str]'
     }
 
     attribute_map = {
-        'secrets_masked': 'secrets_masked'
+        'secrets_masked': 'secrets_masked',
+        'unreadable_artifacts': 'unreadable_artifacts'
     }
 
-    def __init__(self, secrets_masked=False, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, secrets_masked=False, unreadable_artifacts=None, local_vars_configuration=None):  # noqa: E501
         """WorkspaceProxiedArtifactsMetadata - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
         self.local_vars_configuration = local_vars_configuration
 
         self._secrets_masked = None
+        self._unreadable_artifacts = None
         self.discriminator = None
 
         if secrets_masked is not None:
             self.secrets_masked = secrets_masked
+        if unreadable_artifacts is not None:
+            self.unreadable_artifacts = unreadable_artifacts
 
     @property
     def secrets_masked(self):
@@ -74,6 +79,29 @@ class WorkspaceProxiedArtifactsMetadata(object):
         """
 
         self._secrets_masked = secrets_masked
+
+    @property
+    def unreadable_artifacts(self):
+        """Gets the unreadable_artifacts of this WorkspaceProxiedArtifactsMetadata.  # noqa: E501
+
+        Names of the artifact fields (such as requirements or environment_variables) whose stored file exists but could not be read, so the field is empty in the response instead of holding the stored value.  # noqa: E501
+
+        :return: The unreadable_artifacts of this WorkspaceProxiedArtifactsMetadata.  # noqa: E501
+        :rtype: list[str]
+        """
+        return self._unreadable_artifacts
+
+    @unreadable_artifacts.setter
+    def unreadable_artifacts(self, unreadable_artifacts):
+        """Sets the unreadable_artifacts of this WorkspaceProxiedArtifactsMetadata.
+
+        Names of the artifact fields (such as requirements or environment_variables) whose stored file exists but could not be read, so the field is empty in the response instead of holding the stored value.  # noqa: E501
+
+        :param unreadable_artifacts: The unreadable_artifacts of this WorkspaceProxiedArtifactsMetadata.  # noqa: E501
+        :type: list[str]
+        """
+
+        self._unreadable_artifacts = unreadable_artifacts
 
     def to_dict(self):
         """Returns the model properties as a dict"""

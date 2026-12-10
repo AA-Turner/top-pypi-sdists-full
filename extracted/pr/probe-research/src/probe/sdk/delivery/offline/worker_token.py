@@ -74,8 +74,8 @@ UNCOUNTED_DETAIL = ("how many unknown: a Ray worker (pid {pid}) on {host}, queui
 #: Big-file uploads stay in the worker's outbox root (no move takes them); the drain a worker holding the run's
 #: token starts there sends them, binding the run from the id recorded beside the token's queue (#6859 R5-M3).
 BIG_DETAIL = (", {n} of them big-file uploads, which the drain of a worker there holding the run's token sends; "
-              "without one, `probe outbox drain` under a login there must send them within {days} days of when they "
-              "were queued")
+              "without one, `probe outbox drain` under a login there must send them; each has {days} days from its "
+              "first send to finish")
 #: Notes as the publisher last read them: Ray's KV could not be read at the release (shut down first, #6859 R3-M1).
 SNAPSHOT_DETAIL = (" (read {age} s before the job ended, since Ray's KV could not be read at its end, as when Ray is "
                    "shut down first: it may have sent them since)")
@@ -136,6 +136,9 @@ class _Publication:
         #: Whether the token was in the KV at that read: a worker started after it takes the token on its first look,
         #: so only a read before the publish leaves later workers unnamed (#6859 R5-M2).
         self.was_published_at_read = False
+        #: Takes back the SIGTERM close's delete of the token (`_forget_at_sigterm`) once the launch ends, so a
+        #: process that runs many launches does not keep one closing step per launch (review of #6926 F6).
+        self.unforget: Any = None
 
 
 #: Launches whose token this process publishes: one look-out each, however often their workers' env is built.
@@ -201,6 +204,9 @@ def _publish(run_ref: weakref.ref, launch_id: str, key: str, queue: Path, settin
                             return
                         if answer is None:
                             atexit.register(_forget_token, launch_id)  # the KV keeps it otherwise, for the cluster's life
+                            publication.unforget = _forget_at_sigterm(launch_id)
+                            if publication.stop.is_set():  # released meanwhile: its release took back none
+                                publication.unforget()
                         answer, minted, publication.is_published = fresh, None, True
                         mint_at, pause = time.monotonic() + RENEW_SECONDS, RENEW_SECONDS
             if is_ready and time.monotonic() >= read_at:
@@ -316,6 +322,14 @@ def _mint(run_id: str, settings: Any) -> dict:
     return minted if isinstance(minted, dict) else {}
 
 
+def _forget_at_sigterm(launch_id: str) -> Any:
+    """Delete the token at a SIGTERM close too, which skips atexit (preempt's `_die`; #6859 R1-M5). Returns the call
+    that takes it back (the launch's release)."""
+    from ...run.launch import preempt
+
+    return preempt.add_closing_step(lambda: _forget_token(launch_id))
+
+
 def _forget_token(launch_id: str) -> None:
     """Delete ``launch_id``'s token from the KV, within what is left of its release's time when it was released."""
     ends_at = _RELEASE_ENDS_AT.get(launch_id)
@@ -345,6 +359,8 @@ def end_token_publish(run: Any, launch_id: str | None) -> None:
     if publication is None:
         return  # this process published nothing for it: not a deferred launch
     publication.stop.set()
+    if publication.unforget is not None:
+        publication.unforget()  # this release deletes the token itself
     losses = find_run_losses(run)
     age: int | None = None  # how old the notes named are: None when read now
     ends_at = _RELEASE_ENDS_AT[launch_id] = time.monotonic() + RELEASE_KV_SECONDS
@@ -691,19 +707,19 @@ def _get_left_line(wait: TokenWait, queued: int, unmovable: int) -> str:
         return (f"probe: run {wait.ref}: this Ray worker's {queued} big-file upload(s) are still in {note.root.dir} "
                 f"on this machine ({note.host}): the drain it started with the run's token sends them while this "
                 "machine runs. If that drain ends first, sign in on this machine (`probe login`, or set PROBE_TOKEN) "
-                f"and run `probe outbox drain` within {days} days of when they were queued: they are dropped after "
-                "that.")
+                f"and run `probe outbox drain`: each upload has {days} days from its first send to finish, then it "
+                "is dropped.")
     what = ("holds the run's token, but its move of them to it did not finish" if wait.has_token
             else "ends before Probe handed it the run's token")
     return (f"probe: run {wait.ref}: this Ray worker {what}, and this machine has no Probe credential, so {where} "
             "and nothing here sends them. To send them, sign in on this machine (`probe login`, or set "
             "PROBE_TOKEN), then run `probe outbox drain`"
-            + (f" within {days} days of when they were queued: its {unmovable} big-file upload(s) are dropped "
-               "after that." if unmovable else "."))
+            + (f": each of its {unmovable} big-file upload(s) has {days} days from its first send to finish, then "
+               "it is dropped." if unmovable else "."))
 
 
 def _get_staged_days() -> int:
-    """How many days a queued big-file upload is kept (`STAGED_TTL_SECONDS`, counted from when it was queued)."""
+    """How many days a queued big-file upload is kept (`STAGED_TTL_SECONDS`, counted from its first send, #33)."""
     from ...artifact.storage_handlers.multipart import STAGED_TTL_SECONDS
 
     return max(round(STAGED_TTL_SECONDS / 86400), 1)

@@ -16,6 +16,36 @@ from anyscale.controllers.kuberay_workload_controller import KuberayWorkloadCont
 log = BlockLogger()
 
 
+def resolve_cloud_id(
+    controller: KuberayWorkloadController,
+    *,
+    cloud: Optional[str],
+    cloud_id: Optional[str],
+    flag_hint: str = "--cloud/--cloud-id",
+) -> str:
+    """The named cloud, else the organization's default (`anyscale cloud set-default`)."""
+    if cloud or cloud_id:
+        resolved_cloud_id, _ = get_cloud_id_and_name(
+            controller.api_client,
+            cloud_id=cloud_id,
+            cloud_name=cloud,
+        )
+        return resolved_cloud_id
+    default_cloud_name = get_organization_default_cloud(controller.api_client)
+    if not default_cloud_name:
+        raise click.ClickException(
+            "No cloud specified and no organization default cloud is set. "
+            f"Pass {flag_hint}, or set a default with "
+            "`anyscale cloud set-default <cloud>`."
+        )
+    resolved_cloud_id, _ = get_cloud_id_and_name(
+        controller.api_client,
+        cloud_name=default_cloud_name,
+    )
+    log.info(f"Using organization default cloud '{default_cloud_name}'.")
+    return resolved_cloud_id
+
+
 @command_metadata(
     status=ReleaseStatus.BETA,
     since="0.0.0",
@@ -112,27 +142,7 @@ def apply(
         raise click.ClickException(f"'{file}' must contain a single KubeRay CR (a YAML mapping).")
 
     controller = KuberayWorkloadController()
-    if cloud or cloud_id:
-        resolved_cloud_id, _ = get_cloud_id_and_name(
-            controller.api_client,
-            cloud_id=cloud_id,
-            cloud_name=cloud,
-        )
-    else:
-        # No cloud flag: fall back to the organization's default cloud
-        # (set via `anyscale cloud set-default`).
-        default_cloud_name = get_organization_default_cloud(controller.api_client)
-        if not default_cloud_name:
-            raise click.ClickException(
-                "No cloud specified and no organization default cloud is set. "
-                "Pass --cloud/--cloud-id, or set a default with "
-                "`anyscale cloud set-default <cloud>`."
-            )
-        resolved_cloud_id, _ = get_cloud_id_and_name(
-            controller.api_client,
-            cloud_name=default_cloud_name,
-        )
-        log.info(f"Using organization default cloud '{default_cloud_name}'.")
+    resolved_cloud_id = resolve_cloud_id(controller, cloud=cloud, cloud_id=cloud_id)
 
     response = controller.apply(
         spec=spec,

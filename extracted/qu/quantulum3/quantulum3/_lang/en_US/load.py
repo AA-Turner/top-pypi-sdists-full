@@ -7,7 +7,6 @@
 import json
 import os
 import warnings
-from builtins import open
 from collections import defaultdict
 
 import inflect
@@ -19,10 +18,24 @@ TOPDIR = os.path.dirname(__file__) or "."
 
 PLURALS = inflect.engine()
 
+# inflect gives "-oes" to the words in a consonant and "o" that it does not
+# know ("centavoes"); these unit words take "-os", also in compounds ("mexican
+# pesos", "statmhos")
+O_PLURALS = ("centavo", "peso", "mho")
+
+# unit words whose plural is the singular: "eleven stone", not "eleven stones";
+# with a plural "s" they are the plain noun ("three stones" are no unit)
+INVARIANT_PLURALS = ("stone",)
+
 
 ###############################################################################
 def pluralize(singular, count=None):
-    return PLURALS.plural(singular, count)
+    if singular.lower() in INVARIANT_PLURALS:
+        return singular
+    plural = PLURALS.plural(singular, count)
+    if plural.endswith("oes") and singular.lower().endswith(O_PLURALS):
+        return plural[:-2] + "s"
+    return plural
 
 
 def number_to_words(number):
@@ -40,6 +53,8 @@ def build_common_words():
     with open(path, "r", encoding="utf-8") as file:
         common_units = {line.strip() for line in file if not line.startswith("#")}
     path = os.path.join(TOPDIR, "common-words.txt")
+    # a symbol of exact case only ("um") leaves the word ("uM")
+    symbols = units_.symbols.keys() - units_.exact_symbols
     words = defaultdict(list)  # Collect words based on length
     with open(path, "r", encoding="utf-8") as file:
         for line in file:
@@ -48,14 +63,14 @@ def build_common_words():
             line = line.rstrip()
             if (
                 line not in units_.surfaces_lower
-                and line not in units_.symbols
+                and line not in symbols
                 and line not in common_units
             ):
                 words[len(line)].append(line)
             plural = load.pluralize(line)
             if (
                 plural not in units_.surfaces_all
-                and plural not in units_.symbols
+                and plural not in symbols
                 and plural not in common_units
             ):
                 words[len(plural)].append(plural)
@@ -85,3 +100,16 @@ def load_common_words():
 
 
 COMMON_WORDS = load_common_words()
+
+
+def load_all_common_words():
+    """
+    Every word of common-words.txt, lowercase, also those that are unit symbols
+    ("at", "pa"), which build_common_words leaves out.
+    """
+    path = os.path.join(TOPDIR, "common-words.txt")
+    with open(path, "r", encoding="utf-8") as file:
+        return {line.strip().lower() for line in file if not line.startswith("#")}
+
+
+ALL_COMMON_WORDS = load_all_common_words()

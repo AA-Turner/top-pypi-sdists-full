@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.domain_search_result_allowed_years_type_0 import DomainSearchResultAllowedYearsType0
+    from ..models.domain_search_result_term_prices_item import DomainSearchResultTermPricesItem
     from ..models.money_amount import MoneyAmount
 
 
@@ -28,6 +29,11 @@ class DomainSearchResult:
         allowed_years (DomainSearchResultAllowedYearsType0 | None | Unset): s1014 DOMAINS: the registration terms
             (years) this name can be bought for — the extension's own range (one year for a premium quote). Null on a row
             that cannot be bought. The dashboard's and the basket's term pickers read it; nothing is typed.
+        term_prices (list[DomainSearchResultTermPricesItem] | Unset): DOMPRICE (2026-12-09): the buyer's total for every
+            allowed term, each exactly what the basket charges for that term. A multi-year registration is NOT the first-
+            year price times the years: the registrar charges a multi-year create at the renewal rate, so year 1 is the
+            dearer of register and renew and years 2..N are renew. Screens show these figures and never multiply `price`.
+            Empty for a premium name (one year only) or a row that cannot be bought.
         reason (None | str | Unset): Why it is unavailable/unsellable (e.g. `taken`, `not_offered`, `not_registrable`,
             `price_unavailable`, `manual_only` — the registry needs documents, a token or a licence that cannot be taken
             online, or is closed to new registrations; `getTldRequirements` says which); null when the name can be bought.
@@ -61,6 +67,7 @@ class DomainSearchResult:
     available: bool
     is_premium: bool
     allowed_years: DomainSearchResultAllowedYearsType0 | None | Unset = UNSET
+    term_prices: list[DomainSearchResultTermPricesItem] | Unset = UNSET
     reason: None | str | Unset = UNSET
     price: MoneyAmount | None | Unset = UNSET
     token: None | str | Unset = UNSET
@@ -85,6 +92,13 @@ class DomainSearchResult:
             allowed_years = self.allowed_years.to_dict()
         else:
             allowed_years = self.allowed_years
+
+        term_prices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.term_prices, Unset):
+            term_prices = []
+            for term_prices_item_data in self.term_prices:
+                term_prices_item = term_prices_item_data.to_dict()
+                term_prices.append(term_prices_item)
 
         reason: None | str | Unset
         if isinstance(self.reason, Unset):
@@ -131,6 +145,8 @@ class DomainSearchResult:
         )
         if allowed_years is not UNSET:
             field_dict["allowed_years"] = allowed_years
+        if term_prices is not UNSET:
+            field_dict["term_prices"] = term_prices
         if reason is not UNSET:
             field_dict["reason"] = reason
         if price is not UNSET:
@@ -147,6 +163,7 @@ class DomainSearchResult:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.domain_search_result_allowed_years_type_0 import DomainSearchResultAllowedYearsType0  # noqa: PLC0415
+        from ..models.domain_search_result_term_prices_item import DomainSearchResultTermPricesItem  # noqa: PLC0415
         from ..models.money_amount import MoneyAmount  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -172,6 +189,15 @@ class DomainSearchResult:
             return cast(DomainSearchResultAllowedYearsType0 | None | Unset, data)
 
         allowed_years = _parse_allowed_years(d.pop("allowed_years", UNSET))
+
+        _term_prices = d.pop("term_prices", UNSET)
+        term_prices: list[DomainSearchResultTermPricesItem] | Unset = UNSET
+        if _term_prices is not UNSET:
+            term_prices = []
+            for term_prices_item_data in _term_prices:
+                term_prices_item = DomainSearchResultTermPricesItem.from_dict(term_prices_item_data)
+
+                term_prices.append(term_prices_item)
 
         def _parse_reason(data: object) -> None | str | Unset:
             if data is None:
@@ -239,6 +265,7 @@ class DomainSearchResult:
             available=available,
             is_premium=is_premium,
             allowed_years=allowed_years,
+            term_prices=term_prices,
             reason=reason,
             price=price,
             token=token,

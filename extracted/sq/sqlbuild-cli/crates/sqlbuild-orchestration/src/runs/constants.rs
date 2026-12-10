@@ -12,15 +12,6 @@ pub(crate) const NODES_PER_STATEMENT: usize = 500;
 /// Who requests a run's automatic `[retry]` follow-ups.
 pub(crate) const RETRY_ACTOR: &str = "system:retry";
 
-/// The execution response header naming the report fields a server takes beyond the first worker contract. Older workers read the execution body strictly but ignore headers, so a capability goes here.
-pub(crate) const ACCEPTS_HEADER: &str = "x-sqlbuild-accepts";
-/// The `ACCEPTS_HEADER` value of a server that takes a node's warnings on `node_finished`.
-pub(crate) const NODE_WARNINGS_CAPABILITY: &str = "node-warnings";
-/// The `ACCEPTS_HEADER` value of a server that takes a reason code on `finished`.
-pub(crate) const REASON_CODES_CAPABILITY: &str = "reason-codes";
-/// The `ACCEPTS_HEADER` value this server sends: every capability above.
-pub(crate) const SERVER_CAPABILITIES: &str = "node-warnings, reason-codes";
-
 pub(crate) const HEARTBEAT_TIMEOUT_SECONDS: i64 = 45;
 pub(crate) const MONITOR_BATCH_SIZE: usize = 100;
 
@@ -43,7 +34,7 @@ pub(crate) const RECALL_DELIVERY_TABLES: [sqlbuild_recall::schema::models::Table
 pub(crate) const RECALL_DELIVERY_PAGE_ROWS: usize = 500;
 /// A delivery page stops adding rows once their text and bytes pass this size; it always holds at least one row.
 pub(crate) const RECALL_DELIVERY_PAGE_BYTES: usize = 2 * 1024 * 1024;
-/// Worker namespaces one delivery listing statement reads.
+/// Worker namespaces, or runs' scheduler invocations, one delivery listing statement reads.
 pub(crate) const RECALL_DELIVERY_CLAIMS_PER_STATEMENT: usize = 50;
 
 /// Manual requests derive their audit event ID from the run ID so retries find the original.
@@ -95,18 +86,53 @@ pub(crate) const RETRYING_EVENT: &str = "run_retrying";
 pub(crate) const RETRY_NARROWED_EVENT: &str = "run_retry_narrowed";
 /// On a run someone asked to cancel, naming who and why.
 pub(crate) const CANCEL_REQUESTED_EVENT: &str = "run_cancel_requested";
+/// A person forced a cancel already in progress.
+pub(crate) const FORCE_CANCEL_REQUESTED_EVENT: &str = "run_force_cancel_requested";
 /// The scheduler's launch fact, which names the container a worker started in, if any.
 pub(crate) const RUN_LAUNCHED_EVENT: &str = "run_launched";
 /// The event a run's end is recorded as, holding its outcome, reason and reason code.
 pub(crate) const RUN_TERMINATED_EVENT: &str = "run_terminated";
 /// A run's report of what its lifecycle event sinks delivered.
 pub(crate) const SINK_DELIVERIES_EVENT: &str = "run_sink_deliveries";
+/// A worker's report of the warehouse user it connected as.
+pub(crate) const WAREHOUSE_USER_EVENT: &str = "run_warehouse_user";
+/// The key a worker's warehouse-user report takes its event ID from, under its claim.
+pub const WAREHOUSE_USER_KEY: &str = "warehouse-user";
+/// A worker's report of how many statements it sent without its run tag.
+pub(crate) const UNTAGGED_STATEMENTS_EVENT: &str = "run_untagged_statements";
+/// A worker's report of when its warehouse itself stops every statement the run sends.
+pub(crate) const WAREHOUSE_DEADLINE_EVENT: &str = "run_warehouse_deadline";
+/// The key a worker's warehouse-deadline report takes its event ID from, under its claim.
+pub const WAREHOUSE_DEADLINE_KEY: &str = "warehouse-deadline";
+/// A run's record that it wrote nodes a lost run blocked, unconfirmed, because the block had reached its age limit.
+pub(crate) const LOST_RUN_BLOCK_CLEARED_EVENT: &str = "run_lost_run_block_cleared";
+/// The record, on a lost run, that a person confirmed its warehouse statements stopped.
+pub(crate) const STATEMENTS_CONFIRMED_STOPPED_EVENT: &str = "run_statements_confirmed_stopped";
+/// The key that record takes its event ID from, under the lost run's claim, so a run is confirmed once.
+pub(crate) const STATEMENTS_CONFIRMED_STOPPED_KEY: &str = "statements-confirmed-stopped";
+/// `[server] stale_claim_timeout` when unset: how long a lost run blocks the nodes it may still write.
+pub(crate) const DEFAULT_STALE_CLAIM_TIMEOUT_SECONDS: i64 = 1_800;
+/// The shortest `stale_claim_timeout`, past the worker's longest control grace and the launcher's kill window.
+pub(crate) const MIN_STALE_CLAIM_TIMEOUT_SECONDS: i64 = 900;
+/// How long after its warehouse deadline a lost run's statements are taken to have stopped.
+pub(crate) const WAREHOUSE_DEADLINE_MARGIN_SECONDS: i64 = 300;
+/// The keys the scheduler ends a run under, after its worker stopped or was stopped without ending it, taking the end's event ID from them under the run's claim.
+pub const UNREPORTED_END_KEYS: [&str; 2] = ["local-exit", "local-shutdown"];
 /// The group run event recorded when a retried member succeeds.
 pub(crate) const MEMBER_RECOVERED_EVENT: &str = "run_member_recovered";
 /// The event a claimed run records for the nodes it waits for, each with the run holding it.
 pub(crate) const NODE_WAITS_EVENT: &str = "run_node_waits";
 /// The event a waiting run records when a release hands it nodes, with the run that released them.
 pub(crate) const NODE_WAITS_CLEARED_EVENT: &str = "run_node_waits_cleared";
+/// The event a group member's build records for the nodes it holds back because of how nodes of upstream members ended, each with its root and chain.
+pub(crate) const NODES_HELD_BACK_EVENT: &str = "run_nodes_held_back";
+/// The scheduler's decisions about a run's nodes and its worker, which its location copies into the target's Recall store with the worker's events.
+pub(crate) const DELIVERED_SCHEDULER_EVENTS: [&str; 4] = [
+    NODES_HELD_BACK_EVENT,
+    NODE_WAITS_EVENT,
+    NODE_WAITS_CLEARED_EVENT,
+    "run_worker_lost",
+];
 
 /// Prepared publications kept per location and target: the current snapshot and the one before it.
 pub(crate) const PUBLICATIONS_PER_TARGET: usize = 2;
@@ -123,8 +149,10 @@ pub(crate) const LOADER_KEY_PREFIX: &str = "loader:";
 /// A followed run's repeated output reads are audited at most once per person, run and kind in this window, on each server.
 pub(crate) const REPEATED_READ_AUDIT: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// The code a node fails with when its worker stopped or vanished while building it; the worker's own execution codes are `R001` to `R012` and `R014`.
+/// The code a node fails with when its worker stopped or vanished while building it; the worker's own execution codes are `R001` to `R012`, `R014` and `R015`.
 pub(crate) const WORKER_LOST_ERROR_CODE: &str = "R013";
+/// The code a node fails with when a lost run's statements may still write it and the block hasn't reached its age limit.
+pub const LOST_RUN_STATEMENTS_ERROR_CODE: &str = "R015";
 
 /// The code a node fails with when its provider is missing secrets.
 pub(crate) const MISSING_SECRET_ERROR_CODE: &str = "D012";

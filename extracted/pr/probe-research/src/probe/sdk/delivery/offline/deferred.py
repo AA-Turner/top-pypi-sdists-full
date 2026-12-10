@@ -16,7 +16,8 @@ from ... import errors
 from ....foundation.durable.durable import now_iso, write_text_atomic
 from ...client import FROM_ENV, RunHome, print_notice, resolve_run_home
 from ...artifact.storage_handlers.multipart import FEATURE as MULTIPART_FEATURE
-from ...run.run import Run
+from ...run.run import Run, guard_run
+from probe.generated.enums import OnSlugTaken
 from ..journal.journal import Journal
 from ..journal.paths import default_root
 from ..ops.awaited import say_home_notes
@@ -34,6 +35,7 @@ from .offline import (
     _create_from_sent,
     _open_offline_handle,
     local_ref,
+    refuse_unwritable_queue,
 )
 from .queue import read_manifest, read_mapping
 
@@ -68,6 +70,7 @@ class DeferredClient(OfflineClient):
         self.deferred_drainer.kick(force=True)
 
 
+@guard_run
 class DeferredRun(OfflineRun):
     """An `OfflineRun` whose queue is the ordinary outbox and whose create the outbox's own drain sends. Once that
     create lands, this handle beats the run from a thread of its own until it closes."""
@@ -183,7 +186,10 @@ def open_deferred_run(
     ``parent``: the run id (or `local:<key>`) whose home the run takes when its create is delivered, for a child
     whose parent's row could not be read. ``heartbeat=False`` (a detached CLI run) opens it with no beats. Raises
     ValidationError when the run cannot wait for Probe (an `on_conflict` or a hand-off only the server can settle)."""
-    kw = {k: v for k, v in kw.items() if k not in ("capture_outputs", "outputs", "ignore", "capture_reads")}
+    # `on_slug_taken` too: the CLI's `refuse` asks while someone waits; a queued create takes `next_free`
+    # (`_make_deferred_body`), so a create delivered hours later is never refused over its slug (D29).
+    kw = {k: v for k, v in kw.items()
+          if k not in ("capture_outputs", "outputs", "ignore", "capture_reads", "on_slug_taken")}
     liveness = {k: kw.pop(k, None) for k in _LIVENESS_FIELDS}
     if liveness["awaiting_attach"] or ((sent or {}).get("body") or {}).get("awaiting_attach"):
         raise errors.ValidationError("a hand-off's job joins with a token only Probe can mint")
@@ -211,13 +217,14 @@ def open_deferred_run(
     ref = local_ref(key)
     journal = Journal(Path(client.journal.dir), context=dict(client.journal.context or {}))
     journal.attribution = client.journal.attribution
-    _write_deferred_manifest(get_deferred_root(base) / key, journal, key, ref, started_at, body, home)
     is_child = bool(create.get("home_of_run")) or str((create.get("body") or {}).get("parent_run_id") or "").startswith(
         LOCAL_PREFIX
     )
-    op = journal._base_op(CHILD_CREATE_KIND if is_child else CREATE_KIND, ref)
-    op["create"] = create
-    journal._append(op, admitted=True)
+    with refuse_unwritable_queue(journal.dir):
+        _write_deferred_manifest(get_deferred_root(base) / key, journal, key, ref, started_at, body, home)
+        op = journal._base_op(CHILD_CREATE_KIND if is_child else CREATE_KIND, ref)
+        op["create"] = create
+        journal._append(op, admitted=True)
     if is_child:
         journal._ask_worker_for(CHILD_CREATE_KIND)  # a live older worker steps aside after its pass
     drainer = Drainer(
@@ -244,10 +251,13 @@ def open_deferred_run(
     return run
 
 
-def _settle_as_retry(kw: dict, sent: dict | None) -> None:
+def _settle_as_retry(
+    kw: dict, sent: dict | None, *, why: str = "Probe could not be reached", until: str = "Probe answers"
+) -> None:
     """E7: a deferred create never reopens a run. ``auto`` (the default), ``resume`` and ``Rewind(step)`` become
     ``supersede``: a run of the same ``external_id`` opens as a retry of it (``<id>-rN``, linked) once Probe answers.
-    A reopen landing hours later could fence a newer attempt's live writer, and a Rewind deletes points (D9)."""
+    A reopen landing hours later could fence a newer attempt's live writer, and a Rewind deletes points (D9).
+    The offline fallback settles the same way (D33): ``why`` it records offline, ``until`` when it is delivered."""
     from ...client import Rewind
 
     on_conflict = kw.get("on_conflict")
@@ -256,9 +266,10 @@ def _settle_as_retry(kw: dict, sent: dict | None) -> None:
     external_id = kw.get("external_id") or ((sent or {}).get("body") or {}).get("external_id")
     kw["on_conflict"] = "supersede" if external_id is not None else None
     if external_id is not None:
+        # Offline nobody knows yet whether a run of the key exists: the line says both outcomes (#17).
         _say(
-            f"probe: Probe could not be reached, so a run of {external_id!r} is not resumed or rewound: this attempt "
-            f"opens as a retry of it ({external_id}-rN, linked to it) once Probe answers"
+            f"probe: {why}, so a run of {external_id!r} is not resumed or rewound: this attempt opens as a retry "
+            f"of it ({external_id}-rN, linked to it) once {until}, if one exists, else as {external_id!r} itself"
         )
 
 
@@ -290,6 +301,7 @@ def attach_deferred_run(ref: str, *, settings: Any, base: str | os.PathLike | No
     )
     run._deferred_base = base
     run.attached = True
+    run._is_metadata_unread = True  # its launcher's metadata is not here: a PATCH from this handle would replace it
     _say(f"probe: attached to run {ref} via PROBE_RUN_ID (it waits in the outbox for Probe)")
     return run
 
@@ -304,11 +316,13 @@ def _say(line: str) -> None:
 
 def _make_deferred_body(body: dict, *, started_at: str, is_launcher: bool, is_beating: bool = True) -> dict:
     """``body`` as a deferred create: an owned run with the client's real start, beating unless a detached CLI
-    opened it, and no lease (the late beat is a run-level one). A copy: a kept sent request must stay byte for
-    byte."""
+    opened it, no lease (the late beat is a run-level one), and a taken slug renumbered, never refused (D29). A
+    copy: a kept sent request must stay byte for byte."""
     out = json.loads(json.dumps(body))
     for signal in ("liveness_protocol", "writer", "awaiting_attach", "offline"):
         out.pop(signal, None)
+    if out.get("slug") is not None:
+        out["on_slug_taken"] = OnSlugTaken.next_free.value
     out["heartbeat"] = is_beating
     if is_launcher:
         out["launcher"] = True

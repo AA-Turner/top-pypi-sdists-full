@@ -124,10 +124,13 @@ class InstallContext:
     # packages that will be installed.
     all_apm_deps: list[Any] = field(default_factory=list)  # resolve
     root_has_local_primitives: bool = False  # resolve
+    # Skills the project ships that shadow a dependency skill (#5962); one scan per run.
+    shadowing_local_skills: frozenset[str] | None = None
     deps_to_install: list[Any] = field(default_factory=list)  # resolve
     # Partial installs: declared local deps added only so the lock claims them
     # (#4198). The invocation's CLI --skill overlay never applies to them.
     implicit_local_keys: frozenset[str] = frozenset()  # resolve
+    cli_skill_overlay_keys: frozenset[str] | None = None  # named packages (#5961)
     update_plan_complete_dep_keys: set[str] = field(default_factory=set)  # resolve
     # Partial installs: the selected packages' previously locked descendants
     # that the complete graph no longer needs (dropped) or reaches elsewhere

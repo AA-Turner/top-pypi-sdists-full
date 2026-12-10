@@ -63,6 +63,7 @@ from cayu._application_session_rollover import SessionRolloverEntrances
 from cayu._application_task_types import ApplicationTaskTypes
 from cayu._application_workflow_entrances import WorkflowEntrances
 from cayu._event_schema import private_event_linkage_value
+from cayu._store_notices import resolve_notice_store
 from cayu._task_wait import collect_failures, combine_drain_results, wait_until_idle
 from cayu._validation import (
     canonical_bounded_durable_json_bytes,
@@ -342,8 +343,10 @@ from cayu.fork_controllers import (
     require_verified_fork_controller,
 )
 from cayu.knowledge._publication import KnowledgePublicationScope
+from cayu.knowledge._recheck_caps import KnowledgeRecheckCaps
 from cayu.knowledge.access import child_request_from_parent, pinned_label_keys
 from cayu.knowledge.base import KnowledgeStore
+from cayu.knowledge.checks import KnowledgeCheckBinding, KnowledgeChecks
 from cayu.knowledge.scopes import (
     KnowledgeAccessScope,
     copy_knowledge_access_scope,
@@ -662,7 +665,7 @@ from cayu.sessions.execution import (
     SessionExecutionState,
     execution_owned_by,
 )
-from cayu.sessions.forks import ForkSourceSnapshot
+from cayu.sessions.forks import ForkSourceSnapshot, _fork_active_model_stage
 from cayu.sessions.invocation import (
     SessionInvocationBinding,
     copy_session_invocation_binding,
@@ -982,6 +985,8 @@ class CayuApp(
         task_store: TaskStore | None = None,
         task_progress_store: TaskProgressStore | None = None,
         notice_store: NoticeStore | None = None,
+        show_knowledge_flags: bool = True,
+        knowledge_checks: KnowledgeChecks | None = None,
         knowledge_store: KnowledgeStore | None = None,
         knowledge_access_scope: KnowledgeAccessScope | None = None,
         knowledge_review_namespace: str | None = None,
@@ -1108,6 +1113,31 @@ class CayuApp(
             raise TypeError("task_progress_store must be a TaskProgressStore.")
         if notice_store is not None and not isinstance(notice_store, NoticeStore):
             raise TypeError("notice_store must be a NoticeStore.")
+        # Without its own, an app on a session store from ``open_application_stores``
+        # keeps its notices in the notice store built beside it (``cayu._store_notices``).
+        notice_store = resolve_notice_store(notice_store, session_store)
+        if type(show_knowledge_flags) is not bool:
+            raise TypeError("show_knowledge_flags must be a bool.")
+        # Knowledge tools and automatic recall mark revisions with open flags from the
+        # notice store (``cayu.knowledge.at_use``) unless the application turns it off.
+        knowledge_flag_store = notice_store if show_knowledge_flags else None
+        if knowledge_checks is not None and not isinstance(knowledge_checks, KnowledgeChecks):
+            raise TypeError("knowledge_checks must be KnowledgeChecks or None.")
+        # The application's checks run on entries just before the model sees them
+        # (``cayu.knowledge.checks``); with none registered nothing more is read.
+        self._knowledge_checks = knowledge_checks or KnowledgeChecks()
+        # Only a registry the app made is closed with it; a given one may outlive the app.
+        self._owns_knowledge_checks = knowledge_checks is None
+        # The hard cap of each agent recheck in flight (``cayu.knowledge.agent_checks``).
+        self.knowledge_recheck_caps = KnowledgeRecheckCaps()
+        knowledge_check_binding = KnowledgeCheckBinding(
+            self._knowledge_checks,
+            notices=notice_store,
+            writer=self if notice_store is not None else None,
+            show_flags=show_knowledge_flags,
+        )
+        # Its rechecks left running after a use are drained at shutdown.
+        self._knowledge_check_binding = knowledge_check_binding
         if event_watcher_store is not None and not isinstance(
             event_watcher_store,
             EventWatcherStore,
@@ -1411,6 +1441,8 @@ class CayuApp(
             budget_binding_receiver=self.budget_binding_receiver,
             common_root_budget_binding_enabled=self.enable_common_root_budget_binding,
             fork_caps=lambda *key: self._agent_registry.fork_lineage_budget_limits(*key),
+            fork_cap_pricing=lambda owner: self._agent_registry.price_fork_controller_caps(owner),
+            session_caps=self.knowledge_recheck_caps.limits,
         )
         self._agent_registry = ApplicationAgentRegistry(
             session_store=self.session_store,
@@ -1557,6 +1589,8 @@ class CayuApp(
             secret_redactor=self._secret_redactor,
             tool_timeout_seconds=self._tool_timeout_seconds,
             strict_common_budget_admission=self.enable_common_root_budget_binding,
+            knowledge_flags=knowledge_flag_store,
+            knowledge_checks=knowledge_check_binding,
         )
 
         self._terminal_finalization = TerminalEvidenceFinalization(
@@ -1641,6 +1675,8 @@ class CayuApp(
                 self._provider_operation_cancellation_lifecycle
             ),
             peer_exposure_guard=self._acquire_peer_exposure_for_model_attempt,
+            knowledge_flags=knowledge_flag_store,
+            knowledge_checks=knowledge_check_binding,
         )
 
         self._tool_round_executor = ToolRoundExecutor(
@@ -5398,10 +5434,15 @@ class CayuApp(
         Returns the outcome; it never raises merely because work is unfinished.
         A settled outcome is final. After an incomplete or failed outcome a later
         call runs another attempt. Caller-supplied stores and providers stay open;
-        only ``owned_resources`` are closed, and only once everything settled.
+        only ``owned_resources`` are closed, and only once everything settled. Knowledge
+        checks the app created stop taking work then (``KnowledgeChecks.close``); a
+        registry passed in stays open.
         """
 
-        return await self._shutdown.aclose(timeout_s=timeout_s)
+        outcome = await self._shutdown.aclose(timeout_s=timeout_s)
+        if outcome.settled and self._owns_knowledge_checks:
+            self._knowledge_checks.close()
+        return outcome
 
     async def __aenter__(self) -> Self:
         if self.lifecycle_state != "open":
@@ -5575,6 +5616,14 @@ class CayuApp(
                     lambda budget: self.drain_event_watchers(timeout_s=budget),
                 ),
                 ShutdownStepSpec("session_operations", session_operations),
+                # Cancelling records nothing, so this runs even after the deadline is used
+                # up: no recheck this app started may outlive it.
+                ShutdownStepSpec(
+                    "knowledge_rechecks",
+                    self._knowledge_check_binding.rechecks.drain,
+                    floor_protected=True,
+                    seal=self._knowledge_check_binding.rechecks.seal,
+                ),
                 # Runs even after the deadline is used up: otherwise a host that
                 # never retries would keep the caller's toolsets owned.
                 ShutdownStepSpec("mcp_toolsets", self._release_mcp_toolsets, floor_protected=True),
@@ -5605,6 +5654,8 @@ class CayuApp(
             late["verified_completions"] = "late_work"
         if self._event_watcher_supervisor.pending:
             late["event_watchers"] = "late_work"
+        if self._knowledge_check_binding.rechecks.busy:
+            late["knowledge_rechecks"] = "late_work"
         if self._agent_registry.mcp_refreshes_pending:
             late["mcp_toolsets"] = "late_work"
         if self._model_step_executor.provider_reconciliations_pending:
@@ -6328,6 +6379,13 @@ class CayuApp(
         """The knowledge store this app was built with, or ``None``."""
 
         return self._knowledge_store
+
+    @property
+    def knowledge_checks(self) -> KnowledgeChecks:
+        """The checks run on kept knowledge (``cayu.knowledge.checks``); register more with
+        ``app.knowledge_checks.register(check)``."""
+
+        return self._knowledge_checks
 
     @_tracked_entrance
     async def unregister_environment(self, name: str) -> None:
@@ -8565,7 +8623,7 @@ class CayuApp(
         except session_request_boundary.ForkSourceNotFoundError:
             failure = KeyError("Fork source session was not found.")
         except session_request_boundary.ForkActiveModelStageError:
-            failure = ValueError("Fork source session has an active model-completion stage.")
+            failure = _fork_active_model_stage()
         except session_request_boundary.ForkAuthorityError as exc:
             failure = ValueError(str(exc))
         finally:

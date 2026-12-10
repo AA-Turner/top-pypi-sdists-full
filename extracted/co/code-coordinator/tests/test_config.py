@@ -401,6 +401,43 @@ def test_unknown_dependency(tmp_path: Path) -> None:
         load(p)
 
 
+def test_release_dependencies_parse_and_default_empty(tmp_path: Path) -> None:
+    """#4346: a repo's `release_dependencies` loads as a list of repo names
+    and defaults to empty, without tripping the unknown-key warning."""
+    p = tmp_path / "coordinator.yml"
+    p.write_text(
+        "repos:\n"
+        "  - name: files\n    github: a/files\n    release_dependencies: [ui]\n"
+        "  - name: ui\n    github: a/ui\n"
+        "machines:\n"
+        "  - name: m\n    host: h\n    repos: [files, ui]\n"
+    )
+    cfg = load(p)
+    assert cfg.repo("files").release_dependencies == ["ui"]
+    assert cfg.repo("ui").release_dependencies == []
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ("[ghost]", "release_dependencies unknown repos"),
+        ("[files]", "cannot be its own release dependency"),
+        ("ui", "release_dependencies must be a list"),
+    ],
+)
+def test_release_dependencies_validation(tmp_path: Path, value: str, match: str) -> None:
+    p = tmp_path / "coordinator.yml"
+    p.write_text(
+        "repos:\n"
+        f"  - name: files\n    github: a/files\n    release_dependencies: {value}\n"
+        "  - name: ui\n    github: a/ui\n"
+        "machines:\n"
+        "  - name: m\n    host: h\n    repos: [files, ui]\n"
+    )
+    with pytest.raises(ConfigError, match=match):
+        load(p)
+
+
 def test_self_dependency(tmp_path: Path) -> None:
     p = tmp_path / "coordinator.yml"
     p.write_text(
@@ -4271,8 +4308,9 @@ def test_repo_board_doctor_mechanic_rejects_non_bool() -> None:
 
 def test_board_doctor_triage_defaults_to_true() -> None:
     """Absent `board_doctor:` -> the fleet-wide switch stays at its
-    default (`True`) — the per-repo opt-in (default `False`) is the
-    actual safety gate, same posture as `auto_refile`/`auto_split`/
+    default (`True`), and so does the per-repo switch below (#4357) — the
+    triage-first system now ships ON everywhere a repo has not explicitly
+    opted out, same posture as `auto_refile`/`auto_split`/
     `config_drift_autofix`."""
     cfg = _parse_board_doctor(None)
     assert cfg.triage is True
@@ -4288,11 +4326,12 @@ def test_board_doctor_triage_rejects_non_bool() -> None:
         _parse_board_doctor({"triage": "true"})
 
 
-def test_repo_board_doctor_triage_defaults_to_false() -> None:
-    """#4100: the triage-first system ships OFF everywhere until a repo
-    explicitly opts in — same safety-by-default posture as `mechanic`."""
+def test_repo_board_doctor_triage_defaults_to_true() -> None:
+    """#4357: mirroring `stale_race`, the triage-first system has a proven
+    fleet-wide track record, so it now ships ON everywhere until a repo
+    explicitly opts out."""
     cfg = _parse_board_doctor_repo_config(None, 0)
-    assert cfg.triage is False
+    assert cfg.triage is True
 
 
 def test_repo_board_doctor_triage_parses_bool() -> None:

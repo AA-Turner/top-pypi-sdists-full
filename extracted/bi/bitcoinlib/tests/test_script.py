@@ -8,6 +8,7 @@
 from bitcoinlib.scripts import *
 import unittest
 from tests.test_custom import CustomAssertions
+from unittest.mock import patch
 
 
 class TestStack(unittest.TestCase):
@@ -522,6 +523,15 @@ class TestScriptTypes(unittest.TestCase):
         self.assertEqual('985f23805edd2938e5bd9f744d36ccb8be643de00b369b901ae0b3fea911a1dd',
                          s.commands[1].hex())
 
+    def test_script_type_nulldata_64_bytes(self):
+        # OP_RETURN with a 62 byte payload is a 64 byte script, the size of a Schnorr signature
+        data = b'=:c:maya1' + b'q' * 38 + b':39636357793095'
+        script = b'\x6a' + bytes([len(data)]) + data
+        self.assertEqual(len(script), 64)
+        s = Script.parse_bytes(script, is_locking=True)
+        self.assertEqual(['nulldata'], s.script_types)
+        self.assertEqual(data, s.commands[1])
+
     def test_script_type_nulldata_2(self):
         s = Script.parse_bytes(bytes.fromhex('6a'))
         self.assertEqual(['nulldata_2'], s.script_types)
@@ -596,6 +606,34 @@ class TestScriptTypes(unittest.TestCase):
 
 
 class TestScript(unittest.TestCase, CustomAssertions):
+
+    def test_parse_bytes_passes_correct_data_length(self):
+        script = b'\x51\x52\x53'
+
+        with patch.object(Script, 'parse_bytesio') as mock_parse:
+            Script.parse(script)
+
+        self.assertEqual(mock_parse.call_args.args[3], 3)
+
+    def test_parse_hex_passes_correct_data_length(self):
+        script = '515253'
+
+        with patch.object(Script, 'parse_bytesio') as mock_parse:
+            Script.parse(script)
+
+        self.assertEqual(mock_parse.call_args.args[3], 3)
+
+    def test_parse_consistent_for_bytes_and_hex(self):
+        script_hex = '76a914af8e14a2cecd715c363b3a72b55b59a31e2acac988ac'
+        script_bytes = bytes.fromhex(script_hex)
+
+        parsed_hex = Script.parse(script_hex)
+        parsed_bytes = Script.parse(script_bytes)
+
+        self.assertEqual(parsed_hex.commands, parsed_bytes.commands)
+        self.assertEqual(parsed_hex.as_bytes(), script_bytes)
+        self.assertEqual(parsed_bytes.as_bytes(), script_bytes)
+
 
     def test_script_verify_transaction_input_p2pkh(self):
         # Verify txid 6efe4f943b7898c4308c67b47bac57551ff41977edc254eafb0436467632450f, input 0
@@ -937,11 +975,17 @@ class TestScript(unittest.TestCase, CustomAssertions):
         self.assertListEqual(s.commands, clist)
         self.assertEqual(s.view(), script_str_2)
 
+    def test_script_str_numbers(self):
+        self.assertTrue(Script.parse_str("100 100 OP_ADD 200 OP_EQUAL").evaluate())
+        self.assertTrue(Script.parse_str("500 500 OP_ADD 1000 OP_EQUAL").evaluate())
+        self.assertListEqual(Script.parse_str("128 255 1000").commands, [b'\x80\x00', b'\xff\x00', b'\xe8\x03'])
+
     def test_script_locking_type(self):
         script_str = (b'"\x00 \x04\x7f\x8d]S\x04\xb8\xa1x\xbf\xfb\xd7\xc1\xc0\xc7\xc2To\xc9O\xc3\xb2\x91\n\xdb\x9db'
                       b'\x19\x85{]\x9f')
         self.assertEqual(Script.parse(script_str, is_locking=True).script_types, ['p2wsh'])
         self.assertEqual(Script.parse(script_str, is_locking=False).script_types, ['p2sh_p2wsh'])
+
 
 class TestScriptMPInumbers(unittest.TestCase):
 

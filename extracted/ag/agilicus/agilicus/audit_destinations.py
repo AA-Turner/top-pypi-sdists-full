@@ -23,6 +23,7 @@ from .credentials_commands import get_oauth2_auth
 
 from . import context
 from .model_helpers import model_enum_to_list
+from .model_helpers.patch import NO_CHANGE, diff_model
 from .input_helpers import build_updated_model_from_dict
 from .input_helpers import update_org_from_input_or_ctx
 from .input_helpers import strip_none
@@ -502,6 +503,7 @@ def update_audit_destination(ctx, destination_id, clear_extra_locations=False, *
     get_args = {}
     update_org_from_input_or_ctx(get_args, ctx, **kwargs)
     mapping = _get_audit_destination(ctx, apiclient, destination_id, **get_args)
+    before = mapping.to_dict()
 
     kwargs = strip_none(kwargs)
 
@@ -567,9 +569,13 @@ def update_audit_destination(ctx, destination_id, clear_extra_locations=False, *
     if routing is not None:
         mapping.spec.routing = routing
 
-    result = apiclient.audits_api.replace_audit_destination(
-        destination_id, audit_destination=mapping
-    ).to_dict()
+    patch = diff_model(before, mapping.to_dict())
+    if patch is NO_CHANGE:
+        result = before
+    else:
+        result = apiclient.audits_api.patch_audit_destination_merge(
+            destination_id, get_args["org_id"], patch
+        ).to_dict()
 
     # Credentials are bound to the destination id, not to its type, and the
     # auditor applies them whatever the type is. A HEC token left behind by a
@@ -616,11 +622,15 @@ def add_audit_destination_filter(ctx, destination_id, filter_type, value, **kwar
     get_args = {}
     update_org_from_input_or_ctx(get_args, ctx, **kwargs)
     mapping = _get_audit_destination(ctx, apiclient, destination_id, **get_args)
+    before = mapping.to_dict()
     filter = AuditDestinationFilter(filter_type, or_list=list(value))
 
     mapping.spec.filters.append(filter)
-    return apiclient.audits_api.replace_audit_destination(
-        destination_id, audit_destination=mapping
+    patch = diff_model(before, mapping.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    return apiclient.audits_api.patch_audit_destination_merge(
+        destination_id, get_args["org_id"], patch
     ).to_dict()
 
 
@@ -629,6 +639,7 @@ def delete_audit_destination_filter(ctx, destination_id, filter_type, value, **k
     get_args = {}
     update_org_from_input_or_ctx(get_args, ctx, **kwargs)
     mapping = _get_audit_destination(ctx, apiclient, destination_id, **get_args)
+    before = mapping.to_dict()
     remaining = []
     total = 0
     for filter in mapping.spec.filters:
@@ -648,8 +659,11 @@ def delete_audit_destination_filter(ctx, destination_id, filter_type, value, **k
         total += 1
     mapping.spec.filters = remaining
 
-    return apiclient.audits_api.replace_audit_destination(
-        destination_id, audit_destination=mapping
+    patch = diff_model(before, mapping.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    return apiclient.audits_api.patch_audit_destination_merge(
+        destination_id, get_args["org_id"], patch
     ).to_dict()
 
 

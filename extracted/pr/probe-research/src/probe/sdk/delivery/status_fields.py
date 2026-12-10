@@ -29,6 +29,8 @@ class StatusField(StrEnum):
     LAST_ERROR = "last_error"
     UNSTAGED_LOW_DISK = "unstaged_low_disk"
     TORN = "torn"
+    REPLACED = "replaced"
+    REPEATED_CLOSES = "repeated_closes"
     DISCARDED = "discarded"
     DISCARDED_AT = "discarded_at"
     GENERATION = "generation"
@@ -67,6 +69,10 @@ class WrittenStatus(TypedDict, total=False):
     last_error: str | None
     unstaged_low_disk: int
     torn: int
+    #: Older versions of a big file skipped for a newer one (newest wins, D1): a tally, like `torn`.
+    replaced: int
+    #: Past attempts' closes skipped as repeats of their run's end (T3): a tally, like `replaced`.
+    repeated_closes: int
     #: Writes the drains set aside to `discarded/` (refused for good) since a day before `discarded_at`, the last
     #: one; read back as 0 once that day is over (`count_recent_discards`, B-7).
     discarded: int

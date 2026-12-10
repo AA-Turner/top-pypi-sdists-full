@@ -339,8 +339,9 @@ class RunnerAbstraction(BaseAbstraction):
             terminal.print("")
             return res
 
+        token_var = f"{self.settings.name.upper()}_TOKEN"
         headers = (
-            ['-H "Authorization: Bearer ${BETA9_TOKEN:?Set BETA9_TOKEN to your profile token}"']
+            [f'-H "Authorization: Bearer ${{{token_var}:?Set {token_var} to your profile token}}"']
             if self.authorized
             else []
         )
@@ -356,9 +357,9 @@ class RunnerAbstraction(BaseAbstraction):
             ]
 
         terminal.resource("Endpoint", {"URL": res.url})
-        if self.authorized and os.getenv("BETA9_TOKEN") != self.config_context.token:
+        if self.authorized and os.getenv(token_var) != self.config_context.token:
             terminal.detail("Set the token from your selected profile:", dim=False)
-            terminal.print("export BETA9_TOKEN='<your-profile-token>'", crop=False)
+            terminal.print(f"export {token_var}='<your-profile-token>'", crop=False)
         terminal.print(" ".join(commands), crop=False, overflow="ignore")
 
         return res

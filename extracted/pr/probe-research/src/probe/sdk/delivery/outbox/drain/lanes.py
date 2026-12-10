@@ -23,10 +23,10 @@ def _multipart_pending_count(journal: "Journal") -> int:
 
 
 def _multipart_waiting(op: Any) -> bool:
-    """A multipart op waiting on the server rather than sending: it does not hold the
-    one-upload-at-a-time turn (plan (g))."""
+    """A multipart op waiting on the server, for its changed file to settle or on its rehash (E39), rather than
+    sending: it does not hold the one-upload-at-a-time turn (plan (g))."""
     state = (op.get("multipart") or {}).get("state") if isinstance(op, dict) else None
-    return state in ("verifying", "busy")
+    return state in ("verifying", "busy", "settling", "rehashing")
 
 
 def _is_run_unbound(op: Any, mapping: dict) -> bool:
@@ -224,9 +224,9 @@ class DrainLanesMixin:
             queued = sorted(queued, key=lambda item: _lane_of(item[1]) != options.run_ref)
         # Plan (g): a multipart upload spends up to a slice of seconds per visit, so every other
         # lane goes first each pass (a metric behind a 10 GB checkpoint is delivered before its
-        # next slice). ONE upload at a time sends or hashes (the oldest not waiting on the
-        # server); the next starts only when it is verifying, so an earlier checkpoint finishes
-        # and releases its staged bytes before a later one pins more.
+        # next slice). ONE upload at a time sends or hashes, picked by `_pick_multipart_turn`
+        # (one under way first, then the oldest whose run is bound); the next starts only when it
+        # is verifying, so an earlier checkpoint finishes and releases its staged bytes first.
         self.queued = [*queued, *multipart_queue]
         self.report.lane_refs = {
             _lane_of(op): op.get("run_ref")

@@ -143,11 +143,11 @@ def prepare_state_root(outbox_root: str | os.PathLike | None = None) -> None:
     except OSError:
         pass
     if outbox_root is None:
-        from probe.sdk.delivery.journal.paths import default_root, private_fallback_root
+        from probe.foundation.outbox_root import ensure_private_fallback_root, get_outbox_root
 
-        outbox_root = default_root()
+        outbox_root = get_outbox_root()
         if not _is_writable(outbox_root):
-            outbox_root = private_fallback_root()
+            outbox_root = ensure_private_fallback_root()
     paths.set_root(os.path.join(str(outbox_root), FALLBACK_ROOT_NAME))
 
 
@@ -182,9 +182,9 @@ def use_own_service() -> bool:
             return False
         root = paths.state_dir() / OWN_ROOT_NAME
         if not _is_writable(root):
-            from probe.sdk.delivery.journal.paths import private_fallback_root
+            from probe.foundation.outbox_root import ensure_private_fallback_root
 
-            root = private_fallback_root() / OWN_FALLBACK_ROOT_NAME
+            root = ensure_private_fallback_root() / OWN_FALLBACK_ROOT_NAME
         _own_root.append(str(root))
         paths.set_root(str(root))
     _drop_held()  # the keep-alive moves to the new service with the next request

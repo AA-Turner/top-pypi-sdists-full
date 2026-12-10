@@ -187,8 +187,8 @@ def _reinit_mode(reinit: object) -> str:
     if reinit is None or reinit == "default":
         return "finish_previous"  # D16
     if reinit not in _REINIT_MODES:
-        raise errors.ValidationError(
-            f"reinit must be one of {', '.join(_REINIT_MODES)} (or True/False), not {reinit!r}"
+        raise errors.BadArgument(
+            argument="reinit", message=f"reinit must be one of {', '.join(_REINIT_MODES)} (or True/False), not {reinit!r}"
         )
     return str(reinit)
 

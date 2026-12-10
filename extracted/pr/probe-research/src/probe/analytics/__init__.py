@@ -41,6 +41,9 @@ _HOMES = {
     "is_internal_env": "envelope",
     "is_internal_email": "envelope",
     "get_install_props": "envelope",
+    "TEST_TEAM_KEY": "envelope",
+    "get_test_team_record": "envelope",
+    "is_test_team_login": "envelope",
     # sender
     "FLUSH_TIMEOUT_S": "sender",
     "QUEUE_MAX": "sender",

@@ -128,6 +128,12 @@ def validate_saved_state[ModelT: BaseModel](
             error_type=type(error).__name__,
         )
         return state
+    # Fast path: when the strict/ignore read and the allow read produce the same model,
+    # there are no unknown fields to lend, so skip the walk. pydantic __eq__ compares
+    # __pydantic_extra__ (empty when there are no unknown fields) and nested models,
+    # so it correctly detects the common case with no work to do.
+    if state == kept:
+        return state
     _restore_kept_fields(state, kept)
     return state
 

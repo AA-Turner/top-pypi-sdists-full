@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytsk3
-Version: 20260715
+Version: 20261210
 Summary: Python bindings for the SleuthKit
 Author-email: Michael Cohen <scudette@gmail.com>
 Maintainer-email: Joachim Metz <joachim.metz@gmail.com>

@@ -27,7 +27,7 @@ class ProductSurface(StrEnum):
     #: Coding-agent hooks; `agent` says which harness. Also server events from a plugin request
     #: (`X-Probe-Client: plugin`).
     PLUGIN = "plugin"
-    #: The npm launcher (`npx probe-research`).
+    #: The npm launcher (`npx -y probe-research@latest`).
     LAUNCHER = "launcher"
     #: The website, and server events from its requests.
     DASHBOARD = "dashboard"

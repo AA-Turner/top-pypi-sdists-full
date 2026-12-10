@@ -63,6 +63,7 @@ from ..models import (
     resolve_agent_path,
 )
 from ..policy import concurrency_limit_message, depth_limit_message, is_child_path
+from .state import NO_NEW_AGENTS, received_a_result_from, spawn_ended_before_first_message
 
 if TYPE_CHECKING:
     from ...session.transaction import SessionTransaction
@@ -136,13 +137,17 @@ class ChildSessionController:
                 # entered its initial-command phase. Do not start that work now.
                 return None
             admission = await self._send_command(pending)
-            return ActionAbandonmentResult(child_admission=self._admitted_child(pending, admission))
+            return ActionAbandonmentResult(
+                child_admission=self._admitted_child(pending, admission),
+                child_session_lost=_child_stopping(admission),
+            )
         except SessionControlPlaneError as error:
             if error.outcome_unknown:
                 raise
             return ActionAbandonmentResult(
                 child_unavailability=self._unavailable_child(error),
                 child_start_refused=_child_start_refused(error, phase),
+                child_session_lost=error.session_loss is not None,
             )
 
     async def _execute_agent(
@@ -154,6 +159,7 @@ class ChildSessionController:
         unavailable: UnavailableChild | None = None
         delivery_unsettled = False
         start_refused = False
+        session_lost = False
         started_child = False
         try:
             if action.call.name == "agents.list_configs":
@@ -249,6 +255,7 @@ class ChildSessionController:
                 admission = await self._send_command(pending)
                 if isinstance(admission, SessionCommandRejected):
                     result = _spawn_admission_failure(admission)
+                    session_lost = _child_stopping(admission)
                 else:
                     child = self._admitted_child(pending, admission)
                     result = ToolExecutionSucceeded(output={"type": "success"})
@@ -258,10 +265,13 @@ class ChildSessionController:
             phase = self._transaction.committed_state.pending_agent_mutations.get(action.action_id)
             delivery_unsettled = error.outcome_unknown and phase is not None
             start_refused = _child_start_refused(error, phase)
+            session_lost = error.session_loss is not None
             if error.session_loss is not None:
                 unavailable = self._unavailable_child(error)
             result = build_tool_execution_failure(
-                _SPAWN_REFUSED_BY_WORKER if _spawn_refused(error, started_child) else str(error),
+                spawn_ended_before_first_message(None)
+                if _spawn_refused(error, started_child)
+                else str(error),
                 code="subagent_unavailable" if error.session_loss is not None else error.code,
                 retryable=error.retryable,
             )
@@ -272,6 +282,7 @@ class ChildSessionController:
             child_unavailability=unavailable,
             agent_delivery_unsettled=delivery_unsettled,
             child_start_refused=start_refused,
+            child_session_lost=session_lost,
         )
 
     def _queued_reason(self, recipient_path: str) -> str:
@@ -726,13 +737,6 @@ def _child_start_refused(error: SessionControlPlaneError, phase: AgentMutationPh
     return error.settled and phase == "start_session" and error.code not in _EXISTING_CHILD_REFUSALS
 
 
-_SPAWN_REFUSED_BY_WORKER = (
-    "The new agent's Session ended before it took its first message, most often because its "
-    "worker refused to start it; the worker's log gives the reason. Do not spawn again, under "
-    "any name: a new spawn most likely fails the same way. Finish the task without new agents."
-)
-
-
 def _spawn_refused(error: SessionControlPlaneError, started_child: bool) -> bool:
     """Whether a child Session this spawn just started ended before it took its first message.
 
@@ -811,7 +815,23 @@ def _spawn_admission_failure(admission: SessionCommandRejected) -> ToolExecution
             code="subagent_concurrency_limit",
             retryable=False,
         )
+    if _child_stopping(admission):
+        return build_tool_execution_failure(
+            "The new agent's Session is stopping and did not take its first message; when it "
+            f"ends, its result gives the reason. {NO_NEW_AGENTS}",
+            code="subagent_unavailable",
+            retryable=False,
+        )
     return _admission_failure(admission)
+
+
+def _child_stopping(admission: SessionCommandResult) -> bool:
+    """Whether the child refused the command because its Session is stopping: it ends next."""
+    return (
+        isinstance(admission, SessionCommandRejected)
+        and isinstance(admission.rejection, core_protocol.InvalidCommandRejection)
+        and admission.rejection.error.code == "subagent_unavailable"
+    )
 
 
 def _mutation_target(
@@ -839,9 +859,24 @@ def _existing_spawn_request(
     if isinstance(existing, ProvisioningChild) and existing.action_id == pending.action.action_id:
         return existing.request
     if isinstance(existing, UnconfirmedChild):
+        if existing.lost_turn_id is None:
+            taken = (
+                f"Agent name {name!r} is taken by a child that never started; "
+                "spawn under another name."
+            )
+        elif received_a_result_from(state, existing.session_id):
+            taken = (
+                f"Agent name {name!r} is taken by an agent whose Session ended; "
+                "spawn under another name."
+            )
+        else:
+            taken = (
+                f"Agent name {name!r} is taken by an agent whose Session ended before it took "
+                f"its first message. {NO_NEW_AGENTS}"
+            )
         raise SessionControlPlaneError(
             "subagent_name_conflict",
-            f"Agent name {name!r} is taken by a child that never started; spawn under another name",
+            " ".join(filter(None, [taken, existing.session_end_error])),
         )
     if existing is not None:
         raise SessionControlPlaneError(

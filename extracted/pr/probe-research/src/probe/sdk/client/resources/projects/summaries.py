@@ -239,7 +239,9 @@ class SummariesMixin:
         """Replace the Metrics center's tables and charts: ``{version, visuals:
         [{id, kind}]}``. ``ConflictError`` (409 ``version_moved``, ``detail``
         carries the ``current`` list: no merge, choose again),
-        ``ValidationError`` (422 ``visuals_refused``: the checker's message),
+        ``ValidationError`` (422 ``visuals_refused``: a rule the list breaks; ``visuals_not_known_yet``: a run,
+        metric, series or path no run has recorded yet, which may pass once queued writes land; both with the
+        checker's message),
         ``ServerError`` 503 ``summary_writer_off``."""
         body = {"visuals": list(visuals), "expected_version": int(expected_version),
                 "directed": bool(directed)}

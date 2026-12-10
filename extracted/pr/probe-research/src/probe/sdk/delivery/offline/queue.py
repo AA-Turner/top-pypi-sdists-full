@@ -140,30 +140,38 @@ def amend(
         )
     journal = Journal(directory)
     changed = 0
-    for path, op in _create_ops(journal):
-        refused = path.parent == journal.failed_dir
-        if only_refused and not refused:
-            continue
-        create = op.get("create") or {}
-        if project is not None:
-            create.pop("path", None)  # re-resolved from the slugs at sync
-            create["project"] = project
-            if experiment is None:
-                create.pop("experiment", None)
-                create.pop("question", None)
-                create.pop("experiment_name", None)
-                (create.get("body") or {}).pop("group_id", None)
-        if experiment is not None:
-            create.pop("path", None)
-            create["experiment"] = experiment
-        if on_conflict is not None:
-            create["on_conflict"] = on_conflict
-        op["create"] = create
-        op["attempts"] = 0
-        op["last_error"] = None
-        write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
-        if refused:
-            journal.retry_failed(op.get("op_id"))
-        changed += 1
+    # Read, rewritten and requeued under the append lock, which every mover of failed/ holds (the service's look
+    # rewrites a letter in place there, `auto_retries._stamp_first_refusals`): no rewrite is lost to another's.
+    with file_lock(journal.append_lock):
+        for path, op in _create_ops(journal):
+            refused = path.parent == journal.failed_dir
+            if only_refused and not refused:
+                continue
+            create = op.get("create") or {}
+            if project is not None:
+                create.pop("path", None)  # re-resolved from the slugs at sync
+                create["project"] = project
+                if experiment is None:
+                    create.pop("experiment", None)
+                    create.pop("question", None)
+                    create.pop("experiment_name", None)
+                    (create.get("body") or {}).pop("group_id", None)
+            if experiment is not None:
+                create.pop("path", None)
+                create["experiment"] = experiment
+            if on_conflict is not None:
+                create["on_conflict"] = on_conflict
+            op["create"] = create
+            op["attempts"] = 0
+            op["last_error"] = None
+            # A person changed what it asks for: an old refusal says nothing of this one, so its 7 days restart, a
+            # queued one's too (a slug lookup may have requeued it keeping them, `KEEPS_FIRST_REFUSAL_KEY`).
+            op.pop(FIRST_REFUSED_KEY, None)
+            op.pop(KEEPS_FIRST_REFUSAL_KEY, None)
+            write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+            if refused:
+                journal._retry_failed_locked(op.get("op_id"), run_ref=None, waits_for_run=None, should_restart_clock=True)
+            changed += 1
     return changed
 from probe.sdk.delivery.offline.offline import CREATE_KINDS, MANIFEST_LOCK_NAME, MANIFEST_NAME, MANIFEST_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.auto_retries import FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

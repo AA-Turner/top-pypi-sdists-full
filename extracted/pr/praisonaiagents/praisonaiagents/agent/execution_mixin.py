@@ -21,6 +21,7 @@ from dataclasses import dataclass
 # Shared lazy display helpers (cached, thread-safe; avoid circular imports)
 from ._lazy_display import _get_console, _get_live, _get_display_functions
 from .turn_lock import serial_aturn
+from ..llm.model_providers import DEFAULT_MODEL
 
 logger = logging.getLogger(__name__)
 _PLANNING_FAILED = "planning_failed"
@@ -187,11 +188,10 @@ class ExecutionMixin:
             
             result = writer.chat("Write an article about async Python")
         """
-        from .handoff import Handoff, HandoffConfig, ContextPolicy
+        from .handoff import Handoff, HandoffConfig, ContextPolicy, _default_tool_name
         
         # Generate default tool name
-        agent_name_snake = self.name.lower().replace(' ', '_').replace('-', '_')
-        default_tool_name = f"invoke_{agent_name_snake}"
+        default_tool_name = _default_tool_name("invoke_", self.name.replace("-", "_"))
         
         return Handoff(
             agent=self,
@@ -750,7 +750,7 @@ class ExecutionMixin:
             config = getattr(self, "_planning_config", None)
             model = getattr(config, "llm", None)
             if not model:
-                model = self.llm if hasattr(self, 'llm') else (self.llm_instance.model if hasattr(self, 'llm_instance') else "gpt-4o-mini")
+                model = self.llm if hasattr(self, 'llm') else (self.llm_instance.model if hasattr(self, 'llm_instance') else DEFAULT_MODEL)
             self._planning_agent = PlanningAgent(
                 llm=model,
                 tools=self.planning_tools,

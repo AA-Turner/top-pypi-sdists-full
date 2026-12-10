@@ -13,33 +13,42 @@ from pathlib import Path
 
 FILE_MIME_SAMPLE_BYTES = 8 * 1024
 
-# Accepted types whose content is binary, so storage can check it for their signature.
-_BINARY_UPLOAD_MIME_TYPES = frozenset(
+DOCUMENT_UPLOAD_MIME_TYPES = frozenset(
     {
-        "image/png",
-        "image/gif",
-        "image/jpeg",
-        "image/jpg",
-        "image/webp",
-        "image/heic",
-        "image/heif",
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.ms-outlook",
-        "audio/mpeg",
-        "audio/mp3",
-        "audio/wav",
-        "audio/wave",
-        "audio/x-wav",
-        "audio/mp4",
-        "audio/x-m4a",
-        "audio/mp4a-latm",
-        "audio/ogg",
-        "audio/flac",
-        "audio/x-flac",
     }
+)
+"""Document MIME types accepted for uploads."""
+
+# Accepted types whose content is binary, so storage can check it for their signature.
+_BINARY_UPLOAD_MIME_TYPES = (
+    frozenset(
+        {
+            "image/png",
+            "image/gif",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+            "image/heic",
+            "image/heif",
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/wav",
+            "audio/wave",
+            "audio/x-wav",
+            "audio/mp4",
+            "audio/x-m4a",
+            "audio/mp4a-latm",
+            "audio/ogg",
+            "audio/flac",
+            "audio/x-flac",
+        }
+    )
+    | DOCUMENT_UPLOAD_MIME_TYPES
 )
 # Accepted types besides ``text/*`` whose content is text: no signature identifies it.
 _TEXT_UPLOAD_MIME_TYPES = frozenset(

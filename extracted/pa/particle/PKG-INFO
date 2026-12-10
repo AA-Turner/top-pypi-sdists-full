@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: particle
-Version: 1.1.1
+Version: 1.1.2
 Summary: Extended PDG particle data and MC identification codes
 Project-URL: Homepage, https://github.com/scikit-hep/particle
 Author-email: Eduardo Rodrigues <eduardo.rodrigues@cern.ch>, Henry Schreiner <henryfs@princeton.edu>

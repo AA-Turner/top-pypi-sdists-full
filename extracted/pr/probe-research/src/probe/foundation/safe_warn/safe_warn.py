@@ -10,15 +10,18 @@ import os
 import sys
 import threading
 import warnings
+from probe.foundation.agent_command import AGENT_COMMAND
 
 #: Never swallowed: Ctrl-C and a deliberate exit. Anything else (a warnings-as-errors filter, a
 #: broken hook, a torn-down interpreter) is ours to absorb.
 _STOPS = (KeyboardInterrupt, SystemExit)
 #: How a missing or rejected credential is fixed from the chat. A copy of `probe.sdk.session_marker.SIGN_IN_HINT`,
 #: which the hooks vendor stdlib-only; tests/test_sign_in_hint_sync.py keeps the two equal.
-SIGN_IN_HINT = "run `npx -y probe-research sign-in --json`"
+SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
 
 _thread = threading.local()
+#: Code of wrappers a warning's ``stacklevel`` reaches past, as if absent: the SDK guard's (`skip_frames_of`).
+_WRAPPER_CODE: set = set()
 
 
 @contextlib.contextmanager
@@ -47,6 +50,7 @@ def warn(message: str, *, stacklevel: int = 2) -> None:
     propagate: swallowing one mid-warning (a DDP worker's death signal) let training carry on.
     """
     try:
+        stacklevel = _skip_wrapper_frames(stacklevel)
         if not streams_allowed():
             _write_fd2(message, stacklevel + 1)
             return
@@ -55,6 +59,63 @@ def warn(message: str, *, stacklevel: int = 2) -> None:
         raise
     except BaseException:  # noqa: BLE001 -- a diagnostic may never be fatal
         pass
+
+
+def skip_frames_of(code: object) -> None:
+    """Count frames running ``code`` (a wrapper such as the SDK guard's) as absent from every ``stacklevel``, so a
+    warning still names the line that called the wrapped function."""
+    _WRAPPER_CODE.add(code)
+
+
+def find_level_outside(packages: tuple[str, ...]) -> int:
+    """The ``stacklevel`` for `warn` (1 = the caller of the function calling this) of the first frame outside
+    ``packages`` (import names: "probe", "torch"), or the outermost when every one is inside. A wrapper frame
+    (`skip_frames_of`) counts as absent, as `warn` reaches past it: counting it here too would land a frame too far."""
+    roots = tuple(
+        os.path.dirname(os.path.abspath(module.__file__)) + os.sep
+        for module in (sys.modules.get(name) for name in packages)
+        if getattr(module, "__file__", None)
+    )
+    frame = sys._getframe(2)
+    level = 1
+    while frame.f_back is not None and os.path.abspath(frame.f_code.co_filename).startswith(roots):
+        frame = frame.f_back
+        if frame.f_code not in _WRAPPER_CODE:
+            level += 1
+    return level
+
+
+def get_user_stacklevel(*packages: str) -> int:
+    """The ``stacklevel`` for `warn` (counted from this function's caller, as ``warn``'s is) of the user's own line:
+    the first frame outside probe and each of ``packages`` (a trainer integration names its framework, so the line is
+    the user's ``trainer.train()``), however deep the SDK's path to the warning. Never raises (2 when frames are
+    unread)."""
+    try:
+        return find_level_outside(("probe", *packages))  # its caller's caller is this function's caller
+    except Exception:  # noqa: BLE001 -- a warning's location, never a failure
+        return 2
+
+
+def is_wrapper_code(code: object) -> bool:
+    """Whether ``code`` is a wrapper's (`skip_frames_of`), which every ``stacklevel`` reaches past."""
+    return code in _WRAPPER_CODE
+
+
+def _skip_wrapper_frames(stacklevel: int) -> int:
+    """``stacklevel`` (counted from `warn`'s caller) plus one for each wrapper frame on the way to its frame."""
+    if not _WRAPPER_CODE:
+        return stacklevel
+    frame = sys._getframe(2)
+    extra = counted = 0
+    while frame is not None:
+        if frame.f_code in _WRAPPER_CODE:
+            extra += 1
+        else:
+            counted += 1
+            if counted >= stacklevel:
+                break
+        frame = frame.f_back
+    return stacklevel + extra
 
 
 def _write_fd2(message: str, stacklevel: int) -> None:

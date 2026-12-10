@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from .creditdimension_union import CreditDimensionUnion, CreditDimensionUnionTypedDict
-from .getplan_upsert_license_expiry_duration_type import (
+from .getplan_upsert_license_add_item_price_interval import (
     GetPlanBillingControls,
     GetPlanBillingControlsTypedDict,
     GetPlanConfig,
@@ -20,17 +20,18 @@ from .getplan_upsert_license_expiry_duration_type import (
     GetPlanPriceTypedDict,
     GetPlanProcessors,
     GetPlanProcessorsTypedDict,
+    GetPlanUpsertLicenseAddItemAdditionalCurrency,
+    GetPlanUpsertLicenseAddItemAdditionalCurrencyTypedDict,
+    GetPlanUpsertLicenseAddItemPriceInterval,
     GetPlanUpsertLicenseBasePrice,
     GetPlanUpsertLicenseBasePriceTypedDict,
-    GetPlanUpsertLicenseExpiryDurationType,
-    GetPlanUpsertLicensePrice,
-    GetPlanUpsertLicensePriceTypedDict,
-    GetPlanUpsertLicenseProration,
-    GetPlanUpsertLicenseProrationTypedDict,
+    GetPlanUpsertLicensePriceTier,
+    GetPlanUpsertLicensePriceTierTypedDict,
     GetPlanUpsertLicenseReset,
     GetPlanUpsertLicenseResetTypedDict,
     GetPlanUpsertLicenseThresholdBilling,
     GetPlanUpsertLicenseThresholdBillingTypedDict,
+    GetPlanUpsertLicenseTierBehavior,
     GetPlanVariantDetailsBasePrice,
     GetPlanVariantDetailsBasePriceTypedDict,
     GetPlanVariantDetailsBillingControls,
@@ -55,6 +56,204 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+GetPlanUpsertLicenseAddItemBillingMethod = Union[
+    Literal[
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+
+GetPlanVolumeDiscountUpsertLicenseToTypedDict = TypeAliasType(
+    "GetPlanVolumeDiscountUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+GetPlanVolumeDiscountUpsertLicenseTo = TypeAliasType(
+    "GetPlanVolumeDiscountUpsertLicenseTo", Union[float, str]
+)
+
+
+class GetPlanVolumeDiscountUpsertLicenseTierTypedDict(TypedDict):
+    to: GetPlanVolumeDiscountUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class GetPlanVolumeDiscountUpsertLicenseTier(BaseModel):
+    to: GetPlanVolumeDiscountUpsertLicenseTo
+
+    percent_off: float
+
+
+class GetPlanUpsertLicenseVolumeDiscountTypedDict(TypedDict):
+    tiers: List[GetPlanVolumeDiscountUpsertLicenseTierTypedDict]
+
+
+class GetPlanUpsertLicenseVolumeDiscount(BaseModel):
+    tiers: List[GetPlanVolumeDiscountUpsertLicenseTier]
+
+
+class GetPlanUpsertLicensePriceTypedDict(TypedDict):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: GetPlanUpsertLicenseAddItemPriceInterval
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+    billing_method: GetPlanUpsertLicenseAddItemBillingMethod
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+    amount: NotRequired[float]
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+    additional_currencies: NotRequired[
+        List[GetPlanUpsertLicenseAddItemAdditionalCurrencyTypedDict]
+    ]
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+    tiers: NotRequired[List[GetPlanUpsertLicensePriceTierTypedDict]]
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+    tier_behavior: NotRequired[GetPlanUpsertLicenseTierBehavior]
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+    billing_units: NotRequired[float]
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[GetPlanUpsertLicenseVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
+
+class GetPlanUpsertLicensePrice(BaseModel):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: GetPlanUpsertLicenseAddItemPriceInterval
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+
+    billing_method: GetPlanUpsertLicenseAddItemBillingMethod
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+    amount: Optional[float] = None
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+
+    additional_currencies: Optional[
+        List[GetPlanUpsertLicenseAddItemAdditionalCurrency]
+    ] = None
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+
+    tiers: Optional[List[GetPlanUpsertLicensePriceTier]] = None
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+
+    tier_behavior: Optional[GetPlanUpsertLicenseTierBehavior] = None
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    billing_units: Optional[float] = 1
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+
+    max_purchase: OptionalNullable[float] = UNSET
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
+    volume_discount: OptionalNullable[GetPlanUpsertLicenseVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "amount",
+                "additional_currencies",
+                "tiers",
+                "tier_behavior",
+                "interval_count",
+                "billing_units",
+                "max_purchase",
+                "group_by",
+                "volume_discount",
+            ]
+        )
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+GetPlanUpsertLicenseOnIncrease = Union[
+    Literal[
+        "bill_immediately",
+        "prorate_immediately",
+        "prorate_next_cycle",
+        "bill_next_cycle",
+    ],
+    UnrecognizedStr,
+]
+r"""Billing behavior when quantity increases mid-cycle."""
+
+
+GetPlanUpsertLicenseOnDecrease = Union[
+    Literal[
+        "prorate",
+        "prorate_immediately",
+        "prorate_next_cycle",
+        "none",
+        "no_prorations",
+    ],
+    UnrecognizedStr,
+]
+r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+class GetPlanUpsertLicenseProrationTypedDict(TypedDict):
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+
+    on_increase: GetPlanUpsertLicenseOnIncrease
+    r"""Billing behavior when quantity increases mid-cycle."""
+    on_decrease: GetPlanUpsertLicenseOnDecrease
+    r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+class GetPlanUpsertLicenseProration(BaseModel):
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+
+    on_increase: GetPlanUpsertLicenseOnIncrease
+    r"""Billing behavior when quantity increases mid-cycle."""
+
+    on_decrease: GetPlanUpsertLicenseOnDecrease
+    r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+GetPlanUpsertLicenseExpiryDurationType = Union[
+    Literal[
+        "month",
+        "forever",
+    ],
+    UnrecognizedStr,
+]
+r"""When rolled over units expire."""
 
 
 class GetPlanUpsertLicenseRolloverTypedDict(TypedDict):
@@ -1182,6 +1381,35 @@ GetPlanLicenseAddItemBillingMethod = Union[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+GetPlanVolumeDiscountLicenseToTypedDict = TypeAliasType(
+    "GetPlanVolumeDiscountLicenseToTypedDict", Union[float, str]
+)
+
+
+GetPlanVolumeDiscountLicenseTo = TypeAliasType(
+    "GetPlanVolumeDiscountLicenseTo", Union[float, str]
+)
+
+
+class GetPlanVolumeDiscountLicenseTierTypedDict(TypedDict):
+    to: GetPlanVolumeDiscountLicenseToTypedDict
+    percent_off: float
+
+
+class GetPlanVolumeDiscountLicenseTier(BaseModel):
+    to: GetPlanVolumeDiscountLicenseTo
+
+    percent_off: float
+
+
+class GetPlanLicenseVolumeDiscountTypedDict(TypedDict):
+    tiers: List[GetPlanVolumeDiscountLicenseTierTypedDict]
+
+
+class GetPlanLicenseVolumeDiscount(BaseModel):
+    tiers: List[GetPlanVolumeDiscountLicenseTier]
+
+
 class GetPlanLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -1207,6 +1435,8 @@ class GetPlanLicensePriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[GetPlanLicenseVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class GetPlanLicensePrice(BaseModel):
@@ -1244,6 +1474,9 @@ class GetPlanLicensePrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[GetPlanLicenseVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1256,9 +1489,10 @@ class GetPlanLicensePrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 

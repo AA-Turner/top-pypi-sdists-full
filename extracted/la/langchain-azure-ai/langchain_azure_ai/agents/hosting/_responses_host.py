@@ -76,6 +76,7 @@ from ._checkpoint._checkpoint_reuse import (
     _RequestCheckpointSaver,
 )
 from ._converters import (
+    HITL_FUNCTION_NAME,
     UsageAccumulator,
     build_messages_input,
     detect_pending_interrupts,
@@ -133,6 +134,8 @@ async def _closing_stream(
 
 
 logger = logging.getLogger(__name__)
+
+_METADATA_GEN_AI_CONVERSATION_ID = "gen_ai.conversation.id"
 
 StreamMode = Literal[
     "values",
@@ -293,8 +296,8 @@ def _response_conversation_id(response: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _response_root_id(response: Any) -> str | None:
-    """Read a cached root from JSON or legacy dictionary metadata."""
+def _response_internal_metadata(response: Any) -> dict[str, Any] | None:
+    """Read JSON or legacy dictionary metadata without copying the response."""
     metadata = getattr(response, "metadata", None)
     if metadata is None and hasattr(response, "get"):
         metadata = response.get("metadata")
@@ -306,10 +309,26 @@ def _response_root_id(response: Any) -> str | None:
             internal = json.loads(internal)
         except ValueError:
             return None
-    if not isinstance(internal, dict):
-        return None
+    return internal if isinstance(internal, dict) else None
+
+
+def _response_root_id(response: Any) -> str | None:
+    """Read a cached root from the response's internal metadata."""
+    internal = _response_internal_metadata(response) or {}
     value = internal.get(METADATA_LANGGRAPH_ROOT_RESPONSE_ID)
     return value if isinstance(value, str) and value else None
+
+
+def _response_is_paused(response: Any) -> bool:
+    """Return whether the response ended by emitting a graph interrupt."""
+    output = getattr(response, "output", None)
+    if output is None and hasattr(response, "get"):
+        output = response.get("output")
+    return any(
+        _response_field(item, "type") == "function_call"
+        and _response_field(item, "name") == HITL_FUNCTION_NAME
+        for item in output or ()
+    )
 
 
 class ResponsesHostServer:
@@ -396,13 +415,16 @@ class ResponsesHostServer:
             atomic replacement, and explicit failures. Defaults to
             :class:`FoundryConversationChainStore`, which uses one
             :class:`FoundryStateStore` namespace per conversation chain.
-        enable_response_branching: Start ``previous_response_id`` requests from
-            the specified completed response's checkpoint instead of the
-            conversation head. Defaults to ``False``. Requires a
+        enable_response_branching: Require ``previous_response_id`` requests to
+            start from the specified response's checkpoint. Without branching,
+            requests without ``conversation`` or steering already start from a
+            completed parent's checkpoint, but use the thread's latest
+            checkpoint when the parent is paused, did not complete, or has no
+            saved checkpoint. With branching, those parents are rejected with
+            HTTP 400 or 404 instead. Defaults to ``False``. Requires a
             history-preserving checkpointer with asynchronous ``aget_tuple``,
             ``aput``, and ``aput_writes`` implementations, steering disabled,
             and ``app=None``.
-            Branching from paused graphs is not supported.
             Experimental; enabling it emits an ``ExperimentalWarning``.
         prefix: URL prefix for response routes (e.g. ``"/v1"``).
             Used only when ``app=None``. Otherwise, configure this setting when
@@ -479,6 +501,9 @@ class ResponsesHostServer:
             self._durability = "sync"
         self._steerable_conversations = bool(
             options is not None and options.steerable_conversations
+        )
+        self._resilient_background = bool(
+            options is not None and options.resilient_background
         )
         self._hosting_features = HostingFeature.RESPONSES
         if options is not None and options.resilient_background:
@@ -769,7 +794,11 @@ class ResponsesHostServer:
         when available; otherwise the root response is resolved through the
         Responses provider when possible. Checkpointed graphs
         additionally restore the exact ``(thread_id, checkpoint_id)`` saved
-        for this user and conversation chain. With any checkpoint saver,
+        for this user and conversation chain. Without ``conversation`` or
+        steering, ``previous_response_id`` requests restore the reference saved
+        with the completed parent response instead. They use the thread's latest
+        checkpoint when the parent is paused on an interrupt, did not complete, or
+        has no reference. With any checkpoint saver,
         that reference fixes the request's input. Latest-checkpoint queries
         still reach storage to preserve historical-branch protection.
         When response branching is enabled, ``previous_response_id`` requests
@@ -778,6 +807,24 @@ class ResponsesHostServer:
         The full :class:`ResponseContext`
         is exposed under ``configurable.response_context`` for transient
         execution facts such as recovery state.
+
+        ``metadata["gen_ai.conversation.id"]`` is set to the unscoped
+        conversation ID from the current request or context when present, and
+        to ``None`` otherwise so tracing aligns with
+        ``azure-ai-agentserver-responses`` and omits ``gen_ai.conversation.id``
+        rather than falling back to the internal ``thread_id``.
+
+        To emit ``gen_ai.conversation.id`` when the request does not include
+        ``conversation``, use one of the following:
+
+        - Pass ``conversation`` on the Responses API request for multi-turn
+          conversations.
+        - Stamp ``gen_ai.conversation.id`` in an OpenTelemetry
+          ``SpanProcessor.on_start()`` (for example, from W3C baggage).
+        - Override this method, call
+          ``config = await super().build_runnable_config(request, context)``,
+          and set ``config["metadata"]["gen_ai.conversation.id"]`` to your
+          desired value (for example, ``context.response_id`` or a custom ID).
 
         Configurable keys prefixed with ``__langchain_azure_`` are reserved for
         host implementation details. Subclasses can preserve root caching by
@@ -791,7 +838,15 @@ class ResponsesHostServer:
         Returns:
             A ``RunnableConfig`` dict.
         """
+        conversation_id = get_conversation_id(request) or context.conversation_id
+        tracing_conversation_id = (
+            conversation_id
+            if isinstance(conversation_id, str) and conversation_id
+            else None
+        )
+        config: RunnableConfig
         if self._is_response_branch(request, context):
+            checkpoint_ref = None
             if context.is_recovery and context.persisted_response is not None:
                 checkpoint_ref = TaskStorageManager.from_stream(
                     ResponseEventStream(
@@ -799,37 +854,85 @@ class ResponsesHostServer:
                         response=context.persisted_response,
                     )
                 ).recovery_checkpoint_ref
+            if checkpoint_ref is not None:
+                config = HostingRunnableConfig.create_from_checkpoint(
+                    checkpoint_ref, context
+                ).runnable_config
+            else:
+                config = await self._response_branch_config(request, context)
+        else:
+            hosting_config = await self._resolve_thread_config(request, context)
+            previous_response_id = request.get("previous_response_id")
+            if self._graph_has_checkpointer and (
+                context.is_recovery
+                or (isinstance(previous_response_id, str) and previous_response_id)
+                or tracing_conversation_id is not None
+            ):
+                if self._uses_parent_checkpoint(request, context):
+                    checkpoint_ref = self._parent_checkpoint_ref(request, context)
+                    # The resolved thread is caller-scoped; never restore another.
+                    thread_id = hosting_config.runnable_config["configurable"][
+                        "thread_id"
+                    ]
+                    if (
+                        checkpoint_ref is not None
+                        and checkpoint_ref.thread_id != thread_id
+                    ):
+                        checkpoint_ref = None
+                else:
+                    checkpoint_ref = CheckpointRef.from_dict(
+                        await self._conversation_chain_store.get(
+                            _scope_thread_id(context.conversation_chain_id, context),
+                            CONVERSATION_CHECKPOINT_KEY,
+                        )
+                    )
                 if checkpoint_ref is not None:
-                    return HostingRunnableConfig.create_from_checkpoint(
-                        checkpoint_ref, context
-                    ).runnable_config
-            return await self._response_branch_config(request, context)
-        hosting_config = await self._resolve_thread_config(request, context)
-        if not self._graph_has_checkpointer:
-            return hosting_config.runnable_config
+                    hosting_config = hosting_config.with_checkpoint_ref(checkpoint_ref)
+            config = hosting_config.runnable_config
+        config["metadata"] = {_METADATA_GEN_AI_CONVERSATION_ID: tracing_conversation_id}
+        return config
 
-        previous_response_id = request.get("previous_response_id")
-        conversation_id = get_conversation_id(request) or context.conversation_id
+    def _uses_parent_checkpoint(
+        self, request: CreateResponse, context: ResponseContext
+    ) -> bool:
+        """Return whether the parent response, not the chain store, selects state."""
+        # TODO: Include steerable conversations; see "Follow-up" in
+        # docs/hosting/response_branching.md.
+        return (
+            not self._steerable_conversations
+            and bool(request.get("previous_response_id"))
+            and not (get_conversation_id(request) or context.conversation_id)
+        )
+
+    def _is_one_shot(self, request: CreateResponse, context: ResponseContext) -> bool:
+        """Return whether no later turn or recovery reads this chain's checkpoint."""
+        return not (
+            self._steerable_conversations
+            or self._resilient_background
+            or request.get("previous_response_id")
+            or get_conversation_id(request)
+            or context.conversation_id
+        )
+
+    def _parent_checkpoint_ref(
+        self, request: CreateResponse, context: ResponseContext
+    ) -> CheckpointRef | None:
+        """Read a completed parent's checkpoint from the request's loaded parents."""
+        key = (
+            id(getattr(context, "_provider", None)),
+            _scope_thread_id("", context),
+            cast(str, request["previous_response_id"]),
+        )
+        parent = _request_selection(context).parents.get(key)
         if (
-            not context.is_recovery
-            and not (isinstance(previous_response_id, str) and previous_response_id)
-            and not (isinstance(conversation_id, str) and conversation_id)
+            parent is None
+            or _response_field(parent, "status") != "completed"
+            # Restoring a paused checkpoint again would let a repeated answer rerun
+            # an already approved action, so those turns use the thread's latest.
+            or _response_is_paused(parent)
         ):
-            return hosting_config.runnable_config
-
-        conversation_chain_id = _scope_thread_id(
-            context.conversation_chain_id,
-            context,
-        )
-        checkpoint_ref = CheckpointRef.from_dict(
-            await self._conversation_chain_store.get(
-                conversation_chain_id,
-                CONVERSATION_CHECKPOINT_KEY,
-            )
-        )
-        if checkpoint_ref is not None:
-            hosting_config = hosting_config.with_checkpoint_ref(checkpoint_ref)
-        return hosting_config.runnable_config
+            return None
+        return TaskStorageManager(_response_internal_metadata(parent)).checkpoint_ref
 
     def _is_response_branch(
         self, request: CreateResponse, context: ResponseContext
@@ -905,11 +1008,14 @@ class ResponsesHostServer:
             seen.add(response_id)
             try:
                 key = (id(provider), _scope_thread_id("", context), response_id)
-                response = _request_selection(context).parents.get(key)
+                parents = _request_selection(context).parents
+                response = parents.get(key)
                 if response is None:
                     response = await provider.get_response(
                         response_id, context=context.platform_context
                     )
+                    if response_id == previous_response_id:
+                        parents[key] = response
             except Exception:
                 logger.debug(
                     "Failed to resolve response chain for thread mapping",
@@ -1043,6 +1149,11 @@ class ResponsesHostServer:
             context.conversation_chain_id,
             context,
         )
+        updates_conversation_chain = not (
+            self._is_response_branch(request, context)
+            or self._uses_parent_checkpoint(request, context)
+            or self._is_one_shot(request, context)
+        )
         yield stream.emit_created()
 
         # Shutdown and request cancellation are independent. Check shutdown
@@ -1156,11 +1267,12 @@ class ResponsesHostServer:
                     ref = HostingRunnableConfig(config).checkpoint_ref
                     if ref is not None:
                         task_storage.store_checkpoint_ref(ref)
-                        await self._conversation_chain_store.set(
-                            conversation_chain_id,
-                            CONVERSATION_CHECKPOINT_KEY,
-                            ref.to_dict(),
-                        )
+                        if updates_conversation_chain:
+                            await self._conversation_chain_store.set(
+                                conversation_chain_id,
+                                CONVERSATION_CHECKPOINT_KEY,
+                                ref.to_dict(),
+                            )
                     yield stream.emit_completed()
                     return
 
@@ -1190,10 +1302,7 @@ class ResponsesHostServer:
                 ):
                     yield event
             checkpoint_ref = task_storage.checkpoint_ref
-            if checkpoint_ref is not None and not (
-                self._enable_response_branching
-                and bool(request.get("previous_response_id"))
-            ):
+            if checkpoint_ref is not None and updates_conversation_chain:
                 await self._conversation_chain_store.set(
                     conversation_chain_id,
                     CONVERSATION_CHECKPOINT_KEY,

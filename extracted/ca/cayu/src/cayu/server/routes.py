@@ -123,7 +123,6 @@ from cayu.exceptions import TerminalEventPublicationUncertain
 from cayu.execution_profiles import (
     ExecutionProfileAdoptionIntent,
 )
-from cayu.knowledge._retrieval_results import _truncate_text_to_bytes
 from cayu.knowledge.activation_contracts import KnowledgeActivationConflict, KnowledgeReviewApproval
 from cayu.knowledge.publication_contracts import KnowledgePublicationConflict
 from cayu.knowledge.records import (
@@ -219,7 +218,8 @@ from cayu.server._kept_knowledge import (
     reviewed_decision_revision,
 )
 from cayu.server._knowledge_additions import register_knowledge_addition
-from cayu.server._knowledge_preview import knowledge_preview
+from cayu.server._knowledge_list_text import TEXT_QUERY, pending_rows, text_page_limit
+from cayu.server._knowledge_routes import register_knowledge_routes
 from cayu.server._memory_report_routes import register_memory_report_routes
 from cayu.server._model_check_routes import register_model_check_route
 from cayu.server._provider_setup_errors import provider_setup_http_error
@@ -493,7 +493,7 @@ from cayu.sessions.trace import SessionTraceReader
 from cayu.sessions.transcript_queries import TranscriptQuery
 from cayu.sessions.usage import UsageRollupQuery
 from cayu.storage._knowledge_rejection import DROP_OPERATION_ANNOTATION, KnowledgeReviewRejection
-from cayu.storage.knowledge_review import KnowledgeReviewWorkflow
+from cayu.storage.knowledge_review import KnowledgeCorrectionKept, KnowledgeReviewWorkflow
 from cayu.tasks.creation import TaskCreate, task_create_with_runtime_invocation
 from cayu.tasks.queries import TaskOrder, TaskQuery
 from cayu.tasks.records import (
@@ -9679,18 +9679,14 @@ def create_router(
         )
 
     async def _require_knowledge_access(
-        auth_context: AuthContext | None, workflow: KnowledgeReviewWorkflow, entry_id: str
+        auth_context: AuthContext | None,
+        workflow: KnowledgeReviewWorkflow,
+        entry_id: str,
+        keeping: bool = False,
     ) -> None:
         """Refuse reviewing a proposal the inbox access rule hides, as if it were absent."""
 
-        if not inbox_gate.applies(auth_context):
-            return
-        try:
-            entry = await workflow.get_entry(entry_id)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        if entry is not None:
-            await inbox_gate.require_knowledge(auth_context, entry)
+        await inbox_gate.require_review(auth_context, workflow, entry_id, keeping=keeping)
 
     async def _refuse_keeping_own_proposal(
         workflow: KnowledgeReviewWorkflow, entry_id: str, reviewer_identity: str
@@ -9727,18 +9723,21 @@ def create_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        reason = None
+        reason = kept_correction = None
         if isinstance(result, KnowledgeReviewApproval):
             recorded = result.receipt.authority.decision.annotations.get("reason")
             reason = recorded if type(recorded) is str else None
             entry = result.entry
         elif isinstance(result, KnowledgeReviewRejection):
             reason, entry = result.decision.reason, result.entry
+        elif isinstance(result, KnowledgeCorrectionKept):  # the revision it became
+            reason, entry, kept_correction = result.reason, result.entry, entry_id
         else:
             entry = result
         return {
             **_serialize_reviewed_knowledge_entry(entry),
             "reason": cayu_app.redact_json(reason),
+            "kept_correction": kept_correction,
         }
 
     @router.get(
@@ -9756,8 +9755,10 @@ def create_router(
         cursor: str | None = Query(default=None, max_length=6144),
         limit: int = 50,
         max_bytes: int = 20_000,
+        text: bool = Query(default=False, description=TEXT_QUERY),
         auth_context: AuthContext | None = optional_auth_context,
     ):
+        text_page_limit(text, limit)
         workflow = _knowledge_review_workflow()
         try:
             filters: dict[str, Any] = {
@@ -9805,25 +9806,22 @@ def create_router(
             after = encode_knowledge_list_cursor(result.entries[-1].entry)
             if after == position:
                 raise HTTPException(status_code=409, detail="Knowledge listing could not advance.")
-        entries = []
-        remaining = result.max_bytes
-        truncated = result.truncated
-        for item in result.entries:
-            if await inbox_gate.permits(auth_context, inbox_gate.knowledge_scope(item.entry)):
-                row = _serialize_knowledge_list_item(item)
-                row["text_preview"] = knowledge_preview(item.entry.text, cayu_app.redact_json)
-                preview = _truncate_text_to_bytes(row["text_preview"], remaining)
-                truncated = truncated or preview != row["text_preview"]
-                remaining -= len(preview.encode("utf-8"))
-                row = {
-                    key: cayu_app.redact_json(value)
-                    for key, value in row.items()
-                    if key != "text_preview"
-                }
-                row["text_preview"] = preview
-                entries.append(row)
+        page = await pending_rows(
+            result.entries,
+            admit=lambda entry: inbox_gate.permits(auth_context, inbox_gate.knowledge_scope(entry)),
+            serialize=_serialize_knowledge_list_item,
+            redact=cayu_app.redact_json,
+            max_bytes=result.max_bytes,
+            text=text,
+            store=workflow.store,
+            scope=workflow.access_scope,
+        )
+        entries, truncated = page.rows, result.truncated or page.truncated
+        if page.cut_after is not None:
+            after = encode_knowledge_list_cursor(page.cut_after)
         return {
             "entries": entries,
+            "text_included": text,
             "next_cursor": (
                 None if after is None else inbox_cursor.seal("pending-knowledge", after, binding)
             ),
@@ -9850,7 +9848,7 @@ def create_router(
         auth_context: AuthContext | None = optional_auth_context,
     ):
         workflow = _knowledge_review_workflow()
-        await _require_knowledge_access(auth_context, workflow, entry_id)
+        await _require_knowledge_access(auth_context, workflow, entry_id, keeping=True)
         operation_id = idempotency_key or f"server-knowledge-review-{uuid4().hex}"
         reviewer_identity, reviewer_annotations = _knowledge_reviewer_attribution(auth_context)
         await _refuse_keeping_own_proposal(workflow, entry_id, reviewer_identity)
@@ -9858,7 +9856,7 @@ def create_router(
             # Where the inbox's keep records its reason too.
             reviewer_annotations["reason"] = cayu_app.redact_json(body.reason)
         return await _apply_knowledge_review_action(
-            lambda item_id: workflow.approve(
+            lambda item_id: workflow.keep(
                 item_id,
                 operation_id=operation_id,
                 reviewer_identity=reviewer_identity,
@@ -9956,6 +9954,15 @@ def create_router(
         gate=inbox_gate,
         optional_auth_context=optional_auth_context,
         serialize_entry=_serialize_knowledge_entry_base,
+    )
+    register_knowledge_routes(
+        bounded_control_plane_router,
+        app=cayu_app,
+        protected=protected,
+        workflow=_knowledge_review_workflow,
+        gate=inbox_gate,
+        optional_auth_context=optional_auth_context,
+        control_plane_roles=role_policy if isinstance(role_policy, ControlPlaneRoles) else None,
     )
 
     register_inbox_routes(

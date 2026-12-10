@@ -9,7 +9,7 @@ from pydantic.types import JsonValue
 if TYPE_CHECKING:
     from mistralai.evaluations.optimization.types import Optimizer
 
-# Same cap and measure as the backend's JSONB fields (dora ``MAX_JSON_FIELD_BYTES``), so an oversized
+# Same cap and measure as the backend's JSONB fields, so an oversized
 # config fails here, before the optimization is created, rather than as a 422 on the create POST.
 MAX_CONFIG_BYTES = 1_000_000
 

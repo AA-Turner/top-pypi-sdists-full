@@ -1,11 +1,8 @@
 Metadata-Version: 2.4
 Name: PyGreSQL
-Version: 6.2.3
+Version: 6.3.0
 Summary: Python PostgreSQL interfaces
-Home-page: https://pygresql.github.io/
-Download-URL: https://pygresql.github.io/download/
-Author: D'Arcy J. M. Cain
-Author-email: "D'Arcy J. M. Cain" <darcy@pygresql.org>, Christoph Zwerschke <cito@online.de>
+Author-email: "D'Arcy J.M. Cain" <darcy@pygresql.org>, Christoph Zwerschke <cito@online.de>
 License-Expression: PostgreSQL
 Project-URL: Homepage, https://pygresql.github.io/
 Project-URL: Documentation, https://pygresql.github.io/contents/
@@ -21,23 +18,19 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: C
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: SQL
 Classifier: Topic :: Database
 Classifier: Topic :: Database :: Front-Ends
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.8
+Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
-Dynamic: author
-Dynamic: download-url
-Dynamic: home-page
 Dynamic: license-file
 
 PyGreSQL - Python interface for PostgreSQL
@@ -47,11 +40,11 @@ PyGreSQL is a Python module that interfaces to a PostgreSQL database.
 It wraps the lower level C API library libpq to allow easy use of the
 powerful PostgreSQL features from Python.
 
-PyGreSQL should run on most platforms where PostgreSQL and Python is running.
+PyGreSQL should run on most platforms where PostgreSQL and Python are running.
 It is based on the PyGres95 code written by Pascal Andre.
-D'Arcy J. M. Cain renamed it to PyGreSQL starting with version 2.0
+D'Arcy J.M. Cain renamed it to PyGreSQL starting with version 2.0
 and serves as the "BDFL" of PyGreSQL.
-Christoph Zwerschke volunteered as another maintainer and has been the main 
+Christoph Zwerschke volunteered as another maintainer and has been the main
 contributor since version 3.8 of PyGreSQL.
 
 The following Python versions are supported:
@@ -60,8 +53,8 @@ The following Python versions are supported:
 * PyGreSQL 5.x: Python 2 and Python 3
 * PyGreSQL 6.x and newer: Python 3 only
 
-The current version of PyGreSQL supports Python versions 3.8 to 3.14
-and PostgreSQL versions 12 to 18 on the server.
+The current version of PyGreSQL supports Python versions 3.10 to 3.15
+and PostgreSQL versions 12 to 19 on the server.
 
 Installation
 ------------
@@ -74,12 +67,15 @@ For other ways of installing PyGreSQL and requirements,
 see the documentation.
 
 Note that PyGreSQL also requires the libpq shared library to be
-installed and accessible on the client machine.
+installed and accessible on the client machine. Pre-compiled wheels are
+currently only available for Windows. On other platforms, pip builds PyGreSQL
+from the source distribution, which needs a C compiler, the Python
+header files, and the libpq header files with the pg_config tool.
 
 Documentation
 -------------
 
 The documentation is available at
-`pygresql.github.io/ <http://pygresql.github.io/>`_ and at
+`pygresql.github.io <https://pygresql.github.io/>`_ and at
 `pygresql.readthedocs.io <https://pygresql.readthedocs.io/>`_,
 where you can also find the documentation for older versions.

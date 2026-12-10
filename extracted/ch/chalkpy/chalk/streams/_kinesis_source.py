@@ -1,13 +1,14 @@
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Union
 
 from chalk.integrations.named import create_integration_variable, load_integration_variable
-from chalk.streams.base import StreamSource
+from chalk.streams.base import StreamSource, WrittenOptionsEquality, written_options
+from chalk.utils.collections import FrozenOrderedSet
 from chalk.utils.duration import Duration
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, PrivateAttr
 else:
-    from chalk.utils.pydanticutil.sdk import BaseModel, Field
+    from chalk.utils.pydanticutil.sdk import BaseModel, Field, PrivateAttr
 
 _KINESIS_STREAM_NAME_NAME = "KINESIS_STREAM_NAME"
 _KINESIS_STREAM_ARN_NAME = "KINESIS_STREAM_ARN"
@@ -23,7 +24,7 @@ _KINESIS_ENHANCED_FANOUT_CONSUMER_NAME_NAME = "KINESIS_ENHANCED_FANOUT_CONSUMER_
 _KINESIS_DLQ_FORMAT_NAME = "KINESIS_DLQ_FORMAT"
 
 
-class KinesisSource(StreamSource, BaseModel, frozen=True):
+class KinesisSource(StreamSource, WrittenOptionsEquality, BaseModel, frozen=True):
     stream_name: Optional[str] = None
     """The name of your stream. Either this or the stream_arn must be specified"""
 
@@ -93,6 +94,8 @@ class KinesisSource(StreamSource, BaseModel, frozen=True):
     Defaults to ``"raw"`` when not specified.
     """
 
+    _written: Optional[FrozenOrderedSet[str]] = PrivateAttr(default=None)
+
     def __init__(
         self,
         *,
@@ -111,6 +114,21 @@ class KinesisSource(StreamSource, BaseModel, frozen=True):
         dlq_format: Optional[Literal["json_envelope", "raw"]] = None,
         integration_variable_override: Optional[Mapping[str, str]] = None,
     ):
+        written = written_options(
+            region_name=region_name,
+            stream_name=stream_name,
+            stream_arn=stream_arn,
+            dead_letter_queue_stream_name=dead_letter_queue_stream_name,
+            aws_access_key_id=aws_access_key_id,
+            aws_secret_access_key=aws_secret_access_key,
+            aws_session_token=aws_session_token,
+            endpoint_url=endpoint_url,
+            consumer_role_arn=consumer_role_arn,
+            enhanced_fanout_consumer_name=enhanced_fanout_consumer_name,
+            dlq_format=dlq_format,
+            # A falsy deadline is filled from the integration, and "infinity" is the signature default.
+            late_arrival_deadline=bool(late_arrival_deadline) and late_arrival_deadline != "infinity",
+        )
         super(KinesisSource, self).__init__(
             name=name,
             stream_name=stream_name
@@ -178,7 +196,12 @@ class KinesisSource(StreamSource, BaseModel, frozen=True):
             )
             or KinesisSource.__fields__["dlq_format"].default,
         )
+        # Pydantic assigns private attributes on frozen models; pyright types every attribute as frozen.
+        self._written = written  # pyright: ignore[reportAttributeAccessIssue]
         self.registry.append(self)
+
+    def _written_option_names(self) -> Optional[FrozenOrderedSet[str]]:
+        return self._written
 
     def config_to_json(self) -> Any:
         return self.json()

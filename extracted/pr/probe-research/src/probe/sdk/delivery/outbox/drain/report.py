@@ -1,8 +1,11 @@
-"""what one drain pass reports: ops held here or in progress, lane stalls, and the pass totals."""
+"""what one drain pass reports: ops held here or in progress, lane stalls, and the pass totals; and what a barrier
+counts as settled beside it (`QueueSnapshot`)."""
 
 from __future__ import annotations
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
+import re
 from typing import Any
 
 
@@ -33,6 +36,22 @@ class OpInProgress(OpHeldHere):
         #: Look again within this many seconds, however far the lane's
         #: backoff has grown (`LaneStall.wake_by`).
         self.wake_by = wake_by
+
+
+class UploadReplaced(Exception):
+    """A queued big file whose staged bytes changed, with a newer log of the same file queued behind it (newest wins,
+    D1): the drain keeps it in ``discarded/`` (reason ``replaced``), aborts its server upload and drops its staged
+    link. No pointer row, no dead letter."""
+
+    def __init__(self, newer_op_id: str) -> None:
+        super().__init__(f"replaced before upload by a newer version of the same file ({newer_op_id})")
+        self.newer_op_id = newer_op_id
+
+
+def mark_replaced(op: dict, newer_op_id: str) -> None:
+    """Stamp a replaced op for `discarded/` (E7): why it is there, and the newer version's op id."""
+    op["discard_reason"] = "replaced"
+    op["replaced_by"] = newer_op_id
 
 
 @dataclass
@@ -128,6 +147,12 @@ class DrainReport:
     set_aside: "dict[str, DiscardCounts]" = field(default_factory=dict)
     #: The runs (``run_ref``) of those ops: the worker posts each run's refused count onto it (B-7).
     set_aside_refs: set = field(default_factory=set)
+    #: Older versions of a big file skipped for a newer one (`UploadReplaced`): status.json's ``replaced``, never
+    #: ``set_aside`` (that is the "refused for good" banner).
+    replaced: int = 0
+    #: Past attempts' closes repeating the status their run already ended with (closing follow-ups T3): settled as
+    #: delivered, status.json's ``repeated_closes``, never ``set_aside``.
+    repeated_closes: int = 0
     #: The pass stopped for EVERY run because the server could not be reached
     #: at all (a connect failure) or stopped answering (a second response lost
     #: after sending in one pass): trying each run's head op in turn would only
@@ -186,10 +211,17 @@ class DrainReport:
     #: pending points): moving, not failing; the waiting finish() says so.
     server_storing: dict = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        #: The op ids this pass delivered, so a barrier tells them from what another drain sent (`QueueSnapshot`).
+        #: Not a field: the drain goldens record every field, and op ids are random.
+        self.delivered_ops: set = set()
+
     def note_run_progress(self, op: Any, *, delivered: bool) -> None:
         """One write of ``op``'s run moved: counted per run for the progress record."""
         if delivered and isinstance(op, dict):
             self.answered_servers.add(get_server_key(op))
+            if isinstance(op.get("op_id"), str):
+                self.delivered_ops.add(op["op_id"])
         ref = op.get("run_ref") if isinstance(op, dict) else None
         if ref is not None and not isinstance(ref, str):
             return
@@ -207,6 +239,97 @@ class DrainReport:
         report naming no set-aside credential reads as stopped, as every report did before
         (#2041 review)."""
         return self.queue_auth_stopped or (self.auth_blocked and not self.credential_refused)
+
+
+#: Where a queued write waits (`outbox/held` moves one beside `ops/`), and where a refused one goes.
+_WAITING_FOLDERS = ("ops", "held", "multipart/ops", "multipart/held")
+_FAILED_FOLDERS = ("failed", "multipart/failed")
+#: A queue file's name (`Journal._op_filename`: ``<seq>-<ns>-<op_id>.json``), anywhere in it: a collision rename in
+#: ``discarded/`` puts ``<queue>-<n>-`` in front (`discards._move_discards`).
+_OP_FILE = re.compile(r"\d{12}-\d{20}-(.+)\.json$")
+
+
+@dataclass
+class QueueSnapshot:
+    """The writes queued in one outbox when a barrier (`probe outbox drain`) started, by op id. Another drain (the
+    worker) sends beside the barrier's pass (#11: "delivered 15" with 47 queued), so the barrier counts what left
+    the outbox since, whoever sent it. An op id survives every move and rename: a lane moved to a credential queue
+    (`adoption.move_lane`), held/ and back, a collision rename in ``discarded/``."""
+
+    journal: Any
+    queued: set = field(default_factory=set)
+    #: Of ``queued``, dead letters an automatic retry put back in line (`auto_retries`): refused again, the worker
+    #: never counts them as a new loss, so neither does the barrier.
+    letters: set = field(default_factory=set)
+
+    @classmethod
+    def take(cls, journal: Any, run_ref: str | None = None) -> "QueueSnapshot":
+        """What ``journal``'s queues (`Journal.namespaces`) hold now; with ``run_ref``, only that run's writes."""
+        from probe.sdk.delivery.journal.failures.auto_retries import is_auto_retry
+
+        snapshot = cls(journal)
+        for queue in journal.namespaces():
+            for directory in (queue.ops_dir, queue.dir / "multipart" / "ops"):
+                for path, op in queue._read_dir(directory):
+                    if run_ref is not None and op.get("run_ref") != run_ref:
+                        continue
+                    op_id = _get_op_id(path.name)
+                    snapshot.queued.add(op_id)
+                    if is_auto_retry(op):
+                        snapshot.letters.add(op_id)
+        return snapshot
+
+    def count_settled_elsewhere(self, report: "DrainReport") -> tuple[int, int]:
+        """(delivered, dead-lettered) of the snapshot's writes by a drain other than ``report``'s. A write is
+        delivered once its op id is in no waiting, refused or set-aside folder of any of the outbox's queues, in
+        two reads one after the other (a write moving between folders is missed by one); a folder that could not
+        be read counts nothing as delivered."""
+        # Not `retried_letter_records`: a write first refused in this drain, by the worker, then put back by an
+        # automatic retry and refused again by this pass is a new loss; a letter at snapshot is in `letters`.
+        own = report.delivered_ops | {record.get("op_id") for record in report.dead_letter_records}
+        first, second = self._find_queued(), self._find_queued()
+        dead = len((second.failed & self.queued) - own - self.letters)
+        if first.is_unreadable or second.is_unreadable:
+            return 0, dead
+        gone = self.queued - first.present - second.present - own
+        return len(gone), dead
+
+    def _find_queued(self) -> "_Found":
+        """Every op id in the outbox's waiting, refused and set-aside folders now, from file names."""
+        found = _Found()
+        for queue in self.journal.namespaces():
+            for sub in _WAITING_FOLDERS + _FAILED_FOLDERS:
+                ids = found.read(queue.dir / sub)
+                if sub in _FAILED_FOLDERS:
+                    found.failed |= ids
+            for folder in {queue.dir / "discarded", queue.dir / "multipart" / "discarded", queue._discard_dir()}:
+                found.read(folder)
+        return found
+
+
+@dataclass
+class _Found:
+    present: set = field(default_factory=set)
+    failed: set = field(default_factory=set)
+    is_unreadable: bool = False
+
+    def read(self, folder: Path) -> set:
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return set()
+        except OSError:
+            self.is_unreadable = True
+            return set()
+        ids = {_get_op_id(name) for name in names if name.endswith(".json")}
+        self.present |= ids
+        return ids
+
+
+def _get_op_id(name: str) -> str:
+    """The op id in a queue file's name; the whole stem for a name of no known shape."""
+    match = _OP_FILE.search(name)
+    return match.group(1) if match else name.removesuffix(".json")
 
 
 class CredentialNotHere(OpHeldHere):

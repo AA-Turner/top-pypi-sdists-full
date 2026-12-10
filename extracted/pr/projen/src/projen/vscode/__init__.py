@@ -541,7 +541,7 @@ class VsCodeLaunchConfig(
         cwd: typing.Optional[builtins.str] = None,
         debug_server: typing.Optional[jsii.Number] = None,
         disable_optimistic_b_ps: typing.Optional[builtins.bool] = None,
-        env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+        env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
         env_file: typing.Optional[builtins.str] = None,
         internal_console_options: typing.Optional["InternalConsoleOptions"] = None,
         out_files: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -715,7 +715,7 @@ class VsCodeLaunchConfigurationEntry:
         cwd: typing.Optional[builtins.str] = None,
         debug_server: typing.Optional[jsii.Number] = None,
         disable_optimistic_b_ps: typing.Optional[builtins.bool] = None,
-        env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+        env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
         env_file: typing.Optional[builtins.str] = None,
         internal_console_options: typing.Optional["InternalConsoleOptions"] = None,
         out_files: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -904,13 +904,13 @@ class VsCodeLaunchConfigurationEntry:
     @builtins.property
     def env(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]]:
         '''(experimental) Set value to ``false`` to unset an existing environment variable.
 
         :stability: experimental
         '''
         result = self._values.get("env")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]], result)
 
     @builtins.property
     def env_file(self) -> typing.Optional[builtins.str]:
@@ -1669,7 +1669,7 @@ def _typecheckingstub__76028c8d6272b5133841fb2049bcddc9a00879405477a0aa27f058f8a
     cwd: typing.Optional[builtins.str] = None,
     debug_server: typing.Optional[jsii.Number] = None,
     disable_optimistic_b_ps: typing.Optional[builtins.bool] = None,
-    env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.bool]]] = None,
+    env: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, builtins.str]]] = None,
     env_file: typing.Optional[builtins.str] = None,
     internal_console_options: typing.Optional[InternalConsoleOptions] = None,
     out_files: typing.Optional[typing.Sequence[builtins.str]] = None,

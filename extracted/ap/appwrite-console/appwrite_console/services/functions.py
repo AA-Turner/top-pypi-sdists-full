@@ -7,6 +7,7 @@ from ..models.function_list import FunctionList
 from ..enums.runtime import Runtime
 from ..enums.project_key_scopes import ProjectKeyScopes
 from ..models.function import Function
+from ..models.function_framework_list import FunctionFrameworkList
 from ..models.runtime_list import RuntimeList
 from ..models.specification_list import SpecificationList
 from ..enums.function_template_use_case import FunctionTemplateUseCase
@@ -105,6 +106,10 @@ class Functions(Service):
         deployment_retention: Optional[float] = None,
         interval: Optional[float] = None,
         description: Optional[str] = None,
+        provider_comments: Optional[bool] = None,
+        provider_deployments: Optional[bool] = None,
+        provider_statuses: Optional[bool] = None,
+        framework: Optional[str] = None,
     ) -> Function:
         """
         Create a new function. You can pass a list of [permissions](https://appwrite.io/docs/permissions) to allow different project users or team with access to execute the function using the client API.
@@ -128,7 +133,7 @@ class Functions(Service):
         enabled : Optional[bool]
             Is function enabled? When set to 'disabled', users cannot access the function but Server SDKs with and API key can still access the function. No data is lost when this is toggled.
         logging : Optional[bool]
-            When disabled, executions will exclude logs and errors, and will be slightly faster.
+            When disabled, executions will exclude logs and errors, and will be slightly faster. Disabled by default.
         entrypoint : Optional[str]
             Entrypoint File. This path is relative to the "providerRootDirectory".
         commands : Optional[str]
@@ -142,7 +147,7 @@ class Functions(Service):
         provider_branch : Optional[str]
             Production branch for the repo linked to the function.
         provider_silent_mode : Optional[bool]
-            Is the VCS (Version Control System) connection in silent mode for the repo linked to the function? In silent mode, comments will not be made on commits and pull requests.
+            Is the VCS (Version Control System) connection in silent mode for the repo linked to the function? In silent mode, no comments or checks are posted to commits and pull requests.
         provider_root_directory : Optional[str]
             Path to function code in the linked repo.
         provider_branches : Optional[List[str]]
@@ -159,6 +164,14 @@ class Functions(Service):
             Minutes between scheduled executions. Appwrite picks when within each interval the function runs. Use 0 to disable. Cannot be combined with schedule.
         description : Optional[str]
             Optional description for the function.
+        provider_comments : Optional[bool]
+            Post a build summary on pull requests for the repo linked to the function. Commit statuses are still reported when disabled. Ignored in silent mode.
+        provider_deployments : Optional[bool]
+            Deploy every push that matches the branch and path rules for the repo linked to the function. When disabled, deploy manually.
+        provider_statuses : Optional[bool]
+            Report the build status on each commit for the repo linked to the function. Ignored in silent mode.
+        framework : Optional[str]
+            Web framework the function runs, such as `express`. The function's code is then an app of that framework, listening on the `PORT` environment variable. Leave empty for a function written for the Appwrite runtime.
         Returns
         -------
         Function
@@ -223,6 +236,14 @@ class Functions(Service):
             api_params['interval'] = self._normalize_value(interval)
         if description is not None:
             api_params['description'] = self._normalize_value(description)
+        if provider_comments is not None:
+            api_params['providerComments'] = self._normalize_value(provider_comments)
+        if provider_deployments is not None:
+            api_params['providerDeployments'] = self._normalize_value(provider_deployments)
+        if provider_statuses is not None:
+            api_params['providerStatuses'] = self._normalize_value(provider_statuses)
+        if framework is not None:
+            api_params['framework'] = self._normalize_value(framework)
 
         response = self.client.call(
             'post',
@@ -236,6 +257,50 @@ class Functions(Service):
         )
 
         return self._parse_response(response, model=Function)
+
+    def list_frameworks(
+        self,
+        queries: Optional[List[str]] = None,
+        total: Optional[bool] = None,
+    ) -> FunctionFrameworkList:
+        """
+        List the web frameworks functions can run on this server, such as Express, with the runtimes each one supports.
+
+        Parameters
+        ----------
+        queries : Optional[List[str]]
+            Array of query strings generated using the Query class provided by the SDK. [Learn more about queries](https://appwrite.io/docs/queries). Maximum of 100 queries are allowed, each 4096 characters long. You may filter on the following attributes: key, name, runtimes
+        total : Optional[bool]
+            When set to false, the total count returned will be 0 and will not be calculated.
+        Returns
+        -------
+        FunctionFrameworkList
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/functions/frameworks'
+        api_params = {}
+        if queries is not None:
+            api_params['queries'] = self._normalize_value(queries)
+        if total is not None:
+            api_params['total'] = self._normalize_value(total)
+
+        response = self.client.call(
+            'get',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return self._parse_response(response, model=FunctionFrameworkList)
 
     def list_runtimes(
         self,
@@ -485,6 +550,10 @@ class Functions(Service):
         deployment_retention: Optional[float] = None,
         interval: Optional[float] = None,
         description: Optional[str] = None,
+        provider_comments: Optional[bool] = None,
+        provider_deployments: Optional[bool] = None,
+        provider_statuses: Optional[bool] = None,
+        framework: Optional[str] = None,
         email_enabled: Optional[bool] = None,
     ) -> Function:
         """
@@ -523,7 +592,7 @@ class Functions(Service):
         provider_branch : Optional[str]
             Production branch for the repo linked to the function
         provider_silent_mode : Optional[bool]
-            Is the VCS (Version Control System) connection in silent mode for the repo linked to the function? In silent mode, comments will not be made on commits and pull requests.
+            Is the VCS (Version Control System) connection in silent mode for the repo linked to the function? In silent mode, no comments or checks are posted to commits and pull requests.
         provider_root_directory : Optional[str]
             Path to function code in the linked repo.
         provider_branches : Optional[List[str]]
@@ -540,6 +609,14 @@ class Functions(Service):
             Minutes between scheduled executions. Appwrite picks when within each interval the function runs. Use 0 to disable. Cannot be combined with schedule. When omitted, the current interval is kept unless schedule is set.
         description : Optional[str]
             Optional description for the function.
+        provider_comments : Optional[bool]
+            Post a build summary on pull requests for the repo linked to the function. Commit statuses are still reported when disabled. Ignored in silent mode.
+        provider_deployments : Optional[bool]
+            Deploy every push that matches the branch and path rules for the repo linked to the function. When disabled, deploy manually.
+        provider_statuses : Optional[bool]
+            Report the build status on each commit for the repo linked to the function. Ignored in silent mode.
+        framework : Optional[str]
+            Web framework the function runs, such as `express`. The function's code is then an app of that framework, listening on the `PORT` environment variable. Set to an empty string for a function written for the Appwrite runtime.
         email_enabled : Optional[bool]
             Enable inbound email triggering for this function. When false or omitted on create, SMTP recipients are rejected. Opt-in; default is off.
         Returns
@@ -605,6 +682,14 @@ class Functions(Service):
             api_params['interval'] = self._normalize_value(interval)
         if description is not None:
             api_params['description'] = self._normalize_value(description)
+        if provider_comments is not None:
+            api_params['providerComments'] = self._normalize_value(provider_comments)
+        if provider_deployments is not None:
+            api_params['providerDeployments'] = self._normalize_value(provider_deployments)
+        if provider_statuses is not None:
+            api_params['providerStatuses'] = self._normalize_value(provider_statuses)
+        if framework is not None:
+            api_params['framework'] = self._normalize_value(framework)
         if email_enabled is not None:
             api_params['emailEnabled'] = self._normalize_value(email_enabled)
 
@@ -776,7 +861,7 @@ class Functions(Service):
         """
         Create a new function code deployment. Use this endpoint to upload a new version of your code function. To execute your newly uploaded code, you'll need to update the function's deployment to use your new deployment UID.
 
-        This endpoint accepts a tar.gz file compressed with your code. Make sure to include any dependencies your code has within the compressed file. You can learn more about code packaging in the [Appwrite Cloud Functions tutorial](https://appwrite.io/docs/functions).
+        This endpoint accepts a tar or tar.gz file containing your code. Make sure to include any dependencies your code has within the archive. You can learn more about code packaging in the [Appwrite Cloud Functions tutorial](https://appwrite.io/docs/functions).
 
         Use the "command" param to set the entrypoint used to execute your code.
 
@@ -785,7 +870,7 @@ class Functions(Service):
         function_id : str
             Function ID.
         code : InputFile
-            Gzip file with your code package. When used with the Appwrite CLI, pass the path to your code directory, and the CLI will automatically package your code. Use a path that is within the current directory.
+            Tar or gzip-compressed tar file with your code package. When used with the Appwrite CLI, pass the path to your code directory, and the CLI will automatically package your code. Use a path that is within the current directory.
         activate : bool
             Automatically activate the deployment when it is finished building.
         entrypoint : Optional[str]

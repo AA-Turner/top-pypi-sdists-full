@@ -95,6 +95,7 @@ decision half, which is why that half is where the tests are.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -1047,6 +1048,19 @@ def _refused_policy_staleness(state: IssueState) -> RefusedPolicyStaleness:
     tells the operator "retarget the issue" is actively wrong when the code
     could not even check, e.g. because the daemon-host board payload dropped
     ``title`` again.
+
+    #4376: a THIRD uncertain case, for the same reason. ``branch_name``
+    builds the branch from ``_slugify(title)``, which truncates to a fixed
+    length — two titles that differ only after that point (e.g. a retarget
+    that keeps the first ~40 slug characters and only rewords the tail)
+    produce the IDENTICAL branch name. Comparing branch strings alone would
+    then read a genuine retarget as a confident "unchanged" and let the old
+    refusal keep vetoing dispatch forever. Detect that by re-deriving the
+    CURRENT title's slug without truncation: if it's longer than the
+    truncation point the stored branch was cut to, a match on the truncated
+    prefix is not proof of "unchanged" — it is exactly as likely to be two
+    different titles that happen to share a prefix — so this reports
+    ``uncertain`` instead of a false-confident ``is_stale=False``.
     """
     if not state.work_branch:
         return RefusedPolicyStaleness(
@@ -1070,10 +1084,28 @@ def _refused_policy_staleness(state: IssueState) -> RefusedPolicyStaleness:
         )
     from coord.agent import _slugify  # noqa: PLC0415
 
+    slug_max_len = inspect.signature(_slugify).parameters["max_len"].default
     expected_branch = f"issue-{state.issue}-{_slugify(state.issue_title)}"
     if state.work_branch != expected_branch:
         return RefusedPolicyStaleness(
             is_stale=True, uncertain=False, detail="retargeted since this row finished",
+        )
+    # #4376: the truncated slugs match, but could that be a coincidence
+    # hiding a real retarget? Re-derive the current title's slug with no
+    # truncation at all — if it's longer than `slug_max_len`, the match
+    # above only proves the first `slug_max_len` characters agree, not the
+    # whole title.
+    untruncated_slug = _slugify(state.issue_title, max_len=len(state.issue_title) + 1)
+    if len(untruncated_slug) > slug_max_len:
+        return RefusedPolicyStaleness(
+            is_stale=False,
+            uncertain=True,
+            detail=(
+                "the issue's current title slug matches this row's branch "
+                f"only up to the {slug_max_len}-character branch-name "
+                "truncation (coord.agent._slugify), so whether the title "
+                "was retargeted beyond that point could not be checked"
+            ),
         )
     return RefusedPolicyStaleness(
         is_stale=False,
@@ -3383,6 +3415,43 @@ def decide(
                         "stale_assignment_id": state.work_aid,
                         "stale_branch": state.work_branch,
                         "age_seconds": age_seconds,
+                    },
+                ),
+            )
+        # A durable recheck already recorded against THIS exact assignment
+        # id — either `Driver._loop` persisting the automatic staleness
+        # bypass just above (see its own comment), or a human's explicit
+        # `clear-refusal` — takes precedence over re-deriving staleness from
+        # the board's title/branch fields, mirroring the `needs_
+        # decomposition` branch's identical fallback below. The live
+        # branch-vs-title comparison only ever answers for the single poll
+        # it runs on; this durable column is what keeps that answer from
+        # having to be re-earned on every later poll of the same row. Once
+        # recorded against an assignment id it is permanent for THAT id
+        # only: a fresh dispatch that refuses again produces a brand new id
+        # with this column unset.
+        if state.work_premise_rechecked_at:
+            recheck_age_seconds = time.time() - state.work_premise_rechecked_at
+            recheck_age = _format_age(recheck_age_seconds)
+            bypass_summary = (
+                f"pre-dispatch: bypassing refused_policy assignment "
+                f"{state.work_aid} ({age} old) on issue {state.repo}#{state.issue} "
+                f"— retarget already confirmed {recheck_age} ago "
+                f"({state.work_premise_rechecked_reason!r}); dispatching "
+                "fresh work (#4376)"
+            )
+            dispatch = _dispatch_work_stage(
+                state, opts, counters, machine, oracle, gate_checker, verifier
+            )
+            return replace(
+                dispatch,
+                audit_event=(
+                    "refused_policy_rechecked",
+                    bypass_summary,
+                    {
+                        "stale_assignment_id": state.work_aid,
+                        "age_seconds": age_seconds,
+                        "premise_rechecked_reason": state.work_premise_rechecked_reason,
                     },
                 ),
             )
@@ -8440,6 +8509,40 @@ class Driver:
             if action.audit_event is not None:
                 event_type, summary, details = action.audit_event
                 self._record_drive_audit(event_type, summary, details=details)
+                # The automatic retarget bypass (`refused_policy_stale`/
+                # `needs_decomposition_stale`, from `_refused_policy_
+                # staleness` recognising a title rewrite) is a live
+                # comparison, re-derived fresh on every poll against
+                # whatever the board's title/branch fields say THAT poll —
+                # it is not itself durable. Persisting the SAME `premise_
+                # rechecked_at`/`_reason` columns `coord drive-queue
+                # clear-refusal` writes makes this bypass permanent for the
+                # exact assignment id it just fired on: a later poll that
+                # still reads this same fossil row as the latest work-like
+                # assignment (because nothing newer has superseded it yet)
+                # finds `work_premise_rechecked_at` already set and
+                # bypasses on that durable fact via `decide()`'s fallback,
+                # rather than re-deriving the live comparison from scratch
+                # every single time.
+                if event_type in (
+                    "refused_policy_stale", "needs_decomposition_stale",
+                ):
+                    from coord.state import mark_premise_rechecked  # noqa: PLC0415
+
+                    stale_aid = details.get("stale_assignment_id")
+                    if stale_aid:
+                        try:
+                            mark_premise_rechecked(stale_aid, summary)
+                        except Exception as exc:  # noqa: BLE001 — advisory
+                            # A failed write here must not kill the drive —
+                            # the RUN action this poll already returned is
+                            # unaffected either way; worst case a later poll
+                            # falls back to the live staleness comparison
+                            # alone, unaided by a durable marker.
+                            self.warn(
+                                f"could not persist the {event_type} "
+                                f"recheck for {stale_aid}: {exc}"
+                            )
 
             # #2443: self-heal — see `_self_heal_drift_message`. Tracked off
             # the Action's own `label`, NOT `fingerprint` above: a WAIT can

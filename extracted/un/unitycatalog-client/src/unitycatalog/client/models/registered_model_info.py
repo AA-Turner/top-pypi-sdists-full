@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
@@ -26,6 +26,7 @@ class RegisteredModelInfo(BaseModel):
     """
     RegisteredModelInfo
     """ # noqa: E501
+    browse_only: Optional[StrictBool] = Field(default=None, description="True when the response contains only discovery metadata authorized by BROWSE.")
     name: Optional[StrictStr] = Field(default=None, description="The name of the registered model")
     catalog_name: Optional[StrictStr] = Field(default=None, description="The name of the catalog where the schema and the registered model reside")
     schema_name: Optional[StrictStr] = Field(default=None, description="The name of the schema where the registered model resides")
@@ -38,7 +39,7 @@ class RegisteredModelInfo(BaseModel):
     updated_at: Optional[StrictInt] = Field(default=None, description="Last-update timestamp of the registered model in milliseconds since the Unix epoch")
     updated_by: Optional[StrictStr] = Field(default=None, description="The identifier of the user who updated the registered model last time")
     id: Optional[StrictStr] = Field(default=None, description="Unique identifier for the registered model.")
-    __properties: ClassVar[List[str]] = ["name", "catalog_name", "schema_name", "storage_location", "full_name", "comment", "owner", "created_at", "created_by", "updated_at", "updated_by", "id"]
+    __properties: ClassVar[List[str]] = ["browse_only", "name", "catalog_name", "schema_name", "storage_location", "full_name", "comment", "owner", "created_at", "created_by", "updated_at", "updated_by", "id"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -91,6 +92,7 @@ class RegisteredModelInfo(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "browse_only": obj.get("browse_only"),
             "name": obj.get("name"),
             "catalog_name": obj.get("catalog_name"),
             "schema_name": obj.get("schema_name"),

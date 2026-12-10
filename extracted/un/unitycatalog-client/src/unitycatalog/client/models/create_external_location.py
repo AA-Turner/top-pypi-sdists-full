@@ -17,8 +17,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -29,8 +30,10 @@ class CreateExternalLocation(BaseModel):
     name: StrictStr = Field(description="Name of the external location.")
     url: StrictStr = Field(description="Path URL of the external location.")
     credential_name: StrictStr = Field(description="Name of the storage credential used with this location.")
+    endpoint: Optional[Annotated[str, Field(strict=True, max_length=2048)]] = Field(default=None, description="S3 API endpoint of the S3-compatible storage an external location is on, in the form `http[s]://host[:port]`, for example `https://minio.example.com:9000`. It has at most 2048 characters, and no path (not even a trailing `/`), user info, query or fragment; other values fail with `INVALID_ARGUMENT`. Stored, returned and vended with the scheme and host in lowercase. A location has an endpoint exactly when it is on S3-compatible storage: creating a location with an `s3_compatible_access_key` credential requires one, and any other location is refused one. A location keeps its endpoint when its credential is force-deleted, and an update that leaves it out keeps the stored one (see `updateExternalLocation`, also for when changing it needs `force`). Credential vending returns it in `external_location_settings`, with the region and addressing style engines need to reach the storage. ")
+    path_style_access: Optional[StrictBool] = Field(default=None, description="Whether requests to the `endpoint` of an external location name the bucket in the path (`<endpoint>/<bucket>/<key>`) rather than in the host name (`<bucket>.<endpoint host>/<key>`, virtual-hosted). Self-hosted storage usually serves only path-style requests, while some hosted services accept only virtual-hosted ones. Allowed only with an `endpoint`; otherwise the request fails with `INVALID_ARGUMENT`. Left out, the location is virtual-hosted. A location with an `endpoint` always returns it, except in a `browse_only` response, which leaves out both. Virtual-hosted requests put the bucket in the host name, so the bucket name must then be a host name label: 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit. A dot is not allowed, since it breaks wildcard TLS certificates. Creating or updating a virtual-hosted location whose bucket does not qualify fails with `INVALID_ARGUMENT`. ")
     comment: Optional[StrictStr] = Field(default=None, description="User-provided free-form text description.")
-    __properties: ClassVar[List[str]] = ["name", "url", "credential_name", "comment"]
+    __properties: ClassVar[List[str]] = ["name", "url", "credential_name", "endpoint", "path_style_access", "comment"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -86,6 +89,8 @@ class CreateExternalLocation(BaseModel):
             "name": obj.get("name"),
             "url": obj.get("url"),
             "credential_name": obj.get("credential_name"),
+            "endpoint": obj.get("endpoint"),
+            "path_style_access": obj.get("path_style_access"),
             "comment": obj.get("comment")
         })
         return _obj

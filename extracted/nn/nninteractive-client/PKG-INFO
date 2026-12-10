@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nninteractive-client
-Version: 2.7.1
+Version: 2.8.0
 Summary: Lightweight, torch-free remote client for nnInteractive (nnInteractiveRemoteInferenceSession)
 Author: Helmholtz Imaging Applied Computer Vision Lab
 Author-email: Fabian Isensee <f.isensee@dkfz-heidelberg.de>
@@ -216,12 +216,12 @@ Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Scientific/Engineering :: Image Recognition
 Classifier: Topic :: Scientific/Engineering :: Medical Science Apps.
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: numpy
 Requires-Dist: httpx>=0.27
-Requires-Dist: blosc2
+Requires-Dist: blosc2>=4.15.0
 Dynamic: license-file
 
 # nninteractive-client

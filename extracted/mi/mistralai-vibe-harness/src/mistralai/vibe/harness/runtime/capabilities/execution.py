@@ -248,6 +248,7 @@ class CapabilityActionExecutor(ActionExecutor):
     ) -> ActionExecutionResult:
         interrupted = self._interrupted_result(pending)
         if interrupted is not None:
+            await self._stop_interrupted_command(pending)
             return self._with_interrupted_finish(pending, interrupted)
         sink = self._sink
         if sink is None:
@@ -481,6 +482,7 @@ class CapabilityActionExecutor(ActionExecutor):
                     action_id=action.action_id,
                     call_id=action.call_id,
                     result=core_result,
+                    duration_ms=result.duration_ms,
                 ),
                 annotations=tool_result_annotations(result.annotations, mocked=result.mocked),
                 refresh_capabilities_requested=result.refresh_capabilities_requested,
@@ -504,6 +506,7 @@ class CapabilityActionExecutor(ActionExecutor):
                     action_id=action.action_id,
                     call_id=action.call_id,
                     result=core_result,
+                    duration_ms=result.duration_ms,
                 ),
                 annotations=tool_result_annotations(result.annotations, mocked=result.mocked),
             )
@@ -617,6 +620,15 @@ class CapabilityActionExecutor(ActionExecutor):
                 duration_seconds=_compute_duration_seconds(started_at_unix_ms, now_unix_ms),
             )
         return result.model_copy(update={"tool_finished": finished})
+
+    async def _stop_interrupted_command(self, pending: PendingAction) -> None:
+        """Abandon a built-in call answered as interrupted: the process that started it stopped
+        without its result, and what it started may still run, as a bash call's command does.
+        Its tool decides what to stop; the bash tool logs a stop that fails and leaves the
+        command to its timeout."""
+
+        if isinstance(pending.action, core_protocol.RuntimeBuiltinToolCallAction):
+            await self._delegate.abandon(pending)
 
     def _interrupted_result(self, pending: PendingAction) -> ActionExecutionResult | None:
         if not isinstance(pending, PendingHostAction):

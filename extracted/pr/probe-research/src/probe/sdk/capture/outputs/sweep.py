@@ -14,6 +14,7 @@ from ...artifact.kinds import ArtifactKind, normalize_artifact_kind
 # scanning disabled: from .secret_gate import FIELD_NAME_RULE, CredentialBlocked, _findings, prepare_upload
 from ...secret_gate import CredentialBlocked
 from ...artifact.limits import AUTO_UPLOAD_MAX_BYTES
+from ...delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 BUDGET_ENV = "PROBE_CAPTURE_BUDGET_SEC"
 MANIFEST_NAME = "probe/outputs-manifest.json"
 
@@ -329,6 +330,12 @@ class OutputSweepMixin:
                 continue
             if reason is not None:
                 continue  # generated: .pyc, .so, .DS_Store
+            problem = get_name_refusal(OUTPUT_PREFIX + rel)
+            if problem is not None:
+                # A name Probe refuses (a padded or control character segment, past 1,024 bytes): never queued,
+                # its pointer neither, as every resend is refused (T2). Said once by name; the sweep goes on.
+                warn_skipped_name(OUTPUT_PREFIX + rel, problem)
+                continue
             logged = self._logged.get(full)
             if logged and logged["stat"] == (size, mtime_ns):
                 summary["unchanged_logged"] += 1

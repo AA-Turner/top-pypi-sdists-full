@@ -68,7 +68,7 @@ Host {name}
 # the config rather than passed only as `ssh -o`, because the config is documented as
 # usable on its own (`ssh -F`, and Remote-SSH reads nothing else) -- without it ssh dials
 # port 22 on the edge hostname, which answers nothing. Host key checking stays off to match
-# the VM template, though here the key does persist across a resume.
+# the VM template, though here the key does persist across a restart.
 SSH_TEMPLATE_KUBERAY = """
 Host {name}
   HostName {name}
@@ -154,12 +154,12 @@ class PrivateWorkspaceSDK(WorkloadSDK):
         SessionState.STOPPINGERRORED: WorkspaceState.ERRORED,
     }
 
-    # From these the backend accepts a KubeRay start and never acts on it, since resume
-    # needs a suspended RayCluster; unchecked, `wait` would time out on a reported start.
-    # Keyed on SessionState: WorkspaceState folds the resumable Stopped into TERMINATED too.
+    # From these the backend accepts a KubeRay start and never acts on it, since a start
+    # only acts on a stopped workspace; unchecked, `wait` would time out on a reported start.
+    # Keyed on SessionState: WorkspaceState folds the restartable Stopped into TERMINATED too.
     _KUBERAY_UNSTARTABLE_STATES: ClassVar[Dict[SessionState, str]] = {
         SessionState.TERMINATED: "its RayCluster no longer exists",
-        SessionState.STARTUPERRORED: "it failed to start and has no RayCluster to resume",
+        SessionState.STARTUPERRORED: "it failed to start and has no RayCluster to start again",
     }
 
     def _resolve_to_workspace_model(

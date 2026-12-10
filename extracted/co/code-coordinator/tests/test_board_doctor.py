@@ -34,6 +34,7 @@ from coord.board_doctor import (
     CAUSE_MERGE_PENDING_STUCK,
     CAUSE_MERGED_PARTIAL,
     CAUSE_NEXT_ACTION_UNPERFORMED,
+    CAUSE_PR_CLOSED_WITHOUT_MERGING,
     CAUSE_SMOKE_NO_VERDICT,
     CAUSE_STRANDED_PREREQ,
     CAUSE_STRANDED_PREREQ_BLOCKED,
@@ -61,6 +62,7 @@ from coord.board_doctor import (
     _reclassify_checks_stale_race,
     _reclassify_merge_gate_disagreement,
     _reclassify_merge_never_attempted,
+    _reclassify_pr_closed_rows,
     _refresh_ceiling_blocked_settled_rows,
     _resolve_test_failure_evidence,
     acceptance_test_targets,
@@ -74,6 +76,7 @@ from coord.board_doctor import (
     dispatch_plan_leg,
     drive_queue_rows,
     drop_stale_predicted_after_edges,
+    escalate_pr_closed_rows,
     idle_fleet_root_rows,
     merge_queue_rows,
     merged_partial_dependent_holds,
@@ -5593,6 +5596,311 @@ class TestNextActionUnperformedRows:
         assert len(calls) == 1
         assert len(rows) == 1
 
+    def test_truth_cache_is_populated_for_every_live_read(self) -> None:
+        # #4351: `escalate_pr_closed_rows` reuses this cache rather than
+        # probing the same row a second time — populated for EVERY row this
+        # call actually read live, whether or not its own `next_action`
+        # turned out dispatchable.
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(repo="acme/widgets", issue=2753, state="running", launched_at=0.0)
+        truth_cache: dict = {}
+
+        rows = next_action_unperformed_rows(
+            [entry],
+            covered_keys=frozenset(),
+            truth_of=lambda e: self._truth(NEXT_ACTION_ESCALATE, "PR closed without merging"),
+            now=NEXT_ACTION_UNPERFORMED_STALE_AFTER_SECONDS + 1.0,
+            truth_cache=truth_cache,
+        )
+
+        assert rows == []  # escalate is never this cause's concern
+        assert truth_cache[entry.key].next_action == NEXT_ACTION_ESCALATE
+
+    def test_truth_cache_records_a_none_result_too(self) -> None:
+        entry = QueueEntry(repo="acme/widgets", issue=2754, state="running", launched_at=0.0)
+        truth_cache: dict = {}
+
+        next_action_unperformed_rows(
+            [entry],
+            covered_keys=frozenset(),
+            truth_of=lambda e: None,
+            now=NEXT_ACTION_UNPERFORMED_STALE_AFTER_SECONDS + 1.0,
+            truth_cache=truth_cache,
+        )
+
+        assert entry.key in truth_cache
+        assert truth_cache[entry.key] is None
+
+    def test_truth_cache_is_not_populated_on_a_probe_failure(self) -> None:
+        entry = QueueEntry(repo="acme/widgets", issue=2755, state="running", launched_at=0.0)
+        truth_cache: dict = {}
+
+        def _raise(e):
+            raise RuntimeError("gh unreachable")
+
+        next_action_unperformed_rows(
+            [entry],
+            covered_keys=frozenset(),
+            truth_of=_raise,
+            now=NEXT_ACTION_UNPERFORMED_STALE_AFTER_SECONDS + 1.0,
+            truth_cache=truth_cache,
+        )
+
+        assert entry.key not in truth_cache
+
+
+class TestEscalatePrClosedRows:
+    """#4351: name the "approved + tested, PR closed without merging" shape
+    `coord.entry_truth.reconcile_entry` already derives as
+    ``next_action=escalate`` — the gap that let vimcode#1810 sit unnoticed
+    until an operator happened to run ``coord gates`` directly.
+    """
+
+    @staticmethod
+    def _truth(next_action: str, pr_state: str, reason: str = "PR closed without merging"):
+        return SimpleNamespace(
+            next_action=next_action, next_action_reason=reason, pr_state=pr_state,
+        )
+
+    def test_escalate_with_pr_state_closed_is_classified(self) -> None:
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(repo="acme/widgets", issue=1810, state="running", launched_at=0.0)
+        truth_cache = {entry.key: self._truth(NEXT_ACTION_ESCALATE, "closed")}
+
+        [row] = escalate_pr_closed_rows(
+            [entry], covered_keys=frozenset(), truth_cache=truth_cache,
+        )
+
+        assert row.key == entry.key
+        assert row.cause == CAUSE_PR_CLOSED_WITHOUT_MERGING
+        assert row.fresh is True
+        assert "closed" in row.evidence[-1].lower()
+
+    def test_escalate_for_a_different_reason_is_left_alone(self) -> None:
+        # Only the confirmed-closed-PR shape is this cause's concern — a
+        # refused-premise/needs-decomposition/latched-merge-gate escalate
+        # (pr_state != "closed") has its own existing causes elsewhere.
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(repo="acme/widgets", issue=1811, state="running", launched_at=0.0)
+        truth_cache = {
+            entry.key: self._truth(NEXT_ACTION_ESCALATE, "none", "merge gate blocked"),
+        }
+
+        rows = escalate_pr_closed_rows(
+            [entry], covered_keys=frozenset(), truth_cache=truth_cache,
+        )
+
+        assert rows == []
+
+    def test_a_dispatchable_next_action_is_left_alone(self) -> None:
+        from coord.entry_truth import NEXT_ACTION_MERGE
+
+        entry = QueueEntry(repo="acme/widgets", issue=1812, state="running", launched_at=0.0)
+        truth_cache = {entry.key: self._truth(NEXT_ACTION_MERGE, "closed")}
+
+        rows = escalate_pr_closed_rows(
+            [entry], covered_keys=frozenset(), truth_cache=truth_cache,
+        )
+
+        assert rows == []
+
+    def test_a_row_absent_from_the_cache_is_skipped_not_probed(self) -> None:
+        # Never calls `coord.queue_diagnose.live_entry_truth` itself — a row
+        # `next_action_unperformed_rows` didn't get around to probing this
+        # tick is simply absent from the cache, picked up next tick instead.
+        entry = QueueEntry(repo="acme/widgets", issue=1813, state="running", launched_at=0.0)
+
+        rows = escalate_pr_closed_rows(
+            [entry], covered_keys=frozenset(), truth_cache={},
+        )
+
+        assert rows == []
+
+    def test_an_already_covered_key_is_skipped(self) -> None:
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(repo="acme/widgets", issue=1814, state="running", launched_at=0.0)
+        truth_cache = {entry.key: self._truth(NEXT_ACTION_ESCALATE, "closed")}
+
+        rows = escalate_pr_closed_rows(
+            [entry], covered_keys=frozenset({entry.key}), truth_cache=truth_cache,
+        )
+
+        assert rows == []
+
+
+class TestReclassifyPrClosedRows:
+    """A row an EARLIER pass (`no_progress_rows`, the episode walk, or
+    `merge_queue_rows`) already claimed and labelled the coarser
+    `queue_diagnose.CAUSE_PR_CLOSED` before `escalate_pr_closed_rows` ever
+    got a look at it still ends up wearing
+    `CAUSE_PR_CLOSED_WITHOUT_MERGING` once its live gates confirm every
+    other gate passed — so the sharper cause (and the `coord status` block
+    that filters on it) stays visible for as long as the row stays stuck,
+    not only in the narrow window before `no_progress_minutes` claims it.
+    """
+
+    @staticmethod
+    def _truth(next_action: str, pr_state: str, reason: str = "PR closed without merging"):
+        return SimpleNamespace(
+            next_action=next_action, next_action_reason=reason, pr_state=pr_state,
+        )
+
+    def test_upgrades_an_already_claimed_pr_closed_row(self) -> None:
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(repo="acme/widgets", issue=1810, state="running", launched_at=0.0)
+        row = StuckRow(
+            queue="drive-queue",
+            key=entry.key,
+            state=entry.state,
+            cause=queue_diagnose.CAUSE_PR_CLOSED,
+            confidence=queue_diagnose.CONFIDENCE_HIGH,
+            evidence=("stale pr-closed evidence from an earlier pass",),
+        )
+
+        [out] = _reclassify_pr_closed_rows(
+            [row],
+            {entry.key: entry},
+            truth_of=lambda e: self._truth(NEXT_ACTION_ESCALATE, "closed"),
+        )
+
+        assert out.key == entry.key
+        assert out.cause == CAUSE_PR_CLOSED_WITHOUT_MERGING
+        assert out.fresh is True
+
+    def test_no_progress_rows_claim_gets_upgraded_too(self) -> None:
+        # Once a `running` row with a finished leg ages past
+        # `no_progress_minutes`, `no_progress_rows` — not
+        # `escalate_pr_closed_rows` — is the pass that claims it, and it
+        # only ever mints the coarser `queue_diagnose.CAUSE_PR_CLOSED`.
+        # Drives the REAL `no_progress_rows` classifier first, then
+        # confirms this reclassifier still upgrades its output — the
+        # wiring between the two passes, not just the leaf classifier in
+        # isolation.
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entry = QueueEntry(
+            repo="acme/widgets",
+            issue=1810,
+            state="running",
+            session_name="drive-acme-widgets-1810",
+            launched_at=0.0,
+        )
+        probe = _FakeProbe({"acme/widgets#1810": LiveState(pr_state="CLOSED")})
+
+        [claimed] = no_progress_rows(
+            [entry],
+            covered_keys=frozenset(),
+            live_sessions=frozenset(),
+            board_view=BoardView(),
+            probe=probe,
+            config=Config(repos=[Repo(name="acme/widgets", github="acme/widgets")], machines=[]),
+            now=100_000.0,
+        )
+        assert claimed.cause == queue_diagnose.CAUSE_PR_CLOSED
+
+        [out] = _reclassify_pr_closed_rows(
+            [claimed],
+            {entry.key: entry},
+            truth_of=lambda e: self._truth(NEXT_ACTION_ESCALATE, "closed"),
+        )
+
+        assert out.cause == CAUSE_PR_CLOSED_WITHOUT_MERGING
+        assert out.fresh is True
+
+    def test_other_causes_pass_through_unchanged(self) -> None:
+        entry = QueueEntry(repo="acme/widgets", issue=1815, state="running", launched_at=0.0)
+        row = StuckRow(
+            queue="drive-queue", key=entry.key, state=entry.state,
+            cause=queue_diagnose.CAUSE_PR_MERGED, confidence=queue_diagnose.CONFIDENCE_HIGH,
+        )
+
+        def _explode(e):
+            raise AssertionError("must never probe a row that is not pr-closed")
+
+        [out] = _reclassify_pr_closed_rows([row], {entry.key: entry}, truth_of=_explode)
+
+        assert out is row
+
+    def test_still_blocked_truth_leaves_the_row_at_pr_closed(self) -> None:
+        # Every other gate has NOT actually passed yet — must not upgrade.
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_REVIEW
+
+        entry = QueueEntry(repo="acme/widgets", issue=1816, state="running", launched_at=0.0)
+        row = StuckRow(
+            queue="drive-queue", key=entry.key, state=entry.state,
+            cause=queue_diagnose.CAUSE_PR_CLOSED, confidence=queue_diagnose.CONFIDENCE_HIGH,
+        )
+
+        [out] = _reclassify_pr_closed_rows(
+            [row],
+            {entry.key: entry},
+            truth_of=lambda e: self._truth(NEXT_ACTION_DISPATCH_REVIEW, "closed"),
+        )
+
+        assert out is row
+
+    def test_a_probe_failure_leaves_the_row_at_pr_closed(self) -> None:
+        entry = QueueEntry(repo="acme/widgets", issue=1817, state="running", launched_at=0.0)
+        row = StuckRow(
+            queue="drive-queue", key=entry.key, state=entry.state,
+            cause=queue_diagnose.CAUSE_PR_CLOSED, confidence=queue_diagnose.CONFIDENCE_HIGH,
+        )
+
+        def _raise(e):
+            raise RuntimeError("gh unreachable")
+
+        [out] = _reclassify_pr_closed_rows([row], {entry.key: entry}, truth_of=_raise)
+
+        assert out is row
+
+    def test_an_unknown_entry_is_left_alone(self) -> None:
+        row = StuckRow(
+            queue="drive-queue", key="acme/widgets#1818", state="running",
+            cause=queue_diagnose.CAUSE_PR_CLOSED, confidence=queue_diagnose.CONFIDENCE_HIGH,
+        )
+
+        def _explode(e):
+            raise AssertionError("must never probe a row with no matching entry")
+
+        [out] = _reclassify_pr_closed_rows([row], {}, truth_of=_explode)
+
+        assert out is row
+
+    def test_probe_cap_limits_refreshes_per_tick(self) -> None:
+        from coord.entry_truth import NEXT_ACTION_ESCALATE
+
+        entries_by_key = {}
+        rows = []
+        for issue in (1820, 1821):
+            entry = QueueEntry(repo="acme/widgets", issue=issue, state="running", launched_at=0.0)
+            entries_by_key[entry.key] = entry
+            rows.append(
+                StuckRow(
+                    queue="drive-queue", key=entry.key, state=entry.state,
+                    cause=queue_diagnose.CAUSE_PR_CLOSED, confidence=queue_diagnose.CONFIDENCE_HIGH,
+                )
+            )
+        calls: list[str] = []
+
+        def _truth_of(e):
+            calls.append(e.key)
+            return self._truth(NEXT_ACTION_ESCALATE, "closed")
+
+        out = _reclassify_pr_closed_rows(
+            rows, entries_by_key, truth_of=_truth_of, probe_cap=1,
+        )
+
+        assert len(calls) == 1
+        upgraded = [r for r in out if r.cause == CAUSE_PR_CLOSED_WITHOUT_MERGING]
+        unchanged = [r for r in out if r.cause == queue_diagnose.CAUSE_PR_CLOSED]
+        assert len(upgraded) == 1
+        assert len(unchanged) == 1
+
 
 class TestNextActionUnperformedAllowlist:
     """#4045: the cause is registered on the C2 auto allow-list, never the
@@ -10534,18 +10842,20 @@ class TestAutoRefileEnabled:
     #4038 opt-in gate: ``board_doctor.auto_refile: true`` fleet-wide AND
     the per-repo opt-in."""
 
-    def test_disabled_by_default(self) -> None:
+    def test_enabled_by_default(self) -> None:
+        """#4357: both the fleet-wide and per-repo switches default
+        `True` — a repo participates without an explicit opt-in."""
         repo = Repo(name="quadraui", github="acme/quadraui")
         config = Config(repos=[repo], machines=[])
-        assert ft.auto_refile_enabled("quadraui", config) is False
+        assert ft.auto_refile_enabled("quadraui", config) is True
 
-    def test_enabled_when_both_opt_in(self) -> None:
+    def test_disabled_when_repo_opts_out(self) -> None:
         repo = Repo(
             name="quadraui", github="acme/quadraui",
-            board_doctor=BoardDoctorRepoConfig(auto_refile=True),
+            board_doctor=BoardDoctorRepoConfig(auto_refile=False),
         )
         config = Config(repos=[repo], machines=[])
-        assert ft.auto_refile_enabled("quadraui", config) is True
+        assert ft.auto_refile_enabled("quadraui", config) is False
 
     def test_fleet_kill_switch_disarms_a_repo_that_opted_in(self) -> None:
         repo = Repo(
@@ -10708,18 +11018,20 @@ class TestAutoSplitEnabled:
     #4034 opt-in gate: ``board_doctor.auto_split: true`` fleet-wide AND the
     per-repo opt-in."""
 
-    def test_disabled_by_default(self) -> None:
+    def test_enabled_by_default(self) -> None:
+        """#4357: both the fleet-wide and per-repo switches default
+        `True` — a repo participates without an explicit opt-in."""
         repo = Repo(name="quadraui", github="acme/quadraui")
         config = Config(repos=[repo], machines=[])
-        assert ft.auto_split_enabled("quadraui", config) is False
+        assert ft.auto_split_enabled("quadraui", config) is True
 
-    def test_enabled_when_both_opt_in(self) -> None:
+    def test_disabled_when_repo_opts_out(self) -> None:
         repo = Repo(
             name="quadraui", github="acme/quadraui",
-            board_doctor=BoardDoctorRepoConfig(auto_split=True),
+            board_doctor=BoardDoctorRepoConfig(auto_split=False),
         )
         config = Config(repos=[repo], machines=[])
-        assert ft.auto_split_enabled("quadraui", config) is True
+        assert ft.auto_split_enabled("quadraui", config) is False
 
     def test_fleet_kill_switch_disarms_a_repo_that_opted_in(self) -> None:
         repo = Repo(

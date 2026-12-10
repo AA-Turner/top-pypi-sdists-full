@@ -3,9 +3,8 @@ import os
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from io import BytesIO
 from os import PathLike
 from typing import Any, Callable, Generator, List, Literal, Optional, Sequence, Tuple, Union
 
@@ -47,6 +46,7 @@ _error_console = Console(stderr=True)
 _current_status = None
 _status_lock = threading.Lock()
 _status_count = 0
+_step_depth = 0
 
 
 def header(text: str, subtext: str = "") -> None:
@@ -130,16 +130,23 @@ def error(
 ) -> None:
     """
     Report a failure. In JSON mode the error is a single stdout object
-    (`{"error", "code", "details", "hint"}`) so agents and scripts can branch
-    on `code` (NOT_AUTHENTICATED, NOT_FOUND, NEEDS_CONFIRMATION, ...).
+    (`{"error", "code", "details", "hint", "feedback"}`) so agents and scripts
+    can branch on `code` (NOT_AUTHENTICATED, NOT_FOUND, NEEDS_CONFIRMATION, ...).
     """
+    from .config import get_settings
+
     title, _, details = text.partition("\n")
+    # A CLI with a command that reports failures to its team ends the error with it.
+    settings = get_settings()
+    feedback = settings.feedback_command() if settings.feedback_command else None
     if json_output():
         payload = {"error": title, "code": code or "ERROR"}
         if details:
             payload["details"] = details
         if hint:
             payload["hint"] = hint
+        if feedback:
+            payload["feedback"] = feedback
         _console.print_json(data=payload)
     else:
         _error_console.print(Text(f"✗ {title}", style="bold red"))
@@ -147,6 +154,13 @@ def error(
             _error_console.print(Text(details), soft_wrap=True)
         if hint:
             _error_console.print(Text(f"  hint: {hint}", style="dim"))
+        if feedback:
+            # One line, however narrow the terminal: it is there to be copied.
+            team = f"the {settings.name} team"
+            _error_console.print(
+                Text(f"  Send feedback about this to {team}: {feedback}", style="dim"),
+                soft_wrap=True,
+            )
 
     if exit:
         reset_terminal()
@@ -238,13 +252,24 @@ def spinner_visible() -> bool:
         )
 
 
+def in_step() -> bool:
+    """True while a StepTracker step is running, including in non-TTY / CI output."""
+    return _step_depth > 0
+
+
 def note(text: str) -> None:
     """A dim line, or several, about the step that is running."""
     for line in text.splitlines():
         _console.print(Text(f"  {line}", style="dim"))
 
 
-def progress_open(file: Union[str, PathLike, bytes], mode: str, **kwargs: Any) -> BytesIO:
+@contextmanager
+def progress_open(file: Union[str, PathLike, bytes], mode: str, **kwargs: Any):
+    """Open a file with a Rich upload/download bar.
+
+    Inside a StepTracker step the bar is transient and the step spinner yields
+    the line, so the completed bar does not sit in scrollback under the step.
+    """
     options = dict(
         complete_style="green",
         finished_style="slate_blue1",
@@ -254,8 +279,13 @@ def progress_open(file: Union[str, PathLike, bytes], mode: str, **kwargs: Any) -
 
     if "description" in options and options["description"]:
         options["description"] = escape(f"[{options['description']}]")
+    if in_step():
+        options.setdefault("transient", True)
 
-    return _progress_open(file, mode, **options)  # type:ignore
+    pause = progress_paused() if in_step() else nullcontext()
+    with pause:
+        with _progress_open(file, mode, **options) as handle:  # type:ignore
+            yield handle
 
 
 def humanize_date(d: datetime.datetime) -> str:
@@ -598,8 +628,10 @@ class StepTracker:
 
     @contextmanager
     def step(self, name: str, done_name: str = ""):
+        global _step_depth
         start = time.monotonic()
         handle = Step()
+        _step_depth += 1
         try:
             with progress(name):
                 yield handle
@@ -607,6 +639,7 @@ class StepTracker:
             handle.ok = False
             raise
         finally:
+            _step_depth -= 1
             self._finish(name, done_name, start, ok=handle.ok)
 
     def _finish(self, name: str, done_name: str, start: float, ok: bool) -> None:

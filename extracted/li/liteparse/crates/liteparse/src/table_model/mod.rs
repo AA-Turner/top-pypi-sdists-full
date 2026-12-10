@@ -6,6 +6,11 @@
 pub mod decode;
 pub mod features;
 pub mod net;
+#[cfg(any(
+    all(feature = "ocria-nano-wasm", target_arch = "wasm32"),
+    feature = "ocria-tract"
+))]
+mod tract;
 pub mod units;
 
 /// Units running against the page's main direction (a sidebar, a rotated label) take part in
@@ -66,6 +71,16 @@ impl PageInput {
             return;
         }
         self.raw = features::render_raw(page).map(|r| (r, with_rules, with_img));
+    }
+
+    /// [`Self::attach_render`] from a page image the caller already has (see
+    /// [`features::RawRaster::from_rgb`]) instead of a PDFium render. The image must show the
+    /// whole page in the frame the units were read in.
+    pub fn attach_image(&mut self, raw: features::RawRaster, with_rules: bool, with_img: bool) {
+        if !(with_rules || with_img) {
+            return;
+        }
+        self.raw = Some((raw, with_rules, with_img));
     }
 }
 
@@ -1521,6 +1536,22 @@ impl decode::Grid {
 /// call parses and keeps one model for the life of the process; load it once and reuse it.
 pub fn load_bytes(bytes: &[u8]) -> Result<&'static net::TableNet, String> {
     Ok(Box::leak(Box::new(net::TableNet::from_bytes(bytes)?)))
+}
+
+/// The model from its ONNX export (`tablenet.onnx`, plus `tablenet_axial.bin` when the package
+/// ships it), run on tract: WebAssembly, for packages that ship LayoutNet as ONNX only. Like
+/// [`load_bytes`], each call keeps one model for the life of the process.
+#[cfg(any(
+    all(feature = "ocria-nano-wasm", target_arch = "wasm32"),
+    feature = "ocria-tract"
+))]
+pub fn load_onnx_bytes(
+    onnx: &[u8],
+    axial: Option<&[u8]>,
+) -> Result<&'static net::TableNet, String> {
+    Ok(Box::leak(Box::new(net::TableNet::from_onnx_bytes(
+        onnx, axial,
+    )?)))
 }
 
 /// The model, loaded once from its path on first use.

@@ -192,6 +192,7 @@ class JobController(BaseController):
             workload_type=Workload.JOBS,
             compute_config_id=job_config.compute_config_id,
             log=self.log,
+            project_id=project_id,
         )
         config_object = ProductionJobConfig(
             entrypoint=job_config.entrypoint,

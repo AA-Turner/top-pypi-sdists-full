@@ -95,6 +95,7 @@ from .licensing.licenses import add_license_to_billing_sub
 from .deployments import deployments_main
 from .printers import printers_main
 from .metrics_commands import metrics_main
+from .forwarder_proxies import forwarder_proxies_main
 
 from .version import __version__
 
@@ -1568,6 +1569,11 @@ def list_application_services(ctx, protocol_type_list, **kwargs):
 @click.option("--learning-mode", type=bool, default=None)
 @click.option("--learning-mode-expiry", type=click.DateTime(), default=None)
 @click.option("--diagnostic-mode", type=bool, default=None)
+@click.option(
+    "--external-network-forwarding-mode",
+    type=click.Choice(apps.FORWARDING_MODE_CHOICES),
+    default=None,
+)
 @click.pass_context
 def add_application_service(ctx, name, hostname, port, org_id, **kwargs):
     output_entry(
@@ -9824,6 +9830,7 @@ def main():
     deployments_main.add_commands(cli)
     printers_main.add_commands(cli)
     metrics_main.add_commands(cli)
+    forwarder_proxies_main.add_commands(cli)
     upgrade_main.add_commands(cli)
 
     cli(auto_envvar_prefix="AGILICUS")

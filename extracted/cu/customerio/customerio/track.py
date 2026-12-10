@@ -92,18 +92,32 @@ class CustomerIO(ClientBase):
         url = self.get_customer_query_string(id)
         return self.send_request("PUT", url, kwargs)
 
-    def track(self, customer_id, name, data=None, id=None, timestamp=None):
-        """Track an event for a given customer_id."""
+    def track(self, customer_id, name, data=None, id=None, timestamp=None, *, event_type=None):
+        """Track an event for a given customer_id.
+
+        ``event_type`` (keyword-only, optional) sets the event's top-level ``type``:
+        ``"page"`` for a website page view, ``"screen"`` for a mobile app screen view
+        (``name`` is then the page or screen the person viewed), or ``"event"``. It is
+        sent as given when set and left out when ``None``, so the event gets the
+        ``event`` type.
+        """
         if customer_id is None or customer_id == "":
             raise CustomerIOException("customer_id cannot be blank in track")
         url = self.get_event_query_string(customer_id)
-        post_data = self._build_event(name, data, id=id, timestamp=timestamp)
+        post_data = self._build_event(name, data, id=id, timestamp=timestamp, event_type=event_type)
         return self.send_request("POST", url, post_data)
 
-    def track_anonymous(self, anonymous_id, name, data=None, id=None, timestamp=None):
-        """Track an event for a given anonymous_id."""
+    def track_anonymous(
+        self, anonymous_id, name, data=None, id=None, timestamp=None, *, event_type=None
+    ):
+        """Track an event for a given anonymous_id.
+
+        ``event_type`` (keyword-only, optional) sets the event's top-level ``type``,
+        as in :meth:`track`: ``"page"``, ``"screen"`` or ``"event"``. It is sent as
+        given when set and left out when ``None``.
+        """
         url = self.get_events_query_string()
-        post_data = self._build_event(name, data, id=id, timestamp=timestamp)
+        post_data = self._build_event(name, data, id=id, timestamp=timestamp, event_type=event_type)
         if anonymous_id is not None and anonymous_id != "":
             post_data["anonymous_id"] = anonymous_id
 
@@ -144,11 +158,13 @@ class CustomerIO(ClientBase):
 
         return self.send_request("POST", url, post_data)
 
-    def _build_event(self, name, data=None, id=None, timestamp=None):
+    def _build_event(self, name, data=None, id=None, timestamp=None, event_type=None):
         post_data = {
             "name": name,
             "data": self._sanitize(data or {}),
         }
+        if event_type is not None:
+            post_data["type"] = event_type
         if id is not None:
             post_data["id"] = id
         if timestamp is not None:
@@ -293,6 +309,62 @@ class CustomerIO(ClientBase):
         else:
             url = f"https://{self.host}:{self.port}/api/v2/batch"
         return self.send_request("POST", url, {"batch": operations})
+
+    def entity(self, operation):
+        """Send one operation to the v2 entity endpoint (``POST /api/v2/entity``).
+
+        ``operation`` is a dict in the same form as one item of :meth:`batch`: its
+        ``type`` (``"person"``, ``"object"`` or ``"delivery"``) and ``action`` (such
+        as ``"identify"``, ``"event"`` or ``"delete"``) choose what it does, and the
+        other keys depend on that pair, for example ``identifiers`` and
+        ``attributes`` on a person identify. It's sent as given, with ``datetime``
+        values turned into Unix timestamps as in :meth:`batch`, and must be smaller
+        than 32 KB. See https://customer.io/docs/api/track/#operation/entity
+
+        Raises :class:`CustomerIOException` before sending when ``operation`` is not
+        a non-empty dict. Returns the response, as :meth:`batch` does.
+        """
+        if not isinstance(operation, dict) or not operation:
+            raise CustomerIOException("operation must be a non-empty dict")
+        return self.send_request("POST", self._track_v2_url("entity"), operation)
+
+    def _track_v2_url(self, path):
+        if self.port == 443:
+            return f"https://{self.host}/api/v2/{path}"
+        return f"https://{self.host}:{self.port}/api/v2/{path}"
+
+    def get_account_region(self):
+        """Return the region and Track API URL for these credentials.
+
+        The response is ``{"url": ..., "region": ..., "environment_id": ...}``:
+        ``url`` is the Track API URL to use (``"https://track.customer.io"`` or
+        ``"https://track-eu.customer.io"``), ``region`` is ``"us"`` or ``"eu"``, and
+        ``environment_id`` is the id of the workspace the credentials are for. Either
+        region's Track API answers with the same region.
+        """
+        resp = self.send_request("GET", f"{self.base_url}/accounts/region")
+        return resp.json()
+
+    def submit_form(self, form_id, data):
+        """Submit a form response for a person (``POST /api/v1/forms/{form_id}/submit``).
+
+        ``form_id`` is a form identifier of your choosing; if Customer.io doesn't
+        recognize it, it creates a new form connection, found on the Connections tab
+        of the Integrations page. ``data`` is a non-empty dict of form fields, sent as
+        ``{"data": {...}}``. Values must be strings. It must hold one identifier,
+        ``id`` or ``email`` (as your workspace allows), or a field mapped to one; a
+        person who doesn't exist yet is created. Customer.io ignores the reserved
+        keys ``form_id``, ``form_name``, ``form_type``, ``form_url`` and
+        ``form_url_param``.
+
+        Raises :class:`CustomerIOException` before sending when ``form_id`` is missing
+        or ``data`` is not a non-empty dict. Returns the response; the API answers 204
+        No Content.
+        """
+        form = _path_segment("form_id", form_id)
+        if not isinstance(data, dict) or not data:
+            raise CustomerIOException("data must be a non-empty dict")
+        return self.send_request("POST", f"{self.base_url}/forms/{form}/submit", {"data": data})
 
     def _build_session(self):
         session = super()._build_session()

@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from ..models.edit_copilot_config_response_200_effective_ai_config_context_window_per_model import (
         EditCopilotConfigResponse200EffectiveAiConfigContextWindowPerModel,
     )
+    from ..models.edit_copilot_config_response_200_effective_ai_config_custom_ai_reasoning_levels import (
+        EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels,
+    )
     from ..models.edit_copilot_config_response_200_effective_ai_config_custom_prompts import (
         EditCopilotConfigResponse200EffectiveAiConfigCustomPrompts,
     )
@@ -53,6 +56,9 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
         max_tokens_per_model (Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigMaxTokensPerModel]):
         free_tier (Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigFreeTier]): Read-only. Present when the
             workspace has no AI provider of its own and is running on Windmill's free tier. Ignored on write.
+        custom_ai_reasoning_levels (Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels]):
+            Response-only. The reasoning effort levels the Custom AI resource's request_overrides translates, keyed by model
+            id or `*`; null for an entry that translates none.
         model_pricing (Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigModelPricing]):
         context_window_per_model (Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigContextWindowPerModel]):
             Context window in tokens per `provider:model`, overriding the built-in table the AI chat uses to decide when to
@@ -80,6 +86,9 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
     custom_prompts: Union[Unset, "EditCopilotConfigResponse200EffectiveAiConfigCustomPrompts"] = UNSET
     max_tokens_per_model: Union[Unset, "EditCopilotConfigResponse200EffectiveAiConfigMaxTokensPerModel"] = UNSET
     free_tier: Union[Unset, "EditCopilotConfigResponse200EffectiveAiConfigFreeTier"] = UNSET
+    custom_ai_reasoning_levels: Union[
+        Unset, "EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels"
+    ] = UNSET
     model_pricing: Union[Unset, "EditCopilotConfigResponse200EffectiveAiConfigModelPricing"] = UNSET
     context_window_per_model: Union[Unset, "EditCopilotConfigResponse200EffectiveAiConfigContextWindowPerModel"] = UNSET
     copilot_disabled: Union[Unset, bool] = UNSET
@@ -118,6 +127,10 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
         if not isinstance(self.free_tier, Unset):
             free_tier = self.free_tier.to_dict()
 
+        custom_ai_reasoning_levels: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = self.custom_ai_reasoning_levels.to_dict()
+
         model_pricing: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.model_pricing, Unset):
             model_pricing = self.model_pricing.to_dict()
@@ -152,6 +165,8 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
             field_dict["max_tokens_per_model"] = max_tokens_per_model
         if free_tier is not UNSET:
             field_dict["free_tier"] = free_tier
+        if custom_ai_reasoning_levels is not UNSET:
+            field_dict["custom_ai_reasoning_levels"] = custom_ai_reasoning_levels
         if model_pricing is not UNSET:
             field_dict["model_pricing"] = model_pricing
         if context_window_per_model is not UNSET:
@@ -176,6 +191,9 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
         )
         from ..models.edit_copilot_config_response_200_effective_ai_config_context_window_per_model import (
             EditCopilotConfigResponse200EffectiveAiConfigContextWindowPerModel,
+        )
+        from ..models.edit_copilot_config_response_200_effective_ai_config_custom_ai_reasoning_levels import (
+            EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels,
         )
         from ..models.edit_copilot_config_response_200_effective_ai_config_custom_prompts import (
             EditCopilotConfigResponse200EffectiveAiConfigCustomPrompts,
@@ -256,6 +274,15 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
         else:
             free_tier = EditCopilotConfigResponse200EffectiveAiConfigFreeTier.from_dict(_free_tier)
 
+        _custom_ai_reasoning_levels = d.pop("custom_ai_reasoning_levels", UNSET)
+        custom_ai_reasoning_levels: Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels]
+        if isinstance(_custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = UNSET
+        else:
+            custom_ai_reasoning_levels = EditCopilotConfigResponse200EffectiveAiConfigCustomAiReasoningLevels.from_dict(
+                _custom_ai_reasoning_levels
+            )
+
         _model_pricing = d.pop("model_pricing", UNSET)
         model_pricing: Union[Unset, EditCopilotConfigResponse200EffectiveAiConfigModelPricing]
         if isinstance(_model_pricing, Unset):
@@ -295,6 +322,7 @@ class EditCopilotConfigResponse200EffectiveAiConfig:
             custom_prompts=custom_prompts,
             max_tokens_per_model=max_tokens_per_model,
             free_tier=free_tier,
+            custom_ai_reasoning_levels=custom_ai_reasoning_levels,
             model_pricing=model_pricing,
             context_window_per_model=context_window_per_model,
             copilot_disabled=copilot_disabled,

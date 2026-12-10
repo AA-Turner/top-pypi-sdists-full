@@ -203,7 +203,7 @@ def __register(
             source = sources[img_index]
             img_identifiers[img_index] = img_name or (
                 source
-                if isinstance(source, str) and source.endswith((".jpg", ".jpeg", ".png"))
+                if isinstance(source, str) and source.lower().endswith((".jpg", ".jpeg", ".png"))
                 else str(uuid.uuid4())
             )
 
@@ -382,10 +382,13 @@ def search(
             threshold=threshold,
         )
     finally:
-        # Graph clients may still be writing relationships in the background.
         # Caller-supplied connections remain owned by the caller.
-        if connection is None and database_inventory[database_type]["is_graph_db"] is False:
-            db_client.close()
+        if connection is None:
+            if database_inventory[database_type]["is_graph_db"]:
+                # The single worker closes this client after its pending relationship writes.
+                _LINK_EXECUTOR.submit(db_client.close)
+            else:
+                db_client.close()
 
 
 def __search(
@@ -910,6 +913,7 @@ def build_index(
             'centerface' or 'skip' (default is opencv).
         align (bool): Flag to enable face alignment (default is True).
         l2_normalize (bool): Flag to enable L2 normalization (unit vector normalization)
+        batch_size (int): Number of embeddings added to the index at a time (default is 1000).
         max_neighbors_per_node (int): Maximum number of neighbors per node in the index
             (default is 32).
         database_type (str): Type of database to build index. Options: 'postgres', 'mongo',

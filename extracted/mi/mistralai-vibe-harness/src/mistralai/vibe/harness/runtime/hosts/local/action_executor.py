@@ -61,7 +61,11 @@ from ...observability import (
     model_attempt_started,
     observation_context_factory,
 )
-from ...session.actions.execution import PendingLLMActionExecutor, execute_pending_action
+from ...session.actions.execution import (
+    PendingLLMActionExecutor,
+    abandon_builtin_tool,
+    execute_pending_action,
+)
 from ...session.actions.executor import (
     ActionExecutor,
     ActionLiveOutputPublisher,
@@ -573,9 +577,10 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         return switch
 
     async def abandon(self, pending: PendingAction) -> None:
-        """Local completion and built-in adapters keep no semantic callback state."""
+        """Stop what a built-in call left running, such as a bash call's command; local completion
+        adapters keep no semantic callback state."""
 
-        del pending
+        await abandon_builtin_tool(pending, self._runtime_builtin_tools)
 
 
 __all__ = ["CompactionProvider", "DirectActionExecutor"]

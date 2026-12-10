@@ -196,6 +196,89 @@ class TestResultsUploader:
         for index, call in calls.items():
             assert environment.log.call_args_list[index] == call
 
+    @pytest.mark.parametrize(
+        "auto_creation_response, expect_creation, prompt_declined",
+        [(False, False, False), (True, True, False), (None, True, False), (None, True, True)],
+        ids=["-n skips creation", "-y creates", "no flag prompts", "no flag prompt declined"],
+    )
+    @pytest.mark.results_uploader
+    def test_upload_results_auto_creation_response(
+        self, auto_creation_response, expect_creation, prompt_declined, result_uploader_data_provider, mocker
+    ):
+        """With -n (False), missing sections/cases must be silently skipped (not treated as a refused prompt),
+        e.g. when results are matched by property to existing cases. Otherwise the add/prompt flow must run."""
+        environment, api_request_handler, results_uploader = result_uploader_data_provider
+        environment.auto_creation_response = auto_creation_response
+        get_project_id_mocker(results_uploader=results_uploader, project_id=10, error_message="", failing=True)
+        upload_results_inner_functions_mocker(results_uploader=results_uploader, mocker=mocker, failing_functions=[])
+        if prompt_declined:
+            results_uploader.add_missing_sections.return_value = ([], -1)
+        results_uploader.api_request_handler.check_automation_id_field.return_value = None
+        results_uploader.api_request_handler.suites_data_from_provider = SimpleNamespace(
+            testsections=[SimpleNamespace(testcases=[SimpleNamespace(case_id=None)])]
+        )
+        results_uploader.api_request_handler.check_missing_test_cases_ids.return_value = (True, "")
+        results_uploader.api_request_handler.delete_sections.return_value = ([], "")
+        mocker.patch.object(results_uploader, "_warn_if_steps_may_not_display")
+        mocker.patch.object(results_uploader, "_should_use_ai_evaluation_template", return_value=False)
+        mocker.patch.object(results_uploader, "_sections_safe_to_delete", return_value=[])
+        mocker.patch.object(results_uploader, "rollback_changes", return_value=[])
+
+        if prompt_declined:
+            with pytest.raises(SystemExit) as exception:
+                results_uploader.upload_results()
+            assert exception.value.code == 1
+        else:
+            results_uploader.upload_results()
+
+        assert results_uploader.add_missing_sections.called == expect_creation
+        assert results_uploader.add_missing_test_cases.called == (expect_creation and not prompt_declined)
+        if not expect_creation:
+            results_uploader.api_request_handler.add_results.assert_called_once()
+
+    @pytest.mark.results_uploader
+    @pytest.mark.parametrize(
+        "auto_creation_response, expect_creation",
+        [(True, True), (None, True), (False, False)],
+        ids=["yes_flag", "no_flag_prompts", "no_flag_n_skips_creation"],
+    )
+    def test_upload_results_creates_missing_items_before_run(
+        self, auto_creation_response, expect_creation, result_uploader_data_provider, mocker
+    ):
+        """Missing sections/cases creation must be attempted BEFORE the test run is created, otherwise the run
+        fails with 'No test cases were matched'. With -y or no flag (prompt) creation is attempted; with -n
+        creation is skipped entirely (TR-22704, spec-first property matching) but the run is still created."""
+        environment, api_request_handler, results_uploader = result_uploader_data_provider
+        environment.auto_creation_response = auto_creation_response
+        environment.close_run = False
+        get_project_id_mocker(results_uploader=results_uploader, project_id=10, error_message="", failing=False)
+        results_uploader.api_request_handler.check_automation_id_field.return_value = None
+        results_uploader.api_request_handler.check_missing_test_cases_ids.return_value = (True, "")
+        results_uploader.api_request_handler.add_results.return_value = ([], "", 1)
+        # one test case that was not matched in TestRail (no case_id yet)
+        results_uploader.api_request_handler.suites_data_from_provider = SimpleNamespace(
+            testsections=[SimpleNamespace(testcases=[SimpleNamespace(case_id=None, result=None, template_id=None)])]
+        )
+        mocker.patch.object(results_uploader, "resolve_suite", return_value=(1, False))
+        mocker.patch.object(results_uploader, "_should_use_ai_evaluation_template", return_value=False)
+
+        calls = mocker.Mock()
+        add_sections = mocker.patch.object(results_uploader, "add_missing_sections", return_value=([], 1))
+        add_cases = mocker.patch.object(results_uploader, "add_missing_test_cases", return_value=([], 1))
+        create_run = mocker.patch.object(results_uploader, "create_or_update_test_run", return_value=(100, ""))
+        calls.attach_mock(add_sections, "add_sections")
+        calls.attach_mock(add_cases, "add_cases")
+        calls.attach_mock(create_run, "create_run")
+
+        results_uploader.upload_results()
+
+        if expect_creation:
+            assert [c[0] for c in calls.mock_calls] == ["add_sections", "add_cases", "create_run"]
+        else:
+            add_sections.assert_not_called()
+            add_cases.assert_not_called()
+            create_run.assert_called_once()
+
     @pytest.mark.results_uploader
     def test_add_missing_sections_no_missing_sections(self, result_uploader_data_provider):
         """The purpose of this test is to check that add_missing_sections will return empty list

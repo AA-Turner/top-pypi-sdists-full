@@ -159,7 +159,7 @@ class EvaluatorResponse(BaseModel, EvaluatorFormatting):
     num_scores: int
     goal: GoalSpec | None = None
     aggregate_goal: GoalSpec | None = None
-    # The persisted declarative statistics (OBS-2321). ``None`` = omitted (historical defaults);
+    # The persisted declarative statistics. ``None`` = omitted (historical defaults);
     # a list (possibly empty) is authoritative. Declaration order is preserved.
     statistics: list[StatisticSpec] | None = None
     # Run evaluators only: every goal (``goal`` is only the one on the main value) and each metric's
@@ -433,9 +433,9 @@ class EvaluatorRequest(BaseModel):
     num_scores: Annotated[int, Field(ge=1, le=100)]
     goal: GoalSpec | None = None
     aggregate_goal: GoalSpec | None = None
-    # Declarative run-level statistics (OBS-2321): None = omitted (historical defaults), list = exact.
+    # Declarative run-level statistics: None = omitted (historical defaults), list = exact.
     statistics: list[StatisticSpec] | None = None
-    # Metric semantics persisted per-evaluator (OBS-2059): weight, resolved direction, and the
+    # Metric semantics persisted per-evaluator: weight, resolved direction, and the
     # score's normalization window (min/max None = unspecified).
     weight: float = 1.0
     direction: Literal["maximize", "minimize"] | None = None
@@ -452,7 +452,7 @@ class RunEvaluatorRequest(BaseModel):
     # One goal, or a list when there are several or one targets a metric: a backend that predates metrics
     # rejects the list instead of dropping a goal.
     goal: GoalSpec | list[GoalSpec] | None = None
-    # Metric semantics for the run-level metric (OBS-2059); no weight (not an objective).
+    # Metric semantics for the run-level metric; no weight (not an objective).
     # ``direction`` is the main value's; ``metric_directions`` one per metric.
     direction: Literal["maximize", "minimize"] | None = None
     metric_directions: list[MetricDirection] | None = None
@@ -592,8 +592,8 @@ class CreateOptimizationRequest(BaseModel):
     name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
     description: str | None = None
     # Free-text problem the user wants the optimizer to fix ("reduce hallucinations when the context
-    # lacks the answer"). Steers the reflective mutator and is surfaced in AI Studio (see OBS-2103).
-    # Capped at the shared 4000-char limit (matches the backend) so it fails fast client-side (OBS-2149).
+    # lacks the answer"). Steers the reflective mutator and is surfaced in AI Studio.
+    # Capped at the shared 4000-char limit (matches the backend) so it fails fast client-side.
     steer: Annotated[str, StringConstraints(max_length=4000)] | None = None
     algorithm: str
     source: Literal["sdk", "workflow"]

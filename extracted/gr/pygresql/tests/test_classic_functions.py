@@ -13,10 +13,22 @@ from __future__ import annotations
 
 import json
 import re
+import tracemalloc
 import unittest
-from datetime import timedelta
+from collections.abc import Callable, Sequence
+from contextlib import suppress
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Sequence
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+)
+from types import SimpleNamespace
+from typing import Any
 
 import pg  # the module under test
 
@@ -38,6 +50,18 @@ class TestHasConnect(unittest.TestCase):
 
     def test_has_pg_internal_error(self):
         self.assertTrue(issubclass(pg.InternalError, pg.DatabaseError))
+
+    def test_has_pg_connect_error(self):
+        self.assertTrue(issubclass(pg.ConnectError, pg.OperationalError))
+        self.assertTrue(issubclass(pg.ConnectError, pg.InternalError))
+
+    def test_has_documented_classes(self):
+        # these were only available in submodules before
+        self.assertIs(pg.DbTypes, pg.adapt.DbTypes)
+        self.assertIs(pg.DbType, pg.adapt.DbType)
+        self.assertIs(pg.LargeObject, pg.core.LargeObject)
+        for name in ('DbTypes', 'DbType', 'LargeObject'):
+            self.assertIn(name, pg.__all__)
 
     def test_has_pg_operational_error(self):
         self.assertTrue(issubclass(pg.OperationalError, pg.DatabaseError))
@@ -95,14 +119,84 @@ class TestHasConnect(unittest.TestCase):
     def test_def_port(self):
         d0 = pg.get_defport()
         d1 = 1234
-        pg.set_defport(d1)
+        self.assertEqual(pg.set_defport(d1), d0)
         self.assertEqual(pg.get_defport(), d1)
-        if d0 is None:
-            d0 = -1
-        pg.set_defport(d0)
-        if d0 == -1:
-            d0 = None
+        # None was not accepted before, so that the previous value
+        # could not always be restored
+        self.assertEqual(pg.set_defport(None), d1)
+        self.assertIsNone(pg.get_defport())
+        self.assertIsNone(pg.set_defport(d1))
+        self.assertEqual(pg.set_defport(-1), d1)
+        self.assertIsNone(pg.get_defport())
+        self.assertIsNone(pg.set_defport(d0))
         self.assertEqual(pg.get_defport(), d0)
+
+    def test_def_port_invalid(self):
+        d0 = pg.get_defport()
+        self.addCleanup(pg.set_defport, d0)
+        self.assertRaises(TypeError, pg.set_defport)
+        self.assertRaises(TypeError, pg.set_defport, '1234')
+        self.assertRaises(TypeError, pg.set_defport, 1234.0)
+        self.assertRaises(TypeError, pg.set_defport, 1234, 5678)
+        # invalid ports raised TypeError before, or were not checked
+        for port in (0, -2, 65536, 2**32 + 1234, 2**64, -2**64):
+            with self.subTest(port=port):
+                self.assertRaises(ValueError, pg.set_defport, port)
+        self.assertEqual(pg.get_defport(), d0)
+        self.assertEqual(pg.set_defport(1), d0)
+        self.assertEqual(pg.set_defport(65535), 1)
+
+    def test_def_strings(self):
+        for name in 'host', 'opt', 'base', 'user':
+            with self.subTest(name=name):
+                get = getattr(pg, f'get_def{name}')
+                set_ = getattr(pg, f'set_def{name}')
+                d0 = get()
+                self.addCleanup(set_, d0)
+                d1 = f'pgtest{name}'
+                self.assertEqual(set_(d1), d0)
+                self.assertEqual(get(), d1)
+                # bytes were not accepted before
+                d2 = f'pgtest{name}'.encode()
+                self.assertEqual(set_(d2), d1)
+                self.assertEqual(get(), d2)
+                self.assertEqual(set_(None), d2)
+                self.assertIsNone(get())
+                self.assertRaises(TypeError, set_)
+                self.assertRaises(TypeError, set_, 1234)
+                self.assertRaises(TypeError, set_, bytearray(b'x'))
+                self.assertRaises(TypeError, set_, 'x', 'y')
+                # this raised TypeError before
+                self.assertRaises(ValueError, set_, 'x\0y')
+                self.assertRaises(ValueError, set_, b'x\0y')
+                self.assertRaises(UnicodeEncodeError, set_, '\udcff')
+                self.assertIsNone(get())
+
+    def test_def_passwd(self):
+        self.addCleanup(pg.set_defpasswd, None)
+        # the previous password is not returned
+        set_defpasswd: Any = pg.set_defpasswd  # returns None
+        self.assertIsNone(set_defpasswd('pgtestpasswd'))
+        self.assertIsNone(set_defpasswd(b'pgtestpasswd'))
+        self.assertIsNone(set_defpasswd(None))
+        self.assertRaises(TypeError, pg.set_defpasswd, 1234)
+        self.assertRaises(ValueError, pg.set_defpasswd, 'x\0y')
+        self.assertFalse(hasattr(pg, 'get_defpasswd'))
+
+    def test_def_passwd_not_leaked(self):
+        self.addCleanup(pg.set_defpasswd, None)
+        set_defpasswd = pg.set_defpasswd
+        set_defpasswd('x' * 10000)
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            for _i in range(100):
+                set_defpasswd('x' * 10000)
+            leaked = tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+        # the previous password was leaked before (here about 1 MB)
+        self.assertLess(leaked, 100000)
 
     def test_def_opt(self):
         d0 = pg.get_defopt()
@@ -126,6 +220,13 @@ class TestHasConnect(unittest.TestCase):
         self.assertIsInstance(v, int)
         self.assertGreater(v, 120000)  # >= 12.0
         self.assertLess(v, 200000)  # < 20.0
+
+    def test_typecasts_dateformat_is_deprecated(self):
+        typecasts = pg.Typecasts()
+        with self.assertWarns(DeprecationWarning) as cm:
+            self.assertEqual(typecasts.dateformat(), '%Y-%m-%d')
+        self.assertIn('Connection.date_format()', str(cm.warning))
+        self.assertEqual(cm.filename, __file__)
 
 
 class TestParseArray(unittest.TestCase):
@@ -226,12 +327,30 @@ class TestParseArray(unittest.TestCase):
          int, [[[1, 2, 3], [4, 5, 6]]]),
         ('[1:1][3:5]={{1,2,3},{4,5,6}}', int, [[1, 2, 3], [4, 5, 6]]),
         ('[3:5]={{1,2,3},{4,5,6}}', int, ValueError),
-        ('[1:1][-2:-1][3:5]={{1,2,3},{4,5,6}}', int, ValueError)]
+        ('[1:1][-2:-1][3:5]={{1,2,3},{4,5,6}}', int, ValueError),
+        ('[1:3]=', int, ValueError),
+        ('[1:3]=  ', int, ValueError),
+        ('{"a\\', str, ValueError),
+        ('{a\\', str, ValueError),
+        ('{,}', str, ValueError),
+        ('{a, ,b}', str, ValueError),
+        ('{a,', str, ValueError),
+        ('{a, ', str, ValueError),
+        ('{{', int, ValueError),
+        ('{{ ', int, ValueError),
+        ('{{1},2}', int, ValueError),
+        ('{{1} ', int, ValueError),
+        ('{{1}x', int, ValueError),
+        ('[1:1][1:1]={1}', int, ValueError),
+        ('{{1}, ', int, ValueError),
+        ('{{1},{2}x', int, ValueError),
+        ('{{{1}},{2}}', int, ValueError)]
 
     def test_parser_params(self):
         f = pg.cast_array
         self.assertRaises(TypeError, f)
         self.assertRaises(TypeError, f, None)
+        self.assertRaises(UnicodeEncodeError, f, '{\udcff}')
         self.assertRaises(TypeError, f, '{}', 1)
         self.assertRaises(TypeError, f, '{}', b',',)
         self.assertRaises(TypeError, f, '{}', None, None)
@@ -240,6 +359,8 @@ class TestParseArray(unittest.TestCase):
         self.assertRaises(ValueError, f, '{}', None, b'\\')
         self.assertRaises(ValueError, f, '{}', None, b'{')
         self.assertRaises(ValueError, f, '{}', None, b'}')
+        # this was taken as the default delimiter before
+        self.assertRaises(ValueError, f, '{}', None, b'\0')
         self.assertRaises(TypeError, f, '{}', None, b',;')
         self.assertEqual(f('{}'), [])
         self.assertEqual(f('{}', None), [])
@@ -331,6 +452,14 @@ class TestParseArray(unittest.TestCase):
             else:
                 self.assertEqual(f(string, cast), expected)
 
+    def test_parser_with_bytes(self):
+        f = pg.cast_array
+        # elements are decoded as ASCII if possible, otherwise passed as bytes
+        self.assertEqual(f(b'{a,b}'), ['a', 'b'])
+        self.assertEqual(f(b'{a,\xe4}'), ['a', b'\xe4'])
+        self.assertEqual(f(b'{1.5,NULL}', Decimal), [Decimal('1.5'), None])
+        self.assertEqual(f(b'{{a},{\xe4}}'), [['a'], [b'\xe4']])
+
     def test_parser_without_cast(self):
         f = pg.cast_array
 
@@ -356,7 +485,7 @@ class TestParseArray(unittest.TestCase):
         for string, cast, expected in self.test_strings:
             string = replace_comma(string)
             if expected is ValueError:
-                self.assertRaises(ValueError, f, string, cast)
+                self.assertRaises(ValueError, f, string, cast, b';')
             else:
                 expected = replace_comma(expected)
                 self.assertEqual(f(string, cast, b';'), expected)
@@ -376,6 +505,11 @@ class TestParseRecord(unittest.TestCase):
         ('(,)', str, (None, None)),
         ('( , )', str, (' ', ' ')),
         ('(")', None, ValueError),
+        ('("a\\', None, ValueError),
+        ('(a\\', None, ValueError),
+        ('(a', None, ValueError),
+        ('(a,b) x', None, ValueError),
+        ('("a"', None, ValueError),
         ('("")', None, ('',)),
         ('("")', str, ('',)),
         ('("")', int, ValueError),
@@ -507,6 +641,7 @@ class TestParseRecord(unittest.TestCase):
         f = pg.cast_record
         self.assertRaises(TypeError, f)
         self.assertRaises(TypeError, f, None)
+        self.assertRaises(UnicodeEncodeError, f, '(\udcff)')
         self.assertRaises(TypeError, f, '()', 1)
         self.assertRaises(TypeError, f, '()', b',',)
         self.assertRaises(TypeError, f, '()', None, None)
@@ -515,6 +650,8 @@ class TestParseRecord(unittest.TestCase):
         self.assertRaises(ValueError, f, '()', None, b'\\')
         self.assertRaises(ValueError, f, '()', None, b'(')
         self.assertRaises(ValueError, f, '()', None, b')')
+        # this was taken as the default delimiter before
+        self.assertRaises(ValueError, f, '()', None, b'\0')
         self.assertRaises(TypeError, f, '{}', None, b',;')
         self.assertEqual(f('()'), (None,))
         self.assertEqual(f('()', None), (None,))
@@ -595,6 +732,12 @@ class TestParseRecord(unittest.TestCase):
             f('(1,2,3,4,5,6)', [int, float, str, None, cast1, cast2]),
             (1, 2.0, '3', '4', '5 is ok', 'and 6 is ok, too'))
 
+        class BadCasts(list):
+            def __getitem__(self, index):
+                raise ZeroDivisionError
+
+        self.assertRaises(ZeroDivisionError, f, '(1,2)', BadCasts([int, int]))
+
     def test_parser_delim(self):
         f = pg.cast_record
         self.assertEqual(f('(1,2)'), ('1', '2'))
@@ -610,6 +753,14 @@ class TestParseRecord(unittest.TestCase):
                 self.assertRaises(ValueError, f, string, cast)
             else:
                 self.assertEqual(f(string, cast), expected)
+
+    def test_parser_with_bytes(self):
+        f = pg.cast_record
+        # elements are decoded as ASCII if possible, otherwise passed as bytes
+        self.assertEqual(f(b'(a,b)'), ('a', 'b'))
+        self.assertEqual(f(b'(a,\xe4)'), ('a', b'\xe4'))
+        self.assertEqual(f(b'(\xe4,1.5,)', [None, Decimal, int]),
+                         (b'\xe4', Decimal('1.5'), None))
 
     def test_parser_without_cast(self):
         f = pg.cast_record
@@ -648,6 +799,7 @@ class TestParseHStore(unittest.TestCase):
 
     test_strings: Sequence[tuple[str, Any]] = [
         ('', {}),
+        ('   ', {}),
         ('=>', ValueError),
         ('""=>', ValueError),
         ('=>""', ValueError),
@@ -675,7 +827,16 @@ class TestParseHStore(unittest.TestCase):
         ('"Hi!"=>"Hello, World!"', {'Hi!': 'Hello, World!'}),
         (r'"k=>v"=>k\=\>v', {'k=>v': 'k=>v'}),
         (r'k\=\>v=>"k=>v"', {'k=>v': 'k=>v'}),
-        ('a\\,b=>a,b=>a', {'a,b': 'a', 'b': 'a'})]
+        ('a\\,b=>a,b=>a', {'a,b': 'a', 'b': 'a'}),
+        ('"k\\', ValueError),
+        ('k=>"v\\', ValueError),
+        # a trailing backslash was kept or read beyond the value before
+        ('k\\', ValueError),
+        ('k=>v\\', ValueError),
+        ('k=>v\\,w\\', ValueError),
+        (r'k\\=>v\\', {'k\\': 'v\\'}),
+        ('k=>v x', ValueError),
+        ('k=>v, ', ValueError)]
 
     def test_parser(self):
         f = pg.cast_hstore
@@ -684,12 +845,35 @@ class TestParseHStore(unittest.TestCase):
         self.assertRaises(TypeError, f, None)
         self.assertRaises(TypeError, f, 42)
         self.assertRaises(TypeError, f, '', None)
+        self.assertRaises(UnicodeEncodeError, f, 'k=>\udcff')
 
         for string, expected in self.test_strings:
             if expected is ValueError:
                 self.assertRaises(ValueError, f, string)
             else:
                 self.assertEqual(f(string), expected)
+
+    def test_parser_errors_do_not_leak(self):
+        f = pg.cast_hstore
+        key = 'k' * 1000
+        strings = [f'{key}=>"v', f'{key}=>v\\', f'{key}=>v x', f'{key}=>v, ']
+
+        def parse():
+            for _i in range(100):
+                for string in strings:
+                    with suppress(ValueError):
+                        f(string)
+
+        parse()  # warm-up
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            parse()
+            leaked = tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+        # the key of an unterminated quoted value leaked before
+        self.assertLess(leaked, 10_000, f'{leaked} bytes leaked')
 
 
 class TestCastInterval(unittest.TestCase):
@@ -856,14 +1040,251 @@ class TestCastInterval(unittest.TestCase):
 
     def test_cast_interval(self):
         from pg.cast import cast_interval
-        for result, values in self.intervals:
-            years, mons, days, hours, mins, secs, usecs = result
-            days += 365 * years + 30 * mons
-            interval = timedelta(
-                days=days, hours=hours, minutes=mins,
-                seconds=secs, microseconds=usecs)
-            for value in values:
-                self.assertEqual(cast_interval(value), interval)
+        from pgdb.cast import cast_interval as pgdb_cast_interval
+        for cast in cast_interval, pgdb_cast_interval:
+            for result, values in self.intervals:
+                years, mons, days, hours, mins, secs, usecs = result
+                days += 365 * years + 30 * mons
+                interval = timedelta(
+                    days=days, hours=hours, minutes=mins,
+                    seconds=secs, microseconds=usecs)
+                for value in values:
+                    with self.subTest(cast=cast.__module__, value=value):
+                        self.assertEqual(cast(value), interval)
+
+    def test_cast_infinite_interval(self):
+        from pg.cast import cast_interval
+        from pgdb.cast import cast_interval as pgdb_cast_interval
+        for cast in cast_interval, pgdb_cast_interval:
+            self.assertEqual(cast('infinity'), timedelta.max)
+            self.assertEqual(cast('-infinity'), timedelta.min)
+            self.assertRaises(ValueError, cast, '+infinity')
+            self.assertRaises(ValueError, cast, 'Infinity')
+
+
+class TestCastDateTime(unittest.TestCase):
+    """Test the typecast functions for dates and times."""
+
+    class Connection:
+        """Stub for a connection with the given date format."""
+
+        def __init__(self, date_format: str) -> None:
+            self._date_format = date_format
+
+        def date_format(self) -> str:
+            return self._date_format
+
+    iso, postgres_mdy, postgres_dmy = '%Y-%m-%d', '%m-%d-%Y', '%d-%m-%Y'
+    sql_mdy, german = '%m/%d/%Y', '%d.%m.%Y'
+
+    def casts(self, name: str) -> list[Callable]:
+        import pg.cast
+        import pgdb.cast
+        return [getattr(pg.cast, name), getattr(pgdb.cast, name)]
+
+    def test_cast_date(self):
+        for cast in self.casts('cast_date'):
+            for date_format, value, expected in (
+                    (self.iso, '2016-03-14', date(2016, 3, 14)),
+                    (self.postgres_mdy, '03-14-2016', date(2016, 3, 14)),
+                    (self.german, '14.03.2016', date(2016, 3, 14)),
+                    (self.iso, 'infinity', date.max),
+                    (self.iso, '-infinity', date.min),
+                    (self.iso, '0099-01-08 BC', date.min),
+                    (self.iso, '10000-01-01', date.max)):
+                with self.subTest(cast=cast.__module__, value=value):
+                    self.assertEqual(
+                        cast(value, self.Connection(date_format)), expected)
+
+    def test_cast_timetz(self):
+        for cast in self.casts('cast_timetz'):
+            for value, offset in (
+                    ('15:09:26', 0), ('15:09:26+01', 60),
+                    ('15:09:26-08', -480), ('15:09:26+05:30', 330)):
+                with self.subTest(cast=cast.__module__, value=value):
+                    tz = timezone(timedelta(minutes=offset))
+                    self.assertEqual(
+                        cast(value), time(15, 9, 26, tzinfo=tz))
+
+    def test_cast_timestamp(self):
+        expected = datetime(2016, 3, 14, 15, 9, 26)
+        for cast in self.casts('cast_timestamp'):
+            for date_format, value, result in (
+                    (self.iso, '2016-03-14 15:09:26', expected),
+                    (self.iso, '2016-03-14 15:09:26.5',
+                     expected.replace(microsecond=500000)),
+                    (self.postgres_mdy, 'Mon Mar 14 15:09:26 2016', expected),
+                    (self.postgres_dmy, 'Mon 14 Mar 15:09:26 2016', expected),
+                    (self.sql_mdy, '03/14/2016 15:09:26', expected),
+                    (self.german, '14.03.2016 15:09:26', expected),
+                    (self.iso, 'infinity', datetime.max),
+                    (self.iso, '-infinity', datetime.min),
+                    (self.iso, '0099-01-08 15:09:26 BC', datetime.min),
+                    (self.iso, '10000-01-01 00:00:00', datetime.max),
+                    (self.postgres_mdy, 'Sat Jan 01 00:00:00 10000',
+                     datetime.max)):
+                with self.subTest(cast=cast.__module__, value=value):
+                    self.assertEqual(
+                        cast(value, self.Connection(date_format)), result)
+
+    def test_cast_timestamptz(self):
+        cet = timezone(timedelta(hours=1))
+        expected = datetime(2016, 3, 14, 15, 9, 26, tzinfo=cet)
+        utc = expected.replace(tzinfo=timezone.utc)
+        for cast in self.casts('cast_timestamptz'):
+            for date_format, value, result in (
+                    (self.iso, '2016-03-14 15:09:26+01', expected),
+                    (self.iso, '2016-03-14 15:09:26', utc),
+                    (self.postgres_mdy, 'Mon Mar 14 15:09:26 2016 CET',
+                     expected),
+                    (self.postgres_dmy, 'Mon 14 Mar 15:09:26 2016 CET',
+                     expected),
+                    (self.sql_mdy, '03/14/2016 15:09:26 CET', expected),
+                    (self.german, '14.03.2016 15:09:26 XYZ', utc),
+                    (self.iso, 'infinity', datetime.max),
+                    (self.iso, '-infinity', datetime.min),
+                    (self.iso, '0099-01-08 15:09:26+00 BC', datetime.min),
+                    (self.iso, '10000-01-01 00:00:00+00', datetime.max),
+                    (self.postgres_mdy, 'Sat Jan 01 00:00:00 10000 UTC',
+                     datetime.max)):
+                with self.subTest(cast=cast.__module__, value=value):
+                    self.assertEqual(
+                        cast(value, self.Connection(date_format)), result)
+
+    def test_cast_money_with_decimal_point(self):
+        from pg.cast import cast_money
+        point = pg.get_decimal_point()
+        self.addCleanup(pg.set_decimal_point, point)
+        self.assertEqual(cast_money('$1,234.50'), Decimal('1234.50'))
+        self.assertEqual(cast_money('($1,234.50)'), Decimal('-1234.50'))
+        self.assertEqual(cast_money('-$1,234.50'), Decimal('-1234.50'))
+        pg.set_decimal_point(',')
+        # the thousands separator was taken as decimal point before
+        self.assertEqual(cast_money('1.234,50 €'), Decimal('1234.50'))
+        self.assertEqual(cast_money('-1.234,50 €'), Decimal('-1234.50'))
+        pg.set_decimal_point(None)
+        # money is returned as string if the decimal point is not known
+        self.assertEqual(cast_money('1.234,50 €'), '1.234,50 €')
+
+    def test_cast_money_and_int2vector(self):
+        from pgdb.cast import cast_int2vector, cast_money
+        self.assertIsNone(cast_money(''))
+        self.assertEqual(cast_money('($1,234.50)'), Decimal('-1234.50'))
+        self.assertEqual(cast_int2vector('1 2 3'), [1, 2, 3])
+
+
+class TestTypecastsClasses(unittest.TestCase):
+    """Test the Typecasts classes of both modules without a connection."""
+
+    def typecasts(self) -> list[Any]:
+        """Get subclasses that support one composite type 'pair'."""
+        import pg.cast
+        import pgdb.cast
+        from pg.attrs import AttrDict
+
+        class PgTypecasts(pg.cast.Typecasts):
+            def get_attnames(self, typ: Any) -> AttrDict:
+                if typ != 'pair':
+                    return super().get_attnames(typ)
+                int4 = SimpleNamespace(pgtype='int4')
+                return AttrDict(a=int4, b=int4)
+
+        class PgDbTypecasts(pgdb.cast.LocalTypecasts):
+            def get_fields(self, typ: str) -> list:
+                if typ != 'pair':
+                    return super().get_fields(typ)
+                info = pgdb.cast.FieldInfo
+                int4: Any = 'int4'  # a type name instead of a type code
+                return [info('a', int4), info('b', int4)]
+
+        return [PgTypecasts(), PgDbTypecasts()]
+
+    def test_invalid_type(self):
+        import pgdb.cast
+        for typecasts in [*self.typecasts(), pgdb.cast.Typecasts()]:
+            with self.subTest(typecasts=type(typecasts).__name__):
+                self.assertRaises(TypeError, typecasts.__getitem__, 1)
+                self.assertIsNone(typecasts['unknown'])
+                self.assertIs(typecasts.get('unknown', str), str)
+
+    def test_array_cast_from_name(self):
+        import pgdb.cast
+        for typecasts in [*self.typecasts(), pgdb.cast.Typecasts()]:
+            with self.subTest(typecasts=type(typecasts).__name__):
+                self.assertEqual(typecasts['_int4']('{1,2}'), [1, 2])
+                self.assertNotIn('_int4', typecasts)  # not cached
+
+    def test_record_cast_from_fields(self):
+        for typecasts in self.typecasts():
+            with self.subTest(typecasts=type(typecasts).__name__):
+                pair = typecasts['pair']('(1,2)')
+                self.assertEqual(pair, (1, 2))
+                self.assertEqual(pair._fields, ('a', 'b'))
+                self.assertIn('pair', typecasts)  # cached
+                # changing a typecast drops the cached record casts
+                typecasts.set('int4', str)
+                self.assertNotIn('pair', typecasts)
+                self.assertEqual(typecasts['pair']('(1,2)'), ('1', '2'))
+
+    def test_set_and_remove(self):
+        for typecasts in self.typecasts():
+            with self.subTest(typecasts=type(typecasts).__name__):
+                typecasts.set(['t1', 't2'], int)
+                self.assertEqual(typecasts['t1']('1'), 1)
+                self.assertEqual(typecasts['t2']('2'), 2)
+                typecasts.set(['t1', 't2'], None)
+                self.assertIsNone(typecasts['t1'])
+                self.assertIsNone(typecasts['t2'])
+                self.assertRaises(TypeError, typecasts.set, 't1', 1)
+                if hasattr(typecasts, 'set_default'):  # only in pg
+                    self.assertRaises(
+                        TypeError, typecasts.set_default, 't1', 1)
+                    self.assertNotIn('t1', typecasts.defaults)
+                    try:
+                        typecasts.set_default(['t1', 't2'], int)
+                        self.assertIs(typecasts.defaults['t2'], int)
+                    finally:
+                        typecasts.set_default(['t1', 't2'], None)
+                    self.assertNotIn('t2', typecasts.defaults)
+
+
+class TestCastNetworkTypes(unittest.TestCase):
+    """Test the typecast functions for network types."""
+
+    def test_cast_inet(self):
+        from pg.cast import cast_inet
+        for value, expected in (
+                ('192.168.0.1', IPv4Address('192.168.0.1')),
+                ('2001:db8::1', IPv6Address('2001:db8::1')),
+                ('192.168.0.1/24', IPv4Interface('192.168.0.1/24')),
+                ('2001:db8::1/64', IPv6Interface('2001:db8::1/64')),
+                ('192.168.0.0/24', IPv4Interface('192.168.0.0/24'))):
+            r = cast_inet(value)
+            self.assertIs(type(r), type(expected))
+            self.assertEqual(r, expected)
+        self.assertRaises(ValueError, cast_inet, 'foo')
+
+    def test_cast_cidr(self):
+        from pg.cast import cast_cidr
+        for value, expected in (
+                ('192.168.0.0/24', IPv4Network('192.168.0.0/24')),
+                ('2001:db8::/32', IPv6Network('2001:db8::/32')),
+                ('10.1.2.3/32', IPv4Network('10.1.2.3/32'))):
+            r = cast_cidr(value)
+            self.assertIs(type(r), type(expected))
+            self.assertEqual(r, expected)
+        self.assertRaises(ValueError, cast_cidr, '192.168.0.1/24')
+
+    def test_pgdb_uses_same_functions(self):
+        from pg.cast import cast_cidr, cast_inet
+        from pgdb.cast import cast_cidr as pgdb_cast_cidr
+        from pgdb.cast import cast_inet as pgdb_cast_inet
+        self.assertIs(pgdb_cast_inet, cast_inet)
+        self.assertIs(pgdb_cast_cidr, cast_cidr)
+
+    def test_not_used_by_default(self):
+        self.assertIsNone(pg.get_typecast('inet'))
+        self.assertIsNone(pg.get_typecast('cidr'))
 
 
 class TestEscapeFunctions(unittest.TestCase):
@@ -920,6 +1341,91 @@ class TestEscapeFunctions(unittest.TestCase):
         self.assertEqual(r, b'O\x00ps\xff!')
 
 
+class TestSplitQualifiedName(unittest.TestCase):
+    """Test the helper function for splitting qualified names."""
+
+    def test_split_qualified_name(self):
+        from pg.helpers import split_qualified_name as split
+        self.assertEqual(split('t'), ['t'])
+        self.assertEqual(split('s.t'), ['s', 't'])
+        self.assertEqual(split('d.s.t'), ['d', 's', 't'])
+        self.assertEqual(split('S.T'), ['S', 'T'])
+        self.assertEqual(split('"S"."T"'), ['S', 'T'])
+        self.assertEqual(split('s."my.table"'), ['s', 'my.table'])
+        self.assertEqual(split('"my.schema".t'), ['my.schema', 't'])
+        self.assertEqual(split('s."q""t"'), ['s', 'q"t'])
+        self.assertEqual(split('""""'), ['"'])
+        self.assertEqual(split('a"b.c'), ['a"b', 'c'])
+        self.assertEqual(split('s . t'), ['s ', ' t'])
+        self.assertEqual(split('s.täst'), ['s', 'täst'])
+
+    def test_split_invalid_qualified_name(self):
+        from pg.helpers import split_qualified_name as split
+        for name in '', '""', '.t', 's.', 's..t', 's.""':
+            with self.assertRaises(ValueError) as cm:
+                split(name)
+            self.assertEqual(str(cm.exception), f'Empty part in name {name!r}')
+        for name in '"', '"t', 's."t', 's."t""':
+            with self.assertRaises(ValueError) as cm:
+                split(name)
+            self.assertIn('Unterminated quoted part', str(cm.exception))
+        for name in '"s"t', 's."t" ', '"s""t"x.u':
+            with self.assertRaises(ValueError) as cm:
+                split(name)
+            self.assertIn('Unexpected text after quoted part',
+                          str(cm.exception))
+
+
+class TestTypeLookupCondition(unittest.TestCase):
+    """Test the helper function for looking up types in pg_type."""
+
+    def test_lookup_by_oid(self):
+        from pg.helpers import type_lookup_condition as lookup
+        condition, params = lookup(23)
+        self.assertEqual(condition, 't.oid OPERATOR(pg_catalog.=) $1')
+        self.assertEqual(params, [23])
+
+    def test_lookup_by_name(self):
+        from pg.helpers import type_lookup_condition as lookup
+        condition, params = lookup('My Type')
+        self.assertIn('t.typname OPERATOR(pg_catalog.=) $1', condition)
+        self.assertIn('pg_type_is_visible', condition)
+        self.assertNotIn('$2', condition)
+        self.assertEqual(params, ['My Type'])
+        self.assertEqual(lookup('"My.Type"')[1], ['My.Type'])
+
+    def test_lookup_by_qualified_name(self):
+        from pg.helpers import type_lookup_condition as lookup
+        condition, params = lookup('s."My.Type"')
+        self.assertIn('n.nspname OPERATOR(pg_catalog.=) $1', condition)
+        self.assertIn('t.typname OPERATOR(pg_catalog.=) $2', condition)
+        self.assertIn('pg_my_temp_schema', condition)
+        self.assertNotIn('regtype', condition)
+        self.assertEqual(params, ['s', 'My.Type'])
+
+    def test_lookup_by_raw_name(self):
+        from pg.helpers import type_lookup_condition as lookup
+        self.assertEqual(lookup(b'My Type')[1], [b'My Type'])
+        self.assertEqual(lookup('s."T\xe4st"'.encode('latin-1'))[1],
+                         [b's', b'T\xe4st'])
+
+    def test_lookup_by_invalid_name(self):
+        from pg.helpers import type_lookup_condition as lookup
+        for name in '', 'a..b', '"a', 'a.b.c', b'', b'a.b.c':
+            self.assertRaises(ValueError, lookup, name)
+
+    def test_lookup_by_invalid_oid(self):
+        from pg.helpers import type_lookup_condition as lookup
+        self.assertEqual(lookup(0xffffffff)[1], [0xffffffff])
+        for oid in -1, 2 ** 32, 2 ** 64:
+            self.assertRaises(ValueError, lookup, oid)
+
+    def test_lookup_by_invalid_key(self):
+        from pg.helpers import type_lookup_condition as lookup
+        for key in None, True, False, 1.5, ('int4',):
+            self.assertRaises(TypeError, lookup, key)
+
+
 class TestConfigFunctions(unittest.TestCase):
     """Test the functions for changing default settings.
 
@@ -968,6 +1474,12 @@ class TestConfigFunctions(unittest.TestCase):
         r = pg.get_decimal_point()
         self.assertIsInstance(r, str)
         self.assertEqual(r, point)
+
+    def test_set_decimal_point_invalid(self):
+        # the error message mentioned set_decimal_mark() before
+        with self.assertRaisesRegex(TypeError, r'^Function set_decimal_point'):
+            pg.set_decimal_point('xx')
+        self.assertEqual(pg.get_decimal_point(), '.')
 
     def test_get_decimal(self):
         r = pg.get_decimal()

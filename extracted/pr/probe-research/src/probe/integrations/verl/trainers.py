@@ -529,8 +529,9 @@ class TrainerWraps:
 
         @functools.wraps(original)
         def call_save(handler: Any, *args: Any, **kwargs: Any) -> Any:
-            session = self._get_session()
             step = kwargs.get("step", args[0] if args else None)
+            # Probe's work before and after verl's save, never around it (D32).
+            session = guard(self._get_session)
             folder = os.path.join(str(getattr(handler, "default_local_dir", "")), f"global_step_{step}")
             if session is not None and step is not None and os.path.isdir(folder):
                 _rl_owner.stamp_checkpoint(session.run, folder)  # never raises

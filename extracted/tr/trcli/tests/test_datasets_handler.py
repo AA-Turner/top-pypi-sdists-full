@@ -209,6 +209,48 @@ class TestDatasetsHandler:
         assert error == ""
         self.mock_client.send_post.assert_called_once_with("update_dataset/456", {"variables": variables})
 
+    def test_update_dataset_variables_only_retries_with_current_name(self):
+        """A variables-only update rejected by TestRail is retried once with the dataset's current name"""
+        variables = {"browser": "Chrome"}
+        updated_dataset = {"id": 456, "name": "Chrome_Dataset", "variables": [{"name": "browser", "value": "Chrome"}]}
+        rejected = MagicMock(error_message="name is required", response_text=None)
+        accepted = MagicMock(error_message=None, response_text=updated_dataset)
+        self.mock_client.send_post.side_effect = [rejected, accepted]
+        self.mock_client.send_get.return_value = MagicMock(
+            error_message=None, response_text={"id": 456, "name": "Chrome_Dataset"}
+        )
+
+        result, error = self.handler.update_dataset(dataset_id=456, name=None, variables=variables)
+
+        assert result == updated_dataset
+        assert error == ""
+        assert self.mock_client.send_post.call_args_list[1].args == (
+            "update_dataset/456",
+            {"name": "Chrome_Dataset", "variables": variables},
+        )
+
+    def test_update_dataset_variables_only_reports_original_error_if_retry_fails(self):
+        """If the retry fails too, the error of the first request is returned"""
+        rejected = MagicMock(error_message="first error", response_text=None)
+        rejected_again = MagicMock(error_message="second error", response_text=None)
+        self.mock_client.send_post.side_effect = [rejected, rejected_again]
+        self.mock_client.send_get.return_value = MagicMock(error_message=None, response_text={"name": "X"})
+
+        result, error = self.handler.update_dataset(dataset_id=456, name=None, variables={"a": "b"})
+
+        assert result == {}
+        assert error == "first error"
+
+    def test_update_dataset_with_name_is_not_retried(self):
+        """Updates that already carry a name are never retried"""
+        self.mock_client.send_post.return_value = MagicMock(error_message="boom", response_text=None)
+
+        result, error = self.handler.update_dataset(dataset_id=456, name="New", variables={"a": "b"})
+
+        assert (result, error) == ({}, "boom")
+        assert self.mock_client.send_post.call_count == 1
+        self.mock_client.send_get.assert_not_called()
+
     def test_update_dataset_with_empty_variables(self):
         """Test updating dataset with explicit empty variables object"""
         updated_dataset = {

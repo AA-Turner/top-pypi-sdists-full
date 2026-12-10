@@ -16,7 +16,11 @@
 // `_exact_kernel_ring2_inline.h` (ring_kernel2) and
 // `_exact_kernel_coaxial_inline.h` (weight, branch_at, sort4, Rules, NpVec,
 // qround, resolve_threads); MW_EK_RELEASE_GIL is the scope's GIL release.
-// It includes nothing itself: the TU has <map>, <limits> and <stdexcept>.
+// It includes only `_exact_kernel_line_plan_inline.h`: the TU has
+// <algorithm>, <cstring>, <limits>, <list>, <map>, <memory>, <mutex>,
+// <stdexcept> and <vector>.
+
+#include "_exact_kernel_line_plan_inline.h"
 
 // One pair's geometry: the observer segment i of radius a1, the source j of
 // radius a2 (a1 != a2).
@@ -177,7 +181,78 @@ struct CrossKey {
             if (v[t] != o.v[t]) return v[t] < o.v[t];
         return false;
     }
+    bool operator==(const CrossKey &o) const {
+        for (int t = 0; t < 6; ++t)
+            if (v[t] != o.v[t]) return false;
+        return true;
+    }
 };
+
+static inline CrossKey cross_key(double hi, double hj, double c, double si, double sj, double ai,
+                                 double aj, double q, double qa) {
+    CrossKey kk;
+    kk.v[0] = qround(hi / q);
+    kk.v[1] = qround(hj / q);
+    kk.v[2] = qround(c / q);
+    kk.v[3] = (si > 0 ? 1 : 0) | (sj > 0 ? 2 : 0);
+    kk.v[4] = qround(ai / qa);
+    kk.v[5] = qround(aj / qa);
+    return kk;
+}
+
+static inline uint64_t cross_key_hash(const CrossKey &kk) {
+    uint64_t h = 0x9e3779b97f4a7c15ULL;
+    for (int t = 0; t < 6; ++t) {
+        uint64_t x = static_cast<uint64_t>(kk.v[t]) + h;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        h = x ^ (x >> 31);
+    }
+    return h;
+}
+
+// One pair's moments from its representative geometry G = (hi, hj, c, si,
+// sj, a1, a2): the only arithmetic a value sees, whichever route found it.
+static inline void cross_value(const double *G, int nd, double k, const Rules *R, cd *V) {
+    Geo2 g;
+    g.hi = G[0];
+    g.hj = G[1];
+    g.si = G[3];
+    g.sj = G[4];
+    g.a1 = G[5];
+    g.a2 = G[6];
+    g.nd = nd;
+    g.k = k;
+    g.R = R;
+    cd M[NM];
+    pair_moments2(g, G[2], M);
+    for (int p = 0; p < nd; ++p)
+        for (int qq = 0; qq < nd; ++qq) V[p * nd + qq] = M[p * MAXND + qq];
+}
+
+// ---------------------------------------------------------------------------
+// The line's key plan (momwire#2291): `LinePlan`
+// (`_exact_kernel_line_plan_inline.h`) over the line's own rows and columns,
+// of the geometry (x0, sgn, h, a, lab, q, qa).
+//
+// A plan keeps at most `limit` keys (the core's max_cached): past it the cap
+// would be reached, so the build stops and the plan is declined. A key costs
+// its 48 bytes, its representative pair's 8 and two table slots, 64 bytes
+// against the 144 its value takes at nd = 3; a 411-segment line of a stepped
+// Yagi element (`stepped_yagi.nec`) meets 77,644 keys, about 5 MB.
+// ---------------------------------------------------------------------------
+struct CrossKeyOps {
+    static uint64_t hash(const CrossKey &k) { return cross_key_hash(k); }
+    static bool eq(const CrossKey &x, const CrossKey &y) { return x == y; }
+};
+typedef LinePlan<CrossKey, CrossKeyOps> CrossPlan;
+typedef LinePlanCounters CrossPlanCounters;
+
+// TEST HOOKS: `line_plan_counters` and `set_line_plan` of this TU's plans.
+static CrossPlanCounters cross_plan_counters(bool reset) {
+    return line_plan_counters<CrossPlan>(reset);
+}
+static bool set_cross_plan(bool on) { return set_line_plan<CrossPlan>(on); }
 
 class CoaxialCrossRowsCore {
   public:
@@ -195,19 +270,136 @@ class CoaxialCrossRowsCore {
         h_.assign(h, h + n);
         a_.assign(a, a + n);
         lab_.assign(lab, lab + n);
+        if (n > 0 && n <= std::numeric_limits<int32_t>::max()) {
+            std::vector<unsigned char> id;
+            plan_id_bytes(id, x0, n);
+            plan_id_bytes(id, sgn, n);
+            plan_id_bytes(id, h, n);
+            plan_id_bytes(id, a, n);
+            plan_id_bytes(id, lab, n);
+            plan_id_bytes(id, &q, 1);
+            plan_id_bytes(id, &qa, 1);
+            const int nt = resolve_threads(n_threads);
+            plan_ = line_plan_for<CrossPlan>(std::move(id), max_cached, [&](CrossPlan &P) {
+                P.build(n, n, nt, [&](int64_t i, int64_t j, CrossKey &kk) {
+                    if (lab[i] == lab[j]) return false;  // a same-radius pair: no key
+                    kk = cross_key(h[i], h[j], x0[j] - x0[i], sgn[i], sgn[j], a[i], a[j], q, qa);
+                    return true;
+                });
+            });
+        }
     }
 
     int64_t n() const { return static_cast<int64_t>(x0_.size()); }
     int64_t evaluated() const { return evaluated_; }
-    int64_t cached() const { return static_cast<int64_t>(cache_.size()); }
+    int64_t cached() const { return n_cached_; }
 
     // Observer rows [r0, r1) into O, (nd, nd, r1 - r0, n) C order, every
     // entry written (zero on the same-radius pairs).
     void rows(int64_t r0, int64_t r1, cd *O) {
         const int64_t n = this->n();
-        const int nd = nd_;
         if (r0 < 0 || r1 > n || r1 < r0)
             throw std::runtime_error("CoaxialCrossRowsAccel.rows: bad row window");
+        if (plan_ && r0 == next_row_ && n_cached_ == plan_->first[static_cast<size_t>(r0)]) {
+            count_line_window<CrossPlan>(true);
+            rows_plan(r0, r1, O);
+            next_row_ = r1;
+            return;
+        }
+        if (plan_) {
+            // the per-window route from here on, over the same cache: key g
+            // was cached at index g
+            for (int64_t g = 0; g < n_cached_; ++g) cache_.emplace(plan_->keys[static_cast<size_t>(g)], g);
+            plan_.reset();
+        }
+        count_line_window<CrossPlan>(false);
+        rows_window(r0, r1, O);
+    }
+
+  private:
+    double k_;
+    int nd_;
+    int64_t max_cached_;
+    double q_, qa_;
+    Rules R_;
+    int n_threads_;
+    int64_t evaluated_;
+    std::vector<double> x0_, sgn_, h_, a_;
+    std::vector<int64_t> lab_;
+    std::map<CrossKey, int64_t> cache_;  // the per-window route's
+    NpVec<cd> vals_;
+    int64_t n_cached_ = 0;
+    std::shared_ptr<const CrossPlan> plan_;
+    int64_t next_row_ = 0;
+
+    CrossKey key(int64_t i, int64_t j, double c) const {
+        return cross_key(h_[i], h_[j], c, sgn_[i], sgn_[j], a_[i], a_[j], q_, qa_);
+    }
+
+    // The plan's route: the window's new keys are the plan's
+    // [first[r0], first[r1]) (see CrossPlan), evaluated and cached as the
+    // per-window route would; every pair's value is then read by its key's
+    // number, row by row on every thread (each row of O has one writer).
+    void rows_plan(int64_t r0, int64_t r1, cd *O) {
+        const CrossPlan &P = *plan_;
+        const int64_t n = this->n();
+        const int nd = nd_;
+        const int nd2 = nd * nd;
+        const int64_t m = r1 - r0;
+        const int64_t plane = m * n;
+        const int nt = resolve_threads(n_threads_);
+        const int64_t S0 = P.first[static_cast<size_t>(r0)], S1 = P.first[static_cast<size_t>(r1)];
+        const int64_t U = S1 - S0;
+        NpVec<cd> wvals;
+        wvals.resize(static_cast<size_t>(U * nd2));
+        {
+            MW_EK_RELEASE_GIL
+#pragma omp parallel for schedule(dynamic, 16) num_threads(nt)
+            for (int64_t u = 0; u < U; ++u) {
+                const int64_t i = P.rep[static_cast<size_t>(2 * (S0 + u))];
+                const int64_t j = P.rep[static_cast<size_t>(2 * (S0 + u) + 1)];
+                const double G[7] = {h_[i], h_[j], x0_[j] - x0_[i], sgn_[i], sgn_[j], a_[i], a_[j]};
+                cross_value(G, nd, k_, &R_, &wvals[static_cast<size_t>(u * nd2)]);
+            }
+        }
+        evaluated_ += U;
+        // the plan holds at most max_cached keys, so every new key is kept
+        for (int64_t t = 0; t < U * nd2; ++t) vals_.push_back(wvals[static_cast<size_t>(t)]);
+        n_cached_ += U;
+        if (m == 0 || n == 0) return;
+        const cd *V = vals_.data();
+        const cd zero(0.0, 0.0);
+        int64_t missing = 0;
+        {
+            MW_EK_RELEASE_GIL
+#pragma omp parallel for schedule(static) num_threads(nt) reduction(+ : missing)
+            for (int64_t ii = 0; ii < m; ++ii) {
+                const int64_t i = r0 + ii;
+                for (int64_t j = 0; j < n; ++j) {
+                    const int64_t at = ii * n + j;
+                    if (lab_[i] == lab_[j]) {
+                        for (int pq = 0; pq < nd2; ++pq) O[pq * plane + at] = zero;
+                        continue;
+                    }
+                    const int64_t g = P.find(key(i, j, x0_[j] - x0_[i]));
+                    if (g < 0 || g >= S1) {
+                        missing++;
+                        continue;
+                    }
+                    const cd *Vg = V + g * nd2;
+                    for (int pq = 0; pq < nd2; ++pq) O[pq * plane + at] = Vg[pq];
+                }
+            }
+        }
+        if (missing) throw std::logic_error("CoaxialCrossRows: a pair's key is not in its line's plan");
+    }
+
+    // The per-window route: 1. keys, looked up in the persistent cache; 2. the
+    // window's new keys, row-major, first met first (serial: the map is not
+    // shared); 3. evaluated; 4. cached up to the cap; 5. every pair's value.
+    void rows_window(int64_t r0, int64_t r1, cd *O) {
+        const int64_t n = this->n();
+        const int nd = nd_;
         const int64_t m = r1 - r0;
         const int64_t plane = m * n;
         for (int64_t t = 0; t < nd * nd * plane; ++t) O[t] = cd(0.0, 0.0);
@@ -215,8 +407,6 @@ class CoaxialCrossRowsCore {
         const int nt = resolve_threads(n_threads_);
         const int64_t SAME = std::numeric_limits<int64_t>::min();
         const int nd2 = nd * nd;
-        // 1. keys, looked up in the persistent cache; 2. the window's new
-        // keys, row-major, first met first (serial: the map is not shared)
         NpVec<int64_t> slot;
         slot.resize(static_cast<size_t>(plane));
         std::map<CrossKey, int64_t> wmap;
@@ -250,39 +440,22 @@ class CoaxialCrossRowsCore {
                 s = -(u + 1);
             }
         }
-        // 3. evaluate them, each from its own geometry alone
         const int64_t U = static_cast<int64_t>(wkeys.size());
         NpVec<cd> wvals;
         wvals.resize(static_cast<size_t>(U * nd2));
         {
             MW_EK_RELEASE_GIL
 #pragma omp parallel for schedule(dynamic, 16) num_threads(nt)
-            for (int64_t u = 0; u < U; ++u) {
-                const double *G = &wgeo[static_cast<size_t>(7 * u)];
-                Geo2 g;
-                g.hi = G[0];
-                g.hj = G[1];
-                g.si = G[3];
-                g.sj = G[4];
-                g.a1 = G[5];
-                g.a2 = G[6];
-                g.nd = nd;
-                g.k = k_;
-                g.R = &R_;
-                cd M[NM];
-                pair_moments2(g, G[2], M);
-                for (int p = 0; p < nd; ++p)
-                    for (int qq = 0; qq < nd; ++qq) wvals[u * nd2 + p * nd + qq] = M[p * MAXND + qq];
-            }
+            for (int64_t u = 0; u < U; ++u)
+                cross_value(&wgeo[static_cast<size_t>(7 * u)], nd, k_, &R_, &wvals[static_cast<size_t>(u * nd2)]);
         }
         evaluated_ += U;
-        // 4. remember them, first met first, up to the cap
         for (int64_t u = 0; u < U; ++u) {
             if (max_cached_ >= 0 && static_cast<int64_t>(cache_.size()) >= max_cached_) break;
             cache_.emplace(wkeys[u], static_cast<int64_t>(cache_.size()));
             for (int t = 0; t < nd2; ++t) vals_.push_back(wvals[u * nd2 + t]);
         }
-        // 5. every cross pair's moments from its key's value
+        n_cached_ = static_cast<int64_t>(cache_.size());
         for (int64_t ii = 0; ii < m; ++ii)
             for (int64_t j = 0; j < n; ++j) {
                 const int64_t s = slot[ii * n + j];
@@ -292,29 +465,5 @@ class CoaxialCrossRowsCore {
                 const int64_t at = ii * n + j;
                 for (int pq = 0; pq < nd2; ++pq) O[pq * plane + at] = V[pq];
             }
-    }
-
-  private:
-    double k_;
-    int nd_;
-    int64_t max_cached_;
-    double q_, qa_;
-    Rules R_;
-    int n_threads_;
-    int64_t evaluated_;
-    std::vector<double> x0_, sgn_, h_, a_;
-    std::vector<int64_t> lab_;
-    std::map<CrossKey, int64_t> cache_;
-    NpVec<cd> vals_;
-
-    CrossKey key(int64_t i, int64_t j, double c) const {
-        CrossKey kk;
-        kk.v[0] = qround(h_[i] / q_);
-        kk.v[1] = qround(h_[j] / q_);
-        kk.v[2] = qround(c / q_);
-        kk.v[3] = (sgn_[i] > 0 ? 1 : 0) | (sgn_[j] > 0 ? 2 : 0);
-        kk.v[4] = qround(a_[i] / qa_);
-        kk.v[5] = qround(a_[j] / qa_);
-        return kk;
     }
 };

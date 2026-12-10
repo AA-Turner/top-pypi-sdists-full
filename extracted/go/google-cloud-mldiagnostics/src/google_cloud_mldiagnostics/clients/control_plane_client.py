@@ -41,6 +41,14 @@ _GKE_RESOLVE_MAX_ATTEMPTS = 8
 _GKE_RESOLVE_INITIAL_DELAY_SEC = 1.0
 _GKE_RESOLVE_BASE_DELAY_SEC = 1.0
 _GKE_RESOLVE_MAX_DELAY_SEC = 16.0
+_PROTO3_AUTO_CAPTURE_DEFAULTS: dict[str, Any] = {
+    "enabled": False,
+    "captureType": "CAPTURE_TYPE_UNSPECIFIED",
+    "defaultProfilerTargets": [],
+    "hostTracerLevel": "HOST_TRACER_LEVEL_UNSPECIFIED",
+    "deviceTracerLevel": "DEVICE_TRACER_LEVEL_UNSPECIFIED",
+    "pythonTracerLevel": "PYTHON_TRACER_LEVEL_UNSPECIFIED",
+}
 
 
 def _jittered_delay(delay: float) -> float:
@@ -374,6 +382,7 @@ class ControlPlaneClient:
       orchestrator: Optional[str] = None,
       workload_details: Optional[Dict[str, Any]] = None,
       workload_targets: Optional[List[Dict[str, Any]]] = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
   ) -> Dict[str, Any]:
     """Create a new ML run using the Google Cloud API.
 
@@ -390,6 +399,7 @@ class ControlPlaneClient:
           GKE)
         workload_details: Details about the workload
         workload_targets: Targets for the workload
+        auto_capture_settings: Automatic profile capture settings
 
     Returns:
         Response from the API as a dictionary
@@ -397,25 +407,28 @@ class ControlPlaneClient:
     Raises:
         requests.exceptions.RequestException: If the HTTP request fails
     """
-    payload = {"displayName": display_name, "name": name}
+    payload: dict[str, Any] = {"displayName": display_name, "name": name}
 
     if configs:
-      payload["configs"] = configs  # pyrefly: ignore[bad-assignment]
+      payload["configs"] = configs
 
     if artifacts:
-      payload["artifacts"] = artifacts  # pyrefly: ignore[bad-assignment]
+      payload["artifacts"] = artifacts
 
     if run_group:
       payload["runSet"] = run_group
 
     if labels:
-      payload["labels"] = labels  # pyrefly: ignore[bad-assignment]
+      payload["labels"] = labels
 
     if run_phase:
       payload["runPhase"] = run_phase
 
     if tools:
-      payload["tools"] = tools  # pyrefly: ignore[bad-assignment]
+      payload["tools"] = tools
+
+    if auto_capture_settings:
+      payload["autoCaptureSettings"] = dict(auto_capture_settings)
 
     if orchestrator:
       payload["orchestrator"] = orchestrator
@@ -514,6 +527,7 @@ class ControlPlaneClient:
             configs=configs,
             orchestrator=orchestrator,
             workload_targets=workload_targets,
+            auto_capture_settings=auto_capture_settings,
         )
       if post_failed:
         logger.error(
@@ -670,50 +684,216 @@ class ControlPlaneClient:
 
     return operation
 
-  def update_profiler_session(
+  def start_continuous_profiling(
       self,
       ml_run_id: str,
-      profiler_session_id: str,
-      gsc_file_path: str,
+      sweep_id: str,
       profiler_target: str,
       start_time: float,
-      end_time: Optional[float],
       session_phase: str,
+      device_tracer_level: str,
+      xprof_server_port: int,
+      status: Optional[Mapping[str, Any]] = None,
   ) -> Dict[str, Any]:
-    """Update an existing ProfilerSession resource."""
+    """Reports continuous profiling started on a target by the SDK.
+
+    Args:
+        ml_run_id: The ID of the ML run.
+        sweep_id: The continuous profiling sweep ID shared by all hosts.
+        profiler_target: The profiler target resource name.
+        start_time: Start time of the continuous profiling.
+        session_phase: The result of the local start ("SUCCEEDED", "FAILED").
+        device_tracer_level: The `DeviceTracerLevel` name of the profiling.
+        xprof_server_port: The port of the local profiler server.
+        status: An optional `google.rpc.Status` dict of the local start.
+
+    Returns:
+        The response JSON dictionary.
+
+    Raises:
+        requests.exceptions.RequestException: If the HTTP request fails.
+    """
     parent = f"projects/{self.project_id}/locations/{self.location}/machineLearningRuns/{ml_run_id}"
-    url = f"{self.base_url}/{parent}/profilerSessions/{profiler_session_id}"
+    url = f"{self.base_url}/{parent}:startContinuousProfiling"
 
-    if end_time is not None:
-      duration_sec = end_time - start_time
-      duration_str = f"{max(0.001, duration_sec):.3f}s"
-      end_time_str = datetime.datetime.fromtimestamp(
-          end_time, datetime.timezone.utc
-      ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    else:
-      duration_str = "0.001s"
-      end_time_str = "0001-01-01T00:00:00Z"
-
-    start_time_str = datetime.datetime.fromtimestamp(
-        start_time, datetime.timezone.utc
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    target_session = {
-        "startTime": start_time_str,
-        "sessionPhase": session_phase,
-    }
-    if end_time_str:
-      target_session["endTime"] = end_time_str
+    target_session: Dict[str, Any] = dict(
+        self.build_target_session(start_time, None, session_phase)
+    )
+    if status is not None:
+      target_session["status"] = dict(status)
 
     payload = {
         "profilerTargets": [profiler_target],
         "targetSessions": {
             profiler_target: target_session,
         },
+        "kind": "KIND_PROGRAMMATIC",
+        "sweepId": sweep_id,
+        "deviceTracerLevel": device_tracer_level,
+        "xprofServerPort": xprof_server_port,
+    }
+
+    if logger.isEnabledFor(logging.DEBUG):
+      logger.debug(
+          "Start Continuous Profiling request: url=%s, json=%s",
+          url,
+          pprint.pformat(payload),
+      )
+
+    with requests.post(
+        url,
+        headers=self._get_headers(),
+        json=payload,
+    ) as response:
+      try:
+        response.raise_for_status()
+      except requests.exceptions.HTTPError:
+        # HTTP 409 means the run is busy with another mutation; the caller
+        # retries it, so don't log it as an error.
+        log = logger.info if response.status_code == 409 else logger.exception
+        log(
+            "Start Continuous Profiling request failed: status_code=%s,"
+            " content=%s",
+            response.status_code,
+            response.text,
+        )
+        raise
+
+      json_response = response.json()
+
+    logger.debug(
+        "Start Continuous Profiling response: %s", pprint.pformat(json_response)
+    )
+
+    if not json_response.get("done"):
+      operation = self._wait_for_operation(json_response["name"])
+    else:
+      operation = json_response
+
+    if operation.get("error"):
+      raise requests.exceptions.HTTPError(
+          f"Operation {operation.get('name')!r} failed: {operation['error']!r}"
+      )
+    return operation
+
+  @staticmethod
+  def build_target_session(
+      start_time: float,
+      end_time: Optional[float],
+      session_phase: str,
+  ) -> Dict[str, str]:
+    """Builds a single `targetSessions` map entry for a ProfilerSession.
+
+    Args:
+        start_time: Start time of the target capture (POSIX seconds).
+        end_time: End time of the target capture (POSIX seconds), or None if
+          still running.
+        session_phase: The phase of the target session (e.g. "ACTIVE",
+          "SUCCEEDED", "FAILED").
+
+    Returns:
+        A dict with RFC 3339 `startTime`/`endTime` and `sessionPhase`.
+    """
+    start_time_str = datetime.datetime.fromtimestamp(
+        start_time, datetime.timezone.utc
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if end_time is not None:
+      end_time_str = datetime.datetime.fromtimestamp(
+          end_time, datetime.timezone.utc
+      ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+      end_time_str = "0001-01-01T00:00:00Z"
+    return {
+        "startTime": start_time_str,
+        "sessionPhase": session_phase,
+        "endTime": end_time_str,
+    }
+
+  def update_profiler_session(
+      self,
+      ml_run_id: str,
+      profiler_session_id: str,
+      gsc_file_path: str,
+      profiler_target: Optional[str] = None,
+      start_time: Optional[float] = None,
+      end_time: Optional[float] = None,
+      session_phase: Optional[str] = None,
+      *,
+      target_sessions: Optional[Dict[str, Dict[str, str]]] = None,
+      kind: str = "KIND_PROGRAMMATIC",
+  ) -> Dict[str, Any]:
+    """Update an existing ProfilerSession resource.
+
+    Reports the completion state of one or more profiler targets for an
+    existing session via `PATCH ...?update_mask=target_sessions`. The control
+    plane aggregates the target phases into the session state (and, on
+    SUCCEEDED, triggers proactive XProf cache generation), so this is the
+    single completion signal for programmatic and on-demand captures alike.
+
+    Either pass a single target (`profiler_target`, `start_time`, `end_time`,
+    `session_phase`) - the programmatic SDK path - or pass a prebuilt
+    multi-target `target_sessions` map (see `build_target_session`), which is
+    what the on-demand `collect_profile` command uses to report every captured
+    host in one call.
+
+    Args:
+        ml_run_id: The ID of the ML run.
+        profiler_session_id: The ID of the existing profiler session.
+        gsc_file_path: The GCS path for the profiler session data.
+        profiler_target: The profiler target resource name (single-target mode).
+        start_time: Start time of the capture (single-target mode).
+        end_time: End time of the capture, or None (single-target mode).
+        session_phase: The phase of the target session (single-target mode).
+        target_sessions: Map of profiler target name to target session dict
+          (multi-target mode). Mutually exclusive with `profiler_target`.
+        kind: The ProfilerSession kind to send in the body (e.g.
+          "KIND_PROGRAMMATIC", "KIND_ON_DEMAND"). The control plane ignores it
+          for partial updates but it keeps the request self-describing.
+
+    Returns:
+        The completed operation as a dictionary.
+
+    Raises:
+        ValueError: If neither or both of `profiler_target` and
+          `target_sessions` are provided.
+        requests.exceptions.HTTPError: If the request fails with a non-409
+          error.
+        RuntimeError: If the request keeps failing with 409 after retries.
+    """
+    if (profiler_target is None) == (target_sessions is None):
+      raise ValueError(
+          "Exactly one of profiler_target or target_sessions must be provided."
+      )
+    parent = f"projects/{self.project_id}/locations/{self.location}/machineLearningRuns/{ml_run_id}"
+    url = f"{self.base_url}/{parent}/profilerSessions/{profiler_session_id}"
+
+    if target_sessions is None:
+      if not profiler_target or start_time is None or session_phase is None:
+        raise ValueError(
+            "profiler_target, start_time and session_phase are required in"
+            " single-target mode."
+        )
+      target_sessions = {
+          profiler_target: self.build_target_session(
+              start_time, end_time, session_phase
+          )
+      }
+      if end_time is not None:
+        duration_str = f"{max(0.001, end_time - start_time):.3f}s"
+      else:
+        duration_str = "0.001s"
+    else:
+      if not target_sessions:
+        raise ValueError("target_sessions must not be empty.")
+      duration_str = "0.001s"
+
+    payload = {
+        "profilerTargets": list(target_sessions.keys()),
+        "targetSessions": target_sessions,
         "storageFolderUri": gsc_file_path,
         "dashboardUri": "",
         "duration": duration_str,
-        "kind": "KIND_PROGRAMMATIC",
+        "kind": kind,
         "hostTracerLevel": "HOST_TRACER_LEVEL_INFO",
         "deviceTracerLevel": "DEVICE_TRACER_LEVEL_ENABLED",
         "pythonTracerLevel": "PYTHON_TRACER_LEVEL_DISABLED",
@@ -769,6 +949,41 @@ class ControlPlaneClient:
         f" %s reached",
         _MAX_RETRIES,
     )
+
+  def get_profiler_session(
+      self, ml_run_id: str, profiler_session_id: str
+  ) -> Dict[str, Any]:
+    """Gets an existing ProfilerSession resource.
+
+    Args:
+        ml_run_id: The ID of the ML run that owns the session.
+        profiler_session_id: The ID of the profiler session.
+
+    Returns:
+        The ProfilerSession resource as a dictionary.
+
+    Raises:
+        requests.exceptions.HTTPError: If the request fails (e.g. 404 when the
+          session does not exist).
+    """
+    url = f"{self.ml_runs_path}/{ml_run_id}/profilerSessions/{profiler_session_id}"
+    logger.debug("Get Profiler Session request: url=%s", url)
+    response = requests.get(url, headers=self._get_headers())
+    try:
+      response.raise_for_status()
+    except requests.exceptions.HTTPError:
+      logger.error(
+          "Get Profiler Session request failed: status_code=%s, content=%s",
+          response.status_code,
+          response.text,
+      )
+      raise
+    json_response = response.json()
+    if logger.isEnabledFor(logging.DEBUG):
+      logger.debug(
+          "Get Profiler Session response: %s", pprint.pformat(json_response)
+      )
+    return json_response
 
   def get_ml_run(self, name: str) -> Dict[str, Any]:
     """Get an existing ML run using the Google Cloud API.
@@ -887,9 +1102,7 @@ class ControlPlaneClient:
         )
         if self._has_matching_gke_target(resolved_run, hostname):
           return resolved_run
-        if resolved_run_id and not resolved_run.get("workloadDetails", {}).get(
-            "targets"
-        ):
+        if resolved_run_id:
           try:
             resolved_run = self.get_ml_run(resolved_run_id)
             if self._has_matching_gke_target(resolved_run, hostname):
@@ -1039,6 +1252,7 @@ class ControlPlaneClient:
       configs: dict[str, Any] | None = None,
       orchestrator: str | None = None,
       workload_targets: list[dict[str, Any]] | None = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
   ) -> dict[str, Any]:
     """Recovers an existing ML run on ALREADY_EXISTS conflict."""
     logger.info("ML run already exists. Recovering run ID %r.", existing_run_id)
@@ -1058,6 +1272,7 @@ class ControlPlaneClient:
           labels=labels,
           configs=configs,
           workload_targets=workload_targets,
+          auto_capture_settings=auto_capture_settings,
           update_mask=update_mask,
       )
     except requests.exceptions.RequestException as e:
@@ -1084,6 +1299,7 @@ class ControlPlaneClient:
       labels: Optional[Dict[str, str]] = None,
       configs: Optional[Dict[str, Any]] = None,
       workload_targets: Optional[List[Dict[str, Any]]] = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
       update_mask: str = "*",
   ) -> Dict[str, Any]:
     """Update an existing ML run.
@@ -1102,6 +1318,7 @@ class ControlPlaneClient:
         labels: Optional new dictionary of labels to merge
         configs: Optional new dictionary of configs to merge
         workload_targets: Optional new list of workload targets
+        auto_capture_settings: Optional new dictionary of auto capture settings
         update_mask: Update mask for the ML run
 
     Returns:
@@ -1127,6 +1344,7 @@ class ControlPlaneClient:
             labels=labels,
             configs=configs,
             workload_targets=workload_targets,
+            auto_capture_settings=auto_capture_settings,
             update_mask=update_mask,
         )
         sanitized_result = self._sanitize_ml_run_dict(result)
@@ -1173,6 +1391,7 @@ class ControlPlaneClient:
       labels: Optional[Dict[str, str]] = None,
       configs: Optional[Dict[str, Any]] = None,
       workload_targets: Optional[List[Dict[str, Any]]] = None,
+      auto_capture_settings: Mapping[str, Any] | None = None,
       update_mask: str = "*",
   ) -> Dict[str, Any]:
     """Attempt to update an existing ML run once."""
@@ -1183,7 +1402,7 @@ class ControlPlaneClient:
     ):
       payload = copy.deepcopy(self.last_updated_run)
     else:
-      payload = self.get_ml_run(name)
+      payload = copy.deepcopy(self.get_ml_run(name))
     need_update = force
 
     # When adopting a run pre-created by the GKE operator / XMON (created_by !=
@@ -1248,6 +1467,45 @@ class ControlPlaneClient:
       if configs_modified:
         payload["configs"] = existing_configs
         need_update = True
+
+    if auto_capture_settings is not None:
+      existing_auto_capture = payload.get("autoCaptureSettings")
+      if not isinstance(existing_auto_capture, dict):
+        existing_auto_capture = {}
+      had_existing_auto_capture = bool(existing_auto_capture)
+      if not auto_capture_settings:
+        if had_existing_auto_capture:
+          payload["autoCaptureSettings"] = {}
+          need_update = True
+      else:
+        auto_capture_modified = False
+        for raw_key, value in auto_capture_settings.items():
+          # pylint: disable=protected-access
+          key = mlrun_types._AUTO_CAPTURE_CAMEL_CASE_MAP.get(raw_key, raw_key)
+          # pylint: enable=protected-access
+          if value is None:
+            if key in existing_auto_capture:
+              del existing_auto_capture[key]
+              auto_capture_modified = True
+            continue
+          default_val = None
+          if had_existing_auto_capture:
+            default_val = _PROTO3_AUTO_CAPTURE_DEFAULTS.get(key)
+          existing_val = existing_auto_capture.get(key, default_val)
+          if existing_val != value:
+            auto_capture_modified = True
+          existing_auto_capture[key] = value
+        if auto_capture_modified:
+          payload["autoCaptureSettings"] = existing_auto_capture
+          need_update = True
+    elif "auto_capture_settings" in (
+        m.strip() for m in update_mask.split(",")
+    ):
+      if payload.get("autoCaptureSettings"):
+        del payload["autoCaptureSettings"]
+        need_update = True
+      else:
+        payload.pop("autoCaptureSettings", None)
 
     if workload_targets is not None:
       logger.info("check and update workload_targets: %s", workload_targets)

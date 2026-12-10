@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from ..guard import guard_function
+
 if TYPE_CHECKING:
 
     from ..run.run import Run
@@ -54,6 +56,7 @@ def _write_exit_span(
         pass
 
 
+@guard_function("probe's close at exit")
 def _finish_at_exit() -> None:
     """Close a run the script never closed.
 
@@ -108,6 +111,7 @@ def _launcher_finalizes(run: "Run") -> bool:
     return (os.environ.get(EXEC_FINALIZES_ENV) or "").strip() == run.id
 
 
+@guard_function("probe's close on SIGTERM")
 def _close_for_preemption() -> None:
     """A SIGTERM is ending this process (:mod:`probe.sdk.run.launch.preempt`, on its
     worker thread): close what :func:`_finish_at_exit` would close, with the

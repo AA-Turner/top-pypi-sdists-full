@@ -2,7 +2,7 @@
 #
 # This file is part of pyosmium. (https://osmcode.org/pyosmium/)
 #
-# Copyright (C) 2025 Sarah Hoffmann <lonvia@denofr.de> and others.
+# Copyright (C) 2026 Sarah Hoffmann <lonvia@denofr.de> and others.
 # For a full list of authors see the git log.
 """
 Update an OSM file with changes from a OSM replication server.
@@ -21,7 +21,9 @@ subsequent calls to pyosmium-up-to-date will continue the updates from the same
 server exactly where they have left of.
 
 This program can update normal OSM data files as well as OSM history files.
-It detects automatically on what type of file it is called.
+It detects automatically on what type of file it is called. The input file
+must be sorted bt type, ID and version. This is usually the case for planet
+files and extracts.
 
 The program returns 0, if updates have been successfully applied up to
 the newest data or no new data was available. It returns 1, if some updates
@@ -35,7 +37,7 @@ pyosmium-up-to-date does not fetch the cookie from these services for you.
 However, it can read cookies from a Netscape-style cookie jar file, send these
 cookies to the server and will save received cookies to the jar file.
 """
-from typing import Any, List
+from typing import Any
 import sys
 import traceback
 import logging
@@ -78,6 +80,11 @@ def update_from_custom_server(start: ReplicationStart, options: Any) -> int:
             cookie_jar = http.cookiejar.MozillaCookieJar(options.cookie)
             cookie_jar.load(options.cookie)
             svr.set_request_parameter('cookies', cookie_jar)
+
+        if options.user_agent is not None:
+            svr.set_request_parameter('headers',
+                                      {'User-Agent':
+                                       f"pyosmium/{pyosmium_release} - {options.user_agent}"})
 
         current = svr.get_state_info()
         if current is None:
@@ -238,13 +245,15 @@ def get_arg_parser(from_main: bool = False) -> ArgumentParser:
                              'received cookies will be written to.')
     parser.add_argument('--socket-timeout', dest='socket_timeout', type=int, default=60,
                         help='Set timeout for file downloads.')
+    parser.add_argument('--user-agent', dest='user_agent',
+                        help='Append given user-agent to default user-agent')
     parser.add_argument('--version', action='version',
                         version='pyosmium ' + pyosmium_release)
 
     return parser
 
 
-def pyosmium_up_to_date(args: List[str]) -> int:
+def pyosmium_up_to_date(args: list[str]) -> int:
     options = get_arg_parser(from_main=True).parse_args(args)
     log.setLevel(max(3 - options.loglevel, 0) * 10)
 

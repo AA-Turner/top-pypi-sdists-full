@@ -27,7 +27,7 @@ class Growth(Service):
         on_progress=None,
     ) -> GrowthConversation:
         """
-        Create a conversation with the Appwrite team: support requests, product and docs feedback, enterprise, startup and partner applications, and event sponsorship requests. Signed in console users are identified by their session or JWT; everyone else must pass an email. Attach a file of up to 5MB to support and feedback conversations.
+        Create a conversation with the Appwrite team: support requests, product, docs and MCP feedback, enterprise, startup and partner applications, and event sponsorship requests. Signed in console users are identified by their session or JWT; everyone else must pass an email. MCP feedback needs a console user's OAuth access token. Attach a file of up to 5MB to support and feedback conversations.
 
         Parameters
         ----------

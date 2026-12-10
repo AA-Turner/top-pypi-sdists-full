@@ -169,35 +169,36 @@ class GetOrCreateCustomerAutoTopup(BaseModel):
 GetOrCreateCustomerSpendLimitLimitType = Literal[
     "absolute",
     "usage_percentage",
+    "amount",
 ]
-r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
 
 class GetOrCreateCustomerSpendLimitTypedDict(TypedDict):
     feature_id: NotRequired[str]
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
     limit_type: NotRequired[GetOrCreateCustomerSpendLimitLimitType]
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
     skip_overage_billing: NotRequired[bool]
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
 
 
 class GetOrCreateCustomerSpendLimit(BaseModel):
     feature_id: Optional[str] = None
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
 
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
     limit_type: Optional[GetOrCreateCustomerSpendLimitLimitType] = None
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
 
     skip_overage_billing: Optional[bool] = None
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""

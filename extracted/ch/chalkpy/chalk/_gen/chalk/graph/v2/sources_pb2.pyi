@@ -1,6 +1,7 @@
 from chalk._gen.chalk.utils.v1 import sensitive_pb2 as _sensitive_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from typing import (
@@ -12,6 +13,14 @@ from typing import (
 )
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class StreamSourceOptionsMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STREAM_SOURCE_OPTIONS_MODE_UNSPECIFIED: _ClassVar[StreamSourceOptionsMode]
+    STREAM_SOURCE_OPTIONS_MODE_WRITTEN: _ClassVar[StreamSourceOptionsMode]
+
+STREAM_SOURCE_OPTIONS_MODE_UNSPECIFIED: StreamSourceOptionsMode
+STREAM_SOURCE_OPTIONS_MODE_WRITTEN: StreamSourceOptionsMode
 
 class DatabaseSourceReference(_message.Message):
     __slots__ = ("source_type", "name")
@@ -83,7 +92,7 @@ class StreamSourceReference(_message.Message):
     def __init__(self, source_type: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
 class StreamSource(_message.Message):
-    __slots__ = ("source_type", "name", "options")
+    __slots__ = ("source_type", "name", "options", "options_mode")
     class OptionsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -97,14 +106,17 @@ class StreamSource(_message.Message):
     SOURCE_TYPE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    OPTIONS_MODE_FIELD_NUMBER: _ClassVar[int]
     source_type: str
     name: str
     options: _containers.MessageMap[str, _struct_pb2.Value]
+    options_mode: StreamSourceOptionsMode
     def __init__(
         self,
         source_type: _Optional[str] = ...,
         name: _Optional[str] = ...,
         options: _Optional[_Mapping[str, _struct_pb2.Value]] = ...,
+        options_mode: _Optional[_Union[StreamSourceOptionsMode, str]] = ...,
     ) -> None: ...
 
 class SourceSecrets(_message.Message):

@@ -36,8 +36,13 @@ from cayu.storage._artifact_index_schema import ARTIFACT_INDEX_REVISION
 from cayu.storage._eval_view_summary_schema import EVAL_VIEW_SUMMARIES_REVISION
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
 from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
+from cayu.storage._knowledge_validity_schema import (
+    KNOWLEDGE_CONFIRMER_REVISION,
+    KNOWLEDGE_VALIDITY_REVISION,
+)
 from cayu.storage._notice_schema import NOTICE_REVISION
 from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
+from cayu.storage._schema_errors import SchemaError
 from cayu.storage._session_list_index_schema import (
     ENVIRONMENT_ACTIVITY_INDEX_REVISION,
     SESSION_LIST_INDEX_REVISION,
@@ -776,6 +781,31 @@ REVISIONS: tuple[Revision, ...] = (
         kind=RevisionKind.ADDITIVE,
         compatible_from=TASK_SERIES_REVISION,
     ),
+    # Knowledge revisions may say what they rest on and until when they hold, in
+    # cayu_knowledge_revision_validity, and a revision's latest confirmation is a
+    # row in cayu_knowledge_confirmations. Tables of their own, because older
+    # binaries check the knowledge tables' exact shape. Older binaries also validate
+    # activation receipts strictly, so the entry an activation request (and its
+    # receipt) carries never includes these fields; the revision's publication
+    # digest binds them instead. With both, older binaries keep working and ignore
+    # the new data; an entry they rewrite loses its basis. The floor stays at
+    # revision 161's. Knowledge stores require it.
+    Revision(
+        revision=KNOWLEDGE_VALIDITY_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_knowledge_confirmations.confirmed_by_json says who or what made a
+    # revision's latest confirmation: a person, the registered checks (by id) or
+    # whoever else names itself. Nullable, and NULL for every confirmation recorded
+    # before it. No release shipped revision 166, so no released binary writes
+    # confirmations without it. The floor stays at revision 161's. Knowledge stores
+    # require it.
+    Revision(
+        revision=KNOWLEDGE_CONFIRMER_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
 
 #: The previous minor release line and the newest revision it shipped. A revision
@@ -785,8 +815,8 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.24"
-ROLLBACK_REVISION = 163
+ROLLBACK_RELEASE = "0.25"
+ROLLBACK_REVISION = 165
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision
@@ -798,10 +828,6 @@ MIN_SUPPORTED_REVISION = REVISIONS[-1].compatible_from
 
 #: Sentinel revision for an empty / uninitialized database.
 UNINITIALIZED = 0
-
-
-class SchemaError(RuntimeError):
-    """Base class for schema-compatibility failures."""
 
 
 class SchemaUninitialized(SchemaError):

@@ -224,6 +224,54 @@ def aca_partial(get_row, get_col, m, n, tol=1e-3, max_rank=None, return_pivots=F
     return (Uo, Vo, used_rows, used_cols) if return_pivots else (Uo, Vo)
 
 
+_NUMPY_BLAS = []
+_NUMPY_CBLAS = {}
+
+
+def numpy_cblas(names):
+    """The addresses of numpy's bundled OpenBLAS's ILP64 ``cblas_<name>``
+    for each of `names`, in order, or None when numpy bundles no OpenBLAS
+    with all of them. Looked up once per tuple of names."""
+    names = tuple(names)
+    if names not in _NUMPY_CBLAS:
+        _NUMPY_CBLAS[names] = _find_numpy_blas(names)
+    return _NUMPY_CBLAS[names]
+
+
+def numpy_blas():
+    """`[cblas_ddot, cblas_zdotc_sub]` of the OpenBLAS numpy's wheel bundles,
+    as addresses, or None when there is none beside numpy (a numpy built
+    against another BLAS). They are the two calls `aca_partial`'s stopping
+    test makes through numpy (`np.linalg.norm` of a complex vector is two
+    stride-2 `ddot`s, `np.vdot` one `zdotc`), so the C++ driver makes the
+    same ones: a sum's order is the kernel's. Looked up once."""
+    if not _NUMPY_BLAS:
+        _NUMPY_BLAS.append(_find_numpy_blas())
+    return _NUMPY_BLAS[0]
+
+
+def _find_numpy_blas(names=("ddot", "zdotc_sub")):
+    import ctypes
+    import glob
+    from pathlib import Path
+
+    libs = Path(np.__file__).resolve().parent.parent / "numpy.libs"
+    for path in sorted(glob.glob(str(libs / "*openblas64*"))):
+        try:
+            lib = ctypes.CDLL(path)
+        except OSError:
+            continue
+        got = []
+        for name in names:
+            for sym in (f"scipy_cblas_{name}64_", f"cblas_{name}64_"):
+                if hasattr(lib, sym):
+                    got.append(ctypes.cast(getattr(lib, sym), ctypes.c_void_p).value)
+                    break
+        if len(got) == len(names):
+            return got
+    return None
+
+
 class HMatrix(_Cancelable):
     """Hierarchical matrix: a set of dense (near) and low-rank (far) blocks
     tiling an n x n matrix, with a fast matvec.

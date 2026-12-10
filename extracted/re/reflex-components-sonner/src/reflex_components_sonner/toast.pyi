@@ -32,6 +32,10 @@ toast_ref = Var(
     _js_expr="refs['__toast']",
     _var_data=VarData(imports={f"$/{Dirs.STATE_PATH}": [ImportVar(tag="refs")]}),
 )
+_TOAST_STYLE_PROP_ALIASES = (
+    ("actionButtonStyles", "actionButtonStyle"),
+    ("cancelButtonStyles", "cancelButtonStyle"),
+)
 
 @dataclasses.dataclass
 class ToastAction:
@@ -114,7 +118,7 @@ class Toaster(Component):
         close_button: Var[bool] | bool | None = None,
         offset: Var[str] | str | None = None,
         dir: Var[str] | str | None = None,
-        hotkey: Var[str] | str | None = None,
+        hotkey: Var[list[str]] | list[str] | None = None,
         invert: Var[bool] | bool | None = None,
         toast_options: ToastProps | Var[ToastProps] | None = None,
         gap: Var[int] | int | None = None,
@@ -160,7 +164,7 @@ class Toaster(Component):
             close_button: whether to show the close button
             offset: offset of the toast
             dir: directionality of the toast (default: ltr)
-            hotkey: Keyboard shortcut that will move focus to the toaster area.
+            hotkey: Keyboard shortcut that will move focus to the toaster area, as a list of KeyboardEvent modifier properties and key codes (default: ["altKey", "KeyT"]).
             invert: Dark toasts in light mode and vice versa.
             toast_options: These will act as default options for all toasts. See toast() for all available options.
             gap: Gap between toasts when expanded

@@ -24,11 +24,16 @@ class SiteGeoRestrictionUpdate:
             exempt_search_engines (bool | Unset): Leave verified search-engine crawlers able to reach the site. Defaults to
                 `true`: a single-country allow-list otherwise removes the site from search, because Googlebot crawls from US
                 addresses. Default: True. Example: True.
+            allowed_ips (list[str] | Unset): IPv4/IPv6 addresses or CIDR ranges the rule never refuses. A save that would
+                block the caller (their country is not allowed, or is blocked) is refused with `422` unless their address is
+                listed here; a range wider than the IP-list floor and a malformed entry are refused; a site whose CDN cannot
+                exempt addresses refuses a rule that names any.
     """
 
     mode: SiteGeoRestrictionUpdateMode
     countries: list[str]
     exempt_search_engines: bool | Unset = True
+    allowed_ips: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +42,10 @@ class SiteGeoRestrictionUpdate:
         countries = self.countries
 
         exempt_search_engines = self.exempt_search_engines
+
+        allowed_ips: list[str] | Unset = UNSET
+        if not isinstance(self.allowed_ips, Unset):
+            allowed_ips = self.allowed_ips
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -48,6 +57,8 @@ class SiteGeoRestrictionUpdate:
         )
         if exempt_search_engines is not UNSET:
             field_dict["exempt_search_engines"] = exempt_search_engines
+        if allowed_ips is not UNSET:
+            field_dict["allowed_ips"] = allowed_ips
 
         return field_dict
 
@@ -60,10 +71,13 @@ class SiteGeoRestrictionUpdate:
 
         exempt_search_engines = d.pop("exempt_search_engines", UNSET)
 
+        allowed_ips = cast(list[str], d.pop("allowed_ips", UNSET))
+
         site_geo_restriction_update = cls(
             mode=mode,
             countries=countries,
             exempt_search_engines=exempt_search_engines,
+            allowed_ips=allowed_ips,
         )
 
         site_geo_restriction_update.additional_properties = d

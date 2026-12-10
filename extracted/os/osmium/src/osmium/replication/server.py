@@ -6,7 +6,7 @@
 # For a full list of authors see the git log.
 """ Helper functions to communicate with replication servers.
 """
-from typing import NamedTuple, Optional, Any, Iterator, cast, Mapping, Tuple, Dict
+from typing import NamedTuple, Optional, Any, Iterator, cast, Mapping
 import urllib.request as urlrequest
 from urllib.error import URLError
 import datetime as dt
@@ -66,7 +66,7 @@ class ReplicationServer:
         """
         self.baseurl = url.rstrip('/') + '/'
         self.diff_type = diff_type
-        self.extra_request_params: Dict[str, Any] = dict(timeout=60, stream=True)
+        self.extra_request_params: dict[str, Any] = dict(timeout=60, stream=True)
         self.session: Optional[requests.Session] = None
         self.retry = Retry(total=3, backoff_factor=0.5, allowed_methods={'GET'},
                            status_forcelist=[408, 429, 500, 502, 503, 504])
@@ -251,11 +251,12 @@ class ReplicationServer:
                             set_replication_header: bool = True,
                             extra_headers: Optional[Mapping[str, str]] = None,
                             outformat: Optional[str] = None,
-                            end_id: Optional[int] = None) -> Optional[Tuple[int, int]]:
+                            end_id: Optional[int] = None) -> Optional[tuple[int, int]]:
         """ Download diffs starting with sequence id `start_id`, merge them
             with the data from the OSM file named `infile` and write the result
-            into a file with the name `outfile`. The output file must not yet
-            exist.
+            into a file with the name `outfile`. The data in the input file
+            must be sorted by type, ID and version. The output file must not
+            yet exist.
 
             `end_id` optionally gives the highest sequence id to download.
             `max_size` allows to restrict the amount of diffs that are
@@ -273,7 +274,8 @@ class ReplicationServer:
             only for the PBF format.
 
             `extra_headers` is a dict with additional header fields to be set.
-            Most notably, the 'generator' can be set this way.
+            Most notably, the 'generator' can be set this way. The function
+            will always set the 'sorted' header to "Type_then_ID".
 
             `outformat` sets the format of the output file. If None, the format
             is determined from the file name.
@@ -293,6 +295,7 @@ class ReplicationServer:
 
         h = oio.Header()
         h.has_multiple_object_versions = has_history
+        h.set("sorting", "Type_then_ID")
         if set_replication_header:
             h.set("osmosis_replication_base_url", self.baseurl)
             h.set("osmosis_replication_sequence_number", str(diffs.id))

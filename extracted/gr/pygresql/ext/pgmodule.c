@@ -5,7 +5,7 @@
  *
  * Copyright (c) 2026 by the PyGreSQL Development Team
  *
- * Please see the LICENSE.TXT file for specific restrictions.
+ * Please see the LICENSE.txt file for specific restrictions.
  */
 
 /* Note: This should be linked against the same C runtime lib as Python */
@@ -22,7 +22,7 @@
 PyObject *Error, *Warning, *InterfaceError, *DatabaseError, *InternalError,
     *OperationalError, *ProgrammingError, *IntegrityError, *DataError,
     *NotSupportedError, *InvalidResultError, *NoResultError,
-    *MultipleResultsError, *Connection, *Query, *LargeObject;
+    *MultipleResultsError, *ConnectError;
 
 #define _TOSTRING(x) #x
 #define TOSTRING(x) _TOSTRING(x)
@@ -46,6 +46,8 @@ PyObject *dictiter = NULL;      /* function for getting dict results */
 PyObject *namediter = NULL;     /* function for getting named results */
 PyObject *namednext = NULL;     /* function for getting one named result */
 PyObject *scalariter = NULL;    /* function for getting scalar results */
+PyObject *bytea_type = NULL;    /* type for marking bytea values */
+PyObject *hstore_type = NULL;   /* type for marking hstore values */
 PyObject *jsondecode = NULL;    /* function for decoding json strings */
 const char *date_format = NULL; /* date format that is always assumed */
 char decimal_point = '.';       /* decimal point used in money values */
@@ -85,6 +87,96 @@ OBJECTS
 
 /* MODULE FUNCTIONS */
 
+/* Get a connection parameter given as str or bytes as a C string
+   (internal use only). A str is encoded as UTF-8, since there is no
+   client encoding before connecting, bytes are passed unchanged.
+   The string is valid as long as the object exists. Returns NULL with
+   an exception if the object has a wrong type or contains NUL. */
+static const char *
+_param_string(PyObject *obj)
+{
+    const char *s;
+    Py_ssize_t size;
+
+    if (PyBytes_Check(obj)) {
+        char *b;
+
+        /* this raises ValueError if the bytes contain NUL */
+        return PyBytes_AsStringAndSize(obj, &b, NULL) ? NULL : b;
+    }
+    if (!PyUnicode_Check(obj)) {
+        PyErr_Format(PyExc_TypeError,
+                     "Connection parameters must be str, bytes or None,"
+                     " not %.100s",
+                     Py_TYPE(obj)->tp_name);
+        return NULL;
+    }
+    if (!(s = PyUnicode_AsUTF8AndSize(obj, &size)))
+        return NULL; /* pass the UnicodeEncodeError */
+    if (strlen(s) != (size_t)size) {
+        PyErr_SetString(PyExc_ValueError, "embedded null character");
+        return NULL;
+    }
+    return s;
+}
+
+/* Converter for connection parameters given as str, bytes or None
+   (internal use only). Stores a borrowed reference to the object or
+   NULL for None in addr, after checking that it is a valid parameter. */
+static int
+_param_converter(PyObject *obj, void *addr)
+{
+    if (obj == Py_None) {
+        obj = NULL;
+    }
+    else if (!_param_string(obj)) {
+        return 0;
+    }
+    *(PyObject **)addr = obj;
+    return 1;
+}
+
+/* Converter for port numbers given as int or None (internal use only).
+   Stores the port in addr as an int, or -1 for None or -1, which both
+   stand for the default port. */
+static int
+_port_converter(PyObject *obj, void *addr)
+{
+    long port = -1;
+
+    if (obj != Py_None) {
+        int overflow;
+
+        port = PyLong_AsLongAndOverflow(obj, &overflow);
+        if (port == -1 && PyErr_Occurred())
+            return 0; /* pass the TypeError */
+        if (overflow || port == 0 || port < -1 || port > 65535) {
+            PyErr_SetString(PyExc_ValueError,
+                            "The port must be between 1 and 65535,"
+                            " or -1 or None for the default port");
+            return 0;
+        }
+    }
+    *(int *)addr = (int)port;
+    return 1;
+}
+
+/* Get the value of a connection parameter as a C string (internal use
+   only). If the parameter has not been passed, the default value is
+   used and a reference to it is stored in defaults, since the default
+   could be changed while the GIL is released. Returns 0 on error. */
+static int
+_param_value(PyObject *param, PyObject *dflt, const char **value,
+             PyObject **defaults, size_t *ndef)
+{
+    if (!param) {
+        if (dflt == Py_None)
+            return 1;
+        param = defaults[(*ndef)++] = Py_NewRef(dflt);
+    }
+    return (*value = _param_string(param)) != NULL;
+}
+
 /* Connect to a database. */
 static char pg_connect__doc__[] =
     "connect(dbname, host, port, opt, user, passwd, nowait) -- connect to a "
@@ -93,54 +185,57 @@ static char pg_connect__doc__[] =
     "aware).\n";
 
 static PyObject *
-pg_connect(PyObject *self, PyObject *args, PyObject *dict)
+pg_connect(PyObject *Py_UNUSED(self), PyObject *args, PyObject *dict)
 {
     static const char *kwlist[] = {"dbname", "host",   "port",   "opt",
                                    "user",   "passwd", "nowait", NULL};
 
-    char *pghost, *pgopt, *pgdbname, *pguser, *pgpasswd;
+    PyObject *host_obj = NULL, *opt_obj = NULL, *dbname_obj = NULL,
+             *user_obj = NULL, *passwd_obj = NULL;
+    const char *pghost, *pgopt, *pgdbname, *pguser, *pgpasswd;
     int pgport = -1, nowait = 0, nkw = 0;
     char port_buffer[20];
     const char *keywords[sizeof(kwlist) / sizeof(*kwlist) + 1],
         *values[sizeof(kwlist) / sizeof(*kwlist) + 1];
     connObject *conn_obj;
+    PyObject *defaults[5] = {NULL}; /* references to the defaults used */
+    size_t ndef = 0;
 
     pghost = pgopt = pgdbname = pguser = pgpasswd = NULL;
 
-    /*
-     * parses standard arguments With the right compiler warnings, this
-     * will issue a diagnostic. There is really no way around it.  If I
-     * don't declare kwlist as const char *kwlist[] then it complains when
-     * I try to assign all those constant strings to it.
-     */
-    if (!PyArg_ParseTupleAndKeywords(args, dict, "|zzizzzi", (char **)kwlist,
-                                     &pgdbname, &pghost, &pgport, &pgopt,
-                                     &pguser, &pgpasswd, &nowait)) {
+    /* the string parameters can be str, bytes or None (use the default),
+       the port can be an int or None (use the default) */
+    if (!PyArg_ParseTupleAndKeywords(
+            args, dict, "|O&O&O&O&O&O&i", (char **)kwlist, _param_converter,
+            &dbname_obj, _param_converter, &host_obj, _port_converter, &pgport,
+            _param_converter, &opt_obj, _param_converter, &user_obj,
+            _param_converter, &passwd_obj, &nowait)) {
         return NULL;
     }
 
     /* handles defaults variables (for uninitialised vars) */
-    if ((!pghost) && (pg_default_host != Py_None))
-        pghost = PyBytes_AsString(pg_default_host);
-
     if ((pgport == -1) && (pg_default_port != Py_None))
         pgport = (int)PyLong_AsLong(pg_default_port);
 
-    if ((!pgopt) && (pg_default_opt != Py_None))
-        pgopt = PyBytes_AsString(pg_default_opt);
+    if (!_param_value(host_obj, pg_default_host, &pghost, defaults, &ndef) ||
+        !_param_value(opt_obj, pg_default_opt, &pgopt, defaults, &ndef) ||
+        !_param_value(dbname_obj, pg_default_base, &pgdbname, defaults,
+                      &ndef) ||
+        !_param_value(user_obj, pg_default_user, &pguser, defaults, &ndef) ||
+        !_param_value(passwd_obj, pg_default_passwd, &pgpasswd, defaults,
+                      &ndef)) {
+        /* GCOVR_EXCL_START: the defaults are checked when they are set */
+        while (ndef) Py_DECREF(defaults[--ndef]);
+        return NULL;
+        /* GCOVR_EXCL_STOP */
+    }
 
-    if ((!pgdbname) && (pg_default_base != Py_None))
-        pgdbname = PyBytes_AsString(pg_default_base);
-
-    if ((!pguser) && (pg_default_user != Py_None))
-        pguser = PyBytes_AsString(pg_default_user);
-
-    if ((!pgpasswd) && (pg_default_passwd != Py_None))
-        pgpasswd = PyBytes_AsString(pg_default_passwd);
-
-    if (!(conn_obj = PyObject_New(connObject, &connType))) {
+    if (!(conn_obj = PyObject_GC_New(connObject, &connType))) {
+        /* GCOVR_EXCL_START: out of memory */
+        while (ndef) Py_DECREF(defaults[--ndef]);
         set_error_msg(InternalError, "Can't create new connection object");
         return NULL;
+        /* GCOVR_EXCL_STOP */
     }
 
     conn_obj->valid = 1;
@@ -148,6 +243,11 @@ pg_connect(PyObject *self, PyObject *args, PyObject *dict)
     conn_obj->date_format = date_format;
     conn_obj->cast_hook = NULL;
     conn_obj->notice_receiver = NULL;
+    conn_obj->default_notice_receiver = NULL;
+    conn_obj->encoding = -1;
+    conn_obj->async_query = NULL;
+    conn_obj->busy = 0;
+    PyObject_GC_Track(conn_obj);
 
     if (pghost) {
         keywords[nkw] = "host";
@@ -182,9 +282,10 @@ pg_connect(PyObject *self, PyObject *args, PyObject *dict)
     conn_obj->cnx = nowait ? PQconnectStartParams(keywords, values, 1)
                            : PQconnectdbParams(keywords, values, 1);
     Py_END_ALLOW_THREADS
+    while (ndef) Py_DECREF(defaults[--ndef]);
 
     if (PQstatus(conn_obj->cnx) == CONNECTION_BAD) {
-        set_error(InternalError, "Cannot connect", conn_obj->cnx, NULL);
+        set_error(ConnectError, "Cannot connect", conn_obj->cnx, NULL);
         Py_XDECREF(conn_obj);
         return NULL;
     }
@@ -197,7 +298,7 @@ static char pg_get_pqlib_version__doc__[] =
     "get_pqlib_version() -- get the version of libpq that is being used";
 
 static PyObject *
-pg_get_pqlib_version(PyObject *self, PyObject *noargs)
+pg_get_pqlib_version(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
     return PyLong_FromLong(PQlibVersion());
 }
@@ -207,7 +308,7 @@ static char pg_escape_string__doc__[] =
     "escape_string(string) -- escape a string for use within SQL";
 
 static PyObject *
-pg_escape_string(PyObject *self, PyObject *string)
+pg_escape_string(PyObject *Py_UNUSED(self), PyObject *string)
 {
     PyObject *tmp_obj = NULL, /* auxiliary string object */
         *to_obj;              /* string object to return */
@@ -233,12 +334,27 @@ pg_escape_string(PyObject *self, PyObject *string)
         return NULL;
     }
 
+    /* libpq stops at NUL characters, so they would be truncated */
+    if (memchr(from, '\0', (size_t)from_length)) {
+        Py_XDECREF(tmp_obj);
+        PyErr_SetString(PyExc_ValueError, "embedded null character");
+        return NULL;
+    }
+
     to_length = 2 * (size_t)from_length + 1;
     if ((Py_ssize_t)to_length < from_length) { /* overflow */
+        /* GCOVR_EXCL_START: too large to test */
         to_length = (size_t)from_length;
         from_length = (from_length - 1) / 2;
+        /* GCOVR_EXCL_STOP */
     }
     to = (char *)PyMem_Malloc(to_length);
+    if (!to) {
+        /* GCOVR_EXCL_START: out of memory */
+        Py_XDECREF(tmp_obj);
+        return PyErr_NoMemory();
+        /* GCOVR_EXCL_STOP */
+    }
     to_length = (size_t)PQescapeString(to, from, (size_t)from_length);
 
     Py_XDECREF(tmp_obj);
@@ -257,7 +373,7 @@ static char pg_escape_bytea__doc__[] =
     "bytea";
 
 static PyObject *
-pg_escape_bytea(PyObject *self, PyObject *data)
+pg_escape_bytea(PyObject *Py_UNUSED(self), PyObject *data)
 {
     PyObject *tmp_obj = NULL, /* auxiliary string object */
         *to_obj;              /* string object to return */
@@ -302,7 +418,7 @@ static char pg_unescape_bytea__doc__[] =
     "unescape_bytea(string) -- unescape bytea data retrieved as text";
 
 static PyObject *
-pg_unescape_bytea(PyObject *self, PyObject *data)
+pg_unescape_bytea(PyObject *Py_UNUSED(self), PyObject *data)
 {
     PyObject *tmp_obj = NULL, /* auxiliary string object */
         *to_obj;              /* string object to return */
@@ -332,7 +448,7 @@ pg_unescape_bytea(PyObject *self, PyObject *data)
     Py_XDECREF(tmp_obj);
 
     if (!to)
-        return PyErr_NoMemory();
+        return PyErr_NoMemory(); /* GCOVR_EXCL_LINE: out of memory */
 
     to_obj = PyBytes_FromStringAndSize(to, (Py_ssize_t)to_length);
     PQfreemem(to);
@@ -345,7 +461,7 @@ static char pg_set_datestyle__doc__[] =
     "set_datestyle(style) -- set which style is assumed";
 
 static PyObject *
-pg_set_datestyle(PyObject *self, PyObject *args)
+pg_set_datestyle(PyObject *Py_UNUSED(self), PyObject *args)
 {
     const char *datestyle = NULL;
 
@@ -359,8 +475,7 @@ pg_set_datestyle(PyObject *self, PyObject *args)
 
     date_format = datestyle ? date_style_to_format(datestyle) : NULL;
 
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Get fixed datestyle. */
@@ -368,14 +483,13 @@ static char pg_get_datestyle__doc__[] =
     "get_datestyle() -- get which date style is assumed";
 
 static PyObject *
-pg_get_datestyle(PyObject *self, PyObject *noargs)
+pg_get_datestyle(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
     if (date_format) {
         return PyUnicode_FromString(date_format_to_style(date_format));
     }
     else {
-        Py_INCREF(Py_None);
-        return Py_None;
+        Py_RETURN_NONE;
     }
 }
 
@@ -384,7 +498,7 @@ static char pg_get_decimal_point__doc__[] =
     "get_decimal_point() -- get decimal point to be used for money values";
 
 static PyObject *
-pg_get_decimal_point(PyObject *self, PyObject *noargs)
+pg_get_decimal_point(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
     PyObject *ret;
     char s[2];
@@ -395,8 +509,7 @@ pg_get_decimal_point(PyObject *self, PyObject *noargs)
         ret = PyUnicode_FromString(s);
     }
     else {
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
 
     return ret;
@@ -407,10 +520,10 @@ static char pg_set_decimal_point__doc__[] =
     "set_decimal_point(char) -- set decimal point to be used for money values";
 
 static PyObject *
-pg_set_decimal_point(PyObject *self, PyObject *args)
+pg_set_decimal_point(PyObject *Py_UNUSED(self), PyObject *args)
 {
     PyObject *ret = NULL;
-    char *s = NULL;
+    const char *s = NULL;
 
     /* gets arguments */
     if (PyArg_ParseTuple(args, "z", &s)) {
@@ -422,12 +535,11 @@ pg_set_decimal_point(PyObject *self, PyObject *args)
 
     if (s) {
         decimal_point = *s;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(PyExc_TypeError,
-                        "Function set_decimal_mark() expects"
+                        "Function set_decimal_point() expects"
                         " a decimal mark character as argument");
     }
     return ret;
@@ -438,14 +550,9 @@ static char pg_get_decimal__doc__[] =
     "get_decimal() -- get the decimal type to be used for numeric values";
 
 static PyObject *
-pg_get_decimal(PyObject *self, PyObject *noargs)
+pg_get_decimal(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    PyObject *ret;
-
-    ret = decimal ? decimal : Py_None;
-    Py_INCREF(ret);
-
-    return ret;
+    return Py_NewRef(decimal ? decimal : Py_None);
 }
 
 /* Set decimal type. */
@@ -453,22 +560,20 @@ static char pg_set_decimal__doc__[] =
     "set_decimal(cls) -- set a decimal type to be used for numeric values";
 
 static PyObject *
-pg_set_decimal(PyObject *self, PyObject *cls)
+pg_set_decimal(PyObject *Py_UNUSED(self), PyObject *cls)
 {
     PyObject *ret = NULL;
 
     if (cls == Py_None) {
         Py_XDECREF(decimal);
         decimal = NULL;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else if (PyCallable_Check(cls)) {
         Py_XINCREF(cls);
         Py_XDECREF(decimal);
         decimal = cls;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(PyExc_TypeError,
@@ -484,14 +589,9 @@ static char pg_get_bool__doc__[] =
     "get_bool() -- check whether boolean values are converted to bool";
 
 static PyObject *
-pg_get_bool(PyObject *self, PyObject *noargs)
+pg_get_bool(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    PyObject *ret;
-
-    ret = bool_as_text ? Py_False : Py_True;
-    Py_INCREF(ret);
-
-    return ret;
+    return PyBool_FromLong(!bool_as_text);
 }
 
 /* Set usage of bool values. */
@@ -499,7 +599,7 @@ static char pg_set_bool__doc__[] =
     "set_bool(on) -- set whether boolean values should be converted to bool";
 
 static PyObject *
-pg_set_bool(PyObject *self, PyObject *args)
+pg_set_bool(PyObject *Py_UNUSED(self), PyObject *args)
 {
     PyObject *ret = NULL;
     int i;
@@ -507,8 +607,7 @@ pg_set_bool(PyObject *self, PyObject *args)
     /* gets arguments */
     if (PyArg_ParseTuple(args, "i", &i)) {
         bool_as_text = i ? 0 : 1;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(
@@ -524,14 +623,9 @@ static char pg_get_array__doc__[] =
     "get_array() -- check whether arrays are converted as lists";
 
 static PyObject *
-pg_get_array(PyObject *self, PyObject *noargs)
+pg_get_array(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    PyObject *ret;
-
-    ret = array_as_text ? Py_False : Py_True;
-    Py_INCREF(ret);
-
-    return ret;
+    return PyBool_FromLong(!array_as_text);
 }
 
 /* Set conversion of arrays to lists. */
@@ -539,7 +633,7 @@ static char pg_set_array__doc__[] =
     "set_array(on) -- set whether arrays should be converted to lists";
 
 static PyObject *
-pg_set_array(PyObject *self, PyObject *args)
+pg_set_array(PyObject *Py_UNUSED(self), PyObject *args)
 {
     PyObject *ret = NULL;
     int i;
@@ -547,8 +641,7 @@ pg_set_array(PyObject *self, PyObject *args)
     /* gets arguments */
     if (PyArg_ParseTuple(args, "i", &i)) {
         array_as_text = i ? 0 : 1;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(
@@ -564,14 +657,9 @@ static char pg_get_bytea_escaped__doc__[] =
     "get_bytea_escaped() -- check whether bytea will be returned escaped";
 
 static PyObject *
-pg_get_bytea_escaped(PyObject *self, PyObject *noargs)
+pg_get_bytea_escaped(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    PyObject *ret;
-
-    ret = bytea_escaped ? Py_True : Py_False;
-    Py_INCREF(ret);
-
-    return ret;
+    return PyBool_FromLong(bytea_escaped);
 }
 
 /* Set usage of bool values. */
@@ -579,7 +667,7 @@ static char pg_set_bytea_escaped__doc__[] =
     "set_bytea_escaped(on) -- set whether bytea will be returned escaped";
 
 static PyObject *
-pg_set_bytea_escaped(PyObject *self, PyObject *args)
+pg_set_bytea_escaped(PyObject *Py_UNUSED(self), PyObject *args)
 {
     PyObject *ret = NULL;
     int i;
@@ -587,8 +675,7 @@ pg_set_bytea_escaped(PyObject *self, PyObject *args)
     /* gets arguments */
     if (PyArg_ParseTuple(args, "i", &i)) {
         bytea_escaped = i ? 1 : 0;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(PyExc_TypeError,
@@ -602,20 +689,35 @@ pg_set_bytea_escaped(PyObject *self, PyObject *args)
 /* set query helper functions (not part of public API) */
 
 static char pg_set_query_helpers__doc__[] =
-    "set_query_helpers(*helpers) -- set internal query helper functions";
+    "set_query_helpers(*helpers) -- set internal query helper functions\n\n"
+    "The helpers are the functions dictiter, namediter, namednext and\n"
+    "scalariter, and optionally the types used for marking bytea and\n"
+    "hstore values.\n";
 
 static PyObject *
-pg_set_query_helpers(PyObject *self, PyObject *args)
+pg_set_query_helpers(PyObject *Py_UNUSED(self), PyObject *args)
 {
+    PyObject *dict_iter, *named_iter, *named_next, *scalar_iter;
+    PyObject *bytea = NULL, *hstore = NULL;
+
     /* gets arguments */
-    if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyFunction_Type, &dictiter,
-                          &PyFunction_Type, &namediter, &PyFunction_Type,
-                          &namednext, &PyFunction_Type, &scalariter)) {
+    if (!PyArg_ParseTuple(args, "O!O!O!O!|O!O!", &PyFunction_Type, &dict_iter,
+                          &PyFunction_Type, &named_iter, &PyFunction_Type,
+                          &named_next, &PyFunction_Type, &scalar_iter,
+                          &PyType_Type, &bytea, &PyType_Type, &hstore)) {
         return NULL;
     }
+    /* the helpers must be kept alive (they were borrowed references) */
+    Py_XSETREF(dictiter, Py_NewRef(dict_iter));
+    Py_XSETREF(namediter, Py_NewRef(named_iter));
+    Py_XSETREF(namednext, Py_NewRef(named_next));
+    Py_XSETREF(scalariter, Py_NewRef(scalar_iter));
+    if (bytea)
+        Py_XSETREF(bytea_type, Py_NewRef(bytea));
+    if (hstore)
+        Py_XSETREF(hstore_type, Py_NewRef(hstore));
 
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Get json decode function. */
@@ -623,16 +725,9 @@ static char pg_get_jsondecode__doc__[] =
     "get_jsondecode() -- get the function used for decoding json results";
 
 static PyObject *
-pg_get_jsondecode(PyObject *self, PyObject *noargs)
+pg_get_jsondecode(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    PyObject *ret;
-
-    ret = jsondecode;
-    if (!ret)
-        ret = Py_None;
-    Py_INCREF(ret);
-
-    return ret;
+    return Py_NewRef(jsondecode ? jsondecode : Py_None);
 }
 
 /* Set json decode function. */
@@ -641,205 +736,126 @@ static char pg_set_jsondecode__doc__[] =
     "results";
 
 static PyObject *
-pg_set_jsondecode(PyObject *self, PyObject *func)
+pg_set_jsondecode(PyObject *Py_UNUSED(self), PyObject *func)
 {
     PyObject *ret = NULL;
 
     if (func == Py_None) {
         Py_XDECREF(jsondecode);
         jsondecode = NULL;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else if (PyCallable_Check(func)) {
         Py_XINCREF(func);
         Py_XDECREF(jsondecode);
         jsondecode = func;
-        Py_INCREF(Py_None);
-        ret = Py_None;
+        ret = Py_NewRef(Py_None);
     }
     else {
         PyErr_SetString(PyExc_TypeError,
-                        "Function jsondecode() expects"
+                        "Function set_jsondecode() expects"
                         " a callable or None as argument");
     }
 
     return ret;
 }
 
-/* Get default host. */
+/* Set a default connection parameter given as str, bytes or None
+   (internal use only). Returns the previous value. */
+static PyObject *
+_set_default(PyObject **dflt, PyObject *args, const char *format)
+{
+    PyObject *value, *old;
+
+    if (!PyArg_ParseTuple(args, format, _param_converter, &value)) {
+        return NULL;
+    }
+
+    old = *dflt;
+    *dflt = Py_NewRef(value ? value : Py_None);
+    return old;
+}
+
+/* Get default database host. */
 static char pg_get_defhost__doc__[] =
     "get_defhost() -- return default database host";
 
 static PyObject *
-pg_get_defhost(PyObject *self, PyObject *noargs)
+pg_get_defhost(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    Py_XINCREF(pg_default_host);
-    return pg_default_host;
+    return Py_NewRef(pg_default_host);
 }
 
-/* Set default host. */
+/* Set default database host. */
 static char pg_set_defhost__doc__[] =
-    "set_defhost(string) -- set default database host and return previous "
-    "value";
+    "set_defhost(host) -- set default database host and return previous value";
 
 static PyObject *
-pg_set_defhost(PyObject *self, PyObject *args)
+pg_set_defhost(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    char *tmp = NULL;
-    PyObject *old;
-
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "z", &tmp)) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "Function set_defhost() expects a string or None as argument");
-        return NULL;
-    }
-
-    /* adjusts value */
-    old = pg_default_host;
-
-    if (tmp) {
-        pg_default_host = PyUnicode_FromString(tmp);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_host = Py_None;
-    }
-
-    return old;
+    return _set_default(&pg_default_host, args, "O&:set_defhost");
 }
 
-/* Get default database. */
+/* Get default database name. */
 static char pg_get_defbase__doc__[] =
     "get_defbase() -- return default database name";
 
 static PyObject *
-pg_get_defbase(PyObject *self, PyObject *noargs)
+pg_get_defbase(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    Py_XINCREF(pg_default_base);
-    return pg_default_base;
+    return Py_NewRef(pg_default_base);
 }
 
-/* Set default database. */
+/* Set default database name. */
 static char pg_set_defbase__doc__[] =
-    "set_defbase(string) -- set default database name and return previous "
-    "value";
+    "set_defbase(name) -- set default database name and return previous value";
 
 static PyObject *
-pg_set_defbase(PyObject *self, PyObject *args)
+pg_set_defbase(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    char *tmp = NULL;
-    PyObject *old;
-
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "z", &tmp)) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "Function set_defbase() Argument a string or None as argument");
-        return NULL;
-    }
-
-    /* adjusts value */
-    old = pg_default_base;
-
-    if (tmp) {
-        pg_default_base = PyUnicode_FromString(tmp);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_base = Py_None;
-    }
-
-    return old;
+    return _set_default(&pg_default_base, args, "O&:set_defbase");
 }
 
-/* Get default options. */
+/* Get default connection options. */
 static char pg_get_defopt__doc__[] =
-    "get_defopt() -- return default database options";
+    "get_defopt() -- return default connection options";
 
 static PyObject *
-pg_get_defopt(PyObject *self, PyObject *noargs)
+pg_get_defopt(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    Py_XINCREF(pg_default_opt);
-    return pg_default_opt;
+    return Py_NewRef(pg_default_opt);
 }
 
-/* Set default options. */
+/* Set default connection options. */
 static char pg_set_defopt__doc__[] =
-    "set_defopt(string) -- set default options and return previous value";
+    "set_defopt(options) -- set default connection options and return "
+    "previous value";
 
 static PyObject *
-pg_setdefopt(PyObject *self, PyObject *args)
+pg_set_defopt(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    char *tmp = NULL;
-    PyObject *old;
-
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "z", &tmp)) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "Function set_defopt() expects a string or None as argument");
-        return NULL;
-    }
-
-    /* adjusts value */
-    old = pg_default_opt;
-
-    if (tmp) {
-        pg_default_opt = PyUnicode_FromString(tmp);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_opt = Py_None;
-    }
-
-    return old;
+    return _set_default(&pg_default_opt, args, "O&:set_defopt");
 }
 
-/* Get default username. */
+/* Get default database username. */
 static char pg_get_defuser__doc__[] =
     "get_defuser() -- return default database username";
 
 static PyObject *
-pg_get_defuser(PyObject *self, PyObject *noargs)
+pg_get_defuser(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    Py_XINCREF(pg_default_user);
-    return pg_default_user;
+    return Py_NewRef(pg_default_user);
 }
 
-/* Set default username. */
-
+/* Set default database username. */
 static char pg_set_defuser__doc__[] =
-    "set_defuser(name) -- set default username and return previous value";
+    "set_defuser(name) -- set default database username and return previous "
+    "value";
 
 static PyObject *
-pg_set_defuser(PyObject *self, PyObject *args)
+pg_set_defuser(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    char *tmp = NULL;
-    PyObject *old;
-
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "z", &tmp)) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "Function set_defuser() expects a string or None as argument");
-        return NULL;
-    }
-
-    /* adjusts value */
-    old = pg_default_user;
-
-    if (tmp) {
-        pg_default_user = PyUnicode_FromString(tmp);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_user = Py_None;
-    }
-
-    return old;
+    return _set_default(&pg_default_user, args, "O&:set_defuser");
 }
 
 /* Set default password. */
@@ -847,28 +863,16 @@ static char pg_set_defpasswd__doc__[] =
     "set_defpasswd(password) -- set default database password";
 
 static PyObject *
-pg_set_defpasswd(PyObject *self, PyObject *args)
+pg_set_defpasswd(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    char *tmp = NULL;
+    PyObject *old;
 
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "z", &tmp)) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "Function set_defpasswd() expects a string or None as argument");
+    if (!(old = _set_default(&pg_default_passwd, args, "O&:set_defpasswd")))
         return NULL;
-    }
 
-    if (tmp) {
-        pg_default_passwd = PyUnicode_FromString(tmp);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_passwd = Py_None;
-    }
-
-    Py_INCREF(Py_None);
-    return Py_None;
+    /* the previous password is not returned */
+    Py_DECREF(old);
+    Py_RETURN_NONE;
 }
 
 /* Get default port. */
@@ -876,10 +880,9 @@ static char pg_get_defport__doc__[] =
     "get_defport() -- return default database port";
 
 static PyObject *
-pg_get_defport(PyObject *self, PyObject *noargs)
+pg_get_defport(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(noargs))
 {
-    Py_XINCREF(pg_default_port);
-    return pg_default_port;
+    return Py_NewRef(pg_default_port);
 }
 
 /* Set default port. */
@@ -887,39 +890,33 @@ static char pg_set_defport__doc__[] =
     "set_defport(port) -- set default port and return previous value";
 
 static PyObject *
-pg_set_defport(PyObject *self, PyObject *args)
+pg_set_defport(PyObject *Py_UNUSED(self), PyObject *args)
 {
-    long int port = -2;
-    PyObject *old;
+    PyObject *port_obj, *old;
+    int port;
 
-    /* gets arguments */
-    if ((!PyArg_ParseTuple(args, "l", &port)) || (port < -1)) {
-        PyErr_SetString(PyExc_TypeError,
-                        "Function set_deport expects"
-                        " a positive integer or -1 as argument");
+    if (!PyArg_ParseTuple(args, "O&:set_defport", _port_converter, &port)) {
         return NULL;
     }
 
-    /* adjusts value */
+    if (port == -1) {
+        port_obj = Py_NewRef(Py_None);
+    }
+    else if (!(port_obj = PyLong_FromLong(port))) {
+        return NULL; /* GCOVR_EXCL_LINE: out of memory */
+    }
+
     old = pg_default_port;
-
-    if (port != -1) {
-        pg_default_port = PyLong_FromLong(port);
-    }
-    else {
-        Py_INCREF(Py_None);
-        pg_default_port = Py_None;
-    }
-
+    pg_default_port = port_obj;
     return old;
 }
 
 /* Cast a string with a text representation of an array to a list. */
 static char pg_cast_array__doc__[] =
-    "cast_array(string, cast=None, delim=',') -- cast a string as an array";
+    "cast_array(string, cast=None, delim=b',') -- cast a string as an array";
 
-PyObject *
-pg_cast_array(PyObject *self, PyObject *args, PyObject *dict)
+static PyObject *
+pg_cast_array(PyObject *Py_UNUSED(self), PyObject *args, PyObject *dict)
 {
     static const char *kwlist[] = {"string", "cast", "delim", NULL};
     PyObject *string_obj, *cast_obj = NULL, *ret;
@@ -929,6 +926,10 @@ pg_cast_array(PyObject *self, PyObject *args, PyObject *dict)
 
     if (!PyArg_ParseTupleAndKeywords(args, dict, "O|Oc", (char **)kwlist,
                                      &string_obj, &cast_obj, &delim)) {
+        return NULL;
+    }
+    if (!delim) { /* would be taken as the default delimiter */
+        PyErr_SetString(PyExc_ValueError, "Invalid array delimiter");
         return NULL;
     }
 
@@ -970,10 +971,11 @@ pg_cast_array(PyObject *self, PyObject *args, PyObject *dict)
 
 /* Cast a string with a text representation of a record to a tuple. */
 static char pg_cast_record__doc__[] =
-    "cast_record(string, cast=None, delim=',') -- cast a string as a record";
+    "cast_record(string, cast=None, delim=b',') -- cast a string as a "
+    "record";
 
-PyObject *
-pg_cast_record(PyObject *self, PyObject *args, PyObject *dict)
+static PyObject *
+pg_cast_record(PyObject *Py_UNUSED(self), PyObject *args, PyObject *dict)
 {
     static const char *kwlist[] = {"string", "cast", "delim", NULL};
     PyObject *string_obj, *cast_obj = NULL, *ret;
@@ -1025,7 +1027,7 @@ pg_cast_record(PyObject *self, PyObject *args, PyObject *dict)
         return NULL;
     }
 
-    ret = cast_record(string, size, encoding, 0, cast_obj, len, delim);
+    ret = cast_record(string, size, encoding, cast_obj, len, delim);
 
     Py_XDECREF(string_obj);
 
@@ -1036,8 +1038,8 @@ pg_cast_record(PyObject *self, PyObject *args, PyObject *dict)
 static char pg_cast_hstore__doc__[] =
     "cast_hstore(string) -- cast a string as an hstore";
 
-PyObject *
-pg_cast_hstore(PyObject *self, PyObject *string)
+static PyObject *
+pg_cast_hstore(PyObject *Py_UNUSED(self), PyObject *string)
 {
     PyObject *tmp_obj = NULL, *ret;
     char *s;
@@ -1072,8 +1074,8 @@ pg_cast_hstore(PyObject *self, PyObject *string)
 /* The list of functions defined in the module */
 
 static struct PyMethodDef pg_methods[] = {
-    {"connect", (PyCFunction)pg_connect, METH_VARARGS | METH_KEYWORDS,
-     pg_connect__doc__},
+    {"connect", (PyCFunction)(void (*)(void))pg_connect,
+     METH_VARARGS | METH_KEYWORDS, pg_connect__doc__},
     {"escape_string", (PyCFunction)pg_escape_string, METH_O,
      pg_escape_string__doc__},
     {"escape_bytea", (PyCFunction)pg_escape_bytea, METH_O,
@@ -1107,10 +1109,10 @@ static struct PyMethodDef pg_methods[] = {
      pg_get_jsondecode__doc__},
     {"set_jsondecode", (PyCFunction)pg_set_jsondecode, METH_O,
      pg_set_jsondecode__doc__},
-    {"cast_array", (PyCFunction)pg_cast_array, METH_VARARGS | METH_KEYWORDS,
-     pg_cast_array__doc__},
-    {"cast_record", (PyCFunction)pg_cast_record, METH_VARARGS | METH_KEYWORDS,
-     pg_cast_record__doc__},
+    {"cast_array", (PyCFunction)(void (*)(void))pg_cast_array,
+     METH_VARARGS | METH_KEYWORDS, pg_cast_array__doc__},
+    {"cast_record", (PyCFunction)(void (*)(void))pg_cast_record,
+     METH_VARARGS | METH_KEYWORDS, pg_cast_record__doc__},
     {"cast_hstore", (PyCFunction)pg_cast_hstore, METH_O,
      pg_cast_hstore__doc__},
     {"get_defhost", pg_get_defhost, METH_NOARGS, pg_get_defhost__doc__},
@@ -1118,7 +1120,7 @@ static struct PyMethodDef pg_methods[] = {
     {"get_defbase", pg_get_defbase, METH_NOARGS, pg_get_defbase__doc__},
     {"set_defbase", pg_set_defbase, METH_VARARGS, pg_set_defbase__doc__},
     {"get_defopt", pg_get_defopt, METH_NOARGS, pg_get_defopt__doc__},
-    {"set_defopt", pg_setdefopt, METH_VARARGS, pg_set_defopt__doc__},
+    {"set_defopt", pg_set_defopt, METH_VARARGS, pg_set_defopt__doc__},
     {"get_defport", pg_get_defport, METH_NOARGS, pg_get_defport__doc__},
     {"set_defport", pg_set_defport, METH_VARARGS, pg_set_defport__doc__},
     {"get_defuser", pg_get_defuser, METH_NOARGS, pg_get_defuser__doc__},
@@ -1126,16 +1128,58 @@ static struct PyMethodDef pg_methods[] = {
     {"set_defpasswd", pg_set_defpasswd, METH_VARARGS, pg_set_defpasswd__doc__},
     {"get_pqlib_version", (PyCFunction)pg_get_pqlib_version, METH_NOARGS,
      pg_get_pqlib_version__doc__},
-    {NULL, NULL} /* sentinel */
+    {NULL, NULL, 0, NULL} /* sentinel */
 };
 
 static char pg__doc__[] = "Python interface to PostgreSQL DB";
 
 static struct PyModuleDef moduleDef = {
-    PyModuleDef_HEAD_INIT, "_pg", /* m_name */
-    pg__doc__,                    /* m_doc */
-    -1,                           /* m_size */
-    pg_methods                    /* m_methods */
+    PyModuleDef_HEAD_INIT, .m_name = "_pg",         .m_doc = pg__doc__,
+    .m_size = -1,          .m_methods = pg_methods,
+};
+
+/* Create an exception type and add it to the module.
+   The name must be fully qualified, the module gets the last part.
+   Returns a new reference, or NULL with an exception set on failure. */
+static PyObject *
+add_exception(PyObject *mod, const char *name, PyObject *base)
+{
+    PyObject *exc = PyErr_NewException(name, base, NULL);
+
+    if (exc && PyModule_AddObjectRef(mod, strrchr(name, '.') + 1, exc) < 0)
+        Py_CLEAR(exc); /* GCOVR_EXCL_LINE: out of memory */
+    return exc;
+}
+
+/* Integer constants exported by the module */
+static const struct {
+    const char *name;
+    long value;
+} int_constants[] = {
+    /* Result types for queries */
+    {"RESULT_EMPTY", RESULT_EMPTY},
+    {"RESULT_DML", RESULT_DML},
+    {"RESULT_DDL", RESULT_DDL},
+    {"RESULT_DQL", RESULT_DQL},
+    /* Transaction states */
+    {"TRANS_IDLE", PQTRANS_IDLE},
+    {"TRANS_ACTIVE", PQTRANS_ACTIVE},
+    {"TRANS_INTRANS", PQTRANS_INTRANS},
+    {"TRANS_INERROR", PQTRANS_INERROR},
+    {"TRANS_UNKNOWN", PQTRANS_UNKNOWN},
+    /* Polling results */
+    {"POLLING_OK", PGRES_POLLING_OK},
+    {"POLLING_FAILED", PGRES_POLLING_FAILED},
+    {"POLLING_READING", PGRES_POLLING_READING},
+    {"POLLING_WRITING", PGRES_POLLING_WRITING},
+    /* Create mode for large objects */
+    {"INV_READ", INV_READ},
+    {"INV_WRITE", INV_WRITE},
+    /* Position flags for lo_lseek */
+    {"SEEK_SET", SEEK_SET},
+    {"SEEK_CUR", SEEK_CUR},
+    {"SEEK_END", SEEK_END},
+    {NULL, 0} /* sentinel */
 };
 
 /* Initialization function for the module */
@@ -1145,147 +1189,90 @@ PyInit__pg(void);
 PyMODINIT_FUNC
 PyInit__pg(void)
 {
-    PyObject *mod, *dict, *s;
+    PyObject *mod;
+    int i;
 
     /* Create the module and add the functions */
-
     mod = PyModule_Create(&moduleDef);
-
-    /* Initialize here because some Windows platforms get confused otherwise */
-    connType.tp_base = noticeType.tp_base = queryType.tp_base =
-        sourceType.tp_base = &PyBaseObject_Type;
-    largeType.tp_base = &PyBaseObject_Type;
-
-    if (PyType_Ready(&connType) || PyType_Ready(&noticeType) ||
-        PyType_Ready(&queryType) || PyType_Ready(&sourceType) ||
-        PyType_Ready(&largeType)) {
-        return NULL;
-    }
-
-    dict = PyModule_GetDict(mod);
+    if (!mod)
+        return NULL; /* GCOVR_EXCL_LINE: out of memory */
 
     /* Exceptions as defined by DB-API 2.0 */
-    Error = PyErr_NewException("pg.Error", PyExc_Exception, NULL);
-    PyDict_SetItemString(dict, "Error", Error);
+    if (!(Error = add_exception(mod, "pg.Error", PyExc_Exception)) ||
+        !(Warning = add_exception(mod, "pg.Warning", PyExc_Exception)) ||
+        !(InterfaceError = add_exception(mod, "pg.InterfaceError", Error)) ||
+        !(DatabaseError = add_exception(mod, "pg.DatabaseError", Error)) ||
+        !(InternalError =
+              add_exception(mod, "pg.InternalError", DatabaseError)) ||
+        !(OperationalError =
+              add_exception(mod, "pg.OperationalError", DatabaseError)) ||
+        !(ProgrammingError =
+              add_exception(mod, "pg.ProgrammingError", DatabaseError)) ||
+        !(IntegrityError =
+              add_exception(mod, "pg.IntegrityError", DatabaseError)) ||
+        !(DataError = add_exception(mod, "pg.DataError", DatabaseError)) ||
+        !(NotSupportedError =
+              add_exception(mod, "pg.NotSupportedError", DatabaseError)) ||
+        !(InvalidResultError =
+              add_exception(mod, "pg.InvalidResultError", DataError)) ||
+        !(NoResultError =
+              add_exception(mod, "pg.NoResultError", InvalidResultError)) ||
+        !(MultipleResultsError = add_exception(mod, "pg.MultipleResultsError",
+                                               InvalidResultError))) {
+        goto error; /* GCOVR_EXCL_LINE: out of memory */
+    }
+    /* Connection failures are operational errors as suggested by DB-API 2.0,
+       but also internal errors for backward compatibility */
+    {
+        PyObject *bases = PyTuple_Pack(2, OperationalError, InternalError);
 
-    Warning = PyErr_NewException("pg.Warning", PyExc_Exception, NULL);
-    PyDict_SetItemString(dict, "Warning", Warning);
+        ConnectError =
+            bases ? add_exception(mod, "pg.ConnectError", bases) : NULL;
+        Py_XDECREF(bases);
+        if (!ConnectError)
+            goto error; /* GCOVR_EXCL_LINE: out of memory */
+    }
 
-    InterfaceError = PyErr_NewException("pg.InterfaceError", Error, NULL);
-    PyDict_SetItemString(dict, "InterfaceError", InterfaceError);
-
-    DatabaseError = PyErr_NewException("pg.DatabaseError", Error, NULL);
-    PyDict_SetItemString(dict, "DatabaseError", DatabaseError);
-
-    InternalError =
-        PyErr_NewException("pg.InternalError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "InternalError", InternalError);
-
-    OperationalError =
-        PyErr_NewException("pg.OperationalError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "OperationalError", OperationalError);
-
-    ProgrammingError =
-        PyErr_NewException("pg.ProgrammingError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "ProgrammingError", ProgrammingError);
-
-    IntegrityError =
-        PyErr_NewException("pg.IntegrityError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "IntegrityError", IntegrityError);
-
-    DataError = PyErr_NewException("pg.DataError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "DataError", DataError);
-
-    NotSupportedError =
-        PyErr_NewException("pg.NotSupportedError", DatabaseError, NULL);
-    PyDict_SetItemString(dict, "NotSupportedError", NotSupportedError);
-
-    InvalidResultError =
-        PyErr_NewException("pg.InvalidResultError", DataError, NULL);
-    PyDict_SetItemString(dict, "InvalidResultError", InvalidResultError);
-
-    NoResultError =
-        PyErr_NewException("pg.NoResultError", InvalidResultError, NULL);
-    PyDict_SetItemString(dict, "NoResultError", NoResultError);
-
-    MultipleResultsError = PyErr_NewException("pg.MultipleResultsError",
-                                              InvalidResultError, NULL);
-    PyDict_SetItemString(dict, "MultipleResultsError", MultipleResultsError);
-
-    /* Types */
-    Connection = (PyObject *)&connType;
-    PyDict_SetItemString(dict, "Connection", Connection);
-    Query = (PyObject *)&queryType;
-    PyDict_SetItemString(dict, "Query", Query);
-    LargeObject = (PyObject *)&largeType;
-    PyDict_SetItemString(dict, "LargeObject", LargeObject);
+    /* Types (only some of them are exposed in the module) */
+    if (PyModule_AddType(mod, &connType) < 0 ||
+        PyModule_AddType(mod, &queryType) < 0 ||
+        PyModule_AddType(mod, &largeType) < 0 ||
+        PyType_Ready(&noticeType) < 0 || PyType_Ready(&sourceType) < 0) {
+        goto error; /* GCOVR_EXCL_LINE: out of memory */
+    }
 
     /* Make the version available */
-    s = PyUnicode_FromString(PyPgVersion);
-    PyDict_SetItemString(dict, "version", s);
-    PyDict_SetItemString(dict, "__version__", s);
-    Py_DECREF(s);
+    if (PyModule_AddStringConstant(mod, "version", PyPgVersion) < 0 ||
+        PyModule_AddStringConstant(mod, "__version__", PyPgVersion) < 0) {
+        goto error; /* GCOVR_EXCL_LINE: out of memory */
+    }
 
-    /* Result types for queries */
-    PyDict_SetItemString(dict, "RESULT_EMPTY", PyLong_FromLong(RESULT_EMPTY));
-    PyDict_SetItemString(dict, "RESULT_DML", PyLong_FromLong(RESULT_DML));
-    PyDict_SetItemString(dict, "RESULT_DDL", PyLong_FromLong(RESULT_DDL));
-    PyDict_SetItemString(dict, "RESULT_DQL", PyLong_FromLong(RESULT_DQL));
-
-    /* Transaction states */
-    PyDict_SetItemString(dict, "TRANS_IDLE", PyLong_FromLong(PQTRANS_IDLE));
-    PyDict_SetItemString(dict, "TRANS_ACTIVE",
-                         PyLong_FromLong(PQTRANS_ACTIVE));
-    PyDict_SetItemString(dict, "TRANS_INTRANS",
-                         PyLong_FromLong(PQTRANS_INTRANS));
-    PyDict_SetItemString(dict, "TRANS_INERROR",
-                         PyLong_FromLong(PQTRANS_INERROR));
-    PyDict_SetItemString(dict, "TRANS_UNKNOWN",
-                         PyLong_FromLong(PQTRANS_UNKNOWN));
-
-    /* Polling results */
-    PyDict_SetItemString(dict, "POLLING_OK",
-                         PyLong_FromLong(PGRES_POLLING_OK));
-    PyDict_SetItemString(dict, "POLLING_FAILED",
-                         PyLong_FromLong(PGRES_POLLING_FAILED));
-    PyDict_SetItemString(dict, "POLLING_READING",
-                         PyLong_FromLong(PGRES_POLLING_READING));
-    PyDict_SetItemString(dict, "POLLING_WRITING",
-                         PyLong_FromLong(PGRES_POLLING_WRITING));
-
-    /* Create mode for large objects */
-    PyDict_SetItemString(dict, "INV_READ", PyLong_FromLong(INV_READ));
-    PyDict_SetItemString(dict, "INV_WRITE", PyLong_FromLong(INV_WRITE));
-
-    /* Position flags for lo_lseek */
-    PyDict_SetItemString(dict, "SEEK_SET", PyLong_FromLong(SEEK_SET));
-    PyDict_SetItemString(dict, "SEEK_CUR", PyLong_FromLong(SEEK_CUR));
-    PyDict_SetItemString(dict, "SEEK_END", PyLong_FromLong(SEEK_END));
+    /* Integer constants */
+    for (i = 0; int_constants[i].name; ++i) {
+        if (PyModule_AddIntConstant(mod, int_constants[i].name,
+                                    int_constants[i].value) < 0)
+            goto error; /* GCOVR_EXCL_LINE: out of memory */
+    }
 
     /* Prepare default values */
-    Py_INCREF(Py_None);
-    pg_default_host = Py_None;
-    Py_INCREF(Py_None);
-    pg_default_base = Py_None;
-    Py_INCREF(Py_None);
-    pg_default_opt = Py_None;
-    Py_INCREF(Py_None);
-    pg_default_port = Py_None;
-    Py_INCREF(Py_None);
-    pg_default_user = Py_None;
-    Py_INCREF(Py_None);
-    pg_default_passwd = Py_None;
+    pg_default_host = Py_NewRef(Py_None);
+    pg_default_base = Py_NewRef(Py_None);
+    pg_default_opt = Py_NewRef(Py_None);
+    pg_default_port = Py_NewRef(Py_None);
+    pg_default_user = Py_NewRef(Py_None);
+    pg_default_passwd = Py_NewRef(Py_None);
 
     /* Store common pg encoding ids */
-
     pg_encoding_utf8 = pg_char_to_encoding("UTF8");
     pg_encoding_latin1 = pg_char_to_encoding("LATIN1");
     pg_encoding_ascii = pg_char_to_encoding("SQL_ASCII");
-
-    /* Check for errors */
-    if (PyErr_Occurred()) {
-        return NULL;
-    }
+    init_codecs();
 
     return mod;
+
+/* GCOVR_EXCL_START: out of memory */
+error:
+    Py_DECREF(mod);
+    return NULL;
+    /* GCOVR_EXCL_STOP */
 }

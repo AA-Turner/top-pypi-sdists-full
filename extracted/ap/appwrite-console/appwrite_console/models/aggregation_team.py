@@ -40,6 +40,8 @@ class AggregationTeam(AppwriteModel):
         Total functions storage usage, deployments and builds together. Supersedes usageDeploymentsStorage and usageBuildsStorage.
     usagesitesstorage : float
         Total sites storage usage, deployments and builds together. Supersedes usageDeploymentsStorage and usageBuildsStorage.
+    usagevideosstorage : float
+        Total videos storage usage from packaged renditions, captions, and timelines.
     usageusers : float
         Total active users for the billing period
     usageexecutions : float
@@ -90,6 +92,7 @@ class AggregationTeam(AppwriteModel):
     usagedatabasesstorage: float = Field(..., alias='usageDatabasesStorage')
     usagefunctionsstorage: float = Field(..., alias='usageFunctionsStorage')
     usagesitesstorage: float = Field(..., alias='usageSitesStorage')
+    usagevideosstorage: float = Field(..., alias='usageVideosStorage')
     usageusers: float = Field(..., alias='usageUsers')
     usageexecutions: float = Field(..., alias='usageExecutions')
     usagebandwidth: float = Field(..., alias='usageBandwidth')
@@ -143,6 +146,8 @@ class AggregationTeam(AppwriteModel):
             data['usageFunctionsStorage'] = 0
         if 'usageSitesStorage' not in data and 'usagesitesstorage' not in data:
             data['usageSitesStorage'] = 0
+        if 'usageVideosStorage' not in data and 'usagevideosstorage' not in data:
+            data['usageVideosStorage'] = 0
         if 'usageUsers' not in data and 'usageusers' not in data:
             data['usageUsers'] = 0
         if 'usageExecutions' not in data and 'usageexecutions' not in data:

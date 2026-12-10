@@ -224,7 +224,7 @@ class DeliveryMixin:
         if state["state"] == "pending":
             journal.recover_intents()
         elif state["state"] == "failed":
-            journal.retry_failed(state["op_id"])
+            journal.retry_failed(state["op_id"], should_restart_clock=False)  # the SDK resumes it: no person asked
         if state["state"] not in {"unknown", "discarded", "delivered"}:
             self._wake_delivery()
         return journal.delivery_state(correlation)

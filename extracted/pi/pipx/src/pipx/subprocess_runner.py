@@ -11,9 +11,9 @@ __lazy_modules__ = [
     "pipx.fanout",
     "pipx.redact",
     "pipx.util",
+    "pipx.wrap",
     "pty",
     "select",
-    "shutil",
     "struct",
     "subprocess",
     "termios",
@@ -25,7 +25,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -46,7 +45,8 @@ from typing import (
 from pipx.constants import MINGW, WINDOWS
 from pipx.fanout import output_is_held, stop_process_group, stopped_on_interrupt, uninterrupted
 from pipx.redact import has_url_credentials, redact_command_line, redact_url_credentials
-from pipx.util import PipxError
+from pipx.util import PipxError, mkdir_managed
+from pipx.wrap import terminal_size
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -187,6 +187,7 @@ def run_subprocess(  # ruff:ignore[too-many-arguments]  # thin wrapper over subp
     env_overrides: dict[str, str | None] | None = None,
     stream_output: bool = False,
     interactive: bool = False,
+    managed_venv_write: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command and return its completed process.
 
@@ -200,23 +201,13 @@ def run_subprocess(  # ruff:ignore[too-many-arguments]  # thin wrapper over subp
     :param env_overrides: variables to set for the command, with None removing them.
     :param stream_output: show the output while the command runs.
     :param interactive: let the command use the terminal, with nothing captured.
+    :param managed_venv_write: mask group and other write bits when creating managed POSIX environment files.
     :returns: the completed process.
     """
     env: Final[dict[str, str]] = _subprocess_env(env_overrides)
 
     _LOGGER.info("running %s", redact_command_line(cmd) if log_cmd_str is None else log_cmd_str)
-    if run_dir:
-        Path(run_dir).mkdir(parents=True, exist_ok=True)
-    # windows cannot take Path objects, only strings
-    cmd_str_list: Final[list[str]] = [str(c) for c in cmd]
-
-    # keeps the working directory off a child Python's sys.path, so a local file cannot shadow a standard library
-    # module (#1575)
-    if cmd_str_list and "python" in Path(cmd_str_list[0]).name.lower():
-        env.setdefault("PYTHONSAFEPATH", "1")
-
-    if cmd_str_list[1:3] == ["-m", "pip"]:
-        _protect_pip_arguments(cmd_str_list, env)
+    cmd_str_list: Final[list[str]] = _prepare_command(cmd, env, run_dir, managed_venv_write=managed_venv_write)
 
     if stream_output:
         completed_process = _run_streaming_subprocess(
@@ -272,6 +263,27 @@ def _subprocess_env(env_overrides: dict[str, str | None] | None) -> dict[str, st
     return env
 
 
+def _prepare_command(
+    cmd: Sequence[str | Path], env: dict[str, str], run_dir: str | None, *, managed_venv_write: bool
+) -> list[str]:
+    if run_dir and managed_venv_write:
+        mkdir_managed(Path(run_dir))
+    elif run_dir:
+        Path(run_dir).mkdir(parents=True, exist_ok=True)
+    cmd_str_list: Final[list[str]] = [str(c) for c in cmd]
+
+    # keeps the working directory off a child Python's sys.path, so a local file cannot shadow a standard library
+    # module (#1575)
+    if cmd_str_list and "python" in Path(cmd_str_list[0]).name.lower():
+        env.setdefault("PYTHONSAFEPATH", "1")
+    if cmd_str_list[1:3] == ["-m", "pip"]:
+        _protect_pip_arguments(cmd_str_list, env)
+    if managed_venv_write and os.name == "posix":
+        # Add to the child's inherited mask without changing the mask of pipx or any concurrent task.
+        cmd_str_list[:0] = ["/bin/sh", "-c", 'umask go-w && exec "$@"', "pipx"]
+    return cmd_str_list
+
+
 def _protect_pip_arguments(cmd: list[str], env: dict[str, str]) -> None:
     private: Final[list[str]] = [arg for arg in cmd[3:] if has_url_credentials(arg)]
     if not private:
@@ -307,11 +319,11 @@ def _run_streaming_subprocess(
     env: dict[str, str],
 ) -> subprocess.CompletedProcess[str]:
     stdout_destination: Final[TextIO] = sys.stderr if _STREAM_STDOUT_TO_STDERR.get() else sys.stdout
-    # Windows has no pseudo-terminal to hand the child, so it reads a pipe and rich, which pip draws its bar with,
-    # takes TTY_COMPATIBLE for the terminal we forward the output to and COLUMNS for a width it cannot measure.
+    # rich, which pip draws its bar with, takes TTY_COMPATIBLE and COLUMNS for the terminal we forward the output to;
+    # on Windows the child reads a pipe and cannot measure that terminal itself
     if stdout_destination.isatty():
         env.setdefault("TTY_COMPATIBLE", "1")
-        env.setdefault("COLUMNS", str(shutil.get_terminal_size().columns))
+        env.setdefault("COLUMNS", str(terminal_size(stdout_destination, fallback=(80, 24)).columns))
     stdout_chunks: Final[list[str]] = []
     stderr_chunks: Final[list[str]] = []
     channels: Final[dict[str, _StreamChannel]] = {
@@ -386,7 +398,7 @@ def _open_stream_channel(destination: TextIO) -> _StreamChannel:
     # hand the child a pseudo-terminal instead whenever the platform offers one
     if not WINDOWS and destination.isatty():
         reader, child = pty.openpty()
-        size: Final[os.terminal_size] = shutil.get_terminal_size()
+        size: Final[os.terminal_size] = terminal_size(destination, fallback=(80, 24))
         with suppress(OSError):
             fcntl.ioctl(child, termios.TIOCSWINSZ, struct.pack("HHHH", size.lines, size.columns, 0, 0))
         return _StreamChannel(reader=reader, child=child, terminal=True)

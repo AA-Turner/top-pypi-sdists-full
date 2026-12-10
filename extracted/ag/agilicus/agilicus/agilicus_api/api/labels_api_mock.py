@@ -14,6 +14,12 @@ class LabelsApiMock:
         self.mock_get_object_label = MagicMock()
         self.mock_list_labelled_objects = MagicMock()
         self.mock_list_object_labels = MagicMock()
+        self.mock_patch_labelled_object = MagicMock()
+        self.mock_patch_labelled_object_merge = MagicMock()
+        self.mock_patch_labelled_object_json = MagicMock()
+        self.mock_patch_object_label = MagicMock()
+        self.mock_patch_object_label_merge = MagicMock()
+        self.mock_patch_object_label_json = MagicMock()
         self.mock_replace_labelled_object = MagicMock()
         self.mock_replace_object_label = MagicMock()
 
@@ -82,6 +88,42 @@ class LabelsApiMock:
         This method mocks the original api LabelsApi.list_object_labels with MagicMock.
         """
         return self.mock_list_object_labels(self, *args, **kwargs)
+
+    def patch_labelled_object(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_labelled_object with MagicMock.
+        """
+        return self.mock_patch_labelled_object(self, *args, **kwargs)
+
+    def patch_labelled_object_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_labelled_object_merge with MagicMock.
+        """
+        return self.mock_patch_labelled_object_merge(self, *args, **kwargs)
+
+    def patch_labelled_object_json(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_labelled_object_json with MagicMock.
+        """
+        return self.mock_patch_labelled_object_json(self, *args, **kwargs)
+
+    def patch_object_label(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_object_label with MagicMock.
+        """
+        return self.mock_patch_object_label(self, *args, **kwargs)
+
+    def patch_object_label_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_object_label_merge with MagicMock.
+        """
+        return self.mock_patch_object_label_merge(self, *args, **kwargs)
+
+    def patch_object_label_json(self, *args, **kwargs):
+        """
+        This method mocks the original api LabelsApi.patch_object_label_json with MagicMock.
+        """
+        return self.mock_patch_object_label_json(self, *args, **kwargs)
 
     def replace_labelled_object(self, *args, **kwargs):
         """

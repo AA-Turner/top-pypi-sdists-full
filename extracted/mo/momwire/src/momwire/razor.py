@@ -967,6 +967,11 @@ def _weighted_window_rule(ground):
 
 # momwire#510: the ceiling the grazing-height keying below may raise the
 # Sommerfeld remainder's source order to, and the constant in the rule.
+# Since momwire#2298 they key the BELOW remainder only (per source,
+# momwire#1688); above the plane the order is per pair, on the rule bs2
+# lists its Galerkin pairs by (`_remainder_graded.point_pairs`), because one
+# order keyed at c = 1 to the worst pair was ~3x short for the near-singular
+# pairs (R1 ~ 2h) and charged its order to every pair of the fill.
 #
 # The rule is one Gauss point per closest-approach distance along the source
 # segment — `n_qp ≈ len / R_min`, with `R_min` the nearest an observer comes
@@ -1106,6 +1111,22 @@ def _remainder_qp_per_source(obs_pts, src_l, src_r, ground_z, base, cap=None):
     return _quadrature.remainder_qp_per_source(
         obs_pts, src_l, src_r, ground_z, base, cap, _REMAINDER_QP_C
     )
+
+
+def _path_segments(s_a, s_b, n_obs):
+    """The segment each testing-path point lies on (momwire#2298), in the
+    path table's row order: a basis's first half-path runs from wing A's
+    centroid to the knot, on segment s_a, its second from the knot to wing
+    B's centroid, on s_b (`_testing_paths`). None when the rows are not
+    that table's (the rule then dilates no observer rows)."""
+    n_basis = int(np.shape(s_a)[0])
+    if n_basis == 0 or n_obs % (2 * n_basis):
+        return None
+    half = n_obs // (2 * n_basis)
+    return np.concatenate(
+        [np.repeat(s_a[:, None], half, axis=1), np.repeat(s_b[:, None], half, axis=1)],
+        axis=1,
+    ).ravel()
 
 
 class _PreparedChunks(_schedule.Prepared):
@@ -1292,6 +1313,10 @@ _HAVE_RAZOR_FRONT_CXX = _acc is not None and bool(
     getattr(_acc, "razor_front_proto", False)
 )
 _CXX_FRONT_ROUTE = {}
+# crossing_cheb's fills, by what took their cross terms: "table" (the C++
+# table route), else why it did not (`_crossing_cheb_terms`): "small" for one
+# under the size scope (`ni_eval::crossing_cheb_in_scope`).
+_CROSSING_CHEB_ROUTE = {}
 
 # Fill-pair reuse (momwire#1971, `_razor_pair_reuse_core.h`): the binding of
 # the C++ core the solve core runs too, and which fill each solve with
@@ -1899,9 +1924,13 @@ class RazorSolver(
         it: when an observer sits nearly over a source segment's image the
         remainder carries a spike of width ~R_min, and at capture 0033's
         1.09e-4 λ three points put the served impedance 171.86 % from the
-        binary. `_remainder_qp` keys the actual order to `len / R_min` and
-        clips it below by this kwarg, so a deck with nothing near the plane
-        is bit-identical and a grazing one is not.
+        binary. Above the plane (momwire#2298) this kwarg is the BASE
+        order of every pair, and the pairs the remainder's per-pair rule
+        lists (`_remainder_graded.point_pairs`: ceil(4 len / R_min) above
+        the base) take their own moments, graded panels for a narrow spike;
+        below it, `_remainder_qp_per_source` keys each source's order to
+        `len / R_min` with this kwarg the floor. A deck with nothing near
+        the plane lists nothing and is bit-identical.
     cancel: optional :class:`~momwire._cancel.CancelToken`; polled at the
         phase boundaries (after geometry, between the fill chunks, before
         the dense solve).
@@ -2071,6 +2100,7 @@ class RazorSolver(
         exact_kernel_series=None,
         pair_reuse=None,
         crossing_anchors=None,
+        crossing_cheb=None,
         mixed_lu=None,
         cancel=None,
         wire_labels=None,
@@ -2166,6 +2196,7 @@ class RazorSolver(
             crossing_table=crossing_table,
             crossing_sheet_retune=crossing_sheet_retune,
             crossing_anchors=crossing_anchors,
+            crossing_cheb=crossing_cheb,
             pair_reuse=None if pair_reuse is None else bool(pair_reuse),
             mixed_lu=mixed_lu,
         )
@@ -2192,6 +2223,11 @@ class RazorSolver(
         # stepping FR); a lone solve has no sweep and fills exactly.
         self._crossing_anchors = bound["crossing_anchors"]
         self._crossing_anchor_plan = None
+        # The cross blocks and node charges from one crossing table per fill
+        # and a direct contraction (`crossing_cheb`, native), filled by the
+        # C++ route (`_crossing_cheb_terms`). None defers to
+        # MOMWIRE_X_CROSSING_CHEB; off is the shipped cross terms, bit for bit.
+        self._crossing_cheb = bound["crossing_cheb"]
         # momwire#2125: the one-shot dense solve by complex64 LU and complex128
         # refinement, falling back to the ordinary in-place factor
         # (`_lapack.mixed_lu_scope`, opened around each `_lu_solve`). Off is
@@ -5351,6 +5387,8 @@ class RazorSolver(
                 cross = _exact_kernel.point_cross_rows(
                     g.x0, g.sgn, g.h, g.a, g.lab, k, 2, max_cached=4 * g.n + 1024
                 )
+                # the windows below take the observers in order (momwire#2291)
+                cross.observe(g.obs_x, g.obs_a, g.obs_lab)
 
                 def exact_rows(x, o0, o1, _c=cross, _g=g):
                     return _c.rows(x, _g.obs_a[o0:o1], _g.obs_lab[o0:o1])
@@ -6249,6 +6287,8 @@ class RazorSolver(
         """`_assemble_Z_crossing`'s cross blocks and crossing node charges
         at (k, omega), folded into Z: `Z[R_a, C_b] -= cross`, `Z[R_b, C_a]
         -= reversed cross`, then the tents' columns `+= charges`."""
+        if self._crossing_cheb_terms(geom, k, Z, z_of):
+            return
         ctx = self._crossing_context(geom, k=k, omega=omega)
         axis_kw = dict(
             growth=_CROSSING_GROWTH,
@@ -6347,6 +6387,55 @@ class RazorSolver(
                 R = restrict.basis_rows
                 _ix_accumulate(Z, z_of[R], cols, charges[R])
             del charges
+
+    def _crossing_cheb_terms(self, geom, k, Z, z_of):
+        """`crossing_cheb` (on by default): the cross blocks and node charges at k
+        from the C++ fill's table route (`razor_crossing_cheb`), added into Z
+        in place, so this fill's matrix is the nec5-razor2p executable's bit
+        for bit. False, and Z untouched, for this route's own cross terms under
+        its own levers: off, a restricted fill (`z_of`), the Gauss path rule
+        ("path-rule": the table route tests on NEC-5's), a front the C++ route
+        does not build as this fill's or refuses ("front-refused": a bundle,
+        say), a jacketed wire ("insulated": the C++ front carries no
+        jacket), a fill under the size scope ("small", decided in the C++
+        route, `ni_eval::crossing_cheb_in_scope`), or a deck that declines
+        the table ("declined"). `_CROSSING_CHEB_ROUTE` counts which."""
+        if not getattr(self, "_crossing_cheb", False):
+            return False
+        if z_of is not None:
+            why = "restricted"
+        elif not self.nec5_quadrature:
+            # The C++ route tests on NEC-5's two-point path rule (its
+            # `crossing_path_axis`: one point per wing, at the centroid), the
+            # only rule its front builds. Under the Gauss path rule
+            # (`nec5_quadrature=False`, the default) its cross blocks would
+            # sit beside in-medium blocks tested another way: Zin moved
+            # 4.6e-3 on crossing_deck(1), 1.5e-2 on a vertical into a rod.
+            why = "path-rule"
+        elif not hasattr(_acc, "crossing_cheb_1173"):
+            why = "no-kernel"
+        elif self.insulation_radius is not None and np.any(
+            np.isfinite(self.insulation_radius)
+        ):
+            # The C++ front is built from `_cxx_kwargs`, which carry no
+            # jacket, so its table would fill a jacketed wire's cross terms
+            # bare (2 ohm on test_jacket_in_soil_1154's hub4 at m = 4). The
+            # executables never meet one: the nec5 dialect refuses IS.
+            why = "insulated"
+        else:
+            why = _acc.razor_crossing_cheb(
+                self._cxx_kwargs,
+                float(k),
+                Z,
+                np.ascontiguousarray(geom["seg_p0"], dtype=np.float64),
+                np.ascontiguousarray(geom["wing_seg"], dtype=np.int64),
+                bool(_near_interface._FACTORED_COLUMNS.get()),
+                _CHUNK_ELEMS,
+                self._cancel_flag,
+            )
+        route = why or "table"
+        _CROSSING_CHEB_ROUTE[route] = _CROSSING_CHEB_ROUTE.get(route, 0) + 1
+        return route == "table"
 
     def _crossing_anchors_now(self, geom, tents, k, Z, restrict, rows_a, rows_b):
         """The opt-in `crossing_anchors` (`_razor_crossing_core.h`): when it
@@ -6842,21 +6931,41 @@ class RazorSolver(
                 # (momwire#1688): the spike is the pair's own, and one hub
                 # segment of a shallow screen asking for 103 no longer
                 # charges every segment of the fill 103 nodes.
-                keyed = (
-                    _remainder_qp_per_source
-                    if isinstance(remainder, _potential_ground.RemainderBelow)
-                    else _remainder_qp
-                )
+                # Above the plane the order is PER PAIR (momwire#2298): every
+                # pair at the base order, and the pairs the remainder's
+                # per-pair rule lists (the one bs2 lists its Galerkin pairs
+                # by, `_remainder_graded.point_pairs`) on their own rule --
+                # graded panels for a narrow spike. The deck-wide order it
+                # replaced was keyed to the worst pair at c = 1, ~3x short for
+                # the near-singular ones (R1 ~ 2h), and charged every pair.
+                below = isinstance(remainder, _potential_ground.RemainderBelow)
                 rem_fn = remainder.field_windows(
                     (sources["obs_pts"], sources["obs_tans"]),
                     (sources["src_l"], sources["src_r"], sources["src_t"]),
                     n_moment=2,
-                    n_qp=keyed(
-                        sources["obs_pts"],
-                        sources["src_l"],
-                        sources["src_r"],
-                        self.ground_z,
-                        self.n_qp_sommerfeld,
+                    n_qp=(
+                        _remainder_qp_per_source(
+                            sources["obs_pts"],
+                            sources["src_l"],
+                            sources["src_r"],
+                            self.ground_z,
+                            self.n_qp_sommerfeld,
+                        )
+                        if below
+                        else self.n_qp_sommerfeld
+                    ),
+                    **(
+                        {}
+                        if below
+                        else {
+                            "raise_pairs": True,
+                            # each path point is its wing segment's centroid
+                            "observer_segments": _path_segments(
+                                prepared["s_a"],
+                                prepared["s_b"],
+                                sources["obs_pts"].shape[0],
+                            ),
+                        }
                     ),
                 )
 
@@ -7323,6 +7432,12 @@ class RazorSolver(
                         np.stack([s_a[lo:hi], s_b[lo:hi]], axis=1).ravel(),
                         np.stack([sig_a[lo:hi], sig_b[lo:hi]], axis=1).ravel(),
                     )
+                    # the classes are the base order's: the listed pairs take
+                    # their own moments, as the window's own rows do
+                    # (momwire#2298)
+                    raise_rows = getattr(rem_fn, "raise_rows", None)
+                    if raise_rows is not None:
+                        f_q = raise_rows(f_q, lo * n_path)
                     if reuse.mode == 2:
                         ref = rem_fn(lo * n_path, hi * n_path)
                         _reuse_check(

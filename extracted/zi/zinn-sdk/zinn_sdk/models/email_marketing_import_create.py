@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -25,6 +25,7 @@ class EmailMarketingImportCreate:
         attestation (str): How these people agreed to receive the customer's emails.
         contacts (list[EmailMarketingImportRow]):
         source_name (str | Unset):
+        tags (list[str] | Unset): Tags put on every contact in this file (created when new; case-blind).
         channels (list[EmailMarketingImportCreateChannelsItem] | Unset): What these people agreed to receive. Consent is
             recorded per channel; SMS and WhatsApp consent is only recorded for contacts with a phone number. Defaults to
             email.
@@ -34,6 +35,7 @@ class EmailMarketingImportCreate:
     attestation: str
     contacts: list[EmailMarketingImportRow]
     source_name: str | Unset = UNSET
+    tags: list[str] | Unset = UNSET
     channels: list[EmailMarketingImportCreateChannelsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -48,6 +50,10 @@ class EmailMarketingImportCreate:
             contacts.append(contacts_item)
 
         source_name = self.source_name
+
+        tags: list[str] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags
 
         channels: list[str] | Unset = UNSET
         if not isinstance(self.channels, Unset):
@@ -67,6 +73,8 @@ class EmailMarketingImportCreate:
         )
         if source_name is not UNSET:
             field_dict["source_name"] = source_name
+        if tags is not UNSET:
+            field_dict["tags"] = tags
         if channels is not UNSET:
             field_dict["channels"] = channels
 
@@ -90,6 +98,8 @@ class EmailMarketingImportCreate:
 
         source_name = d.pop("source_name", UNSET)
 
+        tags = cast(list[str], d.pop("tags", UNSET))
+
         _channels = d.pop("channels", UNSET)
         channels: list[EmailMarketingImportCreateChannelsItem] | Unset = UNSET
         if _channels is not UNSET:
@@ -104,6 +114,7 @@ class EmailMarketingImportCreate:
             attestation=attestation,
             contacts=contacts,
             source_name=source_name,
+            tags=tags,
             channels=channels,
         )
 

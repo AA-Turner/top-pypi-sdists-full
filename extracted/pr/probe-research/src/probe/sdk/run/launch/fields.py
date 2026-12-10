@@ -31,11 +31,15 @@ class LaunchFields:
         return out
 
     def add(self, run: Any, fields: dict[str, Any] | None = None, errors: list[str] | None = None) -> None:
-        """Keep ``fields`` and ``errors`` and PATCH the run's launch block with them. Never raises."""
+        """Keep ``fields`` and ``errors`` and PATCH the run's launch block with them. A handle that never read its
+        row's metadata (a deferred `probe exec` child's, `Run._is_row_unread`) keeps them and sends nothing: the PATCH
+        replaces metadata, so it would wipe its launcher's (review of #6926 F3). Never raises."""
         try:
             with self.lock:
                 self._fields.update(fields or {})
                 self._errors.extend(errors or [])
+                if getattr(run, "_is_row_unread", False):
+                    return
                 data = getattr(run, "_data", None) or {}
                 metadata = dict(data.get("metadata") or {})
                 base = self.last_block if self.last_block is not None else (metadata.get("launch") or {})

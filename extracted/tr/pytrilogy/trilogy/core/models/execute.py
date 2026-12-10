@@ -752,8 +752,16 @@ class CTE:
         if len(sources) > 1 and self.inner_join_key_sources(concept.address) >= set(
             sources
         ):
-            sources = sorted(sources)[:1]
+            sources = sorted(sources, key=self._plan_of)[:1]
         return [(concept, source) for source in sources]
+
+    def _plan_of(self, source: str) -> str:
+        """The plan a source name stands for: a parent CTE's name is drawn
+        from the session's name map, so choosing by it follows history."""
+        for parent in self.parent_ctes:
+            if parent.name == source:
+                return parent.source.identifier
+        return source
 
     def _preserved_own_read(
         self, concept: BuildConcept, reads: list[tuple[BuildConcept, str]]
@@ -1475,17 +1483,21 @@ def coalesced_key_groups(
 
 
 def preserved_key_pairs(
-    pairs: Iterable[PairT], padded: set[str], source: Callable[[PairT], str]
+    pairs: Iterable[PairT],
+    padded: set[str],
+    source: Callable[[PairT], str],
+    rank: Callable[[PairT], str] | None = None,
 ) -> list[PairT]:
     """Each coalesced key read off one side no earlier join pads, which equals
-    the key on every row; with every side padded the coalesce IS the key."""
+    the key on every row; with every side padded the coalesce IS the key.
+    The side kept is the least by `rank`, by default its `source`."""
     out: list[PairT] = []
     for group in coalesced_key_groups(pairs, source):
         preserved = [pair for pair in group if source(pair) not in padded]
         if len(group) == 1 or not preserved:
             out.extend(group)
             continue
-        out.append(min(preserved, key=source))
+        out.append(min(preserved, key=rank or source))
     return out
 
 
@@ -2961,39 +2973,6 @@ def merge_ctes(ctes: list[CTE | UnionCTE]) -> UniqueList[CTE | UnionCTE]:
             final_ctes_dict[cte.name] = final_ctes_dict[cte.name] + cte
 
     return assume_unique(list(final_ctes_dict.values()))
-
-
-def _collect_datasource_addresses(
-    source: QueryDatasource,
-    seen_sources: set[int],
-    found: dict[tuple[str, str, str], Address],
-) -> None:
-    if id(source) in seen_sources:
-        return
-    seen_sources.add(id(source))
-    for datasource in source.datasources:
-        if isinstance(datasource, QueryDatasource):
-            _collect_datasource_addresses(datasource, seen_sources, found)
-        elif isinstance(datasource.address, Address):
-            address = datasource.address
-            key = (address.location, address.type.value, address.source_args)
-            found.setdefault(key, address)
-
-
-def collect_source_addresses(ctes: Sequence[CTE | UnionCTE]) -> list[Address]:
-    """Every distinct leaf datasource address a set of CTEs reads from.
-
-    Used to give the dialect a chance to materialize sources the generated SQL
-    can only reference by name (see ``BaseDialect.prepare_sources``).
-    """
-    found: dict[tuple[str, str, str], Address] = {}
-    seen_sources: set[int] = set()
-    for cte in ctes:
-        _collect_datasource_addresses(cte.source, seen_sources, found)
-        if isinstance(cte, CTE):
-            for inlined in cte.inlined_parents:
-                _collect_datasource_addresses(inlined.source, seen_sources, found)
-    return list(found.values())
 
 
 @dataclass

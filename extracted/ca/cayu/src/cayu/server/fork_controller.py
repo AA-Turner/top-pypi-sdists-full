@@ -32,17 +32,25 @@ from cayu._validation import (
 from cayu.applications import CayuApp
 from cayu.approvals.actors import ResolutionActor, ResolutionActorSource
 from cayu.budgets.base import BudgetLimit, BudgetReservation
+from cayu.budgets.pricing import PriceBook, load_price_book
 from cayu.events import EventType
 from cayu.fork_controllers import (
     FORK_CONTROLLER_READ_DEFAULT_BYTES,
     FORK_CONTROLLER_READ_MAX_BYTES,
+    ForkCapPricing,
     ForkController,
     ForkControllerAccess,
     ForkControllerDenied,
     ForkControllerEnrollment,
     ForkControllerMode,
+    gateway_fork_cap_pricing,
 )
-from cayu.runtime.execution_profiles import ExecutionProfileAdoptionRejected
+from cayu.providers.gateway import GatewayPrices, GatewayProvider
+from cayu.runtime.execution_profiles import (
+    ExecutionProfileAdoptionRejected,
+    ExecutionProfileMigrationRequired,
+    ExecutionProfileMismatchError,
+)
 from cayu.server._bearer_digests import (
     BEARER_CREDENTIAL,
     TOKEN_SHA256_HEX,
@@ -70,7 +78,7 @@ from cayu.server.routes import (
 from cayu.sessions._correlation import CORRELATION_FIELDS
 from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.event_queries import EventOrder, EventQuery, EventQueryResultTooLarge
-from cayu.sessions.forks import ForkRequestConflict
+from cayu.sessions.forks import ForkRefusalReason, ForkRefused, ForkRequestConflict
 from cayu.sessions.queries import SessionOrder, SessionQuery
 from cayu.sessions.records import EventRecord, SessionStatus
 from cayu.sessions.requests import ForkSessionRequest, ResumeRequest
@@ -229,6 +237,85 @@ def _token_mapping(raw: str, source_name: str) -> dict[str, str]:
     return value
 
 
+# Each refusal's status and message are fixed here, never taken from the
+# exception, whose text may name private ids. 409: the source's state stops the
+# request and may change. 422: the request cannot work as asked.
+_FORK_REFUSALS: dict[ForkRefusalReason, tuple[int, str]] = {
+    ForkRefusalReason.SOURCE_NOT_SETTLED: (
+        409,
+        "The source is still running; fork it once it is completed, failed or interrupted.",
+    ),
+    ForkRefusalReason.SOURCE_AWAITING_APPROVAL: (
+        409,
+        "The source is waiting on a tool approval; it can be forked once that is resolved.",
+    ),
+    ForkRefusalReason.SOURCE_AWAITING_USER_INPUT: (
+        409,
+        "The source is waiting on user input; it can be forked once that is answered.",
+    ),
+    ForkRefusalReason.SOURCE_PENDING_TOOL_ROUND: (
+        409,
+        "The source has a pending tool round; it can be forked once it is resumed or recovered.",
+    ),
+    ForkRefusalReason.SOURCE_OPERATION_IN_PROGRESS: (
+        409,
+        "An operation is still in progress on the source; retry once it finishes.",
+    ),
+    ForkRefusalReason.SOURCE_NEEDS_RECOVERY: (
+        409,
+        "The source has an incomplete interruption; it can be forked once it is recovered.",
+    ),
+    ForkRefusalReason.SOURCE_CHECKPOINT_MISSING: (
+        409,
+        "The interrupted source has no checkpoint state to fork from.",
+    ),
+    ForkRefusalReason.SOURCE_INTERRUPTED_NEEDS_CHECKPOINT: (
+        422,
+        "An interrupted source keeps its checkpoint unless the fork starts at a transcript_cursor.",
+    ),
+    ForkRefusalReason.CURSOR_REQUIRES_NO_CHECKPOINT: (
+        422,
+        "A fork with transcript_cursor needs copy_checkpoint set to false.",
+    ),
+    ForkRefusalReason.CURSOR_OUT_OF_RANGE: (
+        422,
+        "transcript_cursor is past the end of the source transcript.",
+    ),
+}
+
+
+def _refused(error: ForkRefused) -> HTTPException:
+    status_code, message = _FORK_REFUSALS[error.reason]
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": error.reason.value, "message": message},
+    )
+
+
+def _profile_mismatch(error: ExecutionProfileMismatchError) -> HTTPException:
+    # Only the component classes are published: the exception's text names the
+    # private session id and the host's code.
+    if isinstance(error, ExecutionProfileMigrationRequired):
+        code = "execution_profile_migration_required"
+        message = "The host requires an execution-profile migration before this session runs."
+    else:
+        code = "execution_profile_mismatch"
+        message = (
+            "The host's execution profile changed since this session last ran, in the "
+            "listed component classes. No work was admitted."
+        )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": code,
+            "message": message,
+            "changed_component_classes": [
+                component.value for component in error.changed_component_classes
+            ],
+        },
+    )
+
+
 async def _stream(events):
     # Admission failures surface before any successful HTTP headers are sent.
     # Details are fixed: an absent session and a foreign one look the same.
@@ -244,6 +331,12 @@ async def _stream(events):
         raise HTTPException(
             status_code=409, detail="The fork's execution profile was not adopted."
         ) from None
+    except ExecutionProfileMismatchError as exc:
+        await events.aclose()
+        raise _profile_mismatch(exc) from None
+    except ForkRefused as exc:
+        await events.aclose()
+        raise _refused(exc) from None
     except ForkRequestConflict:
         await events.aclose()
         raise HTTPException(
@@ -467,12 +560,19 @@ def create_fork_controller_router(
 
     @router.get("/enrollment", response_model=ForkControllerEnrollment)
     async def enrollment(handle: ForkControllerAccess = access_dependency):
+        # Caps that follow live prices report availability at the current prices;
+        # when they can't be read, at the prices they last had.
+        with suppress(ForkControllerDenied):
+            await app._agent_registry.price_fork_controller_caps(handle.controller_name)
         return handle.enrollment()
 
     @router.get("/sources/{session_id}/snapshot")
     async def snapshot(session_id: str, handle: ForkControllerAccess = access_dependency):
         try:
             return await handle.snapshot_source(session_id)
+        except ForkRefused as exc:
+            # Raised only after the source was found in this controller's scope.
+            raise _refused(exc) from None
         except (ForkControllerDenied, KeyError, ValueError):
             # A malformed id is refused exactly like an absent or foreign one.
             raise HTTPException(status_code=403, detail=_DENIED) from None
@@ -655,6 +755,8 @@ _FORK_BUDGET_VARIABLES = (
     FORK_CONTROLLER_FORK_RESERVATION_OUTPUT_TOKENS_VARIABLE,
 )
 FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE = "CAYU_FORK_CONTROLLER_TOTAL_BUDGET_USD"
+FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE = "CAYU_FORK_CONTROLLER_TOTAL_BUDGET_EPOCH"
+FORK_CONTROLLER_PRICE_BOOK_VARIABLE = "CAYU_FORK_CONTROLLER_PRICE_BOOK"
 #: The variables ``fork_controller_from_environment`` reads, all reserved for it.
 FORK_CONTROLLER_ENVIRONMENT_VARIABLES = (
     FORK_CONTROLLER_NAME_VARIABLE,
@@ -665,6 +767,8 @@ FORK_CONTROLLER_ENVIRONMENT_VARIABLES = (
     FORK_CONTROLLER_ALLOW_MODEL_RUNS_VARIABLE,
     *_FORK_BUDGET_VARIABLES,
     FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE,
+    FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE,
+    FORK_CONTROLLER_PRICE_BOOK_VARIABLE,
 )
 #: A controller enrolled from the environment acts as ``fork-controller:<name>``.
 ENVIRONMENT_FORK_CONTROLLER_SUBJECT_PREFIX = "fork-controller:"
@@ -692,11 +796,41 @@ def _environment_names(raw: str, variable: str, *, allow_empty: bool) -> tuple[s
     return names
 
 
-def _environment_fork_budget_limit(configured: Mapping[str, str]) -> BudgetLimit | None:
+def _environment_price_book(configured: Mapping[str, str]) -> PriceBook | None:
+    """Load the caps' price book from its path, or nothing to keep the bundled book."""
+
+    if FORK_CONTROLLER_PRICE_BOOK_VARIABLE not in configured:
+        return None
+    path = configured[FORK_CONTROLLER_PRICE_BOOK_VARIABLE].strip()
+    if not path:
+        raise ValueError(f"{FORK_CONTROLLER_PRICE_BOOK_VARIABLE} must be a path to a price book.")
+    try:
+        return load_price_book(path)
+    except OSError as exc:
+        raise ValueError(
+            f"{FORK_CONTROLLER_PRICE_BOOK_VARIABLE} cannot be read: {exc.strerror or exc}."
+        ) from None
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"]) or "the file"
+        raise ValueError(
+            f"{FORK_CONTROLLER_PRICE_BOOK_VARIABLE} is not a valid price book: "
+            f"{where}: {first['msg']}."
+        ) from None
+
+
+def _environment_fork_budget_limit(
+    configured: Mapping[str, str], pricing: PriceBook | None
+) -> BudgetLimit | None:
     """Build the per-fork cap from its three variables, or nothing when none is set."""
 
     present = [name for name in _FORK_BUDGET_VARIABLES if name in configured]
     if not present:
+        if pricing is not None:
+            raise ValueError(
+                f"{FORK_CONTROLLER_PRICE_BOOK_VARIABLE} needs the per-fork cap variables, "
+                "whose cap it prices."
+            )
         return None
     if len(present) != len(_FORK_BUDGET_VARIABLES):
         raise ValueError("The per-fork cap needs all of " + ", ".join(_FORK_BUDGET_VARIABLES) + ".")
@@ -712,6 +846,7 @@ def _environment_fork_budget_limit(configured: Mapping[str, str]) -> BudgetLimit
     try:
         return BudgetLimit.usd(
             configured[FORK_CONTROLLER_FORK_BUDGET_USD_VARIABLE].strip(),
+            pricing=pricing,
             reservation=BudgetReservation(max_input_tokens=tokens[0], max_output_tokens=tokens[1]),
         )
     except (TypeError, ValueError) as exc:
@@ -721,7 +856,10 @@ def _environment_fork_budget_limit(configured: Mapping[str, str]) -> BudgetLimit
 def _environment_total_budget_limit(
     configured: Mapping[str, str], fork_budget_limit: BudgetLimit | None
 ) -> BudgetLimit | None:
-    """Build the controller total from its variable, sharing the per-fork cap's reservation."""
+    """Build the controller total from its variable, sharing the per-fork cap's reservation.
+
+    It shares the per-fork cap's price book too, so both caps price a model alike.
+    """
 
     if FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE not in configured:
         return None
@@ -733,10 +871,24 @@ def _environment_total_budget_limit(
     try:
         return BudgetLimit.usd(
             configured[FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE].strip(),
+            pricing=fork_budget_limit.pricing,
             reservation=fork_budget_limit.reservation,
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"The controller total is invalid: {exc}") from None
+
+
+def _environment_total_budget_epoch(configured: Mapping[str, str]) -> str | None:
+    """Read the total's epoch, which names the ledger the total charges."""
+
+    if FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE not in configured:
+        return None
+    if FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE not in configured:
+        raise ValueError(
+            f"{FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE} needs "
+            f"{FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE}, the total whose ledger it names."
+        )
+    return configured[FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE].strip()
 
 
 def fork_controller_from_environment(
@@ -751,10 +903,19 @@ def fork_controller_from_environment(
     ``_HOST_TOOLS`` (comma-separated, default none) and ``_ALLOW_MODEL_RUNS``
     (``true`` or ``false``, default ``false``) are optional. ``_ALLOW_MODEL_RUNS=true``
     needs the per-fork cap: ``_FORK_BUDGET_USD`` and the reservation's
-    ``_FORK_RESERVATION_INPUT_TOKENS`` and ``_FORK_RESERVATION_OUTPUT_TOKENS``,
-    priced with Cayu's bundled price book. ``_TOTAL_BUDGET_USD`` optionally caps
-    what all of the controller's forks spend together; it needs the per-fork
-    cap and shares its reservation. The controller acts
+    ``_FORK_RESERVATION_INPUT_TOKENS`` and ``_FORK_RESERVATION_OUTPUT_TOKENS``.
+    The caps are priced with Cayu's bundled price book, or with the book at the
+    path ``_PRICE_BOOK`` names (a JSON file ``load_price_book`` reads, such as
+    one ``dump_price_book`` wrote), which needs the per-fork cap. Without
+    ``_PRICE_BOOK``, ``environment_fork_controller_router`` adds the live
+    prices of any Cayu Gateway the controller's agents run on. A model the
+    book does not price, under its provider's billing name or registered name,
+    stops the fork, and the enrollment reports its agent ``model_unpriced``.
+    ``_TOTAL_BUDGET_USD`` optionally caps what all of the controller's forks
+    spend together; it needs the per-fork cap and shares its reservation and
+    price book. ``_TOTAL_BUDGET_EPOCH`` optionally names the period the total
+    is for: each epoch charges its own ledger, so a new epoch starts the total
+    from nothing. It needs ``_TOTAL_BUDGET_USD``. The controller acts
     as subject ``fork-controller:<name>``. Any malformed or partial
     configuration raises, and errors never include digests. ``environ``
     replaces ``os.environ``.
@@ -792,7 +953,9 @@ def fork_controller_from_environment(
     if mode not in {item.value for item in ForkControllerMode}:
         raise ValueError(f"{FORK_CONTROLLER_MODE_VARIABLE} must be 'observe'.")
     try:
-        fork_budget_limit = _environment_fork_budget_limit(configured)
+        fork_budget_limit = _environment_fork_budget_limit(
+            configured, _environment_price_book(configured)
+        )
         controller = ForkController(
             name=name,
             subjects=(ENVIRONMENT_FORK_CONTROLLER_SUBJECT_PREFIX + name,),
@@ -802,6 +965,7 @@ def fork_controller_from_environment(
             allow_model_runs=allow_model_runs == "true",
             fork_budget_limit=fork_budget_limit,
             total_budget_limit=_environment_total_budget_limit(configured, fork_budget_limit),
+            total_budget_epoch=_environment_total_budget_epoch(configured),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"The CAYU_FORK_CONTROLLER_* enrollment is invalid: {exc}") from None
@@ -818,6 +982,53 @@ def fork_controller_from_environment(
     return EnvironmentForkController(controller=controller, authenticate=authenticate)
 
 
+def _environment_gateway_cap_pricing(
+    app: CayuApp, controller: ForkController
+) -> ForkCapPricing | None:
+    """Price the controller's caps from every Cayu Gateway provider the app registers.
+
+    Every registered Gateway counts, not only the ones the agents' current
+    models resolve to: a fork keeps the provider and model it started with, so
+    after a model slot moves an agent off the Gateway, or after a restart under a
+    new binding, the forks already on the Gateway still need its prices. The
+    providers are listed each time the caps are priced, so one registered later,
+    or a slot read after the router is built, counts from then on. A Gateway
+    once seen is never dropped; a Gateway registered again under the same name
+    replaces the one it replaced. Without any Gateway the caps keep their own book.
+    """
+
+    limit = controller.fork_budget_limit
+    if limit is None:
+        return None
+    base = limit.pricing
+    # Each Gateway's catalog reader by provider name, kept with the provider it reads.
+    known: dict[str, tuple[GatewayProvider, GatewayPrices]] = {}
+    hooks: dict[tuple[tuple[str, int], ...], ForkCapPricing] = {}
+
+    async def pricing() -> PriceBook:
+        for name in app.list_providers():
+            try:
+                provider = app.get_provider(name)
+            except (LookupError, RuntimeError, ValueError):
+                continue
+            if not isinstance(provider, GatewayProvider):
+                continue
+            seen = known.get(name)
+            if seen is None or seen[0] is not provider:
+                known[name] = (provider, GatewayPrices(provider))
+        if not known:
+            return base
+        key = tuple((name, id(known[name][0])) for name in sorted(known))
+        hook = hooks.get(key)
+        if hook is None:
+            hook = gateway_fork_cap_pricing((known[name][1] for name in sorted(known)), base=base)
+            hooks.clear()
+            hooks[key] = hook
+        return await hook()
+
+    return pricing
+
+
 def environment_fork_controller_router(
     app: CayuApp,
     *,
@@ -827,9 +1038,14 @@ def environment_fork_controller_router(
     """Enroll the environment's fork controller on ``app`` and return its router.
 
     Returns ``None`` when the environment names no controller. The application's
-    agents must already be registered. Calling it again with the same
-    configuration reuses the enrollment; a controller enrolled in code under the
-    same name with a different enrollment is a conflict.
+    agents must already be registered. When the controller has caps and no
+    ``CAYU_FORK_CONTROLLER_PRICE_BOOK``, the caps are priced from the catalog of
+    every Cayu Gateway provider the app registers as it refreshes
+    (``gateway_fork_cap_pricing``), added to the bundled book. The providers are
+    listed each time the caps are priced, so forks keep their Gateway's prices
+    after a model slot moves an agent elsewhere. Calling
+    it again with the same configuration reuses the enrollment; a controller
+    enrolled in code under the same name with a different enrollment is a conflict.
     """
 
     configured = fork_controller_from_environment(environ)
@@ -841,8 +1057,12 @@ def environment_fork_controller_router(
     except KeyError:
         existing = None
     if existing is None:
+        source: Mapping[str, str] = os.environ if environ is None else environ
+        cap_pricing = None
+        if FORK_CONTROLLER_PRICE_BOOK_VARIABLE not in source:
+            cap_pricing = _environment_gateway_cap_pricing(app, controller)
         try:
-            app.enroll_fork_controller(controller)
+            app.enroll_fork_controller(controller, cap_pricing=cap_pricing)
         except (KeyError, ValueError) as exc:
             raise ValueError(
                 f"The fork controller named by {FORK_CONTROLLER_NAME_VARIABLE} cannot be "
@@ -867,8 +1087,10 @@ __all__ = [
     "FORK_CONTROLLER_HOST_TOOLS_VARIABLE",
     "FORK_CONTROLLER_MODE_VARIABLE",
     "FORK_CONTROLLER_NAME_VARIABLE",
+    "FORK_CONTROLLER_PRICE_BOOK_VARIABLE",
     "FORK_CONTROLLER_TOKENS_VARIABLE",
     "FORK_CONTROLLER_TOKEN_SHA256_VARIABLE",
+    "FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE",
     "FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE",
     "EnvironmentForkController",
     "ForkControllerBearerAuth",

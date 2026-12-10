@@ -1530,6 +1530,22 @@ class RecallEngine:
         return bounded_result
 
 
+async def _record_hits(namespace: str, result: KnowledgeSearchResult) -> None:
+    """Record the entries and exact revisions one recall search returned.
+
+    A search shows the model nothing by itself: automatic recall records what it admitted
+    into the context as a lookup of its own, and an application showing these results
+    some other way records what it showed with ``record_knowledge_lookup(shown=...)``.
+    """
+
+    await record_knowledge_lookup(
+        namespace,
+        tuple(hit.entry.id for hit in result.hits),
+        revisions=tuple(hit.entry.revision for hit in result.hits),
+        shown=(),
+    )
+
+
 class KnowledgeRecallSource(RecallSource):
     """Revision-exact lexical and optional semantic lanes from one KnowledgeStore."""
 
@@ -1620,7 +1636,7 @@ class KnowledgeRecallSource(RecallSource):
     ) -> KnowledgeSearchResult:
         # All source variants (ordinary, frontier and exact revision) pass here.
         result = await self._search_store(query, access_scope=access_scope)
-        await record_knowledge_lookup(query.namespace, tuple(hit.entry.id for hit in result.hits))
+        await _record_hits(query.namespace, result)
         return result
 
     async def _inspect_lineage_store(
@@ -1670,9 +1686,7 @@ class KnowledgeRecallSource(RecallSource):
                     return None, "semantic_failed"
                 # Persistence is outside the search timeout: recording a lookup
                 # must not turn an already successful search into a timeout.
-                await record_knowledge_lookup(
-                    semantic_query.namespace, tuple(hit.entry.id for hit in result.hits)
-                )
+                await _record_hits(semantic_query.namespace, result)
                 return result, None
 
             semantic_task = asyncio.create_task(

@@ -3,8 +3,9 @@ from pathlib import Path
 
 import numpy as np
 
-from suitesparse_graphblas import __version__, check_status, ffi, lib
+from suitesparse_graphblas import __version__, check_status, ffi, lib, supports_complex
 from suitesparse_graphblas.api import matrix
+from suitesparse_graphblas.exceptions import InvalidObject
 from suitesparse_graphblas.utils import empty, give_buffer
 
 GRB_HEADER_LEN = 512
@@ -42,8 +43,6 @@ _ss_typecodes = {
     lib.GrB_UINT64: 8,
     lib.GrB_FP32: 9,
     lib.GrB_FP64: 10,
-    lib.GxB_FC32: 11,
-    lib.GxB_FC64: 12,
 }
 
 _ss_typenames = {
@@ -58,11 +57,20 @@ _ss_typenames = {
     lib.GrB_UINT64: "GrB_UINT64",
     lib.GrB_FP32: "GrB_FP32",
     lib.GrB_FP64: "GrB_FP64",
-    lib.GxB_FC32: "GxB_FC32",
-    lib.GxB_FC64: "GxB_FC64",
 }
 
+if supports_complex():
+    _ss_typecodes[lib.GxB_FC32] = 11
+    _ss_typecodes[lib.GxB_FC64] = 12
+    _ss_typenames[lib.GxB_FC32] = "GxB_FC32"
+    _ss_typenames[lib.GxB_FC64] = "GxB_FC64"
+
 _ss_codetypes = {v: k for k, v in _ss_typecodes.items()}
+
+
+def _version(code):
+    """The version that ``code`` (``GxB_VERSION(major, minor, sub)``) stands for, as a str."""
+    return f"{code // 1000000}.{code // 1000 % 1000}.{code % 1000}"
 
 
 def binwrite(A, filename, comments=None, opener=Path.open):
@@ -71,6 +79,10 @@ def binwrite(A, filename, comments=None, opener=Path.open):
     ``opener`` opens the file for writing (e.g. ``gzip.open`` to compress it).  To avoid a
     copy, ``A`` is unpacked while it is written and packed again afterwards (even if writing
     fails), so other threads must not use ``A`` meanwhile.
+
+    ``comments`` go at the end of the text header (None leaves an empty line there, as LAGraph
+    does).  They must be ASCII, and short enough that the text header fits in
+    ``GRB_HEADER_LEN`` (512) bytes; otherwise this raises ValueError and writes nothing.
     """
     if isinstance(filename, str):
         filename = Path(filename)
@@ -218,7 +230,7 @@ def binwrite(A, filename, comments=None, opener=Path.open):
         nvec[0] = nrows[0]
         fmt_string = "FULLR"
 
-    else:  # pragma nocover
+    else:  # pragma: no cover (defensive: a materialized matrix is one of the above)
         raise TypeError(f"Unknown Matrix format {format[0]}")
 
     suitesparse_version = (
@@ -227,23 +239,28 @@ def binwrite(A, filename, comments=None, opener=Path.open):
         f"{lib.GxB_IMPLEMENTATION_SUB}"
     )
 
-    vars = dict(  # noqa: C408
-        suitesparse_version=suitesparse_version,
-        user_agent="pygraphblas-" + __version__,
-        nrows=nrows[0],
-        ncols=ncols[0],
-        nvals=nvals[0],
-        nvec=nvec[0],
-        format=fmt_string,
-        size=typesize[0],
-        type=_ss_typenames[matrix_type[0]],
-        iso=int(is_iso[0]),
-        comments=comments,
-    )
-    header_content = header_template.format(**vars)
-    header = f"{header_content: <{GRB_HEADER_LEN}}".encode("ascii")
-
     try:
+        vars = dict(  # noqa: C408
+            suitesparse_version=suitesparse_version,
+            user_agent="pygraphblas-" + __version__,
+            nrows=nrows[0],
+            ncols=ncols[0],
+            nvals=nvals[0],
+            nvec=nvec[0],
+            format=fmt_string,
+            size=typesize[0],
+            type=_ss_typenames[matrix_type[0]],
+            iso=int(is_iso[0]),
+            comments="" if comments is None else comments,
+        )
+        header_content = header_template.format(**vars)
+        header = f"{header_content: <{GRB_HEADER_LEN}}".encode("ascii")
+        if len(header) > GRB_HEADER_LEN:
+            raise ValueError(
+                f"comments are too long: the header would be {len(header)} bytes, "
+                f"and binread reads only the first {GRB_HEADER_LEN}"
+            )
+
         with opener(filename, "wb") as f:
             fwrite = f.write
             fwrite(header)
@@ -377,25 +394,44 @@ def binwrite(A, filename, comments=None, opener=Path.open):
 
         elif by_row and is_full:
             check_status(A, lib.GxB_Matrix_pack_FullR(A[0], Ax, Ax_size[0], is_iso[0], NULL))
-        else:
+        else:  # pragma: no cover (unreachable: the unpacking above raised already)
             raise TypeError("This should never happen")
+
+        # Packing resets these to their defaults, so restore them (in the order `binread` sets
+        # them)
+        matrix.matrix_set_sparsity_control(A, sparsity_control[0])
+        matrix.matrix_set_hyper_switch(A, hyper_switch[0])
+        matrix.matrix_set_bitmap_switch(A, bitmap_switch[0])
 
 
 def binread(filename, opener=Path.open):
     """Read a Matrix from ``filename``, written by ``binwrite``.
 
-    ``opener`` opens the file for reading (e.g. ``gzip.open``).
+    ``opener`` opens the file for reading (e.g. ``gzip.open``).  The file must be from this
+    version of SuiteSparse:GraphBLAS, else this raises ValueError.  GraphBLAS checks the
+    structure of the matrix it holds (its indices, pointers and bitmap), in O(nvec + nvals)
+    time, or O(nrows * ncols) for a bitmap, and this raises InvalidObject if that is
+    invalid.  It doesn't check the values: a GrB_BOOL value of 2, say, is read as it is.
     """
     if isinstance(filename, str):
         filename = Path(filename)
 
     with opener(filename, "rb") as f:
-        fread = f.read
+
+        def fread(nbytes):
+            # A short read would leave `frombuff` pointing past the end of the data
+            data = f.read(nbytes)
+            if len(data) != nbytes:
+                raise EOFError(f"{filename} is truncated")
+            return data
 
         fread(GRB_HEADER_LEN)
         impl = frombuff("uint64_t*", fread(sizeof("uint64_t")))
-
-        assert impl[0] == lib.GxB_IMPLEMENTATION
+        if impl[0] != lib.GxB_IMPLEMENTATION:
+            raise ValueError(
+                f"{filename} is not from binwrite with SuiteSparse:GraphBLAS "
+                f"{_version(lib.GxB_IMPLEMENTATION)}: its version is {_version(impl[0])}"
+            )
 
         format = frombuff("GxB_Format_Value*", fread(sizeof("GxB_Format_Value")))
         sparsity_status = frombuff("int32_t*", fread(sizeof("int32_t")))
@@ -465,7 +501,8 @@ def binread(filename, opener=Path.open):
         read(typesize[0] if is_iso[0] else nx * typesize[0], "void*")  # Ax
 
         with ExitStack() as stack:
-            # The buffers become GraphBLAS's only if the pack succeeds
+            # The buffers become GraphBLAS's only if the pack succeeds, which checks their
+            # sizes; then `A` holds them, and frees them when it is freed, valid or not
             given = [
                 stack.enter_context(give_buffer(array, ctype, copy=False, arena=arena))
                 for array, ctype in buffers
@@ -473,6 +510,16 @@ def binread(filename, opener=Path.open):
             ptrs = [ptr for ptr, _, _ in given]
             sizes = [nbytes for _, nbytes, _ in given]
             check_status(A, pack(A[0], *ptrs, *sizes, is_iso[0], *args, NULL))
+
+        # The pack trusts the content of the buffers, so check that they make a valid matrix
+        # (sorted indices in range, ...).  A pack with GxB_SECURE_IMPORT would check it too, but
+        # when the check fails it frees the matrix, leaving `A` a handle to freed memory.
+        info = lib.GxB_Matrix_fprint(A[0], b"", lib.GxB_SILENT, NULL)
+        if info == lib.GrB_INVALID_OBJECT:
+            raise InvalidObject(
+                f"{filename} does not hold a valid matrix: GxB_Matrix_fprint rejects it"
+            )
+        check_status(A, info)
 
         matrix.matrix_set_sparsity_control(A, sparsity_control[0])
         matrix.matrix_set_hyper_switch(A, hyper_switch[0])

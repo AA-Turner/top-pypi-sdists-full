@@ -160,7 +160,8 @@ class Value:
             network_names = [n for n in NETWORK_DEFINITIONS if
                              NETWORK_DEFINITIONS[n]['currency_code'].upper() == cur_code.upper()]
             if network_names:
-                self.network = Network(network_names[0])
+                if self.network.name not in network_names:
+                    self.network = Network(network_names[0])
                 self.currency = cur_code
             else:
                 for den, symb in NETWORK_DENOMINATORS.items():
@@ -169,7 +170,8 @@ class Value:
                         network_names = [n for n in NETWORK_DEFINITIONS if
                                          NETWORK_DEFINITIONS[n]['currency_code'].upper() == cur_code.upper()]
                         if network_names:
-                            self.network = Network(network_names[0])
+                            if self.network.name not in network_names:
+                                self.network = Network(network_names[0])
                             self.currency = cur_code
                         elif len(cur_code):
                             raise ValueError("Currency symbol not recognised")
@@ -267,7 +269,7 @@ class Value:
         return Value(((self.value / self.denominator) // other), self.denominator, self.network)
 
     def __round__(self, n=0):
-        val = round(self.value / self.denominator, n) * self.denominator
+        val = round(self.value / self.denominator, n)
         return Value(val, self.denominator, self.network)
 
     def __index__(self):
@@ -317,15 +319,16 @@ class Value:
             denominator = self.denominator
         elif denominator == 'auto':
             # First try denominator=1 and smallest denominator (satoshi)
-            if 0.001 <= self.value < 1000:
+            value_abs = abs(self.value)
+            if 0.001 <= value_abs < 1000 or not value_abs:
                 denominator = 1
-            elif 1 <= self.value / self.network.denominator < 1000:
+            elif 1 <= value_abs / self.network.denominator < 1000:
                 denominator = self.network.denominator
             else:  # Try other frequently used denominators
                 for den, symb in NETWORK_DENOMINATORS.items():
                     if symb in ['n', 'fin', 'da', 'c', 'd', 'h']:
                         continue
-                    if 1 <= self.value / den < 1000:
+                    if 1 <= value_abs / den < 1000:
                         denominator = den
         elif isinstance(denominator, str):
             dens = [den for den, symb in NETWORK_DENOMINATORS.items() if symb == denominator[:len(symb)] and len(symb)]

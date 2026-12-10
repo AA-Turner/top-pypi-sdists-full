@@ -313,6 +313,22 @@ def _in_project(row: dict, project_id: str) -> bool:
     return row.get("entity_type") == EntityType.PROJECT and row.get("id") == project_id
 
 
+def get_collapse_key(row: dict) -> Any:
+    """What `collapse="experiment"` dedupes `row` by, or None for a row it keeps as is."""
+    # PROJECT is deduped too: since the experiments-as-subprojects doc-type
+    # retire the server names an experiment by its project address in BOTH
+    # channels, so an exact hit and a semantic hit on one experiment arrive
+    # as two `project` rows with one id. Deduping only EXPERIMENT would
+    # quietly stop collapsing the very thing this collapse is named after.
+    if row.get("entity_type") not in (
+        EntityType.PROJECT,
+        EntityType.EXPERIMENT,
+        EntityType.RUN,
+    ):
+        return None  # never deduped, never dropped
+    return (row.get("entity_type"), row.get("id"))
+
+
 def _collapse_experiments(results: list[dict]) -> list[dict]:
     """``collapse="experiment"``: one hit per experiment id, keeping the
     best-scoring representative's channel provenance.
@@ -329,24 +345,9 @@ def _collapse_experiments(results: list[dict]) -> list[dict]:
     returns them, and then this discarded all of them before the caller ever saw
     one. A search that silently answers a different question than it was asked is
     worse than one that errors."""
-
-    def _key(row: dict) -> Any:
-        # PROJECT is deduped too: since the experiments-as-subprojects doc-type
-        # retire the server names an experiment by its project address in BOTH
-        # channels, so an exact hit and a semantic hit on one experiment arrive
-        # as two `project` rows with one id. Deduping only EXPERIMENT would
-        # quietly stop collapsing the very thing this collapse is named after.
-        if row.get("entity_type") not in (
-            EntityType.PROJECT,
-            EntityType.EXPERIMENT,
-            EntityType.RUN,
-        ):
-            return None  # never deduped, never dropped
-        return (row.get("entity_type"), row.get("id"))
-
     best: dict[Any, dict] = {}
     for row in results:
-        key = _key(row)
+        key = get_collapse_key(row)
         if key is None:
             continue
         kept = best.get(key)
@@ -359,7 +360,7 @@ def _collapse_experiments(results: list[dict]) -> list[dict]:
     emitted: set[Any] = set()
     collapsed: list[dict] = []
     for row in results:
-        key = _key(row)
+        key = get_collapse_key(row)
         if key is None:
             collapsed.append(row)
         elif key not in emitted:

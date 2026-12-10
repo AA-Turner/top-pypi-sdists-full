@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import grpc
 import pytest
 from click.testing import CliRunner
 from rich.console import Console
 
+from beta9.channel import request_metadata
 from beta9.cli import extraclick
 from beta9.cli.machine import (
     _cheapest_offers_by_gpu,
@@ -17,6 +20,7 @@ from beta9.cli.machine import (
 )
 from beta9.cli.machine_format import format_gpu, gpu_inventory_table
 from beta9.clients.gateway import (
+    CreateMachineResponse,
     ListMachinesResponse,
     Machine,
     MachineMetrics,
@@ -25,6 +29,51 @@ from beta9.clients.gateway import (
     PrivatePool,
     ProviderInstance,
 )
+from beta9.config import ConfigContext
+
+
+@pytest.mark.parametrize("port", [443, 50051], ids=["tls", "plaintext"])
+def test_machine_create_sends_enrollment_key_only_over_tls(monkeypatch, port):
+    transport = Mock(spec=grpc.Channel)
+    rpc = transport.unary_unary.return_value.with_call
+    rpc.return_value = (
+        CreateMachineResponse(
+            ok=True, machine=Machine(id="machine-one"), install_command="join-test-machine"
+        ),
+        Mock(),
+    )
+    tls_channel = Mock(return_value=transport)
+    plaintext_channel = Mock(return_value=transport)
+    monkeypatch.setattr(grpc, "secure_channel", tls_channel)
+    monkeypatch.setattr(grpc, "insecure_channel", plaintext_channel)
+    monkeypatch.setattr(
+        extraclick,
+        "get_config_context",
+        lambda _context: ConfigContext(gateway_host="gateway.example", gateway_port=port),
+    )
+    key = "a2" * 32
+    monkeypatch.setenv("BETA9_MACHINE_ENROLLMENT_KEY", key)
+    original_metadata = request_metadata.get()
+
+    result = CliRunner().invoke(management, ["create", "--pool", "test-pool"])
+
+    if port == 443:
+        tls_channel.assert_called_once()
+        plaintext_channel.assert_not_called()
+        assert result.exit_code == 0, result.output
+        rpc.assert_called_once()
+        assert rpc.call_args.args[0].pool_name == "test-pool"
+        assert dict(rpc.call_args.kwargs["metadata"])["x-beta9-machine-enrollment-key"] == key
+        assert "join-test-machine" in result.output
+    else:
+        plaintext_channel.assert_called_once()
+        tls_channel.assert_not_called()
+        transport.unary_unary.assert_not_called()
+        assert result.exit_code != 0
+        assert "TLS" in result.output
+
+    assert request_metadata.get() == original_metadata
+    assert key not in result.output
 
 
 def _render(renderables) -> str:
@@ -358,3 +407,33 @@ def test_machine_reserve_says_which_offers_there_are_none_of(offer_service, monk
 
     assert "No spot offers currently available for H100." in result.output
     assert not offer_service().launches
+
+
+@pytest.mark.parametrize("pricing, max_price", [("on_demand", "0.60"), ("spot", "0.15")])
+def test_machine_reserve_reserves_offers_at_max_price(offer_service, pricing, max_price):
+    result = CliRunner().invoke(
+        management,
+        ["reserve", "--gpu", "A6000", "--yes", "--pricing", pricing, "--max-price", max_price],
+    )
+
+    assert result.exit_code == 0, result.output
+    (launch,) = offer_service().launches
+    assert launch.pool.offer_id == "a6000"
+
+
+def test_machine_reserve_says_there_are_no_offers_at_max_price(offer_service):
+    result = CliRunner().invoke(
+        management,
+        ["reserve", "--gpu", "A6000", "--yes", "--pricing", "spot", "--max-price", "0.10"],
+    )
+
+    assert "No spot offers currently available for A6000 at or under $0.10/hr." in result.output
+    assert not offer_service().launches
+
+
+@pytest.mark.parametrize("max_price", ["0", "-1"])
+def test_machine_reserve_rejects_max_price_that_is_not_positive(offer_service, max_price):
+    result = CliRunner().invoke(management, ["reserve", "--gpu", "A6000", "--max-price", max_price])
+
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output

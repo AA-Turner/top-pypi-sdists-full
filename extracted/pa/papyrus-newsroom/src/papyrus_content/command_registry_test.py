@@ -15,7 +15,8 @@ from .command_registry import (
     argument_name,
     option_name,
 )
-from .mcp_tools import Principal, StaffReads, list_tools
+from .command_runner import Principal, StaffReads
+from .mcp_tools import list_tools
 from .registered_commands import arguments_from_options, run_registered_command
 
 STAFF_PRINCIPAL = Principal("staff", "someone", is_agent=True)
@@ -157,10 +158,10 @@ def test_running_a_registered_command_calls_the_tool_the_mcp_service_calls(monke
             return {"evidence": []}
 
     import papyrus_content.graphql_authoring as graphql_authoring
-    import papyrus_content.mcp_tools as mcp_tools
+    import papyrus_content.command_runner as command_runner
 
     monkeypatch.setattr(graphql_authoring, "create_authoring_client", lambda *a, **k: (object(), {}))
-    monkeypatch.setattr(mcp_tools, "StaffReads", RecordingStaff)
+    monkeypatch.setattr(command_runner, "StaffReads", RecordingStaff)
     run_registered_command("stories:list-evidence", ["--lineage-id", "story-1", "--limit", "5"])
     assert calls == [{"lineageId": "story-1", "limit": 5}]
     assert '"evidence"' in capsys.readouterr().out
@@ -203,17 +204,17 @@ def test_the_command_line_runs_every_registered_command_as_the_operator(monkeypa
             return {"versions": []}
 
     import papyrus_content.graphql_authoring as graphql_authoring
-    import papyrus_content.mcp_tools as mcp_tools
+    import papyrus_content.command_runner as command_runner
 
     monkeypatch.setattr(graphql_authoring, "create_authoring_client", lambda *a, **k: (object(), {}))
-    monkeypatch.setattr(mcp_tools, "StaffReads", RecordingStaff)
+    monkeypatch.setattr(command_runner, "StaffReads", RecordingStaff)
     run_registered_command("stories:list-versions", ["--lineage-id", "story-1"])
     assert seen == [True]
     assert STAFF_PRINCIPAL.is_operator is False
 
 
 def test_set_stars_always_needs_the_version_and_revision_and_a_rating_from_1_to_5():
-    from .mcp_tools import run_command
+    from .command_runner import run_command
 
     staff = StaffReads(client=object())
     for principal in (STAFF_PRINCIPAL, Principal("staff", "cli", is_operator=True)):
@@ -224,7 +225,7 @@ def test_set_stars_always_needs_the_version_and_revision_and_a_rating_from_1_to_
 
 
 def test_a_rating_dry_run_checks_the_revision_and_sends_nothing():
-    from .mcp_tools import StaleRevision, run_command
+    from .command_runner import StaleRevision, run_command
 
     class Site(StaffReads):
         def _story_current(self, principal, *, lineageId):
@@ -239,7 +240,7 @@ def test_a_rating_dry_run_checks_the_revision_and_sends_nothing():
 
 
 def test_assignments_list_is_story_scoped_for_an_external_principal_and_wide_for_the_operator(monkeypatch):
-    from .mcp_tools import run_command
+    from .command_runner import run_command
 
     with pytest.raises(ValueError, match="Missing required"):
         run_command(STAFF_PRINCIPAL, "assignments list", {}, staff=StaffReads(client=object()))
@@ -256,7 +257,7 @@ def test_assignments_list_is_story_scoped_for_an_external_principal_and_wide_for
 
 
 def test_reviews_are_subject_scoped_for_an_external_principal_and_wide_for_the_operator(monkeypatch):
-    from .mcp_tools import run_command
+    from .command_runner import run_command
 
     staff = StaffReads(client=object())
     with pytest.raises(ValueError, match="Invalid argument|Missing required|Unknown argument"):
@@ -277,7 +278,7 @@ def test_reviews_are_subject_scoped_for_an_external_principal_and_wide_for_the_o
 
 def test_story_show_gives_every_principal_the_card_with_signals_and_schedule_and_the_operator_the_newsroom_rows(monkeypatch):
     import papyrus_content.story_commands as story_commands
-    from .mcp_tools import run_command
+    from .command_runner import run_command
 
     monkeypatch.setattr(story_commands, "operator_story_show", lambda client, lineage_id, bucket: {"lineageId": lineage_id, "bucket": bucket})
 
@@ -312,15 +313,7 @@ def test_the_commands_that_do_not_run_through_the_shared_handler_are_the_named_e
     assert all(NAMED_EXCEPTIONS_TO_THE_SHARED_HANDLER.values())
 
 
-UNWIRED_TOOL_TABLES_THAT_ONLY_TESTS_AND_DOCS_USE = {
-    "story_signals_mcp.py": "stars and signals tools; not served by the hosted MCP",
-    "page_refresh/mcp.py": "page refresh tools; not served by the hosted MCP",
-    "images/mcp.py": "image tools; not served by the hosted MCP",
-    "images/generate.py": "writes the image tool schema file that images/mcp.py reads",
-}
-
-
-def test_no_mcp_tool_is_defined_outside_the_registry_except_the_shrink_only_list_of_unwired_tables():
+def test_no_mcp_tool_is_defined_outside_the_registry():
     from pathlib import Path
 
     source_root = Path(__file__).resolve().parent
@@ -332,7 +325,7 @@ def test_no_mcp_tool_is_defined_outside_the_registry_except_the_shrink_only_list
         text = path.read_text()
         if re.search(r"^def (\w+_tools|call_\w+_tool)\(", text, re.MULTILINE) or '"inputSchema"' in text:
             defining_tools.add(relative)
-    assert defining_tools <= set(UNWIRED_TOOL_TABLES_THAT_ONLY_TESTS_AND_DOCS_USE), sorted(defining_tools - set(UNWIRED_TOOL_TABLES_THAT_ONLY_TESTS_AND_DOCS_USE))
+    assert defining_tools == set(), sorted(defining_tools)
 
 
 # --- the papyrus grammar (PPY-b46a52) ---------------------------------------------------------------------------------------------------------------
@@ -502,34 +495,9 @@ def test_every_example_guide_and_skill_command_parses():
 
 # --- automation and distribution (PPY-50ce3b) ---------------------------------------------------------------------------------------------------
 
-def _automation_formers():
-    from .grammar import announcements, assignments, monitors, procedures, reviews
 
-    return [former for module in (assignments, procedures, monitors, announcements, reviews) for former in module.FORMER]
-
-
-# --- references, knowledge and editorial operator commands (legacy-routes slice) -----------------------------------------------------------------------------
-def _legacy_slice_formers():
-    """The Formers of the references and knowledge groups and the guidelines entries for the old ``editorial`` words."""
-    from .grammar import guidelines, knowledge, references
-
-    return [*references.FORMER, *knowledge.FORMER, *(former for former in guidelines.FORMER if former.old.split()[0] == "editorial")]
 # --- end references, knowledge and editorial operator commands ---
 
-
-def test_every_former_route_of_the_migrated_groups_points_to_a_verb_that_parses():
-    from .command_grammar import CommandLineError, parse_command
-    from .command_registry import BY_PATH
-
-    formers = [*_automation_formers(), *_legacy_slice_formers()]
-    assert len(formers) >= 70
-    for former in formers:
-        with pytest.raises(CommandLineError) as hint:
-            parse_command(former.old.split(), runnable=lambda verb: True)
-        assert hint.value.code == "unknown_command" and all(f"'{name}'" in hint.value.message for name in former.new), former.old
-        for name in former.new:
-            verb = BY_PATH[tuple(name.split())]
-            assert verb.path == tuple(name.split()), name
 
 
 def test_operator_verbs_name_an_importable_function():
@@ -545,40 +513,7 @@ def test_operator_verbs_name_an_importable_function():
         assert callable(getattr(importlib.import_module(target), name)), verb.words
 
 
-# Files that name a removed command on purpose, and why: the operation table's own sources keep nothing removed (they are regenerated), so they are not listed.
-REMOVED_ROUTE_EXCLUDED = {
-    "docs/releasing.md",                                  # the release-note table says what each removed command became
-    "docs/distinctive-bump-plan.md", "docs/release-5-130-plan.md",   # dated release plans, written for the CLI of that release
-    "src/papyrus/pod/context.py",                         # the generated context a pod carries says "by papyrus pod init"; a pod's copy must match it byte for byte
-    "procedures/newsroom/tests/test_proposals_cli.py",    # a test that maps each removed proposals command to its readers verb
-}
-REMOVED_ROUTE_EXCLUDED_FOLDERS = ("docs/plans/", "features_backend/cli/", "features_backend/fixtures/", "project/")   # plans, the scenarios that type a removed command to see the hint, stored fixtures
-REMOVED_ROUTE_FOLDERS = ("src", "lib", "components", "amplify", "docs", "skills", "infra", "scripts", ".agents", "procedures", "features", "features_backend", ".github", "app", "config")
-REMOVED_ROUTE_FILES = ("AGENTS.md", "README.md", "package.json", "CONTRIBUTING_AGENT.md")
 
-
-def test_no_product_text_names_a_removed_route():
-    from pathlib import Path
-
-    from .command_registry import BY_PATH, FORMER_BY_WORDS
-
-    root = Path(__file__).resolve().parents[2]
-    # Every command word a migrated group removed, from the registry (a word the grammar serves again is not removed). The operation table is regenerated from the grammar words, so it is checked too.
-    routes = sorted({" ".join(words) for words in FORMER_BY_WORDS if words not in BY_PATH}, key=len, reverse=True)
-    pattern = re.compile(r"papyrus(?: --(?:auth|site|backend)(?:=\S+| \S+))* (" + "|".join(re.escape(route) for route in routes) + r")(?![\w-])")
-    suffixes = (".py", ".ts", ".tsx", ".md", ".tac", ".json", ".feature", ".mjs", ".cjs", ".sh", ".yml", ".yaml", ".txt")
-    paths = [path for folder in REMOVED_ROUTE_FOLDERS if (root / folder).is_dir() for path in (root / folder).rglob("*")] + [root / name for name in REMOVED_ROUTE_FILES]
-    found = []
-    for path in paths:
-        relative = path.relative_to(root).as_posix()
-        if (not path.is_file() or path.suffix not in suffixes or relative in REMOVED_ROUTE_EXCLUDED or relative.startswith(REMOVED_ROUTE_EXCLUDED_FOLDERS)
-                or "__pycache__" in relative or "node_modules" in relative or "CHANGELOG" in relative or "/vendor/" in relative or "mermaid" in relative
-                or relative.endswith(("_test.py", ".test.ts", ".test.tsx"))):
-            continue
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-            if pattern.search(line):
-                found.append(f"{relative}:{number}: {line.strip()[:120]}")
-    assert not found, "\n".join(found[:20])
 
 
 # --- images, figures, guidelines and system (PPY-9ee137, PPY-7f1d9e) -------------------------------------------------------------------------------
@@ -613,24 +548,6 @@ def test_every_built_image_and_guideline_operation_has_one_verb_and_unbuilt_ones
         assert name not in VERB_OF
 
 
-def test_every_former_route_is_gone_from_the_cli_and_points_to_existing_words():
-    from papyrus.operator.help_dispatch import route_tree
-    from .command_registry import BY_PATH, FORMER_BY_WORDS
-
-    tree = route_tree()
-    mine = {words: former for words, former in FORMER_BY_WORDS.items() if words[0] in ("images", "figures", "guidelines", "ops") or words[:2] in {("editorial", "check"), ("editorial", "suggest"),
-                                                                                                                                            ("editorial", "check-version"), ("editorial", "languages")}}
-    assert len(mine) >= 60
-    for words, former in mine.items():
-        assert not any(path[:len(words)] == words for path in BY_PATH), former.old
-        for name in former.new:
-            target = tuple(name.split())
-            # A word in a group that is not in the grammar yet (stories, knowledge, messages) is checked when that group moves.
-            assert target in BY_PATH or target[0] not in {"images", "figures", "guidelines", "system", "knowledge", "references"}, (former.old, name)
-    for group in ("ops", "images", "figures", "guidelines"):
-        assert group not in tree
-    assert "editorial" not in tree and "references" not in tree and "knowledge" not in tree   # the references, knowledge and editorial groups are served only by the grammar
-
 
 def test_operator_verbs_keep_every_flag_of_their_old_usage_line():
     from papyrus.operator.command_usage import usage_for_path
@@ -657,28 +574,8 @@ def test_system_read_verbs_are_reads_and_operator_verbs_are_cli_only():
     assert {verb.words for verb in GRAMMAR if verb.noun == "system" and verb.lane == OPERATOR_WRITE} - {verb.words for verb in operators} == {"system search-document rebuild", "system config start-spime-history", "system config set-spime-mode", *ANALYSIS_WRITES}
 
 
-
 # --- the remaining editorial groups (PPY-e509d3) -----------------------------------------------------------------------------------------------------
 
-def test_every_remaining_editorial_former_points_to_a_verb():
-    from papyrus.operator.help_dispatch import route_tree
-    from .command_registry import BY_PATH, FORMER_BY_WORDS, GROUPS_BY_NAME
-
-    first_words = {"ratings", "items", "ideas", "proposals", "reader", "sections", "messages", "home-page", "batch", "publication", "videos"}
-    old_groups = {"ratings", "items", "proposals", "reader", "sections", "messages", "home-page", "batch", "publication"}
-    mine = {words: former for words, former in FORMER_BY_WORDS.items() if words[0] in first_words and words not in {("videos", "render")}}
-    assert len(mine) >= 50
-    tree = route_tree()
-    for words, former in mine.items():
-        assert not any(path[:len(words)] == words for path in BY_PATH), former.old
-        assert all(tuple(name.split()) in BY_PATH for name in former.new), former.old
-        assert former.new or former.note, former.old
-    assert not old_groups & set(tree) and not old_groups & {verb.noun for verb in BY_PATH.values()}
-    for group in ("ideas", "editions", "videos", "readers"):
-        assert group not in tree and group in GROUPS_BY_NAME
-    from . import cli as content_cli
-
-    assert not {route for route in content_cli.PORTED_COMMANDS if route.split(":")[0] in old_groups | {"ideas", "editions", "videos", "newsroom"}}
 
 # --- the stories group (PPY-617c64, PPY-802c06) ------------------------------------------------------------------------------------------------------
 
@@ -698,7 +595,7 @@ def test_new_story_commands_are_signed_in_writes_or_operation_rows():
 
 def test_a_story_command_cannot_be_called_by_its_old_tool_name():
     from features_backend.fixtures.tool_session import call_tool
-    from .mcp_tools import ToolForbidden
+    from .command_runner import ToolForbidden
 
     staff = StaffReads(client=object())
     with pytest.raises(ToolForbidden, match="papyrus and papyrus_write"):
@@ -732,41 +629,7 @@ def test_clear_rating_is_an_editorial_write_that_quotes_the_version_and_revision
     verb = BY_PATH[("stories", "clear-rating")]
     assert verb.lane == EDITORIAL and verb.access == "write"
     assert set(verb.command.schema_for(False)["required"]) == {"lineageId", "expectedCurrentVersionId", "expectedRevision"}
-# --- references, knowledge and editorial operator commands (legacy-routes slice) -----------------------------------------------------------------------------
-# The second words the old dispatch served for references and knowledge until this slice moved them (now grammar/references.py and grammar/knowledge.py).
-OLD_REFERENCES_ROUTES = (
-    "register", "link", "check-links", "request-delegation", "capture-transcripts", "repair-titles", "capture-thumbnails",
-    "curate-recent", "summaries", "summarize", "summarize-batch", "summary-cleanup-legacy", "quality", "title-subtitle",
-    "accept-linked", "audit", "auto-accept", "auto-section", "backfill-corpus-storage-paths", "backfill-feed-keys", "backfill-medium", "backfill-monitor-deliveries",
-    "backfill-public-fields", "backfill-publication-dates", "backfill-reviewed-feed-key", "backfill-vote-details", "backfill-word-index",
-    "create-doi-backfill-assignment", "create-from-catalog", "create-from-catalog-split", "create-identifier-backfill-assignment", "curate", "decide-relevance",
-    "decide-site-sections", "doi-backfill-now", "duplicates", "enrich-images", "execute-doi-backfill", "execute-identifier-backfill", "export-analysis-manifest",
-    "export-relevance-recording", "export-scope-training", "find-discover-citation-led", "find-fetch-pdf-queue", "find-fetch-url-text", "find-resolve-citation-stubs",
-    "freeze-priming-cross-validation", "freeze-priming-held-out", "identifier-backfill-now", "label", "labels", "list-predictions", "make-catalog", "prepare-catalog",
-    "process-accession-now", "process-attach-extracted-text", "process-create-accession-assignments", "process-dedupe-identifiers", "process-extract-text-now",
-    "process-fetch-pdf-queue", "process-fetch-url-text", "process-filter-text", "process-generate-metadata", "process-recount-citation-counts", "process-status",
-    "promote", "prove-priming", "prove-priming-cross-validated", "prove-site-sections", "queue-enrichment", "queue-predictions", "retire-citation-stubs",
-    "retire-junk-suggestions", "review-classification", "review-curation", "suggest-links", "unlabel",
-)
-OLD_KNOWLEDGE_ROUTES = (
-    "ontology", "query", "vector-index", "signals", "topics", "publish-run", "snapshot", "archive", "topic-config", "extract-entities", "cloud-run", "runs",
-    "corpus", "entities", "clusters", "run", "wiki",
-    "concepts import-types", "concepts backfill", "concepts migrate-concept-tags", "concepts label-backfill", "concepts labels", "concepts localize",
-)
 
-
-def test_every_former_legacy_word_has_a_home():
-    """Each old word of the two groups is still a verb (or a sub-noun) under the same words, or has a Former that says where it went, or was retired on purpose."""
-    from .command_registry import BY_PATH, FORMER_BY_WORDS
-
-    assert len(OLD_REFERENCES_ROUTES) == 77 and len(OLD_KNOWLEDGE_ROUTES) == 23
-    for group, words in (("references", OLD_REFERENCES_ROUTES), ("knowledge", OLD_KNOWLEDGE_ROUTES)):
-        for word in words:
-            old = (group, *word.split())
-            at_path = any(path[:len(old)] == old for path in BY_PATH)
-            former = any(key[:len(old)] == old for key in FORMER_BY_WORDS)
-            assert at_path or former, f"papyrus {group} {word} is gone and has no Former"
-    assert FORMER_BY_WORDS[("references", "request-delegation")].new == () and "retired" in FORMER_BY_WORDS[("references", "request-delegation")].note
 
 
 def test_the_operator_commands_of_references_knowledge_and_guidelines_keep_every_flag_of_their_old_usage_line():
@@ -784,16 +647,6 @@ def test_the_operator_commands_of_references_knowledge_and_guidelines_keep_every
 
 
 # --- the named staff tools are gone (step d) ----------------------------------------------------------------------------------------------------------
-
-def test_card_commands_match_cards_ts():
-    from pathlib import Path
-
-    from .mcp_tools import CARD_COMMANDS
-
-    text = (Path(__file__).resolve().parents[2] / "lib" / "mcp" / "cards.ts").read_text(encoding="utf-8")
-    block = re.search(r"export const cardCommands = \[(.*?)\];", text, re.S).group(1)
-    assert tuple(re.findall(r'"([^"]+)"', block)) == CARD_COMMANDS
-
 
 def test_the_argv_the_card_sends_parse_in_the_grammar():
     from .command_grammar import Run, parse_command
@@ -862,3 +715,30 @@ def test_no_route_is_shared_by_two_verbs():
 
 def test_the_handlers_of_the_renamed_routes_are_the_route_with_underscores():
     assert {route: BY_ROUTE[route].handler for route in HANDLERS_NAMED_AFTER_THEIR_ROUTE} == HANDLERS_NAMED_AFTER_THEIR_ROUTE
+
+
+# --- one home for command descriptions (PPY-179669) -----------------------------------------------------------------------------------------------
+
+def test_only_reader_commands_carry_a_description_because_a_staff_commands_text_is_its_verbs():
+    assert [command.route for command in REGISTRY if command.audience == "staff" and command.description] == []
+    assert [command.route for command in REGISTRY if command.audience == "reader" and not command.description] == []
+
+
+def test_the_old_command_line_serves_no_group_the_grammar_owns():
+    from papyrus.operator.help_dispatch import route_tree
+
+    tree = route_tree()
+    for group in ("ops", "images", "figures", "guidelines", "editorial", "references", "knowledge", "ideas", "editions", "videos", "readers"):
+        assert group not in tree
+
+
+def test_the_grammar_keeps_no_table_of_removed_names():
+    import importlib
+    import pkgutil
+
+    from . import command_registry, grammar
+
+    assert not [name for name in dir(command_registry) if "FORMER" in name.upper()]
+    holders = [info.name for info in pkgutil.iter_modules(grammar.__path__)
+               if [name for name in vars(importlib.import_module(f"{grammar.__name__}.{info.name}")) if "FORMER" in name.upper()]]
+    assert holders == []

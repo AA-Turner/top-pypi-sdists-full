@@ -33,14 +33,15 @@ format:
 	uv run ruff format . --exclude "**/generated/**"
 
 check-base-imports:
-	LANGGRAPH_RUNTIME_EDITION=inmem DATABASE_URI=:memory: REDIS_URI=_FAKE uv run python -c "from langgraph_api.config import *; from langgraph_runtime import *"
+	LANGGRAPH_RUNTIME_EDITION=inmem DATABASE_URI=:memory: REDIS_URI=_FAKE uv run python -c "from langgraph_api.config import *; from langgraph_runtime import checkpoint, database, encryption, routes, store"
 
 # test commands
 
-TEST ?= tests/ ../runtime_inmem/tests/
-# Pin rootdir/config to this package. TEST includes ../runtime_inmem/tests/,
-# and in the monorepo that climbs past api/ to the root pyproject.toml which
-# has no [tool.pytest] — dropping pythonpath (e.g. apply_prerelease_version).
+TEST ?= tests/
+# Test servers serve the transcript API, which is off by default.
+export FF_TRANSCRIPT_API ?= true
+# Pin rootdir/config to this package; in the monorepo, pytest would otherwise
+# climb to the root pyproject.toml, which has no [tool.pytest].
 PYTEST_ROOT_ARGS := --rootdir=. -c pyproject.toml
 PYTEST_WORKERS ?= 0
 AUTH_TEST ?= tests/integration_tests/test_custom_auth.py tests/integration_tests/test_auth_mcp.py
@@ -49,7 +50,7 @@ LANGGRAPH_AES_KEY ?= '1234567890123456'
 BG_JOB_TIMEOUT_SECS ?= 86400
 BG_JOB_ISOLATED_LOOPS ?= false
 CRON_SCHEDULER_SLEEP_TIME ?= 0
-RELOAD_ARGS ?= --reload --reload-dir langgraph_api --reload-dir ../runtime_inmem
+RELOAD_ARGS ?= --reload --reload-dir langgraph_api --reload-dir langgraph_runtime
 LANGGRAPH_AUTH_LANGSMITH ?= {"path": "tests/graphs/jwt_auth.py:auth", "allow_langsmith_api_keys": true}
 
 ifdef CI
@@ -200,14 +201,17 @@ test-auth-langsmith-api-keys:
 
 # dev commands
 # Go core runs on the file-backed SQLite that `langgraph dev` uses by default.
-LANGGRAPH_DISABLE_FILE_PERSISTENCE ?= $(if $(filter true True TRUE 1 yes Yes YES,$(FF_INMEM_CORE)),false,true)
+LANGGRAPH_DISABLE_FILE_PERSISTENCE ?= false
 LANGSMITH_TRACING ?= false
+# Sweep thread TTLs every 3 seconds so TTL tests can observe expiry.
+LANGGRAPH_THREAD_TTL_TEST ?= {"sweep_interval_minutes": 0.05}
 
 start:
 	LANGGRAPH_DISABLE_FILE_PERSISTENCE=$(LANGGRAPH_DISABLE_FILE_PERSISTENCE) \
 	LANGGRAPH_WEBHOOKS='$(LANGGRAPH_WEBHOOKS)' \
 	LANGGRAPH_PRIORITY='$(LANGGRAPH_PRIORITY)' \
 	LANGGRAPH_HTTP='$(HTTP_CONFIG)' \
+	LANGGRAPH_THREAD_TTL='$(LANGGRAPH_THREAD_TTL_TEST)' \
 	LANGGRAPH_RUNTIME_EDITION=inmem \
 	LANGGRAPH_AES_KEY='$(LANGGRAPH_AES_KEY)' \
 	N_JOBS_PER_WORKER=10 \
@@ -236,6 +240,7 @@ start-license-oss: start
 start-encrypt:
 	LANGGRAPH_WEBHOOKS='$(LANGGRAPH_WEBHOOKS)' \
 	LANGGRAPH_HTTP='$(HTTP_CONFIG)' \
+	LANGGRAPH_THREAD_TTL='$(LANGGRAPH_THREAD_TTL_TEST)' \
 	LANGGRAPH_RUNTIME_EDITION=inmem \
 	LANGGRAPH_AES_KEY='$(LANGGRAPH_AES_KEY)' \
 	N_JOBS_PER_WORKER=10 \
@@ -318,7 +323,7 @@ define RUN_FASTAPI_JWT_MW_ORDERING
 		--reload \
 		--port 9123 \
 		--reload-dir langgraph_api \
-		--reload-dir ../runtime_inmem \
+		--reload-dir langgraph_runtime \
 		--no-access-log
 endef
 

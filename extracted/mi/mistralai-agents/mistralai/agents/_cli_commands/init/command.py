@@ -39,7 +39,10 @@ def init_command(
         bool,
         typer.Option(
             "--exempt-from-exclude-newer",
-            help="Exempt the SDK from your uv `exclude-newer` cutoff, which would hide a recent release.",
+            help=(
+                "Exempt the SDK and the Mistral packages it installs from your uv `exclude-newer` cutoff, "
+                "which would hide a recent release."
+            ),
         ),
     ] = False,
 ) -> None:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-supervisor
-Version: 1.13.4
+Version: 1.13.5
 Summary: Supervisor operators and configuration for long-running tasks
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-supervisor
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-supervisor

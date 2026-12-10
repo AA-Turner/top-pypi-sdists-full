@@ -56,6 +56,8 @@ NOTICE_STATUSES: tuple[NoticeStatus, ...] = ("open", "acknowledged", "resolved")
 #: Longest notice key, in UTF-8 bytes: an identifier the stores index (primary key) and the
 #: inbox carries in item ids, bounded like the session ids it carries the same way.
 NOTICE_KEY_MAX_BYTES = MAX_SESSION_ID_BYTES
+#: Most key prefixes one ``list_notices_with_prefixes`` call reads.
+MAX_NOTICE_KEY_PREFIXES = 200
 #: Largest stored notice, as compact UTF-8 JSON: one durable record served whole.
 NOTICE_RECORD_MAX_BYTES = DURABLE_EVENT_LIMITS.max_bytes
 #: Ends a field that was cut; it says only what is true of any field cut here.
@@ -160,6 +162,28 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _key_order(key: str) -> bytes:
+    # Every store orders keys by their UTF-8 bytes.
+    return key.encode("utf-8")
+
+
+def _prefix_end(prefix: str) -> str:
+    """The least string above every key that starts with ``prefix``.
+
+    UTF-8 byte order is code point order, so raising the last code point that can be
+    raised (skipping the surrogates, which no key holds) bounds the prefix's run.
+    """
+
+    head = prefix
+    while head:
+        last = ord(head[-1])
+        if last < 0x10FFFF:
+            following = 0xE000 if 0xD800 <= last + 1 <= 0xDFFF else last + 1
+            return head[:-1] + chr(following)
+        head = head[:-1]
+    raise ValueError("A key prefix made only of the highest code point has no end.")
+
+
 def _statuses(statuses: Collection[NoticeStatus]) -> tuple[NoticeStatus, ...]:
     chosen = tuple(dict.fromkeys(statuses))
     if not chosen or any(status not in NOTICE_STATUSES for status in chosen):
@@ -212,6 +236,61 @@ class NoticeStore(ABC):
             _statuses(statuses), None if after is None else notice_key(after), limit
         )
 
+    async def _list_prefixed(
+        self,
+        ranges: tuple[tuple[str, str], ...],
+        statuses: tuple[NoticeStatus, ...],
+        after: str | None,
+        limit: int,
+    ) -> list[Notice]:
+        """Notices in ``statuses`` with a key after ``after`` and above the start and below
+        the end of one of ``ranges``, by key.
+
+        This default reads one ``_list`` page per range; the stores Cayu ships override it
+        with one query. Keys come back in order, so a range's first ``limit`` keys after
+        the cursor hold every key of it that can be among the first ``limit`` overall.
+        Ranges may overlap, so each notice is kept once.
+        """
+
+        found: dict[str, Notice] = {}
+        for start, end in ranges:
+            cursor = start if after is None or _key_order(after) < _key_order(start) else after
+            for notice in await self._list(statuses, cursor, limit):
+                if _key_order(notice.key) < _key_order(end):
+                    found[notice.key] = notice
+        return sorted(found.values(), key=lambda notice: _key_order(notice.key))[:limit]
+
+    async def list_notices_with_prefixes(
+        self,
+        prefixes: Collection[str],
+        *,
+        limit: int,
+        statuses: Collection[NoticeStatus] = ("open",),
+        after: str | None = None,
+    ) -> list[Notice]:
+        """One page of notices in ``statuses`` whose key starts with one of ``prefixes``
+        and is longer than it, ordered by key, after the key ``after``.
+
+        The stores Cayu ships read a page in one query, so a caller looking up a few
+        known groups of keys (the flags on the revisions it is about to show, say) makes
+        one read instead of one per group. Page with ``after`` until a page is short.
+        """
+
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive whole number.")
+        if isinstance(prefixes, str):
+            raise TypeError("prefixes must be a collection of key prefixes, not one string.")
+        chosen = tuple(dict.fromkeys(prefixes))
+        if not 1 <= len(chosen) <= MAX_NOTICE_KEY_PREFIXES:
+            raise ValueError(f"prefixes must name 1 to {MAX_NOTICE_KEY_PREFIXES} key prefixes.")
+        for prefix in chosen:
+            if type(prefix) is not str or not prefix:
+                raise ValueError("Each key prefix must be a nonempty string.")
+        ranges = tuple((prefix, _prefix_end(prefix)) for prefix in chosen)
+        return await self._list_prefixed(
+            ranges, _statuses(statuses), None if after is None else notice_key(after), limit
+        )
+
     async def count_notices(self, *, statuses: Collection[NoticeStatus] = ("open",)) -> int:
         return await self._count(_statuses(statuses))
 
@@ -222,18 +301,31 @@ class NoticeStore(ABC):
         *,
         text: str | None = None,
         severity: NoticeSeverity = "warning",
+        reopen: int | None = None,
     ) -> Notice:
-        """Open the notice, or update the open or acknowledged occurrence of it."""
+        """Open the notice, or update the open or acknowledged occurrence of it.
+
+        ``reopen`` names an acknowledged occurrence: while the notice is still that
+        occurrence, raising opens the next one instead of updating it, in the same
+        transaction. So callers that decided at once to ask again open one occurrence.
+        """
 
         key = notice_key(key)
         title = _text(title, "title")
         text = None if text is None else _text(text, "text")
         if severity not in NOTICE_SEVERITIES:
             raise ValueError(f"severity must be one of {', '.join(NOTICE_SEVERITIES)}.")
+        if reopen is not None and (type(reopen) is not int or reopen < 1):
+            raise ValueError("reopen must name an occurrence: a whole number of at least 1.")
 
         def change(current: Notice | None) -> Notice | None:
             now = _now()
-            if current is not None and current.status != "resolved":
+            asked_again = (
+                current is not None
+                and current.status == "acknowledged"
+                and current.occurrence == reopen
+            )
+            if current is not None and current.status != "resolved" and not asked_again:
                 updated = _fitted(
                     current.model_copy(update={"title": title, "text": text, "severity": severity}),
                     _CUTTABLE,
@@ -342,6 +434,7 @@ class InMemoryNoticeStore(NoticeStore):
 
 
 __all__ = [
+    "MAX_NOTICE_KEY_PREFIXES",
     "NOTICE_KEY_MAX_BYTES",
     "NOTICE_RECORD_MAX_BYTES",
     "InMemoryNoticeStore",

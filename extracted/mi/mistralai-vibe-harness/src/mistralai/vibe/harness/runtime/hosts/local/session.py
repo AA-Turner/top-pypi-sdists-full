@@ -33,7 +33,7 @@ from ...completion.config import (
     parse_completion_config,
     response_format_mapper,
 )
-from ...completion.credentials import ProviderCredentialProvider
+from ...completion.credentials import PerProviderCredentials, ProviderCredentialProvider
 from ...completion.metadata import CompletionMetadata
 from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...completion.profile import CompletionWarning, RuntimeWarningSink
@@ -82,7 +82,9 @@ from ...session.journal import SessionJournal
 from ...session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
 from ...session.processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    DEFAULT_PROCESS_WATCHER_POLICY,
     BackgroundNotificationPolicy,
+    ProcessWatcherPolicy,
 )
 from ...session.program_sleep import SleepToolHandler
 from ...session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
@@ -148,13 +150,14 @@ class LocalSessionHost:
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_notice_policy: CompletionNoticePolicy = CompletionNoticePolicy.ALL,
         agents: AgentRuntimeBinding | None = None,
         announce_own_turn: Callable[[str], Awaitable[None]] | None = None,
         catalogue_fetcher_factory: CatalogueFetcherFactory | None = None,
         completion_metadata: CompletionMetadata | None = None,
-        provider_credentials: ProviderCredentialProvider | None = None,
+        provider_credentials: ProviderCredentialProvider | PerProviderCredentials | None = None,
         completion_budget: CompletionBudget | None = None,
         sandbox: SandboxResource | None = None,
         http_transport_pool: HttpTransportPool | None = None,
@@ -166,8 +169,8 @@ class LocalSessionHost:
         self._completion_metadata = completion_metadata
         # None asks the provider's catalogue when the route has one.
         self._catalogue_fetcher_factory = catalogue_fetcher_factory
-        # The Session's own provider credential; without one the provider reads the
-        # environment key.
+        # The Session's provider credential, or one per provider; without one the provider reads
+        # the environment key.
         self._provider_credentials = provider_credentials
         self._journal = journal
         # One journal is one Session, so this sink shows each profile warning once.
@@ -205,6 +208,7 @@ class LocalSessionHost:
         self._wait_policy = wait_policy
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
+        self._process_watcher_policy = process_watcher_policy
         self._completion_policy = completion_policy
         self._agents = agents
         # Told the id of each Turn the Runtime starts with no command from its controller,
@@ -411,6 +415,7 @@ class LocalSessionHost:
             wait_policy=self._wait_policy,
             turn_policy=self._turn_policy,
             notification_policy=self._notification_policy,
+            process_watcher_policy=self._process_watcher_policy,
             config=harness_config,
             initial_history=initial_history or [],
             initial_history_entry_count=initial_history_entry_count,

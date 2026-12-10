@@ -7,7 +7,7 @@ from typing import Protocol, Self
 
 from pydantic import JsonValue
 
-from ...app_server.session.models import EncryptedHistoryEntry
+from ...app_server.session.models import EncryptedHistoryEntry, SessionTokenUsage
 
 NOTICE_KEY_ANNOTATION = "notice_key"
 """The annotation of a Session notice history entry that holds its `shown_notices` key."""
@@ -26,12 +26,15 @@ class _AnnotatedHistoryEntry(Protocol):
 class SessionContinuation:
     """What a new execution of a Session needs to continue it without repeating the earlier one.
 
-    `id_epoch` sets the ids it counts from zero apart from the earlier execution's, and
-    `shown_notices` are the notices the earlier execution already added to history.
+    `id_epoch` sets the ids it counts from zero apart from the earlier execution's,
+    `shown_notices` are the notices the earlier execution already added to history, and
+    `usage` is the Session's usage the earlier execution last reported, which the new one
+    counts on from. None counts from zero.
     """
 
     id_epoch: str
     shown_notices: tuple[str, ...] = ()
+    usage: SessionTokenUsage | None = None
 
     @classmethod
     def from_history(
@@ -39,6 +42,7 @@ class SessionContinuation:
         history: Iterable[_AnnotatedHistoryEntry | EncryptedHistoryEntry],
         *,
         execution_id: str,
+        usage: SessionTokenUsage | None = None,
     ) -> Self:
         """The continuation of the stored `history`, in history order, by `execution_id`.
 
@@ -65,6 +69,7 @@ class SessionContinuation:
         return cls(
             id_epoch=hashlib.sha256(execution_id.encode()).hexdigest()[:12],
             shown_notices=tuple(shown),
+            usage=usage,
         )
 
 

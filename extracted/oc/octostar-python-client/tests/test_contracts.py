@@ -630,9 +630,18 @@ class TestSpecificEndpoints:
     def test_delete_entities_request(self, request_validator, mock_client):
         from octostar.api.workspace_data import delete_entities
 
-        kwargs = delete_entities._get_kwargs(
-            client=mock_client, json_body=["entity-uid-1", "entity-uid-2"]
-        )
+        with pytest.warns(FutureWarning) as warned:
+            kwargs = delete_entities._get_kwargs(
+                client=mock_client, json_body=["entity-uid-1", "entity-uid-2"]
+            )
+        message = str(warned[0].message)
+        for route in (
+            "/api/v2/entities/{os_workspace}/_records",
+            "/api/v2/files/delete",
+            "/api/v2/workspaces/{os_workspace}",
+            '{"ids": [...]}',
+        ):
+            assert route in message
         result = request_validator.validate_request(
             kwargs, expected_path="/api/v1/entities/delete"
         )

@@ -27,9 +27,18 @@ DISTRIBUTION = "mistralai-agents"
 # only keep old pins resolving, and add nothing the other extras and the package do not already install.
 EXTRAS = ("bashkit", "cloud")
 REQUIRES_PYTHON = ">=3.12,<3.15"
-# The packages a user's uv `exclude-newer` cutoff can hide on the day of a release: the SDK, and the
-# harness it pins exactly. Keep this in step with the `mistralai-vibe-harness==` pin in pyproject.toml.
-EXCLUDE_NEWER_EXEMPT = (DISTRIBUTION, "mistralai-vibe-harness")
+# The packages a user's uv `exclude-newer` cutoff can hide on the day of a release: the SDK, the harness
+# it pins exactly, and every other Mistral package the two install, since a release can require one
+# published shortly before it. tests/app/test_cli_init.py fails when this drifts from their requirements.
+EXCLUDE_NEWER_EXEMPT = (
+    DISTRIBUTION,
+    "mistralai-vibe-harness",
+    "mistralai",
+    "mistralai-otel-observability",
+    "mistralai-workflows",
+    "mistralai-workflows-plugins-mistralai",
+    "mistralai-workflows-plugins-triggers",
+)
 
 DOCS_URL = "https://docs.mistral.ai/studio/agents/overview"
 

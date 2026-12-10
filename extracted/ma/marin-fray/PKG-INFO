@@ -1,9 +1,9 @@
 Metadata-Version: 2.5
 Name: marin-fray
-Version: 0.2.448.dev48357010101
+Version: 0.2.458.dev48618594174
 Requires-Python: <3.14,>=3.12
 Requires-Dist: cloudpickle>=3.1.2
 Requires-Dist: humanfriendly>=10.0
-Requires-Dist: marin-rigging==0.2.448.dev48357010101
+Requires-Dist: marin-rigging==0.2.458.dev48618594174
 Provides-Extra: iris
-Requires-Dist: marin-iris==0.2.448.dev48357010101; extra == 'iris'
+Requires-Dist: marin-iris==0.2.458.dev48618594174; extra == 'iris'

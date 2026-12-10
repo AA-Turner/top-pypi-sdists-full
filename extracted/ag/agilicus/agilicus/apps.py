@@ -28,6 +28,8 @@ from .output.table import (
 
 from . import agilicus_api
 from .model_helpers import model_enum_to_list
+from .model_helpers.patch import NO_CHANGE as _NO_CHANGE
+from .model_helpers.patch import diff_model as _diff_model
 from .resource_helpers import standard_page_fields
 
 CONNECTION_MAPPING_OPTS = ("default", "one-to-one")
@@ -44,33 +46,6 @@ def _prepare_for_put(application):
     if "environments" in application:
         for env in application["environments"]:
             env.pop("application_services", None)
-
-
-_NO_CHANGE = object()
-
-
-def _diff_model(before, after):
-    """The smallest merge-patch document that turns ``before`` into ``after``.
-
-    Nested objects merge, so only changed members are emitted; a removed
-    member becomes an explicit null. Lists and scalars are replaced whole.
-    """
-    if isinstance(before, dict) and isinstance(after, dict):
-        patch = {}
-        for key, value in after.items():
-            if key not in before:
-                patch[key] = value
-                continue
-            change = _diff_model(before[key], value)
-            if change is not _NO_CHANGE:
-                patch[key] = change
-        for key in before:
-            if key not in after:
-                patch[key] = None
-        return patch if patch else _NO_CHANGE
-    if before != after:
-        return after
-    return _NO_CHANGE
 
 
 def query(
@@ -1137,6 +1112,9 @@ def add_application_service(
     kwargs.pop("learning_mode_expiry", None)
     diagnostic_mode = kwargs.get("diagnostic_mode")
     kwargs.pop("diagnostic_mode", None)
+    external_network_forwarding_mode = kwargs.pop(
+        "external_network_forwarding_mode", None
+    )
 
     service = agilicus.ApplicationService(
         name=name,
@@ -1152,6 +1130,13 @@ def add_application_service(
         learning_mode_expiry=learning_mode_expiry,
         diagnostic_mode=diagnostic_mode,
     )
+
+    if external_network_forwarding_mode is not None:
+        service.external_network_config = agilicus.ExternalNetworkConfig(
+            forwarding_mode=agilicus.ExternalNetworkForwardingMode(
+                external_network_forwarding_mode
+            )
+        )
 
     return apiclient.app_services_api.create_application_service(service)
 

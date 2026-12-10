@@ -52,6 +52,20 @@ When you are done, you can save one or more of the tables:
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections.abc",
+    "datetime",
+    "io",
+    "numpy",
+    "pandas",
+    "pathlib",
+    "warnings",
+    f"{(__spec__.parent or '').rsplit('.', 1)[0]}",
+    f"{(__spec__.parent or '').rsplit('.', 1)[0]}.pdgid",
+    f"{(__spec__.parent or '').rsplit('.', 1)[0]}.typing",
+    f"{__spec__.parent}.enums",
+}
+
 import datetime as dt
 import os
 import warnings
@@ -247,6 +261,15 @@ def get_from_pdg_extended(
         pdg_table_inv.Latex.str.replace(
             r"^(\\mathrm{|)([a-zA-Z\\][a-zA-Z]*)", r"\1\\overline{\2}", regex=True
         ),
+    )
+    # Deal with diquark names
+    bs = "\\"
+    pdg_table_inv.Latex = pdg_table_inv.Latex.str.replace(
+        r"^\(([duscbt]+)\)(_\{[^}]+\})",
+        lambda m: (  # Can be simplified with Python > 3.11
+            f"({''.join(f'{bs}overline{{{c}}}' for c in m.group(1))}){m.group(2)}"
+        ),
+        regex=True,
     )
     pdg_table_inv.Latex = (
         pdg_table_inv.Latex.str.replace(r"+", r"%", regex=False)

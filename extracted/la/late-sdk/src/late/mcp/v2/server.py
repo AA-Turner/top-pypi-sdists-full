@@ -7,25 +7,40 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.tools import Tool, ToolResult
-from mcp.types import TextContent, ToolAnnotations
+from mcp.types import ToolAnnotations
 from pydantic import Field, PrivateAttr
 
+from late.mcp.api_reads import replaced_v1_reads
 from late.mcp.auth import build_auth_provider
-from late.mcp.middleware import WellFormedOutputMiddleware
-from late.mcp.response_format import format_payload
+from late.mcp.hubspot import (
+    answer_hubspot_instructions,
+    answer_instructions_per_caller,
+)
+from late.mcp.middleware import (
+    ArgumentNamesMiddleware,
+    FeedbackSourceMiddleware,
+    ToolGuidanceMiddleware,
+    WellFormedOutputMiddleware,
+    WellFormedOutputTransform,
+)
+from late.mcp.middleware.feedback_source import with_feedback_source_in_body
 from late.mcp.token_access import (
     HideUnreachableToolsMiddleware,
-    caller_scope,
-    granted_scopes,
-    reaches,
+    allows,
+    caller_access,
 )
-from late.mcp.v2.execute import answer_text, body_of, prepare_request, send
+from late.mcp.v2.execute import answer_of, body_of, prepare_request, send
+from late.mcp.v2.help_tools import HELP_TOOLS, register_help_tools
+from late.mcp.v2.hubspot import HUBSPOT_INSTRUCTIONS, hubspot_surface, hubspot_tools
 from late.mcp.v2.input_schema import (
     InputSchemas,
     tool_name,
     top_level_arguments,
     with_body_fields_folded,
 )
+from late.mcp.v2.operation_tools import OperationToolsTransform
+from late.mcp.v2.resources import register_resources
+from late.mcp.v2.slim import Shape, agent_request, listed_with_agent_defaults
 from late.mcp.v2.spec import (
     SNAPSHOT_SOURCE,
     JsonObject,
@@ -35,9 +50,19 @@ from late.mcp.v2.spec import (
     load_spec,
     read_snapshot,
 )
+from late.mcp.v2.structured import (
+    EnvelopeError,
+    StructuredErrorsMiddleware,
+    structured_answer,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Container
+    from collections.abc import Callable, Container, Sequence
+
+    import httpx
+
+    from late.mcp.middleware.tool_guidance import ExplicitTools
+    from late.mcp.v2.execute import PreparedRequest
 
 PINNED_OPERATIONS = (
     "listPosts",
@@ -63,13 +88,20 @@ PINNED_OPERATIONS = (
     "validateMedia",
     "createMediaUpload",
     "completeMediaUpload",
+    "createMediaUploadLink",
+    "getMediaUploadLink",
+    "createFeedback",
 )
 SEARCH_OPERATIONS_TOOL = "search_operations"
 CALL_OPERATION_TOOL = "call_operation"
+FEEDBACK_OPERATION = "createFeedback"
+FEEDBACK_TOOL = tool_name(FEEDBACK_OPERATION)
+TOOLS_PAGE_SIZE = 100
 CATALOG_OPERATION = "listOperations"
 MAX_SEARCH_ROWS = 25
 _SEARCH_ROW_FIELDS = ("operationId", "method", "path", "summary", "costClass")
 _READ_METHODS = frozenset({"GET"})
+_REPEATING_COST_CLASSES = frozenset({"send", "job"})
 _IDEMPOTENT_METHODS = frozenset({"GET", "PUT", "DELETE"})
 _VALIDATION_PATH_SUFFIX = "/validations"
 
@@ -86,6 +118,23 @@ Lists answer { data, pagination: { nextCursor, hasMore } }: pass nextCursor as `
 the same filters, for the next page. Long work answers a job at once; follow it with get_job.
 Writes that take idempotencyKey generate one when you send none; send the same key to retry
 a write safely.
+
+Conversion tracking: through call_operation, read the setup with listTrackingSites and
+listForwardingRules (by profileId), and take the tag from getTrackingSite (install.snippet).
+The required final step is a test event: createTrackingEvents with body { profileId,
+testCode: "ZERNIO_TEST", mode: "sync", events: [{ eventName: "Purchase", eventTime,
+eventId, actionSource: "web", user: { email, userAgent } }] }. No Meta test code is needed;
+the setup is verified once each destination reports eventsSent 1, or TEST_MODE_UNSUPPORTED
+under skipped for a platform without a test mode.
+
+To attach a file you cannot upload yourself, call create_media_upload_link and give the person
+its uploadUrl; read get_media_upload_link until its status is completed, then use the files' url
+as media (a read right after the create can answer 404 once: retry). Read the files before expiresAt: the link is deleted soon after.
+
+docs_search answers from the Zernio docs; support_ask is a paid diagnosis that needs an API
+key. When a call fails in a way that looks like a Zernio bug, or Zernio lacks something you
+need, call create_feedback once with a type, a one-line summary, and the endpoint and
+requestId when you have them. Never include credentials or customer data.
 """
 
 logger = logging.getLogger(__name__)
@@ -97,7 +146,13 @@ def caller_bearer() -> str:
     except Exception:
         token = None
     if token is None or not token.token:
-        raise ToolError("Sign in to Zernio to use this tool.")
+        raise EnvelopeError(
+            {
+                "status": 401,
+                "code": "unauthenticated",
+                "message": "Sign in to Zernio to use this tool.",
+            }
+        )
     return token.token
 
 
@@ -121,13 +176,22 @@ def is_read_only(operation: Operation) -> bool:
     )
 
 
+def is_idempotent(operation: Operation) -> bool:
+    if is_read_only(operation):
+        return True
+    return (
+        operation.method in _IDEMPOTENT_METHODS
+        and operation.cost_class not in _REPEATING_COST_CLASSES
+    )
+
+
 def annotations_of(operation: Operation) -> ToolAnnotations:
     reads = is_read_only(operation)
     return ToolAnnotations(
         title=operation.summary[:80],
         readOnlyHint=reads,
         destructiveHint=not reads,
-        idempotentHint=reads or operation.method in _IDEMPOTENT_METHODS,
+        idempotentHint=is_idempotent(operation),
         openWorldHint=True,
     )
 
@@ -140,7 +204,7 @@ def oauth_meta(operation: Operation) -> JsonObject | None:
     }
 
 
-class InvalidArgumentsError(ToolError):
+class InvalidArgumentsError(EnvelopeError):
     pass
 
 
@@ -154,24 +218,40 @@ class Executor:
         operation_id = name if name in self.spec.operations else self._by_name.get(name)
         return self.spec.operations.get(operation_id) if operation_id else None
 
-    async def run(self, operation: Operation, arguments: JsonObject) -> str:
+    async def run(
+        self,
+        operation: Operation,
+        arguments: JsonObject,
+        *,
+        shape: Shape | None = None,
+    ) -> object:
         arguments = with_body_fields_folded(operation, arguments)
+        self.check(operation, arguments)
+        request, response = await self._send(operation, arguments)
+        return answer_of(response, request, shape=shape)
+
+    def check(self, operation: Operation, arguments: JsonObject) -> None:
         problems = self.schemas.problems(operation.operation_id, arguments)
         if problems:
             raise InvalidArgumentsError(
-                format_payload(
-                    {
-                        "error": {
-                            "code": "invalid_arguments",
-                            "message": f"The arguments do not match {operation.operation_id}; nothing was sent.",
-                            "issues": problems,
-                        }
-                    }
-                )
+                {
+                    "code": "invalid_arguments",
+                    "message": f"The arguments do not match {operation.operation_id}; nothing was sent.",
+                    "issues": problems,
+                }
             )
+
+    async def read(self, operation: Operation, arguments: JsonObject) -> object:
+        self.check(operation, arguments)
+        request, response = await self._send(operation, arguments)
+        answer_of(response, request)
+        return body_of(response)
+
+    async def _send(
+        self, operation: Operation, arguments: JsonObject
+    ) -> tuple[PreparedRequest, httpx.Response]:
         request = prepare_request(operation, arguments)
-        response = await send(request, bearer=caller_bearer())
-        return answer_text(response, request)
+        return request, await send(request, bearer=caller_bearer())
 
 
 class OperationTool(Tool):
@@ -183,7 +263,10 @@ class OperationTool(Tool):
         tool = cls(
             name=tool_name(operation.operation_id),
             description=describe(operation),
-            parameters=executor.schemas.listed_schema(operation.operation_id),
+            parameters=listed_with_agent_defaults(
+                operation.operation_id,
+                executor.schemas.listed_schema(operation.operation_id),
+            ),
             annotations=annotations_of(operation),
             meta=oauth_meta(operation),
         )
@@ -192,8 +275,10 @@ class OperationTool(Tool):
         return tool
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
-        text = await self._executor.run(self._operation, arguments)
-        return ToolResult(content=[TextContent(type="text", text=text)])
+        sent, shape = agent_request(self._operation.operation_id, arguments)
+        return structured_answer(
+            await self._executor.run(self._operation, sent, shape=shape)
+        )
 
 
 def search_rows(
@@ -224,37 +309,139 @@ def _search_row(row: JsonObject, *, known: Container[str]) -> JsonObject:
     return compact
 
 
-def caller_reaches_operation(spec: LoadedSpec) -> Callable[[object], bool]:
-    """Whether the calling token can call an operation, by operationId: always for an API key.
+def group_reads(operation: Operation) -> bool:
+    """Whether the API's group gate counts the operation as a read: a GET, a
+    validation, or a POST whose v1 routes it lists as side-effect free."""
+    return (
+        operation.method in _READ_METHODS
+        or operation.path.endswith(_VALIDATION_PATH_SUFFIX)
+        or replaced_v1_reads(operation.replaces_v1)
+    )
 
-    An operation this server's spec copy lacks is kept: its row already says callable: false.
+
+def caller_reaches_operation(spec: LoadedSpec) -> Callable[[object], bool]:
+    """Whether the calling credential can call an operation, by operationId.
+
+    Its OAuth scopes, its resource groups and key-only operations decide
+    (late.mcp.token_access); an operation this server's spec copy lacks is kept:
+    its row already says callable: false.
     """
-    scope = caller_scope()
-    if scope is None:
+    access = caller_access()
+    if access.sees_everything:
         return lambda _operation_id: True
-    granted = granted_scopes(scope)
 
     def reachable(operation_id: object) -> bool:
         operation = spec.operations.get(operation_id) if isinstance(operation_id, str) else None
         if operation is None:
             return True
-        return reaches(granted, operation.oauth_scopes, write=not is_read_only(operation))
+        return allows(
+            access,
+            scopes=operation.oauth_scopes,
+            write=not is_read_only(operation),
+            group=operation.resource_group,
+            api_key_only=operation.api_key_only,
+            group_write=not group_reads(operation),
+        )
 
     return reachable
 
 
+def feedback_labeller(spec: LoadedSpec) -> Callable[[JsonObject], JsonObject]:
+    operation = spec.operations.get(FEEDBACK_OPERATION)
+    if operation is None:
+        return with_feedback_source_in_body
+
+    def labelled(arguments: JsonObject) -> JsonObject:
+        return with_feedback_source_in_body(
+            with_body_fields_folded(operation, arguments)
+        )
+
+    return labelled
+
+
+def instructions_with_skipped_tools(
+    spec: LoadedSpec, operation_tools: OperationToolsTransform
+) -> Callable[[str], str]:
+    def instructions_of(default: str) -> str:
+        notice = operation_tools.skipped_tools_notice(caller_reaches_operation(spec))
+        return default if notice is None else f"{default}\n{notice}\n"
+
+    return instructions_of
+
+
+def install_middleware(
+    server: FastMCP,
+    *,
+    operation_tools: OperationToolsTransform,
+    labelled_feedback: Callable[[JsonObject], JsonObject],
+    explicit_tools: ExplicitTools,
+) -> None:
+    server.add_middleware(WellFormedOutputMiddleware())
+    server.add_middleware(StructuredErrorsMiddleware())
+    server.add_middleware(ArgumentNamesMiddleware(camel_case_parameters=True))
+    server.add_middleware(
+        ToolGuidanceMiddleware(
+            search_tool=SEARCH_OPERATIONS_TOOL,
+            call_tool=CALL_OPERATION_TOOL,
+            closest_tools=operation_tools.closest_tools,
+            explicit_tools=explicit_tools,
+        )
+    )
+    server.add_middleware(
+        FeedbackSourceMiddleware(tool=FEEDBACK_TOOL, labelled=labelled_feedback)
+    )
+    answer_hubspot_instructions(server, HUBSPOT_INSTRUCTIONS)
+
+
 def build_v2_server(spec: LoadedSpec) -> FastMCP:
     executor = Executor(spec)
+    hubspot_names = hubspot_tools(spec)
+
+    def explicit_tools() -> Sequence[str] | None:
+        return hubspot_surface(hubspot_names)
+
+    operation_tools = OperationToolsTransform(
+        operations=spec.operations,
+        tool_of=lambda operation: OperationTool.of(operation, executor),
+        other_tools=(SEARCH_OPERATIONS_TOOL, CALL_OPERATION_TOOL, *HELP_TOOLS),
+        always_listed=(SEARCH_OPERATIONS_TOOL, CALL_OPERATION_TOOL),
+        explicit_tools=explicit_tools,
+    )
     server = FastMCP(
         "Zernio API v2",
         instructions=INSTRUCTIONS,
         version="2.0.0",
         website_url="https://zernio.com",
         auth=build_auth_provider(),
+        transforms=[operation_tools, WellFormedOutputTransform()],
+        list_page_size=TOOLS_PAGE_SIZE,
     )
-    server.add_middleware(WellFormedOutputMiddleware())
-    # Every operation tool declares its x-oauth-scopes in securitySchemes.
-    server.add_middleware(HideUnreachableToolsMiddleware())
+    install_middleware(
+        server,
+        operation_tools=operation_tools,
+        labelled_feedback=feedback_labeller(spec),
+        explicit_tools=explicit_tools,
+    )
+    answer_instructions_per_caller(
+        server, instructions_with_skipped_tools(spec, operation_tools)
+    )
+    # Every operation tool declares its x-oauth-scopes in securitySchemes; its
+    # group and whether it is key-only come from the spec.
+    server.add_middleware(
+        HideUnreachableToolsMiddleware(
+            groups_by_tool={
+                tool_name(op.operation_id): op.resource_group
+                for op in spec.operations.values()
+                if op.resource_group
+            },
+            key_only_tools=frozenset(
+                tool_name(op.operation_id) for op in spec.operations.values() if op.api_key_only
+            ),
+            group_reads=frozenset(
+                tool_name(op.operation_id) for op in spec.operations.values() if group_reads(op)
+            ),
+        )
+    )
     for operation_id in PINNED_OPERATIONS:
         operation = spec.operations.get(operation_id)
         if operation is None:
@@ -287,14 +474,14 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
                 description="Words to look for, e.g. 'instagram story' or 'campaign status'.",
             ),
         ],
-    ) -> str:
+    ) -> ToolResult:
         catalog = spec.operations.get(CATALOG_OPERATION)
         if catalog is None:
             raise ToolError("The operation catalog is not in the loaded v2 spec.")
         request = prepare_request(catalog, {"q": query})
         response = await send(request, bearer=caller_bearer())
-        answer_text(response, request)
-        return format_payload(
+        answer_of(response, request)
+        return structured_answer(
             search_rows(
                 body_of(response),
                 known=spec.operations,
@@ -328,28 +515,36 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
             dict[str, Any] | None,
             Field(description="Path and query parameters by name, plus body."),
         ] = None,
-    ) -> str:
+    ) -> ToolResult:
         operation = executor.resolve(operation_id)
         if operation is None:
-            raise ToolError(
-                f"Unknown operation {operation_id!r}: this server's copy of the v2 "
-                "spec does not have it. Find operations with search_operations; "
-                "rows marked callable: false are newer than this copy."
+            raise EnvelopeError(
+                {
+                    "code": "unknown_operation",
+                    "message": f"Unknown operation {operation_id!r}: this server's copy "
+                    "of the v2 spec does not have it.",
+                    "param": "operationId",
+                    "next": "Find operations with search_operations; rows marked "
+                    "callable: false are newer than this copy.",
+                }
             )
         try:
-            return await executor.run(operation, arguments or {})
+            return structured_answer(await executor.run(operation, arguments or {}))
         except InvalidArgumentsError as exc:
             schema = executor.schemas.schema(operation.operation_id)
-            arguments_hint = format_payload(top_level_arguments(schema))
-            raise ToolError(f"{exc}\nArguments: {arguments_hint}") from exc
+            raise InvalidArgumentsError(
+                {**exc.envelope, "arguments": top_level_arguments(schema)}
+            ) from exc
 
+    register_help_tools(server, spec=spec, bearer=lambda: caller_bearer())
+    register_resources(server)
     return server
 
 
-def _build_default_server() -> tuple[FastMCP, str]:
+def _build_default_server() -> tuple[FastMCP, LoadedSpec]:
     spec = load_spec()
     try:
-        return build_v2_server(spec), spec.source
+        return build_v2_server(spec), spec
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         logger.warning(
             "v2 spec at %s cannot build the tools (%s), using the snapshot",
@@ -357,11 +552,12 @@ def _build_default_server() -> tuple[FastMCP, str]:
             exc,
         )
     snapshot = index_spec(read_snapshot(), source=SNAPSHOT_SOURCE)
-    return build_v2_server(snapshot), snapshot.source
+    return build_v2_server(snapshot), snapshot
 
 
 def log_spec_source() -> None:
     logger.info("v2 MCP tools built from the spec at %s", v2_spec_source)
 
 
-v2_mcp, v2_spec_source = _build_default_server()
+v2_mcp, v2_spec = _build_default_server()
+v2_spec_source = v2_spec.source

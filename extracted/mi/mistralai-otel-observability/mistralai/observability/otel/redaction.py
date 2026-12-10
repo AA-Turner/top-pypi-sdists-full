@@ -140,7 +140,7 @@ DEFAULT_TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 # `a.a.a.` took seconds). Digits of any script and a space between two digits belong to the run,
 # so a card number glued before an address is hidden with it: a match that took only its last
 # digits would leave the rest too short for `CARD_NUMBER_PATTERN`. The last group takes the next
-# addresses glued in the same run (`a@x.co.b@y.org`).
+# addresses glued in the same run (`a@example.com.b@example.org`).
 EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?<![\dA-Za-z._%+\-])(?!(?<=\d )\d)"
     r"(?:[\dA-Za-z._%+\-]|(?<=\d) (?=\d))+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"

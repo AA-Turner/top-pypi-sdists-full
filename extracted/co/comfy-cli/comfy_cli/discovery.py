@@ -33,6 +33,13 @@ COMMAND_SCHEMAS: dict[str, str] = {
     "comfy cloud logout": "auth",
     "comfy cloud whoami": "auth",
     "comfy cloud status": "cloud_status",
+    "comfy cloud project use": "cloud_project",
+    "comfy cloud project clear": "cloud_project",
+    "comfy cloud project list": "cloud_project_list",
+    "comfy cloud project create": "cloud_project_create",
+    "comfy cloud project members": "cloud_project_members",
+    "comfy cloud project set-role": "cloud_project_member",
+    "comfy cloud project remove-member": "cloud_project_member",
     "comfy build init": "build_init",
     "comfy build push": "build_push",
     "comfy build pull": "build_pull",
@@ -116,6 +123,7 @@ COMMAND_SCHEMAS: dict[str, str] = {
     "comfy workflow delete-node": "workflow",
     "comfy workflow delete-nodes": "workflow",
     "comfy workflow ls-nodes": "workflow",
+    "comfy workflow define-subgraph": "workflow",
     # Whole-document edits: same `_finish` op envelope as the primitives above.
     "comfy workflow clear": "workflow",
     "comfy workflow reset-doc": "workflow",
@@ -217,6 +225,8 @@ COMMAND_SCHEMAS: dict[str, str] = {
     "comfy outdated": "outdated",
     # per-pack declared-vs-installed Python dependency report
     "comfy node deps": "node_deps",
+    # independent Local validation and advisory Cloud route verdicts for a staged pack
+    "comfy node check-compatibility": "node_check_compatibility",
     # background server logs
     "comfy logs": "logs",
     # resource management (ComfyUI /system_stats + /free passthrough)

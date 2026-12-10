@@ -77,17 +77,30 @@ EMPTY_NAME_PLACEHOLDER = "column"
 # line) cannot force unbounded buffering (issue #222). 2Mi chars is far above
 # any realistic CSV line/header, so this only ever truncates pathological input.
 MAX_LINE_CHARS = 2 * 1024 * 1024
+_DRAIN_CHUNK_CHARS = 65_536
 
 
 def _capped_lines(f: TextIO) -> Iterator[str]:
     """Yield each line from a text file, truncated to ``MAX_LINE_CHARS`` chars.
 
-    Mirrors the Rust line readers' per-line cap so the two backends agree on
-    pathological (multi-MB single-line) input. The cap is by character count
-    (identical to Rust's), keeping parity decode-agnostic.
+    Reads via bounded ``readline(MAX_LINE_CHARS + 1)`` and drains any overlong
+    remainder in fixed 64 KiB chunks so a newline-free multi-GB file never
+    buffers unboundedly in memory. Mirrors the Rust line readers' per-line cap.
     """
-    for line in f:
-        yield line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS]
+    while True:
+        limit = MAX_LINE_CHARS
+        line = f.readline(limit + 1)
+        if not line:
+            break
+        if len(line) > limit:
+            if not line.endswith(("\n", "\r")):
+                while True:
+                    chunk = f.readline(_DRAIN_CHUNK_CHARS)
+                    if not chunk or chunk.endswith(("\n", "\r")):
+                        break
+            yield line[:limit]
+        else:
+            yield line
 
 
 def is_legacy_mac_newlines(filepath: StrPath) -> bool:
@@ -508,13 +521,18 @@ def _normalize_single(name: str) -> str:
 
 def _make_unique(columns_list: list[str]) -> list[str]:
     emitted: set[str] = set()
+    next_suffix: dict[str, int] = {}
     unique_names: list[str] = []
     for name in columns_list:
-        candidate = name
-        suffix = 0
-        while candidate in emitted:
-            suffix += 1
+        if name not in emitted:
+            candidate = name
+        else:
+            suffix = next_suffix.get(name, 1)
             candidate = f"{name}_{suffix}"
+            while candidate in emitted:
+                suffix += 1
+                candidate = f"{name}_{suffix}"
+            next_suffix[name] = suffix + 1
         emitted.add(candidate)
         unique_names.append(candidate)
     return unique_names

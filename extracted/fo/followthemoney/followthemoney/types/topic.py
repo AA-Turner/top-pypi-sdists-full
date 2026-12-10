@@ -2,7 +2,7 @@ from typing import ClassVar
 
 from babel.core import Locale
 
-from followthemoney.types.common import EnumType, EnumValues
+from followthemoney.types.common import EnumType, EnumValues, PropertyTypeToDict
 from followthemoney.util import defer as _
 from followthemoney.util import gettext
 
@@ -94,8 +94,9 @@ class TopicType(EnumType):
         "sanction.control": _("Sanction ownership or control"),
         "sanction.counter": _("Counter-sanctioned"),
         "export.control": _("Export controlled"),
-        # For BIS 50% rule:
         "export.control.linked": _("Export control-linked"),
+        # For BIS 50% rule:
+        "export.control.control": _("Export control affiliate"),
         "export.risk": _("Trade risk"),
         "invest.risk": _("Investment risk"),
         "invest.ban": _("Investment ban"),
@@ -117,6 +118,7 @@ class TopicType(EnumType):
         "crime",
         "debarment",
         "export.control",
+        "export.control.control",
         "export.control.linked",
         "export.risk",
         "geo.risk",
@@ -140,3 +142,10 @@ class TopicType(EnumType):
 
     def _locale_names(self, locale: Locale) -> EnumValues:
         return {k: gettext(v) for (k, v) in self._TOPICS.items()}
+
+    def to_dict(self) -> PropertyTypeToDict:
+        """Include the risk topics, so model consumers can tell them apart
+        without a copy of this set."""
+        data = super().to_dict()
+        data["risks"] = sorted(self.RISKS)
+        return data

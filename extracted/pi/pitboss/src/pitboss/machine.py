@@ -1,253 +1,353 @@
-"""What the automatic cleaning reads from the machine, all of it injected.
+"""The state machine: a list of rules, each saying the next action for a state.
 
-The file system, the disk reader, the clock, the user and the home directory are
-values of a ``Machine``, so the tests play a fake one (keyword: auto-clean,
-pitboss#120; the rule is in ``rules.md``, "Checkouts and disk").
+Pure. It reads only the tag of the state it is given, never a field.
 """
 
 import dataclasses
 import datetime
-import math
-import os
-import pathlib
-import shutil
-from typing import AbstractSet, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
-from . import disk, mounts, procs, survey
+from . import kinds
+from .kinds import Action as Verb, Awaited, Do, Tag, Tagged
 
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Filesystem:
-    """What the cleaning asks of the file system.
-
-    Attributes:
-        children: lists a directory (sorted; none when it is not there).
-        exists: says whether something is at a path (a link counts as itself).
-        is_link: says whether a path is a symbolic link.
-        owner: says who owns a path (a link is not followed); None when it cannot
-            be read, as when it just went.
-        inspect: walks a path once: size, newest change, marker, mount points.
-        changed: when a path itself last changed (seconds since the epoch, a link
-            not followed), without a walk; None when it cannot be read. A
-            directory's walk is never older than this.
-    """
-
-    children: Callable[[pathlib.Path], Sequence[pathlib.Path]]
-    exists: Callable[[pathlib.Path], bool]
-    is_link: Callable[[pathlib.Path], bool]
-    owner: Callable[[pathlib.Path], int | None]
-    inspect: survey.Inspector
-    changed: Callable[[pathlib.Path], float | None]
-
-
-def _children(directory: pathlib.Path) -> Sequence[pathlib.Path]:
-    try:
-        return sorted(directory.iterdir())
-    except OSError:
-        return []
-
-
-def _owner(path: pathlib.Path) -> int | None:
-    # A path that went between the listing and now has no owner: not mine.
-    try:
-        return path.lstat().st_uid
-    except OSError:
-        return None
-
-
-def _inspect(path: pathlib.Path) -> survey.Survey:
-    return survey.walk(path, mounts.current())
-
-
-def _changed(path: pathlib.Path) -> float | None:
-    found = survey.status(path)
-    return None if found is None else found.st_mtime
-
-
-def real() -> Filesystem:
-    """The file system of this machine.
-
-    Returns:
-        The file system.
-    """
-    return Filesystem(
-        children=_children,
-        exists=os.path.lexists,
-        is_link=pathlib.Path.is_symlink,
-        owner=_owner,
-        inspect=_inspect,
-        changed=_changed,
-    )
-
-
-def read_usage(path: pathlib.Path) -> disk.Usage | None:
-    """Read the use of the file system of a path.
-
-    Args:
-        path: a path on it.
-
-    Returns:
-        The use, or None when the path is not there.
-    """
-    try:
-        return disk.Usage(*shutil.disk_usage(path))
-    except OSError:
-        return None
-
-
-def nobody() -> AbstractSet[pathlib.Path]:
-    """The directories no process works in: what a machine of no processes says.
-
-    Returns:
-        None.
-    """
-    return frozenset()
+RULES_OF_THE_SWEEP = (
+    "https://github.com/dev-skill-up/pitboss/blob/"
+    "e4776ccc79111a71351d8b58e90011a3c015e20c/"
+    "plugins/pitboss/skills/sweep/references/rules.md"
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Machine:
-    """What the cleaning reads from the machine.
+class Rule:
+    """The next step for a state, and the tags that can follow it.
 
     Attributes:
-        fs: the file system.
-        usage: reads the use of a path's file system, None when absent.
-        now: the time now.
-        uid: the user whose tempdirs are removed.
-        home: the home directory, where the package caches are.
-        working: the directories the command runs in; never removed.
-        busy: reads the directories the running processes work in; a tempdir
-            that is or holds one is not removed (pitboss#348).
+        do: the action, the wait or the owner.
+        then: the states the item can be in after it.
     """
 
-    fs: Filesystem
-    usage: disk.Reader
-    now: datetime.datetime
-    uid: int
-    home: pathlib.Path
-    working: AbstractSet[pathlib.Path] = frozenset()
-    busy: Callable[[], AbstractSet[pathlib.Path]] = nobody
+    do: Do
+    then: Sequence[Tag]
 
 
-def real_machine(
-    env: Mapping[str, str],
-    now: datetime.datetime,
-    working: AbstractSet[pathlib.Path],
-    usage: disk.Reader = read_usage,
-) -> Machine:
-    """This machine.
+def then_do(do: Do, *then: Tag) -> Rule:
+    """Make a rule.
 
     Args:
-        env: the environment of the command.
-        now: the time now.
-        working: the directories the command runs in.
-        usage: reads the use of a path's file system.
+        do: the action, the wait or the owner.
+        *then: the tags that can follow.
 
     Returns:
-        The machine: the real file system and disk, the user running.
+        The rule.
     """
-    return Machine(
-        fs=real(),
-        usage=usage,
-        now=now,
-        uid=os.getuid(),
-        home=pathlib.Path(env.get("HOME", str(pathlib.Path.home()))),
-        working=working,
-        busy=procs.in_use,
-    )
+    return Rule(do=do, then=then)
 
 
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Crowded:
-    """A file system used up to the pressure.
-
-    Attributes:
-        place: a configured path on it.
-        percent: how much of it is used.
-        over: the bytes to free to get under the limit and over the minimum
-            free space.
-        free: the bytes free.
-        short: whether the free bytes are under the minimum (the second rule of
-            pressure, pitboss#205), whatever the percent used.
-        free_rule: whether the free bytes, not the percent used, set ``over``
-            (the file system needs more freed to have the minimum free than to
-            get under the limit).
-    """
-
-    place: pathlib.Path
-    percent: float
-    over: int = 0
-    free: int = 0
-    short: bool = False
-    free_rule: bool = False
-
-
-def percent_used(usage: disk.Usage) -> float:
-    """How much of a file system is used, as ``df`` counts it.
+def waits(on: Awaited, hours: float, *then: Tag) -> Rule:
+    """Make the rule of a state that waits.
 
     Args:
-        usage: its use.
+        on: the event.
+        hours: its bound, in hours.
+        *then: the tags that can follow.
 
     Returns:
-        The percent; 0 for a file system of no size.
+        The rule.
     """
-    shown = usage.used + usage.free
-    return 100 * usage.used / shown if shown else 0.0
+    return Rule(do=kinds.Wait(on=on, until=datetime.timedelta(hours=hours)), then=then)
 
 
-def find_crowded(
-    machine: Machine,
-    places: Sequence[pathlib.Path],
-    limit: float,
-    minimum_gib: float = 0.0,
-) -> Sequence[Crowded]:
-    """The file systems used up to the limit or with too little free, each once.
+def owned(anchor: str, *then: Tag, paused: bool = True) -> Rule:
+    """Make the rule of a state only the owner can act on.
 
     Args:
-        machine: the machine.
-        places: the configured paths; one that is not there is left out.
-        limit: the percent from which a file system is crowded.
-        minimum_gib: the free space, in GiB, under which a file system is
-            crowded too; 0 never is (pitboss#205).
+        anchor: the lines of the sweep rules that hold the owner's ruling.
+        *then: the tags that can follow.
+        paused: whether it waits on the owner; a ruling already made does not.
 
     Returns:
-        One entry for each, named by its first path.
+        The rule.
     """
-    seen: set[disk.Usage] = set()
-    found = []
-    least = math.ceil(minimum_gib * disk.BYTES_IN_GIBIBYTE)
-    for each in places:
-        usage = machine.usage(each)
-        if usage is None or usage in seen:
-            continue
-        seen.add(usage)
-        if percent_used(usage) >= limit or usage.free < least:
-            found.append(crowd(each, usage, limit, least))
-    return found
+    ruling = f"{RULES_OF_THE_SWEEP}#{anchor}"
+    return Rule(do=kinds.Owner(ruling=ruling, paused=paused), then=then)
 
 
-def crowd(
-    place: pathlib.Path, usage: disk.Usage, limit: float, least: int = 0
-) -> Crowded:
-    """A file system crowded, with the bytes to free to get out of it.
+WORKED = (Tag.CONFLICT, Tag.CHECK_RED, Tag.PLAN_UNCHECKED, Tag.UNREVIEWED)
+REVIEWED = (
+    Tag.REJECTED,
+    Tag.DRAFT_APPROVED,
+    Tag.DRAFT_NEEDS_E2E,
+    Tag.MERGEABLE,
+    Tag.QUEUEABLE,
+)
+
+# pitboss#662: a stale failure is run again after the plan check and the review.
+PLAN_REVIEW = then_do(
+    Verb.REVIEW_PLAN,
+    Tag.REJECTED,
+    Tag.DRAFT_APPROVED,
+    Tag.DRAFT_NEEDS_E2E,
+    Tag.HELD,
+    Tag.OUTDATED,
+)
+REVIEW = then_do(
+    Verb.REVIEW, Tag.REJECTED_AGAIN, Tag.CHECKS_PENDING, *REVIEWED, Tag.OUTDATED
+)
+PLAN_CHECK = then_do(Verb.PLAN_CHECK, Tag.PLAN_REFUSED, Tag.UNREVIEWED, Tag.OUTDATED)
+
+# How long a state may wait for its event before it is read again as OVERDUE (hours).
+CHECK_RUN_HOURS = 3
+QUEUE_HOURS = 3
+RUNNER_HOURS = 2
+WORKFLOW_RUN_HOURS = 3
+NEW_HEAD_HOURS = 24
+OTHER_REPOSITORY_HOURS = 72
+PULL_HOURS = 24 * 7
+HOLD_HOURS = 24 * 7
+ITEMS_HOURS = 24 * 14
+
+# The owner's rulings, by the lines of the sweep rules that hold them.
+ESCALATED = "L751-L758"
+PRIORITY = "L186-L189"
+NOT_WORKED = "L184-L189"
+BLOCKED_TICKET = "L235-L246"
+SPLIT_ONLY = "L190-L195"
+PAUSED = "L328-L333"
+
+RULES: Mapping[Tag, Rule] = {
+    Tag.BLOCKED: waits(Awaited.ITEMS, ITEMS_HOURS, Tag.BLOCKED),
+    Tag.DRAFT_PLAN_EDITED: PLAN_REVIEW,
+    Tag.DRAFT_UNREVIEWED: PLAN_REVIEW,
+    Tag.DRAFT_REVIEW_REFUSED: PLAN_REVIEW,
+    Tag.REVIEW_REFUSED: REVIEW,
+    Tag.UNGATED: then_do(
+        Verb.REVIEW, Tag.CHECKS_PENDING, Tag.MERGEABLE, Tag.QUEUEABLE, Tag.HELD
+    ),
+    Tag.RULING_STEPS: then_do(Verb.STEPS_DONE, *WORKED),
+    Tag.RULING_OWNER: owned(ESCALATED, Tag.RULING_OWNER),
+    Tag.NO_SECTIONS: then_do(Verb.PUSH, Tag.NO_SECTIONS, *WORKED),
+    Tag.RELOCK: then_do(Verb.MERGE_RELOCK),
+    Tag.RELOCK_UNGATED: then_do(Verb.GATE_RELOCK),
+    Tag.CONFLICT: then_do(Verb.UPDATE_BRANCH, *WORKED),
+    Tag.BEHIND: then_do(Verb.UPDATE_BRANCH, *WORKED),
+    Tag.CROSS_REPO: waits(
+        Awaited.OTHER_REPOSITORY, OTHER_REPOSITORY_HOURS, Tag.CROSS_REPO, *WORKED
+    ),
+    Tag.NO_SECRETS: then_do(Verb.DISPATCH, Tag.NO_SECRETS, Tag.CHECKS_PENDING, *WORKED),
+    Tag.CHECK_RED: then_do(Verb.PUSH, *WORKED),
+    Tag.OUTDATED: then_do(Verb.RERUN, Tag.OUTDATED, *WORKED),
+    # pitboss#681: a push cannot fix a body; the lint runs again on the edited body.
+    Tag.BODY_REFUSED: waits(
+        Awaited.CHECK_RUN, CHECK_RUN_HOURS, Tag.BODY_REFUSED, *WORKED, Tag.PLAN_REFUSED
+    ),
+    # pitboss#604: a draft waits for its run, whose failure is fixed before the plan.
+    Tag.DRAFT_CHECKS_PENDING: waits(
+        Awaited.CHECK_RUN,
+        CHECK_RUN_HOURS,
+        Tag.DRAFT_CHECKS_PENDING,
+        Tag.CROSS_REPO,
+        Tag.NO_SECRETS,
+        Tag.OUTDATED,
+        Tag.DRAFT_REVIEW_REFUSED,
+        *WORKED,
+        Tag.PLAN_REFUSED,
+    ),
+    Tag.PLAN_UNCHECKED: PLAN_CHECK,
+    Tag.PLAN_REFUSED: PLAN_CHECK,
+    Tag.UNREVIEWED: REVIEW,
+    Tag.PLAN_EDITED: REVIEW,
+    Tag.REJECTED: then_do(Verb.PUSH, *WORKED),
+    Tag.REJECTED_AGAIN: then_do(Verb.RULING, Tag.RULING_STEPS, Tag.RULING_OWNER),
+    Tag.REJECTED_AFTER_RULING: owned(PAUSED, Tag.REJECTED_AFTER_RULING),
+    Tag.DRAFT_NEEDS_E2E: then_do(
+        Verb.DISPATCH, Tag.DRAFT_APPROVED, Tag.DRAFT_NEEDS_E2E
+    ),
+    Tag.DRAFT_APPROVED: then_do(
+        Verb.UNDRAFT, Tag.CHECKS_PENDING, Tag.MERGEABLE, Tag.QUEUEABLE
+    ),
+    Tag.CHECKS_PENDING: waits(
+        Awaited.CHECK_RUN,
+        CHECK_RUN_HOURS,
+        Tag.CHECKS_PENDING,
+        Tag.CHECK_RED,
+        Tag.MERGEABLE,
+        Tag.QUEUEABLE,
+    ),
+    # keyword: check-ready
+    Tag.RECHECK_READY: then_do(
+        Verb.RERUN_JOB,
+        Tag.RECHECK_READY,
+        Tag.CHECKS_PENDING,
+        Tag.MERGEABLE,
+        Tag.QUEUEABLE,
+        Tag.QUEUED,
+        Tag.CHECK_RED,
+    ),
+    Tag.MERGEABLE: then_do(Verb.MERGE),
+    Tag.QUEUEABLE: then_do(Verb.ENQUEUE, Tag.QUEUED),
+    Tag.QUEUED: waits(Awaited.MERGE_QUEUE, QUEUE_HOURS, Tag.QUEUED),
+    Tag.HELD: waits(Awaited.HOLD, HOLD_HOURS, Tag.HELD),
+    Tag.UNPRIORITIZED: owned(PRIORITY, Tag.UNPRIORITIZED),
+    Tag.TICKET_LOW_PRIORITY: owned(NOT_WORKED, Tag.TICKET_LOW_PRIORITY, paused=False),
+    Tag.TICKET_NEEDS_PR: then_do(Verb.PR_CREATE, Tag.TICKET_HAS_PR),
+    Tag.TICKET_HAS_PR: waits(Awaited.PULL, PULL_HOURS, Tag.TICKET_HAS_PR),
+    # pitboss#634: a ticket is never reopened, so what is left of it is the owner's.
+    Tag.TICKET_REOPENED: owned(SPLIT_ONLY, Tag.TICKET_REOPENED),
+    Tag.TICKET_CONDITIONAL: owned(BLOCKED_TICKET, Tag.TICKET_CONDITIONAL),
+    Tag.TICKET_SPLIT: then_do(Verb.SPLIT),
+    Tag.TICKET_PIECE: owned(SPLIT_ONLY, Tag.TICKET_PIECE),
+    Tag.TICKET_PRESSED: waits(Awaited.RUNNERS, RUNNER_HOURS, Tag.TICKET_PRESSED),
+    Tag.TICKET_BLOCKED: waits(
+        Awaited.ITEMS, ITEMS_HOURS, Tag.TICKET_BLOCKED, Tag.TICKET_NEEDS_PR
+    ),
+    Tag.BRANCH_STALE: then_do(Verb.DELETE_BRANCH),
+    Tag.PRESSURE_QUEUE: waits(Awaited.RUNNERS, RUNNER_HOURS, Tag.PRESSURE_QUEUE),
+    Tag.PRESSURE_BACKLOG: waits(Awaited.RUNNERS, RUNNER_HOURS, Tag.PRESSURE_BACKLOG),
+    # A run GitHub never started (keyword: never-started) leaves by a new head or a
+    # cancel; nothing of PRESSURE_HOLDS waits for it.
+    Tag.RUN_WAITING: waits(
+        Awaited.RUNNERS, RUNNER_HOURS, Tag.RUN_WAITING, Tag.RUN_NEVER_STARTED
+    ),
+    Tag.RUN_NEVER_STARTED: waits(
+        Awaited.NEW_HEAD, NEW_HEAD_HOURS, Tag.RUN_NEVER_STARTED
+    ),
+    Tag.RECHECK_FINISHED: then_do(Verb.RERUN_JOB, Tag.RECHECK_RUNNING),
+    Tag.RECHECK_RUNNING: waits(
+        Awaited.WORKFLOW_RUN, WORKFLOW_RUN_HOURS, Tag.RECHECK_RUNNING
+    ),
+    # pitboss#595: of a PR too, a required check with no run at its head.
+    Tag.RECHECK_MISSING: waits(
+        Awaited.WORKFLOW_RUN,
+        WORKFLOW_RUN_HOURS,
+        Tag.RECHECK_MISSING,
+        Tag.RECHECK_RUNNING,
+        Tag.CHECKS_PENDING,
+        Tag.CHECK_RED,
+        Tag.MERGEABLE,
+        Tag.QUEUEABLE,
+        Tag.QUEUED,
+    ),
+    # pitboss#607: a run that passed is not run again.
+    Tag.RECHECK_PASSED: waits(Awaited.NEW_HEAD, NEW_HEAD_HOURS, Tag.RECHECK_PASSED),
+    # pitboss#614, keyword: check-ready
+    Tag.RECHECK_SKIPPED: waits(Awaited.NEW_HEAD, NEW_HEAD_HOURS, Tag.RECHECK_SKIPPED),
+    Tag.OVERDUE: then_do(Verb.STALLED, Tag.OVERDUE),
+    Tag.UNPARSEABLE: then_do(Verb.FILE_BUG, Tag.UNPARSEABLE),
+}
+
+# The merge gate (keyword: check-ready): whether a PR's state, read without its CI,
+# may merge: plan-checked, reviewed, approved and through the gate (the states the
+# parser reaches at CHECKED), or the daily relock's PR. Every state the parser gives
+# a PR has a row. A change of the rule is a change of this table.
+MERGE_READY: Mapping[Tag, bool] = {
+    Tag.BLOCKED: False,
+    Tag.RULING_STEPS: False,
+    Tag.RULING_OWNER: False,
+    Tag.NO_SECTIONS: False,
+    Tag.CONFLICT: False,
+    Tag.BEHIND: False,
+    Tag.CROSS_REPO: False,
+    Tag.NO_SECRETS: False,
+    Tag.CHECK_RED: False,
+    Tag.BODY_REFUSED: False,
+    Tag.OUTDATED: False,
+    Tag.REVIEW_REFUSED: False,
+    Tag.DRAFT_REVIEW_REFUSED: False,
+    Tag.PLAN_UNCHECKED: False,
+    Tag.PLAN_REFUSED: False,
+    Tag.DRAFT_CHECKS_PENDING: False,
+    Tag.UNREVIEWED: False,
+    Tag.DRAFT_UNREVIEWED: False,
+    Tag.PLAN_EDITED: False,
+    Tag.DRAFT_PLAN_EDITED: False,
+    Tag.REJECTED: False,
+    Tag.REJECTED_AGAIN: False,
+    Tag.REJECTED_AFTER_RULING: False,
+    Tag.DRAFT_NEEDS_E2E: False,
+    Tag.DRAFT_APPROVED: False,
+    Tag.UNGATED: False,
+    Tag.HELD: False,
+    Tag.RELOCK: True,
+    Tag.RELOCK_UNGATED: False,
+    Tag.CHECKS_PENDING: True,
+    Tag.RECHECK_MISSING: True,
+    Tag.RECHECK_READY: True,
+    Tag.MERGEABLE: True,
+    Tag.QUEUEABLE: True,
+    Tag.QUEUED: True,
+    Tag.UNPARSEABLE: False,
+}
+
+
+def merge_ready(state: Tagged) -> bool:
+    """Say whether a PR's state may merge, its CI aside.
 
     Args:
-        place: a configured path on it.
-        usage: its use.
-        limit: the percent it must get under.
-        least: the free bytes it must have.
+        state: the state; only its tag is read.
 
     Returns:
-        The entry; it is at least 1 byte over.
+        Whether it may.
     """
-    shown = usage.used + usage.free
-    short = usage.free < least
-    by_percent = math.ceil(usage.used - shown * limit / 100) + 1
-    by_free = least - usage.free + 1 if short else 0
-    return Crowded(
-        place=place,
-        percent=percent_used(usage),
-        over=max(1, by_percent, by_free),
-        free=usage.free,
-        short=short,
-        free_rule=by_free > by_percent,
-    )
+    return MERGE_READY[state.tag]
+
+
+# Runner pressure (keyword: runner-pressure): which states of the runners hold the
+# writes below. A change of the rule is a change of this table.
+PRESSING: Mapping[Tag, bool] = {
+    Tag.PRESSURE_QUEUE: True,
+    Tag.PRESSURE_BACKLOG: True,
+    Tag.UNPARSEABLE: False,
+}
+PRESSURE_HOLDS = frozenset(
+    {
+        Verb.PUSH,
+        Verb.PR_CREATE,
+        Verb.MERGE,
+        Verb.MERGE_RELOCK,
+        Verb.GATE_RELOCK,
+        Verb.ENQUEUE,
+        Verb.RERUN,
+        Verb.RERUN_JOB,
+        Verb.DISPATCH,
+    }
+)
+
+
+def presses(state: Tagged | None) -> bool:
+    """Say whether the state of the runners holds the writes of ``PRESSURE_HOLDS``.
+
+    Args:
+        state: the state, none when nothing waits; only its tag is read.
+
+    Returns:
+        Whether it does.
+    """
+    return state is not None and PRESSING[state.tag]
+
+
+def ruling_of(state: Tagged) -> str:
+    """Say the ruling a state cites when only the owner can act on it.
+
+    Args:
+        state: the state; only its tag is read.
+
+    Returns:
+        The link to the ruling, empty for a state that is not the owner's.
+    """
+    match RULES[state.tag].do:
+        case kinds.Owner(ruling=ruling):
+            return ruling
+        case _:
+            return ""
+
+
+def next_rule(state: Tagged) -> Rule:
+    """Say the next action for a state.
+
+    Args:
+        state: the state; only its tag is read.
+
+    Returns:
+        Its rule.
+    """
+    return RULES[state.tag]

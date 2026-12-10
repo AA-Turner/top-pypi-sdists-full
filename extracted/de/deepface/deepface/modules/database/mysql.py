@@ -97,7 +97,7 @@ def _parse_uri(uri: str) -> Dict[str, Any]:
     if parsed.password:
         details["password"] = unquote(parsed.password)
     if parsed.path.strip("/"):
-        details["database"] = parsed.path.strip("/")
+        details["database"] = unquote(parsed.path.strip("/"))
     return details
 
 
@@ -202,6 +202,9 @@ class MySqlClient(Database):
             INSERT INTO embeddings_index_chunks (index_id, chunk, data) VALUES (%s, %s, %s)
         """
         try:
+            # Supplied connections may use autocommit; the chunk replacement must be atomic.
+            if self.conn.get_autocommit():
+                self.conn.begin()
             with self.conn.cursor() as cur:
                 cur.execute(
                     upsert_query,

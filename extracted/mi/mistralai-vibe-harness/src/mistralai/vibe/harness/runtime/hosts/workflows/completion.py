@@ -6,15 +6,16 @@ It builds one provider from serializable host configuration, calls the shared
 Workflow event context, and returns the authoritative outcome.
 
 Our own limits end a call before any Temporal timeout does. The shared stream guard
-fails a silent stream with `StreamStalledError`. The first stall of a model call fails
-the attempt, so Temporal retries it with a new request, even when the other failures
+fails a silent stream with `StreamStalledError`. The first stall of a model call before
+its first output fails the attempt, so Temporal retries it with a new request, even when
+the other failures
 have spent the retry budget. A later stall returns a failed completion. So does a stall
 or any other failure after the attempt showed live output: a retry could not continue
-the entries already shown, and the Workflow closes them. A stream that breaks mid-answer,
-one that ends there without its finished item, and a compaction reply with no part, are
-retried inside the call (`CompletionRequestPolicy.stream_retries`); the retry is not
-shown live, and the terminal events replace or close empty the entries of the failed
-attempt. A temporary model failure that the call returns (a retryable failure other
+the entries already shown, and the Workflow closes them. A stream that breaks or stalls
+mid-answer, one that ends there without its finished item, and a compaction reply with
+no part, are retried inside the call (`CompletionRequestPolicy.stream_retries`); the
+retry is not shown live, and the terminal events replace or close empty the entries of
+the failed attempt. A temporary model failure that the call returns (a retryable failure other
 than a timeout, the caller's own rate limit, or a 429 whose Retry-After the provider's
 stream-open retries already waited for) fails the attempt while the retry budget lasts,
 so Temporal runs the call again.
@@ -91,6 +92,7 @@ from ...completion.models import (
     CompletionFailure,
     CompletionRequestVariant,
     CompletionStreamItem,
+    CompletionToolDefinition,
     ModelCallProgress,
     ModelCompletionDelta,
 )
@@ -105,9 +107,11 @@ from ...completion.request import render_completion_messages
 from ...completion.retry import failure_after_retries
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
 from ...completion.state import (
+    STORED_COMPLETION_HISTORY_RECORD_ADAPTER,
     CompletionCatalogueSnapshot,
     CompletionHistoryRef,
     CompletionHistoryRequest,
+    StoredToolCatalogRecord,
 )
 from ...genai import GenAISpanParent
 from ...http_pool import HttpTransportPool
@@ -141,6 +145,10 @@ from .completion_history import (
     CompletionHistoryUnavailableError,
     completion_history_mode,
     completion_history_store,
+)
+from .completion_input_metrics import (
+    OversizedCompletionInputPath,
+    record_oversized_completion_input,
 )
 from .content_encryption import (
     activity_payloads_sealed,
@@ -193,7 +201,6 @@ _HEARTBEAT_TIMEOUT = timedelta(seconds=15)
 # activity.
 _HISTORY_READ_TIMEOUT_SECONDS = 10.0
 _HISTORY_APPEND_WAIT_TIMEOUT_SECONDS = 5.0
-_CORE_MESSAGE_ADAPTER: TypeAdapter[core_protocol.Message] = TypeAdapter(core_protocol.Message)
 _LLM_RATE_LIMIT_DEFAULT_KEY = "__AGENTS_COMPLETION_RATE_LIMIT_KEY"
 logger = get_logger(__name__)
 # The entries an attempt showed in its heartbeat details, after the stall count.
@@ -283,6 +290,8 @@ COMPLETION_INPUT_TOO_LARGE_REASON = "workflow_payload_too_large"
 
 def oversized_completion_input(
     activity_request: WorkflowCompletionActivityRequest,
+    *,
+    path: OversizedCompletionInputPath,
 ) -> CompletionFailure | None:
     """Return the failure of a model request too large to schedule, or `None`.
 
@@ -305,6 +314,13 @@ def oversized_completion_input(
     size = scheduled_argument_bytes(activity_request)
     if size <= MAX_COMPLETION_INPUT_BYTES:
         return None
+    record_oversized_completion_input(size, path=path)
+    logger.warning(
+        "workflow_completion_input_too_large",
+        request_bytes=size,
+        limit_bytes=MAX_COMPLETION_INPUT_BYTES,
+        path=path,
+    )
     return CompletionFailure(
         kind="context_overflow",
         message=(
@@ -692,6 +708,7 @@ async def _model_completion(
                 )
             read_started_at = time.monotonic()
             read_recorded = False
+            read_failure_reason: str | None = None
             try:
                 async with _heartbeat_during_history_io(prior_stalls, lambda: prior_shown):
                     async with asyncio.timeout(_HISTORY_READ_TIMEOUT_SECONDS):
@@ -705,6 +722,7 @@ async def _model_completion(
                     record_read_download_bytes(
                         read_result.download_bytes, cache_outcome=read_result.cache_outcome
                     )
+                    read_failure_reason = "empty_records"
                     raise CompletionHistoryUnavailableError(
                         "Completion history read returned no records"
                     )
@@ -714,17 +732,28 @@ async def _model_completion(
                 record_read_download_bytes(
                     read_result.download_bytes, cache_outcome=read_result.cache_outcome
                 )
-                stored_messages = [
-                    _CORE_MESSAGE_ADAPTER.validate_json(record) for record in read_result.records
-                ]
+                stored_messages: list[core_protocol.Message] = []
+                stored_tools: list[CompletionToolDefinition] | None = None
+                stored_message_bytes = 0
+                for record in read_result.records:
+                    parsed = STORED_COMPLETION_HISTORY_RECORD_ADAPTER.validate_json(record)
+                    if isinstance(parsed, StoredToolCatalogRecord):
+                        stored_tools = parsed.tools
+                    else:
+                        stored_messages.append(parsed)
+                        stored_message_bytes += len(record.encode())
+                if history.tool_catalog == "read" and not stored_tools:
+                    read_failure_reason = "tool_catalog_missing"
+                    raise CompletionHistoryUnavailableError(
+                        "Completion history read has no stored tool catalog"
+                    )
                 rendered_messages = render_completion_messages(
                     [*stored_messages, *history.messages], history.connectors
                 )
-                stored_bytes = sum(len(record.encode()) for record in read_result.records)
                 record_plan("delta", mode=history_mode)
                 record_input_message_bytes(history_message_bytes, kind="delta", mode=history_mode)
                 record_input_message_bytes(
-                    stored_bytes + history_message_bytes, kind="full", mode=history_mode
+                    stored_message_bytes + history_message_bytes, kind="full", mode=history_mode
                 )
             except Exception as error:
                 if temporalio.exceptions.is_cancelled_exception(error):
@@ -736,6 +765,7 @@ async def _model_completion(
                 logger.warning(
                     "Completion history read failed; falling back to full message list",
                     error_type=error_type,
+                    **({"reason": read_failure_reason} if read_failure_reason is not None else {}),
                 )
                 # Never include raw exception text: ValidationError embeds stored message JSON.
                 _raise_history_unavailable(
@@ -746,10 +776,20 @@ async def _model_completion(
                     prior_attempts=effective_attempt() - 1,
                 )
         else:
+            stored_tools = None
             rendered_messages = render_completion_messages(history.messages, history.connectors)
             record_plan("full", mode=history_mode)
             record_input_message_bytes(history_message_bytes, kind="full", mode=history_mode)
-        request = request.model_copy(update={"messages": rendered_messages})
+        request = request.model_copy(
+            update={
+                "messages": rendered_messages,
+                **(
+                    {"tools": stored_tools}
+                    if history.tool_catalog == "read" and stored_tools is not None
+                    else {}
+                ),
+            }
+        )
     started = model_attempt_started(
         request,
         model=activity_request.provider.model,
@@ -813,6 +853,9 @@ async def _model_completion(
             ),
             progress,
             close_timeout_seconds=_STREAM_CLOSE_TIMEOUT_SECONDS,
+            # A close failure after a completed call must not fail the activity and trigger
+            # Temporal retries; log it and keep the completed reply, matching the local host.
+            close_errors="log",
         )
         stall_retry_left = should_retry_stall(prior_stalls)
         publisher = delta_publisher
@@ -830,9 +873,19 @@ async def _model_completion(
         # runs the call again, and not after live text was shown or a retry in the call. Any
         # other exception the provider raises unclassified reruns the activity on the same
         # conditions.
+        append_records = list(history_records or ())
         if (
             history is not None
-            and history_records
+            and history.tool_catalog == "store"
+            and history_mode is CompletionHistoryMode.ON
+            and request.tools
+        ):
+            append_records.append(
+                StoredToolCatalogRecord(tools=request.tools).model_dump_json(by_alias=True)
+            )
+        if (
+            history is not None
+            and append_records
             and store is not None
             and history_mode is not CompletionHistoryMode.OFF
             and history.append
@@ -840,7 +893,7 @@ async def _model_completion(
             append_task = asyncio.create_task(
                 store.append(
                     base=history.base.ref if history.base is not None else None,
-                    records=history_records,
+                    records=append_records,
                     sequence_key=history.sequence_key,
                     session_id=session_id,
                 )

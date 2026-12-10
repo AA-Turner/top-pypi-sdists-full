@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mistralai-evaluations
-Version: 0.11.7
+Version: 0.11.9
 Summary: Mistral AI Studio evaluation tools
 Project-URL: Homepage, https://mistral.ai
 Author-email: Mistral AI <support@mistral.ai>
@@ -61,12 +61,6 @@ namespace.
 
 ```bash
 pip install mistralai-evaluations
-```
-
-For local development:
-
-```bash
-uv sync
 ```
 
 ## Usage
@@ -219,72 +213,3 @@ Returns a `Score` object (with `value`, `rationale`, `metadata`).
 | `aggregate`      | `Callable[[list[Score]], Score]` | `None`  | Required when multiple scores exist (multiple generations). |
 
 Raises if no scores are found. When `num_generations > 1`, raises with a helpful message unless an `aggregate` function is provided. For pre-computed aggregations, use `record.output.statistics[evaluator_name]` instead.
-
-## Development
-
-```bash
-# Install dependencies
-uv sync
-
-# Run tests
-uv run pytest
-
-# Lint and format
-uv run ruff check --fix .
-uv run ruff format .
-
-# Type check
-uv run mypy mistralai
-```
-
-## Publishing
-
-### Release from GitHub
-
-The version is **not** stored in code. This package uses
-[`uv-dynamic-versioning`](https://github.com/ninoseki/uv-dynamic-versioning): the published version comes from the
-release tag (`evaluations-sdk/vX.Y.Z`), and the workflow stamps the version you pass onto the build via
-`UV_DYNAMIC_VERSIONING_BYPASS`. **There is no version-bump PR** — just run the workflow with the version you want.
-
-Run the "Release Evaluations SDK" GitHub workflow manually. Choose which registries to publish to via the boolean
-inputs — they're independent, so you can dogfood internally without shipping to clients:
-
-1. **PyPI** (public), via a trusted publisher (OIDC) — the primary channel. Default on.
-2. **Gemfury**, for internal distribution. Default on.
-3. **Cloudsmith** (`mistral-ai/sdk-distribution`), for private-preview client distribution. Default off — opt in when previewing to specific clients.
-
-Run the workflow from `main` for normal SDK releases, or from the relevant `mais-*` release branch for on-prem patch
-lines. Enter the version as the workflow `version` input (PEP 440, e.g. `0.7.0` or `0.7.0rc1`); the workflow fails if
-the tag `evaluations-sdk/vX.Y.Z` already exists.
-
-The git tag `evaluations-sdk/vX.Y.Z` records the released commit for that version, so it is created as soon as **any**
-selected registry publishes successfully (and none of the selected ones failed). To dogfood privately, publish an `rc`
-to Gemfury only; the rc tag won't collide with the later public release.
-
-If one registry succeeds and another fails, rerun the failed GitHub Actions jobs only. Do not rerun the full workflow,
-because the already-successful registry may reject the duplicate version.
-
-The TypeScript mirror (`ts/packages/local-observability-sdk/`) still carries its own `package.json` / `cli.ts` version
-and is not published by this workflow; keep it in sync when practical.
-
-### Manual Gemfury publish
-
-Retrieve the "Gemfury Upload Token - Mistral" credentials from Bitwarden. The `make publish` command expects `GEMFURY_USERNAME` and `GEMFURY_PASSWORD` environment variables.
-
-```bash
-# Publish to Gemfury
-# this will clean up the dist/ directory then build and publish
-make publish
-```
-
-### Installing from PyPI (public)
-
-```bash
-pip install mistralai-evaluations
-```
-
-### Installing from Gemfury (internal)
-
-```bash
-pip install --index-url https://pypi.fury.io/mistralai/ mistralai-evaluations --extra-index-url https://pypi.org/simple/
-```

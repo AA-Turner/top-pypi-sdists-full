@@ -23,7 +23,9 @@ class AcquisitionTouchRequest:
     Attributes:
         touch (AcquisitionTouchRequestTouch): Captured on landing. Kept keys: utm_source, utm_medium, utm_campaign,
             utm_term, utm_content, gclid, gbraid, wbraid, fbclid, ttclid, msclkid, twclid (a malformed twclid is dropped),
-            oppref, ref, zd_vid, referrer_host, landing_page, and entry (only the value `direct`). Others are dropped.
+            oppref, ref, zd_vid, referrer_host, landing_page, first_seen (epoch seconds, only within the last 400 days;
+            context only, never a touch on its own), and entry (only the value `direct`). Others are dropped, including
+            method, which only the server writes.
         org_id (UUID | Unset): The org to record against; optional when the caller owns exactly one.
         latest (AcquisitionTouchRequestLatest | Unset): The campaign the visitor landed with most recently (the
             marketing edge's zinn_camp slot: the UTM parameters and landing_page), sent when it differs from `touch`.

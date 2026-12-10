@@ -1303,11 +1303,25 @@ class AgentWorkerSlot(betterproto.Message):
 
     cpu_affinity_enforced: bool = betterproto.bool_field(26)
     pool_config: "AgentPoolRuntimeConfig" = betterproto.message_field(27)
+    live_upgrade: "AgentWorkerLiveUpgrade" = betterproto.message_field(28)
+    """
+    Set while the slot's worker is to give its place to the worker of a newer
+     image, with the slot's container and what runs in it staying up.
+    """
+
+
+@dataclass(eq=False, repr=False)
+class AgentWorkerLiveUpgrade(betterproto.Message):
+    worker_image: str = betterproto.string_field(1)
+    generation: str = betterproto.string_field(2)
+    """The slot's generation once its worker runs the image."""
 
 
 @dataclass(eq=False, repr=False)
 class StreamAgentRequest(betterproto.Message):
     agent_token: str = betterproto.string_field(1)
+    live_upgrades: bool = betterproto.bool_field(2)
+    """The agent acts on a slot's live_upgrade, and says how that went."""
 
 
 @dataclass(eq=False, repr=False)
@@ -1735,6 +1749,28 @@ class UpdateAgentSshStatusRequest(betterproto.Message):
 
 @dataclass(eq=False, repr=False)
 class UpdateAgentSshStatusResponse(betterproto.Message):
+    ok: bool = betterproto.bool_field(1)
+    err_msg: str = betterproto.string_field(2)
+
+
+@dataclass(eq=False, repr=False)
+class UpdateAgentWorkerLiveUpgradeRequest(betterproto.Message):
+    agent_token: str = betterproto.string_field(1)
+    worker_id: str = betterproto.string_field(2)
+    generation: str = betterproto.string_field(3)
+    """The generation of the live upgrade this is about."""
+
+    upgraded: bool = betterproto.bool_field(4)
+    """
+    Whether the slot's worker now runs the image. When it does not, the slot
+     is drained and its container replaced.
+    """
+
+    reason: str = betterproto.string_field(5)
+
+
+@dataclass(eq=False, repr=False)
+class UpdateAgentWorkerLiveUpgradeResponse(betterproto.Message):
     ok: bool = betterproto.bool_field(1)
     err_msg: str = betterproto.string_field(2)
 
@@ -2299,6 +2335,16 @@ class GatewayServiceStub(SyncServiceStub):
             UpdateAgentSshStatusRequest,
             UpdateAgentSshStatusResponse,
         )(update_agent_ssh_status_request)
+
+    def update_agent_worker_live_upgrade(
+        self,
+        update_agent_worker_live_upgrade_request: "UpdateAgentWorkerLiveUpgradeRequest",
+    ) -> "UpdateAgentWorkerLiveUpgradeResponse":
+        return self._unary_unary(
+            "/gateway.GatewayService/UpdateAgentWorkerLiveUpgrade",
+            UpdateAgentWorkerLiveUpgradeRequest,
+            UpdateAgentWorkerLiveUpgradeResponse,
+        )(update_agent_worker_live_upgrade_request)
 
     def update_agent_availability(
         self, update_agent_availability_request: "UpdateAgentAvailabilityRequest"

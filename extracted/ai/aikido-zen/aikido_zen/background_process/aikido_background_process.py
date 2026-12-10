@@ -2,6 +2,7 @@
 Simply exports the aikido background process
 """
 
+import json
 import multiprocessing.connection as con
 import signal
 import time
@@ -36,7 +37,7 @@ class AikidoBackgroundProcess:
         # Spawn re-imports this module and would otherwise create another session id.
         set_agent_session_id(session_id)
         try:
-            listener = con.Listener(address, authkey=None)
+            listener = con.Listener(address, backlog=8, authkey=None)
         except OSError:
             logger.debug("not listening, another thread is already listening.")
             sys.exit(0)
@@ -54,8 +55,8 @@ class AikidoBackgroundProcess:
         while True:
             with listener.accept() as conn:
                 try:
-                    data = conn.recv()  #  because of this no sleep needed in thread
-                    logger.debug("Incoming data : %s", data)
+                    data = json.loads(conn.recv_bytes())
+                    logger.debug("Incoming IPC command: %s", data[0])
                     process_incoming_command(
                         connection_manager=self.connection_manager,
                         obj=data,
@@ -72,7 +73,6 @@ class AikidoBackgroundProcess:
         event_scheduler = sched.scheduler(
             time.monotonic, time.sleep
         )  # Create an event scheduler
-        self.send_to_connection_manager(event_scheduler)
 
         api = ReportingApiHTTP(reporting_url=get_api_url())
         # We need to pass along the scheduler so that the heartbeat also gets sent
@@ -84,6 +84,7 @@ class AikidoBackgroundProcess:
         )
         time.sleep(2)  # Sleep 2 seconds to make sure modules get reported
         self.connection_manager.start(event_scheduler)
+        self.send_to_connection_manager(event_scheduler)
         event_scheduler.run()
 
     def send_to_connection_manager(self, event_scheduler):

@@ -68,12 +68,17 @@ class _SeerBillingFeatureEnumTypeWrapper(google.protobuf.internal.enum_type_wrap
     SEER_BILLING_FEATURE_INTERNAL_TOOLING: _SeerBillingFeature.ValueType  # 36
     SEER_BILLING_FEATURE_ISSUE_AUTO_RESOLUTION: _SeerBillingFeature.ValueType  # 37
     SEER_BILLING_FEATURE_TELEMETRY_CLASSIFIERS: _SeerBillingFeature.ValueType  # 38
+    SEER_BILLING_FEATURE_SYSTEM: _SeerBillingFeature.ValueType  # 39
+    """Assigned only by the LLM proxy from the verified ViewerContext actor."""
+    SEER_BILLING_FEATURE_SUPERUSER: _SeerBillingFeature.ValueType  # 40
 
 class SeerBillingFeature(_SeerBillingFeature, metaclass=_SeerBillingFeatureEnumTypeWrapper):
     """Identifies the feature responsible for Seer usage, independently of the
     program executing the work. Whether usage is chargeable is billing policy.
     Set by trusted server entrypoints; persisted attribution is preserved for
-    subsequent operations on the same run.
+    subsequent operations on the same run. The LLM proxy overrides the usage
+    label for verified system and superuser work, retaining the original
+    feature in metrics.
     For concrete values, the billing/proxy label is the lowercase enum name
     with the SEER_BILLING_FEATURE_ prefix removed.
     """
@@ -124,4 +129,7 @@ SEER_BILLING_FEATURE_MODEL_TRAINING: SeerBillingFeature.ValueType  # 35
 SEER_BILLING_FEATURE_INTERNAL_TOOLING: SeerBillingFeature.ValueType  # 36
 SEER_BILLING_FEATURE_ISSUE_AUTO_RESOLUTION: SeerBillingFeature.ValueType  # 37
 SEER_BILLING_FEATURE_TELEMETRY_CLASSIFIERS: SeerBillingFeature.ValueType  # 38
+SEER_BILLING_FEATURE_SYSTEM: SeerBillingFeature.ValueType  # 39
+"""Assigned only by the LLM proxy from the verified ViewerContext actor."""
+SEER_BILLING_FEATURE_SUPERUSER: SeerBillingFeature.ValueType  # 40
 global___SeerBillingFeature = SeerBillingFeature

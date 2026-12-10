@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, Any, Union
 from agilicus_api import ApiException
 from . import input_helpers
+from .model_helpers.patch import NO_CHANGE, diff_model
 
 
 def find_guid(obj: dict):
@@ -67,6 +68,36 @@ def create_or_update(
     return result
 
 
+def create_or_patch(
+    obj,
+    create_method: Callable,
+    patch_method: Callable,
+    org_id: str,
+    to_dict=True,
+    guid_finder=find_guid,
+) -> tuple[Union[dict, object], int]:
+    """Create a resource or, on 409 conflict, apply a Merge Patch diff of spec."""
+    try:
+        result = create_method(obj)
+        return (result.to_dict(), 201) if to_dict else (result, 201)
+    except ApiException as exc:
+        if exc.status != 409:
+            raise
+        body = exc.body
+        if not body:
+            raise
+        existing = json.loads(body)
+        guid = guid_finder(existing)
+        after_dict = obj.to_dict() if hasattr(obj, "to_dict") else obj
+        spec_patch = diff_model(existing.get("spec", {}), after_dict.get("spec", {}))
+        if spec_patch is NO_CHANGE:
+            if to_dict:
+                return existing, 200
+            return input_helpers.model_from_dict(type(obj), existing), 200
+        patched = patch_method(guid, org_id, {"spec": spec_patch})
+        return (patched.to_dict(), 200) if to_dict else (patched, 200)
+
+
 def handle_api_409(exc: ApiException, klass=None):
     body = exc.body
     if not body:
@@ -79,14 +110,26 @@ def handle_api_409(exc: ApiException, klass=None):
 
 def add_list_resources(objs, add_info):
     results: list[AddResult] = []
+    patch_fn = getattr(add_info, "patch_fn", None)
     for obj in objs:
-        result, status = create_or_update(
-            obj,
-            add_info.create_fn,
-            add_info.replace_fn,
-            to_dict=False,
-            guid_finder=add_info.guid_finder,
-        )
+        if patch_fn is not None:
+            org_id = getattr(getattr(obj, "spec", None), "org_id", None)
+            result, status = create_or_patch(
+                obj,
+                add_info.create_fn,
+                patch_fn,
+                org_id=org_id,
+                to_dict=False,
+                guid_finder=add_info.guid_finder,
+            )
+        else:
+            result, status = create_or_update(
+                obj,
+                add_info.create_fn,
+                add_info.replace_fn,
+                to_dict=False,
+                guid_finder=add_info.guid_finder,
+            )
         results.append(
             AddResult(
                 obj=result,

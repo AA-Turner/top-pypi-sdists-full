@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mistralai-agents
-Version: 1.2.0
+Version: 1.2.1
 Summary: Mistral Agents SDK - build and serve agents in Python
 Author-email: Mistral AI <support@mistral.ai>
 License: Apache-2.0
@@ -21,9 +21,9 @@ Requires-Dist: jmespath>=1.1.0
 Requires-Dist: markdownify>=1.2.2
 Requires-Dist: mistralai-otel-observability>=0.5.2
 Requires-Dist: mistralai-vibe-harness[observability,workflows]==0.1.35
-Requires-Dist: mistralai-workflows-plugins-mistralai<5,>=4.0.0
+Requires-Dist: mistralai-workflows-plugins-mistralai<5,>=4.0.2
 Requires-Dist: mistralai-workflows-plugins-triggers<0.3,>=0.2.0
-Requires-Dist: mistralai-workflows<5,>=4.0.0
+Requires-Dist: mistralai-workflows<5,>=4.0.2
 Requires-Dist: mistralai[workflow-payload-compression]<4,>=2.8.0
 Requires-Dist: packaging>=24.1
 Requires-Dist: pydantic>=2.13.4
@@ -35,7 +35,7 @@ Requires-Dist: typing-extensions>=4.16.0
 Provides-Extra: bashkit
 Requires-Dist: bashkit<0.20,>=0.18; extra == 'bashkit'
 Provides-Extra: blokhus
-Requires-Dist: mistralai-blokhus<1,>=0.214.0; extra == 'blokhus'
+Requires-Dist: mistralai-blokhus<0.446,>=0.214.0; extra == 'blokhus'
 Provides-Extra: cli
 Requires-Dist: typer>=0.15; extra == 'cli'
 Provides-Extra: cloud

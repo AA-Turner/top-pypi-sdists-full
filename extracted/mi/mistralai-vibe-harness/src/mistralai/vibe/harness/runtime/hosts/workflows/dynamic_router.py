@@ -1,6 +1,7 @@
 """Workflow activity wrapper for Runtime-owned dynamic capability routing."""
 
 import json
+import time
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -42,8 +43,12 @@ async def execute_dynamic_capability(
         action_id=invocation.action_id,
         tool=invocation.tool.qualified_name,
     ):
+        started_at = time.monotonic()
         result = await executor.invoke_dynamic_capability(execution_request)
-        return DynamicCapabilityResult(result=cap_tool_call_result(without_binary_content(result)))
+        duration_ms = round((time.monotonic() - started_at) * 1000)
+        return DynamicCapabilityResult(
+            result=cap_tool_call_result(without_binary_content(result)), duration_ms=duration_ms
+        )
 
 
 def without_binary_content(result: McpToolCallResult) -> McpToolCallResult:

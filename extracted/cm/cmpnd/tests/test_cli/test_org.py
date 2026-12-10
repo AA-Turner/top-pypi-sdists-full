@@ -172,6 +172,107 @@ class TestOrgKeysCreateForAnotherOrg:
         org.handle_keys_create(client, Namespace(name="ci", scopes=["traces:read"], org=None))
         assert credentials.stored_keys(EP) == []
 
+    def test_a_failed_save_keeps_the_key_and_says_how_to_revoke_it(self, config_dir, capsys):
+        # The server shows the key once. A save that fails must not lose it:
+        # the command still returns it, and says how to revoke it.
+        client = _client_for("cmpnd_admin")
+        client.post.return_value = {"id": "k_1", "token": "cmpnd_acme", "org_id": "o_acme", "org_slug": "acme"}
+        with mock.patch.object(
+            credentials, "save", autospec=True, side_effect=PermissionError("read-only config directory")
+        ):
+            result = org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+
+        assert result["token"] == "cmpnd_acme"
+        err = capsys.readouterr().err
+        assert "could not be stored" in err
+        assert "read-only config directory" in err
+        assert "cmpnd org keys revoke k_1" in err
+
+    def test_a_second_key_for_an_org_names_the_stored_key_it_replaces(self, config_dir, capsys):
+        # Storing replaces the org's stored key, which stays active on the
+        # server. The command names it so the user can revoke it.
+        credentials.save(EP, "cmpnd_admin", org_id="o_own", org_slug="own")
+        credentials.save(EP, "cmpnd_firstkey1111", org_id="o_acme", org_slug="acme", activate=False)
+        client = _client_for("cmpnd_admin")
+        client.post.return_value = {"id": "k_2", "token": "cmpnd_secondkey2222", "org_id": "o_acme", "org_slug": "acme"}
+
+        result = org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+
+        assert result["replaced_stored_key"] == credentials.masked("cmpnd_firstkey1111")
+        assert {k.org_id: k.api_key for k in credentials.stored_keys(EP)}["o_acme"] == "cmpnd_secondkey2222"
+        err = capsys.readouterr().err
+        assert credentials.masked("cmpnd_firstkey1111") in err
+        assert "cmpnd org keys list" in err
+
+    def test_a_second_key_named_by_id_finds_a_stored_key_saved_by_slug(self, config_dir, capsys):
+        # The user may name the org by slug or id. The replaced key is matched
+        # on the org id the server returns, so either spelling finds it.
+        credentials.save(EP, "cmpnd_admin", org_id="o_own", org_slug="own")
+        credentials.save(EP, "cmpnd_firstkey1111", org_id="o_acme", activate=False)
+        client = _client_for("cmpnd_admin")
+        client.post.return_value = {"id": "k_2", "token": "cmpnd_secondkey2222", "org_id": "o_acme", "org_slug": "acme"}
+
+        result = org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+
+        assert result["replaced_stored_key"] == credentials.masked("cmpnd_firstkey1111")
+
+    def test_a_first_key_for_an_org_replaces_nothing(self, config_dir, capsys):
+        credentials.save(EP, "cmpnd_admin", org_id="o_own", org_slug="own")
+        client = _client_for("cmpnd_admin")
+        client.post.return_value = {"id": "k_1", "token": "cmpnd_acme", "org_id": "o_acme", "org_slug": "acme"}
+
+        result = org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+
+        assert "replaced_stored_key" not in result
+        assert "replaces" not in capsys.readouterr().err
+
+    def test_an_unreadable_credentials_file_stops_before_the_key_is_created(self, config_dir):
+        # A credentials file the CLI cannot read must stop the command while
+        # nothing exists on the server, and must be left as it was. A directory
+        # at the file's path fails to read for every user, root included.
+        path = credentials.credentials_path()
+        path.mkdir(parents=True)
+        client = _client_for("cmpnd_admin")
+        with pytest.raises(CliError, match="No key was created. Could not read .*credentials.json"):
+            org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+        client.post.assert_not_called()
+        assert path.is_dir()
+
+    def test_an_unparseable_credentials_file_stops_before_the_key_is_created(self, config_dir):
+        path = credentials.credentials_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json")
+        client = _client_for("cmpnd_admin")
+        with pytest.raises(CliError, match="No key was created. Could not parse .*credentials.json"):
+            org.handle_keys_create(client, Namespace(name="seed", scopes=["traces:read"], org="acme"))
+        client.post.assert_not_called()
+        assert path.read_text() == "{not json"
+
+
+class TestReadsWithAnUnreadableCredentialsFile:
+    # Only `org keys create --org` reads the stored keys strictly. Commands
+    # that run on an --api-key or CMPND_API_KEY key still print their result
+    # when the credentials file cannot be read.
+    @pytest.fixture
+    def unreadable(self, config_dir):
+        # A directory at the file's path fails to read for every user.
+        path = credentials.credentials_path()
+        path.mkdir(parents=True)
+        yield
+        assert path.is_dir()
+
+    def test_auth_me_prints_its_result(self, unreadable):
+        client = _client_for("cmpnd_override")
+        client.get.return_value = {"user": {"id": "u_1"}, "organization": {"id": "o_own", "name": "Own"}}
+        assert auth.handle_me(client, None)["user"]["id"] == "u_1"
+
+    def test_org_list_prints_its_result(self, unreadable):
+        client = _client_for("cmpnd_override")
+        client.get.return_value = MEMBERSHIPS
+        result = org.handle_list(client, Namespace(api_key="cmpnd_override"))
+        assert result["total"] == 3
+        assert not any(row["key_stored"] for row in result["organizations"])
+
 
 class TestLearningAnOrgKeepsEveryKey:
     def test_minted_key_survives_the_legacy_key_learning_the_same_org(self, config_dir):
@@ -518,7 +619,7 @@ class TestOrgSwitchMintsAMissingKey:
     @pytest.mark.parametrize("status", [400, 403])
     def test_a_refused_mint_falls_back_to_the_login_hint(self, own_key, status):
         # A key without the scopes to mint, or a serve that refuses the
-        # request, leaves the browser login as the way to get the key.
+        # request, leaves `cmpnd login --org` as the way to get the key.
         client, _ = own_key
         client.post.side_effect = CliError("the calling key holds no non-admin scopes to grant", status_code=status)
 
@@ -587,5 +688,74 @@ class TestOrgSwitchMintOverTheWire:
         assert set(body) == {"name", "org_id"}
         assert body["org_id"] == "o_beta"
         assert body["name"].startswith("CLI: ")
+        assert credentials.load(EP) == "cmpnd_beta"
+        assert credentials.active_org(EP) == "o_beta"
+
+
+class TestOrgJoin:
+    def test_join_sends_the_token_from_an_invite_link(self, mock_client, capsys):
+        mock_client.post.return_value = {"organization": {"id": "o_acme", "name": "Acme"}, "role": "member"}
+        result = org.handle_join(
+            mock_client, Namespace(invite="https://platform.cmpnd.ai/auth/invite/tok123?x=1", switch=False)
+        )
+        mock_client.post.assert_called_once_with("/api/v1/auth/invites/redeem", json={"token": "tok123"})
+        assert result["organization"]["id"] == "o_acme"
+        # The key in use stays bound to its own org, so the command says how
+        # to work in the one just joined.
+        assert "cmpnd org switch o_acme --mint" in capsys.readouterr().err
+
+    def test_join_takes_a_bare_token(self, mock_client):
+        mock_client.post.return_value = {"organization": {"id": "o_acme", "name": "Acme"}, "role": "member"}
+        org.handle_join(mock_client, Namespace(invite=" tok123 ", switch=False))
+        mock_client.post.assert_called_once_with("/api/v1/auth/invites/redeem", json={"token": "tok123"})
+
+    def test_join_refuses_a_link_with_no_token(self, mock_client):
+        with pytest.raises(CliError, match="names no token"):
+            org.handle_join(mock_client, Namespace(invite="https://platform.cmpnd.ai/auth/invite/", switch=False))
+        mock_client.post.assert_not_called()
+
+
+class TestOrgCreate:
+    def test_create_posts_the_name_and_github_org(self, mock_client, capsys):
+        mock_client.post.return_value = {"id": "o_new", "name": "Initech", "slug": "initech"}
+        result = org.handle_create(mock_client, Namespace(name="Initech", github_org="initech", switch=False))
+        mock_client.post.assert_called_once_with(
+            "/api/v1/auth/organizations", json={"name": "Initech", "github_org": "initech"}
+        )
+        assert result["slug"] == "initech"
+        assert "cmpnd org switch o_new --mint" in capsys.readouterr().err
+
+    def test_create_sends_no_github_org_when_none_is_given(self, mock_client):
+        mock_client.post.return_value = {"id": "o_new", "name": "Initech", "slug": "initech"}
+        org.handle_create(mock_client, Namespace(name="Initech", github_org=None, switch=False))
+        mock_client.post.assert_called_once_with("/api/v1/auth/organizations", json={"name": "Initech"})
+
+
+class TestOrgJoinSwitchOverTheWire:
+    """`org join --switch` as a real ``httpx.Client`` sends it."""
+
+    def test_join_then_mints_and_switches_to_a_key_for_the_joined_org(self, config_dir):
+        credentials.save(EP, "cmpnd_own", org_id="o_own", org_slug="own")
+        sent: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            if request.method == "POST" and request.url.path == "/api/v1/auth/invites/redeem":
+                return httpx.Response(200, json={"organization": {"id": "o_beta", "name": "Beta"}, "role": "member"})
+            if request.method == "POST" and request.url.path == "/api/v1/org/keys":
+                return httpx.Response(201, json=MINTED_BETA)
+            return httpx.Response(404, json={"error": "not found"})
+
+        real = httpx.Client
+        with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+            client = ApiClient("cmpnd_own", EP)
+            org.handle_join(client, Namespace(invite=f"{EP}/auth/invite/tok123", switch=True))
+
+        assert [(r.method, r.url.path) for r in sent] == [
+            ("POST", "/api/v1/auth/invites/redeem"),
+            ("POST", "/api/v1/org/keys"),
+        ]
+        assert json.loads(sent[0].content) == {"token": "tok123"}
+        assert json.loads(sent[1].content)["org_id"] == "o_beta"
         assert credentials.load(EP) == "cmpnd_beta"
         assert credentials.active_org(EP) == "o_beta"

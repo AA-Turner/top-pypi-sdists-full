@@ -383,7 +383,7 @@ class Batch(BaseSDK):
     ) -> components.BatchObject:
         r"""Create a batch
 
-        Creates a batch of requests that run asynchronously against a single endpoint (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `/v1/audio/speech`, `/v1/images/generations`). Returns `202` with `status: \"validating\"`. Poll `GET /batches/{id}` for progress and results. See the [Batch API Quickstart](https://openrouter.ai/docs/batch-quickstart).
+        Creates a batch of requests that run asynchronously against a single endpoint (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/images/generations`). Returns `202` with `status: \"validating\"`. Poll `GET /batches/{id}` for progress and results. See the [Batch API Quickstart](https://openrouter.ai/docs/batch-quickstart).
 
         :param endpoint:
         :param model:
@@ -554,7 +554,7 @@ class Batch(BaseSDK):
     ) -> components.BatchObject:
         r"""Create a batch
 
-        Creates a batch of requests that run asynchronously against a single endpoint (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `/v1/audio/speech`, `/v1/images/generations`). Returns `202` with `status: \"validating\"`. Poll `GET /batches/{id}` for progress and results. See the [Batch API Quickstart](https://openrouter.ai/docs/batch-quickstart).
+        Creates a batch of requests that run asynchronously against a single endpoint (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/images/generations`). Returns `202` with `status: \"validating\"`. Poll `GET /batches/{id}` for progress and results. See the [Batch API Quickstart](https://openrouter.ai/docs/batch-quickstart).
 
         :param endpoint:
         :param model:
@@ -1056,7 +1056,7 @@ class Batch(BaseSDK):
                 errors.BatchErrorResponseData, http_res
             )
             raise errors.BatchErrorResponse(response_data, http_res)
-        if utils.match_response(http_res, ["500", "502"], "application/json"):
+        if utils.match_response(http_res, ["500", "502", "503"], "application/json"):
             response_data = unmarshal_json_response(
                 errors.BatchErrorResponseData, http_res
             )
@@ -1186,7 +1186,7 @@ class Batch(BaseSDK):
                 errors.BatchErrorResponseData, http_res
             )
             raise errors.BatchErrorResponse(response_data, http_res)
-        if utils.match_response(http_res, ["500", "502"], "application/json"):
+        if utils.match_response(http_res, ["500", "502", "503"], "application/json"):
             response_data = unmarshal_json_response(
                 errors.BatchErrorResponseData, http_res
             )
@@ -1607,7 +1607,7 @@ class Batch(BaseSDK):
                 errors.BatchErrorResponseData, http_res
             )
             raise errors.BatchErrorResponse(response_data, http_res)
-        if utils.match_response(http_res, ["500", "502"], "application/json"):
+        if utils.match_response(http_res, ["500", "502", "503"], "application/json"):
             response_data = unmarshal_json_response(
                 errors.BatchErrorResponseData, http_res
             )
@@ -1781,7 +1781,7 @@ class Batch(BaseSDK):
                 errors.BatchErrorResponseData, http_res
             )
             raise errors.BatchErrorResponse(response_data, http_res)
-        if utils.match_response(http_res, ["500", "502"], "application/json"):
+        if utils.match_response(http_res, ["500", "502", "503"], "application/json"):
             response_data = unmarshal_json_response(
                 errors.BatchErrorResponseData, http_res
             )

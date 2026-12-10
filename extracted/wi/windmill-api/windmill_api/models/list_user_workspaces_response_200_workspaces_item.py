@@ -3,11 +3,17 @@ from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.list_user_workspaces_response_200_workspaces_item_hub_type_0 import (
+    ListUserWorkspacesResponse200WorkspacesItemHubType0,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.list_user_workspaces_response_200_workspaces_item_capabilities import (
         ListUserWorkspacesResponse200WorkspacesItemCapabilities,
+    )
+    from ..models.list_user_workspaces_response_200_workspaces_item_hub_type_1 import (
+        ListUserWorkspacesResponse200WorkspacesItemHubType1,
     )
     from ..models.list_user_workspaces_response_200_workspaces_item_operator_settings import (
         ListUserWorkspacesResponse200WorkspacesItemOperatorSettings,
@@ -35,6 +41,12 @@ class ListUserWorkspacesResponse200WorkspacesItem:
             null defaults to 'dev'
         created_by (Union[Unset, None, str]):
         is_service_account (Union[Unset, bool]): Whether this membership is a service account.
+        hub (Union['ListUserWorkspacesResponse200WorkspacesItemHubType1',
+            ListUserWorkspacesResponse200WorkspacesItemHubType0, Unset]): What members of a role without `code` may use from
+            the Hub, applied only to a role that composes flows or apps or manages schedules or triggers. `all` is every
+            integration at `write`, those the Hub adds later included, like a list with `*` at `write`; a list allows its
+            integrations; `{}` allows nothing. Unset falls through to the layer below, and with none set the role allows
+            nothing.
     """
 
     id: str
@@ -50,6 +62,11 @@ class ListUserWorkspacesResponse200WorkspacesItem:
     dev_workspace_label: Union[Unset, None, str] = UNSET
     created_by: Union[Unset, None, str] = UNSET
     is_service_account: Union[Unset, bool] = UNSET
+    hub: Union[
+        "ListUserWorkspacesResponse200WorkspacesItemHubType1",
+        ListUserWorkspacesResponse200WorkspacesItemHubType0,
+        Unset,
+    ] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -70,6 +87,19 @@ class ListUserWorkspacesResponse200WorkspacesItem:
         dev_workspace_label = self.dev_workspace_label
         created_by = self.created_by
         is_service_account = self.is_service_account
+        hub: Union[Dict[str, Any], Unset, str]
+        if isinstance(self.hub, Unset):
+            hub = UNSET
+
+        elif isinstance(self.hub, ListUserWorkspacesResponse200WorkspacesItemHubType0):
+            hub = UNSET
+            if not isinstance(self.hub, Unset):
+                hub = self.hub.value
+
+        else:
+            hub = UNSET
+            if not isinstance(self.hub, Unset):
+                hub = self.hub.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -95,6 +125,8 @@ class ListUserWorkspacesResponse200WorkspacesItem:
             field_dict["created_by"] = created_by
         if is_service_account is not UNSET:
             field_dict["is_service_account"] = is_service_account
+        if hub is not UNSET:
+            field_dict["hub"] = hub
 
         return field_dict
 
@@ -102,6 +134,9 @@ class ListUserWorkspacesResponse200WorkspacesItem:
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.list_user_workspaces_response_200_workspaces_item_capabilities import (
             ListUserWorkspacesResponse200WorkspacesItemCapabilities,
+        )
+        from ..models.list_user_workspaces_response_200_workspaces_item_hub_type_1 import (
+            ListUserWorkspacesResponse200WorkspacesItemHubType1,
         )
         from ..models.list_user_workspaces_response_200_workspaces_item_operator_settings import (
             ListUserWorkspacesResponse200WorkspacesItemOperatorSettings,
@@ -143,6 +178,41 @@ class ListUserWorkspacesResponse200WorkspacesItem:
 
         is_service_account = d.pop("is_service_account", UNSET)
 
+        def _parse_hub(
+            data: object,
+        ) -> Union[
+            "ListUserWorkspacesResponse200WorkspacesItemHubType1",
+            ListUserWorkspacesResponse200WorkspacesItemHubType0,
+            Unset,
+        ]:
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                _hub_type_0 = data
+                hub_type_0: Union[Unset, ListUserWorkspacesResponse200WorkspacesItemHubType0]
+                if isinstance(_hub_type_0, Unset):
+                    hub_type_0 = UNSET
+                else:
+                    hub_type_0 = ListUserWorkspacesResponse200WorkspacesItemHubType0(_hub_type_0)
+
+                return hub_type_0
+            except:  # noqa: E722
+                pass
+            if not isinstance(data, dict):
+                raise TypeError()
+            _hub_type_1 = data
+            hub_type_1: Union[Unset, ListUserWorkspacesResponse200WorkspacesItemHubType1]
+            if isinstance(_hub_type_1, Unset):
+                hub_type_1 = UNSET
+            else:
+                hub_type_1 = ListUserWorkspacesResponse200WorkspacesItemHubType1.from_dict(_hub_type_1)
+
+            return hub_type_1
+
+        hub = _parse_hub(d.pop("hub", UNSET))
+
         list_user_workspaces_response_200_workspaces_item = cls(
             id=id,
             name=name,
@@ -157,6 +227,7 @@ class ListUserWorkspacesResponse200WorkspacesItem:
             dev_workspace_label=dev_workspace_label,
             created_by=created_by,
             is_service_account=is_service_account,
+            hub=hub,
         )
 
         list_user_workspaces_response_200_workspaces_item.additional_properties = d

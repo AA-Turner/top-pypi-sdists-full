@@ -9,6 +9,8 @@ Functions relevant to particle kinematics.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"hepunits.constants", "hepunits.units"}
+
 from hepunits.constants import hbar
 from hepunits.units import MeV, ns
 
@@ -83,7 +85,7 @@ def lifetime_to_width(tau: float) -> float:
 
     Manipulations with explicit units defined in the HEP system of units:
 
-    >>> from hepunits.units import MeV, eV, ps   # handy module with units in the HEP system of units
+    >>> from hepunits.units import eV, ns, ps   # handy module with units in the HEP system of units
     >>>
     >>> lifetime_to_width(0.0015201199929582138*ns)   # result returned in MeV
     4.33e-10

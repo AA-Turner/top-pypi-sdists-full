@@ -54,11 +54,32 @@ def fold_o_proj_for_pending_instances() -> None:
     if not plan.adapter.roots:
         return
     instances = getattr(TkvAttentionImpl, "_calibration_instances", None) or {}
-    for _, inst in sorted(instances.items()):
-        if getattr(inst, "_o_proj_fold_attempted", False):
-            continue
+    pending = [
+        inst
+        for _, inst in sorted(instances.items())
+        if not getattr(inst, "_o_proj_fold_attempted", False)
+    ]
+    if not pending:
+        return
+    facts_by_id: dict[int, tuple[object, object]] = {}
+    facts_list = []
+    for inst in pending:
         inst._o_proj_fold_attempted = True
-        fold_instance(plan, inst)
+        facts = plan.adapter.remember(inst)
+        facts_list.append(facts)
+        facts_by_id[facts.layer_id] = (inst, getattr(inst, "_ops", None))
+    report = fold_o_proj(
+        plan,
+        lambda layer: facts_by_id[layer.layer_id][1],
+        facts_list,
+        log_summary=False,
+    )
+    for layer_id, (inst, _) in facts_by_id.items():
+        if layer_id in report.folded:
+            core = getattr(inst, "_core", None)
+            if core is not None:
+                core._o_proj_folded = True
+            inst._o_proj_folded = True
 
 
 def emit_fold_summary(plan: BootPlan | None = None) -> None:

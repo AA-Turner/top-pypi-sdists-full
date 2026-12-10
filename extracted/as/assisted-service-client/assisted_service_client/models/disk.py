@@ -39,6 +39,7 @@ class Disk(object):
         'path': 'str',
         'hctl': 'str',
         'by_path': 'str',
+        'by_paths': 'list[str]',
         'by_id': 'str',
         'model': 'str',
         'wwn': 'str',
@@ -64,6 +65,7 @@ class Disk(object):
         'path': 'path',
         'hctl': 'hctl',
         'by_path': 'by_path',
+        'by_paths': 'by_paths',
         'by_id': 'by_id',
         'model': 'model',
         'wwn': 'wwn',
@@ -80,7 +82,7 @@ class Disk(object):
         'iscsi': 'iscsi'
     }
 
-    def __init__(self, id=None, drive_type=None, has_uuid=None, vendor=None, name=None, path=None, hctl=None, by_path=None, by_id=None, model=None, wwn=None, serial=None, size_bytes=None, bootable=None, removable=None, partition_types=None, is_installation_media=None, installation_eligibility=None, smart=None, io_perf=None, holders=None, iscsi=None):  # noqa: E501
+    def __init__(self, id=None, drive_type=None, has_uuid=None, vendor=None, name=None, path=None, hctl=None, by_path=None, by_paths=None, by_id=None, model=None, wwn=None, serial=None, size_bytes=None, bootable=None, removable=None, partition_types=None, is_installation_media=None, installation_eligibility=None, smart=None, io_perf=None, holders=None, iscsi=None):  # noqa: E501
         """Disk - a model defined in Swagger"""  # noqa: E501
 
         self._id = None
@@ -91,6 +93,7 @@ class Disk(object):
         self._path = None
         self._hctl = None
         self._by_path = None
+        self._by_paths = None
         self._by_id = None
         self._model = None
         self._wwn = None
@@ -123,6 +126,8 @@ class Disk(object):
             self.hctl = hctl
         if by_path is not None:
             self.by_path = by_path
+        if by_paths is not None:
+            self.by_paths = by_paths
         if by_id is not None:
             self.by_id = by_id
         if model is not None:
@@ -323,6 +328,29 @@ class Disk(object):
         """
 
         self._by_path = by_path
+
+    @property
+    def by_paths(self):
+        """Gets the by_paths of this Disk.  # noqa: E501
+
+        All by-path links that resolve to the device  # noqa: E501
+
+        :return: The by_paths of this Disk.  # noqa: E501
+        :rtype: list[str]
+        """
+        return self._by_paths
+
+    @by_paths.setter
+    def by_paths(self, by_paths):
+        """Sets the by_paths of this Disk.
+
+        All by-path links that resolve to the device  # noqa: E501
+
+        :param by_paths: The by_paths of this Disk.  # noqa: E501
+        :type: list[str]
+        """
+
+        self._by_paths = by_paths
 
     @property
     def by_id(self):

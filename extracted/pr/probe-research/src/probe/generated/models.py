@@ -217,6 +217,7 @@ from .enums import (  # noqa: F401 - re-exported
     NoticeSource,
     NoticeSurface,
     OccupantKind,
+    OnSlugTaken,
     OnboardingFlow,
     OnboardingStep,
     OriginType,
@@ -371,6 +372,8 @@ from .enums import (  # noqa: F401 - re-exported
     SourceReadContract2Enum,
     VerdictSource,
     Via,
+    VisualsOrigin,
+    VisualsRefusalCode,
     VisualsState,
     WakeStatus,
     WandbSourceState,
@@ -4640,12 +4643,15 @@ class MultipartCreate(BaseModel):
     Open a multipart upload. The upload fields of the single-PUT door
     (`UploadRequest`), with `size_bytes` REQUIRED: the layout is cut from it,
     the storage guard charges it before any byte moves, and complete holds
-    the parts to it exactly.
+    the parts to it exactly. `coords`/`labels` as a run's pointer row takes
+    them (`ArtifactCreate`, #35).
     """
 
     content_hash: str = Field(..., title='Content Hash')
     content_type: str | None = Field(None, title='Content Type')
+    coords: dict[str, Any] | None = Field(None, title='Coords')
     kind: str | None = Field(None, title='Kind')
+    labels: dict[str, Any] | None = Field(None, title='Labels')
     meta: dict[str, Any] | None = Field(None, title='Meta')
     name: str = Field(..., title='Name')
     notes: str | None = Field(
@@ -7669,6 +7675,7 @@ class RunExecutionRecordCreate(BaseModel):
     hardware: dict[str, Any] | None = Field(None, title='Hardware')
     is_fallback: bool | None = Field(False, title='Is Fallback')
     paths: dict[str, Any] | None = Field(None, title='Paths')
+    recorded_at: AwareDatetime | None = Field(None, title='Recorded At')
     settings: dict[str, Any] | None = Field(None, title='Settings')
 
 
@@ -7814,6 +7821,8 @@ class RunInterruptionOut(BaseModel):
     last_step: int | None = Field(None, title='Last Step')
     noticed_at: AwareDatetime | None = Field(None, title='Noticed At')
     reopened_at: AwareDatetime | None = Field(None, title='Reopened At')
+    sender: str | None = Field(None, title='Sender')
+    sender_name: str | None = Field(None, title='Sender Name')
     source: str = Field(..., title='Source')
     write_epoch: int = Field(..., title='Write Epoch')
 
@@ -8580,22 +8589,6 @@ class Since(RootModel[str]):
 
 class Until(RootModel[str]):
     root: str = Field(..., max_length=64, title='Until')
-
-
-class SectionOut(BaseModel):
-    blocks: list[dict[str, Any]] = Field(..., title='Blocks')
-    experiment_id: UUID = Field(..., title='Experiment Id')
-    live: bool | None = Field(False, title='Live')
-    members_truncated: bool | None = Field(False, title='Members Truncated')
-    name: str = Field(..., title='Name')
-    partial: list[PartialVisualOut] | None = Field(
-        [], title='Partial', validate_default=True
-    )
-    position: int = Field(..., title='Position')
-    resolved_at: AwareDatetime | None = Field(None, title='Resolved At')
-    revision: RevisionOut
-    run_filter: UUID | None = Field(None, title='Run Filter')
-    visuals_stale: bool | None = Field(False, title='Visuals Stale')
 
 
 class SemanticBoard(BaseModel):
@@ -10402,9 +10395,15 @@ class SizeBytes9(RootModel[int]):
 
 
 class UploadRequest(BaseModel):
+    """
+    A run file's presign. `coords`/`labels` as a run's pointer row and the multipart door take them (#35).
+    """
+
     content_hash: str = Field(..., title='Content Hash')
     content_type: str | None = Field(None, title='Content Type')
+    coords: dict[str, Any] | None = Field(None, title='Coords')
     kind: str | None = Field(None, title='Kind')
+    labels: dict[str, Any] | None = Field(None, title='Labels')
     meta: dict[str, Any] | None = Field(None, title='Meta')
     name: str = Field(..., title='Name')
     notes: str | None = Field(
@@ -10715,6 +10714,8 @@ class VisualsOptionsOut(BaseModel):
     config_paths: list[str] | None = Field([], title='Config Paths')
     current: list[dict[str, Any]] | None = Field([], title='Current')
     current_withheld: bool | None = Field(False, title='Current Withheld')
+    default: list[dict[str, Any]] | None = Field([], title='Default')
+    default_error: LiveError | None = None
     eligible: bool = Field(..., title='Eligible')
     kinds: list[str] | None = Field([], title='Kinds')
     metrics: list[OptionsMetricOut] | None = Field(
@@ -15828,6 +15829,23 @@ class SearchRequest(BaseModel):
     workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
+class SectionOut(BaseModel):
+    blocks: list[dict[str, Any]] = Field(..., title='Blocks')
+    experiment_id: UUID = Field(..., title='Experiment Id')
+    live: bool | None = Field(False, title='Live')
+    members_truncated: bool | None = Field(False, title='Members Truncated')
+    name: str = Field(..., title='Name')
+    origin: VisualsOrigin | None = None
+    partial: list[PartialVisualOut] | None = Field(
+        [], title='Partial', validate_default=True
+    )
+    position: int = Field(..., title='Position')
+    resolved_at: AwareDatetime | None = Field(None, title='Resolved At')
+    revision: RevisionOut
+    run_filter: UUID | None = Field(None, title='Run Filter')
+    visuals_stale: bool | None = Field(False, title='Visuals Stale')
+
+
 class SemanticPlaceOut(BaseModel):
     pending: list[str] | None = Field(None, title='Pending')
     place: dict[str, NextToOut] | None = Field(None, title='Place')
@@ -18007,6 +18025,7 @@ class RunCreate(BaseModel):
     name: Name13 | None = Field(None, title='Name')
     notes: Notes1 | None = Field(None, title='Notes')
     offline: bool | None = Field(False, title='Offline')
+    on_slug_taken: OnSlugTaken | None = 'refuse'
     parent_provenance: ParentProvenance | None = None
     parent_relation: ParentRelation | None = None
     parent_run_id: UUID | None = Field(None, title='Parent Run Id')

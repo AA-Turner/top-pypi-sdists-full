@@ -229,13 +229,16 @@ class ArtifactsMixin:
         span_id: str | None = None,
         step_index: int | None = None,
         direct: bool = False,
+        coords: dict | None = None,
+        labels: dict | None = None,
     ) -> dict:
         """Register upload intent: the server creates (or revives) the
         ``pending`` artifact row and returns a presigned PUT. Called by
         :meth:`upload_fingerprinted` on every attempt -- a remembered URL or
         row is never trusted (the reaper may have expired both) -- and by the
         async enqueue's capped best-effort ping (1A). ``notes`` is accepted and
-        ignored (files no longer carry notes)."""
+        ignored (files no longer carry notes). ``coords``/``labels``: a run file's
+        coordinate, stamped on its row (#35)."""
         from ...reads.notes_cap import FILE_NOTES_REMOVED, warn_notes_ignored
 
         warn_notes_ignored(notes, FILE_NOTES_REMOVED)
@@ -257,6 +260,8 @@ class ArtifactsMixin:
                 step_index=step_index,
                 kind=kind,
                 meta=meta or None,
+                coords=coords or None,
+                labels=labels or None,
             )
         body = req.model_dump(mode="json", exclude_none=True)
         if meta and _is_project_preview(anchor, name):
@@ -280,6 +285,8 @@ class ArtifactsMixin:
         span_id: str | None = None,
         step_index: int | None = None,
         direct: bool = False,
+        coords: dict | None = None,
+        labels: dict | None = None,
     ) -> dict:
         """The presign -> PUT -> confirm core, for callers that already hold the
         fingerprint -- :meth:`upload_file` after hashing, and the outbox journal
@@ -305,6 +312,8 @@ class ArtifactsMixin:
             span_id=span_id,
             step_index=step_index,
             direct=direct,
+            coords=coords,
+            labels=labels,
         )
         # `have` means the server already holds these bytes (content-addressed dedup),
         # so there is nothing to PUT. For a file anchor the swap to live also already
@@ -349,6 +358,8 @@ class ArtifactsMixin:
                     span_id=span_id,
                     step_index=step_index,
                     direct=direct and not unreachable,
+                    coords=coords,
+                    labels=labels,
                 )
                 if not presign.get("have"):
                     with upload_many.hold_upload_slot():

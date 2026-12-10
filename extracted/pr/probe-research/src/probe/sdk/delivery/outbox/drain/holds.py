@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .....foundation.os_backend import os_backend as oscompat
 from .....foundation.durable.durable import (
+    file_lock,
     fsync_directory,
     write_text_atomic)
 
@@ -70,19 +71,26 @@ def hold_abandoned(hold: dict, *, now: float | None = None) -> bool:
 
 def restore_held_op(journal: "Journal", path: Path, op: dict) -> bool:
     """Put one held status op back in the queue at its original position (its file name keeps
-    its enqueue order), as before the hold."""
-    hold = op.pop(TAKEOVER_HOLD_KEY, None)
-    if not isinstance(hold, dict):
-        return False
-    op["last_error"] = hold.get("last_error")
-    if hold.get("blocking") is None:
-        op.pop("blocking", None)
-    else:
-        op["blocking"] = hold["blocking"]
-    write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
-    os.replace(path, journal.ops_dir / path.name)
-    fsync_directory(journal.ops_dir)
-    fsync_directory(path.parent)
+    its enqueue order), as before the hold. Read again and moved under the append lock, which every
+    mover of failed/ holds (`auto_retries._stamp_first_refusals` rewrites a letter in place there):
+    never left beside its copy in ops/. ``op`` is the caller's read, kept for the caller."""
+    with file_lock(journal.append_lock):
+        try:
+            current = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False  # retried by hand meanwhile, or gone
+        hold = current.pop(TAKEOVER_HOLD_KEY, None) if isinstance(current, dict) else None
+        if not isinstance(hold, dict):
+            return False
+        current["last_error"] = hold.get("last_error")
+        if hold.get("blocking") is None:
+            current.pop("blocking", None)
+        else:
+            current["blocking"] = hold["blocking"]
+        write_text_atomic(path, json.dumps(current, indent=2) + "\n", mode=0o600)
+        os.replace(path, journal.ops_dir / path.name)
+        fsync_directory(journal.ops_dir)
+        fsync_directory(path.parent)
     return True
 
 

@@ -147,7 +147,9 @@ DOMAIN_VERBS: dict[str, str] = {
     "approve": "a decision on a record that already exists; approving is not writing a field",
     "simulate": "puts a user into a subscription state Stripe never issued, outside production; "
     "update would read as changing the user's real subscription",
-    "accept": "records that the user agreed to a price and terms they were shown; create would hide that it is consent",
+    "accept": "records that the user agreed to what they were shown — a price and terms, or a suggested dataset "
+    "merge; create would hide that it is consent",
+    "dismiss": "declines a suggestion and keeps both datasets it named; delete would read as removing data",
     "checkout": "starts a purchase on Stripe's payment page and answers its URL; nothing changes until the payment",
     "portal": "answers a short-lived link to Stripe's customer portal; it reads and writes no record of ours",
     "reject": "the negative half of approve — refusing is not deleting, the record stays and is decided",
@@ -166,6 +168,8 @@ DOMAIN_VERBS: dict[str, str] = {
     "pause": "stops a run's spending and keeps its search to resume; update would hide that the run stops",
     "resume": "returns a paused run to the queue from its checkpoint, which create would read as a new run",
     "follow": "tails a record until it settles — a list over time rather than a snapshot",
+    "grep": "finds where a term occurs inside one record and answers the places, not the record; "
+    "show would read the whole record and list would read many",
     "continue": "starts a run from one candidate of a completed run; create would hide that it inherits its data",
     "select": "retired: pinned a run as the program's chosen version, and now points to tag",
     "tag": "points one of a program's tags at a version, comparing against the version it held; "
@@ -183,13 +187,15 @@ DOMAIN_VERBS: dict[str, str] = {
     "switch": "moves a local pointer among stored keys; nothing on the server changes",
     "enter": "selects a temporary organization scope for operator support",
     "leave": "ends operator support access or removes the caller's own membership",
+    "join": "redeems an invite link into a membership of its org; create would hide that the invite decides the org "
+    "and that the link is spent",
     "trash": "moves a program to the Trash, where it stays restorable, and delete would read as the permanent purge",
     "restore": "returns a program from the Trash with its history, which create would not",
     "purge": "deletes a program in the Trash for good, the irreversible step after trash",
     "rename": "gives a program a new current name and frees the old one for any program, which update would hide",
     "publish": "freezes a plan's draft as its next version, which no write changes again and update would not say",
-    "diff": "compares two versions of one program part by part and changes nothing; show reads one record, "
-    "and compare names the scoring of candidates over a valset",
+    "diff": "compares two versions of one program, or two candidates of a run, part by part and changes "
+    "nothing; show reads one record, and compare names the scoring of candidates over a valset",
     "redeploy": "creates a new version of a program from an existing one's source on another DSPy minor; "
     "create would hide that it copies the version and moves no tag",
     "deploy": "creates the version that runs one candidate of a run from the program the run started from; "
@@ -204,6 +210,10 @@ DOMAIN_VERBS: dict[str, str] = {
     "so a script can gate on it; it reads no record from the server",
     "download": "writes a deployment's runnable program to the local machine and changes nothing on "
     "the server; show would hide that it writes files",
+    "share": "publishes a trace or run at its link for anyone who holds it; update would hide that it "
+    "leaves the organization",
+    "unshare": "withdraws a share so the link stops opening the resource, which stays; delete would read "
+    "as deleting the trace or run",
     "rotate": "replaces a secret under a name and keeps the name's address and settings; update would "
     "hide that a new secret is read in",
 }
@@ -220,6 +230,7 @@ RELATION_NOUNS: dict[str, str] = {
     "invites": "the invites an owner has issued",
     "traces": "the traces recorded for a program",
     "iterations": "the iterations of an optimization run",
+    "iteration": "one iteration of an optimization run, with its proposal and the examples its reflection read",
     "candidates": "the candidate programs an optimization run produced",
     "candidate": "one candidate of an optimization run, with its instructions against a base",
     "compiled-program": "a run's optimized instructions and demos",
@@ -227,10 +238,11 @@ RELATION_NOUNS: dict[str, str] = {
     "dataset-analysis": "a run's always-fail / inconsistent example classification",
     "compare": "the comparison over a valset, and the sub-noun its own leaves hang from",
     "failed-examples": "the examples a compared candidate got wrong",
+    "groups": "the groups of comparable runs, each a component, valset and metric two runs or more share",
     "examples": "the examples belonging to a dataset, an eval run or a program",
     "registry": "the registered programs, as distinct from the organization's programs",
     "optimized": "the compiled programs optimization runs produced, as distinct from the organization's programs",
-    "stats": "a program's execution statistics",
+    "stats": "the execution statistics of a program, or of the traces a filter matches",
     "usage": "a program's usage over time, or an organization's limits in use and recent activity",
     "activity": "a user's account milestones, memberships and recorded changes",
     "openapi": "the OpenAPI document a deployment serves",
@@ -243,6 +255,7 @@ RELATION_NOUNS: dict[str, str] = {
     "protocols": "the protocols one credential serves, shown or changed without its key",
     "model-list-protocol": "the shape of one credential's model list, shown or set without its key",
     "default": "the org's default credential, which a deploy or run spends when it names none",
+    "email": "the verified address the caller's notification email goes to, shown or chosen",
     "tags": "a program's tags and the versions they name",
     "tag-log": "every act that created or moved a program's tags, newest first",
 }

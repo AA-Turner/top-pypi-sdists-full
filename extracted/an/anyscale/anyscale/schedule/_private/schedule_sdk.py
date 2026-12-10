@@ -96,6 +96,7 @@ class PrivateScheduleSDK(BaseSDK):
                     compute_config_id=compute_config_id,
                     connection_ids=connection_ids,
                     connection_config_ids=connection_config_ids,
+                    project_id=project_id,
                 ),
                 job_queue_config=job_queue_config,
                 schedule=BackendScheduleConfig(

@@ -13,7 +13,7 @@ try:
         InvalidArgument as OrtInvalidArgument,
     )
 except ImportError:
-    OrtInvalidArgument = None
+    OrtInvalidArgument = RuntimeError
 from skl2onnx.common.data_types import FloatTensorType
 from skl2onnx.algebra.onnx_ops import OnnxAdd
 
@@ -61,7 +61,9 @@ class TestOnnxOperatorsSparse(unittest.TestCase):
 
         node = OnnxAdd("X", X, output_names=["Y"], op_version=TARGET_OPSET)
 
-        model_def = node.to_onnx({"X": X}, outputs=[("Y", FloatTensorType())])
+        model_def = node.to_onnx(
+            {"X": X}, outputs=[("Y", FloatTensorType())], target_opset=TARGET_OPSET
+        )
 
         try:
             sess = InferenceSession(

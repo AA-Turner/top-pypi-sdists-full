@@ -20,7 +20,9 @@ class DatasetGraderRef(TypedDict):
 class Dataset(TypedDict):
     """A dataset summary. ``golden`` is True when the dataset is marked golden
     for the whole organization as a trusted reference set, and reads False
-    from a server that predates golden datasets."""
+    from a server that predates golden datasets. ``archived`` is True when the
+    dataset is archived, which hides it from the default dataset list, and
+    reads False from a server that predates archiving."""
 
     id: str
     traceFunctionKey: str
@@ -29,6 +31,7 @@ class Dataset(TypedDict):
     traceCount: int
     graders: list[DatasetGraderRef]
     golden: bool
+    archived: bool
     createdAt: str
     updatedAt: str
 
@@ -143,12 +146,16 @@ def _rerun_timed_out(
     )
 
 
-def _with_golden(dataset: Dataset) -> Dataset:
-    return {**dataset, "golden": dataset.get("golden", False)}
+def _with_defaults(dataset: Dataset) -> Dataset:
+    return {
+        **dataset,
+        "golden": dataset.get("golden", False),
+        "archived": dataset.get("archived", False),
+    }
 
 
-def _with_dataset_golden(result: Any) -> Any:
-    return {**result, "dataset": _with_golden(result["dataset"])}
+def _with_dataset_defaults(result: Any) -> Any:
+    return {**result, "dataset": _with_defaults(result["dataset"])}
 
 
 def _dataset_path(dataset_id: str, suffix: str = "") -> str:
@@ -169,6 +176,7 @@ class DatasetsClient:
         description: str | None = None,
         *,
         golden: bool | None = None,
+        archived: bool | None = None,
     ) -> SaveDatasetResult:
         """Create a dataset, or update the one already named this way under the
         same trace function. ``created`` reports which happened. ``None`` for
@@ -176,7 +184,11 @@ class DatasetsClient:
 
         ``golden=True`` marks the dataset as golden for the whole organization,
         which lists it first in the Bitfab app. ``golden=False`` unmarks it.
-        ``None`` leaves it as it is, and a new dataset starts not golden."""
+        ``None`` leaves it as it is, and a new dataset starts not golden.
+
+        ``archived=True`` archives the dataset, which leaves it out of ``list``
+        unless ``include_archived=True``. ``archived=False`` unarchives it.
+        ``None`` leaves it as it is, and a new dataset starts not archived."""
         payload: dict[str, Any] = {
             "traceFunctionKey": trace_function_key,
             "name": name,
@@ -185,19 +197,29 @@ class DatasetsClient:
             payload["description"] = description
         if golden is not None:
             payload["golden"] = golden
+        if archived is not None:
+            payload["archived"] = archived
         result = self._http_client.request("/api/sdk/datasets", payload)
-        return _with_dataset_golden(result)
+        return _with_dataset_defaults(result)
 
-    def list(self, trace_function_key: str | None = None) -> list[Dataset]:
+    def list(
+        self,
+        trace_function_key: str | None = None,
+        *,
+        include_archived: bool = False,
+    ) -> list[Dataset]:
         """List datasets, scoped to one trace function when given and
-        organization-wide otherwise. Fetches all pages automatically."""
+        organization-wide otherwise. Archived datasets are left out unless
+        ``include_archived=True``. Fetches all pages automatically."""
         datasets: list[Dataset] = []
         query = {"limit": "100"}
         if trace_function_key is not None:
             query["traceFunctionKey"] = trace_function_key
+        if include_archived:
+            query["includeArchived"] = "true"
         while True:
             result = self._http_client.get(f"/api/sdk/datasets?{urlencode(query)}")
-            datasets.extend(_with_golden(dataset) for dataset in result["datasets"])
+            datasets.extend(_with_defaults(dataset) for dataset in result["datasets"])
             cursor = result.get("nextCursor")
             if cursor is None:
                 return datasets
@@ -207,7 +229,7 @@ class DatasetsClient:
         """Fetch one dataset by id. A dataset outside this organization raises
         ``requests.HTTPError`` with a 404."""
         result = self._http_client.get(_dataset_path(dataset_id))
-        return _with_golden(result["dataset"])
+        return _with_defaults(result["dataset"])
 
     def update(
         self,
@@ -216,6 +238,7 @@ class DatasetsClient:
         name: str | None = None,
         description: str | None = None,
         golden: bool | None = None,
+        archived: bool | None = None,
     ) -> Dataset:
         """Rename a dataset or change its description, by id. ``None`` leaves a
         field untouched, and an empty ``description`` clears it. The dataset
@@ -223,8 +246,10 @@ class DatasetsClient:
         dataset under the same trace function already uses, raises
         ``requests.HTTPError`` with a 400. A dataset outside this organization
         raises one with a 404. ``golden=True`` marks the dataset as golden for
-        the whole organization and ``golden=False`` unmarks it. Passing no
-        field at all raises ``ValueError`` without sending a request."""
+        the whole organization and ``golden=False`` unmarks it.
+        ``archived=True`` archives the dataset and ``archived=False``
+        unarchives it. Passing no field at all raises ``ValueError`` without
+        sending a request."""
         payload: dict[str, Any] = {}
         if name is not None:
             payload["name"] = name
@@ -232,12 +257,16 @@ class DatasetsClient:
             payload["description"] = description
         if golden is not None:
             payload["golden"] = golden
+        if archived is not None:
+            payload["archived"] = archived
         if not payload:
-            raise ValueError("Provide name, description, and/or golden to update.")
+            raise ValueError(
+                "Provide name, description, golden, and/or archived to update."
+            )
         result = self._http_client.request(
             _dataset_path(dataset_id), payload, method="PATCH"
         )
-        return _with_golden(result["dataset"])
+        return _with_defaults(result["dataset"])
 
     def list_traces(self, dataset_id: str) -> DatasetTraceIds:
         """The ids of every trace in the dataset, the same membership a replay
@@ -263,7 +292,7 @@ class DatasetsClient:
         result = self._http_client.request(
             _dataset_path(dataset_id, "/traces"), {"traceIds": trace_ids}
         )
-        return _with_dataset_golden(result)
+        return _with_dataset_defaults(result)
 
     def remove_traces(
         self, dataset_id: str, trace_ids: list[str]
@@ -273,7 +302,7 @@ class DatasetsClient:
         result = self._http_client.request(
             _dataset_path(dataset_id, "/removeTraces"), {"traceIds": trace_ids}
         )
-        return _with_dataset_golden(result)
+        return _with_dataset_defaults(result)
 
     def add_graders(
         self, dataset_id: str, grader_ids: list[str]
@@ -284,7 +313,7 @@ class DatasetsClient:
         result = self._http_client.request(
             _dataset_path(dataset_id, "/graders"), {"graderIds": grader_ids}
         )
-        return _with_dataset_golden(result)
+        return _with_dataset_defaults(result)
 
     def remove_graders(
         self, dataset_id: str, grader_ids: list[str]
@@ -293,7 +322,7 @@ class DatasetsClient:
         result = self._http_client.request(
             _dataset_path(dataset_id, "/removeGraders"), {"graderIds": grader_ids}
         )
-        return _with_dataset_golden(result)
+        return _with_dataset_defaults(result)
 
     def rerun_graders(
         self,

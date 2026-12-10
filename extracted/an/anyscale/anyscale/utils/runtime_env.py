@@ -27,6 +27,7 @@ from anyscale.client.openapi_client import ComputeTemplate, DecoratedCloudResour
 from anyscale.client.openapi_client.api.default_api import DefaultApi
 from anyscale.client.openapi_client.models.cloud_providers import CloudProviders
 from anyscale.client.openapi_client.models.user_info import UserInfo
+from anyscale.feature_flags import FLAG_PROJECT_WORKLOAD_BUCKET_PATHS
 from anyscale.sdk.anyscale_client.api.default_api import DefaultApi as SDKDefaultApi
 from anyscale.util import AWS_PRM_USER_AGENT_STRING, is_anyscale_workspace
 from anyscale.utils.ray_utils import zip_directory  # type: ignore
@@ -327,13 +328,36 @@ def upload_and_rewrite_working_dir(
     return final_runtime_env
 
 
-def override_runtime_env_config(
+# CI-894. Set on a workspace whose files are stored under its project in the customer
+# bucket. Jobs and services submitted from such a workspace put their working dir zips
+# under the project too.
+WORKSPACE_STORAGE_ENV_VAR = "ANYSCALE_INTERNAL_WORKSPACE_STORAGE"
+
+
+def _is_project_workload_bucket_paths_on(api_client: DefaultApi, cloud_id: str) -> bool:
+    """Whether the CLI-built upload paths below go under the project (CI-894).
+
+    Asked for the cloud, as the backend reads the flag per cloud. Any error reads as off,
+    which keeps the path every earlier CLI version wrote.
+    """
+    try:
+        return bool(
+            api_client.check_is_feature_flag_on_api_v2_userinfo_check_is_feature_flag_on_get(
+                FLAG_PROJECT_WORKLOAD_BUCKET_PATHS, cloud_id=cloud_id
+            ).result.is_on
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def override_runtime_env_config(  # noqa: PLR0913
     runtime_env: Optional[Dict[str, Any]],
     anyscale_api_client: Union[DefaultApi, SDKDefaultApi],
     api_client: DefaultApi,
     workload_type: Workload,
     compute_config_id: Optional[str],
     log: BlockLogger,
+    project_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Override the working_dir, upload_path, and pip fields for a runtime_env.
 
@@ -383,6 +407,12 @@ def override_runtime_env_config(
                 cloud_id=cloud_id,
                 log=log,
                 workspace_id=workspace_id,
+                # A workspace stored under its project keeps the zips it submits there too.
+                project_id=(
+                    decorated_cluster.project_id
+                    if os.environ.get(WORKSPACE_STORAGE_ENV_VAR)
+                    else None
+                ),
             )
         else:
             compute_template: ComputeTemplate = anyscale_api_client.get_compute_template(
@@ -395,6 +425,11 @@ def override_runtime_env_config(
                 workload_type=workload_type,
                 cloud_id=cloud_id,
                 log=log,
+                project_id=(
+                    project_id
+                    if project_id and _is_project_workload_bucket_paths_on(api_client, cloud_id)
+                    else None
+                ),
             )
 
         return new_runtime_env
@@ -496,6 +531,7 @@ def infer_upload_path_and_rewrite_working_dir(
     workload_type: Workload,
     log: BlockLogger,
     workspace_id: Optional[str] = None,
+    project_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Push working_dir to remote bucket and rewrite the working_dir field with the destination uri
@@ -509,6 +545,10 @@ def infer_upload_path_and_rewrite_working_dir(
     Otherwise:
         The remote path: [s3, gs, abfss]://{bucket_name}/{org_id}/{cloud_id}/{workload_type}/{backup_zip}
         workload_type=[jobs, scheduled_jobs, services]
+    With a project_id (CI-894, the customer bucket is organized by project), the project
+    folder comes first:
+        For Workspaces: .../workspace_snapshots/{project_id}/{workspace_id}/{workload_type}/{backup_zip}
+        Otherwise:      .../{workload_type}/{project_id}/{backup_zip}
     """
 
     all_cloud_resources = api_client.get_cloud_resources_api_v2_clouds_cloud_id_resources_get(
@@ -563,14 +603,10 @@ def infer_upload_path_and_rewrite_working_dir(
     log.info(f"Uploading local working_dir from '{working_dir_path}'.")
 
     org_id = _get_organization_id(api_client)
-    if workspace_id:
-        new_runtime_env["upload_path"] = (
-            f"{protocol}://{bucket_name}/{org_id}/{cloud_id}/workspace_snapshots/{workspace_id}/{workload_type}"
-        )
-    else:
-        new_runtime_env["upload_path"] = (
-            f"{protocol}://{bucket_name}/{org_id}/{cloud_id}/{workload_type}"
-        )
+    new_runtime_env["upload_path"] = (
+        f"{protocol}://{bucket_name}/{org_id}/{cloud_id}/"
+        + _working_dir_upload_folder(workload_type, workspace_id, project_id)
+    )
 
     # For Azure, set AZURE_STORAGE_ACCOUNT environment variable for Ray to download working_dir
     if primary_cloud_resource.provider == CloudProviders.AZURE and storage_account_name:
@@ -583,6 +619,23 @@ def infer_upload_path_and_rewrite_working_dir(
 
     new_runtime_env = upload_and_rewrite_working_dir(new_runtime_env)
     return new_runtime_env
+
+
+def _working_dir_upload_folder(
+    workload_type: Workload, workspace_id: Optional[str], project_id: Optional[str]
+) -> str:
+    """The folder under {org_id}/{cloud_id}/ that a working dir zip built here goes to.
+
+    With a project_id (CI-894) the project folder is added: after workspace_snapshots/ for
+    a workspace, after the workload folder otherwise.
+    """
+    if workspace_id and project_id:
+        return f"workspace_snapshots/{project_id}/{workspace_id}/{workload_type}"
+    if workspace_id:
+        return f"workspace_snapshots/{workspace_id}/{workload_type}"
+    if project_id:
+        return f"{workload_type}/{project_id}"
+    return f"{workload_type}"
 
 
 def _get_organization_id(api_client: DefaultApi):

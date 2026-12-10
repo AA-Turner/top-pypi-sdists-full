@@ -1,4 +1,4 @@
 
 # Placeholder; releases get their version from the latest git tag,
 # filled in by .github/workflows/release.yml (not committed).
-VERSION = '3.18.0'
+VERSION = '3.19.0'

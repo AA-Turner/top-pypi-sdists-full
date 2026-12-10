@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import inspect
 import json
 import os
 import platform
@@ -13,11 +14,27 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from tensor_grep.cli._index_lock import atomic_write_bytes_anchored
+from tensor_grep.cli.rustup_proxy import (
+    _cargo_bin_dir as _cargo_bin_dir,
+)
+from tensor_grep.cli.rustup_proxy import (
+    _find_alternate_path_rust_analyzer as _find_alternate_path_rust_analyzer,
+)
+from tensor_grep.cli.rustup_proxy import (
+    _is_rustup_proxy_binary as _is_rustup_proxy_binary,
+)
+from tensor_grep.cli.rustup_proxy import (
+    _resolve_rustup_active_toolchain as _resolve_rustup_active_toolchain,
+)
+from tensor_grep.cli.rustup_proxy import (
+    _rustup_proxy_has_component as _rustup_proxy_has_component,
+)
 
 _MANAGED_PROVIDER_HOME_ENV_VAR = "TENSOR_GREP_LSP_PROVIDER_HOME"
 _NODE_VERSION = "22.14.0"
@@ -115,11 +132,13 @@ _LANGUAGE_ORDER = [
 
 def managed_provider_root(root_override: Path | None = None) -> Path:
     if root_override is not None:
-        return root_override.expanduser().resolve()
+        return Path(os.path.realpath(os.path.expanduser(str(root_override))))
     configured = os.environ.get(_MANAGED_PROVIDER_HOME_ENV_VAR)
     if configured:
-        return Path(configured).expanduser().resolve()
-    return (Path.home() / ".tensor-grep" / "providers").resolve()
+        return Path(os.path.realpath(os.path.expanduser(configured)))
+    return Path(
+        os.path.realpath(os.path.join(os.path.expanduser("~"), ".tensor-grep", "providers"))
+    )
 
 
 def supported_lsp_languages() -> list[str]:
@@ -910,11 +929,16 @@ def _ensure_csharp_ls(root: Path) -> Path:
     return destination
 
 
+def _accepts_kwarg(func: Any, name: str) -> bool:
+    params = inspect.signature(func).parameters.values()
+    return any(p.name == name or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
 def _find_on_path(candidates: list[str]) -> str | None:
     for candidate in candidates:
         resolved = shutil.which(candidate)
         if resolved:
-            return resolved
+            return os.path.abspath(resolved)
     return None
 
 
@@ -965,7 +989,7 @@ def managed_provider_command(
     return _provider_args(str(binary.resolve()), normalized)
 
 
-def path_provider_command(language: str) -> list[str] | None:
+def path_provider_command(language: str, *, workspace_root: Path | None = None) -> list[str] | None:
     normalized = canonical_language(language)
     if normalized == "python":
         resolved = _find_on_path(["pyright-langserver"])
@@ -974,16 +998,7 @@ def path_provider_command(language: str) -> list[str] | None:
     elif normalized == "go":
         resolved = _find_on_path(["gopls"])
     elif normalized == "rust":
-        resolved = _find_on_path(["rust-analyzer"])
-        if resolved is None:
-            cargo_bin = (
-                Path.home()
-                / ".cargo"
-                / "bin"
-                / _managed_bin_binary(Path("."), "rust-analyzer").name
-            )
-            if cargo_bin.is_file():
-                resolved = str(cargo_bin)
+        resolved = _resolve_rust_path_binary(workspace_root=workspace_root)
     elif normalized == "java":
         resolved = _find_on_path(["jdtls"])
     elif normalized in {"c", "cpp"}:
@@ -1006,12 +1021,18 @@ def path_provider_command(language: str) -> list[str] | None:
 
 
 def resolved_provider_command(
-    language: str, *, managed_root: Path | None = None
+    language: str,
+    *,
+    managed_root: Path | None = None,
+    workspace_root: Path | None = None,
 ) -> list[str] | None:
-    managed = managed_provider_command(language, managed_root=managed_root)
-    if managed is not None:
-        return managed
-    return path_provider_command(language)
+    command, _, _ = _resolve_provider_state(
+        language, managed_root=managed_root, workspace_root=workspace_root
+    )
+    return command
+
+
+_DEFAULT_RESOLVED_PROVIDER_COMMAND = resolved_provider_command
 
 
 def managed_provider_env(
@@ -1075,16 +1096,20 @@ def install_managed_lsp_providers(
 
     providers: dict[str, dict[str, Any]] = {}
     for language in supported_lsp_languages():
-        command = resolved_provider_command(language, managed_root=root)
+        inspection = inspect_provider_command(language, managed_root=root)
+        command = inspection["command"]
         install_error = errors.get(language)
         if language in {"python", "javascript", "typescript", "php"}:
             install_error = install_error or errors.get("node")
-        providers[language] = {
+        entry: dict[str, Any] = {
             "command": command,
-            "available": command is not None,
-            "command_source": _command_source(command, root),
+            "available": inspection["available"],
+            "command_source": inspection["command_source"],
             "install_error": install_error,
         }
+        if inspection.get("remediation") is not None:
+            entry["remediation"] = inspection["remediation"]
+        providers[language] = entry
 
     payload: dict[str, Any] = {
         "python_executable": python_executable,
@@ -1106,6 +1131,53 @@ def install_managed_lsp_providers(
 
 _TOOLCHAIN_OPT_IN_LANGUAGES = ("rust", "go", "csharp")
 _EXTERNAL_SDK_LANGUAGES = ("kotlin", "swift")
+_PARSER_BACKED_LANGUAGES = frozenset({
+    "python",
+    "javascript",
+    "typescript",
+    "rust",
+    "go",
+    "java",
+    "php",
+    "csharp",
+    "c",
+    "cpp",
+})
+
+
+def fallback_mode_label(
+    missing_languages: Iterable[str],
+    *,
+    resolution_gaps: Iterable[dict[str, Any]] | None = None,
+) -> str:
+    """Return an honest fallback label for *missing_languages*."""
+    from tensor_grep.cli.lang_registry import LANGUAGE_REGISTRY
+
+    parser_backed = (
+        frozenset(LANGUAGE_REGISTRY.keys()) if LANGUAGE_REGISTRY else _PARSER_BACKED_LANGUAGES
+    )
+    non_parser_from_gaps: set[str] = set()
+    if resolution_gaps is not None:
+        for gap in resolution_gaps:
+            if not isinstance(gap, dict):
+                continue
+            reason = str(gap.get("reason") or "")
+            if "no registered language extractor" in reason.lower():
+                gap_lang = gap.get("language")
+                if gap_lang:
+                    non_parser_from_gaps.add(canonical_language(str(gap_lang)))
+
+    langs = [canonical_language(str(lang)) for lang in missing_languages]
+    if not langs:
+        return "text/regex fallback"
+    parser_backed_count = sum(
+        1 for lang in langs if lang in parser_backed and lang not in non_parser_from_gaps
+    )
+    if parser_backed_count == len(langs):
+        return "tree-sitter fallback"
+    if parser_backed_count == 0:
+        return "text/regex fallback"
+    return "tree-sitter/text fallback"
 
 
 def _build_lsp_setup_summary(providers: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -1119,15 +1191,17 @@ def _build_lsp_setup_summary(providers: dict[str, dict[str, Any]]) -> dict[str, 
     ]
     external_sdk_languages = [lang for lang in _EXTERNAL_SDK_LANGUAGES if lang in missing_languages]
     if toolchain_opt_in_languages:
+        fallback_label = f"{fallback_mode_label(missing_languages)} active"
         next_step_hint: str | None = (
             "Optional toolchain LSPs not installed "
-            f"({', '.join(toolchain_opt_in_languages)}; tree-sitter fallback active). "
+            f"({', '.join(toolchain_opt_in_languages)}; {fallback_label}). "
             "Run 'tg lsp-setup --include-toolchain-providers' or 'tg doctor --with-lsp'."
         )
     elif missing_languages:
+        fallback_label = f"{fallback_mode_label(missing_languages)} active"
         next_step_hint = (
             "Optional external LSPs not installed "
-            f"({', '.join(missing_languages)}; tree-sitter fallback active). "
+            f"({', '.join(missing_languages)}; {fallback_label}). "
             "Run 'tg doctor --with-lsp' to inspect."
         )
     else:
@@ -1140,4 +1214,96 @@ def _build_lsp_setup_summary(providers: dict[str, dict[str, Any]]) -> dict[str, 
         "toolchain_opt_in_languages": toolchain_opt_in_languages,
         "external_sdk_languages": external_sdk_languages,
         "next_step_hint": next_step_hint,
+    }
+
+
+_RUSTUP_PROXY_REMEDIATION = (
+    "Run 'rustup component add rust-analyzer' or 'tg lsp-setup --include-toolchain-providers'."
+)
+
+
+def _resolve_rust_path_command(
+    workspace_root: Path | None = None,
+) -> tuple[list[str] | None, bool]:
+    from tensor_grep.cli.rustup_proxy import _resolve_rust_analyzer_path_state
+
+    resolved, broken_proxy = _resolve_rust_analyzer_path_state(workspace_root=workspace_root)
+    if resolved is None:
+        return None, broken_proxy
+    return _provider_args(resolved, "rust"), False
+
+
+def _resolve_rust_path_binary(*, workspace_root: Path | None = None) -> str | None:
+    command, _ = _resolve_rust_path_command(workspace_root=workspace_root)
+    return command[0] if command else None
+
+
+def _resolve_provider_state(
+    language: str,
+    *,
+    managed_root: Path | None = None,
+    workspace_root: Path | None = None,
+) -> tuple[list[str] | None, str, str | None]:
+    normalized = canonical_language(language)
+    managed = managed_provider_command(normalized, managed_root=managed_root)
+    if managed is not None:
+        return managed, "managed", None
+    if normalized == "rust":
+        command, broken_proxy = _resolve_rust_path_command(workspace_root=workspace_root)
+        if command is not None:
+            return command, "path", None
+        if broken_proxy:
+            return None, "rustup_proxy_missing_component", _RUSTUP_PROXY_REMEDIATION
+        return None, "missing", None
+    command = path_provider_command(normalized, workspace_root=workspace_root)
+    if command is not None:
+        return command, "path", None
+    return None, "missing", None
+
+
+def inspect_provider_command(
+    language: str,
+    *,
+    managed_root: Path | None = None,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    normalized = canonical_language(language)
+    if resolved_provider_command is _DEFAULT_RESOLVED_PROVIDER_COMMAND:
+        command, command_source, remediation = _resolve_provider_state(
+            normalized, managed_root=managed_root, workspace_root=workspace_root
+        )
+        return {
+            "command": command,
+            "available": command is not None,
+            "command_source": command_source,
+            "remediation": remediation,
+        }
+    root = managed_provider_root(managed_root)
+    if _accepts_kwarg(resolved_provider_command, "workspace_root"):
+        command = resolved_provider_command(
+            normalized, managed_root=managed_root, workspace_root=workspace_root
+        )
+    else:
+        command = resolved_provider_command(normalized, managed_root=managed_root)
+    if command is not None:
+        return {
+            "command": command,
+            "available": True,
+            "command_source": _command_source(command, root),
+            "remediation": None,
+        }
+    if normalized == "rust":
+        _, broken_proxy = _resolve_rust_path_command(workspace_root=workspace_root)
+        if broken_proxy:
+            return {
+                "command": None,
+                "available": False,
+                "command_source": "rustup_proxy_missing_component",
+                "remediation": _RUSTUP_PROXY_REMEDIATION,
+            }
+    return {
+        "command": None,
+        "available": False,
+        "command_source": "missing",
+        "remediation": None,
     }

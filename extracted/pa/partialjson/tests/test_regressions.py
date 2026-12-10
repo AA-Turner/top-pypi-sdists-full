@@ -166,6 +166,25 @@ def test_json5_plain_json_fast_path_without_lib(monkeypatch):
     assert parser.last_parse_reminding is None
 
 
+def test_last_parse_reminding_does_not_leak_between_calls(parser):
+    # Issue #12: leftover text from one call stayed visible after later calls
+    # that took the fast path, got empty input, or raised.
+    parser.on_extra_token = None
+    assert parser.parse('{"id": 1} next') == {"id": 1}
+    assert parser.last_parse_reminding == " next"
+    assert parser.parse('{"id": 2}') == {"id": 2}
+    assert parser.last_parse_reminding is None
+
+    parser.parse("[1] x")
+    assert parser.parse("") == {}
+    assert parser.last_parse_reminding is None
+
+    parser.parse("[1] x")
+    with pytest.raises(ValueError):
+        parser.parse(":atom")
+    assert parser.last_parse_reminding is None
+
+
 # --- input types -------------------------------------------------------------
 
 def test_bytes_input(parser):
@@ -222,6 +241,36 @@ def test_default_on_extra_token_still_prints():
     with contextlib.redirect_stdout(buf):
         JSONParser().parse("[1] x")
     assert "Parsed JSON with extra tokens" in buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        create_json_parser,
+        create_json5_parser,
+        JSONParser,
+        lambda **kw: JSONParser(json5_enabled=True, **kw),
+    ],
+    ids=["create_json_parser", "create_json5_parser", "JSONParser", "JSONParser-json5"],
+)
+def test_on_extra_token_none_silences_and_default_prints(make):
+    # The README documents on_extra_token=None as the way to silence the
+    # callback, but None used to fall back to the printing default.
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        silent = make(on_extra_token=None)
+        assert silent.on_extra_token is None
+        assert silent.parse("[1] x") == [1]
+        assert silent.last_parse_reminding == " x"
+    assert buf.getvalue() == ""
+
+    with contextlib.redirect_stdout(buf):
+        make().parse("[1] x")
+    assert "Parsed JSON with extra tokens" in buf.getvalue()
+
+    calls = []
+    make(on_extra_token=lambda *args: calls.append(args)).parse("[1] x")
+    assert calls == [("[1] x", [1], " x")]
 
 
 def test_public_names():

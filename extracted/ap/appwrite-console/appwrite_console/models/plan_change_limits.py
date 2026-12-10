@@ -22,6 +22,10 @@ class PlanChangeLimits(AppwriteModel):
         Organization member count against the target plan limit
     domains : PlanChangeResourceCompliance
         Custom domain count against the target plan limit
+    probes : PlanChangeResourceCompliance
+        HTTP, DNS, TCP and SMTP monitor count against the target plan limit
+    escalations : PlanChangeResourceCompliance
+        Escalation count against the target plan limit
     noncompliantprojects : float
         Number of projects exceeding target plan limits
     projectcompliance : List[PlanChangeProjectCompliance]
@@ -33,6 +37,8 @@ class PlanChangeLimits(AppwriteModel):
     projects: PlanChangeResourceCompliance = Field(..., alias='projects')
     members: PlanChangeResourceCompliance = Field(..., alias='members')
     domains: PlanChangeResourceCompliance = Field(..., alias='domains')
+    probes: PlanChangeResourceCompliance = Field(..., alias='probes')
+    escalations: PlanChangeResourceCompliance = Field(..., alias='escalations')
     noncompliantprojects: float = Field(..., alias='nonCompliantProjects')
     projectcompliance: List[PlanChangeProjectCompliance] = Field(..., alias='projectCompliance')
 

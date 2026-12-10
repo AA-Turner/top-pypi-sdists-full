@@ -6,11 +6,11 @@ import sys
 
 import pytest
 
-from . import grammar_cli, grammar_help, mcp_tools, navigation_commands, site_selection
+from . import grammar_cli, grammar_help, command_runner, mcp_tools, navigation_commands, site_selection
 from .cli_user_auth import SiteRequired
 from .command_grammar import CommandLineError, Run, parse_command, tokenize, usage_line
 from .command_registry import (
-    BY_PATH, CLI_GROUPS, FORMER_BY_WORDS, GENERATED_CLI_ROUTES, GRAMMAR, GRAMMAR_CLI_ROUTES, OPERATOR_WRITE, Former, Positional, Verb,
+    BY_PATH, CLI_GROUPS, GENERATED_CLI_ROUTES, GRAMMAR, GRAMMAR_CLI_ROUTES, OPERATOR_WRITE, Positional, Verb,
 )
 from .navigation_commands import SiteEntry
 
@@ -60,15 +60,15 @@ def with_verb(monkeypatch, verb):
 def test_the_grammar_claims_help_guide_and_migrated_groups_only():
     assert all(grammar_cli.claims(line) for line in ([], ["help"], ["--help"], ["-h"], ["guide", "--list"], ["today"], ["sites", "list"], ["help", "references"]))
     assert not any(grammar_cli.claims(line) for line in (["--version"],))
-    # The session commands, and the words the operator and session slice moved, are the grammar's (the old words get a hint).
-    assert all(grammar_cli.claims(line) for line in (["doctor"], ["login", "x"], ["whoami", "--no-renew"], ["auth", "status"], ["pod", "check", "x"], ["analysis", "run-now"]))
-    # references, knowledge and editorial have no old routes left: every word of theirs is a verb or a Former, so the grammar answers it.
-    assert all(grammar_cli.claims(line) for line in (["references", "register"], ["references", "list-duplicates"], ["knowledge", "entities", "rename"], ["editorial", "pack"], ["editorial"]))
+    # The session commands are the grammar's.
+    assert all(grammar_cli.claims(line) for line in (["doctor"], ["login", "x"], ["whoami", "--no-renew"]))
+    # references and knowledge are moved groups: the grammar answers every word of theirs, and an unknown one is an unknown command.
+    assert all(grammar_cli.claims(line) for line in (["references", "register"], ["references", "list-duplicates"], ["knowledge", "entities", "rename"]))
     # The ranked list and search verbs run through the grammar although their groups have not moved (PPY-388a28).
     assert all(grammar_cli.claims(line) for line in (["stories", "list"], ["stories", "search", "school", "board"], ["references", "list", "--json"], ["references", "search", "x"]))
-    assert grammar_cli.claims(["stories", "pull"]) and grammar_cli.claims(["stories", "export-files", "--story", "s1"])   # stories has moved whole: its old words are Formers
-    # The remaining editorial groups (PPY-e509d3): a moved group, a verb of a group that has not moved, and a removed first word that only a Former names.
-    assert all(grammar_cli.claims(line) for line in (["ideas", "write-digest"], ["readers", "list-proposals"], ["stories", "suggest-rating", "s"], ["ratings", "confirm"], ["sections"]))
+    assert grammar_cli.claims(["stories", "export-files", "--story", "s1"])   # stories has moved whole
+    # The remaining editorial groups (PPY-e509d3): a moved group and a verb of a group that has not moved.
+    assert all(grammar_cli.claims(line) for line in (["ideas", "write-digest"], ["readers", "list-proposals"], ["stories", "suggest-rating", "s"]))
     assert grammar_cli.claims(["--json", "today"]) and grammar_cli.claims(["today", "--body-file", "x.md"])
 
 
@@ -107,12 +107,12 @@ def test_the_body_argument_is_worded_for_a_shell_on_the_cli_and_for_the_tool_on_
 
 def test_guide_lists_new_topics_and_older_tasks_and_prints_either():
     status, out, _ = run("guide")
-    assert status == 0 and "Workflow guides" in out and "getting-started" in out and "Older task recipes" in out and "file-reference" in out
+    assert status == 0 and "Workflow guides" in out and "getting-started" in out and "Older task recipes" in out and "write-story" in out
     assert run("guide", "--list")[1] == out
     assert run("guide", "getting-started")[1].startswith("# ")
-    assert run("guide", "tag-and-link")[1].startswith("## Tag and link")
+    assert run("guide", "find")[1].startswith("## Find things")
     status, _, err = run("guide", "no-such-task")
-    assert status == 2 and "No guide named 'no-such-task'" in err and "file-reference" in err
+    assert status == 2 and "No guide named 'no-such-task'" in err and "write-story" in err
 
 
 def test_guide_topic_names_do_not_collide():
@@ -124,8 +124,8 @@ def test_guide_topic_names_do_not_collide():
 def test_json_prints_the_same_envelope_as_the_papyrus_tool():
     status, out, _ = run("today", "--json", client=Client())
     assert status == 0
-    staff = mcp_tools.StaffReads(Client())
-    tool = configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "today"}, staff=staff)
+    staff = command_runner.StaffReads(Client())
+    tool = configured_tool(command_runner.Principal("staff", "x", is_agent=True), "papyrus", {"command": "today"}, staff=staff)
     assert json.loads(out) == tool == {"ok": True, "result": {**OVERVIEW, "attentionCount": 0, "rows": [{k: v for k, v in OVERVIEW["rows"][0].items() if k != "runs"}]}}
     status, out, _ = run("help", "--json")
     assert json.loads(out)["result"]["text"].startswith("Papyrus: one command per line")
@@ -193,7 +193,7 @@ def test_unknown_site_names_the_signed_in_sites(monkeypatch):
 @pytest.mark.parametrize("lane", ["user", "iam"])
 def test_editorial_verbs_run_with_a_non_operator_principal_on_either_lane(monkeypatch, lane):
     seen = []
-    monkeypatch.setattr(mcp_tools.StaffReads, "today", lambda self, principal, **arguments: seen.append(principal) or OVERVIEW)
+    monkeypatch.setattr(command_runner.StaffReads, "today", lambda self, principal, **arguments: seen.append(principal) or OVERVIEW)
     monkeypatch.setenv("PAPYRUS_GRAPHQL_AUTH", lane)
     assert run("today", client=Client())[0] == 0
     assert seen[0].is_operator is False and seen[0].kind == "staff"
@@ -243,11 +243,11 @@ def test_a_cli_function_verb_has_help_and_is_never_a_hosted_command(monkeypatch)
     assert "Lane: operator-write (AWS credentials: papyrus --auth iam)." in text and "Flags: run with --help." in text and "papyrus sites tidy --all" in text
     parsed = parse_command(["sites", "tidy", "--help", "-x"], cli=True)
     assert isinstance(parsed, Run) and parsed.arguments == {"argv": ["--help", "-x"]}
-    staff = mcp_tools.StaffReads(object())
+    staff = command_runner.StaffReads(object())
     assert not mcp_tools._runnable(verb, staff)
-    answer = configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus_write", {"command": "sites tidy"}, staff=staff)
+    answer = configured_tool(command_runner.Principal("staff", "x", is_agent=True), "papyrus_write", {"command": "sites tidy"}, staff=staff)
     assert answer["ok"] is False and answer["error"]["code"] == "unavailable"
-    assert "tidy" not in configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "sites --help"}, staff=staff)["result"]["text"]
+    assert "tidy" not in configured_tool(command_runner.Principal("staff", "x", is_agent=True), "papyrus", {"command": "sites --help"}, staff=staff)["result"]["text"]
 
 
 def test_a_cli_function_runs_with_the_module_relative_to_papyrus_content(monkeypatch):
@@ -286,9 +286,9 @@ def test_an_optional_variadic_positional_is_bracketed_and_may_be_left_out(monkey
 def test_body_file_and_stdin_fill_the_body(monkeypatch, tmp_path):
     # A group that has moved offers no verb with a body yet, so a moved group's verb stands in for one.
     with_verb(monkeypatch, dataclasses.replace(BY_PATH[("stories", "save-revision")], noun="sites", sub_noun="", verb="save", examples=("papyrus sites save s1",)))
-    monkeypatch.setattr(mcp_tools.StaffReads, "available_commands", mcp_tools.StaffReads.available_commands | {"sites save"})   # the stand-in verb has its own words
+    monkeypatch.setattr(command_runner.StaffReads, "available_commands", command_runner.StaffReads.available_commands | {"sites save"})   # the stand-in verb has its own words
     seen = []
-    monkeypatch.setattr(mcp_tools.StaffReads, "story_save_revision", lambda self, principal, **arguments: seen.append(arguments) or {"saved": True})
+    monkeypatch.setattr(command_runner.StaffReads, "story_save_revision", lambda self, principal, **arguments: seen.append(arguments) or {"saved": True})
     path = tmp_path / "story.md"
     path.write_text("# Story\n\ntext", encoding="utf-8")
     base = ["sites", "save", "s1", "--version-id", "v", "--reason", "why"]
@@ -300,17 +300,6 @@ def test_body_file_and_stdin_fill_the_body(monkeypatch, tmp_path):
     assert status == 2 and "Could not read the body" in err
 
 
-def test_former_cli_names_point_to_the_new_words(monkeypatch):
-    monkeypatch.setitem(FORMER_BY_WORDS, ("sites", "all"), Former("sites all", ("sites list",)))
-    monkeypatch.setitem(FORMER_BY_WORDS, ("old", "thing"), Former("old thing", note="was removed; nothing replaces it."))
-    monkeypatch.setattr(grammar_cli, "FORMER_FIRST_WORDS", frozenset({"sites", "old"}))
-    assert grammar_cli.claims(["old", "thing"])
-    status, _, err = run("sites", "all")
-    assert status == 2 and "'sites all' is now 'sites list'." in err and "Usage: papyrus sites list" in err
-    status, _, err = run("old", "thing")
-    assert "'old thing' was removed; nothing replaces it." in err and "Usage: papyrus help" in err
-
-
 @pytest.mark.parametrize("route", sorted(GRAMMAR_CLI_ROUTES))
 def test_cli_and_mcp_call_the_same_handler_with_the_same_arguments(monkeypatch, tmp_path, route):
     import shlex
@@ -320,15 +309,15 @@ def test_cli_and_mcp_call_the_same_handler_with_the_same_arguments(monkeypatch, 
         pytest.skip("an operator verb runs on the command line only")
     calls = []
     # a command that runs a row of the operation table is handed (principal, the operation's name, the arguments)  (PPY-50ce3b)
-    monkeypatch.setattr(mcp_tools.StaffReads, verb.command.handler,
+    monkeypatch.setattr(command_runner.StaffReads, verb.command.handler,
                         lambda self, principal, *operation, **arguments: calls.append(operation[1] if operation else arguments) or {"sites": [], "count": 0, **OVERVIEW})
     body_file = tmp_path / "body.txt"
     body_file.write_text("Text", encoding="utf-8")
     run(*shlex.split(verb.examples[0])[1:], "--json", *(["--body-file", str(body_file)] if verb.body else []), client=Client())
-    staff = mcp_tools.StaffReads(Client())
+    staff = command_runner.StaffReads(Client())
     staff.site_admin = True
     staff.site_names = frozenset({"x"})
-    configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus" if verb.access == "read" else "papyrus_write",
+    configured_tool(command_runner.Principal("staff", "x", is_agent=True), "papyrus" if verb.access == "read" else "papyrus_write",
                         {"command": verb.examples[0], **({"body": "Text"} if verb.body else {})}, staff=staff)
     assert len(calls) == 2 and calls[0] == calls[1]
 
@@ -344,30 +333,6 @@ def test_no_group_module_defines_legacy_routes():
     for group in (*CLI_GROUPS, "editorial", "relations", "ontology", "categories"):
         assert not [route for route in content_cli.PORTED_COMMANDS if route.startswith(f"{group}:")], group
     assert not GENERATED_CLI_ROUTES & GRAMMAR_CLI_ROUTES
-
-
-def _old_route_exists(tree: dict, words: tuple[str, ...]) -> bool:
-    node = tree
-    for word in words:
-        if word not in node:
-            return False
-        node = node[word]
-    return True
-
-
-def test_every_former_name_is_valid():
-    from papyrus.operator.help_dispatch import route_tree
-
-    tree = route_tree()
-    for words, former in FORMER_BY_WORDS.items():
-        assert len(words) >= 2 or words[0] not in tree, f"{former.old}: a one-word former names a group the old routes no longer have"
-        assert not any(path[:len(words)] == words for path in BY_PATH), f"{former.old} is still a verb"
-        # A new name in a group that has moved must be a verb; one in a group that has not moved yet (or an old route) names words another slice or the old CLI serves.
-        assert all(tuple(new.split()) in BY_PATH or new.split()[0] not in CLI_GROUPS
-                   for new in former.new), former.old
-        assert former.new or former.note, former.old
-        # A former name may sit under a group that is only partly moved (editorial check) when that name is gone from the old routes.
-        assert words[0] in CLI_GROUPS or not _old_route_exists(tree, words), former.old
 
 
 def test_a_site_error_is_reported_with_exit_1(monkeypatch):
@@ -423,8 +388,8 @@ def test_assignments_list_an_unknown_backend_is_an_operator_error(monkeypatch, t
 
 
 def test_backend_is_never_a_tool_argument(monkeypatch):
-    with pytest.raises(mcp_tools.InvalidArgument, match="only available on the command line"):
-        mcp_tools.StaffReads(None).assignments_list(mcp_tools.Principal("staff", "someone", is_operator=True), backend="local")
+    with pytest.raises(command_runner.InvalidArgument, match="only available on the command line"):
+        command_runner.StaffReads(None).assignments_list(command_runner.Principal("staff", "someone", is_operator=True), backend="local")
     with pytest.raises(CommandLineError):
         parse_command(["assignments", "list", "--backend", "local"], runnable=lambda verb: True)
 
@@ -479,35 +444,21 @@ def test_references_list_an_unknown_backend_is_an_operator_error(monkeypatch, tm
 
 
 def test_references_list_backend_is_never_a_tool_argument():
-    with pytest.raises(mcp_tools.InvalidArgument, match="only available on the command line"):
-        mcp_tools.StaffReads(None).reference_list(mcp_tools.Principal("staff", "someone", is_operator=True), backend="local")
+    with pytest.raises(command_runner.InvalidArgument, match="only available on the command line"):
+        command_runner.StaffReads(None).reference_list(command_runner.Principal("staff", "someone", is_operator=True), backend="local")
     with pytest.raises(CommandLineError):
         parse_command(["references", "list", "--backend", "local"], runnable=lambda verb: True)
 
 
 # --- images, figures, guidelines and system (PPY-9ee137, PPY-7f1d9e) ---------------------------------------------------------------------------------
 
-def test_a_removed_images_ops_or_editorial_name_points_to_its_new_words():
-    status, _, err = run("ops", "content", "project", "--all")
-    assert status == 2 and "'ops content project' is now 'system pages project'." in err
-    status, _, err = run("ops", "mystery")
-    assert status == 2 and "'ops' is gone" in err and "papyrus system --help" in err
-    status, _, err = run("images", "profile", "get")
-    assert status == 2 and "'images profile get' is now 'guidelines show'." in err
-    status, _, err = run("images", "retry")
-    assert status == 2 and "'images retry' is not built yet" in err
-    status, _, err = run("editorial", "languages", "--enable", "es-419")
-    assert status == 2 and "'editorial languages' is now 'guidelines list-languages' or 'guidelines set-languages'." in err
-
-
-def test_every_editorial_word_is_the_grammars_to_answer():
-    assert grammar_cli.claims(["editorial", "check", "--draft", "x"]) and grammar_cli.claims(["editorial", "languages"])
-    assert grammar_cli.claims(["editorial", "pack"]) and grammar_cli.claims(["editorial", "policies", "list"]) and grammar_cli.claims(["editorial"])
-    assert grammar_cli.claims(["ops"]) and grammar_cli.claims(["ops", "corpora", "status"]) and grammar_cli.claims(["system", "config", "show"])
+def test_a_removed_word_is_not_the_grammars_to_answer():
+    assert not any(grammar_cli.claims(line) for line in (["ops", "corpora", "status"], ["editorial", "pack"], ["pod", "check", "x"], ["sections"], ["analysis", "run-now"]))
+    assert grammar_cli.claims(["system", "config", "show"])
 
 
 def test_a_system_read_on_the_command_line_needs_the_admin_group_or_operator_credentials(monkeypatch):
-    monkeypatch.setattr(mcp_tools.StaffReads, "_sources", lambda self: type("Sources", (), {"environment": {}})())
+    monkeypatch.setattr(command_runner.StaffReads, "_sources", lambda self: type("Sources", (), {"environment": {}})())
     monkeypatch.setattr("papyrus_content.publish_gate.publish_approval", lambda client: "required")
     monkeypatch.setattr("papyrus_content.editorial_checks.settings_from", lambda store: {"enabled": True, "languages": {"primary": "en"}})
     monkeypatch.setattr(grammar_cli, "_signed_in_admin", lambda client: False)
@@ -554,7 +505,7 @@ def test_an_operator_system_command_needs_auth_iam_and_passes_its_words_through(
 
 
 def test_a_check_that_finds_problems_exits_1(monkeypatch):
-    monkeypatch.setattr(mcp_tools.StaffReads, "figure_check", lambda self, principal, **arguments: {"ok": False, "problems": ["figure.svg uses {nope}"], "warnings": []})
+    monkeypatch.setattr(command_runner.StaffReads, "figure_check", lambda self, principal, **arguments: {"ok": False, "problems": ["figure.svg uses {nope}"], "warnings": []})
     monkeypatch.setattr(sys, "stdin", io.StringIO("<svg/>"))
     status, out, _ = run("figures", "check", "--metadata", '{"slug": "x"}', "--body-file", "-", client=Client())
     assert status == 1 and "figure.svg uses {nope}" in out

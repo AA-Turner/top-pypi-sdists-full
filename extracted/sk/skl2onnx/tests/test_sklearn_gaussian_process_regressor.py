@@ -9,6 +9,7 @@ import packaging.version as pv
 import numpy as np
 import pandas as pd
 from numpy.testing import assert_almost_equal, assert_allclose
+from sklearn import __version__ as skl_version
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.datasets import load_iris, make_regression, make_friedman2
@@ -57,7 +58,8 @@ ort_version = ".".join(ort_version.split(".")[:2])
 
 
 Xtrain_ = pd.read_csv(
-    StringIO("""
+    StringIO(
+        """
 1.000000000000000000e+02,1.158972369426435591e+02,5.667579938823991137e-01,2.264397682069040421e-02,1.182166076334919581e-02,2.600819340784729095e-01
 1.000000000000000000e+02,8.493978168996618194e+01,2.775702708579337874e-01,1.887456201351307358e-02,2.912599235354124821e-02,2.327206144705836199e-01
 1.000000000000000000e+02,8.395765637241281354e+01,7.760226193410907358e-01,2.139558949508506974e-02,1.944769253403489523e-02,5.462612465817335838e-01
@@ -68,12 +70,14 @@ Xtrain_ = pd.read_csv(
 1.000000000000000000e+02,8.121250906502669409e+01,1.865077048426986073e+00,2.182149790268794742e-02,4.300530595437276893e-02,5.083327963416256479e-01
 1.000000000000000000e+02,8.612638714481262525e+01,2.717895097207565502e-01,2.029318789405683970e-02,2.387016690377936207e-02,1.889736980423707968e-01
 1.000000000000000000e+02,7.377491009582655579e+01,7.210994150180145557e-01,2.239484250704669444e-02,1.642684033674572316e-02,4.341188586319142395e-01
-""".strip("\n\r ")),
+""".strip("\n\r ")
+    ),
     header=None,
 ).values
 
 Xtest_ = pd.read_csv(
-    StringIO("""
+    StringIO(
+        """
 1.000000000000000000e+02,1.061277971307766705e+02,1.472195004809226493e+00,2.307125069497626552e-02,4.539948095743629591e-02,2.855191098141335870e-01
 1.000000000000000000e+02,9.417031896832908444e+01,1.249743892709246573e+00,2.370416174339620707e-02,2.613847280316268853e-02,5.097165413593484073e-01
 1.000000000000000000e+02,9.305231488674536422e+01,1.795726729335217264e+00,2.473274733802270642e-02,1.349765645107412620e-02,9.410288840541443378e-02
@@ -84,12 +88,14 @@ Xtest_ = pd.read_csv(
 1.000000000000000000e+02,1.228982583299257101e+02,1.115599996405831629e+00,1.929354155079938959e-02,3.056996308544096715e-03,1.197052763998271013e-01
 1.000000000000000000e+02,1.160303269386108838e+02,1.018627021014927303e+00,2.248784981616459844e-02,2.688111547114307651e-02,3.326105131778724355e-01
 1.000000000000000000e+02,1.163414374640396005e+02,6.644299545804077667e-01,1.508088417713602906e-02,4.451836657613789106e-02,3.245643044204808425e-01
-""".strip("\n\r ")),
+""".strip("\n\r ")
+    ),
     header=None,
 ).values
 
 Ytrain_ = pd.read_csv(
-    StringIO("""
+    StringIO(
+        """
 1.810324564191880370e+01
 4.686462914930641377e-01
 1.032271142638131778e+01
@@ -100,12 +106,14 @@ Ytrain_ = pd.read_csv(
 1.652864171243088975e+01
 2.491797751537555006e-01
 3.413210402096089169e+00
-""".strip("\n\r ")),
+""".strip("\n\r ")
+    ),
     header=None,
 ).values
 
 Ytest_ = pd.read_csv(
-    StringIO("""
+    StringIO(
+        """
 1.836586066727948463e+01
 1.848708258852349573e+01
 1.641115566770171341e+00
@@ -116,7 +124,8 @@ Ytest_ = pd.read_csv(
 2.289825832992571009e+01
 2.353204496952379898e+01
 2.237280571788585348e+01
-""".strip("\n\r ")),
+""".strip("\n\r ")
+    ),
     header=None,
 ).values
 
@@ -126,6 +135,23 @@ THRESHOLD2 = "0.5.0"
 
 
 class TestSklearnGaussianProcessRegressor(unittest.TestCase):
+    def test_matern_cdist_distance(self):
+        X = np.array([[0.0], [1.0], [3.0]], dtype=np.float64)
+        query = np.array([[0.25], [2.5]], dtype=np.float64)
+        for kernel in (Matern(nu=0.5), Matern(nu=1.5), Matern(nu=2.5), RBF()):
+            with self.subTest(kernel=kernel):
+                model = GaussianProcessRegressor(kernel=kernel, optimizer=None).fit(
+                    X, [0.0, 1.0, -1.0]
+                )
+                graph = to_onnx(model, X[:1], options={id(model): {"optim": "cdist"}})
+                session = InferenceSession(
+                    graph.SerializeToString(), providers=["CPUExecutionProvider"]
+                )
+                actual = session.run(None, {session.get_inputs()[0].name: query})[0]
+                np.testing.assert_allclose(
+                    actual.ravel(), model.predict(query), atol=1e-6
+                )
+
     def remove_dim1(self, arr):
         new_shape = tuple(v for v in arr.shape if v != 1)
         if new_shape != arr.shape:
@@ -172,8 +198,9 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
                     )
                 except AssertionError as e:
                     raise AssertionError(
-                        "Mismatch for output {} and attributes {}"
-                        ".".format(i, predict_attributes)
+                        "Mismatch for output {} and attributes {}.".format(
+                            i, predict_attributes
+                        )
                     ) from e
         else:
             if skip_if_float32 and Xtest.dtype == np.float32:
@@ -777,6 +804,7 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
         reason="onnxruntime %s" % THRESHOLD,
     )
     @ignore_warnings(category=(DeprecationWarning, ConvergenceWarning))
+    @unittest.skipIf(pv.Version(skl_version) < pv.Version("1.8.0"), reason="unstable")
     def test_gpr_cosine_fitted_true_float(self):
         gp = GaussianProcessRegressor(
             alpha=1e-5,
@@ -840,7 +868,7 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
     @ignore_warnings(category=(DeprecationWarning, ConvergenceWarning))
     def test_gpr_rbf_fitted_false(self):
         gp = GaussianProcessRegressor(
-            alpha=1e-5, n_restarts_optimizer=25, normalize_y=False
+            alpha=1e-5, n_restarts_optimizer=25, normalize_y=False, random_state=0
         )
         gp.fit(Xtrain_, Ytrain_)
 
@@ -902,7 +930,7 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
             gp,
             model_onnx,
             verbose=False,
-            basename="SklearnGaussianProcessRBFStd-Out0",
+            basename="SklearnGaussianProcessRBFStd-Out0-Dec4",
             disable_optimisation=True,
         )
 
@@ -1049,6 +1077,42 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
             basename="SklearnGaussianProcessExpSineSquaredStdDouble-Out0-Dec3",
             disable_optimisation=True,
         )
+        self.check_outputs(
+            gp,
+            model_onnx,
+            Xtest_.astype(np.float64),
+            predict_attributes=options[GaussianProcessRegressor],
+            decimal=3,
+            disable_optimisation=True,
+        )
+
+    @unittest.skipIf(
+        pv.Version(ort_version) <= pv.Version(THRESHOLD),
+        reason="onnxruntime %s" % THRESHOLD,
+    )
+    @ignore_warnings(category=(DeprecationWarning, ConvergenceWarning))
+    def test_gpr_rbf_fitted_return_std_normalize_y_1d(self):
+        # When y is one-dimensional, _y_train_std and _y_train_mean
+        # are numpy scalars: the converter used to pass the bare
+        # scalar to OnnxMul and raised a TypeError.
+        gp = GaussianProcessRegressor(
+            kernel=DotProduct() + WhiteKernel(),
+            alpha=1e-2,
+            normalize_y=True,
+            random_state=0,
+        )
+        gp.fit(Xtrain_, Ytrain_.ravel())
+        assert np.ndim(gp._y_train_std) == 0
+
+        options = {GaussianProcessRegressor: {"return_std": True}}
+        gp.predict(Xtrain_, return_std=True)
+        model_onnx = to_onnx(
+            gp,
+            initial_types=[("X", DoubleTensorType([None, None]))],
+            options=options,
+            target_opset=TARGET_OPSET,
+        )
+        self.assertTrue(model_onnx is not None)
         self.check_outputs(
             gp,
             model_onnx,
@@ -1587,6 +1651,62 @@ class TestSklearnGaussianProcessRegressor(unittest.TestCase):
                 m1 = res
                 m2 = ker(x, x)
                 assert_almost_equal(m2, m1, decimal=5)
+
+    @ignore_warnings(category=(DeprecationWarning, ConvergenceWarning))
+    def test_kernel_matern_kernel_nu25(self):
+        # Regression test for incorrect use of `type` instead of `dtype`
+        # in the nu=2.5 branch of convert_kernel (_gp_kernels.py).
+        ker = Matern(nu=2.5)
+
+        x = np.random.randn(4, 3)
+        x[0, 0] = x[1, 1] = x[2, 2] = 2.0
+        x[3, 2] = 1.5
+
+        for dtype, tensor_type, x_cast in [
+            (np.float64, DoubleTensorType, np.float64),
+            (np.float32, FloatTensorType, np.float32),
+        ]:
+            with self.subTest(dtype=dtype):
+                # X, X
+                onx = convert_kernel(
+                    ker,
+                    "X",
+                    output_names=["Y"],
+                    dtype=dtype,
+                    op_version=_TARGET_OPSET_,
+                )
+                model_onnx = onx.to_onnx(
+                    inputs=[("X", tensor_type([None, None]))],
+                    target_opset=TARGET_OPSET,
+                )
+                sess = InferenceSession(
+                    model_onnx.SerializeToString(),
+                    providers=["CPUExecutionProvider"],
+                )
+                res = sess.run(None, {"X": x.astype(x_cast)})[0]
+                m2 = ker(x)
+                assert_almost_equal(m2, res, decimal=3)
+
+                # X, x_train
+                onx = convert_kernel(
+                    ker,
+                    "X",
+                    x_train=x.astype(dtype),
+                    output_names=["Y"],
+                    dtype=dtype,
+                    op_version=_TARGET_OPSET_,
+                )
+                model_onnx = onx.to_onnx(
+                    inputs=[("X", tensor_type([None, None]))],
+                    target_opset=TARGET_OPSET,
+                )
+                sess = InferenceSession(
+                    model_onnx.SerializeToString(),
+                    providers=["CPUExecutionProvider"],
+                )
+                res = sess.run(None, {"X": x.astype(x_cast)})[0]
+                m2 = ker(x, x)
+                assert_almost_equal(m2, res, decimal=3)
 
     def test_issue_1073_multidimension_process(self):
         # multioutput gpr

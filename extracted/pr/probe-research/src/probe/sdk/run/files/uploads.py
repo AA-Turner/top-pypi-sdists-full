@@ -26,6 +26,10 @@ from ....models import (
 from ..losses import LossKind
 
 
+#: (run id, file name) already warned in this process that an older queued version is skipped (`_warn_if_replacing`).
+_REPLACE_WARNED: set = set()
+
+
 def _env_async_uploads(*, default: bool) -> bool:
     """`PROBE_ASYNC_UPLOADS` as a tri-state, mirroring `PROBE_ASYNC`.
 
@@ -107,6 +111,8 @@ class UploadsMixin:
         strict: bool,
         sync: bool | None,
         refused: Any,
+        coords: dict[str, Any] | None = None,
+        labels: dict[str, Any] | None = None,
     ):
         """An artifact over 64 MiB, in parts (plan item (g), `sdk/artifact/storage_handlers/multipart/multipart.py`).
 
@@ -145,7 +151,7 @@ class UploadsMixin:
                 return _NOT_QUEUED
             return self._queue_multipart(path, fields=self._get_multipart_fields(
                 name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index,
-                meta=meta), refused=refused)
+                meta=meta, coords=coords, labels=labels), refused=refused)
         if not supported:
             # Only a server that ADVERTISES `artifact_multipart` gets one --
             # prod ships the doors off (501, not declared) until its verifier
@@ -153,7 +159,8 @@ class UploadsMixin:
             # reference row stand.
             return _NOT_QUEUED
         fields = self._get_multipart_fields(
-            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta)
+            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            coords=coords, labels=labels)
         # A deferred run's own transport sends nothing, so its file always queues, `sync=True` or strict: sending
         # now could only fail, with an offline run's message (#6897 R4).
         deferred = getattr(client, "deferred_drainer", None) is not None
@@ -179,10 +186,12 @@ class UploadsMixin:
             return refused(f"Artifact upload refused: {exc}")
 
     def _get_multipart_fields(self, name: str, path: str, *, kind: str, content_type: str | None,
-                              span_id: str | None, step_index: int | None, meta: dict) -> dict:
-        """`_multipart.build_op`'s and `upload_now`'s fields for this run's file."""
+                              span_id: str | None, step_index: int | None, meta: dict,
+                              coords: dict[str, Any] | None = None, labels: dict[str, Any] | None = None) -> dict:
+        """`_multipart.build_op`'s and `upload_now`'s fields for this run's file (its coordinate too, #35)."""
         return {"run_id": self.id, "name": name, "src": path, "kind": kind_to_send(kind), "content_type": content_type,
-                "meta": meta or None, "span_id": span_id, "step_index": step_index}
+                "meta": meta or None, "span_id": span_id, "step_index": step_index, "coords": coords or None,
+                "labels": labels or None}
 
     def _queue_multipart(self, path: str, *, fields: dict, refused: Any):
         """Stage the file and queue its `multipart_upload` op: None once queued, else ``refused``'s row."""
@@ -207,8 +216,23 @@ class UploadsMixin:
             _multipart.release_staged(op["multipart"])
             return refused(f"Artifact upload refused: the outbox could not take it ({exc})")
         self._multipart_ops = [*getattr(self, "_multipart_ops", []), op["op_id"]]
+        self._warn_if_replacing(journal, op)
         client._after_enqueue()
         return None
+
+    def _warn_if_replacing(self, journal: Any, op: dict) -> None:
+        """Newest wins (D1): this log queues a newer version while an older one's bytes changed in place, so that
+        older one is skipped. Said here, in the caller's process, once per (run, name) per process (E8)."""
+        key = (self.id, (op.get("upload") or {}).get("name"))
+        if key in _REPLACE_WARNED:
+            return  # said already: no read of every queued version (review N4)
+        try:
+            message = _multipart.get_replace_warning(journal, op)
+        except Exception:  # noqa: BLE001 -- a warning, never a failed log
+            return
+        if message:
+            _REPLACE_WARNED.add(key)
+            _diagnostics.warn(message, stacklevel=_diagnostics.get_user_stacklevel())  # the user's log_artifact line
 
     def _multipart_still_uploading(self) -> list[str]:
         """This run's multipart uploads still queued (plan (g)), by op id."""
@@ -234,6 +258,8 @@ class UploadsMixin:
         strict: bool | None,
         sync: bool | None,
         verbatim: bool = False,
+        coords: dict[str, Any] | None = None,
+        labels: dict[str, Any] | None = None,
     ):
         """Queue an artifact upload, or return ``_NOT_QUEUED`` to upload now.
 
@@ -269,7 +295,7 @@ class UploadsMixin:
             return _NOT_QUEUED
         is_staged = self._queue_staged_upload(
             name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
-            is_verbatim=verbatim,
+            is_verbatim=verbatim, coords=coords, labels=labels,
         )
         # None, deliberately: the SDK-wide "this was journaled" answer. A
         # receipt-shaped dict would be worse than nothing here -- harbor reads
@@ -289,9 +315,11 @@ class UploadsMixin:
         step_index: int | None,
         meta: dict,
         is_verbatim: bool = False,
+        coords: dict[str, Any] | None = None,
+        labels: dict[str, Any] | None = None,
     ) -> bool:
         """Copy the file into the outbox and queue its upload; True once the outbox holds its own copy (False:
-        nothing was queued: upload it now, or record it)."""
+        nothing was queued: upload it now, or record it). ``coords``/``labels`` ride the op to its presign."""
         client = self._client
         try:
             from ...delivery.journal.headroom import INLINE_HASH_MAX_BYTES
@@ -327,6 +355,8 @@ class UploadsMixin:
                 # fingerprints the copy before it can become an op.
                 defer_scan=True,
                 verbatim=is_verbatim,
+                coords=coords or None,
+                labels=labels or None,
             )
         except Exception:  # noqa: BLE001 -- a queue that cannot take it is not
             return False  # a reason to lose the artifact; upload it now
@@ -414,8 +444,9 @@ class UploadsMixin:
             strict=False,
             sync=bool(sync),
         )
-        # This method, log_artifact's `refused` closure, log_artifact, the caller.
-        self._warn_not_uploaded(name, reason, stacklevel=4)
+        # The user's own line, however deep the refusal: log_artifact's `refused` closure, `_maybe_multipart`,
+        # the `probe.log_artifact` module helper.
+        self._warn_not_uploaded(name, reason, stacklevel=_diagnostics.get_user_stacklevel())
         return recorded
 
     def _warn_not_uploaded(self, name: str, reason: str, *, stacklevel: int) -> None:
@@ -461,9 +492,8 @@ class UploadsMixin:
         back to recording a hash+metadata reference so the training loop is unblocked.
 
         ``coords``/``labels`` (already merged with the ambient unit by the caller)
-        ride only the fallback ``ArtifactCreate``: the presign ``UploadRequest``
-        model has no coordinate fields server-side, so sending them there would be
-        silently dropped at best and a 422 on a stricter model at worst."""
+        ride the presign, which stamps them on the row as the pointer row and the
+        multipart door do, and the fallback ``ArtifactCreate``."""
         strict_resolved = (not self._client.fail_open) if strict is None else strict
         # The upload presign goes straight to the network, but `Run.span` is
         # journaled -- so under async the artifact can reach the server before
@@ -482,6 +512,8 @@ class UploadsMixin:
             step_index=step_index,
             kind=kind_to_send(kind),  # None preserves labels on restage
             meta=meta or None,
+            coords=coords or None,
+            labels=labels or None,
         )
         presign: Any = None
         try:
@@ -512,7 +544,7 @@ class UploadsMixin:
                 raise
             kept = self._keep_failed_upload(
                 exc, presign, name, path, kind=kind, content_type=content_type, span_id=span_id,
-                step_index=step_index, meta=meta,
+                step_index=step_index, meta=meta, coords=coords, labels=labels,
             )
             if kept is not _NOT_QUEUED:
                 return kept
@@ -577,8 +609,7 @@ class UploadsMixin:
             self._warn_not_uploaded(
                 name,
                 str(exc) if isinstance(exc, CredentialBlocked) else "the upload did not complete",
-                # _upload_file, its @freeze_upload wrapper, log_artifact, the caller.
-                stacklevel=4,
+                stacklevel=_diagnostics.get_user_stacklevel(),  # the user's line, past the @freeze_upload wrapper
             )
             return recorded
 
@@ -594,6 +625,8 @@ class UploadsMixin:
         span_id: str | None,
         step_index: int | None,
         meta: dict,
+        coords: dict[str, Any] | None = None,
+        labels: dict[str, Any] | None = None,
     ) -> Any:
         """What a failed upload becomes before any pointer row: the stored row when re-reading finds it (D23), or
         None once the outbox holds a copy -- when its bytes may be stored, the failure is worth waiting out (a 5xx,
@@ -624,6 +657,7 @@ class UploadsMixin:
             return _NOT_QUEUED
         if self._queue_staged_upload(
             name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            coords=coords, labels=labels,
         ):
             if isinstance(exc, errors.LimitReachedError):
                 self.losses.add(LossKind.FILES, 1, WAITING_FOR_STORAGE)
@@ -640,7 +674,7 @@ class UploadsMixin:
                 f"probe: artifact {name!r} may not be stored (the server did not answer its confirm) and the outbox "
                 "could not take a copy; no pointer row is written over bytes that may be stored. Log the file again "
                 "to be sure.",
-                stacklevel=4,
+                stacklevel=_diagnostics.get_user_stacklevel(),
             )
         return None
 

@@ -285,18 +285,17 @@ class PreemptNoticeWatcher:
 def _queue_notice(run: Any, body: dict) -> SendOutcome:
     """The notice into the run's outbox, never sent again from here: the machine may be gone in seconds, and the
     delivery `_start_delivery` kicked sends it once Probe answers. Not blocking: it never holds the run's close. A
-    full or broken outbox drops it without raising (`QueuedSink.enqueue`): read off the client's drop count."""
+    full or broken outbox drops it without raising (`QueuedSink.enqueue`): read off this block's own count, never
+    the client's, which another thread's drop moves too (review of #6881 L2)."""
     from probe.sdk.delivery.sender import queue_only
 
     client = run._client
     try:
-        drops_before = client.dropped_writes
-        with queue_only():
+        with queue_only() as queued:
             client.write("POST", f"/v1/runs/{run.id}/interruptions", body, blocking=False)
-        is_dropped = client.dropped_writes > drops_before
     except Exception:  # noqa: BLE001 -- the outbox raised: said as not noted
         return SendOutcome.FAILED
-    return SendOutcome.DROPPED if is_dropped else SendOutcome.QUEUED
+    return SendOutcome.QUEUED if queued.is_all_landed else SendOutcome.DROPPED
 
 
 def _run_on_thread(target: Callable, args: tuple, name: str) -> threading.Thread | None:

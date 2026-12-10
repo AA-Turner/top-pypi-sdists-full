@@ -2,7 +2,7 @@ from .. import context
 import yaml
 import agilicus
 from ..input_helpers import update_org_from_input_or_ctx, pop_item_if_none
-from .. import create_or_update
+from ..create import create_or_patch
 
 
 def list_deployments(ctx, **kwargs):
@@ -123,11 +123,14 @@ def add_deployment_template_from_dict(ctx, template, **kwargs):
         agilicus.DeploymentTemplateSpec(**kwargs, template=template)
     )
 
-    return create_or_update(
+    result, _ = create_or_patch(
         deployment_template,
         apiclient.deployments_api.create_deployment_template,
-        apiclient.deployments_api.update_deployment_template,
+        apiclient.deployments_api.patch_deployment_template_merge,
+        org_id=kwargs["org_id"],
+        to_dict=False,
     )
+    return result
 
 
 def update_system_templates(ctx, templates, **kwargs):

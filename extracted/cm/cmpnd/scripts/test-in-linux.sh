@@ -10,7 +10,9 @@
 # The repo-root `docs/` comes along because the ingest-conformance fixtures read
 # `docs/ingest-api.yaml` and `docs/schemas/*` by path from the repo root. The
 # editable fake-provider package comes along because uv resolves it from the SDK
-# lock. Worker pins and truncation vectors keep their cross-component checks live.
+# lock. Worker pins, truncation vectors and the kernel's module inventory
+# (`worker-wasm/docs/guest-modules.md`, which the skill's package list is checked
+# against) keep their cross-component checks live.
 # Read-only Git metadata lets the size report compare a committed revision.
 #
 # It deliberately does NOT mount the host `.venv`: those wheels are macOS
@@ -60,10 +62,11 @@ exec docker run --rm \
     "${IMAGE}" \
     bash -euo pipefail -c 'mkdir -p /work
 cp -r /repo/python-sdk /repo/fake-provider /repo/docs /work/
-mkdir -p /work/worker-wasm/guest/pins/lines /work/worker-wasm/kernels /work/worker-wasm/tests/fixtures
+mkdir -p /work/worker-wasm/guest/pins/lines /work/worker-wasm/kernels /work/worker-wasm/tests/fixtures /work/worker-wasm/docs
 cp /repo/worker-wasm/kernels/lines.toml /work/worker-wasm/kernels/
 cp /repo/worker-wasm/guest/pins/lines/*.env /work/worker-wasm/guest/pins/lines/
 cp /repo/worker-wasm/tests/fixtures/truncation-envelopes.json /work/worker-wasm/tests/fixtures/
+cp /repo/worker-wasm/docs/guest-modules.md /work/worker-wasm/docs/
 printf "gitdir: %s\n" "$SDK_TEST_GIT_DIR" > /work/.git
 rm -rf /work/python-sdk/.venv
 find /work/python-sdk -name "*.pyc" -delete

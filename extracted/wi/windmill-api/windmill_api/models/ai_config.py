@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.ai_config_code_completion_model import AIConfigCodeCompletionModel
     from ..models.ai_config_context_window_per_model import AIConfigContextWindowPerModel
+    from ..models.ai_config_custom_ai_reasoning_levels import AIConfigCustomAiReasoningLevels
     from ..models.ai_config_custom_prompts import AIConfigCustomPrompts
     from ..models.ai_config_default_model import AIConfigDefaultModel
     from ..models.ai_config_free_tier import AIConfigFreeTier
@@ -33,6 +34,9 @@ class AIConfig:
         max_tokens_per_model (Union[Unset, AIConfigMaxTokensPerModel]):
         free_tier (Union[Unset, AIConfigFreeTier]): Read-only. Present when the workspace has no AI provider of its own
             and is running on Windmill's free tier. Ignored on write.
+        custom_ai_reasoning_levels (Union[Unset, AIConfigCustomAiReasoningLevels]): Response-only. The reasoning effort
+            levels the Custom AI resource's request_overrides translates, keyed by model id or `*`; null for an entry that
+            translates none.
         model_pricing (Union[Unset, AIConfigModelPricing]):
         context_window_per_model (Union[Unset, AIConfigContextWindowPerModel]): Context window in tokens per
             `provider:model`, overriding the built-in table the AI chat uses to decide when to compact its history.
@@ -59,6 +63,7 @@ class AIConfig:
     custom_prompts: Union[Unset, "AIConfigCustomPrompts"] = UNSET
     max_tokens_per_model: Union[Unset, "AIConfigMaxTokensPerModel"] = UNSET
     free_tier: Union[Unset, "AIConfigFreeTier"] = UNSET
+    custom_ai_reasoning_levels: Union[Unset, "AIConfigCustomAiReasoningLevels"] = UNSET
     model_pricing: Union[Unset, "AIConfigModelPricing"] = UNSET
     context_window_per_model: Union[Unset, "AIConfigContextWindowPerModel"] = UNSET
     copilot_disabled: Union[Unset, bool] = UNSET
@@ -97,6 +102,10 @@ class AIConfig:
         if not isinstance(self.free_tier, Unset):
             free_tier = self.free_tier.to_dict()
 
+        custom_ai_reasoning_levels: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = self.custom_ai_reasoning_levels.to_dict()
+
         model_pricing: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.model_pricing, Unset):
             model_pricing = self.model_pricing.to_dict()
@@ -131,6 +140,8 @@ class AIConfig:
             field_dict["max_tokens_per_model"] = max_tokens_per_model
         if free_tier is not UNSET:
             field_dict["free_tier"] = free_tier
+        if custom_ai_reasoning_levels is not UNSET:
+            field_dict["custom_ai_reasoning_levels"] = custom_ai_reasoning_levels
         if model_pricing is not UNSET:
             field_dict["model_pricing"] = model_pricing
         if context_window_per_model is not UNSET:
@@ -152,6 +163,7 @@ class AIConfig:
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.ai_config_code_completion_model import AIConfigCodeCompletionModel
         from ..models.ai_config_context_window_per_model import AIConfigContextWindowPerModel
+        from ..models.ai_config_custom_ai_reasoning_levels import AIConfigCustomAiReasoningLevels
         from ..models.ai_config_custom_prompts import AIConfigCustomPrompts
         from ..models.ai_config_default_model import AIConfigDefaultModel
         from ..models.ai_config_free_tier import AIConfigFreeTier
@@ -211,6 +223,13 @@ class AIConfig:
         else:
             free_tier = AIConfigFreeTier.from_dict(_free_tier)
 
+        _custom_ai_reasoning_levels = d.pop("custom_ai_reasoning_levels", UNSET)
+        custom_ai_reasoning_levels: Union[Unset, AIConfigCustomAiReasoningLevels]
+        if isinstance(_custom_ai_reasoning_levels, Unset):
+            custom_ai_reasoning_levels = UNSET
+        else:
+            custom_ai_reasoning_levels = AIConfigCustomAiReasoningLevels.from_dict(_custom_ai_reasoning_levels)
+
         _model_pricing = d.pop("model_pricing", UNSET)
         model_pricing: Union[Unset, AIConfigModelPricing]
         if isinstance(_model_pricing, Unset):
@@ -248,6 +267,7 @@ class AIConfig:
             custom_prompts=custom_prompts,
             max_tokens_per_model=max_tokens_per_model,
             free_tier=free_tier,
+            custom_ai_reasoning_levels=custom_ai_reasoning_levels,
             model_pricing=model_pricing,
             context_window_per_model=context_window_per_model,
             copilot_disabled=copilot_disabled,

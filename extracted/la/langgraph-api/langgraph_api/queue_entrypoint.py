@@ -21,11 +21,11 @@ import structlog
 
 from langgraph_api.asyncio import NoSignalServer, run_main_loop
 from langgraph_api.go_prometheus_metrics import merge_go_prometheus_text
+from langgraph_api.runtime import lifespan
+from langgraph_api.runtime.metrics import get_metrics
 from langgraph_api.utils.errors import GraphLoadError, HealthServerStartupError
 from langgraph_api.utils.network import format_hostport, normalize_host
-from langgraph_runtime import lifespan
 from langgraph_runtime.database import healthcheck
-from langgraph_runtime.metrics import get_metrics
 
 logger = structlog.stdlib.get_logger(__name__)
 

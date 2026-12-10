@@ -6,7 +6,7 @@ name = "cmpnd"
 # own build checkout only (scripts/sdk_version.py). Runtime `cmpnd.__version__` reads
 # installed metadata, so a published wheel reports its number. See
 # docs/plans/2026-12-02-sdk-releases-tracked-by-tags.md.
-version = "0.143.0"
+version = "0.157.0"
 description = "DSPy observability and deployment SDK for cmpnd"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -181,7 +181,7 @@ conflicts = [
 cmpnd = "cmpnd.cli:main"
 
 [project.urls]
-"Source Commit" = "https://github.com/cmpnd-ai/cmpnd-platform/commit/74f67541be23a6e9e56bfffceef3b5c6f1deeaeb"
+"Source Commit" = "https://github.com/cmpnd-ai/cmpnd-platform/commit/3ec10f72e4e9a21b2ced6d8aaea984840ca08c3d"
 Homepage = "https://cmpnd.ai"
 
 [build-system]

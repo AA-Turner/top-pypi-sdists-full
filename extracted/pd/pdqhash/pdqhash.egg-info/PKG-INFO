@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pdqhash
-Version: 0.2.9
+Version: 0.2.10
 Summary: Python bindings for Facebook's PDQ hash
 Home-page: https://github.com/faustomorales/pdqhash-python
 Author: Fausto Morales
@@ -58,6 +58,11 @@ hash_vectors, quality = pdqhash.compute_dihedral(image)
 
 # Get the floating point values of the hash.
 hash_vector_float, quality = pdqhash.compute_float(image)
+
+# Resample images larger than 512px in either dimension to 512x512
+# first, like the C++ pdq-photo-hasher does, to get the same hashes
+# for the same pixels. All three functions accept resample=True.
+hash_vector, quality = pdqhash.compute(image, resample=True)
 ```
 
 ## Contributing
@@ -73,4 +78,4 @@ To publish a new version, do the following:
 2. Create a new tag (e.g., `v0.2.8`) for the new version.
 3. Push to GitHub.
 4. Run the build workflow.
-5. Download the artifacts and publish to PyPi. Note that you will have to delete the Linux wheels because, for some reason, the manylinux Docker image is currently not creating manylinux wheels.
+5. Download the artifacts and publish to PyPi.

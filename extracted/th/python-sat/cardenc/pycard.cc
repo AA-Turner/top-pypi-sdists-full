@@ -223,6 +223,13 @@ PyMODINIT_FUNC PyInit_pycard(void)
 	if (m == NULL)
 		return NULL;
 
+#ifdef Py_GIL_DISABLED
+	// the module does not rely on the GIL, so it can run without it on
+	// free-threaded builds of Python; note that an iterative encoding
+	// object must still not be used by several threads at once
+	PyUnstable_Module_SetGIL(m, Py_MOD_GIL_NOT_USED);
+#endif
+
 	CardError = PyErr_NewException((char *)"pycard.error", NULL, NULL);
 	Py_INCREF(CardError);
 

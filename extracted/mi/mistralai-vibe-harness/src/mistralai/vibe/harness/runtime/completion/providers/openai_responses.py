@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
+from functools import partial
 from typing import Annotated, Any, ClassVar, Literal
 
 import httpx
@@ -14,11 +15,12 @@ from ...content import RUNTIME_META_KEY_PREFIX
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
+from ..credentials import ProviderCredentialProvider, ProviderCredentialSnapshot
 from ..model_facts import ModelFactSettings
 from ..models import (
     CompletionAssistantMessage,
+    CompletionAssistantToolCallPart,
     CompletionImageContentPart,
-    CompletionReasoningPart,
     CompletionRequest,
     CompletionRequestDescription,
     CompletionSamplingParams,
@@ -38,6 +40,7 @@ from ..profile import finish_reason as map_finish_reason
 from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig
 from . import utils
+from .host_credential import HostCredential, credential_headers, stream_http_status
 from .stream_normalization import (
     OPENAI_RESPONSES_CALL_ID_META_KEY,
     ProviderCompletionChunk,
@@ -95,6 +98,9 @@ class OpenAIResponsesCompletionConfig(RuntimeModel, ModelFactSettings):
     )
     timeout: Annotated[float, Field(gt=0)] = 60.0
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
+    top_p: Annotated[float | None, Field(ge=0, le=1)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     response_format: dict[str, object] | None = None
     retry: RetryConfig = Field(default_factory=RetryConfig)
 
@@ -135,6 +141,7 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
         base_url: str = _DEFAULT_OPENAI_BASE_URL,
         timeout: float = 60.0,
         temperature: float | None = None,
+        top_p: float | None = None,
         max_tokens: int | None = None,
         client: httpx.AsyncClient | None = None,
         prompt_cache_key: str | None = None,
@@ -143,11 +150,13 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
         reasoning_summary: str | None = "auto",
         retry: RetryConfig | None = None,
         http_transport_pool: HttpTransportPool | None = None,
+        credentials: ProviderCredentialProvider | None = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._temperature = temperature
+        self._top_p = top_p
         self._max_tokens = max_tokens
         self._client = client
         self._owns_client = client is None
@@ -158,6 +167,12 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
         self._reasoning_support = reasoning_support
         self.reasoning_summary = reasoning_summary
         self._retry = retry or RetryConfig()
+        # The host's credential replaces the key, and sends none when it holds none.
+        self._credentials = (
+            None
+            if credentials is None
+            else HostCredential(credentials, provider="openai_responses")
+        )
 
     @property
     def model(self) -> str:
@@ -171,6 +186,7 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
             sampling=CompletionSamplingParams(
                 max_tokens=self._max_tokens,
                 temperature=self._temperature,
+                top_p=self._top_p,
                 reasoning_level=effort if isinstance(effort, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
@@ -184,7 +200,7 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
                 base_url=self._base_url,
                 timeout=httpx.Timeout(self._timeout),
                 headers={
-                    "Authorization": f"Bearer {self._api_key}",
+                    **self._key_header(),
                     "Content-Type": "application/json",
                 },
             )
@@ -195,7 +211,20 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
         """Construct from OPENAI_API_KEY."""
         return cls(api_key=os.environ["OPENAI_API_KEY"], model=model)
 
+    def _key_header(self) -> dict[str, str]:
+        """The key's header on every request; none when the host's credential replaces it."""
+        return {} if self._credentials is not None else {"Authorization": f"Bearer {self._api_key}"}
+
     async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        """Open the streaming response, with the host's credential when it passes one."""
+        attempts = partial(self._open_stream_attempts, payload)
+        if self._credentials is None:
+            return await attempts(None)
+        return await self._credentials.open_with_replay(attempts, stream_http_status)
+
+    async def _open_stream_attempts(
+        self, payload: dict[str, Any], credential: ProviderCredentialSnapshot | None
+    ) -> httpx.Response:
         """Open the OpenAI Responses streaming response with bounded retry."""
         active_client = _ACTIVE_POOLED_CLIENT.get() or self.client
         async for attempt in utils.build_stream_open_retrying(
@@ -208,6 +237,9 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
                     "POST",
                     "/responses",
                     json=payload,
+                    headers=credential_headers(
+                        credential, lambda token: {"Authorization": f"Bearer {token}"}
+                    ),
                     timeout=utils.stream_http_timeout(self._timeout),
                 )
                 response = await active_client.send(request, stream=True)
@@ -380,66 +412,8 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
                     }
                 )
             elif isinstance(message, CompletionAssistantMessage):
-                utils.require_terminal_assistant_tool_calls("OpenAI Responses", message)
-                segments, tool_calls = utils.split_assistant_message_with_reasoning(
-                    "OpenAI Responses",
-                    message,
-                )
-                reply_items: list[dict[str, Any]] = []
-                held_reasoning: list[dict[str, Any]] = []
-                for segment in segments:
-                    if not isinstance(segment, CompletionReasoningPart):
-                        text_content = utils.require_text_content("OpenAI Responses", segment)
-                        if text_content is None:
-                            continue
-                        if (
-                            not held_reasoning
-                            and reply_items
-                            and reply_items[-1]["type"] == "message"
-                        ):
-                            reply_items[-1]["content"] += "\n" + text_content
-                            continue
-                        reply_items += [
-                            *held_reasoning,
-                            {"type": "message", "role": "assistant", "content": text_content},
-                        ]
-                        held_reasoning = []
-                        continue
-                    if not replay_reasoning:
-                        continue
-                    match (segment.meta or {}).get(REASONING_ITEM_META_KEY), segment.content:
-                        case (
-                            {
-                                "id": str() as item_id,
-                                "summary": list() as summary,
-                                "model": self.model,
-                                "base_url": self._base_url,
-                            },
-                            [core_protocol.ReasoningRedactedContent(data=encrypted)],
-                        ):
-                            held_reasoning.append(
-                                {
-                                    "type": "reasoning",
-                                    "id": item_id,
-                                    "summary": summary,
-                                    "encrypted_content": encrypted,
-                                }
-                            )
-                if tool_calls:
-                    reply_items += [
-                        *held_reasoning,
-                        *(
-                            {
-                                "type": "function_call",
-                                "call_id": utils.wire_tool_call_id(tool_call.id, call_ids),
-                                "name": tool_call.function.name,
-                                "arguments": tool_call.function.arguments,
-                            }
-                            for tool_call in tool_calls
-                        ),
-                    ]
                 input_items.extend(
-                    reply_items or [{"type": "message", "role": "assistant", "content": ""}]
+                    self._assistant_items(message, call_ids, replay_reasoning=replay_reasoning)
                 )
             else:
                 text_content = utils.require_text_content(
@@ -482,11 +456,77 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
             payload["max_output_tokens"] = self._max_tokens
         if self._temperature is not None:
             payload["temperature"] = self._temperature
+        if self._top_p is not None:
+            payload["top_p"] = self._top_p
         if request.response_format is not None:
             payload["text"] = {"format": request.response_format}
         if self._prompt_cache_key is not None:
             payload["prompt_cache_key"] = self._prompt_cache_key
         return payload
+
+    def _assistant_items(
+        self,
+        message: CompletionAssistantMessage,
+        call_ids: dict[str, str],
+        *,
+        replay_reasoning: bool,
+    ) -> list[dict[str, Any]]:
+        """The input items of a stored reply, in the order the model wrote its parts.
+
+        A reasoning item goes just before the item that followed it; a reasoning item
+        that no item follows is left out, because the API rejects it.
+        """
+        reply_items: list[dict[str, Any]] = []
+        held_reasoning: list[dict[str, Any]] = []
+        for segment in utils.assistant_message_segments("OpenAI Responses", message):
+            if isinstance(segment, CompletionAssistantToolCallPart):
+                reply_items += [
+                    *held_reasoning,
+                    {
+                        "type": "function_call",
+                        "call_id": utils.wire_tool_call_id(segment.id, call_ids),
+                        "name": segment.function.name,
+                        "arguments": segment.function.arguments,
+                    },
+                ]
+                held_reasoning = []
+                continue
+            if isinstance(segment, list):
+                text_content = utils.require_text_content(
+                    "OpenAI Responses", utils.segments_content([segment])
+                )
+                if text_content is None:
+                    continue
+                if not held_reasoning and reply_items and reply_items[-1]["type"] == "message":
+                    reply_items[-1]["content"] += "\n" + text_content
+                    continue
+                reply_items += [
+                    *held_reasoning,
+                    {"type": "message", "role": "assistant", "content": text_content},
+                ]
+                held_reasoning = []
+                continue
+            if not replay_reasoning:
+                continue
+            match (segment.meta or {}).get(REASONING_ITEM_META_KEY), segment.content:
+                case (
+                    {
+                        "id": str() as item_id,
+                        "summary": list() as summary,
+                        "model": self.model,
+                        "base_url": self._base_url,
+                    },
+                    [core_protocol.ReasoningRedactedContent(data=encrypted)],
+                ):
+                    held_reasoning.append(
+                        {
+                            "type": "reasoning",
+                            "id": item_id,
+                            "summary": summary,
+                            "encrypted_content": encrypted,
+                        }
+                    )
+        return reply_items or [{"type": "message", "role": "assistant", "content": ""}]
 
     def complete(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
         return self._complete_and_close(request)
@@ -501,7 +541,7 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
                     base_url=self._base_url,
                     timeout=httpx.Timeout(self._timeout),
                     headers={
-                        "Authorization": f"Bearer {self._api_key}",
+                        **self._key_header(),
                         "Content-Type": "application/json",
                     },
                 ) as pooled_client,

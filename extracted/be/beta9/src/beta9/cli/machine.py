@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -23,7 +24,7 @@ from ..abstractions.base.capacity import (
     wait_for_pool_ready,
 )
 from ..abstractions.pod import Pod
-from ..channel import ServiceClient
+from ..channel import ServiceClient, request_metadata
 from ..cli import extraclick
 from ..clients.gateway import (
     CreateMachineRequest,
@@ -355,6 +356,9 @@ def restart_agent(
       # Script/agent friendly: cheapest A6000 for 2h, no prompts
       {cli_name} machine reserve --gpu A6000 --ttl 2h --yes
 
+      # Only consider spot H100 offers at or under $2.00 per node-hour
+      {cli_name} machine reserve --gpu H100 --pricing spot --max-price 2.00 --ttl 6h --yes
+
       # Reserve two nodes until released, in a named pool
       {cli_name} machine reserve --gpu H100 --nodes 2 --ttl indefinite --name training
       \b
@@ -370,6 +374,12 @@ def restart_agent(
 )
 @click.option("--name", default="", help="Pool name (defaults to ondemand-<gpu>).")
 @click.option("--max-spend", type=float, default=0.0, help="Max spend in USD (auto if omitted).")
+@click.option(
+    "--max-price",
+    type=click.FloatRange(min=0, min_open=True),
+    default=None,
+    help="Skip offers that cost more than this, in USD per node-hour.",
+)
 @click.option(
     "--pricing",
     type=click.Choice(("on_demand", "spot", "any")),
@@ -392,6 +402,7 @@ def reserve_machine(
     ttl: Optional[str],
     name: str,
     max_spend: float,
+    max_price: Optional[float],
     pricing: str,
     yes: bool,
 ):
@@ -411,8 +422,12 @@ def reserve_machine(
     )
     if offers is None:
         return
+    gpu_label = ", ".join(gpu) if gpu else "your request"
+    if max_price is not None:
+        offers = [o for o in offers if o.hourly_cost_micros / 1_000_000 <= max_price]
+        gpu_label += f" at or under ${max_price:.2f}/hr"
     if not offers:
-        return no_offers_error(", ".join(gpu) if gpu else "your request", pricing)
+        return no_offers_error(gpu_label, pricing)
 
     # Scripts and agents get deterministic behavior: cheapest offer, no prompts.
     interactive = terminal.is_interactive() and not yes
@@ -568,6 +583,9 @@ def release_machine(service: ServiceClient, machine_id: Optional[str], pool: str
       For private hardware, use `pool join`. For managed BYOC capacity, use
       `pool scale`.
 
+      Set BETA9_MACHINE_ENROLLMENT_KEY to the separate enrollment key for
+      manual cluster-managed machines.
+
       Examples:
 
         {cli_name} machine create --pool gpu-pool
@@ -582,8 +600,20 @@ def release_machine(service: ServiceClient, machine_id: Optional[str], pool: str
 )
 @extraclick.pass_service_client
 def create_machine(service: ServiceClient, pool: str):
+    metadata = request_metadata.get()
+    if key := os.environ.get("BETA9_MACHINE_ENROLLMENT_KEY"):
+        if not service.channel.uses_tls:
+            return terminal.error(
+                "Managed machine enrollment requires a TLS-enabled gateway context."
+            )
+        metadata += (("x-beta9-machine-enrollment-key", key),)
+
     res: CreateMachineResponse
-    res = service.gateway.create_machine(CreateMachineRequest(pool_name=pool))
+    scope = request_metadata.set(metadata)
+    try:
+        res = service.gateway.create_machine(CreateMachineRequest(pool_name=pool))
+    finally:
+        request_metadata.reset(scope)
     if not res.ok:
         return terminal.error(f"Error: {res.err_msg}")
 

@@ -38,7 +38,8 @@ class DescribeSystemWorkloadResponse(object):
         'workload_service_url': 'str',
         'workload_service_url_auth': 'str',
         'status': 'ClusterState',
-        'is_enabled': 'bool'
+        'is_enabled': 'bool',
+        'cluster_bucket_log_prefix': 'str'
     }
 
     attribute_map = {
@@ -47,10 +48,11 @@ class DescribeSystemWorkloadResponse(object):
         'workload_service_url': 'workload_service_url',
         'workload_service_url_auth': 'workload_service_url_auth',
         'status': 'status',
-        'is_enabled': 'is_enabled'
+        'is_enabled': 'is_enabled',
+        'cluster_bucket_log_prefix': 'cluster_bucket_log_prefix'
     }
 
-    def __init__(self, cluster_id=None, workload_names=None, workload_service_url=None, workload_service_url_auth=None, status=None, is_enabled=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, cluster_id=None, workload_names=None, workload_service_url=None, workload_service_url_auth=None, status=None, is_enabled=None, cluster_bucket_log_prefix=None, local_vars_configuration=None):  # noqa: E501
         """DescribeSystemWorkloadResponse - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -62,6 +64,7 @@ class DescribeSystemWorkloadResponse(object):
         self._workload_service_url_auth = None
         self._status = None
         self._is_enabled = None
+        self._cluster_bucket_log_prefix = None
         self.discriminator = None
 
         if cluster_id is not None:
@@ -74,6 +77,8 @@ class DescribeSystemWorkloadResponse(object):
         if status is not None:
             self.status = status
         self.is_enabled = is_enabled
+        if cluster_bucket_log_prefix is not None:
+            self.cluster_bucket_log_prefix = cluster_bucket_log_prefix
 
     @property
     def cluster_id(self):
@@ -204,6 +209,27 @@ class DescribeSystemWorkloadResponse(object):
             raise ValueError("Invalid value for `is_enabled`, must not be `None`")  # noqa: E501
 
         self._is_enabled = is_enabled
+
+    @property
+    def cluster_bucket_log_prefix(self):
+        """Gets the cluster_bucket_log_prefix of this DescribeSystemWorkloadResponse.  # noqa: E501
+
+
+        :return: The cluster_bucket_log_prefix of this DescribeSystemWorkloadResponse.  # noqa: E501
+        :rtype: str
+        """
+        return self._cluster_bucket_log_prefix
+
+    @cluster_bucket_log_prefix.setter
+    def cluster_bucket_log_prefix(self, cluster_bucket_log_prefix):
+        """Sets the cluster_bucket_log_prefix of this DescribeSystemWorkloadResponse.
+
+
+        :param cluster_bucket_log_prefix: The cluster_bucket_log_prefix of this DescribeSystemWorkloadResponse.  # noqa: E501
+        :type: str
+        """
+
+        self._cluster_bucket_log_prefix = cluster_bucket_log_prefix
 
     def to_dict(self):
         """Returns the model properties as a dict"""

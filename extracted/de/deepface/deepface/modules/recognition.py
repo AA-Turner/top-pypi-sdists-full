@@ -195,6 +195,9 @@ def find(
         "expand",
         str(expand_percentage),
     ]
+    # Missing detections become either whole-image embeddings or empty rows.
+    if detector_backend != "skip":
+        file_parts.extend(["enforce", str(enforce_detection)])
 
     file_name = "_".join(file_parts)
     file_name = file_name.replace("-", "").lower() + f".{datastore_format}"
@@ -604,10 +607,6 @@ def __find_as_dicts(
         enforce_detection (boolean): If no face is detected in an image, raise an exception.
             Default is True. Set to False to avoid the exception for low-resolution images.
 
-        detector_backend (string): face detector backend. Options: 'opencv', 'retinaface',
-            'mtcnn', 'ssd', 'dlib', 'mediapipe', 'yolov8', 'yolov11n', 'yolov11s',
-            'yolov11m', 'centerface' or 'skip'.
-
         align (boolean): Perform alignment based on the eye positions.
 
         threshold (float): Specify a threshold to determine whether a pair represents the same
@@ -617,8 +616,6 @@ def __find_as_dicts(
 
         normalization (string): Normalize the input image before feeding it to the model.
             Default is base. Options: base, raw, Facenet, Facenet2018, VGGFace, VGGFace2, ArcFace
-
-        silent (boolean): Suppress or allow some log messages for a quieter analysis process.
 
         anti_spoofing (boolean): Flag to enable anti spoofing (default is False).
 
@@ -672,15 +669,12 @@ def __find_as_dicts(
     source_regions = []
     target_thresholds = []
 
-    target_threshold = (
-        (
-            verification.find_threshold(model_name, distance_metric)
-            if threshold is None
-            else threshold
-        )
-        if similarity_search is False
-        else np.inf
+    verification_threshold = (
+        verification.find_threshold(model_name, distance_metric)
+        if threshold is None
+        else threshold
     )
+    target_threshold = verification_threshold if similarity_search is False else np.inf
 
     for source_obj in source_objs:
         if anti_spoofing and not source_obj.get("is_real", True):
@@ -758,7 +752,7 @@ def __find_as_dicts(
                 distance=float(result_dict["distance"]),
                 model_name=model_name,
                 distance_metric=distance_metric,
-                verified=bool(result_dict["distance"] <= result_dict["threshold"]),
+                verified=bool(result_dict["distance"] <= verification_threshold),
             )
 
         resp_obj.append(result_dicts)

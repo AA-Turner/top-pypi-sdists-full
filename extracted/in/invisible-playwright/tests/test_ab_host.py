@@ -28,6 +28,24 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import ci_ab_host as host  # noqa: E402
+
+REAL_STOP_TRACE = getattr(host, "_stop_trace", None)
+#: The pid the oracle runs under in these tests: above Linux's pid_max (4194304) and not a multiple of 4 (a Windows pid is), so no machine gives it
+#: to the test run and none of the fake processes below has it. The real pid of a run is the machine's choice (wrapper #645's round: 2764 on Linux,
+#: the pid of the fake pingsender).
+ORACLE_PID = 4194305
+
+
+@pytest.fixture(autouse=True)
+def the_oracle_runs_under_its_own_pid(monkeypatch):
+    monkeypatch.setattr(host, "_own_pid", lambda: ORACLE_PID, raising=False)  # ControlTraceW itself, for the one test that asks Windows
+
+
+@pytest.fixture(autouse=True)
+def stop_through_the_fake_tools(monkeypatch):
+    """The stop of a session (ControlTraceW, in the oracle's process) goes to the `_tool` a test installs, as the command ["ControlTraceW", "stop", name]:
+    the fakes of a Windows machine keep its sessions."""
+    monkeypatch.setattr(host, "_stop_trace", lambda name: host._tool(["ControlTraceW", "stop", name]), raising=False)
 from _ab_host_declared import GFXTEST_ROW, gfxtest_rows  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -246,10 +264,14 @@ def test_nothing_is_excused_there_is_no_list_of_noise():
 
 #: The host only rows of the A/B of Linux (candidate run 47107160488, tests/data/ab_host_linux/diff-47107160488.json): 104 leaves, the same in each of its 5 seeds.
 HOST_ONLY_LINUX_ROWS = 104
+#: The rows ci/ab-host-expected.json held while the published engine was firefox-71 and the candidate firefox-72 (byte for byte): the tests of how those
+#: rows were made and what they cover read them here. Since firefox-72 is published the live file declares nothing (the A/B of a candidate against the 72 found every
+#: row stale, run 47691111689); a release that adds differences writes new rows there with `ci_ab_retail.py host-only --write`.
+RUN_ROWS = Path(__file__).resolve().parent / "data" / "ab_host_expected_firefox_72.json"
 
 
 def test_the_file_declares_the_seven_of_the_real_window_the_three_of_the_hidden_desktop_the_one_of_the_host_by_hand_and_the_host_only_rows_of_linux_each_with_its_own_run_and_the_row_of_the_test_is_by_kind():
-    everything = host.load_expected()
+    everything = host.load_expected(RUN_ROWS)
     rows = [r for r in everything if r["os"] == "windows"]
     linux = [r for r in everything if r["os"] == "linux"]
     host_only_reason = "host only: our firefox.exe differs from retail's in its resources (Nightly branding); no page reads them"
@@ -707,10 +729,35 @@ def test_a_windows_kind_that_is_gone_from_the_candidate_is_red_by_its_command_li
     assert report["verdict"] == "red" and {d["leaf"] for d in report["differences"]} == {"proc.utility/sandboxingKind=1/notForBrowser"}
 
 
+def etw_open(pid, name):
+    return ('<Event %s><System><Provider Name="Microsoft-Windows-Kernel-File"/><EventID>12</EventID><Execution ProcessID="%d" ThreadID="7"/></System>'
+            '<EventData><Data Name="Irp">0x1</Data><Data Name="FileName">%s</Data></EventData></Event>' % (NS, pid, name))
+
+
 def etw(*events):
-    body = "".join('<Event %s><System><Provider Name="Microsoft-Windows-Kernel-File"/><EventID>12</EventID><Execution ProcessID="%d" ThreadID="7"/></System>'
-                   '<EventData><Data Name="Irp">0x1</Data><Data Name="FileName">%s</Data></EventData></Event>' % (NS, pid, name) for pid, name in events)
-    return "<Events>%s</Events>" % body
+    return "<Events>%s</Events>" % "".join(etw_open(pid, name) for pid, name in events)
+
+
+def device_path(path):
+    """A drive path as the system names it in a Kernel-Process event (a device path)."""
+    return "\\Device\\HarddiskVolume3" + path[2:]
+
+
+def etw_start(pid, ppid, image):
+    """Kernel-Process event 1 (ProcessStart): the image is a device path, as the system writes it."""
+    return ('<Event %s><System><Provider Name="Microsoft-Windows-Kernel-Process"/><EventID>1</EventID><Execution ProcessID="4" ThreadID="8"/></System>'
+            '<EventData><Data Name="ProcessID">%d</Data><Data Name="CreateTime">2026-11-26T10:00:00.0Z</Data><Data Name="ParentProcessID">%d</Data>'
+            '<Data Name="ImageName">%s</Data></EventData></Event>' % (NS, pid, ppid, device_path(image)))
+
+
+def etw_life(tree_xml, opens):
+    """The session XML of a machine whose tree is `tree_xml` (the 4688 of the audit): each process starts where the audit says, its opens follow its start, the rest come last."""
+    rest, out = list(opens), []
+    for e in host.parse_audit_events("\n".join(tree_xml)):
+        out.append(etw_start(e["pid"], e["ppid"], e["image"]))
+        out += [etw_open(*o) for o in rest if o[0] == e["pid"]]
+        rest = [o for o in rest if o[0] != e["pid"]]
+    return "<Events>%s</Events>" % "".join(out + [etw_open(*o) for o in rest])
 
 
 def test_the_etw_file_events_are_read_for_the_processes_of_the_tree_only(tmp_path):
@@ -754,8 +801,9 @@ def logman_list(sessions):
 class FakeTools:
     """`_tool` of a Windows machine: the audit, the registry, the Security log, logman and tracerpt, with a record of what was asked."""
 
-    def __init__(self, work, tree, files, canaries=("start", "end"), still_listed=0, list_failures=0):
+    def __init__(self, work, tree, files, canaries=("start", "end"), still_listed=0, list_failures=0, session=None):
         self.work, self.tree, self.files, self.canaries, self.calls = work, tree, files, canaries, []
+        self.session = session  # the events of the session as the test writes them (the starts, the opens, the stops); None: a start for every process of the audit, its opens after it
         self.list_failures = list_failures  # the first reads of the list fail with 4200 (ERROR_WMI_GUID_NOT_FOUND)
         self.sessions, self.still_listed, self.stopped = {}, still_listed, {}  # a stopped session is listed `still_listed` more times, then gone
 
@@ -777,10 +825,10 @@ class FakeTools:
                 return logman_list(self.sessions)
             elif argv[1] == "query":  # the query of one session resolves the GUIDs of its providers through WMI: run 45257629988
                 raise host.TraceError("logman query failed with 0x80071068", 2147946600)
-            elif argv[1] == "stop":
-                if argv[2] not in self.sessions or argv[2] in self.stopped:
-                    raise host.TraceError("logman stop failed with 0x80071069", 2147946601)  # 4201, ERROR_WMI_INSTANCE_NOT_FOUND
-                self.stopped[argv[2]] = self.still_listed
+        if tool == "ControlTraceW" and argv[1] == "stop":
+            if argv[2] not in self.sessions or argv[2] in self.stopped:
+                raise host.TraceError("ControlTraceW stop of %s failed with 4201 (0x00001069)" % argv[2], 4201)  # ERROR_WMI_INSTANCE_NOT_FOUND
+            self.stopped[argv[2]] = self.still_listed
         if tool == "auditpol" and argv[1] == "/get":
             return "Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting\nM,System,Process Creation,{G},No Auditing,\n"
         if tool == "reg" and argv[1] == "query":
@@ -790,8 +838,9 @@ class FakeTools:
                 return "<Event %s><System><EventRecordID>7</EventRecordID></System></Event>" % NS
             return "\n".join(self.tree)
         if tool == "tracerpt":
-            mine = [(os.getpid(), str(p)) for p in sorted(self.work.glob("canary-*")) if any(c in p.name for c in self.canaries)]
-            Path(argv[argv.index("-o") + 1]).write_text(etw(*(self.files + mine)), encoding="utf-8")
+            mine = [(ORACLE_PID, str(p)) for p in sorted(self.work.glob("canary-*")) if any(c in p.name for c in self.canaries)]
+            text = etw_life(self.tree, self.files + mine) if self.session is None else "<Events>%s</Events>" % "".join(self.session + [etw_open(*m) for m in mine])
+            Path(argv[argv.index("-o") + 1]).write_text(text, encoding="utf-8")
             Path(argv[argv.index("-summary") + 1]).write_text("Events Lost: 0\n", encoding="utf-8")
         return ""
 
@@ -814,7 +863,7 @@ def test_the_windows_trace_turns_the_audit_on_before_the_session_and_puts_the_ma
     got = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)
     trace.cleanup()
     names = [(c[0], c[1]) for c in fake.calls]
-    order = [names.index(("auditpol", "/set")), names.index(("reg", "add")), names.index(("logman", "create")), names.index(("logman", "stop")),
+    order = [names.index(("auditpol", "/set")), names.index(("reg", "add")), names.index(("logman", "create")), names.index(("ControlTraceW", "stop")),
              names.index(("tracerpt", str(tmp_path / "files.etl")))]
     assert order == sorted(order)
     assert [c for c in fake.calls if c[:2] == ["auditpol", "/set"]][-1][-2:] == ["/success:disable", "/failure:disable"], "the audit is put back as it was"
@@ -834,6 +883,123 @@ def test_the_windows_trace_is_red_for_a_process_it_has_no_file_of(tmp_path, monk
     trace, _fake = a_windows_run(tmp_path, monkeypatch, [f for f in TREE_FILES if f[0] != 107])
     got = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)
     assert got["problems"] == ["the file trace holds no open of the process(es) 107"]
+
+
+# -
+# Every open is attributed to the life of its process in the same stream (run 46058507264: Windows hands a pid that ended to the next process, and the opens of the oracle's own
+# `logman` and `wevtutil` were counted as a pingsender's and a tab's).
+
+LOGMAN = "C:\\Windows\\System32\\logman.exe"
+WEVTUTIL = "C:\\Windows\\System32\\wevtutil.exe"
+XUL = "C:\\lab\\ff\\xul.dll"
+WEVTAPI = "C:\\Windows\\System32\\wevtapi.dll"
+LIFE_ROOT = audit(10, 100, 1, FIREFOX, '"%s" -profile "D:\\t\\p"' % FIREFOX)
+LIFE_PINGSENDER = audit(11, 2764, 100, FIREFOX, '"%s" --backgroundtask pingsender' % FIREFOX)
+LIFE_TAB = audit(12, 102, 100, FIREFOX, '"%s" -contentproc --channel="100.1.2" -isForBrowser -prefsHandle 9 tab' % FIREFOX)
+LOGMAN_OPENS = [LOGMAN, "C:\\Windows\\System32\\pla.dll", WEVTAPI]
+
+
+def a_finished_run(tmp_path, monkeypatch, tree, session):
+    monkeypatch.setattr(host, "_tool", FakeTools(tmp_path, tree, [], session=session))
+    trace = host.WindowsTrace(tmp_path)
+    trace.start()
+    got = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)
+    trace.cleanup()
+    return trace, got
+
+
+def a_pid_that_was_the_logman_of_the_oracle_and_then_a_pingsender():
+    """Run 46058507264: pid 2764 was `logman query -ets` (before the root), then the `firefox --backgroundtask pingsender` of the tree."""
+    return ([etw_start(2764, ORACLE_PID, LOGMAN)] + [etw_open(2764, n) for n in LOGMAN_OPENS] + [etw_stop(2764, 0, "2026-11-26T10:00:01.0Z", "logman.exe")]
+            + [etw_start(100, 1, FIREFOX), etw_open(100, XUL), etw_start(2764, 100, FIREFOX), etw_open(2764, XUL)])
+
+
+def test_the_opens_of_a_logman_that_had_the_pid_of_a_pingsender_are_not_the_pingsenders(tmp_path, monkeypatch):
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, LIFE_PINGSENDER], a_pid_that_was_the_logman_of_the_oracle_and_then_a_pingsender())
+    assert {n for p, n in got["files"] if p == 2764} == {XUL}, "only what the firefox life of the pid opened is the tree's"
+    assert got["problems"] == []
+    assert {(d["pid"], d["life"], d["file"]) for d in got["lives"]["dropped"]} == {(2764, device_path(LOGMAN), n) for n in LOGMAN_OPENS}
+    assert [(r["pid"], r["image"], r["tree"], r["opens"]) for r in got["lives"]["lives"] if r["pid"] == 2764] == [(2764, device_path(LOGMAN), False, 3), (2764, device_path(FIREFOX), True, 1)]
+
+
+def test_a_test_run_whose_pid_is_a_fake_process_of_the_tree_still_sees_only_that_process_s_opens(tmp_path, monkeypatch):
+    """Wrapper #645's round, Linux: pytest ran with pid 2764, the pid of the fake pingsender, and the canaries the oracle writes under its own pid were
+    counted as the pingsender's. The oracle's pid is ``_own_pid``; the tests run it under ORACLE_PID, so the machine's pid is never one of the tree's."""
+    monkeypatch.setattr(os, "getpid", lambda: 2764)
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, LIFE_PINGSENDER], a_pid_that_was_the_logman_of_the_oracle_and_then_a_pingsender())
+    assert {n for p, n in got["files"] if p == 2764} == {XUL}, "the canaries of the oracle were counted as the pingsender's"
+    assert got["problems"] == []
+
+
+def test_the_opens_of_a_wevtutil_born_with_the_pid_of_a_finished_tab_are_not_the_tabs(tmp_path, monkeypatch):
+    session = [etw_start(100, 1, FIREFOX), etw_open(100, XUL), etw_start(102, 100, FIREFOX), etw_open(102, XUL), etw_stop(102, 0, "2026-11-26T10:00:02.0Z", "firefox.exe"),
+               etw_start(102, ORACLE_PID, WEVTUTIL), etw_open(102, WEVTAPI)]
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, LIFE_TAB], session)
+    assert {n for p, n in got["files"] if p == 102} == {XUL}
+    assert got["problems"] == []
+    assert [(d["pid"], d["file"]) for d in got["lives"]["dropped"]] == [(102, WEVTAPI)]
+    assert [e["code"] for e in got["exits"] if e["pid"] == 102] == [0], "the tab's own stop is its exit"
+
+
+def test_a_life_of_a_tool_of_the_oracle_that_is_counted_as_the_tree_is_red_and_names_it(tmp_path, monkeypatch):
+    monkeypatch.setitem(host.ORACLE_TOOLS, "wevtutil.exe", "wevtutil qe Security /c:1")
+    taken_in = audit(13, 108, 100, WEVTUTIL, "wevtutil qe Security")
+    session = [etw_start(100, 1, FIREFOX), etw_open(100, XUL), etw_start(108, 100, WEVTUTIL), etw_open(108, WEVTAPI)]
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, taken_in], session)
+    assert len(got["problems"]) == 1 and "pid 108" in got["problems"][0] and "wevtutil.exe" in got["problems"][0] and "tool the oracle runs" in got["problems"][0], got["problems"]
+    assert "wevtutil qe Security /c:1" in got["problems"][0], "the command the oracle ran is named"
+
+
+def test_a_process_of_the_tree_with_no_start_in_the_session_is_red_and_names_its_pid(tmp_path, monkeypatch):
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, LIFE_PINGSENDER], [etw_start(100, 1, FIREFOX), etw_open(100, XUL), etw_open(2764, XUL)])
+    assert [p for p in got["problems"] if "no life" in p and "pid 2764" in p], got["problems"]
+    assert not [p for p in got["problems"] if "tree pid 100 " in p], "the root has its life"
+    assert got["lives"]["dropped"] == [{"pid": 2764, "life": "no life seen", "file": XUL}], "its open is listed, never counted"
+    assert {p for p, _n in got["files"]} == {100}
+
+
+def test_the_starts_and_stops_of_a_session_are_lives_in_the_order_of_the_file_and_a_life_is_the_trees_by_its_pid_creator_and_image(tmp_path):
+    lives = host.Lives({7})
+    xml = tmp_path / "session.xml"
+    xml.write_text("<Events>%s</Events>" % "".join([etw_open(7, "C:\\early.dll"), etw_start(7, 1, LOGMAN), etw_open(7, "C:\\a.dll"), etw_stop(7, 3, "t", "logman.exe"),
+                                                    etw_open(7, "C:\\late.dll"), etw_start(7, 100, FIREFOX), etw_open(7, "C:\\b.dll")]), encoding="utf-8")
+    host.etw_files(xml, None, None, None, None, lives)
+    assert [(life["pid"], life["ppid"], life["base"], life["start"], life["stop"], life["code"]) for life in lives.items] == [(7, 1, "logman.exe", 2, 4, 3), (7, 100, "firefox.exe", 6, None, None)]
+    assert [(index, name) for _pid, index, name, _pos, _d in lives.opens] == [(None, "C:\\early.dll"), (0, "C:\\a.dll"), (None, "C:\\late.dll"), (1, "C:\\b.dll")]
+    right = host.parse_audit_events(audit(1, 7, 100, "D:\\other\\FIREFOX.EXE", "x"))
+    assert host.attribute_opens(lives, right)["files"] == {(7, "C:\\b.dll")}, "the image is compared by its base name, without the case"
+    for wrong in (audit(1, 7, 101, FIREFOX, "x"), audit(1, 7, 100, "C:\\lab\\ff\\plugin-container.exe", "x"), audit(1, 8, 100, FIREFOX, "x")):
+        assert host.attribute_opens(lives, host.parse_audit_events(wrong))["files"] == set()
+
+
+def test_the_tools_the_oracle_runs_are_recorded_by_their_image_name(monkeypatch):
+    monkeypatch.setattr(host, "ORACLE_TOOLS", {})
+    monkeypatch.setattr(host.subprocess, "run", lambda *a, **k: type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    host._tool(["logman", "query", "-ets"])
+    host._tool(["C:\\Windows\\System32\\WevtUtil.exe", "qe", "Security"])
+    assert sorted(host.ORACLE_TOOLS) == ["logman.exe", "wevtutil.exe"] and host.ORACLE_TOOLS["logman.exe"] == "logman query -ets"
+
+
+def test_the_lives_and_the_filtered_session_are_saved_next_to_the_audit_and_a_write_that_fails_is_said_not_raised(tmp_path, monkeypatch, capsys):
+    import gzip
+
+    session = a_pid_that_was_the_logman_of_the_oracle_and_then_a_pingsender() + [etw_open(999, "C:\\unrelated.dll")]
+    _trace, got = a_finished_run(tmp_path, monkeypatch, [LIFE_ROOT, LIFE_PINGSENDER], session)
+    folder = tmp_path / "footprint-68.audit"
+    host.save_lives(folder, "measured", 4, got)
+    assert sorted(p.name for p in folder.iterdir()) == ["measured-4.etw.xml.gz", "measured-4.lives.json"]
+    saved = json.loads((folder / "measured-4.lives.json").read_text(encoding="utf-8"))
+    assert saved["format"] == host.LIVES_FORMAT and (saved["launch"], saved["seed"]) == ("measured", 4) and len(saved["dropped"]) == 3
+    assert [r["tree"] for r in saved["lives"] if r["pid"] == 2764] == [False, True]
+    text = gzip.open(folder / "measured-4.etw.xml.gz", "rt", encoding="utf-8").read()
+    assert text.count("pla.dll") == 1 and "unrelated.dll" not in text, "the opens of the pids of the tree, not the machine's"
+    assert text.count("<EventID>1</EventID>") == 3 and text.count("<EventID>2</EventID>") == 1, "every start and stop"
+    host.save_lives(None, "measured", 4, got)  # no folder: nothing happens
+    host.save_lives(folder, "measured", 5, None)  # nothing read: nothing happens
+    blocked = tmp_path / "file"
+    blocked.write_text("x", encoding="utf-8")
+    host.save_lives(blocked / "audit", "measured", 5, got)
+    assert "the lives of the tree could not be saved (seed 5, launch measured)" in capsys.readouterr().out
 
 
 def test_a_windows_tool_that_fails_says_so_and_is_not_an_empty_trace(tmp_path, monkeypatch):
@@ -900,7 +1066,7 @@ def test_the_session_is_recording_when_the_last_start_canary_is_in_the_trace_eve
     trace, fake = a_windows_run(tmp_path, monkeypatch, TREE_FILES, canaries=("start3", "end"))
     got = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)
     assert got["problems"] == []
-    stop = next(i for i, c in enumerate(fake.calls) if c[:2] == ["logman", "stop"])
+    stop = next(i for i, c in enumerate(fake.calls) if c[:2] == ["ControlTraceW", "stop"])
     assert sum(1 for c in fake.calls[:stop] if c == ["logman", "query", "-ets"]) == 3, "a round trip to the list of the sessions before each canary"
     trace, _fake = a_windows_run(tmp_path, monkeypatch, TREE_FILES, canaries=("start1", "start2", "end"))
     problems = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)["problems"]
@@ -3700,10 +3866,10 @@ def test_a_stopped_session_that_is_still_listed_is_waited_for_and_then_the_launc
     trace.start()
     got = trace.finish({100}, alive=lambda pid: False, sleep=clock.sleep, now=clock.now)
     names = [c[:2] for c in fake.calls]
-    after_stop = [c for c in fake.calls[names.index(["logman", "stop"]):] if c == ["logman", "query", "-ets"]]
+    after_stop = [c for c in fake.calls[names.index(["ControlTraceW", "stop"]):] if c == ["logman", "query", "-ets"]]
     assert got["problems"] == [] and len(after_stop) == 3, "listed for two reads, gone at the third"
     assert trace.name not in fake.sessions and trace.session is False
-    assert names.index(["logman", "stop"]) < max(i for i, c in enumerate(fake.calls) if c == ["logman", "query", "-ets"]) < names.index(["tracerpt", str(tmp_path / "files.etl")])
+    assert names.index(["ControlTraceW", "stop"]) < max(i for i, c in enumerate(fake.calls) if c == ["logman", "query", "-ets"]) < names.index(["tracerpt", str(tmp_path / "files.etl")])
 
 
 def test_a_stopped_session_that_never_leaves_the_list_is_an_error_after_the_guard(tmp_path, monkeypatch):
@@ -3711,7 +3877,7 @@ def test_a_stopped_session_that_never_leaves_the_list_is_an_error_after_the_guar
     monkeypatch.setattr(host, "_tool", fake)
     trace, clock = host.WindowsTrace(tmp_path), Clock()
     trace.start()
-    with pytest.raises(host.TraceError, match="is still in the list of `logman query -ets` 2 s after `logman stop`"):
+    with pytest.raises(host.TraceError, match="is still in the list of `logman query -ets` 2 s after the stop"):
         trace.finish({100}, alive=lambda pid: False, sleep=clock.sleep, now=clock.now, gone_limit=2.0)
     assert clock.t >= 2.0 and trace.session is True, "the session is not taken for closed"
     assert not any(c[:1] == ["tracerpt"] for c in fake.calls)
@@ -3722,7 +3888,7 @@ def test_a_stop_that_fails_because_the_session_is_gone_is_not_an_error_when_the_
     monkeypatch.setattr(host, "_tool", fake)
     trace = host.WindowsTrace(tmp_path)
     trace.start()
-    fake.sessions.clear()  # the session ended by itself: `logman stop` says 4201
+    fake.sessions.clear()  # the session ended by itself: the stop says 4201
     assert trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None, now=Clock().now)["exited"]["exited"] is True
 
 
@@ -3730,8 +3896,8 @@ def test_a_stop_that_fails_while_the_session_is_still_listed_is_an_error(tmp_pat
     fake = FakeTools(tmp_path, TREE, TREE_FILES)
 
     def refusing(argv, timeout=300.0):
-        if argv[:2] == ["logman", "stop"]:
-            raise host.TraceError("logman stop failed with 0x80070005: Access is denied.", 5)
+        if argv[:2] == ["ControlTraceW", "stop"]:
+            raise host.TraceError("ControlTraceW stop of %s failed with 5 (0x00000005): Access is denied." % argv[2], 5)
         return fake(argv, timeout)
 
     monkeypatch.setattr(host, "_tool", refusing)
@@ -3739,6 +3905,41 @@ def test_a_stop_that_fails_while_the_session_is_still_listed_is_an_error(tmp_pat
     trace.start()
     with pytest.raises(host.TraceError, match="Access is denied"):
         trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None)
+
+
+def test_a_session_whose_providers_wmi_cannot_resolve_is_stopped_by_etw_and_not_by_logman(tmp_path, monkeypatch):
+    """Candidate 47691111689, the A/A control of Windows: `logman stop` failed with 0x80071068 (ERROR_WMI_GUID_NOT_FOUND) with the session still running,
+    and the launch was red. The stop asks ETW alone (ControlTraceW), so a machine whose WMI cannot resolve the providers' GUIDs stops the session."""
+    fake = FakeTools(tmp_path, TREE, TREE_FILES)
+
+    def wmi_broken(argv, timeout=300.0):
+        if argv[:2] == ["logman", "stop"]:
+            fake.calls.append(list(argv))
+            raise host.TraceError("logman stop %s -ets failed with 0x80071068 (2147946600): The GUID passed was not recognized as valid by a WMI data provider."
+                                  % argv[2], 2147946600)
+        return fake(argv, timeout)
+
+    monkeypatch.setattr(host, "_tool", wmi_broken)
+    trace = host.WindowsTrace(tmp_path)
+    trace.start()
+    got = trace.finish({100}, alive=lambda pid: False, sleep=lambda s: None, now=Clock().now)
+    assert got["problems"] == [] and trace.name not in fake.sessions and trace.session is False
+    assert not any(c[:2] == ["logman", "stop"] for c in fake.calls) and ["ControlTraceW", "stop", trace.name] in fake.calls
+
+
+def test_the_stop_buffer_is_event_trace_properties_with_its_size_and_the_offsets_of_the_two_names():
+    import struct
+
+    buf = host.etw_stop_buffer()
+    head = struct.calcsize("<" + "".join(f for _, f in host.ETW_PROPERTIES))
+    assert head == 120, "EVENT_TRACE_PROPERTIES of 64-bit Windows: a WNODE_HEADER of 48 bytes, then 72"
+    assert len(buf) == head + 2 * host.ETW_NAME_CHARS * 2 and struct.unpack_from("<I", buf, 0) == (len(buf),)
+    assert struct.unpack_from("<II", buf, 112) == (head + host.ETW_NAME_CHARS * 2, head), "LogFileNameOffset, then LoggerNameOffset"
+    assert not any(buf[4:112]) and not any(buf[head:])
+    if sys.platform == "win32":  # Windows itself: a session that is not there is 4201, said with its code
+        with pytest.raises(host.TraceError) as err:
+            REAL_STOP_TRACE("abhost-no-such-session-%d" % os.getpid())
+        assert err.value.code == 4201 and "0x00001069" in str(err.value) and not err.value.access_denied
 
 
 def test_the_cleanup_of_a_launch_also_waits_for_its_session_to_leave_the_list(tmp_path, monkeypatch):
@@ -3830,7 +4031,7 @@ def test_a_read_of_the_list_that_fails_after_stop_is_read_again_until_the_sessio
     trace2 = host.WindowsTrace(tmp_path)
     trace2.start()
     fake.list_failures = 10 ** 9
-    with pytest.raises(host.TraceError, match="could not be read in 1 s after `logman stop`, the last error: logman query -ets failed with 0x80071068"):
+    with pytest.raises(host.TraceError, match="could not be read in 1 s after the stop, the last error: logman query -ets failed with 0x80071068"):
         trace2._stop_session(clock.sleep, clock.now, 1.0)
 
 
@@ -3907,9 +4108,9 @@ def test_the_row_of_the_graphics_probe_is_stale_when_the_published_engine_no_lon
     report = judge(a, b, expected=expected())
     assert report["verdict"] == "red" and report["stale"] == ["gfxtest-69"] and report["declared"] == [] and report["differences"] == []
     assert report["problems"] == ["the declared difference 'gfxtest-69' (%s) does not show in this run: it is stale, remove it" % GFXTEST_ROW["reason"]]
-    again = judge(a, b, expected=host.load_expected())
-    assert "gfxtest" not in {r["name"] for r in host.load_expected()} and again["declared"] == [] and again["differences"] == [], "the file declares nothing about the graphics probe"
-    assert again["stale"] == [r["id"] for r in host.load_expected() if r["os"] == "linux"], "what the file declares for Linux is the host only rows, and a run without their paths says each is stale: the graphics probe is not among them"
+    again = judge(a, b, expected=host.load_expected(RUN_ROWS))
+    assert "gfxtest" not in {r["name"] for r in host.load_expected(RUN_ROWS)} and again["declared"] == [] and again["differences"] == [], "the file declares nothing about the graphics probe"
+    assert again["stale"] == [r["id"] for r in host.load_expected(RUN_ROWS) if r["os"] == "linux"], "what the file declares for Linux is the host only rows, and a run without their paths says each is stale: the graphics probe is not among them"
 
 
 # -
@@ -3951,7 +4152,7 @@ def test_the_row_of_the_old_direction_still_means_published_present_candidate_ab
 
 
 def test_the_row_of_the_file_for_the_resources_of_our_firefox_exe_covers_that_leaf_and_is_stale_when_it_does_not_show():
-    rows = [r for r in host.load_expected() if r["id"] == "file-engine-systemresources-firefox-exe-mun"]
+    rows = [r for r in host.load_expected(RUN_ROWS) if r["id"] == "file-engine-systemresources-firefox-exe-mun"]
     assert len(rows) == 1
     published, candidate = windows_with_window_files(RUN_TEMP_MUN)
     report = judge(published, candidate, expected=rows)
@@ -4326,7 +4527,7 @@ LINUX_RUN = "47107160488"
 
 
 def linux_rows():
-    return [r for r in host.load_expected() if r["os"] == "linux"]
+    return [r for r in host.load_expected(RUN_ROWS) if r["os"] == "linux"]
 
 
 def linux_diff():

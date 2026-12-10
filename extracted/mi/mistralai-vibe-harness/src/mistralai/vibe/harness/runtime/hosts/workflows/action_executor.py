@@ -16,7 +16,11 @@ from ...completion.config import (
 from ...completion.execution import stream_timeout_failure, task_is_cancelling
 from ...completion.metadata import with_host_completion_metadata
 from ...completion.models import CompletionExecutionFailed, CompletionPurpose
-from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
+from ...completion.policy import (
+    DEFAULT_COMPLETION_REQUEST_POLICY,
+    CompletionRequestPolicy,
+    is_standalone_compaction,
+)
 from ...completion.profile.stream_guard import STREAM_IDLE_SECONDS, StreamStalledError
 from ...completion.request import completion_history_head_after
 from ...completion.route_catalogue import CompactionRoute
@@ -200,16 +204,28 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                     completion_events=completion_events,
                 )
         history = pending.completion_history
-        # Older activity workers forbid unknown fields on CompletionHistoryHead and only read
-        # `base.ref`, so strip workflow-only reconciliation fields before scheduling the activity.
+        # Completion history runs only on pinned workers (vibe.code, vibe.bot; ADR 0017), so
+        # workflow and activity stay on the same build. Strip workflow-only reconciliation fields
+        # from `base` anyway so the activity payload stays small and carries only `base.ref`.
         activity_history = (
-            history.model_copy(update={"base": history.base.model_copy(update={"prefix": None})})
+            history.model_copy(
+                update={
+                    "base": history.base.model_copy(
+                        update={"prefix": None, "tool_catalog_sha256": None}
+                    )
+                }
+            )
             if history is not None and history.base is not None
             else history
         )
+        omit_tools = history is not None and (
+            history.tool_catalog == "read" or is_standalone_compaction(completion_request)
+        )
         activity_request = WorkflowCompletionActivityRequest(
             request=(
-                completion_request.model_copy(update={"messages": []})
+                completion_request.model_copy(
+                    update={"messages": [], **({"tools": []} if omit_tools else {})}
+                )
                 if history is not None
                 else completion_request
             ),
@@ -234,7 +250,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
             history=activity_history,
         )
         # Temporal would retry a Workflow task that schedules a too-large request forever.
-        oversized = oversized_completion_input(activity_request)
+        oversized = oversized_completion_input(activity_request, path="primary")
         if oversized is not None:
             return completion_outcome_to_action_result(
                 pending.action,
@@ -305,7 +321,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                         "prior_attempts": fallback.prior_attempts,
                     }
                 )
-                oversized = oversized_completion_input(fallback_request)
+                oversized = oversized_completion_input(fallback_request, path="fallback")
                 if oversized is not None:
                     return completion_outcome_to_action_result(
                         pending.action,
@@ -343,7 +359,11 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
         if not task_is_cancelling() and self._session_event_publisher is not None:
             self._session_event_publisher.adopt_started_history_tasks(started)
         completion_history = (
-            completion_history_head_after(history, activity_result.history_ref)
+            completion_history_head_after(
+                history,
+                activity_result.history_ref,
+                tools=completion_request.tools,
+            )
             if history is not None and activity_result.history_ref is not None
             else None
         )

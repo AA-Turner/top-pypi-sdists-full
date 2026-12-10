@@ -11,7 +11,11 @@ from ...tools.execution import (
     execute_builtin_tool,
     tool_execution_result_to_core_event,
 )
-from ...tools.handler import BuiltinToolHandler, FilesystemHandler
+from ...tools.handler import (
+    AbandonableBuiltinToolHandler,
+    BuiltinToolHandler,
+    FilesystemHandler,
+)
 from ..state import PendingAction, PendingFailedLLMAction, PendingLLMAction
 from .executor import ActionLiveOutputPublisher, UnsupportedHarnessActionError
 from .materialization import completion_outcome_to_action_result
@@ -38,6 +42,20 @@ class PendingLLMActionExecutor(Protocol):
         pending: PendingLLMAction,
         live_output: ActionLiveOutputPublisher,
     ) -> ActionExecutionResult: ...
+
+
+async def abandon_builtin_tool(
+    pending: PendingAction,
+    runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
+) -> None:
+    """End what a built-in call left running, when nothing will read its result."""
+
+    action = pending.action
+    if not isinstance(action, core_protocol.RuntimeBuiltinToolCallAction):
+        return
+    handler = runtime_builtin_tools.get(action.call.name)
+    if isinstance(handler, AbandonableBuiltinToolHandler):
+        await handler.abandon(action)
 
 
 async def execute_pending_action(

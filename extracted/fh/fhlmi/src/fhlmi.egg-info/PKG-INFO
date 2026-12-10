@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fhlmi
-Version: 1.11.2
+Version: 1.12.0
 Summary: A client to provide LLM responses for FutureHouse applications.
 Author-email: FutureHouse technical staff <hello@futurehouse.org>
 License:                                  Apache License
@@ -224,7 +224,7 @@ Requires-Dist: aiohttp
 Requires-Dist: coredis>=3.0.1
 Requires-Dist: fhaviary>=0.14.0
 Requires-Dist: limits[async-redis]>=4.8
-Requires-Dist: litellm<=1.84.1,>=1.83.9
+Requires-Dist: litellm==1.109.0
 Requires-Dist: openai>=2
 Requires-Dist: orjson
 Requires-Dist: pydantic>=2.10.1,~=2.0
@@ -260,7 +260,7 @@ Requires-Dist: tqdm; extra == "progress"
 Provides-Extra: typing
 Requires-Dist: types-tqdm; extra == "typing"
 Provides-Extra: vcr
-Requires-Dist: vcrpy>=8; extra == "vcr"
+Requires-Dist: vcrpy>=8.2; extra == "vcr"
 Dynamic: license-file
 
 # Language Model Interface (LMI)

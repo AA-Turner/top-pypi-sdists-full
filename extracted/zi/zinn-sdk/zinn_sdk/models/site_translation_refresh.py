@@ -23,6 +23,8 @@ class SiteTranslationRefresh:
         skipped_not_in_good_standing (bool | Unset): §2.46 — counted and surfaced, never silent. `documents: 0` because
             the account is on hold looks identical to a pass that could not see any work.
         refused (str | Unset): Why nothing was read, empty when it was.
+        copies_queued (bool | Unset): True for a hosted static or PHP site: the translated page copies are being rebuilt
+            in the background and the counts above are zero until they land.
     """
 
     documents: int
@@ -31,6 +33,7 @@ class SiteTranslationRefresh:
     fields_retired: int
     skipped_not_in_good_standing: bool | Unset = UNSET
     refused: str | Unset = UNSET
+    copies_queued: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         documents = self.documents
@@ -44,6 +47,8 @@ class SiteTranslationRefresh:
         skipped_not_in_good_standing = self.skipped_not_in_good_standing
 
         refused = self.refused
+
+        copies_queued = self.copies_queued
 
         field_dict: dict[str, Any] = {}
 
@@ -59,6 +64,8 @@ class SiteTranslationRefresh:
             field_dict["skipped_not_in_good_standing"] = skipped_not_in_good_standing
         if refused is not UNSET:
             field_dict["refused"] = refused
+        if copies_queued is not UNSET:
+            field_dict["copies_queued"] = copies_queued
 
         return field_dict
 
@@ -77,6 +84,8 @@ class SiteTranslationRefresh:
 
         refused = d.pop("refused", UNSET)
 
+        copies_queued = d.pop("copies_queued", UNSET)
+
         site_translation_refresh = cls(
             documents=documents,
             words=words,
@@ -84,6 +93,7 @@ class SiteTranslationRefresh:
             fields_retired=fields_retired,
             skipped_not_in_good_standing=skipped_not_in_good_standing,
             refused=refused,
+            copies_queued=copies_queued,
         )
 
         return site_translation_refresh

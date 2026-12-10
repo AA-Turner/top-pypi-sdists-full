@@ -217,7 +217,7 @@ class TakeoverMixin:
           A queued job reaching its run after the sweep rejoins instead of
           beating into a silent no-op forever, and a requeued one continues the
           run its killed attempt left `crashed`. So is a 'failed' that the
-          SIGTERM close wrote (`probe_finish.reason` 'preempted', #2119): a
+          SIGTERM close wrote (`probe_finish.reason` 'terminated', or 'preempted' from an older SDK, #2119): a
           scheduler's stop, which is how `scontrol requeue` ends the attempt
           it is about to start again with the same PROBE_RUN_ID.
         * 'completed' with nothing ever attached -- ask the server to reopen it. A
@@ -289,16 +289,17 @@ class TakeoverMixin:
 
     @staticmethod
     def _ended_by_preemption(row: dict) -> bool:
-        """A `failed` this SDK's SIGTERM close wrote (#2119): the run's own
-        `probe_finish` says `preempted`. Nobody chose it -- a scheduler (or a
-        person's `scancel`, which SIGTERM cannot tell apart) stopped the job."""
-        from .....run.launch.preempt import REASON
+        """A `failed` an SDK's SIGTERM close wrote (#2119): the run's own
+        `probe_finish` says `terminated` (`preempted` from an SDK up to 0.838).
+        Nobody chose it -- a scheduler (or a person's `scancel`, which SIGTERM
+        cannot tell apart) stopped the job."""
+        from .....run.launch.preempt import SIGTERM_REASONS
 
         if row.get("status") != "failed":
             return False
         summary = row.get("summary_metrics") or row.get("summary")
         finish = summary.get("probe_finish") if isinstance(summary, dict) else None
-        return isinstance(finish, dict) and finish.get("reason") == REASON
+        return isinstance(finish, dict) and finish.get("reason") in SIGTERM_REASONS
 
     @classmethod
     def _older_than_reopen_window(cls, ended_at: str) -> bool:

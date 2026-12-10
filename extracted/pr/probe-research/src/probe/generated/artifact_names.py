@@ -48,7 +48,7 @@ def validate_artifact_name(name: str) -> str:
     if any(segment != segment.strip() for segment in segments):
         raise ValueError("name path segments must not be padded with whitespace")
     if any(len(segment.encode("utf-8")) > ARTIFACT_SEGMENT_MAX_BYTES for segment in segments):
-        raise ValueError(f"each path segment must be at most {ARTIFACT_SEGMENT_MAX_BYTES} bytes")
+        raise ValueError(f"name parts between '/' must each be at most {ARTIFACT_SEGMENT_MAX_BYTES} bytes")
     if name.startswith(HOSTED_DATASET_PREFIX):
         raise ValueError(f"names under {HOSTED_DATASET_PREFIX} are reserved for hosted catalog data")
     return name

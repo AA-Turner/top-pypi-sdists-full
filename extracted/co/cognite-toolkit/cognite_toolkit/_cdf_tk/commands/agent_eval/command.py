@@ -16,13 +16,15 @@ from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._errors import AgentEvalError
 from ._judge import CdfJudge, configured_judge_model, resolve_judge_model_id
-from ._models import EvalTool
+from ._models import TOOL_TEXT_LIMIT, EvalTool, ToolCall, truncate
+from ._report import write_report
 from ._runner import (
     CaseResult,
     EvalRunner,
     EvalSummary,
     case_verdict_passed,
     count_verdict_passes,
+    is_unexpected_pass,
 )
 from ._service import EvalService, wrap_api_error
 from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
@@ -36,6 +38,8 @@ def _indent(text: str, level: int = 1) -> str:
 class AgentEvalResult:
     summary: EvalSummary
     has_failures: bool
+    # report.json, if --report-dir was given and it was written.
+    report_path: Path | None = None
 
 
 class AgentEvalCommand(ToolkitCommand):
@@ -51,6 +55,8 @@ class AgentEvalCommand(ToolkitCommand):
         judge_model: str | None = None,
         fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
+        verbose: bool = False,
+        report_dir: Path | None = None,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory against a deployed agent.
 
@@ -67,6 +73,8 @@ class AgentEvalCommand(ToolkitCommand):
             judge_model: Language model for the judge. Defaults to EVAL_JUDGE_MODEL, then the agent's model.
             fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
+            verbose: Also print the agent's answers and the results of its tool calls.
+            report_dir: Write report.json to this directory.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
@@ -76,7 +84,10 @@ class AgentEvalCommand(ToolkitCommand):
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
         interactive = external_id is None
-        cases = filter_eval_cases(load_eval_cases(directory), case_filter, tag_filter)
+        all_cases = load_eval_cases(directory)
+        cases = filter_eval_cases(all_cases, case_filter, tag_filter)
+        sources = list(dict.fromkeys(case.source for case in all_cases))
+        multi_source = len(sources) > 1
         agent = (
             self._retrieve_agent(client, external_id.strip()) if external_id is not None else self._select_agent(client)
         )
@@ -86,7 +97,7 @@ class AgentEvalCommand(ToolkitCommand):
         agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
         check_tool_scorers_have_tools(cases, agent_tools)
 
-        def warn(message: str, hint: str | None) -> None:
+        def warn(message: str, hint: str | None = None) -> None:
             out.print(f"[yellow]{escape(message)}[/]")
             if hint:
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
@@ -103,6 +114,8 @@ class AgentEvalCommand(ToolkitCommand):
             agent_tools=agent_tools,
         )
 
+        if multi_source:
+            out.print(f"Matched {len(cases)} of {len(all_cases)} case(s) across {len(sources)} file(s)")
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
@@ -112,7 +125,9 @@ class AgentEvalCommand(ToolkitCommand):
             for case in cases:
                 result = runner.run_case(case)
                 summary.results.append(result)
-                self._print_case_result(result, progress.console.print)
+                self._print_case_result(result, progress.console.print, multi_source, verbose)
+                if is_unexpected_pass(result):
+                    warn(f'Warning: case "{case.id}" expected scorers to fail but they passed.')
                 progress.advance(task)
                 if fail_fast and not case_verdict_passed(result):
                     break
@@ -123,7 +138,16 @@ class AgentEvalCommand(ToolkitCommand):
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
         if summary.skipped_cases:
             out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
-        return AgentEvalResult(summary=summary, has_failures=has_failures)
+        report_path: Path | None = None
+        if report_dir is not None:
+            meta = {"agentExternalId": agent_external_id, "judgeModelId": judge_model_id, "route": "public"}
+            try:
+                report_path = write_report(report_dir.resolve(), summary, meta)
+            except OSError as error:
+                warn(f"Warning: failed to write eval report: {error}")
+            else:
+                out.print(f"Wrote eval report: {escape(str(report_path))}")
+        return AgentEvalResult(summary=summary, has_failures=has_failures, report_path=report_path)
 
     @staticmethod
     def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:
@@ -176,11 +200,15 @@ class AgentEvalCommand(ToolkitCommand):
             models.insert(0, default)
         return questionary.select("Select the judge model", choices=models, default=default).unsafe_ask()
 
-    @staticmethod
-    def _print_case_result(result: CaseResult, write: Callable[[str], None]) -> None:
+    @classmethod
+    def _print_case_result(
+        cls, result: CaseResult, write: Callable[[str], None], multi_source: bool, verbose: bool
+    ) -> None:
         case = result.eval_case
         mark = "[green]✓[/]" if case_verdict_passed(result) else "[red]✗[/]"
-        write(f"{mark} {escape(case.id)}")
+        name = f"{case.id} ({case.source})" if multi_source else case.id
+        expected_fail = " [dim](expected fail)[/]" if not case.expect_pass else ""
+        write(f"{mark} {escape(name)}{expected_fail}")
         for label, error in (("invoke", result.invoke_error), ("score", result.score_error)):
             if error is None:
                 continue
@@ -190,9 +218,33 @@ class AgentEvalCommand(ToolkitCommand):
                 write(_indent(f"[yellow]💡 {escape(error.hint)}[/]", 2))
             if label == "invoke":
                 return
+        # Every turn that ran is shown, so the tool calls are visible for turns without scorers and when scoring failed.
+        turns = result.run.turns if result.run is not None else []
+        indices = sorted({*range(len(turns)), *(score.turn_index for score in result.scores)})
+        multi_turn = len(indices) > 1
+        level = 2 if multi_turn else 1
+        for index in indices:
+            if multi_turn:
+                write(_indent(f"[dim]turn {index + 1}[/]"))
+            if index < len(turns):
+                if verbose:
+                    answer = truncate(turns[index].output, TOOL_TEXT_LIMIT)
+                    write(_indent(f"[dim]answer: {escape(answer)}[/]", level))
+                cls._print_tool_calls(turns[index].tool_calls, write, level, verbose)
+            for score in (score for score in result.scores if score.turn_index == index):
+                verdict = "[green]pass[/]" if score.passed else "[red]fail[/]"
+                write(_indent(f"{escape(score.scorer_type)}: {verdict}", level))
+                if score.explanation:
+                    write(_indent(f"[dim]{escape(score.explanation)}[/]", level + 1))
 
-        for score in result.scores:
-            verdict = "[green]pass[/]" if score.passed else "[red]fail[/]"
-            write(_indent(f"{escape(score.scorer_type)}: {verdict}"))
-            if score.explanation:
-                write(_indent(f"[dim]{escape(score.explanation)}[/]", 2))
+    @staticmethod
+    def _print_tool_calls(calls: Sequence[ToolCall], write: Callable[[str], None], level: int, verbose: bool) -> None:
+        """The tool calls the agent made in a turn. The results are shown with --verbose, as they can be long."""
+        if not calls:
+            return
+        write(_indent("[dim]toolsCalled:[/]", level))
+        for call in calls:
+            text = escape(call.format_invocation(TOOL_TEXT_LIMIT))
+            if verbose and (result := call.format_result()) is not None:
+                text += f" [dim]→ {escape(result)}[/]"
+            write(_indent(text, level + 1))

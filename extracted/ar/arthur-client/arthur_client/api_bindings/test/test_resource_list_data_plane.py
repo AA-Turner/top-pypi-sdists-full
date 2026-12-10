@@ -51,7 +51,8 @@ class TestResourceListDataPlane(unittest.TestCase):
                             discovery_source_test = True, 
                             onboarding_analysis = True, 
                             agent_task_sync = True, 
-                            gcp_project_exclusions = True, ), )
+                            gcp_project_exclusions = True, 
+                            trace_view_levels = True, ), )
                     ],
                 pagination = arthur_client.api_bindings.models.pagination.Pagination(
                     page = 56, 
@@ -77,7 +78,8 @@ class TestResourceListDataPlane(unittest.TestCase):
                             discovery_source_test = True, 
                             onboarding_analysis = True, 
                             agent_task_sync = True, 
-                            gcp_project_exclusions = True, ), )
+                            gcp_project_exclusions = True, 
+                            trace_view_levels = True, ), )
                     ],
                 pagination = arthur_client.api_bindings.models.pagination.Pagination(
                     page = 56, 

@@ -15,6 +15,7 @@ def _get_kwargs(
     kind: Union[Unset, None, str] = UNSET,
     limit: Union[Unset, None, float] = UNSET,
     app: Union[Unset, None, str] = UNSET,
+    allowed: Union[Unset, None, str] = UNSET,
 ) -> Dict[str, Any]:
     pass
 
@@ -26,6 +27,8 @@ def _get_kwargs(
     params["limit"] = limit
 
     params["app"] = app
+
+    params["allowed"] = allowed
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -72,6 +75,7 @@ def sync_detailed(
     kind: Union[Unset, None, str] = UNSET,
     limit: Union[Unset, None, float] = UNSET,
     app: Union[Unset, None, str] = UNSET,
+    allowed: Union[Unset, None, str] = UNSET,
 ) -> Response[List["QueryHubScriptsResponse200Item"]]:
     """query hub scripts by similarity
 
@@ -80,6 +84,7 @@ def sync_detailed(
         kind (Union[Unset, None, str]):
         limit (Union[Unset, None, float]):
         app (Union[Unset, None, str]):
+        allowed (Union[Unset, None, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -94,6 +99,7 @@ def sync_detailed(
         kind=kind,
         limit=limit,
         app=app,
+        allowed=allowed,
     )
 
     response = client.get_httpx_client().request(
@@ -110,6 +116,7 @@ def sync(
     kind: Union[Unset, None, str] = UNSET,
     limit: Union[Unset, None, float] = UNSET,
     app: Union[Unset, None, str] = UNSET,
+    allowed: Union[Unset, None, str] = UNSET,
 ) -> Optional[List["QueryHubScriptsResponse200Item"]]:
     """query hub scripts by similarity
 
@@ -118,6 +125,7 @@ def sync(
         kind (Union[Unset, None, str]):
         limit (Union[Unset, None, float]):
         app (Union[Unset, None, str]):
+        allowed (Union[Unset, None, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -133,6 +141,7 @@ def sync(
         kind=kind,
         limit=limit,
         app=app,
+        allowed=allowed,
     ).parsed
 
 
@@ -143,6 +152,7 @@ async def asyncio_detailed(
     kind: Union[Unset, None, str] = UNSET,
     limit: Union[Unset, None, float] = UNSET,
     app: Union[Unset, None, str] = UNSET,
+    allowed: Union[Unset, None, str] = UNSET,
 ) -> Response[List["QueryHubScriptsResponse200Item"]]:
     """query hub scripts by similarity
 
@@ -151,6 +161,7 @@ async def asyncio_detailed(
         kind (Union[Unset, None, str]):
         limit (Union[Unset, None, float]):
         app (Union[Unset, None, str]):
+        allowed (Union[Unset, None, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,6 +176,7 @@ async def asyncio_detailed(
         kind=kind,
         limit=limit,
         app=app,
+        allowed=allowed,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -179,6 +191,7 @@ async def asyncio(
     kind: Union[Unset, None, str] = UNSET,
     limit: Union[Unset, None, float] = UNSET,
     app: Union[Unset, None, str] = UNSET,
+    allowed: Union[Unset, None, str] = UNSET,
 ) -> Optional[List["QueryHubScriptsResponse200Item"]]:
     """query hub scripts by similarity
 
@@ -187,6 +200,7 @@ async def asyncio(
         kind (Union[Unset, None, str]):
         limit (Union[Unset, None, float]):
         app (Union[Unset, None, str]):
+        allowed (Union[Unset, None, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -203,5 +217,6 @@ async def asyncio(
             kind=kind,
             limit=limit,
             app=app,
+            allowed=allowed,
         )
     ).parsed

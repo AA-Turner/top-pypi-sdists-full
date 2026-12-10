@@ -1,4 +1,5 @@
 use crate::execution_graph::models::{Outcome, SkipCause, Verdict};
+use crate::execution_graph::types::Seed;
 
 pub(super) struct VerdictTestCase {
     pub(super) description: &'static str,
@@ -42,4 +43,22 @@ pub(super) struct WorkTestCase {
     pub(super) width: usize,
     pub(super) layers: usize,
     pub(super) expected_held: usize,
+}
+
+pub(super) struct SeedTestCase {
+    pub(super) description: &'static str,
+    /// Nodes another build ended, each with how and what held it back there.
+    pub(super) seeded: Vec<Seed<'static>>,
+    pub(super) node: &'static str,
+    pub(super) expected_verdict: Verdict,
+    pub(super) expected_chain: Vec<&'static str>,
+}
+
+pub(super) struct BecauseOfTestCase {
+    pub(super) description: &'static str,
+    pub(super) edges: Vec<(&'static str, &'static str)>,
+    pub(super) gates: Vec<(&'static str, &'static str, bool)>,
+    pub(super) recorded: Vec<(&'static str, Outcome)>,
+    pub(super) node: &'static str,
+    pub(super) expected_because_of: Option<&'static str>,
 }

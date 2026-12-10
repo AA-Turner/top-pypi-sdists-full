@@ -475,7 +475,7 @@ def _get_module(
     check_vq2_bit_width(vq_mode_k, k_bit_width, "k")
     check_vq2_bit_width(vq_mode_v, v_bit_width, "v")
 
-    # cache_name carries a version tag for what no key can see: the vq2 BW=4
+    # cache_name carries a version tag for what no key can see: the vq2 BW=3/4
     # arm is compiled against the grid LUT's geometry and its exact-scan
     # marker, so an artifact built against a different table reads the wrong
     # cell for every pair — a plausible-looking cache rather than a crash.
@@ -566,6 +566,10 @@ def _get_module(
 # ──────────────────────────────────────────────────────────────────────
 _VQ2_LUT_G = 256
 _VQ2_LUT_SIGMAS = 4.5
+#: Bit widths whose vq2 online encode uses the 2D grid LUT (64 and 256 codewords).
+#: BW=2 (16 codewords) is already fast with the streaming scan.
+_VQ2_LUT_BIT_WIDTHS = (3, 4)
+_VQ2_LUT_NCENTS = tuple(vq2_num_centroids(bw) for bw in _VQ2_LUT_BIT_WIDTHS)
 #: Cell marker meaning "the bound did not close here — scan the whole codebook".
 #: Unreachable as a real entry: the four slots hold STRICTLY ascending distinct
 #: codeword indices, so all-ones cannot be produced by a proven cell.
@@ -692,11 +696,11 @@ def _vq2_grid_lut(cent: torch.Tensor, head_dim: int) -> torch.Tensor:
     from tkv.kernels._vq2_grid_lut import grid_lut_bytes
 
     vq = cent.detach().to("cpu", torch.float64).reshape(-1, 2).numpy()
-    if vq.shape[0] != 256:
+    if vq.shape[0] not in _VQ2_LUT_NCENTS:
         raise ValueError(
-            f"vq2 grid LUT: codebook has {vq.shape[0]} codewords, expected 256 — "
-            "the table's cell slots are 8-bit indices and the kernel reads the "
-            "table at a fixed offset past a 256-entry codebook"
+            f"vq2 grid LUT: codebook has {vq.shape[0]} codewords, expected one of "
+            f"{_VQ2_LUT_NCENTS} — the table's cell slots are 8-bit indices and the "
+            "kernel reads the table at a fixed offset past the codebook"
         )
     packed = grid_lut_bytes(
         vq.tobytes(),
@@ -811,9 +815,9 @@ def oscar_rotate_compress(
         raise ValueError(f"rotate+compress takes at most {OSCAR_ROTATE_MAX_ROWS} rows")
     # (It is correct at any row count up to that; the decode takes it only up
     # to ROTATE_COMPRESS_MAX_ROWS, where it is the faster form.)
-    if vq_mode_k and k_bit_width == 4:
+    if vq_mode_k and k_bit_width in _VQ2_LUT_BIT_WIDTHS:
         vq_k_centroids = _vq2_grid_lut_cached(vq_k_centroids, head_dim, "k")
-    if vq_mode_v and v_bit_width == 4:
+    if vq_mode_v and v_bit_width in _VQ2_LUT_BIT_WIDTHS:
         vq_v_centroids = _vq2_grid_lut_cached(vq_v_centroids, head_dim, "v")
     mod = _get_module(
         head_dim,
@@ -958,9 +962,9 @@ def fused_compress_store(
                     f"{_bw}-bit vq2 side)"
                 )
 
-    if vq_mode_k and k_bit_width == 4:
+    if vq_mode_k and k_bit_width in _VQ2_LUT_BIT_WIDTHS:
         vq_k_centroids = _vq2_grid_lut_cached(vq_k_centroids, head_dim, "k")
-    if vq_mode_v and v_bit_width == 4:
+    if vq_mode_v and v_bit_width in _VQ2_LUT_BIT_WIDTHS:
         vq_v_centroids = _vq2_grid_lut_cached(vq_v_centroids, head_dim, "v")
 
     mod = _get_module(

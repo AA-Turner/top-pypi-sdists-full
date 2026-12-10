@@ -57,6 +57,8 @@ def resolve_subagent_config(parent: AgentConfig, child: SubagentConfig) -> Agent
     Built-ins merge per field: each switch the child omits keeps the parent's resolved value.
 
     An inherited completion drops its `response_format`: a child's result is its final answer.
+    A child never inherits the parent's `compaction_completion`: it compacts on its own
+    `completion`, the one it runs.
     """
     values = {name: getattr(parent, name) for name in AgentConfig.model_fields}
     values.update(
@@ -64,6 +66,7 @@ def resolve_subagent_config(parent: AgentConfig, child: SubagentConfig) -> Agent
     )
     if "completion" not in child.model_fields_set:
         values["completion"] = without_response_format(parent.completion)
+    values["compaction_completion"] = None
     # A child only narrows its parent's plugins: they are the Session's, which a set changes.
     values["plugin_names"] = _narrowed_plugin_names(parent.plugin_names, child.plugin_names)
     if "skills" in child.model_fields_set:
@@ -108,14 +111,16 @@ def resolve_child_definition(
     row its own parent does not use.
 
     A generic child, which names no configuration, inherits everything but the parent's
-    `response_format`: its result is its final answer. `instructions`, which a fresh child's
-    parent gives at spawn, replace the parent's, so a parent's role, such as a
-    coordinator's, never reaches a child that cannot hold it. None keeps the parent's: a
-    forked child does, so its prompt prefix stays the parent's.
+    `response_format`, since its result is its final answer, and the parent's
+    `compaction_completion`, since a child compacts on the model it runs. `instructions`,
+    which a fresh child's parent gives at spawn, replace the parent's, so a parent's role,
+    such as a coordinator's, never reaches a child that cannot hold it. None keeps the
+    parent's: a forked child does, so its prompt prefix stays the parent's.
     """
     if config_name is None:
         update: dict[str, object] = {
-            "completion": without_response_format(parent.agent_config.completion)
+            "completion": without_response_format(parent.agent_config.completion),
+            "compaction_completion": None,
         }
         if instructions is not None:
             update["instructions"] = instructions

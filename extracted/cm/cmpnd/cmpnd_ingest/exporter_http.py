@@ -838,6 +838,9 @@ class BatchExporter:
         self._transient_ridden = 0
         # The sender loop's requests that recovered and no line has reported yet.
         self._recoveries = retry.Recoveries()
+        # The operator's message while the platform answers scheduled downtime,
+        # so the exporter logs the downtime once and its end once.
+        self._downtime_message: str | None = None
         # What was shed and why, so "the queue was full" is actionable. Both are
         # keyed breakdowns of _dropped_count, which stays the total.
         self._dropped_by_type: dict[str, int] = {}
@@ -933,6 +936,7 @@ class BatchExporter:
         self._transient_ridden = 0
         # The sender loop's requests that recovered and no line has reported yet.
         self._recoveries = retry.Recoveries()
+        self._downtime_message = None
         self._dropped_by_type = {}
         self._dropped_by_reason = {}
         self._first_drop_at = None
@@ -2217,9 +2221,13 @@ class BatchExporter:
         tally = tally if tally is not None else retry.TransientTally()
         ridden_before = tally.count
         while True:
+            # When this attempt began, so time spent in downtime, its requests
+            # included, leaves the budget.
+            sent_at = time.monotonic()
             try:
                 response = send()
                 response.raise_for_status()
+                self._note_downtime_ended()
                 if tally.count > ridden_before:
                     self._note_ridden_through(tally.count - ridden_before)
                     logger.warning("cmpnd: rode through %s to %s %s", tally.describe(time.monotonic()), method, path)
@@ -2228,6 +2236,15 @@ class BatchExporter:
                 resp = e.response if isinstance(e, httpx.HTTPStatusError) else None
                 if resp is not None:
                     self._note_status(resp)
+                if resp is not None and retry.is_downtime(resp):
+                    delay = retry.downtime_delay(resp)
+                    self._note_downtime(resp)
+                    if not self._wait_before_retry(delay):
+                        raise ExportRetriesExhausted(f"{method} {path} stopped during scheduled downtime: {e}") from e
+                    tally.pause(time.monotonic() - sent_at)
+                    continue
+                if resp is not None:
+                    self._note_downtime_ended()
                 if not retryable(e):
                     raise
                 tally.record(
@@ -2260,6 +2277,29 @@ class BatchExporter:
                 return
             self._recoveries = retry.Recoveries()
         logger.warning("cmpnd: %s", recoveries.describe())
+
+    def _note_downtime(self, response: httpx.Response) -> None:
+        """Log once that the platform is in scheduled downtime, with the operator's message.
+
+        Downtime does not spend the retry budget: each send waits it out at the
+        server's ``Retry-After``, with jitter, and holds the work behind it in the
+        queue. The queue's byte budget still bounds what it holds.
+        """
+        message = retry.downtime_message(response)
+        with self._stats_lock:
+            if self._downtime_message == message:
+                return
+            self._downtime_message = message
+        logger.warning(
+            "cmpnd: the platform is in scheduled downtime: %s Traces wait in the queue until it ends.", message
+        )
+
+    def _note_downtime_ended(self) -> None:
+        with self._stats_lock:
+            if self._downtime_message is None:
+                return
+            self._downtime_message = None
+        logger.warning("cmpnd: the platform's scheduled downtime ended; sending the traces that waited")
 
     def _note_ridden_through(self, count: int) -> None:
         with self._stats_lock:
@@ -2710,9 +2750,13 @@ class BatchExporter:
         ridden_before = tally.count
         before = retry.snapshot(tally)
         while True:
+            # When this attempt began, so time spent in downtime, its requests
+            # included, leaves the budget.
+            sent_at = time.monotonic()
             try:
                 response = await self._request(route, send)
                 response.raise_for_status()
+                self._note_downtime_ended()
                 if tally.count > ridden_before:
                     self._note_ridden_through(tally.count - ridden_before)
                     with self._stats_lock:
@@ -2722,6 +2766,15 @@ class BatchExporter:
                 resp = e.response if isinstance(e, httpx.HTTPStatusError) else None
                 if resp is not None:
                     self._note_status(resp)
+                if resp is not None and retry.is_downtime(resp):
+                    delay = retry.downtime_delay(resp)
+                    self._note_downtime(resp)
+                    if not await self._wait_before_retry_async(delay):
+                        raise ExportRetriesExhausted(f"{method} {path} stopped during scheduled downtime: {e}") from e
+                    tally.pause(time.monotonic() - sent_at)
+                    continue
+                if resp is not None:
+                    self._note_downtime_ended()
                 if not retryable(e):
                     raise
                 tally.record(

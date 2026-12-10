@@ -160,7 +160,7 @@ class UvBackend(Backend):
         ]
         with animate("creating virtual environment", do_animation=not verbose):
             process: Final[CompletedProcess[str]] = run_subprocess(
-                cmd, run_dir=str(root), env_overrides=self._env_overrides(venv_args)
+                cmd, run_dir=str(root), env_overrides=self._env_overrides(venv_args), managed_venv_write=True
             )
         subprocess_post_check(process)
 
@@ -534,7 +534,7 @@ def resolve_uv_binary() -> Path:
     if binary is None:
         msg = (
             "The uv backend was requested but the 'uv' executable could not be found.\n"
-            "Install pipx with the uv extra (`pipx install pipx[uv]`) or place 'uv' on your PATH.\n"
+            "Install pipx with the uv extra (`pipx install \"pipx[uv]\"`) or place 'uv' on your PATH.\n"
             "Alternatively, run with `--backend pip` (or set PIPX_DEFAULT_BACKEND=pip)."
         )
         raise PipxError(msg)

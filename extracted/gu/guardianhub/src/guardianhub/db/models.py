@@ -2448,6 +2448,58 @@ class DpdpGrievance(Base, BaseMixin):
         }
 
 
+class DpdpPrincipalFile(Base, BaseMixin):
+    """
+    A file a Data Principal gave the firm (Form 16, the AIS, a notice), held for one purpose. The bytes are in object
+    storage, encrypted before upload; this row says whose it is, why it is held, until when, and what the latest
+    DPDP audit found in it. `name` is `file_<id>`.
+    """
+    __tablename__ = "dpdp_principal_files"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    data_principal_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("dpdp_data_principals.principal_identifier", ondelete="CASCADE"), nullable=False,
+        index=True
+    )
+    purpose_code: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False, doc="The name it was uploaded with")
+    content_type: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True, doc="Of the file as uploaded")
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False, unique=True,
+                                             doc="Object key in the principal files bucket (encrypted bytes)")
+    mission_request_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    gate: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, doc="The gate form it came through")
+    uploaded_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    retain_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True,
+                                                             doc="From the purpose's retention period")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE", index=True,
+                                        doc="ACTIVE or PURGED (bytes deleted, row kept as evidence)")
+    purged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    audit: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict,
+                                                  doc="Latest DPDP audit: risk level, PII types and columns, when, by whom")
+
+    async def to_dict(self) -> Dict[str, Any]:
+        base_dict = await super().to_dict()
+        return {
+            **base_dict,
+            "tenant_id": self.tenant_id,
+            "data_principal_id": self.data_principal_id,
+            "purpose_code": self.purpose_code,
+            "file_name": self.file_name,
+            "content_type": self.content_type,
+            "size_bytes": self.size_bytes,
+            "sha256": self.sha256,
+            "mission_request_id": self.mission_request_id,
+            "gate": self.gate,
+            "uploaded_by": self.uploaded_by,
+            "retain_until": self.retain_until.isoformat() if self.retain_until else None,
+            "status": self.status,
+            "purged_at": self.purged_at.isoformat() if self.purged_at else None,
+            "audit": self.audit or {},
+        }
+
+
 # =====================================================================
 # MISSION REQUEST MODEL
 # =====================================================================

@@ -375,7 +375,7 @@ def explain_missing_home(home: RunHome) -> Iterator[None]:
         gone = isinstance(exc, errors.NotFoundError) or exc.in_trash
         if home.source is not HomeSource.SESSION or not gone:
             raise
-        named = errors.NotFoundError(
+        named = errors.ProjectNotFound(
             f"this session's project {home.name} was not found with this credential ({exc}). "
             "`probe session home show` prints it; pass project= or --project to file this run elsewhere.",
             status=exc.status,

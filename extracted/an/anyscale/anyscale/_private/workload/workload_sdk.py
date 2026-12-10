@@ -156,7 +156,7 @@ class WorkloadSDK(BaseSDK):
 
         return new_runtime_envs
 
-    def override_and_upload_local_dirs_single_deployment(  # noqa: PLR0912
+    def override_and_upload_local_dirs_single_deployment(  # noqa: PLR0912, PLR0913
         self,
         runtime_envs: List[Dict[str, Any]],
         *,
@@ -167,6 +167,7 @@ class WorkloadSDK(BaseSDK):
         additional_py_modules: Optional[List[str]] = None,
         py_executable_override: Optional[str] = None,
         cloud_resource_name: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Returns modified runtime_envs with all local dirs converted to remote URIs.
 
@@ -197,6 +198,7 @@ class WorkloadSDK(BaseSDK):
                 cloud_id=cloud_id,
                 excludes=excludes,
                 cloud_resource_name=cloud_resource_name,
+                project_id=project_id,
             )
             local_path_to_uri[target] = uri
             return uri
@@ -245,7 +247,7 @@ class WorkloadSDK(BaseSDK):
 
         return new_runtime_envs
 
-    def override_and_upload_local_dirs_multi_cloud_resource(  # noqa: PLR0912
+    def override_and_upload_local_dirs_multi_cloud_resource(  # noqa: PLR0912, PLR0913
         self,
         runtime_envs: List[Dict[str, Any]],
         *,
@@ -256,6 +258,7 @@ class WorkloadSDK(BaseSDK):
         autopopulate_in_workspace: bool = True,
         additional_py_modules: Optional[List[str]] = None,
         py_executable_override: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Returns modified runtime_envs with all local dirs converted to remote bucket paths,
         stored in the "relative_working_dir" and "relative_py_modules" fields.
@@ -287,6 +290,7 @@ class WorkloadSDK(BaseSDK):
                 cloud_id=cloud_id,
                 excludes=excludes,
                 cloud_resource_names=cloud_resource_names,
+                project_id=project_id,
             )
             local_path_to_bucket_path[target] = bucket_path
             return bucket_path

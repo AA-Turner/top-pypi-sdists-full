@@ -27,6 +27,7 @@ from botocore.response import StreamingBody
 from .literals import (
     AggregateTypeType,
     ApplicationStatusType,
+    ArtifactsPersistenceStatusType,
     AssetModelStateType,
     AssetModelTypeType,
     AssetModelVersionTypeType,
@@ -114,6 +115,7 @@ __all__ = (
     "AggregatesTypeDef",
     "AlarmsTypeDef",
     "ApplicationSummaryTypeDef",
+    "ArtifactsPersistenceConfigurationTypeDef",
     "AssetBindingValueFilterTypeDef",
     "AssetCompositeModelPathSegmentTypeDef",
     "AssetCompositeModelSummaryTypeDef",
@@ -297,6 +299,8 @@ __all__ = (
     "DeleteDatasetRequestTypeDef",
     "DeleteDatasetResponseTypeDef",
     "DeleteGatewayRequestTypeDef",
+    "DeletePipelineExecutionArtifactsRequestTypeDef",
+    "DeletePipelineExecutionArtifactsResponseTypeDef",
     "DeletePipelineRequestTypeDef",
     "DeletePipelineResponseTypeDef",
     "DeletePortalRequestTypeDef",
@@ -617,6 +621,8 @@ __all__ = (
     "PutStorageConfigurationResponseTypeDef",
     "QueryStatisticsTypeDef",
     "QuerySummaryTypeDef",
+    "RedrivePipelineExecutionRequestTypeDef",
+    "RedrivePipelineExecutionResponseTypeDef",
     "ReferenceTypeDef",
     "ResolveToTypeDef",
     "ResourceErrorTypeDef",
@@ -746,6 +752,9 @@ ApplicationSummaryTypeDef = TypedDict(
         "workspaceName": str,
     },
 )
+
+class ArtifactsPersistenceConfigurationTypeDef(TypedDict):
+    failedExecutionRetentionInHours: int
 
 class AssetBindingValueFilterTypeDef(TypedDict):
     assetId: str
@@ -1125,6 +1134,11 @@ class DeleteDatasetRequestTypeDef(TypedDict):
 
 class DeleteGatewayRequestTypeDef(TypedDict):
     gatewayId: str
+
+class DeletePipelineExecutionArtifactsRequestTypeDef(TypedDict):
+    workspaceName: str
+    pipelineName: str
+    pipelineExecutionId: str
 
 class DeletePipelineRequestTypeDef(TypedDict):
     workspaceName: str
@@ -1784,6 +1798,13 @@ class PutDefaultEncryptionConfigurationRequestTypeDef(TypedDict):
     encryptionType: EncryptionTypeType
     kmsKeyId: NotRequired[str]
 
+class RedrivePipelineExecutionRequestTypeDef(TypedDict):
+    workspaceName: str
+    pipelineName: str
+    pipelineExecutionId: str
+    computeNodeNames: NotRequired[Sequence[str]]
+    clientToken: NotRequired[str]
+
 class ResourceErrorTypeDef(TypedDict):
     code: NotRequired[ResourceErrorCodeType]
     message: NotRequired[str]
@@ -2113,6 +2134,10 @@ class CreateProjectResponseTypeDef(TypedDict):
     projectArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DeletePipelineExecutionArtifactsResponseTypeDef(TypedDict):
+    artifactsPersistenceStatus: ArtifactsPersistenceStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DescribeActionResponseTypeDef(TypedDict):
     actionId: str
     targetResource: TargetResourceTypeDef
@@ -2224,6 +2249,11 @@ class ListProjectAssetsResponseTypeDef(TypedDict):
 
 class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RedrivePipelineExecutionResponseTypeDef(TypedDict):
+    pipelineExecutionId: str
+    computeNodeNames: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class StartPipelineExecutionResponseTypeDef(TypedDict):
@@ -3095,6 +3125,7 @@ class CreatePipelineRequestTypeDef(TypedDict):
     computations: Sequence[ComputeNodeUnionTypeDef]
     description: NotRequired[str]
     environmentVariables: NotRequired[Mapping[str, str]]
+    artifactsPersistenceConfiguration: NotRequired[ArtifactsPersistenceConfigurationTypeDef]
     tags: NotRequired[Mapping[str, str]]
     clientToken: NotRequired[str]
 
@@ -3103,6 +3134,7 @@ class UpdatePipelineRequestTypeDef(TypedDict):
     pipelineName: str
     description: NotRequired[str]
     environmentVariables: NotRequired[Mapping[str, str]]
+    artifactsPersistenceConfiguration: NotRequired[ArtifactsPersistenceConfigurationTypeDef]
     computations: NotRequired[Sequence[ComputeNodeUnionTypeDef]]
 
 class DescribeDefaultEncryptionConfigurationResponseTypeDef(TypedDict):
@@ -3393,6 +3425,7 @@ class DescribePipelineResponseTypeDef(TypedDict):
     pipelineArn: str
     version: str
     environmentVariables: dict[str, str]
+    artifactsPersistenceConfiguration: ArtifactsPersistenceConfigurationTypeDef
     computations: list[ComputeNodeOutputTypeDef]
     status: ResourceStatusTypeDef
     createdAt: datetime
@@ -3826,6 +3859,7 @@ class ComputeNodeExecutionDetailsTypeDef(TypedDict):
     taskVersion: str
     dependsOn: list[str]
     status: ComputeNodeExecutionStatusTypeDef
+    attemptNumber: NotRequired[int]
     startTime: NotRequired[datetime]
     endTime: NotRequired[datetime]
     executionEnvironmentVariables: NotRequired[dict[str, str]]
@@ -4018,6 +4052,9 @@ class DescribePipelineExecutionResponseTypeDef(TypedDict):
     requestEnvironmentVariables: ExecutionEnvironmentVariablesOutputTypeDef
     requestMountOverrides: MountOverridesOutputTypeDef
     executionPriority: int
+    artifactsPersistenceConfiguration: ArtifactsPersistenceConfigurationTypeDef
+    artifactsPersistenceStatus: ArtifactsPersistenceStatusType
+    artifactsPersistenceExpiresAt: datetime
     computeNodeExecutionDetails: list[ComputeNodeExecutionDetailsTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
@@ -4133,6 +4170,9 @@ class StartPipelineExecutionRequestTypeDef(TypedDict):
     executionEnvironmentVariableOverrides: NotRequired[ExecutionEnvironmentVariablesUnionTypeDef]
     executionMountOverrides: NotRequired[MountOverridesUnionTypeDef]
     executionPriority: NotRequired[int]
+    executionArtifactsPersistenceConfigurationOverrides: NotRequired[
+        ArtifactsPersistenceConfigurationTypeDef
+    ]
     clientToken: NotRequired[str]
 
 AssetModelCompositeModelOutputTypeDef = TypedDict(

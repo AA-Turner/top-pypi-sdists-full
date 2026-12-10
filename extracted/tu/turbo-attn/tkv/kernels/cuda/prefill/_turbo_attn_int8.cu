@@ -199,7 +199,8 @@
 #ifndef NI8_ALIBI
 #define NI8_ALIBI 0
 #endif
-// NI8_RELBIAS 1 (2: the dot read from per-distance logits, below) - s += sum_k r[row, k] * P[k, d] for 0 <= d < E, d = query position - key
+// NI8_RELBIAS 1 (2: the dot read from per-distance logits, below; 3: the dot on the tensor cores, at RB_MMA) -
+//                 s += sum_k r[row, k] * P[k, d] for 0 <= d < E, d = query position - key
 //                 position (Ni8Params::rel_r / rel_p / rel_e): the low-rank, query-dependent
 //                 relative bias shared with the decode kernels (_turbo_attn_score_mod.cuh).
 //                 Zero outside the window, added after the softmax scale; exclusive with the
@@ -529,7 +530,24 @@ constexpr int SMEM_Q = Q_SMEM ? TM * D : 0;
 // slot j % 4.
 constexpr int SPK_WORDS = TN + 4;
 constexpr int SMEM_SPK = (NI8_SPARSE && !NI8_PREDEC) ? 4 * SPK_WORDS * 4 : 0;
-constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK;
+// NI8_RELBIAS 3: the relative bias of a near tile (one some row reads inside the table's extent) is a product on
+// the fp16 tensor cores instead of a 16-term scalar chain per score: the m-tile's factors r (16 rows x rank 16)
+// times the BAND of the table the tile's distances span. A 16-row m-tile holds rows of up to RB_OFFS consecutive
+// tokens (16 at G = 1), and a row `o` tokens after the m-tile's first reads the table one distance further along
+// each key, so the product runs once per token offset with the other offsets' rows zeroed in A: every row's bias
+// lands in its own score registers with no exchange. The band (the table columns for distances
+// base - i, i < RB_BAND, zero outside [0, E)) is staged per warp and m-tile in shared memory as fp16, one
+// distance a 32-byte row, which is what ldmatrix reads as B. r is rounded to fp16 with log2(e) folded in, so the
+// product accumulates onto the fp32 score directly. Against the factors build the bias differs by the fp16
+// rounding of r * log2(e) and of the table, and by the order of the 16-term sum. Pre-decoded mainloop only.
+constexpr bool RB_MMA = NI8_RELBIAS == 3;
+constexpr int RB_OFFS = 16;                                   // token offsets of one m-tile, at most
+constexpr int RB_BAND = TN + RB_OFFS;                         // band rows (distances) of one tile for one m-tile
+constexpr int RB_ROW = NI8_RB_RANK * 2;                       // bytes of one band row (rank fp16)
+constexpr int SMEM_RB = RB_MMA ? NWARPS * MT * RB_BAND * RB_ROW : 0;
+static_assert(!RB_MMA || NI8_PREDEC, "the tensor-core relative bias is the pre-decoded mainloop's");
+static_assert(NI8_RB_RANK == 16, "one m16n8k16 step spans the bias rank");
+constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_RB;
 // The build arch's opt-in SMEM per block (tkv/kernels/_smem_budget.py passes
 // it with the -gencode archs; absent, the 99 KB tier every arch can launch).
 #ifndef TKV_SMEM_OPTIN
@@ -565,6 +583,7 @@ static_assert(!NI8_RELBIAS || !(NI8_SOFTCAP || NI8_ALIBI || NI8_FRESH),
 static_assert(!NI8_FRESH || !(NI8_SOFTCAP || NI8_ALIBI),
               "the fresh-quantized build folds the V scale into the score before any score modifier");
 static_assert(TN % 32 == 0, "codec P.V walks the keys in k32 steps");
+static_assert(NI8_RELBIAS != 3 || (TN % 16 == 0 && !NI8_CODEC_ONLY), "the tensor-core bias reads two score n-tiles a ldmatrix");
 constexpr bool SPARSE = NI8_SPARSE;
 static_assert(!SPARSE || !(NI8_FRESH || NI8_RING || NI8_PAIR || NI8_ALIBI || NI8_RELBIAS || NI8_PERSIST),
               "the block-sparse walk is an in-loop codec build with no position-dependent score modifier");
@@ -901,6 +920,16 @@ __device__ __forceinline__ void mma_bf16(float (&c)[4], const uint32_t (&a)[4], 
       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
+// The same atom on fp16 operands (the relative-bias product, RB_MMA).
+__device__ __forceinline__ void mma_f16(float (&c)[4], const uint32_t (&a)[4], uint32_t b0,
+                                        uint32_t b1) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
+      "{%8,%9}, {%0,%1,%2,%3};\n"
+      : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+}
+
 __device__ __forceinline__ void ldsm_x4(uint32_t (&r)[4], uint32_t addr) {
   asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
                : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
@@ -983,6 +1012,11 @@ __device__ __forceinline__ void mbar_wait(uint32_t bar, uint32_t parity) {
 
 __device__ __forceinline__ uint32_t pack_bf16x2(float lo, float hi) {
   __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi);
+  return *reinterpret_cast<uint32_t*>(&v);
+}
+
+__device__ __forceinline__ uint32_t pack_f16x2(float lo, float hi) {
+  __half2 v = __floats2half2_rn(lo, hi);
   return *reinterpret_cast<uint32_t*>(&v);
 }
 
@@ -2313,6 +2347,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   float* const ks_sm = reinterpret_cast<float*>(smem + STAGES * (K_STAGE + V_STAGE));
   float* const vf_sm = ks_sm + STAGES * TN;
   uint32_t* const spk_sm = reinterpret_cast<uint32_t*>(smem + SMEM_BYTES - SMEM_SPK);
+  uint8_t* const rb_sm = smem + SMEM_BYTES - SMEM_SPK - SMEM_RB;  // RB_MMA: the warps' bias bands
   uint8_t* const klut_sm = smem + STAGES * (K_STAGE + V_STAGE + KS_STAGE + VF_STAGE + TMX_STAGE);
   uint8_t* const vlut_sm = klut_sm + SMEM_LUT_K;
   float* const iv_sm = reinterpret_cast<float*>(vlut_sm + SMEM_LUT_V);  // NI8_FRESH only (IV_STAGE)
@@ -2723,6 +2758,51 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   const float* rb_r[2 * MT];
 #pragma unroll
   for (int h = 0; h < 2 * MT; ++h) rb_r[h] = NI8_RELBIAS ? p.rel_r + qrow_r[h] * (NI8_RELBIAS == 2 ? p.rel_e : NI8_RB_RANK) : nullptr;
+  // RB_MMA: the bias of m-tile `mt` against the codec tile at `key0`, accumulated onto its scores (log2 domain).
+  auto rel_bias_mma = [&](float (&sc_t)[NT_S][4], int key0, int mt) {
+    const int row0 = r0 + warp * WROWS + mt * 16;
+    const int tok0 = row_token(row0);
+    const int noff = row_token(row0 + 15) - tok0 + 1;  // token offsets the m-tile's rows take, <= RB_OFFS
+    // Band row i holds the table at distance d_base - i: a row `o` tokens in reads the key at `kk` of the tile
+    // from band row kk + (RB_OFFS - 1 - o).
+    const int d_base = q_pos0 + tok0 - key0 + (RB_OFFS - 1);
+    // Near: some row and key of the tile sit inside [0, E). Warp-uniform.
+    if (d_base - (RB_OFFS - 1) + (noff - 1) < 0 || d_base - (RB_BAND - 1) >= p.rel_e) return;
+    uint8_t* const band = rb_sm + (warp * MT + mt) * (RB_BAND * RB_ROW);
+    {  // stage: lane (kp, i mod 4) writes the rank pair 2kp, 2kp + 1 of every fourth band row
+      const int kp = lane & 7;
+      const float* const t0 = p.rel_p + (size_t)(2 * kp) * p.rel_e;
+      const float* const t1 = t0 + p.rel_e;
+      for (int i = (lane >> 3) + ((RB_OFFS - noff) & ~3); i < RB_BAND; i += 4) {
+        const int d = d_base - i;
+        const bool in = d >= 0 && d < p.rel_e;
+        *reinterpret_cast<uint32_t*>(band + i * RB_ROW + kp * 4) = in ? pack_f16x2(__ldg(t0 + d), __ldg(t1 + d)) : 0u;
+      }
+    }
+    __syncwarp();
+    // A: this lane's rows g and g + 8 of the m-tile, rank columns 2c, 2c + 1 and 2c + 8, 2c + 9.
+    const float* const ra = rb_r[2 * mt];
+    const float* const rb8 = rb_r[2 * mt + 1];
+    const uint32_t a_g[2] = {pack_f16x2(__ldg(ra + 2 * c) * NI8_LOG2E, __ldg(ra + 2 * c + 1) * NI8_LOG2E),
+                             pack_f16x2(__ldg(ra + 2 * c + 8) * NI8_LOG2E, __ldg(ra + 2 * c + 9) * NI8_LOG2E)};
+    const uint32_t a_g8[2] = {pack_f16x2(__ldg(rb8 + 2 * c) * NI8_LOG2E, __ldg(rb8 + 2 * c + 1) * NI8_LOG2E),
+                              pack_f16x2(__ldg(rb8 + 2 * c + 8) * NI8_LOG2E, __ldg(rb8 + 2 * c + 9) * NI8_LOG2E)};
+    const int off_g = node_r[2 * mt] - tok0, off_g8 = node_r[2 * mt + 1] - tok0;
+    // ldmatrix x4: lanes 0-7 name the rows of n-tile nt (rank 0-7), 8-15 the same rows (rank 8-15), 16-31 nt + 1.
+    const uint32_t ld0 = smem_u32(band) + ((lane & 7) + ((lane >> 4) << 3)) * RB_ROW + ((lane >> 3) & 1) * 16;
+    for (int o = 0; o < noff; ++o) {
+      const uint32_t a[4] = {off_g == o ? a_g[0] : 0u, off_g8 == o ? a_g8[0] : 0u,
+                             off_g == o ? a_g[1] : 0u, off_g8 == o ? a_g8[1] : 0u};
+#pragma unroll
+      for (int nt = 0; nt < NT_S; nt += 2) {
+        uint32_t bq[4];
+        ldsm_x4(bq, ld0 + (nt * 8 + (RB_OFFS - 1) - o) * RB_ROW);
+        mma_f16(sc_t[nt], a, bq[0], bq[1]);
+        mma_f16(sc_t[nt + 1], a, bq[2], bq[3]);
+      }
+    }
+    __syncwarp();
+  };
   // The bias of half-row h for a key `back` positions before its query, in the log2 domain.
   auto rel_bias_l2 = [&](const float* r, int back) {
     float acc = 0.f;
@@ -2735,6 +2815,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // The logits build (NI8_RELBIAS 2) adds the dot as one explicit fused multiply-add, the contraction the
   // factors build's `sc += acc * L` compiles to, so both forms round alike.
   auto rb_apply = [&](float& sc, const float* r, int back) {
+    if (RB_MMA) return;  // rel_bias_mma, per tile
     if (NI8_RELBIAS == 2) {
       const float acc = (back >= 0 && back < p.rel_e) ? __ldg(r + back) : 0.f;
       sc = fmaf(acc, NI8_LOG2E, sc);
@@ -2746,6 +2827,18 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     if (!NI8_SOFTCAP && !NI8_ALIBI && !NI8_RELBIAS) return;
     const float alibi_g = alibi_r[2 * mt], alibi_g8 = alibi_r[2 * mt + 1];
     const int qp_g = qp_r[2 * mt], qp_g8 = qp_r[2 * mt + 1];
+    // NI8_RELBIAS 1: a tile no row of the m-tile reads inside the table's extent adds nothing (the bias is zero
+    // outside [0, E)), and is skipped whole. The test is the m-tile's, so the branch is warp-uniform: past the
+    // extent a walk pays one compare a tile, not a compare and a divergent branch a score. Adding the zero it
+    // skips would leave every score's value as it is. The factors build only: the logits build (2) reads one
+    // float a score, and the extra live state measured slower there (docs/records/relbias-far-tile-skip.md).
+    bool rb_near = NI8_RELBIAS != 1;
+    if (NI8_RELBIAS == 1) {
+      const int row0 = r0 + warp * WROWS + mt * 16;
+      const int back_hi = q_pos0 + row_token(row0 + 15) - tile_key0_;                                    // furthest back
+      const int back_lo = q_pos0 + row_token(row0) - (tile_key0_ + 8 * decltype(nt_n)::value - 1);       // nearest
+      rb_near = back_hi >= 0 && back_lo < p.rel_e;
+    }
 #pragma unroll
     for (int nt = 0; nt < decltype(nt_n)::value; ++nt) {
       const int key = tile_key0_ + nt * 8 + 2 * c;
@@ -2759,7 +2852,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         sc_t[nt][2] += alibi_g8 * (float)(key - qp_g8);
         sc_t[nt][3] += alibi_g8 * (float)(key + 1 - qp_g8);
       }
-      if (NI8_RELBIAS) {
+      if (NI8_RELBIAS && rb_near) {
         rb_apply(sc_t[nt][0], rb_r[2 * mt], qp_r[2 * mt] - key);
         rb_apply(sc_t[nt][1], rb_r[2 * mt], qp_r[2 * mt] - key - 1);
         rb_apply(sc_t[nt][2], rb_r[2 * mt + 1], qp_r[2 * mt + 1] - key);
@@ -3349,7 +3442,10 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       }  // m-tiles
     }
 #pragma unroll
-    for (int mt = 0; mt < MT; ++mt) score_mod(std::integral_constant<int, NT_S>{}, sc_m[mt], tile_key0(j), mt);
+    for (int mt = 0; mt < MT; ++mt) {
+      if (RB_MMA) rel_bias_mma(sc_m[mt], tile_key0(j), mt);
+      else score_mod(std::integral_constant<int, NT_S>{}, sc_m[mt], tile_key0(j), mt);
+    }
   };
   // -- mask (only tiles that touch the diagonal or the codec/fresh seam) and the row max --
   auto mask_max = [&](int j, bool fresh, float (&sc_m)[MT][NT_S][4], float (&mx_r)[2 * MT]) {

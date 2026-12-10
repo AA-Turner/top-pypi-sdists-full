@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ultralytics-platform"
-version = "0.1.145"
+version = "0.2.0"
 description = "Typed Python SDK for the Ultralytics Platform API"
 requires-python = ">=3.11"
 keywords = [
@@ -32,7 +32,7 @@ classifiers = [
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
-dependencies = ["httpx>=0.28,<1"]
+dependencies = ["httpx2>=2.18.1"]
 
 [[project.authors]]
 name = "Ultralytics"

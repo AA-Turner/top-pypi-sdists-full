@@ -7,6 +7,7 @@ from sklearn.ensemble import RandomTreesEmbedding
 from ..common._apply_operation import (
     apply_cast,
     apply_concat,
+    apply_exp,
     apply_reshape,
     apply_transpose,
 )
@@ -116,6 +117,11 @@ def convert_sklearn_random_forest_classifier(
     attr_dtype = dtype if op_version >= 3 else np.float32
     op = operator.raw_operator
 
+    # For HistGradientBoosting models with float32 inputs, the float64
+    # thresholds must be adjusted so that float32 comparisons in ONNX give
+    # the same routing decisions as sklearn's float64 comparisons.
+    hgb_adjust = hasattr(op, "_predictors") and dtype == np.float32
+
     if hasattr(op, "n_outputs_"):
         n_outputs = int(op.n_outputs_)
         options = container.get_options(
@@ -155,7 +161,7 @@ def convert_sklearn_random_forest_classifier(
             estimator_count = len(op.estimators_)
             tree_weight = 1.0 / estimator_count
         elif hasattr(op, "_predictors"):
-            # HistGradientBoostingRegressor
+            # HistGradientBoostingClassifier
             estimator_count = len(op._predictors)
             tree_weight = 1.0
         else:
@@ -189,7 +195,7 @@ def convert_sklearn_random_forest_classifier(
                         tree_weight,
                         0,
                         False,
-                        False,
+                        adjust_threshold_for_sklearn=hgb_adjust,
                         dtype=dtype,
                     )
                 else:
@@ -202,7 +208,7 @@ def convert_sklearn_random_forest_classifier(
                             tree_weight,
                             cl,
                             False,
-                            False,
+                            adjust_threshold_for_sklearn=hgb_adjust,
                             dtype=dtype,
                         )
 
@@ -231,8 +237,9 @@ def convert_sklearn_random_forest_classifier(
                 attr_pairs["post_transform"] = "SOFTMAX"
             else:
                 raise NotImplementedError(
-                    "There is no corresponding post_transform for "
-                    "'{}'.".format(loss.__class__.__name__)
+                    "There is no corresponding post_transform for '{}'.".format(
+                        loss.__class__.__name__
+                    )
                 )
         elif use_raw_scores:
             raise RuntimeError(
@@ -375,8 +382,9 @@ def convert_sklearn_random_forest_classifier(
     else:
         if use_raw_scores:
             raise RuntimeError(
-                "The converter cannot implement decision_function for "
-                "'{}'.".format(type(op))
+                "The converter cannot implement decision_function for '{}'.".format(
+                    type(op)
+                )
             )
         concatenated_proba_name = scope.get_unique_variable_name("concatenated_proba")
         proba = []
@@ -447,6 +455,12 @@ def convert_sklearn_random_forest_regressor_converter(
     if dtype != np.float64:
         dtype = np.float32
     op = operator.raw_operator
+
+    # For HistGradientBoosting models with float32 inputs, the float64
+    # thresholds must be adjusted so that float32 comparisons in ONNX give
+    # the same routing decisions as sklearn's float64 comparisons.
+    hgb_adjust = hasattr(op, "_predictors") and dtype == np.float32
+
     attrs = get_default_tree_regressor_attribute_pairs()
     attrs["name"] = scope.get_unique_operator_name(op_type)
 
@@ -489,7 +503,15 @@ def convert_sklearn_random_forest_regressor_converter(
                 )
             tree = op._predictors[tree_id][0]
             add_tree_to_attribute_pairs_hist_gradient_boosting(
-                attrs, False, tree, tree_id, tree_weight, 0, False, False, dtype=dtype
+                attrs,
+                False,
+                tree,
+                tree_id,
+                tree_weight,
+                0,
+                False,
+                adjust_threshold_for_sklearn=hgb_adjust,
+                dtype=dtype,
             )
 
     if hasattr(op, "_baseline_prediction"):
@@ -522,14 +544,26 @@ def convert_sklearn_random_forest_regressor_converter(
             ):
                 attrs[k] = np.array(attrs[k], dtype=dtype).ravel()
 
+    # HistGradientBoostingRegressor with loss='poisson' or 'gamma' predicts
+    # through a log link: prediction = exp(raw prediction).
+    link = getattr(getattr(op, "_loss", None), "link", None)
+    log_link = hasattr(op, "_predictors") and type(link).__name__ == "LogLink"
+    tree_output = (
+        scope.get_unique_variable_name("raw_prediction")
+        if log_link
+        else operator.outputs[0].full_name
+    )
+
     container.add_node(
         op_type,
         input_name,
-        operator.outputs[0].full_name,
+        tree_output,
         op_domain=op_domain,
         op_version=op_version,
         **attrs,
     )
+    if log_link:
+        apply_exp(scope, tree_output, operator.outputs[0].full_name, container)
 
     if hasattr(op, "n_trees_per_iteration_"):
         # HistGradientBoostingRegressor does not implement decision_path.

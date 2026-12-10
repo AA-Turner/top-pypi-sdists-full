@@ -522,7 +522,7 @@ def deploy(  # noqa: PLR0912, PLR0913 C901
                 "name: my-service\n"
                 "id: service2_abc123\n"
                 "state: RUNNING\n"
-                "query_url: https://my-service-abc123.serve.anyscale.com/\n"
+                "query_url: https://my-service-c1234.cld-abc123.s.anyscaleuserdata.com/\n"
                 "creator: someone@myorg.com\n"
                 "primary_version:\n"
                 "  id: 601bd56c4b\n"
@@ -535,7 +535,7 @@ def deploy(  # noqa: PLR0912, PLR0913 C901
                 "name": "my-service",
                 "id": "service2_abc123",
                 "state": "RUNNING",
-                "query_url": "https://my-service-abc123.serve.anyscale.com/",
+                "query_url": "https://my-service-c1234.cld-abc123.s.anyscaleuserdata.com/",
                 "creator": "someone@myorg.com",
                 "primary_version": {
                     "id": "601bd56c4b",
@@ -938,7 +938,7 @@ def _format_service_output_data(svc: ServiceStatus) -> Dict[str, str]:
                     "name": "my-service",
                     "id": "service2_abc123",
                     "state": "RUNNING",
-                    "query_url": "https://my-service-abc123.serve.anyscale.com/",
+                    "query_url": "https://my-service-c1234.cld-abc123.s.anyscaleuserdata.com/",
                     "primary_version": {
                         "id": "601bd56c4b",
                         "name": "601bd56c4b",

@@ -65,7 +65,8 @@ class DistillationRecorder(Recorder):
         @functools.wraps(generate)
         def call_generate(prompts: Any, *args: Any, **kwargs: Any) -> Any:
             result = generate(prompts, *args, **kwargs)
-            self._generated = (result[0], result[1], result[2])  # prompt ids, completion ids, tool mask (`:1525`)
+            # Prompt ids, completion ids, tool mask (`:1525`); kept under the guard, after TRL's own call (D32).
+            guard.call("a generation batch", lambda: setattr(self, "_generated", (result[0], result[1], result[2])))
             return result
 
         @functools.wraps(score)
@@ -92,7 +93,8 @@ class DistillationRecorder(Recorder):
         @functools.wraps(tool_loop)
         def call_tool_loop(*args: Any, **kwargs: Any) -> Any:
             result = tool_loop(*args, **kwargs)
-            self._completions = result[1]  # each completion's messages: replies, tool results, the replies after
+            # Each completion's messages: replies, tool results, the replies after; under the guard (D32).
+            guard.call("a generation batch", lambda: setattr(self, "_completions", result[1]))
             return result
 
         self.tracker.install(trainer, "_tool_call_loop", call_tool_loop)

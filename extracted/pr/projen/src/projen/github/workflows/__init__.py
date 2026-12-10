@@ -2077,7 +2077,7 @@ class JobCallingReusableWorkflow(CommonJobDefinition):
         strategy: typing.Optional[typing.Union["JobStrategy", typing.Dict[builtins.str, typing.Any]]] = None,
         uses: builtins.str,
         secrets: typing.Optional[typing.Union[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
-        with_: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+        with_: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
     ) -> None:
         '''(experimental) A GitHub Workflow Job calling a reusable workflow.
 
@@ -2229,7 +2229,7 @@ class JobCallingReusableWorkflow(CommonJobDefinition):
     @builtins.property
     def with_(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]:
         '''(experimental) When a job is used to call a reusable workflow, you can use with to provide a map of inputs that are passed to the called workflow.
 
         Allowed expression contexts: ``github``, and ``needs``.
@@ -2237,7 +2237,7 @@ class JobCallingReusableWorkflow(CommonJobDefinition):
         :stability: experimental
         '''
         result = self._values.get("with_")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -2307,9 +2307,9 @@ class JobMatrix:
     def __init__(
         self,
         *,
-        domain: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[typing.Union[builtins.str, jsii.Number, builtins.bool]]]]] = None,
-        exclude: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]] = None,
-        include: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]] = None,
+        domain: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[typing.Union[builtins.bool, jsii.Number, builtins.str]]]]] = None,
+        exclude: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]] = None,
+        include: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]] = None,
     ) -> None:
         '''(experimental) A job matrix.
 
@@ -2335,7 +2335,7 @@ class JobMatrix:
     @builtins.property
     def domain(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.List[typing.Union[builtins.str, jsii.Number, builtins.bool]]]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.List[typing.Union[builtins.bool, jsii.Number, builtins.str]]]]]:
         '''(experimental) Each option you define in the matrix has a key and value.
 
         The keys you
@@ -2348,12 +2348,12 @@ class JobMatrix:
         :stability: experimental
         '''
         result = self._values.get("domain")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.List[typing.Union[builtins.str, jsii.Number, builtins.bool]]]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.List[typing.Union[builtins.bool, jsii.Number, builtins.str]]]]], result)
 
     @builtins.property
     def exclude(
         self,
-    ) -> typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]]:
+    ) -> typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]]:
         '''(experimental) You can remove a specific configurations defined in the build matrix using the exclude option.
 
         Using exclude removes a job defined by the
@@ -2362,12 +2362,12 @@ class JobMatrix:
         :stability: experimental
         '''
         result = self._values.get("exclude")
-        return typing.cast(typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]], result)
+        return typing.cast(typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]], result)
 
     @builtins.property
     def include(
         self,
-    ) -> typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]]:
+    ) -> typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]]:
         '''(experimental) You can add additional configuration options to a build matrix job that already exists.
 
         For example, if you want to use a specific version of npm
@@ -2377,7 +2377,7 @@ class JobMatrix:
         :stability: experimental
         '''
         result = self._values.get("include")
-        return typing.cast(typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]], result)
+        return typing.cast(typing.Optional[typing.List[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -4594,7 +4594,7 @@ class WorkflowCallInput:
         self,
         *,
         type: builtins.str,
-        default: typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]] = None,
+        default: typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]] = None,
         description: typing.Optional[builtins.str] = None,
         required: typing.Optional[builtins.bool] = None,
     ) -> None:
@@ -4637,7 +4637,7 @@ class WorkflowCallInput:
     @builtins.property
     def default(
         self,
-    ) -> typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]]:
+    ) -> typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]]:
         '''(experimental) The default value for the input when it is not provided by the caller.
 
         :default: - no default
@@ -4645,7 +4645,7 @@ class WorkflowCallInput:
         :stability: experimental
         '''
         result = self._values.get("default")
-        return typing.cast(typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]], result)
+        return typing.cast(typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
@@ -6600,7 +6600,7 @@ def _typecheckingstub__0a9905a897c84934e8ed2bde6e0bd6fdd798275b2a8b89a503c19dba4
     strategy: typing.Optional[typing.Union[JobStrategy, typing.Dict[builtins.str, typing.Any]]] = None,
     uses: builtins.str,
     secrets: typing.Optional[typing.Union[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
-    with_: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]] = None,
+    with_: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]] = None,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6614,9 +6614,9 @@ def _typecheckingstub__4afc181ec4ce3844469de535090d57cb39b9f47cf28d0bdc1e7a95bf2
 
 def _typecheckingstub__27c1bb692367ba40c0c0307ec4a86916287ff1f39e99b1eeab7f30bb7886bbda(
     *,
-    domain: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[typing.Union[builtins.str, jsii.Number, builtins.bool]]]]] = None,
-    exclude: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]] = None,
-    include: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, builtins.bool]]]] = None,
+    domain: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, typing.Sequence[typing.Union[builtins.bool, jsii.Number, builtins.str]]]]] = None,
+    exclude: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]] = None,
+    include: typing.Optional[typing.Sequence[typing.Mapping[builtins.str, typing.Union[builtins.bool, jsii.Number, builtins.str]]]] = None,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6834,7 +6834,7 @@ def _typecheckingstub__5b802e2c64940a026e155d7eed07be19bc7ff95ded67b900f0ebb5c8e
 def _typecheckingstub__b9bff9c8b84678b6df23e3b654eb515a74455b1629051c507de5576d4f4b9da9(
     *,
     type: builtins.str,
-    default: typing.Optional[typing.Union[builtins.str, jsii.Number, builtins.bool]] = None,
+    default: typing.Optional[typing.Union[builtins.bool, jsii.Number, builtins.str]] = None,
     description: typing.Optional[builtins.str] = None,
     required: typing.Optional[builtins.bool] = None,
 ) -> None:

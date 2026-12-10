@@ -1,29 +1,25 @@
 Metadata-Version: 2.4
 Name: connexion
-Version: 3.3.0
+Version: 3.4.0
 Summary: Connexion - API first applications with OpenAPI/Swagger
-License: Apache-2.0
+Keywords: api,swagger,openapi
+Author: Robbe Sneyders, Ruwan Lambrichts, Daniel Grossmann-Kavanagh, Henning Jacobs, João Santos
+Author-email: Robbe Sneyders <robbe.sneyders@gmail.com>, Ruwan Lambrichts <ruwan.lambrichts@ml6.eu>, Daniel Grossmann-Kavanagh <me@danielgk.com>, Henning Jacobs <henning.jacobs@zalando.de>, João Santos <joao.santos@zalando.de>
+License-Expression: Apache-2.0
 License-File: LICENSE
 License-File: NOTICE
-Keywords: api,swagger,openapi
-Author: Robbe Sneyders
-Author-email: robbe.sneyders@gmail.com
-Maintainer: Robbe Sneyders
-Maintainer-email: robbe.sneyders@gmail.com
-Requires-Python: >=3.9,<4.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Internet
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: HTTP Servers
@@ -31,27 +27,30 @@ Classifier: Topic :: Software Development
 Classifier: Topic :: Software Development :: Libraries
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
+Requires-Dist: asgiref>=3.4
+Requires-Dist: httpx>=0.23
+Requires-Dist: inflection>=0.3.1
+Requires-Dist: jsonschema>=4.17.3
+Requires-Dist: jinja2>=3.0.0
+Requires-Dist: python-multipart>=0.0.15
+Requires-Dist: pyyaml>=5.1
+Requires-Dist: requests>=2.27
+Requires-Dist: referencing>=0.12.0
+Requires-Dist: starlette>=0.35
+Requires-Dist: werkzeug>=2.2.1
+Requires-Dist: a2wsgi>=1.7 ; extra == 'flask'
+Requires-Dist: flask[async]>=2.2 ; extra == 'flask'
+Requires-Dist: jsf>=0.10.0 ; extra == 'mock'
+Requires-Dist: swagger-ui-bundle>=1.1.0 ; extra == 'swagger-ui'
+Requires-Dist: uvicorn[standard]>=0.17.6 ; extra == 'uvicorn'
+Maintainer: Robbe Sneyders, Ruwan Lambrichts
+Maintainer-email: Robbe Sneyders <robbe.sneyders@gmail.com>, Ruwan Lambrichts <ruwan.lambrichts@ml6.eu>
+Requires-Python: >=3.10
+Project-URL: Repository, https://github.com/spec-first/connexion
 Provides-Extra: flask
 Provides-Extra: mock
 Provides-Extra: swagger-ui
 Provides-Extra: uvicorn
-Requires-Dist: Jinja2 (>=3.0.0)
-Requires-Dist: PyYAML (>=5.1)
-Requires-Dist: a2wsgi (>=1.7) ; extra == "flask"
-Requires-Dist: asgiref (>=3.4)
-Requires-Dist: flask[async] (>=2.2) ; extra == "flask"
-Requires-Dist: httpx (>=0.23)
-Requires-Dist: inflection (>=0.3.1)
-Requires-Dist: jsf (>=0.10.0) ; extra == "mock"
-Requires-Dist: jsonschema (>=4.17.3)
-Requires-Dist: python-multipart (>=0.0.15)
-Requires-Dist: requests (>=2.27)
-Requires-Dist: starlette (>=0.35)
-Requires-Dist: swagger-ui-bundle (>=1.1.0) ; extra == "swagger-ui"
-Requires-Dist: typing-extensions (>=4.6.1)
-Requires-Dist: uvicorn[standard] (>=0.17.6) ; extra == "uvicorn"
-Requires-Dist: werkzeug (>=2.2.1)
-Project-URL: Repository, https://github.com/spec-first/connexion
 Description-Content-Type: text/markdown
 
  <a id="top"></a>
@@ -286,14 +285,15 @@ A full changelog is maintained on the [GitHub releases page][Releases].
 We welcome your ideas, issues, and pull requests. Just follow the
 usual/standard GitHub practices.
 
-For easy development, install connexion using poetry with all extras, and
-install the pre-commit hooks to automatically run black formatting and static analysis checks.
+For easy development, install connexion using [uv](https://docs.astral.sh/uv/) with all extras, and
+install the pre-commit hooks to automatically run ruff formatting and static analysis checks.
 
 ```shell
-    pip install poetry
-    poetry install --all-extras
-    pre-commit install
+    uv sync --all-extras
+    uv run pre-commit install
 ```
+
+The pre-commit hooks also update `uv.lock` when you change the dependencies in `pyproject.toml`.
 
 You can find out more about how Connexion works and where to apply your changes by having a look
 at our [architecture][Architecture].
@@ -338,4 +338,3 @@ Tools to help you work spec-first:
 [examples]: https://github.com/spec-first/connexion/blob/main/examples
 [Releases]: https://github.com/spec-first/connexion/releases
 [Architecture]: https://github.com/spec-first/connexion/blob/main/docs/images/architecture.png
-

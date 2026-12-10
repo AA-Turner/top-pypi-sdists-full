@@ -16,6 +16,12 @@ class HostsApiMock:
         self.mock_list_host_labels = MagicMock()
         self.mock_list_host_orgs = MagicMock()
         self.mock_list_hosts = MagicMock()
+        self.mock_patch_host = MagicMock()
+        self.mock_patch_host_merge = MagicMock()
+        self.mock_patch_host_json = MagicMock()
+        self.mock_patch_host_bundle = MagicMock()
+        self.mock_patch_host_bundle_merge = MagicMock()
+        self.mock_patch_host_bundle_json = MagicMock()
         self.mock_replace_host = MagicMock()
         self.mock_replace_host_bundle = MagicMock()
 
@@ -96,6 +102,42 @@ class HostsApiMock:
         This method mocks the original api HostsApi.list_hosts with MagicMock.
         """
         return self.mock_list_hosts(self, *args, **kwargs)
+
+    def patch_host(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host with MagicMock.
+        """
+        return self.mock_patch_host(self, *args, **kwargs)
+
+    def patch_host_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host_merge with MagicMock.
+        """
+        return self.mock_patch_host_merge(self, *args, **kwargs)
+
+    def patch_host_json(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host_json with MagicMock.
+        """
+        return self.mock_patch_host_json(self, *args, **kwargs)
+
+    def patch_host_bundle(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host_bundle with MagicMock.
+        """
+        return self.mock_patch_host_bundle(self, *args, **kwargs)
+
+    def patch_host_bundle_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host_bundle_merge with MagicMock.
+        """
+        return self.mock_patch_host_bundle_merge(self, *args, **kwargs)
+
+    def patch_host_bundle_json(self, *args, **kwargs):
+        """
+        This method mocks the original api HostsApi.patch_host_bundle_json with MagicMock.
+        """
+        return self.mock_patch_host_bundle_json(self, *args, **kwargs)
 
     def replace_host(self, *args, **kwargs):
         """

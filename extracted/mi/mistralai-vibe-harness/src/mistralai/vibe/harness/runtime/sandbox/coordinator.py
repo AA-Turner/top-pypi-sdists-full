@@ -1,5 +1,6 @@
 """Coordinate sandbox durability for one Session."""
 
+import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -23,6 +24,11 @@ from .definitions import (
 from .resource import SandboxResource
 
 logger = get_logger(__name__)
+
+# How long ``stop_watching`` waits before it logs a watch that outlives its stop. It outlasts the
+# longest cleanup a cancelled ``SandboxDurability.checkpoint`` awaits (978 s today), so it logs
+# only a checkpoint that retries while not idle.
+_IDLE_WATCH_STOP_LOG_SECONDS = 1200.0
 
 # Without a SandboxDurability to restore the workspace, the model must not expect its earlier files.
 NEW_SANDBOX_NOTICE = (
@@ -60,6 +66,7 @@ class SandboxCoordinator:
         self._new_sandbox_notice_pending = new_sandbox_notice_pending
         self._releasing = False
         self._checkpointing = False
+        self._watching = False
         # What wakes the watcher's current wait: true once a checkpoint is about to start.
         self._wake_on: Callable[[], bool] | None = None
         if lifecycle is not None:
@@ -251,17 +258,23 @@ class SandboxCoordinator:
         """Checkpoint at each idle period and whenever the lifecycle says one is due, one at a time.
 
         A checkpoint runs beside the Turn and never holds its next tool call; what is due while one
-        runs makes a single next one.
+        runs makes a single next one. It runs until ``stop_watching``.
         """
 
         lifecycle = self._lifecycle
         if lifecycle is None:
             return
+        self._watching = True
+
+        def idle() -> bool:
+            return self._watching and self._sandbox_idle()
+
         while True:
             # Never beside the idle release's pause, which takes a checkpoint of its own.
             with self._waking_on(
                 lambda: (
-                    not self._checkpointing
+                    self._watching
+                    and not self._checkpointing
                     and (self._sandbox_idle() or self._checkpoint_due(lifecycle))
                 )
             ) as condition:
@@ -271,19 +284,24 @@ class SandboxCoordinator:
             if self._sandbox_ready():
                 self._checkpointing = True
                 try:
-                    await lifecycle.checkpoint(self._sandbox_idle)
+                    await lifecycle.checkpoint(idle)
                 finally:
                     self._checkpointing = False
                     self._condition_waiter.notify_changed()
+            if not self._watching:
+                return
             if not started_idle:
                 # One taken while busy may miss what runs unseen after it: wait for idle again, so
                 # one follows at idle, also when the Session went idle while this one ran.
                 continue
             with self._waking_on(
                 lambda generation=generation: (
-                    self._checkpoint_due(lifecycle)
-                    or not self._sandbox_idle()
-                    or generation != self._activity_generation
+                    self._watching
+                    and (
+                        self._checkpoint_due(lifecycle)
+                        or not self._sandbox_idle()
+                        or generation != self._activity_generation
+                    )
                 )
             ) as condition:
                 await self._condition_waiter.wait_for_condition(condition)
@@ -296,6 +314,37 @@ class SandboxCoordinator:
             yield condition
         finally:
             self._wake_on = None
+
+    async def stop_watching(self, watch: asyncio.Task[None]) -> None:
+        """End ``watch``, a task running ``watch_idle``, and wait for it.
+
+        The running checkpoint then reads the Session as busy, and the watch ends once that
+        checkpoint returns, also after it took its cancellation for a failure. A watch still running
+        long after a checkpoint's cleanup would end, as when it retries while busy, is logged as
+        an error, and still waited for.
+        """
+
+        self._watching = False
+        watch.cancel()
+        # A timer on the loop still fires when the caller is cancelled before the wait ends, as a
+        # Session limit's grace cancels serving.
+        outlived_timer = asyncio.get_running_loop().call_later(
+            _IDLE_WATCH_STOP_LOG_SECONDS, self._log_if_outlived, watch
+        )
+        try:
+            # A cancelled gather passes the caller's cancellation on to the watch and still waits
+            # for it: a watch left running would checkpoint a Session being closed.
+            await asyncio.gather(watch, return_exceptions=True)
+        finally:
+            outlived_timer.cancel()
+
+    def _log_if_outlived(self, watch: asyncio.Task[None]) -> None:
+        if not watch.done():
+            logger.error(
+                "idle_sandbox_watch_outlived_stop",
+                session_id=self._session_id,
+                waited_seconds=_IDLE_WATCH_STOP_LOG_SECONDS,
+            )
 
     def durability(self) -> dict[str, JsonValue] | None:
         return self._lifecycle.continuation() if self._lifecycle is not None else None

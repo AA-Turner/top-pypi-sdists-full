@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple, Union, cast
 
 import ipyvue
-import ipyvuetify as v
 import traitlets
 
 try:
@@ -120,8 +119,8 @@ def _is_cacheable_comm(comm: Any) -> bool:
 
 def _get_style_template_store() -> _StyleStore:
     kc = sys.modules.get("solara.server.kernel_context")
-    if kc is not None and kc.has_current_context():
-        context = kc.get_current_context()
+    context = kc._get_current_context_or_none() if kc is not None else None
+    if context is not None:
         active_counts = context.user_dicts.setdefault("solara_style_active_counts", {})
         idle_hashes = context.user_dicts.setdefault("solara_style_idle_hashes", OrderedDict())
         return context.templates, active_counts, idle_hashes
@@ -149,7 +148,7 @@ def _acquire_style_template(
     if _HAS_SOURCE_URL:
         extra_kwargs["source_url"] = f"solara-style-{css_hash[:12]}.vue"
     if source_path and solara._using_solara_server():
-        kwargs = solara.server.vue_templates.template_kwargs(template_str, source_path=source_path, **extra_kwargs)
+        kwargs = solara.server.vue_templates.template_kwargs(template_str, source_path=source_path, is_style=True, **extra_kwargs)
     else:
         kwargs = {"template": template_str, **extra_kwargs}
     template = None
@@ -196,7 +195,7 @@ def _release_style_template(css_hash: Optional[str], template: Any, store: Optio
         template.close()
 
 
-class _StyleWidget(v.VuetifyTemplate):
+class _StyleWidget(ipyvue.VueTemplate):
     # Non-synced traits (no .tag(sync=True)): never serialized over WebSocket.
     # Resolved into a shared per-kernel ipyvue.Template inside __init__, so discarded
     # renders never allocate Template widgets and eviction can never race a pending render.

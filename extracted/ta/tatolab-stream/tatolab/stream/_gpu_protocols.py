@@ -22,6 +22,7 @@ from ._gpu_surface_protocols import (
 from ._runtime_lend import runtime_backed_protocol
 
 if TYPE_CHECKING:
+    from ._gpu_kernel_request_protocol import GraphicsKernelRequest
     from .color_info import ColorInfo
 
 _EscalateResult = TypeVar("_EscalateResult")
@@ -54,6 +55,7 @@ class _GpuContextMembersBothCapabilitiesShare(Protocol):
         usage: list[str],
         mip_level_count: int = 1,
         cube: bool = False,
+        depth: int | None = None,
     ) -> GpuSurfaceHandle:
         """A one-off device texture, named by the surface id the engine minted.
 
@@ -65,7 +67,9 @@ class _GpuContextMembersBothCapabilitiesShare(Protocol):
 
         Held until the handle closes. A node holds at most 16
         one-off textures of one width, height, format and usage at once: the
-        17th raises, naming the shape, before anything is allocated. Past the
+        17th raises, naming the shape, before anything is allocated. A texture
+        with a mip chain or a cube's faces is not capped, as it is never
+        published: a node holds one for each image it reads. Past the
         device's memory budget the call raises, naming the heap (on macOS,
         Metal's working set). Neither refusal waits on another holder; the node
         drops that frame. A texture published every frame comes from
@@ -83,6 +87,12 @@ class _GpuContextMembersBothCapabilitiesShare(Protocol):
         `height` must match. A cube stays in the engine the same way: a draw
         renders into one face of one level (`color_target_array_layers`), and
         a kernel samples it by direction through a `SamplerCube`.
+
+        `depth` makes the texture a volume of `depth` slices, each `width` x
+        `height`, with one mip level, such as a colour transform's 3D lookup
+        table. A volume stays in the engine the same way: a draw renders into
+        one slice (`color_target_array_layers`), and a kernel samples it in
+        three dimensions through a `Sampler3D`.
         """
         ...
 
@@ -287,6 +297,47 @@ class GpuContextLimitedAccess(_GpuContextMembersBothCapabilitiesShare, Protocol)
 
         A shader using subgroup operations the device's driver does not serve
         raises here, naming the driver.
+        """
+        ...
+
+    def request_graphics_kernel(
+        self,
+        color_attachment_formats: Sequence[str],
+        vertex_source: str | None = None,
+        vertex_spirv: bytes | None = None,
+        vertex_entry_point: str = "main",
+        fragment_source: str | None = None,
+        fragment_spirv: bytes | None = None,
+        fragment_entry_point: str = "main",
+        push_constant_size: int = 0,
+        bindings: dict[str, str | tuple[str, Sequence[str]]] | None = None,
+        label: str = "",
+        topology: str = "triangle_list",
+        polygon_mode: str = "fill",
+        cull_mode: str = "none",
+        front_face: str = "counter_clockwise",
+        line_width: float = 1.0,
+        color_write_channels: str = "rgba",
+        color_blend: Mapping[str, str] | None = None,
+        dynamic_state: str = "viewport_scissor",
+        vertex_input: Sequence[Mapping[str, Any]] | None = None,
+        depth_test: str | None = None,
+        depth_write: bool | None = None,
+        samplers: Mapping[str, Mapping[str, str | int]] | None = None,
+    ) -> GraphicsKernelRequest:
+        """Ask for a graphics kernel to be built off the frame, with the
+        arguments `GpuContextFullAccess.create_graphics_kernel` takes, and get
+        the request back at once.
+
+        For a kernel a node learns it needs only while it runs, such as a
+        material a scene brings: allowed in the per-frame function, where
+        `create_graphics_kernel` is refused. The engine compiles and builds it
+        on a thread of its own, so neither this frame nor any draw waits for
+        it. The request's `state` reads `"building"`, then `"ready"`, when
+        `kernel()` hands back a kernel that draws as any other, or
+        `"refused"`, when `refusal` says why; a frame draws something else
+        until then. Asking again with the same arguments hands back the same
+        request, so a frame may ask every time it runs.
         """
         ...
 
@@ -655,7 +706,7 @@ class GraphicsKernel(Protocol):
 
     def draw(
         self,
-        bindings: dict[str, GpuSurfaceHandle | str],
+        bindings: dict[str, GpuSurfaceHandle | str | Sequence[GpuSurfaceHandle | str] | bytes],
         color_targets: Sequence[GpuSurfaceHandle | str],
         extent: tuple[int, int],
         vertex_count: int | None = None,
@@ -675,6 +726,11 @@ class GraphicsKernel(Protocol):
         color_target_array_layers: Sequence[int] | None = None,
     ) -> None:
         """Render one offscreen pass, binding each declared resource by name.
+
+        A binding the shaders declare as an array of textures, `Sampler2D
+        textures[n]`, takes a list or tuple of 1 to `n` surfaces, one per
+        element in order; an element past them reads the first. Every other
+        binding takes one surface.
 
         One colour target per entry of the kernel's
         `color_attachment_formats`, in that order and each of that format, at
@@ -702,15 +758,21 @@ class GraphicsKernel(Protocol):
 
         `color_target_array_layers` names, one per colour target, the face of
         a cube target the draw renders into, 0 to 5 in the order +X, -X, +Y,
-        -Y, +Z, -Z; without it every target is drawn at layer 0. A target not
-        in `keep` has only that face cleared, and the draw leaves the cube's
-        other faces as they were.
+        -Y, +Z, -Z, or the slice of a volume target, 0 to its depth less one;
+        without it every target is drawn at layer 0. A target not in `keep`
+        has only that face or slice cleared, and the draw leaves the others as
+        they were.
 
         Bindings never persist on the kernel, so every draw supplies all of
         them. Supplying an unknown name or omitting a declared one raises
         before anything is submitted. Each binding's kind comes from the
         shaders' own reflection, never from the caller. A `storage_buffer`
-        binding takes a tensor surface, as `ComputeKernel.dispatch` does.
+        binding takes a tensor surface, as `ComputeKernel.dispatch` does. A
+        `uniform_buffer` binding, a `cbuffer`, takes the `bytes` it holds, laid
+        out as the shaders lay it out (std140 for a `cbuffer`, where a
+        `float4x4` is read row by row: `[row][column]` at byte
+        `16 * row + 4 * column`), at least as many bytes as that layout spans;
+        fewer raises, naming the buffer.
 
         `vertex_buffers` fills the kernel's `vertex_input`, one geometry buffer
         per binding in order. With an `index_buffer` the draw is indexed: it
@@ -874,10 +936,36 @@ class GraphicsDrawBatch(Protocol):
         exception: BaseException | None = None,
         traceback: TracebackType | None = None,
     ) -> Literal[False]: ...
+    def copy_before_the_draws(
+        self, source: GpuSurfaceHandle | str, destination: GpuSurfaceHandle | str
+    ) -> None:
+        """Add a copy of `source`'s pixels into `destination`, run ahead of
+        every draw of this batch in the same submission, so a draw reads what
+        it copied.
+
+        A copy of one format and extent, as `copy_surface_to_surface` makes
+        one: a frame's first copies in cost no request of their own. It adds
+        no entry to `gpu_time_of_each_draw_ms`.
+        """
+        ...
+
+    def copy_after_the_draws(
+        self, source: GpuSurfaceHandle | str, destination: GpuSurfaceHandle | str
+    ) -> None:
+        """Add a copy of `source`'s pixels into `destination`, run after every
+        draw of this batch in the same submission.
+
+        A copy of one format and extent, as `copy_surface_to_surface` makes
+        one, whose source may be a surface this batch's draws write: a frame's
+        last copy out costs no request of its own. It adds no entry to
+        `gpu_time_of_each_draw_ms`.
+        """
+        ...
+
     def draw(
         self,
         kernel: GraphicsKernel,
-        bindings: dict[str, GpuSurfaceHandle | str],
+        bindings: dict[str, GpuSurfaceHandle | str | Sequence[GpuSurfaceHandle | str] | bytes],
         color_targets: Sequence[GpuSurfaceHandle | str],
         extent: tuple[int, int],
         vertex_count: int | None = None,
@@ -900,9 +988,9 @@ class GraphicsDrawBatch(Protocol):
         takes. It is checked here, so a mistake raises at this line rather
         than when the scope closes.
 
-        One kernel may appear only once per batch: a kernel binds through one
-        descriptor set, so drawing it again would give its earlier draw these
-        bindings. A batch with any draw the engine refuses is refused whole,
-        before anything is submitted.
+        One kernel may be drawn up to eight times in one batch, each draw with
+        its own bindings and push constants; a ninth draw of it raises. A batch
+        with any draw the engine refuses is refused whole, before anything is
+        submitted.
         """
         ...

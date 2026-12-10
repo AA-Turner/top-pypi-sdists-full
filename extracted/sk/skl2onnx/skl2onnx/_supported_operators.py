@@ -11,7 +11,6 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import (
     LogisticRegression,
     LogisticRegressionCV,
-    PassiveAggressiveClassifier,
     Perceptron,
     RidgeClassifier,
     RidgeClassifierCV,
@@ -40,7 +39,6 @@ from sklearn.linear_model import (
     MultiTaskLassoCV,
     OrthogonalMatchingPursuit,
     OrthogonalMatchingPursuitCV,
-    PassiveAggressiveRegressor,
     RANSACRegressor,
     Ridge,
     RidgeCV,
@@ -48,6 +46,15 @@ from sklearn.linear_model import (
     TheilSenRegressor,
 )
 
+try:
+    from sklearn.linear_model import (
+        PassiveAggressiveClassifier,
+        PassiveAggressiveRegressor,
+    )
+except ImportError:
+    # deprecated in sklearn 1.8, removed in 1.10
+    PassiveAggressiveClassifier = None
+    PassiveAggressiveRegressor = None
 try:
     from sklearn.linear_model import GammaRegressor
 except ImportError:
@@ -82,6 +89,9 @@ from sklearn.discriminant_analysis import (
 
 # Mixture
 from sklearn.mixture import GaussianMixture, BayesianGaussianMixture
+
+# Dummy estimators
+from sklearn.dummy import DummyClassifier, DummyRegressor
 
 # Multi-class
 from sklearn.multiclass import (
@@ -135,6 +145,11 @@ try:
     from sklearn.model_selection import TunedThresholdClassifierCV
 except ImportError:
     TunedThresholdClassifierCV = None
+
+try:
+    from sklearn.model_selection import FixedThresholdClassifier
+except ImportError:
+    FixedThresholdClassifier = None
 
 # MultiOutput
 from sklearn.multioutput import MultiOutputClassifier, MultiOutputRegressor
@@ -235,6 +250,12 @@ except ImportError:
     # New in 0.22
     KNNImputer = None
 try:
+    from sklearn.experimental import enable_iterative_imputer  # noqa
+    from sklearn.impute import IterativeImputer
+except ImportError:
+    # Not available in older versions
+    IterativeImputer = None
+try:
     from sklearn.preprocessing import KBinsDiscretizer
 except ImportError:
     # not available in 0.19
@@ -278,6 +299,12 @@ try:
 except ImportError:
     # Not available in scikit-learn < 0.19.0
     QuantileTransformer = None
+
+try:
+    from sklearn.preprocessing import SplineTransformer
+except ImportError:
+    # Not available in scikit-learn < 1.0
+    SplineTransformer = None
 
 try:
     from sklearn.ensemble import (
@@ -332,6 +359,7 @@ sklearn_classifier_list = list(
             CalibratedClassifierCV,
             ComplementNB,
             DecisionTreeClassifier,
+            DummyClassifier,
             ExtraTreeClassifier,
             ExtraTreesClassifier,
             GaussianNB,
@@ -395,12 +423,15 @@ def build_sklearn_operator_name_map():
             DictVectorizer,
             DecisionTreeClassifier,
             DecisionTreeRegressor,
+            DummyClassifier,
+            DummyRegressor,
             ExtraTreeClassifier,
             ExtraTreeRegressor,
             ExtraTreesClassifier,
             ExtraTreesRegressor,
             FeatureHasher,
             FeatureUnion,
+            FixedThresholdClassifier,
             FunctionTransformer,
             GammaRegressor,
             GaussianNB,
@@ -416,6 +447,7 @@ def build_sklearn_operator_name_map():
             Imputer,
             IncrementalPCA,
             IsolationForest,
+            IterativeImputer,
             KMeans,
             LabelBinarizer,
             LabelEncoder,
@@ -473,6 +505,7 @@ def build_sklearn_operator_name_map():
             SGDClassifier,
             SGDOneClassSVM,
             SimpleImputer,
+            SplineTransformer,
             StackingClassifier,
             StackingRegressor,
             SVC,
@@ -583,23 +616,27 @@ def update_registered_converter(
         and alias != sklearn_operator_name_map[model]
     ):
         warnings.warn(
-            "Model '{0}' was already registered under alias "
-            "'{1}'.".format(model, sklearn_operator_name_map[model]),
+            "Model '{0}' was already registered under alias '{1}'.".format(
+                model, sklearn_operator_name_map[model]
+            ),
             stacklevel=0,
         )
     sklearn_operator_name_map[model] = alias
     register_converter(alias, convert_fct, overwrite=overwrite, options=options)
     register_shape_calculator(alias, shape_fct, overwrite=overwrite)
     if parser is not None:
-        from ._parse import update_registered_parser
+        from .common._registration import register_parser
 
-        update_registered_parser(model, parser)
+        register_parser(model, parser)
     elif options is not None and (
         "zipmap" in options or "output_class_labels" in options
     ):
-        from ._parse import _parse_sklearn_classifier, update_registered_parser
+        from .common._registration import (
+            get_default_classifier_parser,
+            register_parser,
+        )
 
-        update_registered_parser(model, _parse_sklearn_classifier)
+        register_parser(model, get_default_classifier_parser())
 
 
 def _get_sklearn_operator_name(model_type):

@@ -220,6 +220,11 @@ class NotFoundError(RosError):
     """404 - absent, other-tenant, or already deleted."""
 
 
+class ProjectNotFound(NotFoundError):
+    """No project by the ref a run's create named (absent, another team's, or hidden by a workspace limit). A
+    `probe.init()` that meets it stops before training (`sdk/guard/DESIGN.md`, "project not found")."""
+
+
 #: The one shape a refusal reason may take (`RosError.reason`): the server's `X-Probe-Refusal`
 #: header and a dead letter's cause both keep only this, so no free text reaches telemetry.
 _REFUSAL_CODE = re.compile(r"[a-z0-9_]{1,48}")
@@ -366,6 +371,19 @@ class ConflictError(RosError):
             self.existing = existing if isinstance(existing, dict) else None
 
 
+class RunSlugTaken(ConflictError):
+    """409 on a run create that sent its slug under `refuse` (D29): the slug is taken, ``suggestion`` names
+    the free `<slug>-N`. Raised only by the run-create POST, so a project create-or-get 409 of the same
+    shape (a holder hidden from the caller) is never read as one."""
+
+    @classmethod
+    def from_conflict(cls, conflict: ConflictError) -> "RunSlugTaken":
+        """The same refusal, with every attribute the transport set on it."""
+        taken = cls(str(conflict), detail=conflict.detail)
+        taken.__dict__.update(vars(conflict))
+        return taken
+
+
 class LimitReachedError(RosError):
     """402 - the create was refused by a plan cap.
 
@@ -418,6 +436,12 @@ def upgrade_message(message: str, min_version: str | None) -> str:
     return messages.render_server_message(refusal).replace("\n", " ")
 
 
+class ProbeCannotRecord(RosError):
+    """`probe.init()` found nowhere to keep the run: Probe refused or could not be reached, and the offline queue
+    could not be written either (disk full, home not writable). The one setup failure with nothing to fall back to,
+    so it stops the job before training starts (`sdk/guard/DESIGN.md`)."""
+
+
 class ClientTooOldError(RosError):
     """The server retired what this client asked for; a newer release speaks it.
 
@@ -455,6 +479,57 @@ class DocumentNotWritten(RosError):
 
 class ValidationError(RosError):
     """422 - request validation (missing question, caps, malformed cursor, ...)."""
+
+
+class UnsendableName(ValidationError):
+    """An artifact name Probe refuses (its own 422 rule: an absolute path, a `..` segment, ...), refused here before
+    anything is queued: every resend would be refused the same way (`journal.artifact_names`)."""
+
+    def __init__(self, name: str, problem: str):
+        super().__init__(f"artifact {problem} ({name[:200]!r}); nothing was queued", status=422)
+        self.name, self.problem = name, problem  # `problem`: `reason` is the refusal code every RosError carries
+
+    def __reduce__(self):
+        # Rebuilt from its own arguments (`args` holds only the message); `__dict__` keeps status and the stop mark.
+        return (type(self), (self.name, self.problem), self.__dict__)
+
+
+class NearMissSlug(ValidationError):
+    """A new project or experiment slug refused, not created: it looks like a typo of ``near`` (`_refuse_near_miss`).
+    ``kind`` "project" stops `probe.init()` as a missing project (`sdk/guard/DESIGN.md`, "project not found")."""
+
+    def __init__(self, message: str, kind: str, near: list[str]):
+        super().__init__(message)
+        self.kind, self.near = kind, near
+
+    def __reduce__(self):
+        # Rebuilt from its own arguments (`args` holds only the message); `__dict__` keeps status and the stop mark.
+        return (type(self), (str(self), self.kind, self.near), self.__dict__)
+
+
+class BadArgument(ValidationError):
+    """A Probe call's argument Probe cannot use, refused before anything was sent. ``argument`` names it, so a guarded
+    write drops it with one warning and goes on (`sdk/guard/DESIGN.md`); `PROBE_STRICT=1` and the CLI raise it."""
+
+    def __init__(self, message: str, *, argument: str, detail: Any = None):
+        super().__init__(message, detail=detail)
+        self.argument = argument
+
+
+class PlainRefusal(ValueError):
+    """A value Probe refuses at the call, before anything is queued, its message one plain sentence (the value and the
+    rule it breaks). A guarded call's warning says it as it is, never wrapped as `(ValueError: ...)` (G18)."""
+
+
+class CannotJoinRun(ValidationError):
+    """`PROBE_RUN_ID` names a run this machine cannot join (Probe has no such run for this key, or no offline queue
+    for it is here). `probe.init()` opens a new run instead, with a warning (`sdk/guard/DESIGN.md`); `PROBE_STRICT=1`
+    and the CLI raise it. ``can_open_another`` False: the credential is a per-run token, which records one run only,
+    so no other run is opened (and nothing is written to the token's run in place of the one named)."""
+
+    def __init__(self, message: str, *, can_open_another: bool = True):
+        super().__init__(message)
+        self.can_open_another = can_open_another
 
 
 class TeamFilesReadOnly(RosError):

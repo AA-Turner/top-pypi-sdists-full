@@ -38,8 +38,16 @@ pub(crate) fn result_json(done: &AdminDone) -> Value {
             event_id,
             run_id,
             applied,
+            ..
         } => {
             json!({"event_id": event_id, "run_id": run_id, "applied": applied})
+        }
+        AdminDone::StoppedConfirmed {
+            run_id,
+            applied,
+            node_keys,
+        } => {
+            json!({"run_id": run_id, "applied": applied, "node_keys": node_keys})
         }
         AdminDone::TriggerChanged {
             event_id,

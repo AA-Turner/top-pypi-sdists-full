@@ -19,6 +19,7 @@ import logging
 from typing import TYPE_CHECKING
 from typing import Optional
 from typing import Union
+from urllib.parse import quote
 
 from cryptography import x509
 
@@ -63,6 +64,7 @@ class AlloyDBClient:
         client: Optional[v1beta.AlloyDBAdminAsyncClient] = None,
         driver: Optional[str] = None,
         user_agent: Optional[str] = None,
+        universe_domain: Optional[str] = None,
     ) -> None:
         """
         Establish the client to be used for AlloyDB API requests.
@@ -84,6 +86,8 @@ class AlloyDBClient:
             user_agent (str): The custom user-agent string to use in the HTTP
                 header when making requests to AlloyDB APIs.
                 Optional, defaults to None and uses a pre-defined one.
+            universe_domain (str): The universe domain for AlloyDB API calls.
+                Optional, defaults to None.
         """
         user_agent = _format_user_agent(driver, user_agent)
 
@@ -97,31 +101,29 @@ class AlloyDBClient:
         # loop. See https://github.com/GoogleCloudPlatform/alloydb-python-connector/issues/435
         # for more details.
         self._client: Union[v1beta.AlloyDBAdminClient, v1beta.AlloyDBAdminAsyncClient]
+        client_options = ClientOptions(
+            api_endpoint=alloydb_api_endpoint,
+            quota_project_id=quota_project,
+            universe_domain=universe_domain,
+        )
+        client_info = ClientInfo(
+            user_agent=user_agent,
+        )
         if client:
             self._client = client
         elif driver == "pg8000" or driver == "psycopg":
             self._client = v1beta.AlloyDBAdminClient(
                 credentials=credentials,
                 transport="grpc",
-                client_options=ClientOptions(
-                    api_endpoint=alloydb_api_endpoint,
-                    quota_project_id=quota_project,
-                ),
-                client_info=ClientInfo(
-                    user_agent=user_agent,
-                ),
+                client_options=client_options,
+                client_info=client_info,
             )
         else:
             self._client = v1beta.AlloyDBAdminAsyncClient(
                 credentials=credentials,
                 transport="grpc_asyncio",
-                client_options=ClientOptions(
-                    api_endpoint=alloydb_api_endpoint,
-                    quota_project_id=quota_project,
-                ),
-                client_info=ClientInfo(
-                    user_agent=user_agent,
-                ),
+                client_options=client_options,
+                client_info=client_info,
             )
 
         self._credentials = credentials
@@ -159,7 +161,10 @@ class AlloyDBClient:
             dict: IP addresses of the AlloyDB instance.
         """
         parent = (
-            f"projects/{project}/locations/{region}/clusters/{cluster}/instances/{name}"
+            f"projects/{quote(project, safe=':')}"
+            f"/locations/{quote(region, safe='')}"
+            f"/clusters/{quote(cluster, safe='')}"
+            f"/instances/{quote(name, safe='')}"
         )
 
         req = v1beta.GetConnectionInfoRequest(parent=parent)
@@ -204,7 +209,11 @@ class AlloyDBClient:
             tuple[str, list[str]]: tuple containing the CA certificate
                 and certificate chain for the AlloyDB instance.
         """
-        parent = f"projects/{project}/locations/{region}/clusters/{cluster}"
+        parent = (
+            f"projects/{quote(project, safe=':')}"
+            f"/locations/{quote(region, safe='')}"
+            f"/clusters/{quote(cluster, safe='')}"
+        )
         dur = duration_pb2.Duration()
         dur.seconds = 3600
         req = v1beta.GenerateClientCertificateRequest(

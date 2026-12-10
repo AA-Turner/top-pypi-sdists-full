@@ -12,9 +12,9 @@ from aikido_zen.context import UINPUT_SOURCES
 MAX_TRAVERSAL_DEPTH = 64
 
 
-def match_filter_part_in_user(user_input, filter_part, path_to_payload=None):
+def match_filter_parts_in_user(user_input, filter_parts, path_to_payload=None):
     """
-    This tries to match a filter part to a part in user input
+    This tries to match one of the filter parts to a part in user input
     """
     if not path_to_payload:
         path_to_payload = []
@@ -23,30 +23,34 @@ def match_filter_part_in_user(user_input, filter_part, path_to_payload=None):
     if isinstance(user_input, str):
         jwt = try_decode_as_jwt(user_input)
         if jwt[0]:
-            return match_filter_part_in_user(
-                jwt[1], filter_part, path_to_payload + [{"type": "jwt"}]
+            return match_filter_parts_in_user(
+                jwt[1], filter_parts, path_to_payload + [{"type": "jwt"}]
             )
 
     if is_mapping(user_input):
         filtered_input = remove_keys_that_dont_start_with_dollar_sign(user_input)
-        if is_user_operators_subset_of(filtered_input, filter_part):
-            return {
-                "match": True,
-                "pathToPayload": build_path_to_payload(path_to_payload),
-            }
+        for filter_part in filter_parts:
+            if is_user_operators_subset_of(filtered_input, filter_part):
+                return {
+                    "match": True,
+                    "pathToPayload": build_path_to_payload(path_to_payload),
+                    "payload": remove_keys_that_dont_start_with_dollar_sign(
+                        filter_part
+                    ),
+                }
         for key in user_input:
-            match = match_filter_part_in_user(
+            match = match_filter_parts_in_user(
                 user_input[key],
-                filter_part,
+                filter_parts,
                 path_to_payload + [{"type": "object", "key": key}],
             )
             if match.get("match"):
                 return match
     if isinstance(user_input, list):
         for index, value in enumerate(user_input):
-            match = match_filter_part_in_user(
+            match = match_filter_parts_in_user(
                 value,
-                filter_part,
+                filter_parts,
                 path_to_payload + [{"type": "array", "index": index}],
             )
             if match.get("match"):
@@ -76,42 +80,50 @@ def is_user_operators_subset_of(user_operators, filter_operators):
     return has_keys
 
 
-def find_filter_part_with_operators(user_input, part_of_filter):
+def collect_filter_parts_with_operators(nosql_filter):
     """
-    This looks for parts in the filter that have NSQL operators (e.g. $)
+    This collects the parts in the filter that have NoSQL operators (e.g. $)
     """
-    if is_mapping(part_of_filter):
-        obj = remove_keys_that_dont_start_with_dollar_sign(part_of_filter)
-        if len(obj) > 0:
-            result = match_filter_part_in_user(user_input, obj)
+    collected = []
+    stack = [nosql_filter]
+    visited = {}
+    while stack:
+        part_of_filter = stack.pop()
+        part_is_mapping = is_mapping(part_of_filter)
+        if not part_is_mapping and not isinstance(part_of_filter, list):
+            continue
+        if id(part_of_filter) in visited:
+            continue
+        # Keeps the object alive, so a later value can't reuse its id and be skipped.
+        visited[id(part_of_filter)] = part_of_filter
+        if part_is_mapping:
+            for key in part_of_filter:
+                if key.startswith("$"):
+                    collected.append(part_of_filter)
+                    break
+            children = list(part_of_filter.values())
+        else:
+            children = part_of_filter
+        stack.extend(reversed(children))
+    return collected
 
-            if result.get("match"):
-                return {
-                    "found": True,
-                    "pathToPayload": result.get("pathToPayload"),
-                    "payload": obj,
-                }
-        for key in part_of_filter:
-            result = find_filter_part_with_operators(user_input, part_of_filter[key])
 
-            if result.get("found"):
-                return {
-                    "found": True,
-                    "pathToPayload": result.get("pathToPayload"),
-                    "payload": result.get("payload"),
-                }
-
-    if isinstance(part_of_filter, list):
-        for val in part_of_filter:
-            result = find_filter_part_with_operators(user_input, val)
-            if result.get("found"):
-                return {
-                    "found": True,
-                    "pathToPayload": result.get("pathToPayload"),
-                    "payload": result.get("payload"),
-                }
-
-    return {"found": False}
+def has_user_operators(user_input, depth=0):
+    if depth >= MAX_TRAVERSAL_DEPTH:
+        return False
+    if isinstance(user_input, str):
+        jwt = try_decode_as_jwt(user_input)
+        return jwt[0] and has_user_operators(jwt[1], depth + 1)
+    if is_mapping(user_input):
+        for key, value in user_input.items():
+            if key.startswith("$") or has_user_operators(value, depth + 1):
+                return True
+        return False
+    if isinstance(user_input, list):
+        for value in user_input:
+            if has_user_operators(value, depth + 1):
+                return True
+    return False
 
 
 def detect_nosql_injection(request, nosql_filter):
@@ -121,14 +133,15 @@ def detect_nosql_injection(request, nosql_filter):
     """
     if not is_mapping(nosql_filter) and not isinstance(nosql_filter, list):
         return {}
+    filter_parts = collect_filter_parts_with_operators(nosql_filter)
+    if not filter_parts:
+        return {}
 
     for source in UINPUT_SOURCES:
-        if hasattr(request, source):
-            result = find_filter_part_with_operators(
-                getattr(request, source), nosql_filter
-            )
+        if hasattr(request, source) and has_user_operators(getattr(request, source)):
+            result = match_filter_parts_in_user(getattr(request, source), filter_parts)
 
-            if result.get("found"):
+            if result.get("match"):
                 return {
                     "injection": True,
                     "source": source,

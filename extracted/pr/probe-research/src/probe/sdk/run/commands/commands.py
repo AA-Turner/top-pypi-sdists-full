@@ -371,8 +371,11 @@ class RunCommandsMixin:
         if kind == CommandKind.CONFIG.value:
             values = dict(args.get("values") or {})
             returned = handler(values)
-            # Asked for by a person: a change, never a surprise to warn about.
-            self.update_config(values, allow_val_change=True)
+            from probe.sdk.guard import raise_to_caller
+
+            # Asked for by a person: a change, never a surprise to warn about. A failure answers it `refused`.
+            with raise_to_caller("a config command"):
+                self.update_config(values, allow_val_change=True)
             return returned if returned is not None else {"applied": sorted(values)}
         if kind == CommandKind.CUSTOM.value:
             return handler(dict(args.get("payload") or {}))

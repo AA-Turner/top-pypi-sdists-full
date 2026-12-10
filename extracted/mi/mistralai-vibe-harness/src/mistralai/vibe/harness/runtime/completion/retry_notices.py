@@ -11,7 +11,7 @@ later attempt answers, and when the call ends.
 import asyncio
 import time
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -61,7 +61,12 @@ class ModelCallRetryNotices:
         self.closed = False
 
     async def announce(
-        self, *, category: RetryCategory, detail: str, delay_seconds: float
+        self,
+        *,
+        category: RetryCategory,
+        detail: str,
+        delay_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
     ) -> float:
         """Report the next retry of the call, `delay_seconds` from now.
 
@@ -74,7 +79,7 @@ class ModelCallRetryNotices:
         await self._finish_started_clear()
         self._retries += 1
         self._showing = True
-        reported_at = time.monotonic()
+        reported_at = clock()
         await self._report(
             ModelCallRetry(
                 category=category,
@@ -83,7 +88,7 @@ class ModelCallRetryNotices:
                 retry_attempt=self._retries,
             )
         )
-        return max(0.0, delay_seconds - (time.monotonic() - reported_at))
+        return max(0.0, delay_seconds - (clock() - reported_at))
 
     def start_clear(self) -> None:
         """Start reporting that no retry is pending, without waiting for the report.

@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.migration_agent_conversation_move_state import MigrationAgentConversationMoveState
 from ..models.migration_agent_conversation_opened_by import MigrationAgentConversationOpenedBy
 
 if TYPE_CHECKING:
@@ -25,6 +26,8 @@ class MigrationAgentConversationDetail:
         title (str): Your own opening words, trimmed — never a generated summary.
         opened_by (MigrationAgentConversationOpenedBy):
         site_id (None | UUID):
+        move_state (MigrationAgentConversationMoveState): Where the move stands, from the agent's successful actions,
+            never its words.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         turns (list[MigrationAgentTurn]):
@@ -34,6 +37,7 @@ class MigrationAgentConversationDetail:
     title: str
     opened_by: MigrationAgentConversationOpenedBy
     site_id: None | UUID
+    move_state: MigrationAgentConversationMoveState
     created_at: datetime.datetime
     updated_at: datetime.datetime
     turns: list[MigrationAgentTurn]
@@ -52,6 +56,8 @@ class MigrationAgentConversationDetail:
         else:
             site_id = self.site_id
 
+        move_state = self.move_state.value
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -69,6 +75,7 @@ class MigrationAgentConversationDetail:
                 "title": title,
                 "opened_by": opened_by,
                 "site_id": site_id,
+                "move_state": move_state,
                 "created_at": created_at,
                 "updated_at": updated_at,
                 "turns": turns,
@@ -103,6 +110,8 @@ class MigrationAgentConversationDetail:
 
         site_id = _parse_site_id(d.pop("site_id"))
 
+        move_state = MigrationAgentConversationMoveState(d.pop("move_state"))
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
@@ -119,6 +128,7 @@ class MigrationAgentConversationDetail:
             title=title,
             opened_by=opened_by,
             site_id=site_id,
+            move_state=move_state,
             created_at=created_at,
             updated_at=updated_at,
             turns=turns,

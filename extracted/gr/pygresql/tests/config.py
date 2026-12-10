@@ -1,5 +1,6 @@
 #!/usr/bin/python
 
+from contextlib import suppress
 from os import environ
 
 # We need a database to test against.
@@ -16,6 +17,10 @@ from os import environ
 
 get = environ.get
 
+# The tests connect without SSL, unless PGSSLMODE is set otherwise.
+# The tests of the SSL attributes request SSL explicitly.
+environ.setdefault('PGSSLMODE', 'disable')
+
 dbname = get('PYGRESQL_DB', get('PGDATABASE', 'test'))
 dbhost = get('PYGRESQL_HOST', get('PGHOST', 'localhost'))
 dbport = int(get('PYGRESQL_PORT', get('PGPORT', 5432)))
@@ -23,9 +28,7 @@ dbuser = get('PYGRESQL_USER', get('PGUSER'))
 dbpasswd = get('PYGRESQL_PASSWD', get('PGPASSWORD'))
 
 try:
-    from .LOCAL_PyGreSQL import *  # type: ignore  # noqa
+    from .LOCAL_PyGreSQL import *  # type: ignore[import-not-found]  # noqa: F403
 except (ImportError, ValueError):
-    try:  # noqa
-        from LOCAL_PyGreSQL import *  # type: ignore  # noqa
-    except ImportError:
-        pass
+    with suppress(ImportError):
+        from LOCAL_PyGreSQL import *  # type: ignore[import-not-found]  # noqa: F403

@@ -17,8 +17,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -27,11 +28,14 @@ class UpdateExternalLocation(BaseModel):
     UpdateExternalLocation
     """ # noqa: E501
     url: Optional[StrictStr] = Field(default=None, description="Path URL of the external location.")
-    credential_name: Optional[StrictStr] = Field(default=None, description="Name of the storage credential used with this location.")
+    credential_name: Optional[StrictStr] = Field(default=None, description="Name of the storage credential used with this location. Setting it on an external location whose credential was force-deleted repairs the location.")
+    endpoint: Optional[Annotated[str, Field(strict=True, max_length=2048)]] = Field(default=None, description="S3 API endpoint of the S3-compatible storage an external location is on, in the form `http[s]://host[:port]`, for example `https://minio.example.com:9000`. It has at most 2048 characters, and no path (not even a trailing `/`), user info, query or fragment; other values fail with `INVALID_ARGUMENT`. Stored, returned and vended with the scheme and host in lowercase. A location has an endpoint exactly when it is on S3-compatible storage: creating a location with an `s3_compatible_access_key` credential requires one, and any other location is refused one. A location keeps its endpoint when its credential is force-deleted, and an update that leaves it out keeps the stored one (see `updateExternalLocation`, also for when changing it needs `force`). Credential vending returns it in `external_location_settings`, with the region and addressing style engines need to reach the storage. ")
+    path_style_access: Optional[StrictBool] = Field(default=None, description="Whether requests to the location's `endpoint` name the bucket in the path rather than in the host name, as described for `S3PathStyleAccess`. Allowed only on a location that has a stored `endpoint`; otherwise the request fails with `INVALID_ARGUMENT`. Left out, the stored value is kept. Setting it to false needs a bucket name that is a host name label, as for a create. ")
     comment: Optional[StrictStr] = Field(default=None, description="User-provided free-form text description.")
-    owner: Optional[StrictStr] = Field(default=None, description="The owner of the external location.")
+    owner: Optional[StrictStr] = Field(default=None, description="Username of the new owner. The user must already exist.")
     new_name: Optional[StrictStr] = Field(default=None, description="New name for the external location.")
-    __properties: ClassVar[List[str]] = ["url", "credential_name", "comment", "owner", "new_name"]
+    force: Optional[StrictBool] = Field(default=None, description="Force a change of the url, endpoint or path_style_access even if the external location is in use.")
+    __properties: ClassVar[List[str]] = ["url", "credential_name", "endpoint", "path_style_access", "comment", "owner", "new_name", "force"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -86,9 +90,12 @@ class UpdateExternalLocation(BaseModel):
         _obj = cls.model_validate({
             "url": obj.get("url"),
             "credential_name": obj.get("credential_name"),
+            "endpoint": obj.get("endpoint"),
+            "path_style_access": obj.get("path_style_access"),
             "comment": obj.get("comment"),
             "owner": obj.get("owner"),
-            "new_name": obj.get("new_name")
+            "new_name": obj.get("new_name"),
+            "force": obj.get("force")
         })
         return _obj
 

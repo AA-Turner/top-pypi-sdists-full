@@ -43,6 +43,7 @@ from ._named_pin_type_declaration import named_pin_type as named_pin_type
 from ._number_range import NumberRange as NumberRange
 from ._pin_annotations import FrameRate as FrameRate
 from ._pin_annotations import FrameRateFromInput as FrameRateFromInput
+from ._pin_annotations import FinishOff as FinishOff
 from ._pin_annotations import NumberStep as NumberStep
 from ._pin_annotations import NumberUnit as NumberUnit
 from ._pin_annotations import PinControl as PinControl
@@ -92,6 +93,7 @@ from ._built_in_nodes import TensorToAudio as TensorToAudio
 from ._built_in_nodes import TensorToTexture as TensorToTexture
 from ._built_in_nodes import TextureFormatConvert as TextureFormatConvert
 from ._built_in_nodes import TextureToTensor as TextureToTensor
+from ._gpu_kernel_request_protocol import GraphicsKernelRequest as GraphicsKernelRequest
 from ._gpu_protocols import AccelerationStructureHandle as AccelerationStructureHandle
 from ._gpu_protocols import ComputeKernel as ComputeKernel
 from ._gpu_protocols import GeometryBuffer as GeometryBuffer
@@ -218,6 +220,7 @@ __all__ = [
     "GpuSurfaceHandle",
     "GraphicsDrawBatch",
     "GraphicsKernel",
+    "GraphicsKernelRequest",
     "IOSurfaceMachPortExport",
     "TextureToWrite",
     "IntegerToBoolean",
@@ -251,6 +254,7 @@ __all__ = [
     "NumberRange",
     "FrameRate",
     "FrameRateFromInput",
+    "FinishOff",
     "NumberStep",
     "NumberUnit",
     "PinControl",

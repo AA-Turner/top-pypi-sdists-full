@@ -11,7 +11,6 @@ from ..enums.schedule_resource_type import ScheduleResourceType
 from ..models.schedule import Schedule
 from ..models.stage_list import StageList
 from ..models.stage import Stage
-from ..enums.status import Status
 from ..models.project import Project
 
 T = TypeVar('T')
@@ -62,6 +61,47 @@ class Projects(Service):
 
         return self._parse_response(response, model=AddonList)
 
+    def create_ldap_addon(
+        self,
+        project_id: str,
+    ) -> Addon:
+        """
+        Create an LDAP addon for a project. It lets the project, and its environments, sign users in with an LDAP directory.
+
+        Parameters
+        ----------
+        project_id : str
+            Project ID
+        Returns
+        -------
+        Addon
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/projects/{projectId}/addons/ldap'
+        api_params = {}
+        if project_id is None or project_id == '':
+            raise AppwriteException('Missing required parameter: "project_id"')
+        api_path = api_path.replace('{projectId}', self._encode_path(project_id))
+
+        response = self.client.call(
+            'post',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'content-type': 'application/json',
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return self._parse_response(response, model=Addon)
+
     def create_premium_geo_db_addon(
         self,
         project_id: str,
@@ -85,6 +125,47 @@ class Projects(Service):
         """
 
         api_path = '/projects/{projectId}/addons/premium-geo-db'
+        api_params = {}
+        if project_id is None or project_id == '':
+            raise AppwriteException('Missing required parameter: "project_id"')
+        api_path = api_path.replace('{projectId}', self._encode_path(project_id))
+
+        response = self.client.call(
+            'post',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'content-type': 'application/json',
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return self._parse_response(response, model=Addon)
+
+    def create_sso_addon(
+        self,
+        project_id: str,
+    ) -> Addon:
+        """
+        Create a Single sign-on addon for a project. It lets the teams of the project, and of its environments, set up single sign-on.
+
+        Parameters
+        ----------
+        project_id : str
+            Project ID
+        Returns
+        -------
+        Addon
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/projects/{projectId}/addons/sso'
         api_params = {}
         if project_id is None or project_id == '':
             raise AppwriteException('Missing required parameter: "project_id"')
@@ -288,47 +369,6 @@ class Projects(Service):
         )
 
         return self._parse_response(response, model=AddonPrice)
-
-    def update_console_access(
-        self,
-        project_id: str,
-    ) -> Dict[str, Any]:
-        """
-        Record console access to a project. This endpoint updates the last accessed timestamp for the project to track console activity.
-
-        Parameters
-        ----------
-        project_id : str
-            Project ID
-        Returns
-        -------
-        Dict[str, Any]
-            API response as a dictionary
-
-        Raises
-        ------
-        AppwriteException
-            If API request fails
-        """
-
-        api_path = '/projects/{projectId}/console-access'
-        api_params = {}
-        if project_id is None or project_id == '':
-            raise AppwriteException('Missing required parameter: "project_id"')
-        api_path = api_path.replace('{projectId}', self._encode_path(project_id))
-
-        response = self.client.call(
-            'patch',
-            api_path,
-            {
-                'X-Appwrite-Project': self.client.get_config('project'),
-                'content-type': 'application/json',
-                'accept': 'application/json',
-            },
-            api_params,
-        )
-
-        return response
 
     def list_schedules(
         self,
@@ -590,53 +630,6 @@ class Projects(Service):
         )
 
         return self._parse_response(response, model=Stage)
-
-    def update_status(
-        self,
-        project_id: str,
-        status: Status,
-    ) -> Dict[str, Any]:
-        """
-        Update the status of a project. Can be used to archive/restore projects, and to restore paused projects. When restoring a paused project, the console fingerprint header must be provided and the project must not be blocked for any reason other than inactivity.
-
-        Parameters
-        ----------
-        project_id : str
-            Project ID
-        status : Status
-            New status for the project
-        Returns
-        -------
-        Dict[str, Any]
-            API response as a dictionary
-
-        Raises
-        ------
-        AppwriteException
-            If API request fails
-        """
-
-        api_path = '/projects/{projectId}/status'
-        api_params = {}
-        if project_id is None or project_id == '':
-            raise AppwriteException('Missing required parameter: "project_id"')
-        if status is None:
-            raise AppwriteException('Missing required parameter: "status"')
-        api_path = api_path.replace('{projectId}', self._encode_path(project_id))
-        api_params['status'] = self._normalize_value(status)
-
-        response = self.client.call(
-            'patch',
-            api_path,
-            {
-                'X-Appwrite-Project': self.client.get_config('project'),
-                'content-type': 'application/json',
-                'accept': 'application/json',
-            },
-            api_params,
-        )
-
-        return response
 
     def update_team(
         self,

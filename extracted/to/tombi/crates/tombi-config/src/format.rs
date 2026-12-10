@@ -103,6 +103,29 @@ pub struct FormatRules {
     #[cfg_attr(feature = "jsonschema", schemars(default = "BlankLinesLimit::default"))]
     pub group_blank_lines_limit: Option<BlankLinesLimit>,
 
+    /// # Multi-line string indentation
+    ///
+    /// Indent multi-line basic strings using the configured indentation style
+    /// and width. The formatter adds line continuations to LF strings that
+    /// have no value-bearing leading whitespace. For other strings, it
+    /// indents existing continuation lines.
+    ///
+    /// ```toml
+    /// # BEFORE
+    /// message = """
+    /// Hello, world!
+    ///
+    /// """
+    ///
+    /// # AFTER (`indent-multiline-strings = true`)
+    /// message = """\
+    ///   Hello, world!\n\
+    ///   \n\
+    ///   """
+    /// ```
+    #[cfg_attr(feature = "jsonschema", schemars(default = "bool::default"))]
+    pub indent_multiline_strings: Option<bool>,
+
     /// # The style of indentation
     ///
     /// Whether to use spaces or tabs for indentation.
@@ -318,6 +341,9 @@ impl FormatRules {
             group_blank_lines_limit: override_rules
                 .group_blank_lines_limit
                 .or(self.group_blank_lines_limit),
+            indent_multiline_strings: override_rules
+                .indent_multiline_strings
+                .or(self.indent_multiline_strings),
             indent_style: override_rules.indent_style.or(self.indent_style),
             indent_sub_tables: override_rules.indent_sub_tables.or(self.indent_sub_tables),
             indent_table_key_value_pairs: override_rules

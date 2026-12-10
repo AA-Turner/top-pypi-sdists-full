@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..models.get_lead_store_share_outbound_status_response_200_rows_item_state import (
     GetLeadStoreShareOutboundStatusResponse200RowsItemState,
 )
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="GetLeadStoreShareOutboundStatusResponse200RowsItem")
 
@@ -24,6 +25,13 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
         not_before (datetime.datetime | None):
         message_id (str):
         at (datetime.datetime):
+        step (int | Unset): `zh_market` only, once sent: the last step sent (1-based).
+        mailbox (str | Unset): `zh_market` only: the box that sent the last step.
+        step_message_id (str | Unset): `zh_market` only: the Message-ID of the last step sent.
+        reply_subject (str | Unset): Present once a reply is heard: the reply's subject.
+        reply_text (str | Unset): Present once a reply is heard: its plain text (at most 20,000 characters), for the
+            caller's staff thread.
+        reply_message_id (str | Unset): Present once a reply is heard: the reply's own Message-ID.
     """
 
     request_id: str
@@ -32,6 +40,12 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
     not_before: datetime.datetime | None
     message_id: str
     at: datetime.datetime
+    step: int | Unset = UNSET
+    mailbox: str | Unset = UNSET
+    step_message_id: str | Unset = UNSET
+    reply_subject: str | Unset = UNSET
+    reply_text: str | Unset = UNSET
+    reply_message_id: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +65,18 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         at = self.at.isoformat()
 
+        step = self.step
+
+        mailbox = self.mailbox
+
+        step_message_id = self.step_message_id
+
+        reply_subject = self.reply_subject
+
+        reply_text = self.reply_text
+
+        reply_message_id = self.reply_message_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,6 +89,18 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
                 "at": at,
             }
         )
+        if step is not UNSET:
+            field_dict["step"] = step
+        if mailbox is not UNSET:
+            field_dict["mailbox"] = mailbox
+        if step_message_id is not UNSET:
+            field_dict["step_message_id"] = step_message_id
+        if reply_subject is not UNSET:
+            field_dict["reply_subject"] = reply_subject
+        if reply_text is not UNSET:
+            field_dict["reply_text"] = reply_text
+        if reply_message_id is not UNSET:
+            field_dict["reply_message_id"] = reply_message_id
 
         return field_dict
 
@@ -94,6 +132,18 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         at = datetime.datetime.fromisoformat(d.pop("at"))
 
+        step = d.pop("step", UNSET)
+
+        mailbox = d.pop("mailbox", UNSET)
+
+        step_message_id = d.pop("step_message_id", UNSET)
+
+        reply_subject = d.pop("reply_subject", UNSET)
+
+        reply_text = d.pop("reply_text", UNSET)
+
+        reply_message_id = d.pop("reply_message_id", UNSET)
+
         get_lead_store_share_outbound_status_response_200_rows_item = cls(
             request_id=request_id,
             state=state,
@@ -101,6 +151,12 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             not_before=not_before,
             message_id=message_id,
             at=at,
+            step=step,
+            mailbox=mailbox,
+            step_message_id=step_message_id,
+            reply_subject=reply_subject,
+            reply_text=reply_text,
+            reply_message_id=reply_message_id,
         )
 
         get_lead_store_share_outbound_status_response_200_rows_item.additional_properties = d

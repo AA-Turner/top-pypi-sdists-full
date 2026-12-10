@@ -209,6 +209,13 @@ def split_selector(ref: str) -> tuple[str, str]:
     return ref, "slug"
 
 
+def get_run_id(ref: str) -> str | None:
+    """The run id ``ref`` spells (`id:<uuid>` or a bare uuid, any spelling), canonical as the SDK stamps it, with no
+    lookup; None for a petname or `name:`."""
+    bare, how = split_selector(ref)
+    return str(UUID(bare)) if (how == "id" or bare == ref) and is_uuid(bare) else None
+
+
 def run_path_ref(ref: str) -> str:
     """A run ref for ``GET /v1/runs/{run_ref}``, which takes a bare id or petname: ``id:<uuid>`` is
     stripped so the uniform spelling reads the run too (a server before it 404s on the prefix).

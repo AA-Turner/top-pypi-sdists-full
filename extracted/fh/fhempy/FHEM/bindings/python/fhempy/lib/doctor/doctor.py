@@ -22,7 +22,7 @@ import time
 
 from .. import fhem, generic, utils
 from ..core import notify
-from . import checks, history
+from . import checks, events, history
 
 CHECK_INTERVAL = 3600
 GLOBAL_DELAY = 5
@@ -53,6 +53,8 @@ LEVELS = ("error", "warning", "info")
 # errors listed in the notification
 NOTIFY_TITLES = 5
 HISTORY_SAVE_DELAY = 60
+# log messages remembered as read
+MAX_LOG_READ = 500
 
 
 def decode(token):
@@ -77,6 +79,9 @@ class doctor(generic.FhemModule):
         # marked as read: hidden while the problem lasts, shown again when it
         # is gone and comes back (log entries: when the message comes again)
         self.read = set()
+        # log messages marked as read: {log id: time of the last line read},
+        # lines up to then aren't counted again (log file read at start)
+        self.log_read = {}
         self.log_groups = {}
         self.findings = []
         # error ids of the last notification (None: not sent since start)
@@ -85,6 +90,7 @@ class doctor(generic.FhemModule):
         self._history_task = None
         self.checked = None
         self.logfile = ""
+        self.editor = ""
         self.version = 0
         self._global_task = None
         # devices of the last check and names changed since (global events)
@@ -93,6 +99,13 @@ class doctor(generic.FhemModule):
         self._stopping = False
         self._lock = asyncio.Lock()
         self._log_lock = asyncio.Lock()
+        # event diet: counts of the last 24 hours (one per hour), the last
+        # evaluation and the devices changed by it (old attributes)
+        self.event_buckets = []
+        self.event_report = None
+        self.event_applied = {}
+        self._events_lock = asyncio.Lock()
+        self._event_task = None
 
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
@@ -113,12 +126,24 @@ class doctor(generic.FhemModule):
                     "entries when the message appears again)."
                 },
                 "unread_all": {"help": "Shows the findings marked as read again."},
+                "events_measure": {
+                    "help": "Evaluates the events counted so far now (top "
+                    "list, readings which repeat the same value)."
+                },
+                "delete": {
+                    "args": ["name"],
+                    "help": "Deletes a device or rule which is unused for "
+                    "months (only those listed as unused, see attr "
+                    "unused_days). Save afterwards to keep it deleted.",
+                },
                 "fix": {
                     "args": ["id"],
                     "text": True,
                     "help": "Runs the fix of a finding: save (unsaved changes), "
                     "motd (hide the security notice), log:... (forget a log "
-                    "message until it comes again).",
+                    "message until it comes again), events:<device> or "
+                    "events:all (event-on-change-reading for the readings "
+                    "no rule uses), events_undo:<device> or events_undo:all.",
                 },
             }
         )
@@ -131,6 +156,15 @@ class doctor(generic.FhemModule):
                     "options": "hour,day",
                     "help": "Errors and warnings per hour (last 48 hours) or "
                     "per day (last 30 days) as JSON.",
+                },
+                "history_of": {
+                    "args": ["unit", "id"],
+                    "help": "Like history, with the count of one log message "
+                    "(id log:... from get findings) as k.",
+                },
+                "events": {
+                    "args": [],
+                    "help": "Top list of the events of the last 24 hours as " "JSON.",
                 },
                 "history_detail": {
                     "args": ["unit", "key"],
@@ -147,6 +181,13 @@ class doctor(generic.FhemModule):
                     "help": "A device which didn't report for this many days "
                     "is shown as quiet.",
                 },
+                "unused_days": {
+                    "default": "90",
+                    "format": "int",
+                    "help": "A device or rule without any new reading for "
+                    "this many days is listed as unused and can be deleted "
+                    "from the list (0: off).",
+                },
                 "read_log": {
                     "default": "1",
                     "options": "0,1",
@@ -157,6 +198,12 @@ class doctor(generic.FhemModule):
                     "default": "",
                     "options": ",DE,EN",
                     "help": "Language, default from attr global language.",
+                },
+                "event_stats": {
+                    "default": "1",
+                    "options": "0,1",
+                    "help": "1: FHEM counts the events of all devices (top "
+                    "list, readings which repeat the same value).",
                 },
             }
         )
@@ -174,6 +221,7 @@ class doctor(generic.FhemModule):
         self._stopping = True
         for name in ("global", self.hash["NAME"]):
             fhem.unregister_event_listener(name, self.handle_event)
+        await self.event_stats(0)
         await self.log_hook(False)
         await self.save_history()
         await super().Undefine(hash)
@@ -215,7 +263,23 @@ class doctor(generic.FhemModule):
         data = self._read_json(self.data_path())
         self.ignored = {str(i) for i in data.get("ignored", [])}
         self.read = {str(i) for i in data.get("read", [])}
+        log_read = data.get("log_read")
+        self.log_read = (
+            {str(k): str(v) for k, v in log_read.items()}
+            if isinstance(log_read, dict)
+            else {}
+        )
         self.history = history.clean(self._read_json(self.history_path()))
+        applied = data.get("event_applied")
+        self.event_applied = applied if isinstance(applied, dict) else {}
+        stored = self._read_json(self.events_path())
+        buckets = stored.get("buckets")
+        self.event_buckets = buckets if isinstance(buckets, list) else []
+        report = stored.get("report")
+        self.event_report = report if isinstance(report, dict) else None
+
+    def events_path(self):
+        return self.data_path()[: -len(".json")] + "_events.json"
 
     def history_path(self):
         return self.data_path()[: -len(".json")] + "_history.json"
@@ -230,7 +294,12 @@ class doctor(generic.FhemModule):
 
     async def save(self):
         text = json.dumps(
-            {"ignored": sorted(self.ignored), "read": sorted(self.read)},
+            {
+                "ignored": sorted(self.ignored),
+                "read": sorted(self.read),
+                "log_read": self.log_read,
+                "event_applied": self.event_applied,
+            },
             ensure_ascii=False,
         )
         await utils.run_blocking(functools.partial(self._write, text))
@@ -267,6 +336,7 @@ class doctor(generic.FhemModule):
             await self.add_log(await self.log_tail())
         await self.check()
         self.create_async_task(self.check_loop, restart=True)
+        self._event_task = self.create_async_task(self.event_loop, restart=True)
 
     async def check_loop(self):
         while not self._stopping:
@@ -345,7 +415,9 @@ class doctor(generic.FhemModule):
             before = set(groups)
             copy = {key: dict(group) for key, group in groups.items()}
             result, entries = await utils.run_blocking(
-                functools.partial(checks.group_log_lines, lines, copy)
+                functools.partial(
+                    checks.group_log_lines, lines, copy, dict(self.log_read)
+                )
             )
             if history.add_log(self.history, entries):
                 self.history_changed()
@@ -389,6 +461,247 @@ class doctor(generic.FhemModule):
         changed, self._changed = self._changed, set()
         await self.check(changed)
 
+    # --- event diet ---------------------------------------------------------
+
+    async def event_stats(self, seconds):
+        """FHEM counts the events of all devices for seconds (0: stop).
+        False if the FHEM modules are too old."""
+        name = fhem.perlString(self.hash["NAME"])
+        cmd = (
+            "defined(&fhempy_setEventStats) ? "
+            f"(fhempy_setEventStats({name}, {int(seconds)}) // 'ok') : 'old'"
+        )
+        result = await fhem.sendCommandHash(self.hash, cmd)
+        return str(result) == "ok"
+
+    def event_stats_on(self):
+        return str(getattr(self, "_attr_event_stats", "1")) == "1"
+
+    async def event_loop(self):
+        """counts are collected every hour, the first look after FIRST_DELAY"""
+        if not self.event_stats_on():
+            await self.event_stats(0)
+            return
+        if not await self.event_stats(events.STATS_ALIVE):
+            self.logger.info("FHEM modules too old for the event top list")
+            return
+        await asyncio.sleep(events.FIRST_DELAY)
+        await self.evaluate_events(reset=False)
+        await asyncio.sleep(events.COLLECT_INTERVAL - events.FIRST_DELAY)
+        while not self._stopping:
+            await self.evaluate_events(reset=True)
+            await asyncio.sleep(events.COLLECT_INTERVAL)
+
+    async def set_attr_event_stats(self, hash):
+        if self._stopping or self.checked is None:
+            return
+        if self._event_task is not None:
+            self._event_task.cancel()
+        self._event_task = self.create_async_task(self.event_loop, restart=True)
+
+    async def read_event_counts(self, reset):
+        name = fhem.perlString(self.hash["NAME"])
+        cmd = (
+            "defined(&fhempy_eventStats) ? "
+            f"to_json(fhempy_eventStats({name}, {1 if reset else 0}) // {{}}) : '{{}}'"
+        )
+        return self._json(await fhem.sendCommandHash(self.hash, cmd), {})
+
+    async def fetch_event_users(self, names):
+        if not names:
+            return {"devices": {}, "users": {}}
+        cmd = (
+            "defined(&fhempy_eventUsers) ? to_json(fhempy_eventUsers("
+            + fhem.perlString(",".join(names))
+            + ")) : '{}'"
+        )
+        data = self._json(await fhem.sendCommandHash(self.hash, cmd), {})
+        return {
+            "devices": data.get("devices") or {},
+            "users": data.get("users") or {},
+        }
+
+    async def evaluate_events(self, reset):
+        """the counts of the last 24 hours -> top list and readings which can
+        leave out repeated events, checked against the rules"""
+        async with self._events_lock:
+            if self.event_stats_on():
+                # renewed every hour, FHEM stops by itself without fhempy
+                await self.event_stats(events.STATS_ALIVE)
+            counts = await self.read_event_counts(reset)
+            now = datetime.datetime.now()
+            if reset:
+                events.add_bucket(self.event_buckets, counts, now)
+                total = events.aggregate(self.event_buckets)
+            else:
+                total = events.aggregate(self.event_buckets, counts)
+            infos = dict(self._devices or {})
+            self.mark_tools(infos)
+            found = events.candidates(total, infos)[: events.MAX_DEVICES]
+            top = events.top_readings(total)
+            names = sorted({c["name"] for c in found} | {row[0] for row in top})
+            data = await self.fetch_event_users(names)
+            checked = {}
+            for name in names:
+                device = data["devices"].get(name)
+                if device is None:
+                    continue
+                readings = sorted(device.get("readings") or {})
+                checked[name] = events.check_device(device, readings, data["users"])
+            devices = []
+            for c in found:
+                if c["name"] not in checked:
+                    continue
+                result = checked[c["name"]]
+                offered = set(c["readings"])
+                devices.append(
+                    dict(
+                        c,
+                        safe=[r for r in result["safe"] if r in offered],
+                        risky={
+                            r: u for r, u in result["risky"].items() if r in offered
+                        },
+                        logged=result["logged"],
+                        listens=result["listens"],
+                    )
+                )
+            factor = 3600.0 / total["seconds"] if total["seconds"] else 0
+            rows = []
+            for name, reading, count, repeated in top:
+                status, used = events.reading_status(
+                    name, reading, count, repeated, factor, checked, self.event_applied
+                )
+                rows.append(
+                    {
+                        "device": name,
+                        "label": (infos.get(name) or {}).get("alias") or name,
+                        "reading": reading,
+                        "events": count,
+                        "repeated": repeated,
+                        "status": status,
+                        "used_by": used,
+                    }
+                )
+            self.event_report = {
+                "measured": now.isoformat(timespec="seconds"),
+                "seconds": total["seconds"],
+                "total": sum(
+                    c[0] for r in total["devices"].values() for c in r.values()
+                ),
+                "total_per_hour": events.total_per_hour(total),
+                "devices": devices,
+                "top": rows,
+            }
+            await self.save_events()
+        await self.check()
+
+    async def save_events(self):
+        text = json.dumps(
+            {"buckets": self.event_buckets, "report": self.event_report},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        await utils.run_blocking(
+            functools.partial(self._write, text, self.events_path())
+        )
+
+    async def set_attr_quietly(self, name, attr, value):
+        if value:
+            cmd = f"CommandAttr(undef, {fhem.perlString(f'{name} {attr} {value}')})"
+        else:
+            cmd = f"CommandDeleteAttr(undef, {fhem.perlString(f'{name} {attr}')})"
+        return str(await fhem.sendCommandHash(self.hash, cmd) or "").strip()
+
+    async def apply_events(self, names):
+        """event-on-change-reading for the readings no rule uses, checked
+        right before against FHEM; the old attributes are kept for undo"""
+        report = self.event_report or {}
+        wanted = {d["name"]: d for d in report.get("devices", [])}
+        names = [n for n in names if n in wanted and n not in self.event_applied]
+        if not names:
+            return "nothing to change"
+        data = await self.fetch_event_users(names)
+        errors = []
+        for name in names:
+            device = data["devices"].get(name)
+            if device is None:
+                continue
+            result = events.check_device(
+                device, list(wanted[name]["readings"]), data["users"]
+            )
+            eocr, eour = device.get("eocr", ""), device.get("eour", "")
+            plan = events.plan_attrs(eocr, eour, result["safe"])
+            if plan is None:
+                continue
+            new_eocr, new_eour = plan
+            error = await self.set_attr_quietly(
+                name, "event-on-change-reading", new_eocr
+            )
+            if not error and new_eour != eour:
+                error = await self.set_attr_quietly(
+                    name, "event-on-update-reading", new_eour
+                )
+            if error:
+                errors.append(f"{name}: {error}")
+                await self.set_attr_quietly(name, "event-on-change-reading", eocr)
+                continue
+            self.event_applied[name] = {
+                "eocr": eocr,
+                "eour": eour,
+                "readings": result["safe"],
+                "time": events.now_text(),
+            }
+            self.logger.info(
+                f"{name}: event-on-change-reading for {', '.join(result['safe'])}"
+            )
+        await self.save()
+        await self.check(names)
+        return "\n".join(errors)
+
+    async def undo_events(self, names):
+        errors = []
+        for name in names:
+            old = self.event_applied.pop(name, None)
+            if old is None:
+                continue
+            for attr, key in (
+                ("event-on-change-reading", "eocr"),
+                ("event-on-update-reading", "eour"),
+            ):
+                error = await self.set_attr_quietly(name, attr, old.get(key, ""))
+                if error:
+                    errors.append(f"{name}: {error}")
+        await self.save()
+        await self.check(names)
+        return "\n".join(errors)
+
+    async def get_events(self, hash, params):
+        lang = await self.language()
+        report = self.event_report or {}
+        rows = [
+            (
+                dict(r, status="applied")
+                if r["device"] in self.event_applied
+                and r["reading"] in self.event_applied[r["device"]].get("readings", [])
+                else r
+            )
+            for r in report.get("top", [])
+        ]
+        return dumps(
+            {
+                "lang": lang,
+                "on": self.event_stats_on(),
+                "measured": report.get("measured", ""),
+                "seconds": report.get("seconds", 0),
+                "total": report.get("total", 0),
+                "top": rows,
+            }
+        )
+
+    async def set_events_measure(self, hash, params):
+        await self.evaluate_events(reset=False)
+        return ""
+
     # --- checks -------------------------------------------------------------
 
     def _json(self, answer, default):
@@ -403,6 +716,7 @@ class doctor(generic.FhemModule):
         wanted = set(checks.BATTERY_READINGS) | set(checks.REACH_READINGS)
         wanted |= {"error"}
         names = ",".join(fhem.perlString(r) for r in sorted(wanted))
+        reach = ",".join(fhem.perlString(r) for r in sorted(checks.REACH_READINGS))
         if devices is None:
             selection = "(keys %defs)"
         else:
@@ -411,16 +725,18 @@ class doctor(generic.FhemModule):
             selection = "(@{[" + ",".join(fhem.perlString(d) for d in devices) + "]})"
         cmd = (
             "my %w = map { $_ => 1 } (" + names + "); my %r;"
+            " my %x = map { $_ => 1 } (" + reach + ");"
             " foreach my $d " + selection + " { my $h = $defs{$d};"
             " next if (!$h || $h->{TEMPORARY} || defined($h->{SNIPPET}));"
-            " my (%rd, $last); $last = '';"
+            " my (%rd, $last, $other); $last = ''; $other = '';"
             " foreach my $k (keys %{$h->{READINGS} // {}}) { next if ($k =~ /^\\./);"
             " my $t = $h->{READINGS}{$k}{TIME} // ''; $last = $t if ($t gt $last);"
+            " $other = $t if (!$x{$k} && $t gt $other);"
             " $rd{$k} = $h->{READINGS}{$k}{VAL} if ($w{$k}) }"
             " $r{$d} = {NAME => $d, TYPE => $h->{TYPE},"
             " FHEMPYTYPE => ($h->{FHEMPYTYPE} // ''), STATE => ($h->{STATE} // ''),"
             " alias => AttrVal($d, 'alias', ''), disable => AttrVal($d, 'disable', 0),"
-            " readings => \\%rd, last => $last,"
+            " readings => \\%rd, last => $last, last_other => $other,"
             " DEF => ($h->{TYPE} =~ /^(?:DOIF|notify|at|watchdog)$/"
             " ? ($h->{DEF} // '') : '') } }"
             " my ($ed) = grep { ($defs{$_}{FHEMPYTYPE} // '') eq 'doif_editor' }"
@@ -458,17 +774,19 @@ class doctor(generic.FhemModule):
             data["devices"] = self._devices
             lang = await self.language()
             infos = data.get("devices", {})
-            for info in infos.values():
-                info["TOOL"] = info.get("FHEMPYTYPE") in TOOL_FHEMPY
-            if self.hash["NAME"] in infos:
-                infos[self.hash["NAME"]]["TOOL"] = True
+            self.mark_tools(infos)
+            self.editor = data.get("editor", "")
             findings = checks.device_findings(
                 infos,
                 lang,
                 dead_days=int(self._attr_dead_days or checks.DEAD_DAYS),
-                editor=data.get("editor", ""),
+                editor=self.editor,
+                unused_days=self.unused_days(),
             )
             findings += checks.global_findings(data, lang)
+            findings += events.findings(
+                self.event_report, self.event_applied, lang, infos
+            )
             self.findings = findings
             history.add_open(self.history, findings, datetime.datetime.now())
             self.history_changed()
@@ -481,8 +799,24 @@ class doctor(generic.FhemModule):
             self.checked = time.time()
             await self.publish()
 
+    def mark_tools(self, infos):
+        for info in infos.values():
+            info["TOOL"] = info.get("FHEMPYTYPE") in TOOL_FHEMPY
+        if self.hash["NAME"] in infos:
+            infos[self.hash["NAME"]]["TOOL"] = True
+
+    def unused_days(self):
+        try:
+            return max(0, int(self._attr_unused_days))
+        except (TypeError, ValueError):
+            return checks.UNUSED_DAYS
+
     def visible(self, lang):
-        log = checks.log_findings(self.log_groups, lang) if self.log_groups else []
+        log = (
+            checks.log_findings(self.log_groups, lang, self._devices or {})
+            if self.log_groups
+            else []
+        )
         hidden = self.ignored | self.read
         items = [f for f in self.findings + log if f["id"] not in hidden]
         return sorted(items, key=lambda f: LEVELS.index(f["level"]))
@@ -565,6 +899,7 @@ class doctor(generic.FhemModule):
                 "version": self.version,
                 "log": str(self._attr_read_log) == "1",
                 "logfile": self.logfile,
+                "editor": self.editor,
             }
         )
 
@@ -575,6 +910,20 @@ class doctor(generic.FhemModule):
             {
                 "unit": unit,
                 "buckets": history.series(self.history, unit, now),
+                "trend": history.trend(self.history, now),
+                "since": min(self.history["hours"], default=""),
+            }
+        )
+
+    def get_history_of(self, hash, params):
+        now = datetime.datetime.now()
+        unit = "day" if str(params.get("unit", "")) == "day" else "hour"
+        message = str(params.get("id", ""))
+        return dumps(
+            {
+                "unit": unit,
+                "id": message,
+                "buckets": history.series(self.history, unit, now, message),
                 "trend": history.trend(self.history, now),
                 "since": min(self.history["hours"], default=""),
             }
@@ -605,7 +954,9 @@ class doctor(generic.FhemModule):
     async def set_mark_all_read(self, hash, params):
         self.read |= {f["id"] for f in self.findings}
         # log entries are forgotten until the message comes again
-        self.log_groups = {}
+        groups, self.log_groups = self.log_groups, {}
+        for key, group in groups.items():
+            self.remember_read(key, group["last"])
         await self.save()
         await self.publish()
         return ""
@@ -615,6 +966,50 @@ class doctor(generic.FhemModule):
         await self.save()
         await self.publish()
         return ""
+
+    async def set_delete(self, hash, params):
+        """deletes a device or rule which is listed as unused; FHEM is asked
+        again right before, so nothing which became active meanwhile is
+        deleted"""
+        name = str(params["name"])
+        async with self._lock:
+            data = await self.fetch([name])
+            infos = dict(self._devices or {})
+            fresh = (data or {}).get("devices", {})
+            if name in fresh:
+                infos[name] = fresh[name]
+            info = fresh.get(name)
+            unused = None
+            if info is not None:
+                self.mark_tools(infos)
+                unused = checks.unused_finding(
+                    name,
+                    info,
+                    "EN",
+                    datetime.datetime.now(),
+                    self.unused_days(),
+                    infos,
+                )
+            if unused is None:
+                return f"{name} is not unused, not deleted"
+            result = await fhem.sendCommandHash(
+                hash, f"CommandDelete(undef, {fhem.perlString(name)})"
+            )
+        result = str(result or "").strip()
+        if result:
+            return result
+        self.logger.info(f"Deleted {name}, unused since {info.get('last', '')}")
+        await self.check([name])
+        return ""
+
+    def remember_read(self, key, last):
+        """log lines of the group up to last are not counted again, also
+        after a restart: the count starts at 0"""
+        self.log_read[checks.log_id(key)] = last
+        if len(self.log_read) > MAX_LOG_READ:
+            oldest = sorted(self.log_read, key=self.log_read.get)
+            for id_ in oldest[: len(self.log_read) - MAX_LOG_READ]:
+                del self.log_read[id_]
 
     async def set_fix(self, hash, params):
         fix = str(params["id"])
@@ -630,9 +1025,28 @@ class doctor(generic.FhemModule):
             )
             await self.check()
             return str(result or "")
+        if fix.startswith("events:"):
+            target = fix[len("events:") :]
+            if target == "all":
+                names = [
+                    d["name"]
+                    for d in (self.event_report or {}).get("devices", [])
+                    if d.get("safe")
+                ]
+            else:
+                names = [target]
+            return await self.apply_events(names)
+        if fix.startswith("events_undo:"):
+            target = fix[len("events_undo:") :]
+            names = list(self.event_applied) if target == "all" else [target]
+            return await self.undo_events(names)
+        if fix == "events_measure":
+            await self.evaluate_events(reset=False)
+            return ""
         if fix.startswith("log:"):
             for key in [k for k in self.log_groups if checks.log_id(k) == fix]:
-                del self.log_groups[key]
+                self.remember_read(key, self.log_groups.pop(key)["last"])
+            await self.save()
             await self.publish()
             return ""
         return f"unknown fix {fix}"

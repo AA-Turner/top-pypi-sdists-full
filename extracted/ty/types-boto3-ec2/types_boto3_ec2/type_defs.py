@@ -63,6 +63,7 @@ from .literals import (
     AvailabilityModeType,
     AvailabilityZoneOptInStatusType,
     AvailabilityZoneStateType,
+    AwsOrganizationsFeatureStateValueType,
     BandwidthWeightingTypeType,
     BareMetalType,
     BatchStateType,
@@ -150,6 +151,7 @@ from .literals import (
     ExcessCapacityTerminationPolicyType,
     ExportEnvironmentType,
     ExportTaskStateType,
+    FailoverReadinessType,
     FastLaunchStateCodeType,
     FastSnapshotRestoreStateCodeType,
     FilterByDimensionType,
@@ -339,6 +341,7 @@ from .literals import (
     RebootMigrationSupportType,
     ReplacementStrategyType,
     ReplaceRootVolumeTaskStateType,
+    ReplicationDataStateType,
     ReportInstanceReasonCodesType,
     ReportStateType,
     ReportStatusTypeType,
@@ -368,8 +371,14 @@ from .literals import (
     RuleActionType,
     ScopeType,
     SecondaryInterfaceStatusType,
+    SecondaryNetworkAclAddressTypeType,
+    SecondaryNetworkAclAssociationStateType,
+    SecondaryNetworkAclEntryActionType,
+    SecondaryNetworkAclEntryDirectionType,
+    SecondaryNetworkAclStateType,
     SecondaryNetworkCidrBlockAssociationStateType,
     SecondaryNetworkStateType,
+    SecondaryNetworkTypeType,
     SecondarySubnetCidrBlockAssociationStateType,
     SecondarySubnetStateType,
     SecurityGroupReferencingSupportValueType,
@@ -446,6 +455,8 @@ from .literals import (
     TransitGatewayRouteTypeType,
     TransitGatewayStateType,
     TransportProtocolType,
+    TrimOnAttachType,
+    TrimStateType,
     TrustProviderTypeType,
     TunnelInsideIpVersionType,
     UnlimitedSupportedInstanceFamilyType,
@@ -457,6 +468,22 @@ from .literals import (
     VerifiedAccessEndpointStatusCodeType,
     VerifiedAccessEndpointTypeType,
     VerifiedAccessLogDeliveryStatusCodeType,
+    VirtualEdgeNetworkGatewayAllowedAdvertisementStateType,
+    VirtualEdgeNetworkGatewayAllowedAdvertisementTypeType,
+    VirtualEdgeNetworkGatewayRouteAnnouncementTargetType,
+    VirtualEdgeNetworkGatewayRouteBorderScopeType,
+    VirtualEdgeNetworkGatewayRouteFilteredReasonType,
+    VirtualEdgeNetworkGatewayRouteOriginType,
+    VirtualEdgeNetworkGatewayRouteReachabilityScopeType,
+    VirtualEdgeNetworkGatewayRouteStatusType,
+    VirtualEdgeNetworkGatewayRouteTableAddressTypeType,
+    VirtualEdgeNetworkGatewayRouteTableAssociationStateType,
+    VirtualEdgeNetworkGatewayRouteTableStateType,
+    VirtualEdgeNetworkGatewayRouteTargetTypeType,
+    VirtualEdgeNetworkGatewayStateType,
+    VirtualEdgeNetworkRouteServerPeerEndpointType,
+    VirtualEdgeNetworkRouteServerPeerLivenessDetectionType,
+    VirtualEdgeNetworkRouteServerPeerStateType,
     VirtualizationTypeType,
     VolumeAttachmentStateType,
     VolumeAttributeNameType,
@@ -508,6 +535,8 @@ __all__ = (
     "AcceptTransitGatewayMulticastDomainAssociationsResultTypeDef",
     "AcceptTransitGatewayPeeringAttachmentRequestTypeDef",
     "AcceptTransitGatewayPeeringAttachmentResultTypeDef",
+    "AcceptTransitGatewaySseConnectAttachmentRequestTypeDef",
+    "AcceptTransitGatewaySseConnectAttachmentResultTypeDef",
     "AcceptTransitGatewayVpcAttachmentRequestTypeDef",
     "AcceptTransitGatewayVpcAttachmentResultTypeDef",
     "AcceptVpcEndpointConnectionsRequestTypeDef",
@@ -675,8 +704,10 @@ __all__ = (
     "BatchModifyIpamRoutingPolicyRegistrationsRequestTypeDef",
     "BatchModifyIpamRoutingPolicyRegistrationsResultTypeDef",
     "BlobTypeDef",
+    "BlockDeviceMappingOutputTypeDef",
     "BlockDeviceMappingResponseTypeDef",
     "BlockDeviceMappingTypeDef",
+    "BlockDeviceMappingUnionTypeDef",
     "BlockPublicAccessStatesTypeDef",
     "BundleInstanceRequestTypeDef",
     "BundleInstanceResultTypeDef",
@@ -958,6 +989,12 @@ __all__ = (
     "CreateRouteTableRequestTypeDef",
     "CreateRouteTableRequestVpcCreateRouteTableTypeDef",
     "CreateRouteTableResultTypeDef",
+    "CreateSecondaryNetworkAclAssociationRequestTypeDef",
+    "CreateSecondaryNetworkAclAssociationResultTypeDef",
+    "CreateSecondaryNetworkAclEntriesRequestTypeDef",
+    "CreateSecondaryNetworkAclEntriesResultTypeDef",
+    "CreateSecondaryNetworkAclRequestTypeDef",
+    "CreateSecondaryNetworkAclResultTypeDef",
     "CreateSecondaryNetworkRequestTypeDef",
     "CreateSecondaryNetworkResultTypeDef",
     "CreateSecondarySubnetRequestTypeDef",
@@ -1040,6 +1077,18 @@ __all__ = (
     "CreateVerifiedAccessTrustProviderOidcOptionsTypeDef",
     "CreateVerifiedAccessTrustProviderRequestTypeDef",
     "CreateVerifiedAccessTrustProviderResultTypeDef",
+    "CreateVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef",
+    "CreateVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRequestTypeDef",
+    "CreateVirtualEdgeNetworkGatewayResultTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRouteTableRequestTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRouteTableResultTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRoutesRequestTypeDef",
+    "CreateVirtualEdgeNetworkGatewayRoutesResultTypeDef",
+    "CreateVirtualEdgeNetworkRouteServerPeerRequestTypeDef",
+    "CreateVirtualEdgeNetworkRouteServerPeerResultTypeDef",
     "CreateVolumePermissionModificationsTypeDef",
     "CreateVolumePermissionTypeDef",
     "CreateVolumeRequestServiceResourceCreateVolumeTypeDef",
@@ -1200,6 +1249,12 @@ __all__ = (
     "DeleteRouteServerResultTypeDef",
     "DeleteRouteTableRequestRouteTableDeleteTypeDef",
     "DeleteRouteTableRequestTypeDef",
+    "DeleteSecondaryNetworkAclAssociationRequestTypeDef",
+    "DeleteSecondaryNetworkAclAssociationResultTypeDef",
+    "DeleteSecondaryNetworkAclEntriesRequestTypeDef",
+    "DeleteSecondaryNetworkAclEntriesResultTypeDef",
+    "DeleteSecondaryNetworkAclRequestTypeDef",
+    "DeleteSecondaryNetworkAclResultTypeDef",
     "DeleteSecondaryNetworkRequestTypeDef",
     "DeleteSecondaryNetworkResultTypeDef",
     "DeleteSecondarySubnetRequestTypeDef",
@@ -1264,6 +1319,18 @@ __all__ = (
     "DeleteVerifiedAccessInstanceResultTypeDef",
     "DeleteVerifiedAccessTrustProviderRequestTypeDef",
     "DeleteVerifiedAccessTrustProviderResultTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRequestTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayResultTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRouteTableRequestTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRouteTableResultTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRoutesRequestTypeDef",
+    "DeleteVirtualEdgeNetworkGatewayRoutesResultTypeDef",
+    "DeleteVirtualEdgeNetworkRouteServerPeerRequestTypeDef",
+    "DeleteVirtualEdgeNetworkRouteServerPeerResultTypeDef",
     "DeleteVolumeRequestTypeDef",
     "DeleteVolumeRequestVolumeDeleteTypeDef",
     "DeleteVpcBlockPublicAccessExclusionRequestTypeDef",
@@ -1694,6 +1761,19 @@ __all__ = (
     "DescribeSecondaryInterfacesRequestPaginateTypeDef",
     "DescribeSecondaryInterfacesRequestTypeDef",
     "DescribeSecondaryInterfacesResultTypeDef",
+    "DescribeSecondaryNetworkAclAssociationsRequestPaginateTypeDef",
+    "DescribeSecondaryNetworkAclAssociationsRequestTypeDef",
+    "DescribeSecondaryNetworkAclAssociationsRequestWaitExtraTypeDef",
+    "DescribeSecondaryNetworkAclAssociationsRequestWaitTypeDef",
+    "DescribeSecondaryNetworkAclAssociationsResultTypeDef",
+    "DescribeSecondaryNetworkAclEntriesRequestPaginateTypeDef",
+    "DescribeSecondaryNetworkAclEntriesRequestTypeDef",
+    "DescribeSecondaryNetworkAclEntriesResultTypeDef",
+    "DescribeSecondaryNetworkAclsRequestPaginateTypeDef",
+    "DescribeSecondaryNetworkAclsRequestTypeDef",
+    "DescribeSecondaryNetworkAclsRequestWaitExtraTypeDef",
+    "DescribeSecondaryNetworkAclsRequestWaitTypeDef",
+    "DescribeSecondaryNetworkAclsResultTypeDef",
     "DescribeSecondaryNetworksRequestPaginateTypeDef",
     "DescribeSecondaryNetworksRequestTypeDef",
     "DescribeSecondaryNetworksRequestWaitExtraTypeDef",
@@ -1824,6 +1904,38 @@ __all__ = (
     "DescribeVerifiedAccessTrustProvidersRequestPaginateTypeDef",
     "DescribeVerifiedAccessTrustProvidersRequestTypeDef",
     "DescribeVerifiedAccessTrustProvidersResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitExtraTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitExtraTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRoutesRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRoutesRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef",
+    "DescribeVirtualEdgeNetworkGatewaysRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkGatewaysRequestTypeDef",
+    "DescribeVirtualEdgeNetworkGatewaysRequestWaitExtraTypeDef",
+    "DescribeVirtualEdgeNetworkGatewaysRequestWaitTypeDef",
+    "DescribeVirtualEdgeNetworkGatewaysResultTypeDef",
+    "DescribeVirtualEdgeNetworkRouteServerPeersRequestPaginateTypeDef",
+    "DescribeVirtualEdgeNetworkRouteServerPeersRequestTypeDef",
+    "DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitExtraTypeDef",
+    "DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitTypeDef",
+    "DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef",
     "DescribeVolumeAttributeRequestTypeDef",
     "DescribeVolumeAttributeRequestVolumeDescribeAttributeTypeDef",
     "DescribeVolumeAttributeResultTypeDef",
@@ -1929,6 +2041,10 @@ __all__ = (
     "DisableApplicationStatusCheckSuppressionResultTypeDef",
     "DisableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef",
     "DisableAwsNetworkPerformanceMetricSubscriptionResultTypeDef",
+    "DisableAwsOrganizationsFeatureRequestTypeDef",
+    "DisableAwsOrganizationsFeatureResultTypeDef",
+    "DisableAwsOrganizationsManagementRequestTypeDef",
+    "DisableAwsOrganizationsManagementResultTypeDef",
     "DisableCapacityManagerRequestTypeDef",
     "DisableCapacityManagerResultTypeDef",
     "DisableEbsEncryptionByDefaultRequestTypeDef",
@@ -2022,8 +2138,10 @@ __all__ = (
     "DnsOptionsSpecificationTypeDef",
     "DnsOptionsTypeDef",
     "DnsServersOptionsModifyStructureTypeDef",
+    "EbsBlockDeviceOutputTypeDef",
     "EbsBlockDeviceResponseTypeDef",
     "EbsBlockDeviceTypeDef",
+    "EbsBlockDeviceUnionTypeDef",
     "EbsCardInfoTypeDef",
     "EbsInfoTypeDef",
     "EbsInstanceBlockDeviceSpecificationTypeDef",
@@ -2054,6 +2172,10 @@ __all__ = (
     "EnableApplicationStatusCheckSuppressionResultTypeDef",
     "EnableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef",
     "EnableAwsNetworkPerformanceMetricSubscriptionResultTypeDef",
+    "EnableAwsOrganizationsFeatureRequestTypeDef",
+    "EnableAwsOrganizationsFeatureResultTypeDef",
+    "EnableAwsOrganizationsManagementRequestTypeDef",
+    "EnableAwsOrganizationsManagementResultTypeDef",
     "EnableCapacityManagerRequestTypeDef",
     "EnableCapacityManagerResultTypeDef",
     "EnableEbsEncryptionByDefaultRequestTypeDef",
@@ -2124,6 +2246,9 @@ __all__ = (
     "ExternalAuthorityConfigurationTypeDef",
     "FailedCapacityReservationFleetCancellationResultTypeDef",
     "FailedQueuedPurchaseDeletionTypeDef",
+    "FailoverAvailabilityZoneTypeDef",
+    "FailoverVolumesRequestTypeDef",
+    "FailoverVolumesResultTypeDef",
     "FastLaunchLaunchTemplateSpecificationRequestTypeDef",
     "FastLaunchLaunchTemplateSpecificationResponseTypeDef",
     "FastLaunchSnapshotConfigurationRequestTypeDef",
@@ -2178,6 +2303,8 @@ __all__ = (
     "GetAwsNetworkPerformanceDataRequestPaginateTypeDef",
     "GetAwsNetworkPerformanceDataRequestTypeDef",
     "GetAwsNetworkPerformanceDataResultTypeDef",
+    "GetAwsOrganizationsFeatureStateRequestTypeDef",
+    "GetAwsOrganizationsFeatureStateResultTypeDef",
     "GetCapacityManagerAttributesRequestTypeDef",
     "GetCapacityManagerAttributesResultTypeDef",
     "GetCapacityManagerMetricDataRequestPaginateTypeDef",
@@ -2492,6 +2619,8 @@ __all__ = (
     "InstanceRequirementsUnionTypeDef",
     "InstanceRequirementsWithMetadataRequestTypeDef",
     "InstanceSecondaryInterfaceAttachmentTypeDef",
+    "InstanceSecondaryInterfaceIpv6AddressRequestTypeDef",
+    "InstanceSecondaryInterfaceIpv6AddressTypeDef",
     "InstanceSecondaryInterfacePrivateIpAddressRequestTypeDef",
     "InstanceSecondaryInterfacePrivateIpAddressTypeDef",
     "InstanceSecondaryInterfaceSpecificationRequestTypeDef",
@@ -2631,6 +2760,8 @@ __all__ = (
     "LaunchTemplatePlacementTypeDef",
     "LaunchTemplatePrivateDnsNameOptionsRequestTypeDef",
     "LaunchTemplatePrivateDnsNameOptionsTypeDef",
+    "LaunchTemplateSecondaryInterfaceIpv6AddressRequestTypeDef",
+    "LaunchTemplateSecondaryInterfaceIpv6AddressTypeDef",
     "LaunchTemplateSpecificationTypeDef",
     "LaunchTemplateSpotMarketOptionsRequestTypeDef",
     "LaunchTemplateSpotMarketOptionsTypeDef",
@@ -2887,6 +3018,12 @@ __all__ = (
     "MoveCapacityReservationInstancesRequestTypeDef",
     "MoveCapacityReservationInstancesResultTypeDef",
     "MovingAddressStatusTypeDef",
+    "MultiAvailabilityZoneStatusDetailsTypeDef",
+    "MultiAvailabilityZoneVolumeConfigurationModifyRequestTypeDef",
+    "MultiAvailabilityZoneVolumeConfigurationOutputTypeDef",
+    "MultiAvailabilityZoneVolumeConfigurationRequestTypeDef",
+    "MultiAvailabilityZoneVolumeConfigurationTypeDef",
+    "MultiAvailabilityZoneVolumeConfigurationUnionTypeDef",
     "NatFlexCostAllocationPolicyDocumentOutputTypeDef",
     "NatFlexCostAllocationPolicyDocumentTypeDef",
     "NatFlexCostAllocationPolicyDocumentUnionTypeDef",
@@ -2931,6 +3068,7 @@ __all__ = (
     "OperatorRequestTypeDef",
     "OperatorResponseTypeDef",
     "OutpostLagTypeDef",
+    "OwnerOrganizationPathTypeDef",
     "PacketHeaderStatementRequestTypeDef",
     "PacketHeaderStatementTypeDef",
     "PaginatorConfigTypeDef",
@@ -3037,6 +3175,8 @@ __all__ = (
     "RejectTransitGatewayMulticastDomainAssociationsResultTypeDef",
     "RejectTransitGatewayPeeringAttachmentRequestTypeDef",
     "RejectTransitGatewayPeeringAttachmentResultTypeDef",
+    "RejectTransitGatewaySseConnectAttachmentRequestTypeDef",
+    "RejectTransitGatewaySseConnectAttachmentResultTypeDef",
     "RejectTransitGatewayVpcAttachmentRequestTypeDef",
     "RejectTransitGatewayVpcAttachmentResultTypeDef",
     "RejectVpcEndpointConnectionsRequestTypeDef",
@@ -3204,12 +3344,23 @@ __all__ = (
     "SearchTransitGatewayRoutesResultTypeDef",
     "SecondaryInterfaceAttachmentTypeDef",
     "SecondaryInterfaceIpv4AddressTypeDef",
+    "SecondaryInterfaceIpv6AddressTypeDef",
     "SecondaryInterfacePrivateIpAddressSpecificationRequestTypeDef",
     "SecondaryInterfacePrivateIpAddressSpecificationTypeDef",
     "SecondaryInterfaceTypeDef",
+    "SecondaryNetworkAclAssociationTypeDef",
+    "SecondaryNetworkAclEntryIcmpTypeCodeRequestTypeDef",
+    "SecondaryNetworkAclEntryIcmpTypeCodeTypeDef",
+    "SecondaryNetworkAclEntryKeyRequestTypeDef",
+    "SecondaryNetworkAclEntryPortRangeRequestTypeDef",
+    "SecondaryNetworkAclEntryPortRangeTypeDef",
+    "SecondaryNetworkAclEntryRequestTypeDef",
+    "SecondaryNetworkAclEntryTypeDef",
+    "SecondaryNetworkAclTypeDef",
     "SecondaryNetworkIpv4CidrBlockAssociationTypeDef",
     "SecondaryNetworkTypeDef",
     "SecondarySubnetIpv4CidrBlockAssociationTypeDef",
+    "SecondarySubnetIpv6CidrBlockAssociationTypeDef",
     "SecondarySubnetTypeDef",
     "SecureBlobAttributeValueTypeDef",
     "SecurityGroupCreateTagsRequestTypeDef",
@@ -3261,6 +3412,8 @@ __all__ = (
     "SpotPriceTypeDef",
     "StaleIpPermissionTypeDef",
     "StaleSecurityGroupTypeDef",
+    "StandbyVolumeAvailabilityZoneRequestTypeDef",
+    "StandbyVolumeAvailabilityZoneTypeDef",
     "StartDeclarativePoliciesReportRequestTypeDef",
     "StartDeclarativePoliciesReportResultTypeDef",
     "StartInstancesRequestInstanceStartTypeDef",
@@ -3449,10 +3602,30 @@ __all__ = (
     "VerifiedAccessTrustProviderCondensedTypeDef",
     "VerifiedAccessTrustProviderTypeDef",
     "VgwTelemetryTypeDef",
+    "VirtualEdgeNetworkGatewayAllowedAdvertisementTypeDef",
+    "VirtualEdgeNetworkGatewayRouteFibEntryTypeDef",
+    "VirtualEdgeNetworkGatewayRouteRequestTypeDef",
+    "VirtualEdgeNetworkGatewayRouteRibEntryTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsRequestTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterRequestTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTableTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTargetRequestTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTargetTypeDef",
+    "VirtualEdgeNetworkGatewayRouteTypeDef",
+    "VirtualEdgeNetworkGatewayTypeDef",
+    "VirtualEdgeNetworkRouteServerPeerBfdConfigurationRequestTypeDef",
+    "VirtualEdgeNetworkRouteServerPeerBfdConfigurationTypeDef",
+    "VirtualEdgeNetworkRouteServerPeerBgpOptionsRequestTypeDef",
+    "VirtualEdgeNetworkRouteServerPeerBgpOptionsTypeDef",
+    "VirtualEdgeNetworkRouteServerPeerTypeDef",
     "VolumeAttachmentResponseTypeDef",
     "VolumeAttachmentTypeDef",
     "VolumeCreateTagsRequestTypeDef",
     "VolumeDetailTypeDef",
+    "VolumeFailoverInfoTypeDef",
     "VolumeModificationTypeDef",
     "VolumeRecycleBinInfoTypeDef",
     "VolumeResponseTypeDef",
@@ -3571,6 +3744,11 @@ class AcceptTransitGatewayMulticastDomainAssociationsRequestTypeDef(TypedDict):
 
 
 class AcceptTransitGatewayPeeringAttachmentRequestTypeDef(TypedDict):
+    TransitGatewayAttachmentId: str
+    DryRun: NotRequired[bool]
+
+
+class AcceptTransitGatewaySseConnectAttachmentRequestTypeDef(TypedDict):
     TransitGatewayAttachmentId: str
     DryRun: NotRequired[bool]
 
@@ -4252,33 +4430,6 @@ class IpamRoutingPolicyRegistrationDeltaTypeDef(TypedDict):
 
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
-
-
-class EbsBlockDeviceResponseTypeDef(TypedDict):
-    Encrypted: NotRequired[bool]
-    DeleteOnTermination: NotRequired[bool]
-    Iops: NotRequired[int]
-    Throughput: NotRequired[int]
-    KmsKeyId: NotRequired[str]
-    SnapshotId: NotRequired[str]
-    VolumeSize: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
-
-
-class EbsBlockDeviceTypeDef(TypedDict):
-    DeleteOnTermination: NotRequired[bool]
-    Iops: NotRequired[int]
-    SnapshotId: NotRequired[str]
-    VolumeSize: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
-    KmsKeyId: NotRequired[str]
-    Throughput: NotRequired[int]
-    OutpostArn: NotRequired[str]
-    AvailabilityZone: NotRequired[str]
-    Encrypted: NotRequired[bool]
-    VolumeInitializationRate: NotRequired[int]
-    AvailabilityZoneId: NotRequired[str]
-    EbsCardIndex: NotRequired[int]
 
 
 class BlockPublicAccessStatesTypeDef(TypedDict):
@@ -5206,6 +5357,28 @@ class CreateVerifiedAccessTrustProviderOidcOptionsTypeDef(TypedDict):
     Scope: NotRequired[str]
 
 
+class CreateVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: str
+    DryRun: NotRequired[bool]
+    IpamPoolId: NotRequired[str]
+    Ipv4CidrBlock: NotRequired[str]
+    Ipv4NetmaskLength: NotRequired[int]
+    Ipv6CidrBlock: NotRequired[str]
+    Ipv6NetmaskLength: NotRequired[int]
+    Types: NotRequired[Sequence[VirtualEdgeNetworkGatewayAllowedAdvertisementTypeType]]
+
+
+class VirtualEdgeNetworkGatewayAllowedAdvertisementTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: NotRequired[str]
+    IpamPoolId: NotRequired[str]
+    Ipv4CidrBlock: NotRequired[str]
+    Ipv6CidrBlock: NotRequired[str]
+    OwnerId: NotRequired[str]
+    State: NotRequired[VirtualEdgeNetworkGatewayAllowedAdvertisementStateType]
+    StateReason: NotRequired[str]
+    Types: NotRequired[list[VirtualEdgeNetworkGatewayAllowedAdvertisementTypeType]]
+
+
 class CreateVolumePermissionTypeDef(TypedDict):
     UserId: NotRequired[str]
     Group: NotRequired[Literal["all"]]
@@ -5681,6 +5854,23 @@ class DeleteRouteTableRequestTypeDef(TypedDict):
     DryRun: NotRequired[bool]
 
 
+class DeleteSecondaryNetworkAclAssociationRequestTypeDef(TypedDict):
+    SecondaryNetworkAclAssociationId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
+class SecondaryNetworkAclEntryKeyRequestTypeDef(TypedDict):
+    Direction: NotRequired[SecondaryNetworkAclEntryDirectionType]
+    RuleNumber: NotRequired[int]
+
+
+class DeleteSecondaryNetworkAclRequestTypeDef(TypedDict):
+    SecondaryNetworkAclId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
 class DeleteSecondaryNetworkRequestTypeDef(TypedDict):
     SecondaryNetworkId: str
     ClientToken: NotRequired[str]
@@ -5866,6 +6056,44 @@ class DeleteVerifiedAccessTrustProviderRequestTypeDef(TypedDict):
     VerifiedAccessTrustProviderId: str
     DryRun: NotRequired[bool]
     ClientToken: NotRequired[str]
+
+
+class DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: str
+    DryRun: NotRequired[bool]
+    Ipv4CidrBlock: NotRequired[str]
+    Ipv6CidrBlock: NotRequired[str]
+
+
+class DeleteVirtualEdgeNetworkGatewayRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
+class DeleteVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
+class DeleteVirtualEdgeNetworkGatewayRouteTableRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
+class DeleteVirtualEdgeNetworkGatewayRoutesRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    DryRun: NotRequired[bool]
+    Ipv4DestinationCidrBlocks: NotRequired[Sequence[str]]
+    Ipv6DestinationCidrBlocks: NotRequired[Sequence[str]]
+
+
+class DeleteVirtualEdgeNetworkRouteServerPeerRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
 
 
 class DeleteVolumeRequestTypeDef(TypedDict):
@@ -6537,6 +6765,15 @@ class DisableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef(TypedDict):
     DryRun: NotRequired[bool]
 
 
+class DisableAwsOrganizationsFeatureRequestTypeDef(TypedDict):
+    Feature: Literal["image-organization-path-stamping"]
+    DryRun: NotRequired[bool]
+
+
+class DisableAwsOrganizationsManagementRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+
+
 class DisableCapacityManagerRequestTypeDef(TypedDict):
     DryRun: NotRequired[bool]
     ClientToken: NotRequired[str]
@@ -6965,6 +7202,16 @@ class EnableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef(TypedDict):
     DryRun: NotRequired[bool]
 
 
+class EnableAwsOrganizationsFeatureRequestTypeDef(TypedDict):
+    Feature: Literal["image-organization-path-stamping"]
+    DryRun: NotRequired[bool]
+
+
+class EnableAwsOrganizationsManagementRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Features: NotRequired[Sequence[Literal["image-organization-path-stamping"]]]
+
+
 class EnableCapacityManagerRequestTypeDef(TypedDict):
     OrganizationsAccess: NotRequired[bool]
     DryRun: NotRequired[bool]
@@ -7193,20 +7440,22 @@ VerifiedAccessInstanceUserTrustProviderClientConfigurationTypeDef = TypedDict(
 )
 
 
+class FailoverAvailabilityZoneTypeDef(TypedDict):
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+
+
+class FailoverVolumesRequestTypeDef(TypedDict):
+    VolumeId: NotRequired[str]
+    InstanceId: NotRequired[str]
+    SourceActiveAvailabilityZone: NotRequired[str]
+    SourceActiveAvailabilityZoneId: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
 class FilterPortRangeTypeDef(TypedDict):
     FromPort: NotRequired[int]
     ToPort: NotRequired[int]
-
-
-class FleetEbsBlockDeviceRequestTypeDef(TypedDict):
-    Encrypted: NotRequired[bool]
-    DeleteOnTermination: NotRequired[bool]
-    Iops: NotRequired[int]
-    Throughput: NotRequired[int]
-    KmsKeyId: NotRequired[str]
-    SnapshotId: NotRequired[str]
-    VolumeSize: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
 
 
 class FleetCapacityReservationTargetRequestTypeDef(TypedDict):
@@ -7329,6 +7578,11 @@ class GetAssociatedIpv6PoolCidrsRequestTypeDef(TypedDict):
 class Ipv6CidrAssociationTypeDef(TypedDict):
     Ipv6Cidr: NotRequired[str]
     AssociatedResource: NotRequired[str]
+
+
+class GetAwsOrganizationsFeatureStateRequestTypeDef(TypedDict):
+    Feature: Literal["image-organization-path-stamping"]
+    DryRun: NotRequired[bool]
 
 
 class GetCapacityManagerAttributesRequestTypeDef(TypedDict):
@@ -7912,6 +8166,10 @@ class ImageRecycleBinInfoTypeDef(TypedDict):
     RecycleBinExitTime: NotRequired[datetime]
 
 
+class OwnerOrganizationPathTypeDef(TypedDict):
+    Path: NotRequired[str]
+
+
 class ScanResultsTypeDef(TypedDict):
     HighestFindingSeverityLabel: NotRequired[SeverityLabelType]
     FindingScanDate: NotRequired[datetime]
@@ -8122,6 +8380,15 @@ class InstanceSecondaryInterfaceAttachmentTypeDef(TypedDict):
     DeviceIndex: NotRequired[int]
     Status: NotRequired[AttachmentStatusType]
     NetworkCardIndex: NotRequired[int]
+    EnaQueueCount: NotRequired[int]
+
+
+class InstanceSecondaryInterfaceIpv6AddressRequestTypeDef(TypedDict):
+    Ipv6Address: NotRequired[str]
+
+
+class InstanceSecondaryInterfaceIpv6AddressTypeDef(TypedDict):
+    Ipv6Address: NotRequired[str]
 
 
 class InstanceSecondaryInterfacePrivateIpAddressRequestTypeDef(TypedDict):
@@ -8345,32 +8612,6 @@ class SpotPlacementTypeDef(TypedDict):
     AvailabilityZoneId: NotRequired[str]
 
 
-class LaunchTemplateEbsBlockDeviceRequestTypeDef(TypedDict):
-    Encrypted: NotRequired[bool]
-    DeleteOnTermination: NotRequired[bool]
-    Iops: NotRequired[int]
-    KmsKeyId: NotRequired[str]
-    SnapshotId: NotRequired[str]
-    VolumeSize: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
-    Throughput: NotRequired[int]
-    VolumeInitializationRate: NotRequired[int]
-    EbsCardIndex: NotRequired[int]
-
-
-class LaunchTemplateEbsBlockDeviceTypeDef(TypedDict):
-    Encrypted: NotRequired[bool]
-    DeleteOnTermination: NotRequired[bool]
-    Iops: NotRequired[int]
-    KmsKeyId: NotRequired[str]
-    SnapshotId: NotRequired[str]
-    VolumeSize: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
-    Throughput: NotRequired[int]
-    VolumeInitializationRate: NotRequired[int]
-    EbsCardIndex: NotRequired[int]
-
-
 class LaunchTemplateCpuOptionsRequestTypeDef(TypedDict):
     CoreCount: NotRequired[int]
     ThreadsPerCore: NotRequired[int]
@@ -8464,8 +8705,16 @@ class LaunchTemplateInstanceMetadataOptionsTypeDef(TypedDict):
     InstanceMetadataTags: NotRequired[LaunchTemplateInstanceMetadataTagsStateType]
 
 
+class LaunchTemplateSecondaryInterfaceIpv6AddressRequestTypeDef(TypedDict):
+    Ipv6Address: NotRequired[str]
+
+
 class SecondaryInterfacePrivateIpAddressSpecificationRequestTypeDef(TypedDict):
     PrivateIpAddress: NotRequired[str]
+
+
+class LaunchTemplateSecondaryInterfaceIpv6AddressTypeDef(TypedDict):
+    Ipv6Address: NotRequired[str]
 
 
 class SecondaryInterfacePrivateIpAddressSpecificationTypeDef(TypedDict):
@@ -8993,16 +9242,6 @@ class ModifyVerifiedAccessTrustProviderOidcOptionsTypeDef(TypedDict):
     Scope: NotRequired[str]
 
 
-class ModifyVolumeRequestTypeDef(TypedDict):
-    VolumeId: str
-    DryRun: NotRequired[bool]
-    Size: NotRequired[int]
-    VolumeType: NotRequired[VolumeTypeType]
-    Iops: NotRequired[int]
-    Throughput: NotRequired[int]
-    MultiAttachEnabled: NotRequired[bool]
-
-
 class ModifyVpcBlockPublicAccessExclusionRequestTypeDef(TypedDict):
     ExclusionId: str
     InternetGatewayExclusionMode: InternetGatewayExclusionModeType
@@ -9183,6 +9422,23 @@ class MoveCapacityReservationInstancesRequestTypeDef(TypedDict):
     InstanceCount: int
     DryRun: NotRequired[bool]
     ClientToken: NotRequired[str]
+
+
+class MultiAvailabilityZoneStatusDetailsTypeDef(TypedDict):
+    ReplicationDataState: NotRequired[ReplicationDataStateType]
+    FailoverReadiness: NotRequired[FailoverReadinessType]
+    CatchupProgress: NotRequired[int]
+    CatchupTotalBytes: NotRequired[int]
+
+
+class StandbyVolumeAvailabilityZoneRequestTypeDef(TypedDict):
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+
+
+class StandbyVolumeAvailabilityZoneTypeDef(TypedDict):
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
 
 
 NatGatewayAttachedApplianceTypeDef = TypedDict(
@@ -9509,6 +9765,11 @@ class RejectTransitGatewayMulticastDomainAssociationsRequestTypeDef(TypedDict):
 
 
 class RejectTransitGatewayPeeringAttachmentRequestTypeDef(TypedDict):
+    TransitGatewayAttachmentId: str
+    DryRun: NotRequired[bool]
+
+
+class RejectTransitGatewaySseConnectAttachmentRequestTypeDef(TypedDict):
     TransitGatewayAttachmentId: str
     DryRun: NotRequired[bool]
 
@@ -9882,6 +10143,7 @@ class SecondaryInterfaceAttachmentTypeDef(TypedDict):
     AttachTime: NotRequired[datetime]
     DeleteOnTermination: NotRequired[bool]
     DeviceIndex: NotRequired[int]
+    EnaQueueCount: NotRequired[int]
     InstanceId: NotRequired[str]
     InstanceOwnerId: NotRequired[str]
     NetworkCardIndex: NotRequired[int]
@@ -9890,6 +10152,36 @@ class SecondaryInterfaceAttachmentTypeDef(TypedDict):
 
 class SecondaryInterfaceIpv4AddressTypeDef(TypedDict):
     PrivateIpAddress: NotRequired[str]
+
+
+class SecondaryInterfaceIpv6AddressTypeDef(TypedDict):
+    Ipv6Address: NotRequired[str]
+
+
+SecondaryNetworkAclEntryIcmpTypeCodeRequestTypeDef = TypedDict(
+    "SecondaryNetworkAclEntryIcmpTypeCodeRequestTypeDef",
+    {
+        "Code": NotRequired[int],
+        "Type": NotRequired[int],
+    },
+)
+SecondaryNetworkAclEntryIcmpTypeCodeTypeDef = TypedDict(
+    "SecondaryNetworkAclEntryIcmpTypeCodeTypeDef",
+    {
+        "Code": NotRequired[int],
+        "Type": NotRequired[int],
+    },
+)
+
+
+class SecondaryNetworkAclEntryPortRangeRequestTypeDef(TypedDict):
+    From: NotRequired[int]
+    To: NotRequired[int]
+
+
+class SecondaryNetworkAclEntryPortRangeTypeDef(TypedDict):
+    From: NotRequired[int]
+    To: NotRequired[int]
 
 
 class SecondaryNetworkIpv4CidrBlockAssociationTypeDef(TypedDict):
@@ -9902,6 +10194,13 @@ class SecondaryNetworkIpv4CidrBlockAssociationTypeDef(TypedDict):
 class SecondarySubnetIpv4CidrBlockAssociationTypeDef(TypedDict):
     AssociationId: NotRequired[str]
     CidrBlock: NotRequired[str]
+    State: NotRequired[SecondarySubnetCidrBlockAssociationStateType]
+    StateReason: NotRequired[str]
+
+
+class SecondarySubnetIpv6CidrBlockAssociationTypeDef(TypedDict):
+    AssociationId: NotRequired[str]
+    Ipv6CidrBlock: NotRequired[str]
     State: NotRequired[SecondarySubnetCidrBlockAssociationStateType]
     StateReason: NotRequired[str]
 
@@ -10282,11 +10581,48 @@ class VgwTelemetryTypeDef(TypedDict):
     CertificateArn: NotRequired[str]
 
 
+class VirtualEdgeNetworkGatewayRouteTargetTypeDef(TypedDict):
+    SecondarySubnetId: NotRequired[str]
+    SecondaryInterfaceId: NotRequired[str]
+    Ipv4Address: NotRequired[str]
+    Ipv6Address: NotRequired[str]
+    Weight: NotRequired[int]
+
+
+class VirtualEdgeNetworkGatewayRouteTargetRequestTypeDef(TypedDict):
+    SecondarySubnetId: NotRequired[str]
+    SecondaryInterfaceId: NotRequired[str]
+    Ipv4Address: NotRequired[str]
+    Ipv6Address: NotRequired[str]
+    Weight: NotRequired[int]
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterRequestTypeDef(TypedDict):
+    MaxPrefixLength: NotRequired[int]
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterTypeDef(TypedDict):
+    MaxPrefixLength: NotRequired[int]
+
+
+class VirtualEdgeNetworkRouteServerPeerBfdConfigurationRequestTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    Multiplier: NotRequired[int]
+
+
+class VirtualEdgeNetworkRouteServerPeerBfdConfigurationTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    Multiplier: NotRequired[int]
+
+
 class VolumeAttachmentTypeDef(TypedDict):
     DeleteOnTermination: NotRequired[bool]
     AssociatedResource: NotRequired[str]
     InstanceOwningService: NotRequired[str]
     EbsCardIndex: NotRequired[int]
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    TrimState: NotRequired[TrimStateType]
     VolumeId: NotRequired[str]
     InstanceId: NotRequired[str]
     Device: NotRequired[str]
@@ -10680,6 +11016,16 @@ class DisableAwsNetworkPerformanceMetricSubscriptionResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class DisableAwsOrganizationsFeatureResultTypeDef(TypedDict):
+    Return: bool
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DisableAwsOrganizationsManagementResultTypeDef(TypedDict):
+    Return: bool
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DisableCapacityManagerResultTypeDef(TypedDict):
     CapacityManagerStatus: CapacityManagerStatusType
     OrganizationsAccess: bool
@@ -10786,6 +11132,16 @@ class EnableAwsNetworkPerformanceMetricSubscriptionResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class EnableAwsOrganizationsFeatureResultTypeDef(TypedDict):
+    Return: bool
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class EnableAwsOrganizationsManagementResultTypeDef(TypedDict):
+    Return: bool
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class EnableCapacityManagerResultTypeDef(TypedDict):
     CapacityManagerStatus: CapacityManagerStatusType
     OrganizationsAccess: bool
@@ -10859,6 +11215,12 @@ class ExportClientVpnClientConfigurationResultTypeDef(TypedDict):
 
 class ExportTransitGatewayRoutesResultTypeDef(TypedDict):
     S3Location: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetAwsOrganizationsFeatureStateResultTypeDef(TypedDict):
+    Feature: Literal["image-organization-path-stamping"]
+    State: AwsOrganizationsFeatureStateValueType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -11294,6 +11656,9 @@ class VolumeAttachmentResponseTypeDef(TypedDict):
     AssociatedResource: str
     InstanceOwningService: str
     EbsCardIndex: int
+    AvailabilityZone: str
+    AvailabilityZoneId: str
+    TrimState: TrimStateType
     VolumeId: str
     InstanceId: str
     Device: str
@@ -11900,6 +12265,32 @@ class RouteTableCreateTagsRequestTypeDef(TypedDict):
     DryRun: NotRequired[bool]
 
 
+class SecondaryNetworkAclAssociationTypeDef(TypedDict):
+    SecondaryNetworkAclAssociationId: NotRequired[str]
+    SecondaryNetworkAclAssociationArn: NotRequired[str]
+    SecondaryNetworkAclId: NotRequired[str]
+    SecondarySubnetId: NotRequired[str]
+    OwnerId: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    State: NotRequired[SecondaryNetworkAclAssociationStateType]
+    StateReason: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class SecondaryNetworkAclTypeDef(TypedDict):
+    SecondaryNetworkAclId: NotRequired[str]
+    SecondaryNetworkAclArn: NotRequired[str]
+    SecondaryNetworkId: NotRequired[str]
+    OwnerId: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    AddressType: NotRequired[SecondaryNetworkAclAddressTypeType]
+    State: NotRequired[SecondaryNetworkAclStateType]
+    StateReason: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
 class SecurityGroupCreateTagsRequestTypeDef(TypedDict):
     Tags: Sequence[TagTypeDef]
     DryRun: NotRequired[bool]
@@ -12089,6 +12480,31 @@ class TrunkInterfaceAssociationTypeDef(TypedDict):
     InterfaceProtocol: NotRequired[InterfaceProtocolTypeType]
     VlanId: NotRequired[int]
     GreKey: NotRequired[int]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class VirtualEdgeNetworkGatewayRouteTableTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: NotRequired[str]
+    VirtualEdgeNetworkGatewayRouteTableArn: NotRequired[str]
+    VirtualEdgeNetworkGatewayId: NotRequired[str]
+    OwnerId: NotRequired[str]
+    AddressType: NotRequired[VirtualEdgeNetworkGatewayRouteTableAddressTypeType]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    State: NotRequired[VirtualEdgeNetworkGatewayRouteTableStateType]
+    StateReason: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class VirtualEdgeNetworkGatewayTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: NotRequired[str]
+    VirtualEdgeNetworkGatewayArn: NotRequired[str]
+    OwnerId: NotRequired[str]
+    SecondaryNetworkId: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    State: NotRequired[VirtualEdgeNetworkGatewayStateType]
+    StateReason: NotRequired[str]
     Tags: NotRequired[list[TagTypeDef]]
 
 
@@ -12803,20 +13219,6 @@ class SecureBlobAttributeValueTypeDef(TypedDict):
     Value: NotRequired[BlobTypeDef]
 
 
-class BlockDeviceMappingResponseTypeDef(TypedDict):
-    DeviceName: NotRequired[str]
-    VirtualName: NotRequired[str]
-    Ebs: NotRequired[EbsBlockDeviceResponseTypeDef]
-    NoDevice: NotRequired[str]
-
-
-class BlockDeviceMappingTypeDef(TypedDict):
-    Ebs: NotRequired[EbsBlockDeviceTypeDef]
-    NoDevice: NotRequired[str]
-    DeviceName: NotRequired[str]
-    VirtualName: NotRequired[str]
-
-
 class DeprovisionIpamByoasnResultTypeDef(TypedDict):
     Byoasn: ByoasnTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -13439,6 +13841,28 @@ class ModifyVerifiedAccessGroupPolicyRequestTypeDef(TypedDict):
     SseSpecification: NotRequired[VerifiedAccessSseSpecificationRequestTypeDef]
 
 
+class CreateVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayAllowedAdvertisement: (
+        VirtualEdgeNetworkGatewayAllowedAdvertisementTypeDef
+    )
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayAllowedAdvertisement: (
+        VirtualEdgeNetworkGatewayAllowedAdvertisementTypeDef
+    )
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayAllowedAdvertisements: list[
+        VirtualEdgeNetworkGatewayAllowedAdvertisementTypeDef
+    ]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class CreateVolumePermissionModificationsTypeDef(TypedDict):
     Add: NotRequired[Sequence[CreateVolumePermissionTypeDef]]
     Remove: NotRequired[Sequence[CreateVolumePermissionTypeDef]]
@@ -13500,6 +13924,12 @@ class DeleteLaunchTemplateVersionsResponseErrorItemTypeDef(TypedDict):
 class FailedQueuedPurchaseDeletionTypeDef(TypedDict):
     Error: NotRequired[DeleteQueuedReservedInstancesErrorTypeDef]
     ReservedInstancesId: NotRequired[str]
+
+
+class DeleteSecondaryNetworkAclEntriesRequestTypeDef(TypedDict):
+    SecondaryNetworkAclId: str
+    DryRun: NotRequired[bool]
+    Entries: NotRequired[Sequence[SecondaryNetworkAclEntryKeyRequestTypeDef]]
 
 
 class DeregisterImageResultTypeDef(TypedDict):
@@ -15230,6 +15660,49 @@ class DescribeSecondaryInterfacesRequestTypeDef(TypedDict):
     SecondaryInterfaceIds: NotRequired[Sequence[str]]
 
 
+class DescribeSecondaryNetworkAclAssociationsRequestPaginateTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    SecondaryNetworkAclAssociationIds: NotRequired[Sequence[str]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclAssociationsRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclAssociationIds: NotRequired[Sequence[str]]
+
+
+class DescribeSecondaryNetworkAclEntriesRequestPaginateTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclEntriesRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeSecondaryNetworkAclsRequestPaginateTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    SecondaryNetworkAclIds: NotRequired[Sequence[str]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclsRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclIds: NotRequired[Sequence[str]]
+
+
 class DescribeSecondaryNetworksRequestPaginateTypeDef(TypedDict):
     DryRun: NotRequired[bool]
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -15742,6 +16215,122 @@ class DescribeVerifiedAccessTrustProvidersRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
     DryRun: NotRequired[bool]
+
+
+class DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestPaginateTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRoutesRequestPaginateTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRoutesRequestTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewaysRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewaysRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersRequestPaginateTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class DescribeVolumeStatusRequestPaginateTypeDef(TypedDict):
@@ -16592,6 +17181,42 @@ class DescribeNetworkInterfacesRequestWaitTypeDef(TypedDict):
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
+class DescribeSecondaryNetworkAclAssociationsRequestWaitExtraTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclAssociationIds: NotRequired[Sequence[str]]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclAssociationsRequestWaitTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclAssociationIds: NotRequired[Sequence[str]]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclsRequestWaitExtraTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclIds: NotRequired[Sequence[str]]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeSecondaryNetworkAclsRequestWaitTypeDef(TypedDict):
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    SecondaryNetworkAclIds: NotRequired[Sequence[str]]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
 class DescribeSecondaryNetworksRequestWaitExtraTypeDef(TypedDict):
     DryRun: NotRequired[bool]
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -16689,6 +17314,78 @@ class DescribeSubnetsRequestWaitTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     DryRun: NotRequired[bool]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitExtraTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitExtraTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewaysRequestWaitExtraTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkGatewaysRequestWaitTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitExtraTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerIds: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
@@ -17053,17 +17750,6 @@ class InstanceBlockDeviceMappingSpecificationTypeDef(TypedDict):
     NoDevice: NotRequired[str]
 
 
-class EbsInstanceBlockDeviceTypeDef(TypedDict):
-    AttachTime: NotRequired[datetime]
-    DeleteOnTermination: NotRequired[bool]
-    Status: NotRequired[AttachmentStatusType]
-    VolumeId: NotRequired[str]
-    AssociatedResource: NotRequired[str]
-    VolumeOwnerId: NotRequired[str]
-    Operator: NotRequired[OperatorResponseTypeDef]
-    EbsCardIndex: NotRequired[int]
-
-
 class LaunchTemplateTypeDef(TypedDict):
     LaunchTemplateId: NotRequired[str]
     LaunchTemplateName: NotRequired[str]
@@ -17087,44 +17773,6 @@ class PlacementGroupTypeDef(TypedDict):
     LinkedGroupId: NotRequired[str]
     Operator: NotRequired[OperatorResponseTypeDef]
     ParentGroupId: NotRequired[str]
-
-
-class VolumeModificationTypeDef(TypedDict):
-    VolumeId: NotRequired[str]
-    ModificationState: NotRequired[VolumeModificationStateType]
-    StatusMessage: NotRequired[str]
-    TargetSize: NotRequired[int]
-    TargetIops: NotRequired[int]
-    TargetVolumeType: NotRequired[VolumeTypeType]
-    TargetThroughput: NotRequired[int]
-    TargetMultiAttachEnabled: NotRequired[bool]
-    OriginalSize: NotRequired[int]
-    OriginalIops: NotRequired[int]
-    OriginalVolumeType: NotRequired[VolumeTypeType]
-    OriginalThroughput: NotRequired[int]
-    OriginalMultiAttachEnabled: NotRequired[bool]
-    Progress: NotRequired[int]
-    StartTime: NotRequired[datetime]
-    EndTime: NotRequired[datetime]
-    Operator: NotRequired[OperatorResponseTypeDef]
-
-
-class VolumeRecycleBinInfoTypeDef(TypedDict):
-    VolumeId: NotRequired[str]
-    VolumeType: NotRequired[VolumeTypeType]
-    State: NotRequired[VolumeStateType]
-    Size: NotRequired[int]
-    Iops: NotRequired[int]
-    Throughput: NotRequired[int]
-    OutpostArn: NotRequired[str]
-    AvailabilityZone: NotRequired[str]
-    AvailabilityZoneId: NotRequired[str]
-    SourceVolumeId: NotRequired[str]
-    SnapshotId: NotRequired[str]
-    Operator: NotRequired[OperatorResponseTypeDef]
-    CreateTime: NotRequired[datetime]
-    RecycleBinEnterTime: NotRequired[datetime]
-    RecycleBinExitTime: NotRequired[datetime]
 
 
 class EbsStatusSummaryTypeDef(TypedDict):
@@ -17242,18 +17890,21 @@ class ExportTaskTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
 
 
+class VolumeFailoverInfoTypeDef(TypedDict):
+    VolumeId: NotRequired[str]
+    SourceActiveAvailabilityZone: NotRequired[str]
+    SourceActiveAvailabilityZoneId: NotRequired[str]
+    SourceStandbyAvailabilityZones: NotRequired[list[FailoverAvailabilityZoneTypeDef]]
+    TargetActiveAvailabilityZone: NotRequired[str]
+    TargetActiveAvailabilityZoneId: NotRequired[str]
+    TargetStandbyAvailabilityZones: NotRequired[list[FailoverAvailabilityZoneTypeDef]]
+
+
 class PathFilterTypeDef(TypedDict):
     SourceAddress: NotRequired[str]
     SourcePortRange: NotRequired[FilterPortRangeTypeDef]
     DestinationAddress: NotRequired[str]
     DestinationPortRange: NotRequired[FilterPortRangeTypeDef]
-
-
-class FleetBlockDeviceMappingRequestTypeDef(TypedDict):
-    DeviceName: NotRequired[str]
-    VirtualName: NotRequired[str]
-    Ebs: NotRequired[FleetEbsBlockDeviceRequestTypeDef]
-    NoDevice: NotRequired[str]
 
 
 class FleetSpotMaintenanceStrategiesRequestTypeDef(TypedDict):
@@ -17746,9 +18397,13 @@ class InstanceSecondaryInterfaceSpecificationRequestTypeDef(TypedDict):
         Sequence[InstanceSecondaryInterfacePrivateIpAddressRequestTypeDef]
     ]
     PrivateIpAddressCount: NotRequired[int]
+    Ipv6Addresses: NotRequired[Sequence[InstanceSecondaryInterfaceIpv6AddressRequestTypeDef]]
+    Ipv6AddressCount: NotRequired[int]
     SecondarySubnetId: NotRequired[str]
     InterfaceType: NotRequired[Literal["secondary"]]
     NetworkCardIndex: NotRequired[int]
+    EnaQueueCount: NotRequired[int]
+    VlanMode: NotRequired[Literal["access"]]
 
 
 class InstanceSecondaryInterfaceTypeDef(TypedDict):
@@ -17762,6 +18417,8 @@ class InstanceSecondaryInterfaceTypeDef(TypedDict):
     SecondarySubnetId: NotRequired[str]
     SecondaryNetworkId: NotRequired[str]
     InterfaceType: NotRequired[Literal["secondary"]]
+    Ipv6Addresses: NotRequired[list[InstanceSecondaryInterfaceIpv6AddressTypeDef]]
+    VlanMode: NotRequired[Literal["access"]]
 
 
 class InstanceStatusSummaryTypeDef(TypedDict):
@@ -18008,20 +18665,6 @@ class Ipv6PoolTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
 
 
-class LaunchTemplateBlockDeviceMappingRequestTypeDef(TypedDict):
-    DeviceName: NotRequired[str]
-    VirtualName: NotRequired[str]
-    Ebs: NotRequired[LaunchTemplateEbsBlockDeviceRequestTypeDef]
-    NoDevice: NotRequired[str]
-
-
-class LaunchTemplateBlockDeviceMappingTypeDef(TypedDict):
-    DeviceName: NotRequired[str]
-    VirtualName: NotRequired[str]
-    Ebs: NotRequired[LaunchTemplateEbsBlockDeviceTypeDef]
-    NoDevice: NotRequired[str]
-
-
 class LaunchTemplateEnaSrdSpecificationTypeDef(TypedDict):
     EnaSrdEnabled: NotRequired[bool]
     EnaSrdUdpSpecification: NotRequired[LaunchTemplateEnaSrdUdpSpecificationTypeDef]
@@ -18042,6 +18685,10 @@ class LaunchTemplateInstanceSecondaryInterfaceSpecificationRequestTypeDef(TypedD
     SecondarySubnetId: NotRequired[str]
     InterfaceType: NotRequired[Literal["secondary"]]
     NetworkCardIndex: NotRequired[int]
+    Ipv6Addresses: NotRequired[Sequence[LaunchTemplateSecondaryInterfaceIpv6AddressRequestTypeDef]]
+    Ipv6AddressCount: NotRequired[int]
+    EnaQueueCount: NotRequired[int]
+    VlanMode: NotRequired[Literal["access"]]
 
 
 class LaunchTemplateInstanceSecondaryInterfaceSpecificationTypeDef(TypedDict):
@@ -18052,6 +18699,10 @@ class LaunchTemplateInstanceSecondaryInterfaceSpecificationTypeDef(TypedDict):
     SecondarySubnetId: NotRequired[str]
     InterfaceType: NotRequired[Literal["secondary"]]
     NetworkCardIndex: NotRequired[int]
+    Ipv6Addresses: NotRequired[list[LaunchTemplateSecondaryInterfaceIpv6AddressTypeDef]]
+    Ipv6AddressCount: NotRequired[int]
+    EnaQueueCount: NotRequired[int]
+    VlanMode: NotRequired[Literal["access"]]
 
 
 class ListSnapshotsInRecycleBinResultTypeDef(TypedDict):
@@ -18263,6 +18914,27 @@ class ModifyVpcPeeringConnectionOptionsResultTypeDef(TypedDict):
     AccepterPeeringConnectionOptions: PeeringConnectionOptionsTypeDef
     RequesterPeeringConnectionOptions: PeeringConnectionOptionsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class MultiAvailabilityZoneVolumeConfigurationModifyRequestTypeDef(TypedDict):
+    ConfigurationType: NotRequired[Literal["multi-az-1"]]
+    ForceDetachStandby: NotRequired[bool]
+    StandbyAvailabilityZones: NotRequired[Sequence[StandbyVolumeAvailabilityZoneRequestTypeDef]]
+
+
+class MultiAvailabilityZoneVolumeConfigurationRequestTypeDef(TypedDict):
+    ConfigurationType: NotRequired[Literal["multi-az-1"]]
+    StandbyAvailabilityZones: NotRequired[Sequence[StandbyVolumeAvailabilityZoneRequestTypeDef]]
+
+
+class MultiAvailabilityZoneVolumeConfigurationOutputTypeDef(TypedDict):
+    ConfigurationType: NotRequired[Literal["multi-az-1"]]
+    StandbyAvailabilityZones: NotRequired[list[StandbyVolumeAvailabilityZoneTypeDef]]
+
+
+class MultiAvailabilityZoneVolumeConfigurationTypeDef(TypedDict):
+    ConfigurationType: NotRequired[Literal["multi-az-1"]]
+    StandbyAvailabilityZones: NotRequired[Sequence[StandbyVolumeAvailabilityZoneTypeDef]]
 
 
 class NatGatewayTypeDef(TypedDict):
@@ -18627,25 +19299,59 @@ class SecondaryInterfaceTypeDef(TypedDict):
     SecondaryInterfaceType: NotRequired[Literal["secondary"]]
     SecondarySubnetId: NotRequired[str]
     SecondaryNetworkId: NotRequired[str]
-    SecondaryNetworkType: NotRequired[Literal["rdma"]]
+    SecondaryNetworkType: NotRequired[SecondaryNetworkTypeType]
     SourceDestCheck: NotRequired[bool]
     Status: NotRequired[SecondaryInterfaceStatusType]
     Tags: NotRequired[list[TagTypeDef]]
+    Ipv6Addresses: NotRequired[list[SecondaryInterfaceIpv6AddressTypeDef]]
+    VlanMode: NotRequired[Literal["access"]]
 
 
+SecondaryNetworkAclEntryRequestTypeDef = TypedDict(
+    "SecondaryNetworkAclEntryRequestTypeDef",
+    {
+        "Action": NotRequired[SecondaryNetworkAclEntryActionType],
+        "Direction": NotRequired[SecondaryNetworkAclEntryDirectionType],
+        "IcmpTypeCode": NotRequired[SecondaryNetworkAclEntryIcmpTypeCodeRequestTypeDef],
+        "Ipv4CidrBlock": NotRequired[str],
+        "Ipv6CidrBlock": NotRequired[str],
+        "PortRange": NotRequired[SecondaryNetworkAclEntryPortRangeRequestTypeDef],
+        "Protocol": NotRequired[int],
+        "RuleNumber": NotRequired[int],
+    },
+)
+SecondaryNetworkAclEntryTypeDef = TypedDict(
+    "SecondaryNetworkAclEntryTypeDef",
+    {
+        "SecondaryNetworkAclId": NotRequired[str],
+        "RuleNumber": NotRequired[int],
+        "Protocol": NotRequired[int],
+        "PortRange": NotRequired[SecondaryNetworkAclEntryPortRangeTypeDef],
+        "IcmpTypeCode": NotRequired[SecondaryNetworkAclEntryIcmpTypeCodeTypeDef],
+        "Ipv4CidrBlock": NotRequired[str],
+        "Ipv6CidrBlock": NotRequired[str],
+        "Direction": NotRequired[SecondaryNetworkAclEntryDirectionType],
+        "Action": NotRequired[SecondaryNetworkAclEntryActionType],
+        "OwnerId": NotRequired[str],
+    },
+)
 SecondaryNetworkTypeDef = TypedDict(
     "SecondaryNetworkTypeDef",
     {
         "SecondaryNetworkId": NotRequired[str],
         "SecondaryNetworkArn": NotRequired[str],
         "OwnerId": NotRequired[str],
-        "Type": NotRequired[Literal["rdma"]],
+        "Type": NotRequired[SecondaryNetworkTypeType],
+        "VlanMode": NotRequired[Literal["access"]],
         "State": NotRequired[SecondaryNetworkStateType],
         "StateReason": NotRequired[str],
         "Ipv4CidrBlockAssociations": NotRequired[
             list[SecondaryNetworkIpv4CidrBlockAssociationTypeDef]
         ],
         "Tags": NotRequired[list[TagTypeDef]],
+        "AvailabilityZone": NotRequired[str],
+        "AvailabilityZoneId": NotRequired[str],
+        "DefaultNativeVlan": NotRequired[int],
     },
 )
 
@@ -18654,7 +19360,7 @@ class SecondarySubnetTypeDef(TypedDict):
     SecondarySubnetId: NotRequired[str]
     SecondarySubnetArn: NotRequired[str]
     SecondaryNetworkId: NotRequired[str]
-    SecondaryNetworkType: NotRequired[Literal["rdma"]]
+    SecondaryNetworkType: NotRequired[SecondaryNetworkTypeType]
     OwnerId: NotRequired[str]
     AvailabilityZoneId: NotRequired[str]
     AvailabilityZone: NotRequired[str]
@@ -18662,6 +19368,7 @@ class SecondarySubnetTypeDef(TypedDict):
     State: NotRequired[SecondarySubnetStateType]
     StateReason: NotRequired[str]
     Tags: NotRequired[list[TagTypeDef]]
+    Ipv6CidrBlockAssociations: NotRequired[list[SecondarySubnetIpv6CidrBlockAssociationTypeDef]]
 
 
 class SecurityGroupRuleUpdateTypeDef(TypedDict):
@@ -19059,57 +19766,77 @@ class VerifiedAccessLogOptionsTypeDef(TypedDict):
     IncludeTrustContext: NotRequired[bool]
 
 
-class VolumeResponseTypeDef(TypedDict):
-    AvailabilityZoneId: str
-    OutpostArn: str
-    SourceVolumeId: str
-    Iops: int
-    Tags: list[TagTypeDef]
-    VolumeType: VolumeTypeType
-    FastRestored: bool
-    MultiAttachEnabled: bool
-    Throughput: int
-    SseType: SSETypeType
-    Operator: OperatorResponseTypeDef
-    VolumeInitializationRate: int
-    VolumeArn: str
-    OwnerId: str
-    VolumeId: str
-    Size: int
-    SnapshotId: str
-    AvailabilityZone: str
-    State: VolumeStateType
-    CreateTime: datetime
-    Attachments: list[VolumeAttachmentTypeDef]
-    Encrypted: bool
-    KmsKeyId: str
-    ResponseMetadata: ResponseMetadataTypeDef
+class VirtualEdgeNetworkGatewayRouteFibEntryTypeDef(TypedDict):
+    Ipv4DestinationCidrBlock: NotRequired[str]
+    Ipv6DestinationCidrBlock: NotRequired[str]
+    TargetType: NotRequired[VirtualEdgeNetworkGatewayRouteTargetTypeType]
+    Targets: NotRequired[list[VirtualEdgeNetworkGatewayRouteTargetTypeDef]]
+    Mtu: NotRequired[int]
 
 
-class VolumeTypeDef(TypedDict):
-    AvailabilityZoneId: NotRequired[str]
-    OutpostArn: NotRequired[str]
-    SourceVolumeId: NotRequired[str]
-    Iops: NotRequired[int]
-    Tags: NotRequired[list[TagTypeDef]]
-    VolumeType: NotRequired[VolumeTypeType]
-    FastRestored: NotRequired[bool]
-    MultiAttachEnabled: NotRequired[bool]
-    Throughput: NotRequired[int]
-    SseType: NotRequired[SSETypeType]
-    Operator: NotRequired[OperatorResponseTypeDef]
-    VolumeInitializationRate: NotRequired[int]
-    VolumeArn: NotRequired[str]
+class VirtualEdgeNetworkGatewayRouteRibEntryTypeDef(TypedDict):
+    Ipv4DestinationCidrBlock: NotRequired[str]
+    Ipv6DestinationCidrBlock: NotRequired[str]
+    TargetType: NotRequired[VirtualEdgeNetworkGatewayRouteTargetTypeType]
+    Targets: NotRequired[list[VirtualEdgeNetworkGatewayRouteTargetTypeDef]]
+    AnnouncementTarget: NotRequired[VirtualEdgeNetworkGatewayRouteAnnouncementTargetType]
+    BorderScope: NotRequired[VirtualEdgeNetworkGatewayRouteBorderScopeType]
+    InternetScope: NotRequired[Literal["city"]]
+    PrependCount: NotRequired[int]
+    RoutePreference: NotRequired[int]
+    Origin: NotRequired[VirtualEdgeNetworkGatewayRouteOriginType]
+    Status: NotRequired[VirtualEdgeNetworkGatewayRouteStatusType]
+    AsPathLength: NotRequired[int]
+    Med: NotRequired[int]
+    LocalPref: NotRequired[int]
+    Mtu: NotRequired[int]
+    Filtered: NotRequired[bool]
+    FilteredReason: NotRequired[VirtualEdgeNetworkGatewayRouteFilteredReasonType]
+
+
+class VirtualEdgeNetworkGatewayRouteTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: NotRequired[str]
+    Ipv4DestinationCidrBlock: NotRequired[str]
+    Ipv6DestinationCidrBlock: NotRequired[str]
+    TargetType: NotRequired[VirtualEdgeNetworkGatewayRouteTargetTypeType]
+    Targets: NotRequired[list[VirtualEdgeNetworkGatewayRouteTargetTypeDef]]
+    ReachabilityScopes: NotRequired[list[VirtualEdgeNetworkGatewayRouteReachabilityScopeType]]
+    RoutePreference: NotRequired[int]
+    Mtu: NotRequired[int]
     OwnerId: NotRequired[str]
-    VolumeId: NotRequired[str]
-    Size: NotRequired[int]
-    SnapshotId: NotRequired[str]
-    AvailabilityZone: NotRequired[str]
-    State: NotRequired[VolumeStateType]
-    CreateTime: NotRequired[datetime]
-    Attachments: NotRequired[list[VolumeAttachmentTypeDef]]
-    Encrypted: NotRequired[bool]
-    KmsKeyId: NotRequired[str]
+
+
+class VirtualEdgeNetworkGatewayRouteRequestTypeDef(TypedDict):
+    Ipv4DestinationCidrBlock: NotRequired[str]
+    Ipv6DestinationCidrBlock: NotRequired[str]
+    TargetType: NotRequired[VirtualEdgeNetworkGatewayRouteTargetTypeType]
+    Targets: NotRequired[Sequence[VirtualEdgeNetworkGatewayRouteTargetRequestTypeDef]]
+    ReachabilityScopes: NotRequired[Sequence[VirtualEdgeNetworkGatewayRouteReachabilityScopeType]]
+    RoutePreference: NotRequired[int]
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsRequestTypeDef(TypedDict):
+    RoutePropagationEnabled: NotRequired[bool]
+    RouteFilter: NotRequired[
+        VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterRequestTypeDef
+    ]
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsTypeDef(TypedDict):
+    RoutePropagationEnabled: NotRequired[bool]
+    RouteFilter: NotRequired[VirtualEdgeNetworkGatewayRouteTableAssociationRouteFilterTypeDef]
+
+
+class VirtualEdgeNetworkRouteServerPeerBgpOptionsRequestTypeDef(TypedDict):
+    PeerAsn: int
+    PeerLivenessDetection: NotRequired[VirtualEdgeNetworkRouteServerPeerLivenessDetectionType]
+    BfdConfiguration: NotRequired[VirtualEdgeNetworkRouteServerPeerBfdConfigurationRequestTypeDef]
+
+
+class VirtualEdgeNetworkRouteServerPeerBgpOptionsTypeDef(TypedDict):
+    PeerAsn: NotRequired[int]
+    PeerLivenessDetection: NotRequired[VirtualEdgeNetworkRouteServerPeerLivenessDetectionType]
+    BfdConfiguration: NotRequired[VirtualEdgeNetworkRouteServerPeerBfdConfigurationTypeDef]
 
 
 class VolumeStatusInfoTypeDef(TypedDict):
@@ -19655,6 +20382,42 @@ class ModifyRouteServerResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateSecondaryNetworkAclAssociationResultTypeDef(TypedDict):
+    SecondaryNetworkAclAssociation: SecondaryNetworkAclAssociationTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSecondaryNetworkAclAssociationResultTypeDef(TypedDict):
+    SecondaryNetworkAclAssociation: SecondaryNetworkAclAssociationTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeSecondaryNetworkAclAssociationsResultTypeDef(TypedDict):
+    SecondaryNetworkAclAssociations: list[SecondaryNetworkAclAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateSecondaryNetworkAclResultTypeDef(TypedDict):
+    SecondaryNetworkAcl: SecondaryNetworkAclTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSecondaryNetworkAclResultTypeDef(TypedDict):
+    SecondaryNetworkAcl: SecondaryNetworkAclTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeSecondaryNetworkAclsResultTypeDef(TypedDict):
+    SecondaryNetworkAcls: list[SecondaryNetworkAclTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class GetSecurityGroupsForVpcResultTypeDef(TypedDict):
     SecurityGroupForVpcs: list[SecurityGroupForVpcTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -19825,6 +20588,42 @@ class AssociateTrunkInterfaceResultTypeDef(TypedDict):
 
 class DescribeTrunkInterfaceAssociationsResultTypeDef(TypedDict):
     InterfaceAssociations: list[TrunkInterfaceAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateVirtualEdgeNetworkGatewayRouteTableResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTable: VirtualEdgeNetworkGatewayRouteTableTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkGatewayRouteTableResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTable: VirtualEdgeNetworkGatewayRouteTableTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTables: list[VirtualEdgeNetworkGatewayRouteTableTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateVirtualEdgeNetworkGatewayResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGateway: VirtualEdgeNetworkGatewayTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkGatewayResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGateway: VirtualEdgeNetworkGatewayTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkGatewaysResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGateways: list[VirtualEdgeNetworkGatewayTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -20108,24 +20907,6 @@ class HostTypeDef(TypedDict):
 
 class StorageTypeDef(TypedDict):
     S3: NotRequired[S3StorageTypeDef]
-
-
-class ImageAttributeTypeDef(TypedDict):
-    Description: AttributeValueTypeDef
-    KernelId: AttributeValueTypeDef
-    RamdiskId: AttributeValueTypeDef
-    SriovNetSupport: AttributeValueTypeDef
-    BootMode: AttributeValueTypeDef
-    TpmSupport: AttributeValueTypeDef
-    UefiData: AttributeValueTypeDef
-    LastLaunchedTime: AttributeValueTypeDef
-    ImdsSupport: AttributeValueTypeDef
-    DeregistrationProtection: AttributeValueTypeDef
-    ImageId: str
-    LaunchPermissions: list[LaunchPermissionTypeDef]
-    ProductCodes: list[ProductCodeTypeDef]
-    BlockDeviceMappings: list[BlockDeviceMappingTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CancelCapacityReservationFleetsResultTypeDef(TypedDict):
@@ -20598,11 +21379,6 @@ class ModifyInstanceAttributeRequestTypeDef(TypedDict):
     EnaSupport: NotRequired[AttributeBooleanValueTypeDef]
 
 
-class InstanceBlockDeviceMappingTypeDef(TypedDict):
-    DeviceName: NotRequired[str]
-    Ebs: NotRequired[EbsInstanceBlockDeviceTypeDef]
-
-
 class DeleteLaunchTemplateResultTypeDef(TypedDict):
     LaunchTemplate: LaunchTemplateTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -20627,23 +21403,6 @@ class CreatePlacementGroupResultTypeDef(TypedDict):
 class DescribePlacementGroupsResultTypeDef(TypedDict):
     PlacementGroups: list[PlacementGroupTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeVolumesModificationsResultTypeDef(TypedDict):
-    VolumesModifications: list[VolumeModificationTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
-class ModifyVolumeResultTypeDef(TypedDict):
-    VolumeModification: VolumeModificationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ListVolumesInRecycleBinResultTypeDef(TypedDict):
-    Volumes: list[VolumeRecycleBinInfoTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
 
 
 class CreateEgressOnlyInternetGatewayResultTypeDef(TypedDict):
@@ -20849,6 +21608,11 @@ class CreateInstanceExportTaskResultTypeDef(TypedDict):
 
 class DescribeExportTasksResultTypeDef(TypedDict):
     ExportTasks: list[ExportTaskTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class FailoverVolumesResultTypeDef(TypedDict):
+    VolumeFailovers: list[VolumeFailoverInfoTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -21213,50 +21977,6 @@ class InstanceStatusTypeDef(TypedDict):
     PerformanceStatus: NotRequired[PerformanceStatusSummaryTypeDef]
 
 
-class ImageTypeDef(TypedDict):
-    PlatformDetails: NotRequired[str]
-    UsageOperation: NotRequired[str]
-    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingTypeDef]]
-    Description: NotRequired[str]
-    EnaSupport: NotRequired[bool]
-    Hypervisor: NotRequired[HypervisorTypeType]
-    ImageOwnerAlias: NotRequired[str]
-    Name: NotRequired[str]
-    RootDeviceName: NotRequired[str]
-    RootDeviceType: NotRequired[DeviceTypeType]
-    SriovNetSupport: NotRequired[str]
-    StateReason: NotRequired[StateReasonTypeDef]
-    Tags: NotRequired[list[TagTypeDef]]
-    VirtualizationType: NotRequired[VirtualizationTypeType]
-    BootMode: NotRequired[BootModeValuesType]
-    TpmSupport: NotRequired[Literal["v2.0"]]
-    DeprecationTime: NotRequired[str]
-    ImdsSupport: NotRequired[Literal["v2.0"]]
-    SourceInstanceId: NotRequired[str]
-    DeregistrationProtection: NotRequired[str]
-    LastLaunchedTime: NotRequired[str]
-    ImageAllowed: NotRequired[bool]
-    SourceImageId: NotRequired[str]
-    SourceImageRegion: NotRequired[str]
-    FreeTierEligible: NotRequired[bool]
-    PublicSsmParameterName: NotRequired[str]
-    ImageWatermarks: NotRequired[list[ImageWatermarkTypeDef]]
-    ScanResults: NotRequired[ScanResultsTypeDef]
-    InstanceTypeSpecification: NotRequired[InstanceTypeSpecificationTypeDef]
-    ImageId: NotRequired[str]
-    ImageLocation: NotRequired[str]
-    State: NotRequired[ImageStateType]
-    OwnerId: NotRequired[str]
-    CreationDate: NotRequired[str]
-    Public: NotRequired[bool]
-    ProductCodes: NotRequired[list[ProductCodeTypeDef]]
-    Architecture: NotRequired[ArchitectureValuesType]
-    ImageType: NotRequired[ImageTypeValuesType]
-    KernelId: NotRequired[str]
-    RamdiskId: NotRequired[str]
-    Platform: NotRequired[Literal["windows"]]
-
-
 class RevokeSecurityGroupEgressResultTypeDef(TypedDict):
     Return: bool
     UnknownIpPermissions: list[IpPermissionOutputTypeDef]
@@ -21594,6 +22314,228 @@ class DescribeVpcEndpointConnectionsResultTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ModifyVolumeRequestTypeDef(TypedDict):
+    VolumeId: str
+    DryRun: NotRequired[bool]
+    Size: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    Iops: NotRequired[int]
+    Throughput: NotRequired[int]
+    MultiAttachEnabled: NotRequired[bool]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationModifyRequestTypeDef
+    ]
+    TrimOnAttach: NotRequired[TrimOnAttachType]
+
+
+class FleetEbsBlockDeviceRequestTypeDef(TypedDict):
+    Encrypted: NotRequired[bool]
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    Throughput: NotRequired[int]
+    KmsKeyId: NotRequired[str]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationRequestTypeDef
+    ]
+
+
+class LaunchTemplateEbsBlockDeviceRequestTypeDef(TypedDict):
+    Encrypted: NotRequired[bool]
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    KmsKeyId: NotRequired[str]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    Throughput: NotRequired[int]
+    VolumeInitializationRate: NotRequired[int]
+    EbsCardIndex: NotRequired[int]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationRequestTypeDef
+    ]
+
+
+class EbsBlockDeviceOutputTypeDef(TypedDict):
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    KmsKeyId: NotRequired[str]
+    Throughput: NotRequired[int]
+    OutpostArn: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    Encrypted: NotRequired[bool]
+    VolumeInitializationRate: NotRequired[int]
+    AvailabilityZoneId: NotRequired[str]
+    EbsCardIndex: NotRequired[int]
+
+
+class EbsBlockDeviceResponseTypeDef(TypedDict):
+    Encrypted: NotRequired[bool]
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    Throughput: NotRequired[int]
+    KmsKeyId: NotRequired[str]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+
+
+class EbsInstanceBlockDeviceTypeDef(TypedDict):
+    AttachTime: NotRequired[datetime]
+    DeleteOnTermination: NotRequired[bool]
+    Status: NotRequired[AttachmentStatusType]
+    VolumeId: NotRequired[str]
+    AssociatedResource: NotRequired[str]
+    VolumeOwnerId: NotRequired[str]
+    Operator: NotRequired[OperatorResponseTypeDef]
+    EbsCardIndex: NotRequired[int]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    TrimState: NotRequired[TrimStateType]
+
+
+class LaunchTemplateEbsBlockDeviceTypeDef(TypedDict):
+    Encrypted: NotRequired[bool]
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    KmsKeyId: NotRequired[str]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    Throughput: NotRequired[int]
+    VolumeInitializationRate: NotRequired[int]
+    EbsCardIndex: NotRequired[int]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+
+
+class VolumeModificationTypeDef(TypedDict):
+    VolumeId: NotRequired[str]
+    ModificationState: NotRequired[VolumeModificationStateType]
+    StatusMessage: NotRequired[str]
+    TargetSize: NotRequired[int]
+    TargetIops: NotRequired[int]
+    TargetVolumeType: NotRequired[VolumeTypeType]
+    TargetThroughput: NotRequired[int]
+    TargetMultiAttachEnabled: NotRequired[bool]
+    OriginalSize: NotRequired[int]
+    OriginalIops: NotRequired[int]
+    OriginalVolumeType: NotRequired[VolumeTypeType]
+    OriginalThroughput: NotRequired[int]
+    OriginalMultiAttachEnabled: NotRequired[bool]
+    Progress: NotRequired[int]
+    StartTime: NotRequired[datetime]
+    EndTime: NotRequired[datetime]
+    Operator: NotRequired[OperatorResponseTypeDef]
+    OriginalMultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    TargetMultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    TargetTrimOnAttach: NotRequired[TrimOnAttachType]
+    OriginalTrimOnAttach: NotRequired[TrimOnAttachType]
+
+
+class VolumeRecycleBinInfoTypeDef(TypedDict):
+    VolumeId: NotRequired[str]
+    VolumeType: NotRequired[VolumeTypeType]
+    State: NotRequired[VolumeStateType]
+    Size: NotRequired[int]
+    Iops: NotRequired[int]
+    Throughput: NotRequired[int]
+    OutpostArn: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    SourceVolumeId: NotRequired[str]
+    SnapshotId: NotRequired[str]
+    Operator: NotRequired[OperatorResponseTypeDef]
+    CreateTime: NotRequired[datetime]
+    RecycleBinEnterTime: NotRequired[datetime]
+    RecycleBinExitTime: NotRequired[datetime]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+
+
+class VolumeResponseTypeDef(TypedDict):
+    AvailabilityZoneId: str
+    OutpostArn: str
+    SourceVolumeId: str
+    Iops: int
+    Tags: list[TagTypeDef]
+    VolumeType: VolumeTypeType
+    FastRestored: bool
+    MultiAttachEnabled: bool
+    Throughput: int
+    SseType: SSETypeType
+    Operator: OperatorResponseTypeDef
+    VolumeInitializationRate: int
+    VolumeArn: str
+    OwnerId: str
+    MultiAvailabilityZoneConfiguration: MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    TrimOnAttach: TrimOnAttachType
+    VolumeId: str
+    Size: int
+    SnapshotId: str
+    AvailabilityZone: str
+    State: VolumeStateType
+    CreateTime: datetime
+    Attachments: list[VolumeAttachmentTypeDef]
+    Encrypted: bool
+    KmsKeyId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class VolumeTypeDef(TypedDict):
+    AvailabilityZoneId: NotRequired[str]
+    OutpostArn: NotRequired[str]
+    SourceVolumeId: NotRequired[str]
+    Iops: NotRequired[int]
+    Tags: NotRequired[list[TagTypeDef]]
+    VolumeType: NotRequired[VolumeTypeType]
+    FastRestored: NotRequired[bool]
+    MultiAttachEnabled: NotRequired[bool]
+    Throughput: NotRequired[int]
+    SseType: NotRequired[SSETypeType]
+    Operator: NotRequired[OperatorResponseTypeDef]
+    VolumeInitializationRate: NotRequired[int]
+    VolumeArn: NotRequired[str]
+    OwnerId: NotRequired[str]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    TrimOnAttach: NotRequired[TrimOnAttachType]
+    VolumeId: NotRequired[str]
+    Size: NotRequired[int]
+    SnapshotId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    State: NotRequired[VolumeStateType]
+    CreateTime: NotRequired[datetime]
+    Attachments: NotRequired[list[VolumeAttachmentTypeDef]]
+    Encrypted: NotRequired[bool]
+    KmsKeyId: NotRequired[str]
+
+
+MultiAvailabilityZoneVolumeConfigurationUnionTypeDef = Union[
+    MultiAvailabilityZoneVolumeConfigurationTypeDef,
+    MultiAvailabilityZoneVolumeConfigurationOutputTypeDef,
+]
+
+
 class CreateNatGatewayResultTypeDef(TypedDict):
     ClientToken: str
     NatGateway: NatGatewayTypeDef
@@ -21797,6 +22739,28 @@ class ScheduledInstancesLaunchSpecificationTypeDef(TypedDict):
 
 class DescribeSecondaryInterfacesResultTypeDef(TypedDict):
     SecondaryInterfaces: list[SecondaryInterfaceTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateSecondaryNetworkAclEntriesRequestTypeDef(TypedDict):
+    Entries: Sequence[SecondaryNetworkAclEntryRequestTypeDef]
+    SecondaryNetworkAclId: str
+    DryRun: NotRequired[bool]
+
+
+class CreateSecondaryNetworkAclEntriesResultTypeDef(TypedDict):
+    SecondaryNetworkAclEntries: list[SecondaryNetworkAclEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSecondaryNetworkAclEntriesResultTypeDef(TypedDict):
+    SecondaryNetworkAclEntries: list[SecondaryNetworkAclEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeSecondaryNetworkAclEntriesResultTypeDef(TypedDict):
+    SecondaryNetworkAclEntries: list[SecondaryNetworkAclEntryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -22057,10 +23021,20 @@ class TrafficMirrorFilterTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
 
 
+class AcceptTransitGatewaySseConnectAttachmentResultTypeDef(TypedDict):
+    TransitGatewayAttachment: TransitGatewayAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DescribeTransitGatewayAttachmentsResultTypeDef(TypedDict):
     TransitGatewayAttachments: list[TransitGatewayAttachmentTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class RejectTransitGatewaySseConnectAttachmentResultTypeDef(TypedDict):
+    TransitGatewayAttachment: TransitGatewayAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class TransitGatewayConnectPeerTypeDef(TypedDict):
@@ -22397,15 +23371,69 @@ class ModifyVerifiedAccessInstanceLoggingConfigurationRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
-class CopyVolumesResultTypeDef(TypedDict):
-    Volumes: list[VolumeTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeVolumesResultTypeDef(TypedDict):
-    Volumes: list[VolumeTypeDef]
+class DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRoutes: list[VirtualEdgeNetworkGatewayRouteFibEntryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRoutes: list[VirtualEdgeNetworkGatewayRouteRibEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateVirtualEdgeNetworkGatewayRoutesResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRoutes: list[VirtualEdgeNetworkGatewayRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkGatewayRoutesResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRoutes: list[VirtualEdgeNetworkGatewayRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRoutes: list[VirtualEdgeNetworkGatewayRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateVirtualEdgeNetworkGatewayRoutesRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    Routes: Sequence[VirtualEdgeNetworkGatewayRouteRequestTypeDef]
+    DryRun: NotRequired[bool]
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociationId: NotRequired[str]
+    VirtualEdgeNetworkGatewayRouteTableAssociationArn: NotRequired[str]
+    VirtualEdgeNetworkGatewayRouteTableId: NotRequired[str]
+    SecondarySubnetId: NotRequired[str]
+    OwnerId: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    BgpOptions: NotRequired[VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsTypeDef]
+    State: NotRequired[VirtualEdgeNetworkGatewayRouteTableAssociationStateType]
+    StateReason: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class VirtualEdgeNetworkRouteServerPeerTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeerId: NotRequired[str]
+    VirtualEdgeNetworkRouteServerPeerArn: NotRequired[str]
+    SecondarySubnetId: NotRequired[str]
+    OwnerId: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    AmazonSideAsn: NotRequired[int]
+    Ipv4PeerAddressRange: NotRequired[str]
+    Ipv6PeerAddressRange: NotRequired[str]
+    BgpOptions: NotRequired[VirtualEdgeNetworkRouteServerPeerBgpOptionsTypeDef]
+    State: NotRequired[VirtualEdgeNetworkRouteServerPeerStateType]
+    StateReason: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+    RouteServerEndpoint: NotRequired[VirtualEdgeNetworkRouteServerPeerEndpointType]
 
 
 class VolumeStatusItemTypeDef(TypedDict):
@@ -22419,6 +23447,7 @@ class VolumeStatusItemTypeDef(TypedDict):
     InitializationStatusDetails: NotRequired[InitializationStatusDetailsTypeDef]
     AvailabilityZoneId: NotRequired[str]
     Operator: NotRequired[OperatorResponseTypeDef]
+    MultiAvailabilityZoneStatusDetails: NotRequired[MultiAvailabilityZoneStatusDetailsTypeDef]
 
 
 class AssociateVpcCidrBlockResultTypeDef(TypedDict):
@@ -22783,29 +23812,6 @@ class CreateFpgaImageRequestTypeDef(TypedDict):
     Name: NotRequired[str]
     ClientToken: NotRequired[str]
     TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-
-
-class CreateImageRequestInstanceCreateImageTypeDef(TypedDict):
-    Name: str
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    SnapshotLocation: NotRequired[SnapshotLocationEnumType]
-    BootModeOverride: NotRequired[Literal["uefi"]]
-    DryRun: NotRequired[bool]
-    Description: NotRequired[str]
-    NoReboot: NotRequired[bool]
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-
-
-class CreateImageRequestTypeDef(TypedDict):
-    InstanceId: str
-    Name: str
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    SnapshotLocation: NotRequired[SnapshotLocationEnumType]
-    BootModeOverride: NotRequired[Literal["uefi"]]
-    DryRun: NotRequired[bool]
-    Description: NotRequired[str]
-    NoReboot: NotRequired[bool]
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
 
 
 class CreateImageUsageReportRequestTypeDef(TypedDict):
@@ -23246,22 +24252,43 @@ class CreateRouteTableRequestVpcCreateRouteTableTypeDef(TypedDict):
     DryRun: NotRequired[bool]
 
 
-class CreateSecondaryNetworkRequestTypeDef(TypedDict):
-    Ipv4CidrBlock: str
-    NetworkType: Literal["rdma"]
+class CreateSecondaryNetworkAclAssociationRequestTypeDef(TypedDict):
+    SecondaryNetworkAclId: str
+    SecondarySubnetId: str
     ClientToken: NotRequired[str]
     DryRun: NotRequired[bool]
     TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
 
 
+class CreateSecondaryNetworkAclRequestTypeDef(TypedDict):
+    SecondaryNetworkId: str
+    AddressType: NotRequired[SecondaryNetworkAclAddressTypeType]
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+
+
+class CreateSecondaryNetworkRequestTypeDef(TypedDict):
+    NetworkType: SecondaryNetworkTypeType
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+    Ipv4CidrBlock: NotRequired[str]
+    VlanMode: NotRequired[Literal["access"]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
+    DefaultNativeVlan: NotRequired[int]
+
+
 class CreateSecondarySubnetRequestTypeDef(TypedDict):
-    Ipv4CidrBlock: str
     SecondaryNetworkId: str
     ClientToken: NotRequired[str]
     AvailabilityZone: NotRequired[str]
     AvailabilityZoneId: NotRequired[str]
     DryRun: NotRequired[bool]
+    Ipv4CidrBlock: NotRequired[str]
     TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    Ipv6CidrBlock: NotRequired[str]
 
 
 class CreateSecurityGroupRequestServiceResourceCreateSecurityGroupTypeDef(TypedDict):
@@ -23574,6 +24601,42 @@ class CreateVerifiedAccessTrustProviderRequestTypeDef(TypedDict):
     ]
 
 
+class CreateVirtualEdgeNetworkGatewayRequestTypeDef(TypedDict):
+    SecondaryNetworkId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+
+
+class CreateVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableId: str
+    SecondarySubnetId: str
+    BgpOptions: NotRequired[VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptionsRequestTypeDef]
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+
+
+class CreateVirtualEdgeNetworkGatewayRouteTableRequestTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayId: str
+    ClientToken: NotRequired[str]
+    AddressType: NotRequired[VirtualEdgeNetworkGatewayRouteTableAddressTypeType]
+    DryRun: NotRequired[bool]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+
+
+class CreateVirtualEdgeNetworkRouteServerPeerRequestTypeDef(TypedDict):
+    AmazonSideAsn: int
+    BgpOptions: VirtualEdgeNetworkRouteServerPeerBgpOptionsRequestTypeDef
+    SecondarySubnetId: str
+    ClientToken: NotRequired[str]
+    DryRun: NotRequired[bool]
+    Ipv4PeerAddressRange: NotRequired[str]
+    Ipv6PeerAddressRange: NotRequired[str]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    RouteServerEndpoint: NotRequired[VirtualEdgeNetworkRouteServerPeerEndpointType]
+
+
 class CreateVolumeRequestServiceResourceCreateVolumeTypeDef(TypedDict):
     AvailabilityZone: NotRequired[str]
     AvailabilityZoneId: NotRequired[str]
@@ -23590,6 +24653,10 @@ class CreateVolumeRequestServiceResourceCreateVolumeTypeDef(TypedDict):
     ClientToken: NotRequired[str]
     VolumeInitializationRate: NotRequired[int]
     Operator: NotRequired[OperatorRequestTypeDef]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationRequestTypeDef
+    ]
+    TrimOnAttach: NotRequired[TrimOnAttachType]
     DryRun: NotRequired[bool]
 
 
@@ -23609,6 +24676,10 @@ class CreateVolumeRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
     VolumeInitializationRate: NotRequired[int]
     Operator: NotRequired[OperatorRequestTypeDef]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationRequestTypeDef
+    ]
+    TrimOnAttach: NotRequired[TrimOnAttachType]
     DryRun: NotRequired[bool]
 
 
@@ -23825,48 +24896,6 @@ class PurchaseHostReservationRequestTypeDef(TypedDict):
     CurrencyCode: NotRequired[Literal["USD"]]
     LimitPrice: NotRequired[str]
     TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-
-
-class RegisterImageRequestServiceResourceRegisterImageTypeDef(TypedDict):
-    Name: str
-    ImageLocation: NotRequired[str]
-    BillingProducts: NotRequired[Sequence[str]]
-    BootMode: NotRequired[BootModeValuesType]
-    TpmSupport: NotRequired[Literal["v2.0"]]
-    UefiData: NotRequired[str]
-    ImdsSupport: NotRequired[Literal["v2.0"]]
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    DryRun: NotRequired[bool]
-    Description: NotRequired[str]
-    Architecture: NotRequired[ArchitectureValuesType]
-    KernelId: NotRequired[str]
-    RamdiskId: NotRequired[str]
-    RootDeviceName: NotRequired[str]
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    VirtualizationType: NotRequired[str]
-    SriovNetSupport: NotRequired[str]
-    EnaSupport: NotRequired[bool]
-
-
-class RegisterImageRequestTypeDef(TypedDict):
-    Name: str
-    ImageLocation: NotRequired[str]
-    BillingProducts: NotRequired[Sequence[str]]
-    BootMode: NotRequired[BootModeValuesType]
-    TpmSupport: NotRequired[Literal["v2.0"]]
-    UefiData: NotRequired[str]
-    ImdsSupport: NotRequired[Literal["v2.0"]]
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    DryRun: NotRequired[bool]
-    Description: NotRequired[str]
-    Architecture: NotRequired[ArchitectureValuesType]
-    KernelId: NotRequired[str]
-    RamdiskId: NotRequired[str]
-    RootDeviceName: NotRequired[str]
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    VirtualizationType: NotRequired[str]
-    SriovNetSupport: NotRequired[str]
-    EnaSupport: NotRequired[bool]
 
 
 class StartDeclarativePoliciesReportRequestTypeDef(TypedDict):
@@ -24196,45 +25225,6 @@ class ConversionTaskTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
 
 
-class InstanceAttributeTypeDef(TypedDict):
-    BlockDeviceMappings: list[InstanceBlockDeviceMappingTypeDef]
-    DisableApiTermination: AttributeBooleanValueTypeDef
-    EnaSupport: AttributeBooleanValueTypeDef
-    EnclaveOptions: EnclaveOptionsTypeDef
-    EbsOptimized: AttributeBooleanValueTypeDef
-    InstanceId: str
-    InstanceInitiatedShutdownBehavior: AttributeValueTypeDef
-    InstanceType: AttributeValueTypeDef
-    KernelId: AttributeValueTypeDef
-    ProductCodes: list[ProductCodeTypeDef]
-    RamdiskId: AttributeValueTypeDef
-    RootDeviceName: AttributeValueTypeDef
-    SourceDestCheck: AttributeBooleanValueTypeDef
-    SriovNetSupport: AttributeValueTypeDef
-    UserData: AttributeValueTypeDef
-    DisableApiStop: AttributeBooleanValueTypeDef
-    Groups: list[GroupIdentifierTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class LaunchSpecificationTypeDef(TypedDict):
-    UserData: NotRequired[str]
-    AddressingType: NotRequired[str]
-    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingTypeDef]]
-    EbsOptimized: NotRequired[bool]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    NetworkInterfaces: NotRequired[list[InstanceNetworkInterfaceSpecificationOutputTypeDef]]
-    Placement: NotRequired[SpotPlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SubnetId: NotRequired[str]
-    SecurityGroups: NotRequired[list[GroupIdentifierTypeDef]]
-    Monitoring: NotRequired[RunInstancesMonitoringEnabledOutputTypeDef]
-
-
 InstanceNetworkInterfaceSpecificationUnionTypeDef = Union[
     InstanceNetworkInterfaceSpecificationTypeDef, InstanceNetworkInterfaceSpecificationOutputTypeDef
 ]
@@ -24412,12 +25402,6 @@ class DescribeInstanceStatusResultTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
-class DescribeImagesResultTypeDef(TypedDict):
-    Images: list[ImageTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
 class DescribeSecurityGroupsResultTypeDef(TypedDict):
     SecurityGroups: list[SecurityGroupTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -24578,6 +25562,93 @@ class DescribeReservedInstancesModificationsResultTypeDef(TypedDict):
     ReservedInstancesModifications: list[ReservedInstancesModificationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class FleetBlockDeviceMappingRequestTypeDef(TypedDict):
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+    Ebs: NotRequired[FleetEbsBlockDeviceRequestTypeDef]
+    NoDevice: NotRequired[str]
+
+
+class LaunchTemplateBlockDeviceMappingRequestTypeDef(TypedDict):
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+    Ebs: NotRequired[LaunchTemplateEbsBlockDeviceRequestTypeDef]
+    NoDevice: NotRequired[str]
+
+
+class BlockDeviceMappingOutputTypeDef(TypedDict):
+    Ebs: NotRequired[EbsBlockDeviceOutputTypeDef]
+    NoDevice: NotRequired[str]
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+
+
+class BlockDeviceMappingResponseTypeDef(TypedDict):
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+    Ebs: NotRequired[EbsBlockDeviceResponseTypeDef]
+    NoDevice: NotRequired[str]
+
+
+class InstanceBlockDeviceMappingTypeDef(TypedDict):
+    DeviceName: NotRequired[str]
+    Ebs: NotRequired[EbsInstanceBlockDeviceTypeDef]
+
+
+class LaunchTemplateBlockDeviceMappingTypeDef(TypedDict):
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+    Ebs: NotRequired[LaunchTemplateEbsBlockDeviceTypeDef]
+    NoDevice: NotRequired[str]
+
+
+class DescribeVolumesModificationsResultTypeDef(TypedDict):
+    VolumesModifications: list[VolumeModificationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ModifyVolumeResultTypeDef(TypedDict):
+    VolumeModification: VolumeModificationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListVolumesInRecycleBinResultTypeDef(TypedDict):
+    Volumes: list[VolumeRecycleBinInfoTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CopyVolumesResultTypeDef(TypedDict):
+    Volumes: list[VolumeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVolumesResultTypeDef(TypedDict):
+    Volumes: list[VolumeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class EbsBlockDeviceTypeDef(TypedDict):
+    DeleteOnTermination: NotRequired[bool]
+    Iops: NotRequired[int]
+    SnapshotId: NotRequired[str]
+    VolumeSize: NotRequired[int]
+    VolumeType: NotRequired[VolumeTypeType]
+    KmsKeyId: NotRequired[str]
+    Throughput: NotRequired[int]
+    OutpostArn: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    MultiAvailabilityZoneConfiguration: NotRequired[
+        MultiAvailabilityZoneVolumeConfigurationUnionTypeDef
+    ]
+    Encrypted: NotRequired[bool]
+    VolumeInitializationRate: NotRequired[int]
+    AvailabilityZoneId: NotRequired[str]
+    EbsCardIndex: NotRequired[int]
 
 
 class InstanceTypeInfoTypeDef(TypedDict):
@@ -24760,6 +25831,48 @@ class VerifiedAccessInstanceLoggingConfigurationTypeDef(TypedDict):
     AccessLogs: NotRequired[VerifiedAccessLogsTypeDef]
 
 
+class CreateVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociation: (
+        VirtualEdgeNetworkGatewayRouteTableAssociationTypeDef
+    )
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociation: (
+        VirtualEdgeNetworkGatewayRouteTableAssociationTypeDef
+    )
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef(TypedDict):
+    VirtualEdgeNetworkGatewayRouteTableAssociations: list[
+        VirtualEdgeNetworkGatewayRouteTableAssociationTypeDef
+    ]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateVirtualEdgeNetworkRouteServerPeerResultTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeer: VirtualEdgeNetworkRouteServerPeerTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteVirtualEdgeNetworkRouteServerPeerResultTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeer: VirtualEdgeNetworkRouteServerPeerTypeDef
+    ClientToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef(TypedDict):
+    VirtualEdgeNetworkRouteServerPeers: list[VirtualEdgeNetworkRouteServerPeerTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class DescribeVolumeStatusResultTypeDef(TypedDict):
     VolumeStatuses: list[VolumeStatusItemTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -24906,20 +26019,6 @@ VpnConnectionTypeDef = TypedDict(
 )
 
 
-class FleetLaunchTemplateOverridesTypeDef(TypedDict):
-    InstanceType: NotRequired[InstanceTypeType]
-    MaxPrice: NotRequired[str]
-    SubnetId: NotRequired[str]
-    AvailabilityZone: NotRequired[str]
-    WeightedCapacity: NotRequired[float]
-    Priority: NotRequired[float]
-    Placement: NotRequired[PlacementResponseTypeDef]
-    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
-    ImageId: NotRequired[str]
-    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingResponseTypeDef]]
-    AvailabilityZoneId: NotRequired[str]
-
-
 class LaunchTemplateOverridesOutputTypeDef(TypedDict):
     InstanceType: NotRequired[InstanceTypeType]
     SpotPrice: NotRequired[str]
@@ -24929,71 +26028,6 @@ class LaunchTemplateOverridesOutputTypeDef(TypedDict):
     Priority: NotRequired[float]
     InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
     AvailabilityZoneId: NotRequired[str]
-
-
-class ResponseLaunchTemplateDataTypeDef(TypedDict):
-    KernelId: NotRequired[str]
-    EbsOptimized: NotRequired[bool]
-    IamInstanceProfile: NotRequired[LaunchTemplateIamInstanceProfileSpecificationTypeDef]
-    BlockDeviceMappings: NotRequired[list[LaunchTemplateBlockDeviceMappingTypeDef]]
-    NetworkInterfaces: NotRequired[list[LaunchTemplateInstanceNetworkInterfaceSpecificationTypeDef]]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[LaunchTemplatesMonitoringTypeDef]
-    Placement: NotRequired[LaunchTemplatePlacementTypeDef]
-    RamDiskId: NotRequired[str]
-    DisableApiTermination: NotRequired[bool]
-    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
-    UserData: NotRequired[str]
-    TagSpecifications: NotRequired[list[LaunchTemplateTagSpecificationTypeDef]]
-    ElasticGpuSpecifications: NotRequired[list[ElasticGpuSpecificationResponseTypeDef]]
-    ElasticInferenceAccelerators: NotRequired[
-        list[LaunchTemplateElasticInferenceAcceleratorResponseTypeDef]
-    ]
-    SecurityGroupIds: NotRequired[list[str]]
-    SecurityGroups: NotRequired[list[str]]
-    InstanceMarketOptions: NotRequired[LaunchTemplateInstanceMarketOptionsTypeDef]
-    CreditSpecification: NotRequired[CreditSpecificationTypeDef]
-    CpuOptions: NotRequired[LaunchTemplateCpuOptionsTypeDef]
-    CapacityReservationSpecification: NotRequired[
-        LaunchTemplateCapacityReservationSpecificationResponseTypeDef
-    ]
-    LicenseSpecifications: NotRequired[list[LaunchTemplateLicenseConfigurationTypeDef]]
-    HibernationOptions: NotRequired[LaunchTemplateHibernationOptionsTypeDef]
-    MetadataOptions: NotRequired[LaunchTemplateInstanceMetadataOptionsTypeDef]
-    EnclaveOptions: NotRequired[LaunchTemplateEnclaveOptionsTypeDef]
-    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
-    PrivateDnsNameOptions: NotRequired[LaunchTemplatePrivateDnsNameOptionsTypeDef]
-    MaintenanceOptions: NotRequired[LaunchTemplateInstanceMaintenanceOptionsTypeDef]
-    DisableApiStop: NotRequired[bool]
-    Operator: NotRequired[OperatorResponseTypeDef]
-    NetworkPerformanceOptions: NotRequired[LaunchTemplateNetworkPerformanceOptionsTypeDef]
-    SecondaryInterfaces: NotRequired[
-        list[LaunchTemplateInstanceSecondaryInterfaceSpecificationTypeDef]
-    ]
-
-
-class SpotFleetLaunchSpecificationOutputTypeDef(TypedDict):
-    AddressingType: NotRequired[str]
-    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingTypeDef]]
-    EbsOptimized: NotRequired[bool]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[SpotFleetMonitoringTypeDef]
-    NetworkInterfaces: NotRequired[list[InstanceNetworkInterfaceSpecificationOutputTypeDef]]
-    Placement: NotRequired[SpotPlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SpotPrice: NotRequired[str]
-    SubnetId: NotRequired[str]
-    UserData: NotRequired[str]
-    WeightedCapacity: NotRequired[float]
-    TagSpecifications: NotRequired[list[SpotFleetTagSpecificationOutputTypeDef]]
-    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
-    SecurityGroups: NotRequired[list[GroupIdentifierTypeDef]]
 
 
 BaselinePerformanceFactorsUnionTypeDef = Union[
@@ -25039,198 +26073,6 @@ class ImportVolumeResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-SpotInstanceRequestTypeDef = TypedDict(
-    "SpotInstanceRequestTypeDef",
-    {
-        "ActualBlockHourlyPrice": NotRequired[str],
-        "AvailabilityZoneGroup": NotRequired[str],
-        "BlockDurationMinutes": NotRequired[int],
-        "CreateTime": NotRequired[datetime],
-        "Fault": NotRequired[SpotInstanceStateFaultTypeDef],
-        "InstanceId": NotRequired[str],
-        "LaunchGroup": NotRequired[str],
-        "LaunchSpecification": NotRequired[LaunchSpecificationTypeDef],
-        "LaunchedAvailabilityZone": NotRequired[str],
-        "LaunchedAvailabilityZoneId": NotRequired[str],
-        "ProductDescription": NotRequired[RIProductDescriptionType],
-        "SpotInstanceRequestId": NotRequired[str],
-        "SpotPrice": NotRequired[str],
-        "State": NotRequired[SpotInstanceStateType],
-        "Status": NotRequired[SpotInstanceStatusTypeDef],
-        "Tags": NotRequired[list[TagTypeDef]],
-        "Type": NotRequired[SpotInstanceTypeType],
-        "ValidFrom": NotRequired[datetime],
-        "ValidUntil": NotRequired[datetime],
-        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
-    },
-)
-
-
-class RequestSpotLaunchSpecificationTypeDef(TypedDict):
-    SecurityGroupIds: NotRequired[Sequence[str]]
-    SecurityGroups: NotRequired[Sequence[str]]
-    AddressingType: NotRequired[str]
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    EbsOptimized: NotRequired[bool]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
-    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
-    Placement: NotRequired[SpotPlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SubnetId: NotRequired[str]
-    UserData: NotRequired[str]
-
-
-class RunInstancesRequestServiceResourceCreateInstancesTypeDef(TypedDict):
-    MaxCount: int
-    MinCount: int
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    Ipv6AddressCount: NotRequired[int]
-    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
-    Placement: NotRequired[PlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SecurityGroupIds: NotRequired[Sequence[str]]
-    SecurityGroups: NotRequired[Sequence[str]]
-    SubnetId: NotRequired[str]
-    UserData: NotRequired[str]
-    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
-    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
-    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
-    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
-    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
-    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
-    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
-    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
-    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
-    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
-    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
-    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
-    DisableApiStop: NotRequired[bool]
-    EnablePrimaryIpv6: NotRequired[bool]
-    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
-    Operator: NotRequired[OperatorRequestTypeDef]
-    SecondaryInterfaces: NotRequired[
-        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
-    ]
-    DryRun: NotRequired[bool]
-    DisableApiTermination: NotRequired[bool]
-    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
-    PrivateIpAddress: NotRequired[str]
-    ClientToken: NotRequired[str]
-    AdditionalInfo: NotRequired[str]
-    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    EbsOptimized: NotRequired[bool]
-
-
-class RunInstancesRequestSubnetCreateInstancesTypeDef(TypedDict):
-    MaxCount: int
-    MinCount: int
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    Ipv6AddressCount: NotRequired[int]
-    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
-    Placement: NotRequired[PlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SecurityGroupIds: NotRequired[Sequence[str]]
-    SecurityGroups: NotRequired[Sequence[str]]
-    UserData: NotRequired[str]
-    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
-    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
-    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
-    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
-    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
-    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
-    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
-    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
-    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
-    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
-    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
-    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
-    DisableApiStop: NotRequired[bool]
-    EnablePrimaryIpv6: NotRequired[bool]
-    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
-    Operator: NotRequired[OperatorRequestTypeDef]
-    SecondaryInterfaces: NotRequired[
-        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
-    ]
-    DryRun: NotRequired[bool]
-    DisableApiTermination: NotRequired[bool]
-    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
-    PrivateIpAddress: NotRequired[str]
-    ClientToken: NotRequired[str]
-    AdditionalInfo: NotRequired[str]
-    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    EbsOptimized: NotRequired[bool]
-
-
-class RunInstancesRequestTypeDef(TypedDict):
-    MaxCount: int
-    MinCount: int
-    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingTypeDef]]
-    ImageId: NotRequired[str]
-    InstanceType: NotRequired[InstanceTypeType]
-    Ipv6AddressCount: NotRequired[int]
-    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
-    KernelId: NotRequired[str]
-    KeyName: NotRequired[str]
-    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
-    Placement: NotRequired[PlacementTypeDef]
-    RamdiskId: NotRequired[str]
-    SecurityGroupIds: NotRequired[Sequence[str]]
-    SecurityGroups: NotRequired[Sequence[str]]
-    SubnetId: NotRequired[str]
-    UserData: NotRequired[str]
-    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
-    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
-    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
-    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
-    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
-    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
-    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
-    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
-    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
-    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
-    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
-    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
-    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
-    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
-    DisableApiStop: NotRequired[bool]
-    EnablePrimaryIpv6: NotRequired[bool]
-    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
-    Operator: NotRequired[OperatorRequestTypeDef]
-    SecondaryInterfaces: NotRequired[
-        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
-    ]
-    DryRun: NotRequired[bool]
-    DisableApiTermination: NotRequired[bool]
-    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
-    PrivateIpAddress: NotRequired[str]
-    ClientToken: NotRequired[str]
-    AdditionalInfo: NotRequired[str]
-    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
-    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
-    EbsOptimized: NotRequired[bool]
-
-
 class DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef(TypedDict):
     FlexCostAllocationPolicies: list[FlexCostAllocationPolicyDescriptionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -25263,6 +26105,144 @@ class ModifyNetworkingFlexCostAllocationPolicyRequestTypeDef(TypedDict):
     Description: NotRequired[str]
     ClientToken: NotRequired[str]
     DryRun: NotRequired[bool]
+
+
+class ImageAttributeTypeDef(TypedDict):
+    Description: AttributeValueTypeDef
+    KernelId: AttributeValueTypeDef
+    RamdiskId: AttributeValueTypeDef
+    SriovNetSupport: AttributeValueTypeDef
+    BootMode: AttributeValueTypeDef
+    TpmSupport: AttributeValueTypeDef
+    UefiData: AttributeValueTypeDef
+    LastLaunchedTime: AttributeValueTypeDef
+    ImdsSupport: AttributeValueTypeDef
+    DeregistrationProtection: AttributeValueTypeDef
+    ImageId: str
+    LaunchPermissions: list[LaunchPermissionTypeDef]
+    ProductCodes: list[ProductCodeTypeDef]
+    BlockDeviceMappings: list[BlockDeviceMappingOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ImageTypeDef(TypedDict):
+    PlatformDetails: NotRequired[str]
+    UsageOperation: NotRequired[str]
+    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingOutputTypeDef]]
+    Description: NotRequired[str]
+    EnaSupport: NotRequired[bool]
+    Hypervisor: NotRequired[HypervisorTypeType]
+    ImageOwnerAlias: NotRequired[str]
+    Name: NotRequired[str]
+    RootDeviceName: NotRequired[str]
+    RootDeviceType: NotRequired[DeviceTypeType]
+    SriovNetSupport: NotRequired[str]
+    StateReason: NotRequired[StateReasonTypeDef]
+    Tags: NotRequired[list[TagTypeDef]]
+    VirtualizationType: NotRequired[VirtualizationTypeType]
+    BootMode: NotRequired[BootModeValuesType]
+    TpmSupport: NotRequired[Literal["v2.0"]]
+    DeprecationTime: NotRequired[str]
+    ImdsSupport: NotRequired[Literal["v2.0"]]
+    SourceInstanceId: NotRequired[str]
+    DeregistrationProtection: NotRequired[str]
+    LastLaunchedTime: NotRequired[str]
+    ImageAllowed: NotRequired[bool]
+    SourceImageId: NotRequired[str]
+    SourceImageRegion: NotRequired[str]
+    FreeTierEligible: NotRequired[bool]
+    PublicSsmParameterName: NotRequired[str]
+    ImageWatermarks: NotRequired[list[ImageWatermarkTypeDef]]
+    ScanResults: NotRequired[ScanResultsTypeDef]
+    InstanceTypeSpecification: NotRequired[InstanceTypeSpecificationTypeDef]
+    OwnerOrganizationPaths: NotRequired[list[OwnerOrganizationPathTypeDef]]
+    ImageId: NotRequired[str]
+    ImageLocation: NotRequired[str]
+    State: NotRequired[ImageStateType]
+    OwnerId: NotRequired[str]
+    CreationDate: NotRequired[str]
+    Public: NotRequired[bool]
+    ProductCodes: NotRequired[list[ProductCodeTypeDef]]
+    Architecture: NotRequired[ArchitectureValuesType]
+    ImageType: NotRequired[ImageTypeValuesType]
+    KernelId: NotRequired[str]
+    RamdiskId: NotRequired[str]
+    Platform: NotRequired[Literal["windows"]]
+
+
+class LaunchSpecificationTypeDef(TypedDict):
+    UserData: NotRequired[str]
+    AddressingType: NotRequired[str]
+    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingOutputTypeDef]]
+    EbsOptimized: NotRequired[bool]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    NetworkInterfaces: NotRequired[list[InstanceNetworkInterfaceSpecificationOutputTypeDef]]
+    Placement: NotRequired[SpotPlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SubnetId: NotRequired[str]
+    SecurityGroups: NotRequired[list[GroupIdentifierTypeDef]]
+    Monitoring: NotRequired[RunInstancesMonitoringEnabledOutputTypeDef]
+
+
+class SpotFleetLaunchSpecificationOutputTypeDef(TypedDict):
+    AddressingType: NotRequired[str]
+    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingOutputTypeDef]]
+    EbsOptimized: NotRequired[bool]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[SpotFleetMonitoringTypeDef]
+    NetworkInterfaces: NotRequired[list[InstanceNetworkInterfaceSpecificationOutputTypeDef]]
+    Placement: NotRequired[SpotPlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SpotPrice: NotRequired[str]
+    SubnetId: NotRequired[str]
+    UserData: NotRequired[str]
+    WeightedCapacity: NotRequired[float]
+    TagSpecifications: NotRequired[list[SpotFleetTagSpecificationOutputTypeDef]]
+    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
+    SecurityGroups: NotRequired[list[GroupIdentifierTypeDef]]
+
+
+class FleetLaunchTemplateOverridesTypeDef(TypedDict):
+    InstanceType: NotRequired[InstanceTypeType]
+    MaxPrice: NotRequired[str]
+    SubnetId: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    WeightedCapacity: NotRequired[float]
+    Priority: NotRequired[float]
+    Placement: NotRequired[PlacementResponseTypeDef]
+    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
+    ImageId: NotRequired[str]
+    BlockDeviceMappings: NotRequired[list[BlockDeviceMappingResponseTypeDef]]
+    AvailabilityZoneId: NotRequired[str]
+
+
+class InstanceAttributeTypeDef(TypedDict):
+    BlockDeviceMappings: list[InstanceBlockDeviceMappingTypeDef]
+    DisableApiTermination: AttributeBooleanValueTypeDef
+    EnaSupport: AttributeBooleanValueTypeDef
+    EnclaveOptions: EnclaveOptionsTypeDef
+    EbsOptimized: AttributeBooleanValueTypeDef
+    InstanceId: str
+    InstanceInitiatedShutdownBehavior: AttributeValueTypeDef
+    InstanceType: AttributeValueTypeDef
+    KernelId: AttributeValueTypeDef
+    ProductCodes: list[ProductCodeTypeDef]
+    RamdiskId: AttributeValueTypeDef
+    RootDeviceName: AttributeValueTypeDef
+    SourceDestCheck: AttributeBooleanValueTypeDef
+    SriovNetSupport: AttributeValueTypeDef
+    UserData: AttributeValueTypeDef
+    DisableApiStop: AttributeBooleanValueTypeDef
+    Groups: list[GroupIdentifierTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class InstanceTypeDef(TypedDict):
@@ -25329,6 +26309,52 @@ class InstanceTypeDef(TypedDict):
     VpcId: NotRequired[str]
     PrivateIpAddress: NotRequired[str]
     PublicIpAddress: NotRequired[str]
+
+
+class ResponseLaunchTemplateDataTypeDef(TypedDict):
+    KernelId: NotRequired[str]
+    EbsOptimized: NotRequired[bool]
+    IamInstanceProfile: NotRequired[LaunchTemplateIamInstanceProfileSpecificationTypeDef]
+    BlockDeviceMappings: NotRequired[list[LaunchTemplateBlockDeviceMappingTypeDef]]
+    NetworkInterfaces: NotRequired[list[LaunchTemplateInstanceNetworkInterfaceSpecificationTypeDef]]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[LaunchTemplatesMonitoringTypeDef]
+    Placement: NotRequired[LaunchTemplatePlacementTypeDef]
+    RamDiskId: NotRequired[str]
+    DisableApiTermination: NotRequired[bool]
+    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
+    UserData: NotRequired[str]
+    TagSpecifications: NotRequired[list[LaunchTemplateTagSpecificationTypeDef]]
+    ElasticGpuSpecifications: NotRequired[list[ElasticGpuSpecificationResponseTypeDef]]
+    ElasticInferenceAccelerators: NotRequired[
+        list[LaunchTemplateElasticInferenceAcceleratorResponseTypeDef]
+    ]
+    SecurityGroupIds: NotRequired[list[str]]
+    SecurityGroups: NotRequired[list[str]]
+    InstanceMarketOptions: NotRequired[LaunchTemplateInstanceMarketOptionsTypeDef]
+    CreditSpecification: NotRequired[CreditSpecificationTypeDef]
+    CpuOptions: NotRequired[LaunchTemplateCpuOptionsTypeDef]
+    CapacityReservationSpecification: NotRequired[
+        LaunchTemplateCapacityReservationSpecificationResponseTypeDef
+    ]
+    LicenseSpecifications: NotRequired[list[LaunchTemplateLicenseConfigurationTypeDef]]
+    HibernationOptions: NotRequired[LaunchTemplateHibernationOptionsTypeDef]
+    MetadataOptions: NotRequired[LaunchTemplateInstanceMetadataOptionsTypeDef]
+    EnclaveOptions: NotRequired[LaunchTemplateEnclaveOptionsTypeDef]
+    InstanceRequirements: NotRequired[InstanceRequirementsOutputTypeDef]
+    PrivateDnsNameOptions: NotRequired[LaunchTemplatePrivateDnsNameOptionsTypeDef]
+    MaintenanceOptions: NotRequired[LaunchTemplateInstanceMaintenanceOptionsTypeDef]
+    DisableApiStop: NotRequired[bool]
+    Operator: NotRequired[OperatorResponseTypeDef]
+    NetworkPerformanceOptions: NotRequired[LaunchTemplateNetworkPerformanceOptionsTypeDef]
+    SecondaryInterfaces: NotRequired[
+        list[LaunchTemplateInstanceSecondaryInterfaceSpecificationTypeDef]
+    ]
+
+
+EbsBlockDeviceUnionTypeDef = Union[EbsBlockDeviceTypeDef, EbsBlockDeviceOutputTypeDef]
 
 
 class DescribeInstanceTypesResultTypeDef(TypedDict):
@@ -25430,36 +26456,9 @@ class ModifyVpnTunnelOptionsResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class FleetLaunchTemplateConfigTypeDef(TypedDict):
-    LaunchTemplateSpecification: NotRequired[FleetLaunchTemplateSpecificationTypeDef]
-    Overrides: NotRequired[list[FleetLaunchTemplateOverridesTypeDef]]
-
-
-class LaunchTemplateAndOverridesResponseTypeDef(TypedDict):
-    LaunchTemplateSpecification: NotRequired[FleetLaunchTemplateSpecificationTypeDef]
-    Overrides: NotRequired[FleetLaunchTemplateOverridesTypeDef]
-
-
 class LaunchTemplateConfigOutputTypeDef(TypedDict):
     LaunchTemplateSpecification: NotRequired[FleetLaunchTemplateSpecificationTypeDef]
     Overrides: NotRequired[list[LaunchTemplateOverridesOutputTypeDef]]
-
-
-class GetLaunchTemplateDataResultTypeDef(TypedDict):
-    LaunchTemplateData: ResponseLaunchTemplateDataTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class LaunchTemplateVersionTypeDef(TypedDict):
-    LaunchTemplateId: NotRequired[str]
-    LaunchTemplateName: NotRequired[str]
-    VersionNumber: NotRequired[int]
-    VersionDescription: NotRequired[str]
-    CreateTime: NotRequired[datetime]
-    CreatedBy: NotRequired[str]
-    DefaultVersion: NotRequired[bool]
-    LaunchTemplateData: NotRequired[ResponseLaunchTemplateDataTypeDef]
-    Operator: NotRequired[OperatorResponseTypeDef]
 
 
 class InstanceRequirementsTypeDef(TypedDict):
@@ -25526,35 +26525,47 @@ class InstanceRequirementsRequestTypeDef(TypedDict):
     RequireEncryptionInTransit: NotRequired[bool]
 
 
-class DescribeSpotInstanceRequestsResultTypeDef(TypedDict):
-    SpotInstanceRequests: list[SpotInstanceRequestTypeDef]
+class DescribeImagesResultTypeDef(TypedDict):
+    Images: list[ImageTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
 
-class RequestSpotInstancesResultTypeDef(TypedDict):
-    SpotInstanceRequests: list[SpotInstanceRequestTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-RequestSpotInstancesRequestTypeDef = TypedDict(
-    "RequestSpotInstancesRequestTypeDef",
+SpotInstanceRequestTypeDef = TypedDict(
+    "SpotInstanceRequestTypeDef",
     {
-        "LaunchSpecification": NotRequired[RequestSpotLaunchSpecificationTypeDef],
-        "TagSpecifications": NotRequired[Sequence[TagSpecificationUnionTypeDef]],
-        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
-        "DryRun": NotRequired[bool],
-        "SpotPrice": NotRequired[str],
-        "ClientToken": NotRequired[str],
-        "InstanceCount": NotRequired[int],
-        "Type": NotRequired[SpotInstanceTypeType],
-        "ValidFrom": NotRequired[TimestampTypeDef],
-        "ValidUntil": NotRequired[TimestampTypeDef],
-        "LaunchGroup": NotRequired[str],
+        "ActualBlockHourlyPrice": NotRequired[str],
         "AvailabilityZoneGroup": NotRequired[str],
         "BlockDurationMinutes": NotRequired[int],
+        "CreateTime": NotRequired[datetime],
+        "Fault": NotRequired[SpotInstanceStateFaultTypeDef],
+        "InstanceId": NotRequired[str],
+        "LaunchGroup": NotRequired[str],
+        "LaunchSpecification": NotRequired[LaunchSpecificationTypeDef],
+        "LaunchedAvailabilityZone": NotRequired[str],
+        "LaunchedAvailabilityZoneId": NotRequired[str],
+        "ProductDescription": NotRequired[RIProductDescriptionType],
+        "SpotInstanceRequestId": NotRequired[str],
+        "SpotPrice": NotRequired[str],
+        "State": NotRequired[SpotInstanceStateType],
+        "Status": NotRequired[SpotInstanceStatusTypeDef],
+        "Tags": NotRequired[list[TagTypeDef]],
+        "Type": NotRequired[SpotInstanceTypeType],
+        "ValidFrom": NotRequired[datetime],
+        "ValidUntil": NotRequired[datetime],
+        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
     },
 )
+
+
+class FleetLaunchTemplateConfigTypeDef(TypedDict):
+    LaunchTemplateSpecification: NotRequired[FleetLaunchTemplateSpecificationTypeDef]
+    Overrides: NotRequired[list[FleetLaunchTemplateOverridesTypeDef]]
+
+
+class LaunchTemplateAndOverridesResponseTypeDef(TypedDict):
+    LaunchTemplateSpecification: NotRequired[FleetLaunchTemplateSpecificationTypeDef]
+    Overrides: NotRequired[FleetLaunchTemplateOverridesTypeDef]
 
 
 class ReservationResponseTypeDef(TypedDict):
@@ -25572,6 +26583,80 @@ class ReservationTypeDef(TypedDict):
     RequesterId: NotRequired[str]
     Groups: NotRequired[list[GroupIdentifierTypeDef]]
     Instances: NotRequired[list[InstanceTypeDef]]
+
+
+class GetLaunchTemplateDataResultTypeDef(TypedDict):
+    LaunchTemplateData: ResponseLaunchTemplateDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class LaunchTemplateVersionTypeDef(TypedDict):
+    LaunchTemplateId: NotRequired[str]
+    LaunchTemplateName: NotRequired[str]
+    VersionNumber: NotRequired[int]
+    VersionDescription: NotRequired[str]
+    CreateTime: NotRequired[datetime]
+    CreatedBy: NotRequired[str]
+    DefaultVersion: NotRequired[bool]
+    LaunchTemplateData: NotRequired[ResponseLaunchTemplateDataTypeDef]
+    Operator: NotRequired[OperatorResponseTypeDef]
+
+
+class BlockDeviceMappingTypeDef(TypedDict):
+    Ebs: NotRequired[EbsBlockDeviceUnionTypeDef]
+    NoDevice: NotRequired[str]
+    DeviceName: NotRequired[str]
+    VirtualName: NotRequired[str]
+
+
+SpotFleetRequestConfigDataOutputTypeDef = TypedDict(
+    "SpotFleetRequestConfigDataOutputTypeDef",
+    {
+        "IamFleetRole": str,
+        "TargetCapacity": int,
+        "AllocationStrategy": NotRequired[AllocationStrategyType],
+        "OnDemandAllocationStrategy": NotRequired[OnDemandAllocationStrategyType],
+        "SpotMaintenanceStrategies": NotRequired[SpotMaintenanceStrategiesTypeDef],
+        "ClientToken": NotRequired[str],
+        "ExcessCapacityTerminationPolicy": NotRequired[ExcessCapacityTerminationPolicyType],
+        "FulfilledCapacity": NotRequired[float],
+        "OnDemandFulfilledCapacity": NotRequired[float],
+        "LaunchSpecifications": NotRequired[list[SpotFleetLaunchSpecificationOutputTypeDef]],
+        "LaunchTemplateConfigs": NotRequired[list[LaunchTemplateConfigOutputTypeDef]],
+        "SpotPrice": NotRequired[str],
+        "OnDemandTargetCapacity": NotRequired[int],
+        "OnDemandMaxTotalPrice": NotRequired[str],
+        "SpotMaxTotalPrice": NotRequired[str],
+        "TerminateInstancesWithExpiration": NotRequired[bool],
+        "Type": NotRequired[FleetTypeType],
+        "ValidFrom": NotRequired[datetime],
+        "ValidUntil": NotRequired[datetime],
+        "ReplaceUnhealthyInstances": NotRequired[bool],
+        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
+        "LoadBalancersConfig": NotRequired[LoadBalancersConfigOutputTypeDef],
+        "InstancePoolsToUseCount": NotRequired[int],
+        "Context": NotRequired[str],
+        "TargetCapacityUnitType": NotRequired[TargetCapacityUnitTypeType],
+        "TagSpecifications": NotRequired[list[TagSpecificationOutputTypeDef]],
+    },
+)
+InstanceRequirementsUnionTypeDef = Union[
+    InstanceRequirementsTypeDef, InstanceRequirementsOutputTypeDef
+]
+InstanceRequirementsRequestUnionTypeDef = Union[
+    InstanceRequirementsRequestTypeDef, InstanceRequirementsRequestOutputTypeDef
+]
+
+
+class DescribeSpotInstanceRequestsResultTypeDef(TypedDict):
+    SpotInstanceRequests: list[SpotInstanceRequestTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class RequestSpotInstancesResultTypeDef(TypedDict):
+    SpotInstanceRequests: list[SpotInstanceRequestTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CreateFleetErrorTypeDef(TypedDict):
@@ -25607,37 +26692,12 @@ class DescribeFleetsInstancesTypeDef(TypedDict):
     Platform: NotRequired[Literal["windows"]]
 
 
-SpotFleetRequestConfigDataOutputTypeDef = TypedDict(
-    "SpotFleetRequestConfigDataOutputTypeDef",
-    {
-        "IamFleetRole": str,
-        "TargetCapacity": int,
-        "AllocationStrategy": NotRequired[AllocationStrategyType],
-        "OnDemandAllocationStrategy": NotRequired[OnDemandAllocationStrategyType],
-        "SpotMaintenanceStrategies": NotRequired[SpotMaintenanceStrategiesTypeDef],
-        "ClientToken": NotRequired[str],
-        "ExcessCapacityTerminationPolicy": NotRequired[ExcessCapacityTerminationPolicyType],
-        "FulfilledCapacity": NotRequired[float],
-        "OnDemandFulfilledCapacity": NotRequired[float],
-        "LaunchSpecifications": NotRequired[list[SpotFleetLaunchSpecificationOutputTypeDef]],
-        "LaunchTemplateConfigs": NotRequired[list[LaunchTemplateConfigOutputTypeDef]],
-        "SpotPrice": NotRequired[str],
-        "OnDemandTargetCapacity": NotRequired[int],
-        "OnDemandMaxTotalPrice": NotRequired[str],
-        "SpotMaxTotalPrice": NotRequired[str],
-        "TerminateInstancesWithExpiration": NotRequired[bool],
-        "Type": NotRequired[FleetTypeType],
-        "ValidFrom": NotRequired[datetime],
-        "ValidUntil": NotRequired[datetime],
-        "ReplaceUnhealthyInstances": NotRequired[bool],
-        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
-        "LoadBalancersConfig": NotRequired[LoadBalancersConfigOutputTypeDef],
-        "InstancePoolsToUseCount": NotRequired[int],
-        "Context": NotRequired[str],
-        "TargetCapacityUnitType": NotRequired[TargetCapacityUnitTypeType],
-        "TagSpecifications": NotRequired[list[TagSpecificationOutputTypeDef]],
-    },
-)
+class DescribeInstancesResultTypeDef(TypedDict):
+    Reservations: list[ReservationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 CreateLaunchTemplateVersionResultTypeDef = TypedDict(
     "CreateLaunchTemplateVersionResultTypeDef",
     {
@@ -25654,9 +26714,7 @@ class DescribeLaunchTemplateVersionsResultTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
-InstanceRequirementsUnionTypeDef = Union[
-    InstanceRequirementsTypeDef, InstanceRequirementsOutputTypeDef
-]
+BlockDeviceMappingUnionTypeDef = Union[BlockDeviceMappingTypeDef, BlockDeviceMappingOutputTypeDef]
 
 
 class SpotFleetLaunchSpecificationTypeDef(TypedDict):
@@ -25679,53 +26737,6 @@ class SpotFleetLaunchSpecificationTypeDef(TypedDict):
     TagSpecifications: NotRequired[Sequence[SpotFleetTagSpecificationTypeDef]]
     InstanceRequirements: NotRequired[InstanceRequirementsTypeDef]
     SecurityGroups: NotRequired[Sequence[GroupIdentifierTypeDef]]
-
-
-InstanceRequirementsRequestUnionTypeDef = Union[
-    InstanceRequirementsRequestTypeDef, InstanceRequirementsRequestOutputTypeDef
-]
-
-
-class DescribeInstancesResultTypeDef(TypedDict):
-    Reservations: list[ReservationTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
-class CreateFleetResultTypeDef(TypedDict):
-    FleetId: str
-    Errors: list[CreateFleetErrorTypeDef]
-    Instances: list[CreateFleetInstanceTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-FleetDataTypeDef = TypedDict(
-    "FleetDataTypeDef",
-    {
-        "ActivityStatus": NotRequired[FleetActivityStatusType],
-        "CreateTime": NotRequired[datetime],
-        "FleetId": NotRequired[str],
-        "FleetState": NotRequired[FleetStateCodeType],
-        "ClientToken": NotRequired[str],
-        "ExcessCapacityTerminationPolicy": NotRequired[FleetExcessCapacityTerminationPolicyType],
-        "FulfilledCapacity": NotRequired[float],
-        "FulfilledOnDemandCapacity": NotRequired[float],
-        "LaunchTemplateConfigs": NotRequired[list[FleetLaunchTemplateConfigTypeDef]],
-        "TargetCapacitySpecification": NotRequired[TargetCapacitySpecificationTypeDef],
-        "TerminateInstancesWithExpiration": NotRequired[bool],
-        "Type": NotRequired[FleetTypeType],
-        "ValidFrom": NotRequired[datetime],
-        "ValidUntil": NotRequired[datetime],
-        "ReplaceUnhealthyInstances": NotRequired[bool],
-        "SpotOptions": NotRequired[SpotOptionsTypeDef],
-        "OnDemandOptions": NotRequired[OnDemandOptionsTypeDef],
-        "ReservedCapacityOptions": NotRequired[ReservedCapacityOptionsTypeDef],
-        "Tags": NotRequired[list[TagTypeDef]],
-        "Errors": NotRequired[list[DescribeFleetErrorTypeDef]],
-        "Instances": NotRequired[list[DescribeFleetsInstancesTypeDef]],
-        "Context": NotRequired[str],
-    },
-)
 
 
 class SpotFleetRequestConfigTypeDef(TypedDict):
@@ -25850,10 +26861,270 @@ class RequestLaunchTemplateDataTypeDef(TypedDict):
     ]
 
 
-class DescribeFleetsResultTypeDef(TypedDict):
-    Fleets: list[FleetDataTypeDef]
+class CreateFleetResultTypeDef(TypedDict):
+    FleetId: str
+    Errors: list[CreateFleetErrorTypeDef]
+    Instances: list[CreateFleetInstanceTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
+
+
+FleetDataTypeDef = TypedDict(
+    "FleetDataTypeDef",
+    {
+        "ActivityStatus": NotRequired[FleetActivityStatusType],
+        "CreateTime": NotRequired[datetime],
+        "FleetId": NotRequired[str],
+        "FleetState": NotRequired[FleetStateCodeType],
+        "ClientToken": NotRequired[str],
+        "ExcessCapacityTerminationPolicy": NotRequired[FleetExcessCapacityTerminationPolicyType],
+        "FulfilledCapacity": NotRequired[float],
+        "FulfilledOnDemandCapacity": NotRequired[float],
+        "LaunchTemplateConfigs": NotRequired[list[FleetLaunchTemplateConfigTypeDef]],
+        "TargetCapacitySpecification": NotRequired[TargetCapacitySpecificationTypeDef],
+        "TerminateInstancesWithExpiration": NotRequired[bool],
+        "Type": NotRequired[FleetTypeType],
+        "ValidFrom": NotRequired[datetime],
+        "ValidUntil": NotRequired[datetime],
+        "ReplaceUnhealthyInstances": NotRequired[bool],
+        "SpotOptions": NotRequired[SpotOptionsTypeDef],
+        "OnDemandOptions": NotRequired[OnDemandOptionsTypeDef],
+        "ReservedCapacityOptions": NotRequired[ReservedCapacityOptionsTypeDef],
+        "Tags": NotRequired[list[TagTypeDef]],
+        "Errors": NotRequired[list[DescribeFleetErrorTypeDef]],
+        "Instances": NotRequired[list[DescribeFleetsInstancesTypeDef]],
+        "Context": NotRequired[str],
+    },
+)
+
+
+class CreateImageRequestInstanceCreateImageTypeDef(TypedDict):
+    Name: str
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    SnapshotLocation: NotRequired[SnapshotLocationEnumType]
+    BootModeOverride: NotRequired[Literal["uefi"]]
+    DryRun: NotRequired[bool]
+    Description: NotRequired[str]
+    NoReboot: NotRequired[bool]
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+
+
+class CreateImageRequestTypeDef(TypedDict):
+    InstanceId: str
+    Name: str
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    SnapshotLocation: NotRequired[SnapshotLocationEnumType]
+    BootModeOverride: NotRequired[Literal["uefi"]]
+    DryRun: NotRequired[bool]
+    Description: NotRequired[str]
+    NoReboot: NotRequired[bool]
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+
+
+class RegisterImageRequestServiceResourceRegisterImageTypeDef(TypedDict):
+    Name: str
+    ImageLocation: NotRequired[str]
+    BillingProducts: NotRequired[Sequence[str]]
+    BootMode: NotRequired[BootModeValuesType]
+    TpmSupport: NotRequired[Literal["v2.0"]]
+    UefiData: NotRequired[str]
+    ImdsSupport: NotRequired[Literal["v2.0"]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    DryRun: NotRequired[bool]
+    Description: NotRequired[str]
+    Architecture: NotRequired[ArchitectureValuesType]
+    KernelId: NotRequired[str]
+    RamdiskId: NotRequired[str]
+    RootDeviceName: NotRequired[str]
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    VirtualizationType: NotRequired[str]
+    SriovNetSupport: NotRequired[str]
+    EnaSupport: NotRequired[bool]
+
+
+class RegisterImageRequestTypeDef(TypedDict):
+    Name: str
+    ImageLocation: NotRequired[str]
+    BillingProducts: NotRequired[Sequence[str]]
+    BootMode: NotRequired[BootModeValuesType]
+    TpmSupport: NotRequired[Literal["v2.0"]]
+    UefiData: NotRequired[str]
+    ImdsSupport: NotRequired[Literal["v2.0"]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    DryRun: NotRequired[bool]
+    Description: NotRequired[str]
+    Architecture: NotRequired[ArchitectureValuesType]
+    KernelId: NotRequired[str]
+    RamdiskId: NotRequired[str]
+    RootDeviceName: NotRequired[str]
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    VirtualizationType: NotRequired[str]
+    SriovNetSupport: NotRequired[str]
+    EnaSupport: NotRequired[bool]
+
+
+class RequestSpotLaunchSpecificationTypeDef(TypedDict):
+    SecurityGroupIds: NotRequired[Sequence[str]]
+    SecurityGroups: NotRequired[Sequence[str]]
+    AddressingType: NotRequired[str]
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    EbsOptimized: NotRequired[bool]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
+    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
+    Placement: NotRequired[SpotPlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SubnetId: NotRequired[str]
+    UserData: NotRequired[str]
+
+
+class RunInstancesRequestServiceResourceCreateInstancesTypeDef(TypedDict):
+    MaxCount: int
+    MinCount: int
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    Ipv6AddressCount: NotRequired[int]
+    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
+    Placement: NotRequired[PlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SecurityGroupIds: NotRequired[Sequence[str]]
+    SecurityGroups: NotRequired[Sequence[str]]
+    SubnetId: NotRequired[str]
+    UserData: NotRequired[str]
+    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
+    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
+    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
+    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
+    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
+    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
+    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
+    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
+    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
+    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
+    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
+    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
+    DisableApiStop: NotRequired[bool]
+    EnablePrimaryIpv6: NotRequired[bool]
+    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
+    Operator: NotRequired[OperatorRequestTypeDef]
+    SecondaryInterfaces: NotRequired[
+        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
+    ]
+    DryRun: NotRequired[bool]
+    DisableApiTermination: NotRequired[bool]
+    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
+    PrivateIpAddress: NotRequired[str]
+    ClientToken: NotRequired[str]
+    AdditionalInfo: NotRequired[str]
+    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    EbsOptimized: NotRequired[bool]
+
+
+class RunInstancesRequestSubnetCreateInstancesTypeDef(TypedDict):
+    MaxCount: int
+    MinCount: int
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    Ipv6AddressCount: NotRequired[int]
+    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
+    Placement: NotRequired[PlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SecurityGroupIds: NotRequired[Sequence[str]]
+    SecurityGroups: NotRequired[Sequence[str]]
+    UserData: NotRequired[str]
+    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
+    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
+    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
+    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
+    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
+    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
+    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
+    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
+    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
+    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
+    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
+    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
+    DisableApiStop: NotRequired[bool]
+    EnablePrimaryIpv6: NotRequired[bool]
+    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
+    Operator: NotRequired[OperatorRequestTypeDef]
+    SecondaryInterfaces: NotRequired[
+        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
+    ]
+    DryRun: NotRequired[bool]
+    DisableApiTermination: NotRequired[bool]
+    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
+    PrivateIpAddress: NotRequired[str]
+    ClientToken: NotRequired[str]
+    AdditionalInfo: NotRequired[str]
+    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    EbsOptimized: NotRequired[bool]
+
+
+class RunInstancesRequestTypeDef(TypedDict):
+    MaxCount: int
+    MinCount: int
+    BlockDeviceMappings: NotRequired[Sequence[BlockDeviceMappingUnionTypeDef]]
+    ImageId: NotRequired[str]
+    InstanceType: NotRequired[InstanceTypeType]
+    Ipv6AddressCount: NotRequired[int]
+    Ipv6Addresses: NotRequired[Sequence[InstanceIpv6AddressTypeDef]]
+    KernelId: NotRequired[str]
+    KeyName: NotRequired[str]
+    Monitoring: NotRequired[RunInstancesMonitoringEnabledUnionTypeDef]
+    Placement: NotRequired[PlacementTypeDef]
+    RamdiskId: NotRequired[str]
+    SecurityGroupIds: NotRequired[Sequence[str]]
+    SecurityGroups: NotRequired[Sequence[str]]
+    SubnetId: NotRequired[str]
+    UserData: NotRequired[str]
+    ElasticGpuSpecification: NotRequired[Sequence[ElasticGpuSpecificationTypeDef]]
+    ElasticInferenceAccelerators: NotRequired[Sequence[ElasticInferenceAcceleratorTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationUnionTypeDef]]
+    LaunchTemplate: NotRequired[LaunchTemplateSpecificationTypeDef]
+    InstanceMarketOptions: NotRequired[InstanceMarketOptionsRequestTypeDef]
+    CreditSpecification: NotRequired[CreditSpecificationRequestTypeDef]
+    CpuOptions: NotRequired[CpuOptionsRequestTypeDef]
+    CapacityReservationSpecification: NotRequired[CapacityReservationSpecificationTypeDef]
+    HibernationOptions: NotRequired[HibernationOptionsRequestTypeDef]
+    LicenseSpecifications: NotRequired[Sequence[LicenseConfigurationRequestTypeDef]]
+    MetadataOptions: NotRequired[InstanceMetadataOptionsRequestTypeDef]
+    EnclaveOptions: NotRequired[EnclaveOptionsRequestTypeDef]
+    PrivateDnsNameOptions: NotRequired[PrivateDnsNameOptionsRequestTypeDef]
+    MaintenanceOptions: NotRequired[InstanceMaintenanceOptionsRequestTypeDef]
+    DisableApiStop: NotRequired[bool]
+    EnablePrimaryIpv6: NotRequired[bool]
+    NetworkPerformanceOptions: NotRequired[InstanceNetworkPerformanceOptionsRequestTypeDef]
+    Operator: NotRequired[OperatorRequestTypeDef]
+    SecondaryInterfaces: NotRequired[
+        Sequence[InstanceSecondaryInterfaceSpecificationRequestTypeDef]
+    ]
+    DryRun: NotRequired[bool]
+    DisableApiTermination: NotRequired[bool]
+    InstanceInitiatedShutdownBehavior: NotRequired[ShutdownBehaviorType]
+    PrivateIpAddress: NotRequired[str]
+    ClientToken: NotRequired[str]
+    AdditionalInfo: NotRequired[str]
+    NetworkInterfaces: NotRequired[Sequence[InstanceNetworkInterfaceSpecificationUnionTypeDef]]
+    IamInstanceProfile: NotRequired[IamInstanceProfileSpecificationTypeDef]
+    EbsOptimized: NotRequired[bool]
 
 
 class DescribeSpotFleetRequestsResponseTypeDef(TypedDict):
@@ -25926,6 +27197,32 @@ class CreateLaunchTemplateVersionRequestTypeDef(TypedDict):
     SourceVersion: NotRequired[str]
     VersionDescription: NotRequired[str]
     ResolveAlias: NotRequired[bool]
+
+
+class DescribeFleetsResultTypeDef(TypedDict):
+    Fleets: list[FleetDataTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+RequestSpotInstancesRequestTypeDef = TypedDict(
+    "RequestSpotInstancesRequestTypeDef",
+    {
+        "LaunchSpecification": NotRequired[RequestSpotLaunchSpecificationTypeDef],
+        "TagSpecifications": NotRequired[Sequence[TagSpecificationUnionTypeDef]],
+        "InstanceInterruptionBehavior": NotRequired[InstanceInterruptionBehaviorType],
+        "DryRun": NotRequired[bool],
+        "SpotPrice": NotRequired[str],
+        "ClientToken": NotRequired[str],
+        "InstanceCount": NotRequired[int],
+        "Type": NotRequired[SpotInstanceTypeType],
+        "ValidFrom": NotRequired[TimestampTypeDef],
+        "ValidUntil": NotRequired[TimestampTypeDef],
+        "LaunchGroup": NotRequired[str],
+        "AvailabilityZoneGroup": NotRequired[str],
+        "BlockDurationMinutes": NotRequired[int],
+    },
+)
 
 
 class LaunchTemplateConfigTypeDef(TypedDict):

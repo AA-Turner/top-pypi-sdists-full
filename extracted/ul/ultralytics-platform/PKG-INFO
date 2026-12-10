@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ultralytics-platform
-Version: 0.1.145
+Version: 0.2.0
 Summary: Typed Python SDK for the Ultralytics Platform API
 Keywords: api-client,computer-vision,machine-learning,openapi,sdk,ultralytics,yolo
 Author: Ultralytics
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Dist: httpx>=0.28,<1
+Requires-Dist: httpx2>=2.18.1
 Maintainer: Ultralytics
 Maintainer-email: Ultralytics <hello@ultralytics.com>
 Requires-Python: >=3.11
@@ -38,7 +38,7 @@ Typed synchronous and asynchronous Python clients generated from the [Ultralytic
 
 [![PyPI - Version](https://img.shields.io/pypi/v/ultralytics-platform?logo=pypi&logoColor=white)](https://pypi.org/project/ultralytics-platform/) [![Ultralytics Downloads](https://static.pepy.tech/badge/ultralytics-platform)](https://clickpy.clickhouse.com/dashboard/ultralytics-platform) [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/ultralytics-platform?logo=python&logoColor=gold)](https://pypi.org/project/ultralytics-platform/)
 
-Install the standalone [`ultralytics-platform`](https://pypi.org/project/ultralytics-platform/) package from PyPI in a [**Python >=3.11**](https://www.python.org/) environment. It has one lightweight runtime dependency (`httpx`) and does not install the larger `ultralytics` package:
+Install the standalone [`ultralytics-platform`](https://pypi.org/project/ultralytics-platform/) package from PyPI in a [**Python >=3.11**](https://www.python.org/) environment. It has one lightweight runtime dependency (`httpx2`) and does not install the larger `ultralytics` package:
 
 ```bash
 uv pip install ultralytics-platform

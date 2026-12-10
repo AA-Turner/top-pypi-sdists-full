@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dtschema
-Version: 2026.9
+Version: 2026.12
 Summary: DeviceTree validation schema and tools
 Author-email: Rob Herring <robh@kernel.org>
 License: Copyright 2018-2019 Linaro Ltd.

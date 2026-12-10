@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
 from json import dumps as jsonencode
 from json import loads as jsondecode
@@ -9,15 +10,13 @@ from operator import itemgetter
 from typing import (
     TYPE_CHECKING,
     Any,
-    Callable,
-    Iterator,
-    Sequence,
     TypeVar,
+    cast,
     overload,
 )
 
 from . import Connection, connect
-from .adapt import Adapter, DbTypes
+from .adapt import Adapter, DbType, DbTypes
 from .attrs import AttrDict
 from .core import (
     InternalError,
@@ -29,16 +28,15 @@ from .core import (
     unescape_bytea,
 )
 from .error import db_error, int_error, prg_error
-from .helpers import namediter, oid_key, quote_if_unqualified
+from .helpers import namediter, split_qualified_name
 from .notify import NotificationHandler
 
 if TYPE_CHECKING:
+    from os import PathLike
+
     from pgdb.connection import Connection as DbApi2Connection
 
-try:
-    AnyStr = TypeVar('AnyStr', str, bytes, str | bytes)
-except TypeError:  # Python < 3.10
-    AnyStr = Any  # type: ignore
+AnyStr = TypeVar('AnyStr', str, bytes, str | bytes)
 
 __all__ = ['DB']
 
@@ -50,12 +48,14 @@ class DB:
 
     dbname: str
     host: str
+    hostaddr: str
     port: int
     options: str
     error: str
     status: int
     user : str
     protocol_version: int
+    full_protocol_version: int
     server_version: int
     socket: int
     backend_pid: int
@@ -77,7 +77,7 @@ class DB:
     def __init__(self, db: Connection | DB | DbApi2Connection) -> None:
         ...  # create a connection wrapper based on an existing connection
 
-    def __init__(self, *args: Any, **kw: Any) -> None: 
+    def __init__(self, *args: Any, **kw: Any) -> None:
         """Create a new connection.
 
         You can pass either the connection parameters or an existing
@@ -110,31 +110,27 @@ class DB:
         self.db = db
         self.dbname = db.db
         self._regtypes = False
-        self._attnames: dict[str, AttrDict] = {}
-        self._generated: dict[str, frozenset[str]] = {}
-        self._pkeys: dict[str, str | tuple[str, ...]] = {}
+        self._attnames: dict[str | int, AttrDict] = {}
+        self._generated: dict[str | int, frozenset[str]] = {}
+        self._pkeys: dict[str | int, str | tuple[str, ...]] = {}
         self._privileges: dict[tuple[str, str], bool] = {}
         self.adapter = Adapter(self)
         self.dbtypes = DbTypes(self)
         self._query_attnames = (
             "SELECT a.attname,"
             " t.oid, t.typname, t.oid::pg_catalog.regtype,"
-            " t.typlen, t.typtype, t.typcategory, t.typdelim, t.typrelid"
+            " t.typlen, t.typtype, t.typcategory, t.typdelim, t.typrelid,"
+            " t.typelem, t.typbasetype"
             " FROM pg_catalog.pg_attribute a"
             " JOIN pg_catalog.pg_type t"
             " ON t.oid OPERATOR(pg_catalog.=) a.atttypid"
             " WHERE a.attrelid OPERATOR(pg_catalog.=)"
-            " {}::pg_catalog.regclass"
+            " $1::pg_catalog.regclass"
             " AND {} AND NOT a.attisdropped ORDER BY a.attnum")
-        if db.server_version < 120000:
-            self._query_generated = (
-                "a.attidentity OPERATOR(pg_catalog.=) 'a'"
-            )
-        else:
-            self._query_generated = (
-                "(a.attidentity OPERATOR(pg_catalog.=) 'a' OR"
-                " a.attgenerated OPERATOR(pg_catalog.!=) '')"
-            )
+        self._query_generated = (
+            "(a.attidentity OPERATOR(pg_catalog.=) 'a' OR"
+            " a.attgenerated OPERATOR(pg_catalog.!=) '')"
+        )
         db.set_cast_hook(self.dbtypes.typecast)
         # For debugging scripts, self.debug can be set
         # * to a string format specification (e.g. in CGI set to "%s<BR>"),
@@ -176,10 +172,7 @@ class DB:
 
     def __del__(self) -> None:
         """Delete the connection."""
-        try:
-            db = self.db
-        except AttributeError:
-            db = None
+        db = self.db  # the class attribute is None if init failed
         if db:
             with suppress(TypeError):  # when already closed
                 db.set_cast_hook(None)
@@ -203,17 +196,30 @@ class DB:
             else:
                 print(s)
 
-    def _escape_qualified_name(self, s: str) -> str:
-        """Escape a qualified name.
+    def _escape_table(self, table: str) -> str:
+        """Escape a possibly schema-qualified table name.
 
-        Escapes the name for use as an SQL identifier, unless the
-        name contains a dot, in which case the name is ambiguous
-        (could be a qualified name or just a name with a dot in it)
-        and must be quoted manually by the caller.
+        The name is split into its parts (see split_qualified_name()),
+        and each part is escaped for use as an SQL identifier.
         """
-        if '.' not in s:
-            s = self.escape_identifier(s)
-        return s
+        if not isinstance(table, str):
+            raise TypeError('The table name must be a string')
+        return '.'.join(map(self.escape_identifier,
+                            split_qualified_name(table)))
+
+    @staticmethod
+    def _parent_table(table: str) -> str:
+        """Get the table name without the hint for descendant tables."""
+        if not isinstance(table, str):
+            raise TypeError('The table name must be a string')
+        return table[:-1].rstrip() if table.endswith('*') else table
+
+    def _relation_key(self, table: str | int) -> str | int:
+        """Get the key for a table in the caches and regclass queries.
+
+        This is the escaped name, or the relation oid if an int is given.
+        """
+        return table if isinstance(table, int) else self._escape_table(table)
 
     @staticmethod
     def _make_bool(d: Any) -> bool | str:
@@ -250,13 +256,23 @@ class DB:
         return jsonencode(d)
 
     def close(self) -> None:
-        """Close the database connection."""
+        """Close the database connection.
+
+        If an existing connection has been passed when creating the DB
+        instance, that connection is not closed, but only detached.
+        """
         # Wraps shared library function so we can track state.
         db = self._valid_db
-        with suppress(TypeError):  # when already closed
-            db.set_cast_hook(None)
+        try:
+            set_cast_hook = db.set_cast_hook
+        except TypeError:  # when already closed
+            set_cast_hook = None
         if self._closeable:
+            # if this fails, e.g. when the connection is busy,
+            # the connection must still be usable with the cast hook
             db.close()
+        if set_cast_hook:
+            set_cast_hook(None)
         self.db = None
 
     def reset(self) -> None:
@@ -278,12 +294,23 @@ class DB:
             args, kw = self._db_args
             db = connect(*args, **kw)
             if self.db:
-                self.db.set_cast_hook(None)
-                self.db.close()
+                old_db = self.db
+                set_cast_hook = old_db.set_cast_hook
+                try:
+                    # keep the old connection with its cast hook if this
+                    # fails, e.g. when the connection is busy
+                    old_db.close()
+                except BaseException:
+                    db.close()
+                    raise
+                set_cast_hook(None)
             db.set_cast_hook(self.dbtypes.typecast)
             self.db = db
+            self.dbtypes._set_connection(db)
         else:
             self.db = self._db_args
+            # the cast hook has been removed when closing
+            self.db.set_cast_hook(self.dbtypes.typecast)
 
     def begin(self, mode: str | None = None) -> Query:
         """Begin a transaction."""
@@ -338,18 +365,19 @@ class DB:
         of all existing configuration parameters.
         """
         values: Any
-        if isinstance(parameter, str):
-            parameter = [parameter]
-            values = None
-        elif isinstance(parameter, (list, tuple)):
-            values = []
-        elif isinstance(parameter, (set, frozenset)):
-            values = {}
-        elif isinstance(parameter, dict):
-            values = parameter
-        else:
-            raise TypeError(
-                'The parameter must be a string, list, set or dict')
+        match parameter:
+            case str():
+                parameter = [parameter]
+                values = None
+            case list() | tuple():
+                values = []
+            case set() | frozenset():
+                values = {}
+            case dict():
+                values = parameter
+            case _:
+                raise TypeError(
+                    'The parameter must be a string, list, set or dict')
         if not parameter:
             raise TypeError('No parameter has been specified')
         query = self._valid_db.query
@@ -409,31 +437,32 @@ class DB:
         have no effect if it is executed outside a transaction, since the
         transaction will end immediately.
         """
-        if isinstance(parameter, str):
-            parameter = {parameter: value}
-        elif isinstance(parameter, (list, tuple)):
-            if isinstance(value, (list, tuple)):
-                parameter = dict(zip(parameter, value))
-            else:
+        match parameter:
+            case str():
+                parameter = {parameter: value}
+            case list() | tuple():
+                if isinstance(value, (list, tuple)):
+                    parameter = dict(zip(parameter, value, strict=True))
+                else:
+                    parameter = dict.fromkeys(parameter, value)
+            case set() | frozenset():
+                if isinstance(value, (list, tuple, set, frozenset)):
+                    value = set(value)
+                    if len(value) == 1:
+                        value = next(iter(value))
+                if not (value is None or isinstance(value, str)):
+                    raise ValueError(
+                        'A single value must be specified'
+                        ' when parameter is a set')
                 parameter = dict.fromkeys(parameter, value)
-        elif isinstance(parameter, (set, frozenset)):
-            if isinstance(value, (list, tuple, set, frozenset)):
-                value = set(value)
-                if len(value) == 1:
-                    value = next(iter(value))
-            if not (value is None or isinstance(value, str)):
-                raise ValueError(
-                    'A single value must be specified'
-                    ' when parameter is a set')
-            parameter = dict.fromkeys(parameter, value)
-        elif isinstance(parameter, dict):
-            if value is not None:
-                raise ValueError(
-                    'A value must not be specified'
-                    ' when parameter is a dictionary')
-        else:
-            raise TypeError(
-                'The parameter must be a string, list, set or dict')
+            case dict():
+                if value is not None:
+                    raise ValueError(
+                        'A value must not be specified'
+                        ' when parameter is a dictionary')
+            case _:
+                raise TypeError(
+                    'The parameter must be a string, list, set or dict')
         if not parameter:
             raise TypeError('No parameter has been specified')
         params: dict[str, str | None] = {}
@@ -462,24 +491,22 @@ class DB:
             self._do_debug(cmd)
             self._valid_db.query(cmd)
 
-    def query(self, command: str, *args: Any) -> Query:
+    def query(self, command: str | bytes, *args: Any) -> Query:
         """Execute a SQL command string.
 
         This method simply sends a SQL query to the database.  If the query is
-        an insert statement that inserted exactly one row into a table that
-        has OIDs, the return value is the OID of the newly inserted row.
-        If the query is an update or delete statement, or an insert statement
-        that did not insert exactly one row in a table with OIDs, then the
-        number of rows affected is returned as a string.  If it is a statement
-        that returns rows as a result (usually a select statement, but maybe
-        also an "insert/update ... returning" statement), this method returns
-        a Query object that can be accessed via getresult() or dictresult()
-        or simply printed.  Otherwise, it returns `None`.
+        an insert, update or delete statement, the number of rows affected is
+        returned as a string.  If it is a statement that returns rows as a
+        result (usually a select statement, but maybe also an "insert/update
+        ... returning" statement), this method returns a Query object that can
+        be accessed via getresult() or dictresult() or simply printed.
+        Otherwise, it returns None.
 
         The query can contain numbered parameters of the form $1 in place
         of any data constant.  Arguments given after the query string will
         be substituted for the corresponding numbered parameter.  Parameter
-        values can also be given as a single list or tuple argument.
+        values can also be given as a single list or tuple argument.  They
+        are not adapted like in query_formatted(), but passed as text.
         """
         # Wraps shared library function for debugging.
         db = self._valid_db
@@ -489,7 +516,7 @@ class DB:
         self._do_debug(command)
         return db.query(command)
 
-    def query_formatted(self, command: str,
+    def query_formatted(self, command: str | bytes,
                         parameters: tuple | list | dict | None = None,
                         types: tuple | list | dict | None = None,
                         inline: bool =False) -> Query:
@@ -507,7 +534,8 @@ class DB:
         return self.query(*self.adapter.format_query(
             command, parameters, types, inline))
 
-    def query_prepared(self, name: str, *args: Any) -> Query:
+    def query_prepared(self, name: str | bytes | None,
+                       *args: Any) -> Query:
         """Execute a prepared SQL statement.
 
         This works like the query() method, except that instead of passing
@@ -523,7 +551,9 @@ class DB:
         self._do_debug('EXECUTE', name)
         return db.query_prepared(name)
 
-    def prepare(self, name: str, command: str) -> None:
+    def prepare(self, name: str | bytes | None, command: str | bytes,
+                types: Sequence[int | str | bytes | None] | None = None
+                ) -> None:
         """Create a prepared SQL statement.
 
         This creates a prepared statement for the given command with the
@@ -535,13 +565,46 @@ class DB:
         defined in the current database session. We recommend always using
         named queries, since unnamed queries have a limited lifetime and
         can be automatically replaced or destroyed by various operations.
+
+        You can also pass a sequence with the types of the parameters, given
+        as type OIDs or type names like 'int' or 'text[]'.  Types given as
+        None or 0 and types of further parameters are inferred by the server.
         """
         if name is None:
             name = ''
-        self._do_debug('prepare', name, command)
-        self._valid_db.prepare(name, command)
+        if types is None:
+            self._do_debug('prepare', name, command)
+            self._valid_db.prepare(name, command)
+        else:
+            oids = self._get_type_oids(types)
+            self._do_debug('prepare', name, command, oids)
+            self._valid_db.prepare(name, command, oids)
 
-    def describe_prepared(self, name: str | None = None) -> Query:
+    def _get_type_oids(self, types: Sequence[int | str | bytes | None]
+                       ) -> list[int | None]:
+        """Get the OIDs for a sequence of types given as OIDs or names."""
+        if isinstance(types, (str, bytes, bytearray, memoryview)
+                      ) or not isinstance(types, Sequence):
+            raise TypeError('The types must be passed as a sequence')
+        oids: list[Any] = list(types)
+        names: dict[str | bytes, int] = {}  # distinct names to look up
+        for i, typ in enumerate(oids):
+            if isinstance(typ, DbType):  # use the exact OID
+                oids[i] = typ.oid
+            elif isinstance(typ, (str, bytes)):
+                names.setdefault(typ, len(names))
+        if names:
+            cmd = 'SELECT ' + ', '.join(
+                f'${n}::pg_catalog.regtype::pg_catalog.oid'
+                for n in range(1, len(names) + 1))
+            res = self._valid_db.query(cmd, list(names)).getresult()[0]
+            for i, typ in enumerate(oids):
+                if isinstance(typ, (str, bytes)) and not isinstance(
+                        typ, DbType):
+                    oids[i] = res[names[typ]]
+        return oids
+
+    def describe_prepared(self, name: str | bytes | None = None) -> Query:
         """Describe a prepared SQL statement.
 
         This method returns a Query object describing the result columns of
@@ -552,7 +615,7 @@ class DB:
             name = ''
         return self._valid_db.describe_prepared(name)
 
-    def delete_prepared(self, name: str | None = None) -> Query:
+    def delete_prepared(self, name: str | bytes | None = None) -> None:
         """Delete a prepared SQL statement.
 
         This deallocates a previously prepared SQL statement with the given
@@ -560,14 +623,18 @@ class DB:
         name. Note that prepared statements are also deallocated automatically
         when the current session ends.
         """
+        cmd: str | bytes
         if not name:
-            name = 'ALL'
-        cmd = f"DEALLOCATE {name}"
+            cmd = 'DEALLOCATE ALL'
+        elif isinstance(name, bytes):
+            cmd = b'DEALLOCATE ' + self.escape_identifier(name)
+        else:
+            cmd = 'DEALLOCATE ' + self.escape_identifier(name)
         self._do_debug(cmd)
-        return self._valid_db.query(cmd)
+        self._valid_db.query(cmd)
 
-    def pkey(self, table: str, composite: bool = False, flush: bool = False
-             ) -> str | tuple[str, ...]:
+    def pkey(self, table: str | int, composite: bool = False,
+             flush: bool = False) -> str | tuple[str, ...]:
         """Get the primary key of a table.
 
         Single primary keys are returned as strings unless you
@@ -583,10 +650,11 @@ class DB:
         if flush:
             pkeys.clear()
             self._do_debug('The pkey cache has been flushed')
+        name = self._relation_key(table)
         try:  # cache lookup
-            pkey = pkeys[table]
+            pkey = pkeys[name]
         except KeyError as e:  # cache miss, check the database
-            cmd = ("SELECT"  # noqa: S608
+            cmd = ("SELECT"
                    " a.attname, a.attnum, i.indkey"
                    " FROM pg_catalog.pg_index i"
                    " JOIN pg_catalog.pg_attribute a"
@@ -594,10 +662,9 @@ class DB:
                    " AND a.attnum OPERATOR(pg_catalog.=) ANY(i.indkey)"
                    " AND NOT a.attisdropped"
                    " WHERE i.indrelid OPERATOR(pg_catalog.=)"
-                   " {}::pg_catalog.regclass"
-                   " AND i.indisprimary ORDER BY a.attnum").format(
-                  quote_if_unqualified('$1', table))
-            res = self._valid_db.query(cmd, (table,)).getresult()
+                   " $1::pg_catalog.regclass"
+                   " AND i.indisprimary ORDER BY a.attnum")
+            res = self._valid_db.query(cmd, (name,)).getresult()
             if not res:
                 raise KeyError(f'Table {table} has no primary key') from e
             # we want to use the order defined in the primary key index here,
@@ -608,17 +675,17 @@ class DB:
                     res, key=lambda row: indkey.index(row[1])))
             else:
                 pkey = res[0][0]
-            pkeys[table] = pkey  # cache it
+            pkeys[name] = pkey  # cache it
         if composite and not isinstance(pkey, tuple):
             pkey = (pkey,)
         return pkey
 
-    def pkeys(self, table: str) -> tuple[str, ...]:
+    def pkeys(self, table: str | int) -> tuple[str, ...]:
         """Get the primary key of a table as a tuple.
 
         Same as pkey() with 'composite' set to True.
         """
-        return self.pkey(table, True)  # type: ignore
+        return self.pkey(table, True)  # type: ignore[return-value]
 
     def get_databases(self) -> list[str]:
         """Get list of databases in the system."""
@@ -637,8 +704,14 @@ class DB:
         """
         where_parts = []
         if kinds:
-            where_parts.append(
-                "r.relkind IN ({})".format(','.join(f"'{k}'" for k in kinds)))
+            for kind in kinds:
+                if not isinstance(kind, str):
+                    raise TypeError('The kinds must be given as letters')
+                if len(kind) != 1:
+                    raise ValueError(f'Invalid relation kind: {kind!r}')
+            escape = self._valid_db.escape_literal
+            where_parts.append("r.relkind IN ({})".format(
+                ','.join(escape(kind) for kind in kinds)))
         if not system:
             where_parts.append("s.nspname NOT SIMILAR"
                                " TO 'pg/_%|information/_schema' ESCAPE '/'")
@@ -655,12 +728,14 @@ class DB:
     def get_tables(self, system: bool = False) -> list[str]:
         """Return list of tables in connected database.
 
+        This includes ordinary and partitioned tables.
+
         Set the system flag if you want to get the system tables as well.
         """
-        return self.get_relations('r', system)
+        return self.get_relations('rp', system)
 
-    def get_attnames(self, table: str, with_oid: bool=True, flush: bool=False
-                     ) -> AttrDict:
+    def get_attnames(self, table: str | int, with_oid: bool = True,
+                     flush: bool = False) -> AttrDict:
         """Given the name of a table, dig out the set of attribute names.
 
         Returns a read-only dictionary of attribute names (the names are
@@ -673,26 +748,30 @@ class DB:
 
         By default, only a limited number of simple types will be returned.
         You can get the registered types after calling use_regtypes(True).
+
+        The with_oid parameter is ignored, since tables with OIDs are not
+        supported by PostgreSQL any more.
         """
         attnames = self._attnames
         if flush:
             attnames.clear()
+            # typecasts for composite types depend on their fields
+            self.dbtypes._clear_type_casts()
             self._do_debug('The attnames cache has been flushed')
+        key = self._relation_key(table)
         try:  # cache lookup
-            names = attnames[table]
+            names = attnames[key]
         except KeyError:  # cache miss, check the database
             cmd = "a.attnum OPERATOR(pg_catalog.>) 0"
-            if with_oid:
-                cmd = f"({cmd} OR a.attname OPERATOR(pg_catalog.=) 'oid')"
-            cmd = self._query_attnames.format(
-                quote_if_unqualified('$1', table), cmd)
-            res = self._valid_db.query(cmd, (table,)).getresult()
+            cmd = self._query_attnames.format(cmd)
+            res = self._valid_db.query(cmd, (key,)).getresult()
             types = self.dbtypes
             names = AttrDict((name[0], types.add(*name[1:])) for name in res)
-            attnames[table] = names  # cache it
+            attnames[key] = names  # cache it
         return names
 
-    def get_generated(self, table: str, flush: bool = False) -> frozenset[str]:
+    def get_generated(self, table: str | int, flush: bool = False
+                      ) -> frozenset[str]:
         """Given the name of a table, dig out the set of generated columns.
 
         Returns a set of column names that are generated and unalterable.
@@ -705,16 +784,16 @@ class DB:
         if flush:
             generated.clear()
             self._do_debug('The generated cache has been flushed')
+        key = self._relation_key(table)
         try:  # cache lookup
-            names = generated[table]
+            names = generated[key]
         except KeyError:  # cache miss, check the database
             cmd = "a.attnum OPERATOR(pg_catalog.>) 0"
             cmd = f"{cmd} AND {self._query_generated}"
-            cmd = self._query_attnames.format(
-                quote_if_unqualified('$1', table), cmd)
-            res = self._valid_db.query(cmd, (table,)).getresult()
+            cmd = self._query_attnames.format(cmd)
+            res = self._valid_db.query(cmd, (key,)).getresult()
             names = frozenset(name[0] for name in res)
-            generated[table] = names  # cache it
+            generated[key] = names  # cache it
         return names
 
     def use_regtypes(self, regtypes: bool | None = None) -> bool:
@@ -740,18 +819,56 @@ class DB:
             privileges.clear()
             self._do_debug('The privileges cache has been flushed')
         privilege = privilege.lower()
+        name = self._escape_table(table)
         try:  # ask cache
-            ret = privileges[table, privilege]
+            ret = privileges[name, privilege]
         except KeyError:  # cache miss, ask the database
-            cmd = "SELECT pg_catalog.has_table_privilege({}, $2)".format(
-                quote_if_unqualified('$1', table))
-            query = self._valid_db.query(cmd, (table, privilege))
+            cmd = "SELECT pg_catalog.has_table_privilege($1, $2)"
+            query = self._valid_db.query(cmd, (name, privilege))
             ret = query.singlescalar() == self._make_bool(True)
-            privileges[table, privilege] = ret  # cache it
+            privileges[name, privilege] = ret  # cache it
         return ret
 
+    def _get_keynames(self, table: str, keyname: str | Sequence[str] | None
+                      ) -> tuple[str, ...]:
+        """Get the names of the key columns for the given keyname.
+
+        The keyname can be the name of a single column or a sequence of
+        column names. If it is not specified, the primary key is used.
+        """
+        if not keyname:
+            try:
+                return self.pkeys(table)
+            except KeyError as e:  # the table has no primary key
+                raise prg_error(f'Table {table} has no primary key') from e
+        if isinstance(keyname, str):
+            return (keyname,)
+        if not isinstance(keyname, Sequence) or not all(
+                isinstance(k, str) for k in keyname):
+            raise TypeError(
+                'The keyname must be a column name or a sequence of names')
+        return tuple(keyname)
+
+    def _get_attnames_with(self, table: str, names: Iterable[Any]
+                           ) -> AttrDict:
+        """Get the column names of a table, refreshed for unknown names.
+
+        The column names and generated columns are cached, so columns that
+        have been added after they were cached would be ignored. If any of
+        the given names is not a cached column name, the cached column names
+        and generated columns of the table are fetched again once. Names
+        that are still unknown then are not columns of the table.
+        """
+        attnames = self.get_attnames(table)
+        if any(name not in attnames for name in names):
+            key = self._relation_key(table)
+            self._attnames.pop(key, None)
+            self._generated.pop(key, None)
+            attnames = self.get_attnames(table)
+        return attnames
+
     def get(self, table: str, row: Any,
-            keyname: str | tuple[str, ...] | None = None) -> dict[str, Any]:
+            keyname: str | Sequence[str] | None = None) -> dict[str, Any]:
         """Get a row from a database table or view.
 
         This method is the basic mechanism to get a single row.  It assumes
@@ -764,58 +881,29 @@ class DB:
         corresponding to the passed keyname or primary key.  The fetched row
         from the table will be returned as a new dictionary or used to replace
         the existing values when row was passed as a dictionary.
-
-        The OID is also put into the dictionary if the table has one, but
-        in order to allow the caller to work with multiple tables, it is
-        munged as "oid(table)" using the actual name of the table.
         """
-        if table.endswith('*'):  # hint for descendant tables can be ignored
-            table = table[:-1].rstrip()
-        attnames = self.get_attnames(table)
-        qoid = oid_key(table) if 'oid' in attnames else None
-        if keyname and isinstance(keyname, str):
-            keyname = (keyname,)
-        if qoid and isinstance(row, dict) and qoid in row and 'oid' not in row:
-            row['oid'] = row[qoid]
-        if not keyname:
-            try:  # if keyname is not specified, try using the primary key
-                keyname = self.pkeys(table)
-            except KeyError as e:  # the table has no primary key
-                # try using the oid instead
-                if qoid and isinstance(row, dict) and 'oid' in row:
-                    keyname = ('oid',)
-                else:
-                    raise prg_error(
-                        f'Table {table} has no primary key') from e
-            else:  # the table has a primary key
-                # check whether all key columns have values
-                if isinstance(row, dict) and not set(keyname).issubset(row):
-                    # try using the oid instead
-                    if qoid and 'oid' in row:
-                        keyname = ('oid',)
-                    else:
-                        raise KeyError(
-                            'Missing value in row for specified keyname')
-        if not isinstance(row, dict):
+        table = self._parent_table(table)
+        keyname = self._get_keynames(table, keyname)
+        attnames = self._get_attnames_with(table, keyname)
+        if isinstance(row, dict):
+            # check whether all key columns have values
+            if not set(keyname).issubset(row):
+                raise KeyError('Missing value in row for specified keyname')
+        else:
             if not isinstance(row, (tuple, list)):
                 row = [row]
             if len(keyname) != len(row):
                 raise KeyError(
                     'Differing number of items in keyname and row')
-            row = dict(zip(keyname, row))
+            row = dict(zip(keyname, row, strict=True))
         params = self.adapter.parameter_list()
         adapt = params.add
         col = self.escape_identifier
-        what = 'oid, *' if qoid else '*'
         where = ' AND '.join(
             f'{col(k)} OPERATOR(pg_catalog.=) {adapt(row[k], attnames[k])}'
             for k in keyname)
-        if 'oid' in row:
-            if qoid:
-                row[qoid] = row['oid']
-            del row['oid']
-        t = self._escape_qualified_name(table)
-        cmd = f'SELECT {what} FROM {t} WHERE {where} LIMIT 1'  # noqa: S608
+        t = self._escape_table(table)
+        cmd = f'SELECT * FROM {t} WHERE {where} LIMIT 1'  # noqa: S608
         self._do_debug(cmd, params)
         query = self._valid_db.query(cmd, params)
         res = query.dictresult()
@@ -825,10 +913,7 @@ class DB:
             raise db_error(
                 f'No such record in {table}\nwhere {where}\nwith '
                 + self._list_params(params))
-        for n, value in res[0].items():
-            if qoid and n == 'oid':
-                n = qoid
-            row[n] = value
+        row.update(res[0])
         return row
 
     def insert(self, table: str, row: dict[str, Any] | None = None, **kw: Any
@@ -845,16 +930,12 @@ class DB:
         The dictionary is then reloaded with the values actually inserted in
         order to pick up values modified by rules, triggers, etc.
         """
-        if table.endswith('*'):  # hint for descendant tables can be ignored
-            table = table[:-1].rstrip()
+        table = self._parent_table(table)
         if row is None:
             row = {}
         row.update(kw)
-        if 'oid' in row:
-            del row['oid']  # do not insert oid
-        attnames = self.get_attnames(table)
+        attnames = self._get_attnames_with(table, row)
         generated = self.get_generated(table)
-        qoid = oid_key(table) if 'oid' in attnames else None
         params = self.adapter.parameter_list()
         adapt = params.add
         col = self.escape_identifier
@@ -866,66 +947,49 @@ class DB:
         if not name_list:
             raise prg_error('No column found that can be inserted')
         names, values = ', '.join(name_list), ', '.join(value_list)
-        ret = 'oid, *' if qoid else '*'
-        t = self._escape_qualified_name(table)
+        t = self._escape_table(table)
         cmd = (f'INSERT INTO {t} ({names})'  # noqa: S608
-               f' VALUES ({values}) RETURNING {ret}')
+               f' VALUES ({values}) RETURNING *')
         self._do_debug(cmd, params)
         query = self._valid_db.query(cmd, params)
         res = query.dictresult()
-        if res:  # this should always be true
-            for n, value in res[0].items():
-                if qoid and n == 'oid':
-                    n = qoid
-                row[n] = value
+        if res:  # pragma: no branch (this should always be true)
+            row.update(res[0])
         return row
 
-    def update(self, table: str, row: dict[str, Any] | None = None, **kw : Any
+    def update(self, table: str, row: dict[str, Any] | None = None,
+               keyname: str | Sequence[str] | None = None, **kw : Any
                ) -> dict[str, Any]:
         """Update an existing row in a database table.
 
-        Similar to insert, but updates an existing row.  The update is based
-        on the primary key of the table or the OID value as munged by get()
-        or passed as keyword.  The OID will take precedence if provided, so
-        that it is possible to update the primary key itself.
+        Similar to insert, but updates an existing row.  The row to update
+        is specified by the values of the key columns in the dictionary.
+        Like in get(), the keyname can be the name of a single column or a
+        sequence of column names, and must identify a unique row.  If the
+        keyname is not specified, then the primary key of the table is used.
+        All other columns in the dictionary are updated, so you can also
+        update the primary key if you specify another keyname.
 
         The dictionary is then modified to reflect any changes caused by the
         update due to triggers, rules, default values, etc.
         """
-        if table.endswith('*'):
-            table = table[:-1].rstrip()  # need parent table name
-        attnames = self.get_attnames(table)
-        generated = self.get_generated(table)
-        qoid = oid_key(table) if 'oid' in attnames else None
+        table = self._parent_table(table)
         if row is None:
             row = {}
-        elif 'oid' in row:
-            del row['oid']  # only accept oid key from named args for safety
         row.update(kw)
-        if qoid and qoid in row and 'oid' not in row:
-            row['oid'] = row[qoid]
-        if qoid and 'oid' in row:  # try using the oid
-            keynames: tuple[str, ...] = ('oid',)
-            keyset = set(keynames)
-        else:  # try using the primary key
-            try:
-                keynames = self.pkeys(table)
-            except KeyError as e:  # the table has no primary key
-                raise prg_error(f'Table {table} has no primary key') from e
-            keyset = set(keynames)
-            # check whether all key columns have values
-            if not keyset.issubset(row):
-                raise KeyError('Missing value for primary key in row')
+        attnames = self._get_attnames_with(table, row)
+        generated = self.get_generated(table)
+        keynames = self._get_keynames(table, keyname)
+        keyset = set(keynames)
+        # check whether all key columns have values
+        if not keyset.issubset(row):
+            raise KeyError('Missing value in row for the key')
         params = self.adapter.parameter_list()
         adapt = params.add
         col = self.escape_identifier
         where = ' AND '.join(
             f'{col(k)} OPERATOR(pg_catalog.=) {adapt(row[k], attnames[k])}'
             for k in keynames)
-        if 'oid' in row:
-            if qoid:
-                row[qoid] = row['oid']
-            del row['oid']
         values_list = []
         for n in attnames:
             if n in row and n not in keyset and n not in generated:
@@ -933,35 +997,35 @@ class DB:
         if not values_list:
             return row
         values = ', '.join(values_list)
-        ret = 'oid, *' if qoid else '*'
-        t = self._escape_qualified_name(table)
+        t = self._escape_table(table)
         cmd = (f'UPDATE {t} SET {values}'  # noqa: S608
-               f' WHERE {where} RETURNING {ret}')
+               f' WHERE {where} RETURNING *')
         self._do_debug(cmd, params)
         query = self._valid_db.query(cmd, params)
         res = query.dictresult()
         if res:  # may be empty when row does not exist
-            for n, value in res[0].items():
-                if qoid and n == 'oid':
-                    n = qoid
-                row[n] = value
+            row.update(res[0])
         return row
 
-    def upsert(self, table: str, row: dict[str, Any] | None = None, **kw: Any
+    def upsert(self, table: str, row: dict[str, Any] | None = None,
+               keyname: str | Sequence[str] | None = None, **kw: Any
                ) -> dict[str, Any]:
         """Insert a row into a database table with conflict resolution.
 
-        This method inserts a row into a table, but instead of raising a
-        ProgrammingError exception in case a row with the same primary key
+        This method inserts a row into a table, but instead of raising an
+        IntegrityError exception in case a row with the same primary key
         already exists, an update will be executed instead.  This will be
         performed as a single atomic operation on the database, so race
         conditions can be avoided.
+
+        Instead of the primary key, you can also pass the column or the
+        sequence of columns of another unique key as keyname.
 
         Like the insert method, the first parameter is the name of the
         table and the second parameter can be used to pass the values to
         be inserted as a dictionary.
 
-        Unlike the insert und update statement, keyword parameters are not
+        Unlike the insert and update methods, keyword parameters are not
         used to modify the dictionary, but to specify which columns shall
         be updated in case of a conflict, and in which way:
 
@@ -984,24 +1048,21 @@ class DB:
         expressions you can refer to the value that already exists in
         the table by prefixing the column name with "included.", and to
         the value that has been proposed for insertion by prefixing the
-        column name with the "excluded."
+        column name with "excluded.".
 
         The dictionary is modified in any case to reflect the values in
         the database after the operation has completed.
 
-        Note: The method uses the PostgreSQL "upsert" feature which is
-        only available since PostgreSQL 9.5.
+        Note: The method uses the PostgreSQL "upsert" feature
+        (INSERT ... ON CONFLICT). If no columns shall be updated, it uses
+        "DO SELECT" with PostgreSQL 19 or newer, so that the existing row
+        is returned by the same statement.
         """
-        if table.endswith('*'):  # hint for descendant tables can be ignored
-            table = table[:-1].rstrip()
+        table = self._parent_table(table)
         if row is None:
             row = {}
-        if 'oid' in row:
-            del row['oid']  # do not insert oid
-        kw.pop('oid', None)  # do not update oid
-        attnames = self.get_attnames(table)
+        attnames = self._get_attnames_with(table, row)
         generated = self.get_generated(table)
-        qoid = oid_key(table) if 'oid' in attnames else None
         params = self.adapter.parameter_list()
         adapt = params.add
         col = self.escape_identifier
@@ -1011,14 +1072,10 @@ class DB:
                 name_list.append(col(n))
                 value_list.append(adapt(row[n], attnames[n]))
         names, values = ', '.join(name_list), ', '.join(value_list)
-        try:
-            keynames = self.pkeys(table)
-        except KeyError as e:
-            raise prg_error(f'Table {table} has no primary key') from e
+        keynames = self._get_keynames(table, keyname)
         target = ', '.join(col(k) for k in keynames)
         update = []
         keyset = set(keynames)
-        keyset.add('oid')
         for n in attnames:
             if n not in keyset and n not in generated:
                 value = kw.get(n, n in row)
@@ -1028,22 +1085,22 @@ class DB:
                     update.append(f'{col(n)} = {value}')
         if not values:
             return row
-        do = 'update set ' + ', '.join(update) if update else 'nothing'
-        ret = 'oid, *' if qoid else '*'
-        t = self._escape_qualified_name(table)
+        db = self._valid_db
+        if update:
+            do = 'update set ' + ', '.join(update)
+        else:  # since PostgreSQL 19, the existing row can be selected
+            do = 'select' if db.server_version >= 190000 else 'nothing'
+        t = self._escape_table(table)
         cmd = (f'INSERT INTO {t} AS included ({names})'  # noqa: S608
                f' VALUES ({values})'
-               f' ON CONFLICT ({target}) DO {do} RETURNING {ret}')
+               f' ON CONFLICT ({target}) DO {do} RETURNING *')
         self._do_debug(cmd, params)
-        query = self._valid_db.query(cmd, params)
+        query = db.query(cmd, params)
         res = query.dictresult()
         if res:  # may be empty with "do nothing"
-            for n, value in res[0].items():
-                if qoid and n == 'oid':
-                    n = qoid
-                row[n] = value
+            row.update(res[0])
         else:
-            self.get(table, row)
+            self.get(table, row, keynames)
         return row
 
     def clear(self, table: str, row: dict[str, Any] | None = None
@@ -1060,8 +1117,6 @@ class DB:
             row = {}  # empty if argument is not present
         attnames = self.get_attnames(table)
         for n, t in attnames.items():
-            if n == 'oid':
-                continue
             t = t.simple
             if t in DbTypes._num_types:
                 row[n] = 0
@@ -1071,56 +1126,43 @@ class DB:
                 row[n] = ''
         return row
 
-    def delete(self, table: str, row: dict[str, Any] | None = None, **kw: Any
+    def delete(self, table: str, row: dict[str, Any] | None = None,
+               keyname: str | Sequence[str] | None = None, **kw: Any
                ) -> int:
         """Delete an existing row in a database table.
 
-        This method deletes the row from a table.  It deletes based on the
-        primary key of the table or the OID value as munged by get() or
-        passed as keyword.  The OID will take precedence if provided.
+        This method deletes the row from a table.  The row is specified by
+        the values of the key columns in the dictionary.  Like in get(), the
+        keyname can be the name of a single column or a sequence of column
+        names, and must identify a unique row.  If the keyname is not
+        specified, then the primary key of the table is used.
 
         The return value is the number of deleted rows (i.e. 0 if the row
         did not exist and 1 if the row was deleted).
 
         Note that if the row cannot be deleted because e.g. it is still
-        referenced by another table, this method raises a ProgrammingError.
+        referenced by another table, this method raises an IntegrityError.
         """
-        if table.endswith('*'):  # hint for descendant tables can be ignored
-            table = table[:-1].rstrip()
-        attnames = self.get_attnames(table)
-        qoid = oid_key(table) if 'oid' in attnames else None
+        table = self._parent_table(table)
         if row is None:
             row = {}
-        elif 'oid' in row:
-            del row['oid']  # only accept oid key from named args for safety
         row.update(kw)
-        if qoid and qoid in row and 'oid' not in row:
-            row['oid'] = row[qoid]
-        if qoid and 'oid' in row:  # try using the oid
-            keynames: tuple[str, ...] = ('oid',)
-        else:  # try using the primary key
-            try:
-                keynames = self.pkeys(table)
-            except KeyError as e:  # the table has no primary key
-                raise prg_error(f'Table {table} has no primary key') from e
-            # check whether all key columns have values
-            if not set(keynames).issubset(row):
-                raise KeyError('Missing value for primary key in row')
+        keynames = self._get_keynames(table, keyname)
+        # check whether all key columns have values
+        if not set(keynames).issubset(row):
+            raise KeyError('Missing value in row for the key')
+        attnames = self._get_attnames_with(table, keynames)
         params = self.adapter.parameter_list()
         adapt = params.add
         col = self.escape_identifier
         where = ' AND '.join(
             f'{col(k)} OPERATOR(pg_catalog.=) {adapt(row[k], attnames[k])}'
             for k in keynames)
-        if 'oid' in row:
-            if qoid:
-                row[qoid] = row['oid']
-            del row['oid']
-        t = self._escape_qualified_name(table)
+        t = self._escape_table(table)
         cmd = f'DELETE FROM {t} WHERE {where}'  # noqa: S608
         self._do_debug(cmd, params)
         res = self._valid_db.query(cmd, params)
-        return int(res)  # type: ignore
+        return int(res)  # type: ignore[call-overload]
 
     def truncate(self, table: str | list[str] | tuple[str, ...] |
                  set[str] | frozenset[str], restart: bool = False,
@@ -1141,18 +1183,19 @@ class DB:
         can be specified after the table name to explicitly indicate that
         descendant tables are included.
         """
-        if isinstance(table, str):
-            table_only = {table: only}
-            table = [table]
-        elif isinstance(table, (list, tuple)):
-            if isinstance(only, (list, tuple)):
-                table_only = dict(zip(table, only))
-            else:
+        match table:
+            case str():
+                table_only = {table: only}
+                table = [table]
+            case list() | tuple():
+                if isinstance(only, (list, tuple)):
+                    table_only = dict(zip(table, only, strict=True))
+                else:
+                    table_only = dict.fromkeys(table, only)
+            case set() | frozenset():
                 table_only = dict.fromkeys(table, only)
-        elif isinstance(table, (set, frozenset)):
-            table_only = dict.fromkeys(table, only)
-        else:
-            raise TypeError('The table must be a string, list or set')
+            case _:
+                raise TypeError('The table must be a string, list or set')
         if not (restart is None or isinstance(restart, (bool, int))):
             raise TypeError('Invalid type for the restart option')
         if not (cascade is None or isinstance(cascade, (bool, int))):
@@ -1162,12 +1205,14 @@ class DB:
             u = table_only.get(t)
             if not (u is None or isinstance(u, (bool, int))):
                 raise TypeError('Invalid type for the only option')
+            if not isinstance(t, str):
+                raise TypeError('The table name must be a string')
             if t.endswith('*'):
                 if u:
                     raise ValueError(
                         'Contradictory table name and only options')
                 t = t[:-1].rstrip()
-            t = self._escape_qualified_name(t)
+            t = self._escape_table(t)
             if u:
                 t = f'ONLY {t}'
             tables.append(t)
@@ -1205,8 +1250,9 @@ class DB:
 
         The parameter 'order' specifies the ordering of the rows.  It can
         also be a string, list or a tuple.  If no ordering is specified,
-        the result will be ordered by the primary key(s) or all columns if
-        no primary key exists.  You can set 'order' to False if you don't
+        the result will be ordered by the columns in 'what', or if 'what'
+        is not specified, by the primary key(s) or all columns if no
+        primary key exists.  You can set 'order' to False if you don't
         care about the ordering.  The parameters 'limit' and 'offset' can be
         integers specifying the maximum number of rows returned and a number
         of rows skipped over.
@@ -1232,8 +1278,8 @@ class DB:
         if order is None or order is True:
             try:
                 order = self.pkeys(table)
-            except (KeyError, ProgrammingError):
-                with suppress(KeyError, ProgrammingError):
+            except (KeyError, ValueError, ProgrammingError):
+                with suppress(KeyError, ValueError, ProgrammingError):
                     order = list(self.get_attnames(table))
         if order and not isinstance(order, bool):
             if isinstance(order, (list, tuple)):
@@ -1253,7 +1299,7 @@ class DB:
 
     def get_as_dict(
             self, table: str,
-            keyname: str | list[str] | tuple[str, ...] | None = None, 
+            keyname: str | list[str] | tuple[str, ...] | None = None,
             what: str | list[str] | tuple[str, ...] | None = None,
             where: str | list[str] | tuple[str, ...] | None = None,
             order: str | list[str] | tuple[str, ...] | bool | None = None,
@@ -1273,22 +1319,15 @@ class DB:
         be set as a string, list or a tuple.
 
         The dictionary will be ordered using the order specified with the
-        'order' parameter or the key column(s) if not specified.  You can
+        'order' parameter, or if not specified, by the columns in 'what' or
+        the key column(s) if 'what' is not specified either.  You can
         set 'order' to False if you don't care about the ordering.
         """
         if not table:
             raise TypeError('The table name is missing')
+        keynames = self._get_keynames(table, keyname)
         if not keyname:
-            try:
-                keyname = self.pkeys(table)
-            except (KeyError, ProgrammingError) as e:
-                raise prg_error(f'Table {table} has no primary key') from e
-        if isinstance(keyname, str):
-            keynames: list[str] | tuple[str, ...] = (keyname,)
-        elif isinstance(keyname, (list, tuple)):
-            keynames = keyname
-        else:
-            raise KeyError('The keyname must be a string, list or tuple')
+            keyname = keynames
         if what:
             if isinstance(what, (list, tuple)):
                 what = ', '.join(map(str, what))
@@ -1333,25 +1372,26 @@ class DB:
             row_is_tuple = False
         else:
             row_is_tuple = len(row_index) > 1
+        get_row: Callable[[tuple], tuple]
         if scalar or row_is_tuple:
-            get_row: Callable[[tuple], tuple] = itemgetter(  # pyright: ignore
-                *row_index)
+            get_row = cast(Callable[[tuple], tuple], itemgetter(*row_index))
         else:
             frst_index = row_index[0]
 
-            def get_row(row : tuple) -> tuple:
+            def get_first(row: tuple) -> tuple:
                 return row[frst_index],  # tuple with one item
 
+            get_row = get_first
             row_is_tuple = True
         rows = map(get_row, res)
         if key_tuple or row_is_tuple:
             if key_tuple:
-                keys = namediter(_MemoryQuery(keys, keynames))  # type: ignore
+                keys = namediter(_MemoryQuery(keys, keynames))  # type: ignore[arg-type, assignment]
             if row_is_tuple:
                 fields = tuple(f for f in fields if f not in keyset)
-                rows = namediter(_MemoryQuery(rows, fields))  # type: ignore
+                rows = namediter(_MemoryQuery(rows, fields))  # type: ignore[arg-type, assignment]
         # noinspection PyArgumentList
-        return dict(zip(keys, rows))
+        return dict(zip(keys, rows, strict=True))
 
     def notification_handler(self, event: str, callback: Callable,
                              arg_dict: dict | None = None,
@@ -1364,19 +1404,30 @@ class DB:
 
     # immediately wrapped methods
 
-    def send_query(self, cmd: str, args: Sequence | None = None) -> Query:
-        """Create a new asynchronous query object for this connection."""
-        if args is None:
-            return self._valid_db.send_query(cmd)
-        return self._valid_db.send_query(cmd, args)
+    def send_query(self, command: str | bytes, *args: Any) -> Query:
+        """Execute a SQL command string asynchronously.
+
+        Like query(), but without waiting for the results, which are
+        fetched with the methods of the returned Query object.
+        Arguments given after the query string will be substituted for
+        the corresponding numbered parameter.  Parameter values can also
+        be given as a single list or tuple argument.
+        """
+        # Wraps shared library function for debugging.
+        db = self._valid_db
+        if args:
+            self._do_debug(command, args)
+            return db.send_query(command, args)
+        self._do_debug(command)
+        return db.send_query(command)
 
     def poll(self) -> int:
         """Complete an asynchronous connection and get its state."""
         return self._valid_db.poll()
 
-    def cancel(self) -> None:
+    def cancel(self) -> int:
         """Abandon processing of current SQL command."""
-        self._valid_db.cancel()
+        return self._valid_db.cancel()
 
     def fileno(self) -> int:
         """Get the socket used to connect to the database."""
@@ -1398,13 +1449,14 @@ class DB:
         """Set a custom notice receiver."""
         self._valid_db.set_notice_receiver(receiver)
 
-    def getnotify(self) -> tuple[str, int, str] | None:
+    def getnotify(self) -> tuple[str, int, str | bytes] | None:
         """Get the last notify from the server."""
         return self._valid_db.getnotify()
 
-    def inserttable(self, table: str, values: Sequence[list|tuple],
+    def inserttable(self, table: str | bytes,
+                    values: Sequence[list|tuple],
                     columns: list[str] | tuple[str, ...] | None = None,
-                    freeze: bool=False) -> int:
+                    *, freeze: bool = False) -> int:
         """Insert a Python iterable into a database table."""
         if columns is None:
             return self._valid_db.inserttable(table, values, freeze=freeze)
@@ -1423,7 +1475,7 @@ class DB:
         """
         return self._valid_db.transaction()
 
-    def parameter(self, name: str) -> str | None:
+    def parameter(self, name: str | bytes) -> str | None:
         """Look up a current parameter setting of the server."""
         return self._valid_db.parameter(name)
 
@@ -1448,11 +1500,11 @@ class DB:
         """Escape binary data for use within SQL as type 'bytea'."""
         return self._valid_db.escape_bytea(s)
 
-    def putline(self, line: str) -> None:
+    def putline(self, line: str | bytes) -> None:
         """Write a line to the server socket."""
         self._valid_db.putline(line)
 
-    def getline(self) -> str:
+    def getline(self) -> str | bytes | None:
         """Get a line from server socket."""
         return self._valid_db.getline()
 
@@ -1480,7 +1532,8 @@ class DB:
         """Build a large object from given oid."""
         return self._valid_db.getlo(oid)
 
-    def loimport(self, filename: str) -> LargeObject:
+    def loimport(self, filename: str | bytes | PathLike[str] | PathLike[bytes]
+                 ) -> LargeObject:
         """Import a file to a large object."""
         return self._valid_db.loimport(filename)
 
@@ -1499,10 +1552,6 @@ class _MemoryQuery:
     def listfields(self) -> tuple[str, ...]:
         """Return the stored field names of this query."""
         return self.fields
-
-    def getresult(self) -> Any:
-        """Return the stored result of this query."""
-        return self.result
 
     def __iter__(self) -> Iterator[Any]:
         return iter(self.result)

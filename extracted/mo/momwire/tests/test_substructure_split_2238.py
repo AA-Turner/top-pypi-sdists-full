@@ -3,7 +3,7 @@
 `_substructure` splits a deck into R, its cheapest C_N-invariant
 sub-structure about a vertical axis, and T, the rest, and solves R by
 harmonic block factorisation and T through a Schur complement. Free space,
-bs2.
+bs2 (over a ground and buried since step 3: `test_symmetry_ground_2238.py`).
 
 The decks are invented (`scratch/2238-substructure/decks.py` holds the same
 families at measuring size): a mast over N radials under (a) a flat zig-zag
@@ -223,11 +223,22 @@ def test_refused_when_t_is_larger_than_r():
         build((wires, npe, feeds))
 
 
-def test_refused_over_a_ground():
+def test_served_over_a_pec_ground_since_step_3():
+    """Step 2 refused every ground; step 3 (`SPLIT_GROUNDS`) serves PEC,
+    and the answer is the dense solve's. The other grounds and buried decks
+    are `test_symmetry_ground_2238.py`'s."""
     wires, npe, feeds = counterpoise(8)
-    wires = [w + np.array([0.0, 0.0, 0.5]) for w in wires]
-    with pytest.raises(RotationalSymmetryRefused, match="over a pec ground"):
-        build((wires, npe, feeds), ground_z=0.0)
+    deck = ([w + np.array([0.0, 0.0, 0.5]) for w in wires], npe, feeds)
+    s = build(deck, ground_z=0.0)
+    assert s._rotational_map.split is not None
+    d = build(deck, rot=False, ground_z=0.0)
+    before = ss.RUNS["bs2"]
+    z, c = s.compute_impedance()
+    assert ss.RUNS["bs2"] == before + 1
+    zd, cd = d.compute_impedance()
+    assert ss.RUNS["bs2"] == before + 1
+    assert rel(z, zd) <= TOL
+    assert rel(c, cd) <= TOL
 
 
 def test_refused_when_a_sector_of_r_is_meshed_differently():
@@ -380,3 +391,66 @@ def test_mirrors_still_take_the_decks_they_serve(monkeypatch):
     s = build(headed(8))
     assert s._rotational_map.group is not None
     assert s._rotational_map.split is None
+
+
+# ----------------------------------------------------------------------
+# R and T must carry one radius and one jacket (the transpose read)
+# ----------------------------------------------------------------------
+
+
+def _mixed(deck, prop):
+    """`build` keywords giving T (the mast and the head) a property R (the
+    radials) does not have."""
+    wires, _npe, _feeds = deck
+    smap_t = {0, *range(len(wires) - 3, len(wires))}
+    nw = len(wires)
+    if prop == "radius":
+        return {"wire_radius": [0.003 if w in smap_t else 0.002 for w in range(nw)]}
+    if prop == "jacket":
+        return {
+            "insulation_radius": [0.006 if w in smap_t else None for w in range(nw)],
+            "insulation_eps_r": [2.3 if w in smap_t else None for w in range(nw)],
+        }
+    return {"wire_conductivity": [3.5e7 if w in smap_t else 5.8e7 for w in range(nw)]}
+
+
+@pytest.mark.parametrize(
+    ("prop", "words"),
+    [("radius", "conductor radius 3 mm against 2 mm"), ("jacket", "jacket radius")],
+)
+def test_refused_when_r_and_t_differ_in_radius_or_jacket(prop, words):
+    """The fill regularises each observer row with its own wire's radius
+    (and jacket), so Z(R, T) is not Z(T, R)^T across such a pair, and the
+    split reads it that way."""
+    d = headed(8)
+    with pytest.raises(RotationalSymmetryRefused, match=words) as exc:
+        build(d, **_mixed(d, prop))
+    assert "one radius and one jacket" in str(exc.value)
+
+
+def test_a_conductivity_difference_keeps_z_symmetric_and_is_served():
+    d = headed(8)
+    extra = _mixed(d, "conductivity")
+    s = build(d, **extra)
+    assert s._rotational_map.split is not None
+    before = ss.RUNS["bs2"]
+    zs, cs = s.compute_impedance()
+    assert ss.RUNS["bs2"] == before + 1
+    zd, cd = build(d, rot=False, **extra).compute_impedance()
+    assert rel(zs, zd) <= TOL
+    assert rel(cs, cd) <= TOL
+    assert s.rotational_symmetry_stats["transpose_spread"] < 1e-12
+
+
+def test_without_the_reciprocity_check_a_thicker_mast_misses_dense(monkeypatch):
+    """Negative control for the refusal: the split read anyway on a mast
+    1.5x the radials' radius misses the dense solve far outside the bar,
+    and its own transpose_spread says so."""
+    d = headed(8)
+    extra = _mixed(d, "radius")
+    zd, cd = build(d, rot=False, **extra).compute_impedance()
+    monkeypatch.setattr(ss, "_check_reciprocal", lambda *a: None)
+    s = build(d, **extra)
+    zs, cs = s.compute_impedance()
+    assert rel(zs, zd) > 1e-7
+    assert s.rotational_symmetry_stats["transpose_spread"] > 1e-6

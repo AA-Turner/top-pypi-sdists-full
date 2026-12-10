@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: aiven-client
-Version: 4.19.0
+Version: 4.20.0
 Summary: Aiven.io client library / command-line client
 Project-URL: Homepage, https://github.com/aiven/aiven-client
 Project-URL: Bug Tracker, https://github.com/aiven/aiven-client/issues
@@ -17,16 +17,8 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.11
-Requires-Dist: certifi>=2015.11.20.1
-Requires-Dist: requests-toolbelt>=0.9.0
-Requires-Dist: requests>=2.2.1; sys_platform == 'linux'
-Requires-Dist: requests>=2.9.1; sys_platform != 'linux'
-Provides-Extra: dev
-Requires-Dist: click; extra == 'dev'
-Requires-Dist: mypy<2.0,>=1.17.1; extra == 'dev'
-Requires-Dist: pytest; extra == 'dev'
-Requires-Dist: ruff>=0.15.11; extra == 'dev'
-Requires-Dist: types-requests<3.0,>=2.26.1; extra == 'dev'
+Requires-Dist: requests-toolbelt>=1.0.0
+Requires-Dist: requests>=2.32.4
 Description-Content-Type: text/x-rst
 
 Aiven Client |BuildStatus|_
@@ -351,6 +343,9 @@ List, add and delete service users::
 For Valkey services it's possible to create users with ACLs_::
 
   $ avn service user-create --username new_user --valkey-acl-keys="prefix* another_key" --valkey-acl-commands="+set" --valkey-acl-categories="-@all +@admin" --valkey-acl-channels="prefix* some_chan" my-valkey-service
+
+On Valkey 9.1 and later, ``--valkey-acl-databases="0 3"`` limits the user to the given databases.
+``alldbs`` grants all databases and ``resetdbs`` grants none.
 
 .. _`ACLs`: https://valkey.io/docs/topics/acl
 

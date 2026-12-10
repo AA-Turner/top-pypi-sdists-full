@@ -359,6 +359,7 @@ pub enum ExecutorHost {
     DispatcherScope,
     InvocationExternalContextScope,
     InvocationScope,
+    InvocationTagsScope,
     LifecycleEventFromJson,
     LifecycleEventToJson,
     RunScope,
@@ -381,6 +382,7 @@ pub enum ExecutorHost {
     ResumeExpiredDynamicHolds,
     PlanLoads,
     HeldDynamicNames,
+    LostRunStatements,
 }
 
 impl ExecutorHost {

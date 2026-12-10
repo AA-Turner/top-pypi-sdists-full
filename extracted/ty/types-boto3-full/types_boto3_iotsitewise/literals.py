@@ -25,6 +25,7 @@ else:
 __all__ = (
     "AggregateTypeType",
     "ApplicationStatusType",
+    "ArtifactsPersistenceStatusType",
     "AssetActiveWaiterName",
     "AssetErrorCodeType",
     "AssetModelActiveWaiterName",
@@ -162,6 +163,7 @@ __all__ = (
 
 AggregateTypeType = Literal["AVERAGE", "COUNT", "MAXIMUM", "MINIMUM", "STANDARD_DEVIATION", "SUM"]
 ApplicationStatusType = Literal["ACTIVE", "CREATING", "DELETING"]
+ArtifactsPersistenceStatusType = Literal["AVAILABLE", "DELETED", "DELETING"]
 AssetActiveWaiterName = Literal["asset_active"]
 AssetErrorCodeType = Literal["INTERNAL_FAILURE"]
 AssetModelActiveWaiterName = Literal["asset_model_active"]

@@ -74,10 +74,10 @@ logger = structlog.get_logger(__name__)
 
 _DEFAULT_REFLECTION_MODEL = "mistral-small-latest"
 # Best-effort LLM metadata (name/description + change descriptor); kept separate from the reflection
-# model so it stays small/cheap regardless of the mutator's model choice (see OBS-2150).
+# model so it stays small/cheap regardless of the mutator's model choice.
 _DEFAULT_METADATA_MODEL = "mistral-small-latest"
 _FAILURES_PER_CANDIDATE = 5
-# Shared cap on the free-text goal prompt, matching the backend/SDK request schema (OBS-2149).
+# Shared cap on the free-text goal prompt, matching the backend/SDK request schema.
 # Enforced at optimize() entry so it also holds on local/unpersisted runs (which never POST a
 # CreateOptimizationRequest) and fails before any metadata generation or mutator prompt sees it.
 _MAX_STEER_LENGTH = 4000
@@ -246,7 +246,7 @@ def _candidate_query(resolved: ResolvedDataset, records: Sequence[EvaluationRunR
 
 def _validate_steer(steer: str | None) -> None:
     """Enforce the shared steer cap at entry — before metadata generation, the search, or (on local
-    runs) anything that would feed the oversized text into a mutator prompt (see OBS-2149)."""
+    runs) anything that would feed the oversized text into a mutator prompt."""
     if steer is not None and len(steer) > _MAX_STEER_LENGTH:
         msg = f"optimize(): steer is {len(steer)} characters; the maximum is {_MAX_STEER_LENGTH}."
         raise ValueError(msg)
@@ -332,14 +332,14 @@ async def optimize(
     evaluation: "Evaluation | None" = None,
     # Free-text description of the problem to fix ("reduce hallucinations when the context lacks the
     # answer"). Steers the default reflective mutator and is persisted on the optimization; a custom
-    # ``mutator`` is free to ignore it (see OBS-2103).
+    # ``mutator`` is free to ignore it.
     steer: str | None = None,
     # Human-friendly metadata. When omitted, best-effort LLM-generated from ``steer`` + the system +
-    # objectives before the create-first POST, with a clean fallback (see OBS-2150).
+    # objectives before the create-first POST, with a clean fallback.
     name: str | None = None,
     description: str | None = None,
     # Recorded on every candidate's run (visible in AI Studio) but not part of the objective
-    # yet — only the per-record ``evaluators`` drive selection/gates (see OBS-1906).
+    # yet — only the per-record ``evaluators`` drive selection/gates.
     run_evaluators: list[RunEvaluator] | None = None,
     num_generations: int = 1,
     tags: list[str] | None = None,

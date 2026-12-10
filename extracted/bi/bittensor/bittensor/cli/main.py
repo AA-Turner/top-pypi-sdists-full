@@ -82,6 +82,7 @@ app = typer.Typer(
     cls=_GroupsFirstTyperGroup,
     no_args_is_help=True,
     add_completion=True,
+    pretty_exceptions_show_locals=False,
     # Typer renders help through rich markup, so the URL carries an OSC-8
     # hyperlink: clickable in modern terminals, plain text everywhere else.
     help=(
@@ -195,6 +196,8 @@ def main_callback(
     wallet_name: str = typer.Option(
         config_default("wallet", "default"),
         "--wallet",
+        "--wallet.name",
+        "--wallet-name",
         "-w",
         envvar="BT_WALLET",
         help="Coldkey wallet name.",

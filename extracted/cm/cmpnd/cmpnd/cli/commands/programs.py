@@ -214,11 +214,16 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         description=(
             "Make NAME the current name of PROGRAM, which keeps its id and history. The name it had is free at "
             "once: it no longer resolves, and any program can take it, so code that still declares the old name "
-            "reaches a new program. Another program's current name is refused."
+            "reaches a new program. Another program's current name is refused. With --clear instead of NAME, "
+            "PROGRAM keeps no name and is found by its p_ id alone; a program with a deployment that can serve "
+            "keeps a name."
         ),
     )
     rename.add_argument("program", metavar="PROGRAM", help="Program name or p_ id")
-    rename.add_argument("new_name", metavar="NAME", help="The program's new name, unique in your organization")
+    rename.add_argument(
+        "new_name", metavar="NAME", nargs="?", default=None, help="The program's new name, unique in your organization"
+    )
+    rename.add_argument("--clear", action="store_true", help="Leave the program with no name instead")
     rename.set_defaults(func=handle_rename)
 
     tags = sub.add_parser(
@@ -909,20 +914,26 @@ def handle_purge(client: api_client.ApiClient, args: Any) -> Any:
 
 
 def handle_rename(client: api_client.ApiClient, args: Any) -> Any:
-    """Make ``args.new_name`` the current name of the program ``args.program`` names, keeping its id."""
+    """Make ``args.new_name`` the current name of the program ``args.program`` names, keeping its id, or
+    with ``--clear`` leave it unnamed."""
     from ... import programs
     from . import top
 
-    try:
-        programs.validate_program_name(args.new_name)
-    except ValueError as exc:
-        raise api_client.CliError(str(exc)) from exc
+    if (args.new_name is None) == (not args.clear):
+        raise api_client.CliError("name either a new NAME or --clear, which leaves the program unnamed")
+    if not args.clear:
+        try:
+            programs.validate_program_name(args.new_name)
+        except ValueError as exc:
+            raise api_client.CliError(str(exc)) from exc
     program_id, trashed = resolve(client, args.program, old_server_remedy=_rename_remedy())
     if trashed:
         raise api_client.CliError(
             f"{args.program} is in the Trash. Restore it with `{top.hint_programs('restore', args.program)}` "
             "before you rename it."
         )
+    if args.clear:
+        return client.delete(f"/api/v1/programs/{program_id}/name")
     try:
         return client.post(f"/api/v1/programs/{program_id}/rename", json={"name": args.new_name})
     except api_client.CliError as exc:

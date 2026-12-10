@@ -41,8 +41,11 @@ def _send_once(run: Any, fact: str, send: Any) -> None:
     run_id = str(getattr(run, "id", "") or "")
     if not run_id or (run_id, fact) in _SENT:
         return
+    from probe.sdk.guard import raise_to_caller
+
     try:
-        send()
+        with raise_to_caller(fact):  # a transient failure is tried again at the next call, below
+            send()
     except Exception as exc:  # noqa: BLE001 -- fail open
         logger.debug("probe: could not send %s for run %s (%s: %s)", fact, run_id, type(exc).__name__, exc)
         status = getattr(exc, "status", None)

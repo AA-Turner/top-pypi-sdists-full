@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rapidata
-Version: 3.33.0
+Version: 3.34.1
 Summary: Official Python SDK for Rapidata: human feedback, preference data for RLHF, model evaluation and data labeling from real people.
 Project-URL: Homepage, https://rapidata.ai/?utm_source=pypi&utm_medium=referral&utm_campaign=python_sdk&utm_content=project_links
 Project-URL: Documentation, https://docs.rapidata.ai/?utm_source=pypi&utm_medium=referral&utm_campaign=python_sdk&utm_content=project_links
@@ -9,19 +9,19 @@ License-Expression: Apache-2.0
 License-File: LICENSE
 Requires-Python: <4,>=3.10
 Requires-Dist: authlib<2,>=1.8.0
-Requires-Dist: colorama==0.4.6
+Requires-Dist: colorama<1,>=0.4.6
 Requires-Dist: deprecated<4,>=1.2.14
 Requires-Dist: diskcache<6,>=5.6.3
-Requires-Dist: hatchling>=1.28.0
 Requires-Dist: httpx2<3,>=2.12.0
-Requires-Dist: opentelemetry-api<1.46,>=1.27.0
-Requires-Dist: opentelemetry-exporter-otlp<1.46,>=1.27.0
-Requires-Dist: opentelemetry-sdk<1.46,>=1.27.0
+Requires-Dist: opentelemetry-api<2,>=1.27.0
+Requires-Dist: opentelemetry-exporter-otlp-proto-http<2,>=1.27.0
+Requires-Dist: opentelemetry-instrumentation-logging<1,>=0.48b0
+Requires-Dist: opentelemetry-sdk<2,>=1.27.0
 Requires-Dist: packaging>=16.0.0
-Requires-Dist: pandas<3,>=2.2.3
+Requires-Dist: pandas<4,>=2.2.3
 Requires-Dist: pydantic<3,>=2.8.2
 Requires-Dist: pyjwt<3,>=2.9.0
-Requires-Dist: python-dateutil<3,>=2.9.0.post0
+Requires-Dist: python-dateutil<5,>=2.9.0.post0
 Requires-Dist: qrcode<9,>=8.0
 Requires-Dist: requests<3,>=2.32.3
 Requires-Dist: tinytag<3,>=2.0.0
@@ -33,6 +33,37 @@ Description-Content-Type: text/markdown
 The official Python SDK for the Rapidata API: human feedback from real people for preference data and RLHF, model evaluation and data labeling.
 
 Docs: https://docs.rapidata.ai/
+
+## Install
+
+```bash
+pip install -U rapidata
+```
+
+## Quick example
+
+Ask real people which of two images they prefer:
+
+```python
+from rapidata import RapidataClient
+
+client = RapidataClient()  # logs in automatically; the first run opens a browser
+
+audience = client.audience.get_audience_by_id("global")
+
+job_definition = client.job.create_compare_job_definition(
+    name="Example Image Preference",
+    instruction="Which image do you prefer?",
+    datapoints=[["https://assets.rapidata.ai/midjourney-5.2_37_3.jpg",
+                 "https://assets.rapidata.ai/flux-1-pro_37_0.jpg"]],
+)
+
+job = audience.assign_job(job_definition)
+job.display_progress_bar()
+print(job.get_results())
+```
+
+Other task types, audiences and result formats: https://docs.rapidata.ai/
 
 ## Using a coding agent?
 

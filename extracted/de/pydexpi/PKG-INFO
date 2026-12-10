@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pyDEXPI
-Version: 2.2.0
+Version: 2.3.0
 Summary: Engineering toolkit for loading, analysing, validating, visualising and exporting DEXPI models, with Python, CLI, and MCP interfaces.
 Project-URL: Homepage, https://www.pi-research.org/
 Project-URL: Documentation, https://www.pydexpi.org/

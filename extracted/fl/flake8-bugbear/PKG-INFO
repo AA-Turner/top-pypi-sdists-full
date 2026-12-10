@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flake8-bugbear
-Version: 26.11.22
+Version: 26.12.10
 Summary: A plugin for flake8 finding likely bugs and design problems in your program. Contains warnings that don't belong in pyflakes and pycodestyle.
 Author-email: Łukasz Langa <lukasz@langa.pl>
 License: MIT
@@ -242,6 +242,29 @@ To silence an exception, do it explicitly in the ``except`` block. To properly u
 a ``break``, ``continue`` or ``return`` refactor your code so these statements are not
 in the ``finally`` block.
 
+.. The Avoid example intentionally triggers SyntaxWarning on Python 3.14+.
+
+.. rstcheck: ignore-next-code-block
+.. code-block:: python
+
+    # Avoid: return in finally overrides the result and suppresses errors.
+    def parse_count(text):
+        try:
+            return int(text)
+        finally:
+            return 0
+
+.. code-block:: python
+
+    # Prefer: handle the intended error explicitly.
+    def parse_count(text):
+        try:
+            return int(text)
+        except ValueError:
+            return 0
+
+More examples: `B012 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b012.py>`_.
+
 .. _B013:
 
 **B013**: A length-one tuple literal is redundant.  Write ``except SomeError:``
@@ -251,6 +274,24 @@ instead of ``except (SomeError,):``.
 
 **B014**: Redundant exception types in ``except (Exception, TypeError):``.
 Write ``except Exception:``, which catches exactly the same exceptions.
+
+.. code-block:: python
+
+    from pathlib import Path
+
+    # Avoid: FileNotFoundError is already a subclass of OSError.
+    try:
+        text = Path("config.txt").read_text()
+    except (OSError, FileNotFoundError):
+        text = ""
+
+    # Prefer: catch OSError once, including its subclasses.
+    try:
+        text = Path("config.txt").read_text()
+    except OSError:
+        text = ""
+
+More examples: `B014 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b014.py>`_.
 
 .. _B015:
 
@@ -321,9 +362,42 @@ which is an unassigned tuple. Simply remove the comma to clear the error.
 retain instance references, preventing garbage collection. This is also checked
 on ``async def`` methods, where ``alru_cache`` is typically used.
 
+.. code-block:: python
+
+    from functools import cache
+
+    # Avoid: cached keys include self and keep Normalizer instances alive.
+    class Normalizer:
+        @cache
+        def normalize(self, text):
+            return text.casefold()
+
+    # Prefer: when the result is independent of self, cache a static method.
+    class Normalizer:
+        @staticmethod
+        @cache
+        def normalize(text):
+            return text.casefold()
+
+More examples: `B019 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b019.py>`_.
+
 .. _B020:
 
 **B020**: Loop control variable overrides iterable it iterates
+
+.. code-block:: python
+
+    # Avoid: the loop overwrites the list with its final item.
+    items = [1, 2, 3]
+    for items in items:
+        print(items)
+
+    # Prefer: use a separate name for each item.
+    items = [1, 2, 3]
+    for item in items:
+        print(item)
+
+More examples: `B020 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b020.py>`_.
 
 .. _B021:
 
@@ -334,8 +408,8 @@ as a joined string rather than a docstring.
 
 **B022**: No arguments passed to `contextlib.suppress`.
 No exceptions will be suppressed and therefore this context manager is redundant.
-N.B. this rule currently does not flag `suppress` calls to avoid potential false
-positives due to similarly named user-defined functions.
+Bare `suppress` calls are only flagged when imported from `contextlib` (and not
+shadowed), avoiding false positives on similarly named user-defined functions.
 
 .. _B023:
 
@@ -452,6 +526,23 @@ More examples: `B034 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/te
 
 **B036**: Found ``except BaseException:`` without re-raising (no ``raise`` in the top-level of the ``except`` block). This catches all kinds of things (Exception, SystemExit, KeyboardInterrupt...) and may prevent a program from exiting as expected.
 
+.. code-block:: python
+
+    # Avoid: swallow exit and interrupt exceptions.
+    try:
+        run_task()
+    except BaseException:
+        cleanup()
+
+    # Prefer: clean up, then re-raise.
+    try:
+        run_task()
+    except BaseException:
+        cleanup()
+        raise
+
+More examples: `B036 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b036.py>`_.
+
 .. _B037:
 
 **B037**: Found ``return <value>``, ``yield``, ``yield <value>``, or ``yield from <value>`` in class ``__init__()`` method. No values should be returned or yielded, only bare ``return``\s are ok.
@@ -467,6 +558,23 @@ More examples: `B034 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/te
 .. _B040:
 
 **B040**: Caught exception with call to ``add_note`` not used. Did you forget to ``raise`` it?
+
+.. code-block:: python
+
+    # Avoid: the annotated exception is discarded.
+    try:
+        load_settings()
+    except Exception as exc:
+        exc.add_note("while loading settings")
+
+    # Prefer: re-raise it with the added note.
+    try:
+        load_settings()
+    except Exception as exc:
+        exc.add_note("while loading settings")
+        raise
+
+More examples: `B040 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/tests/eval_files/b040.py>`_.
 
 .. _B041:
 
@@ -638,6 +746,16 @@ is usually a missing comma. To concatenate on purpose, join the strings with ``+
 or wrap them in parentheses: ``["a", ("b" "c")]``. Strings that continue on the next
 line, and concatenations that are not inside brackets, are not reported.
 
+.. _B915:
+
+**B915**: Repetition of a list or tuple literal containing a mutable element, as in
+``[[0] * columns] * rows``. Each repeated element refers to the same object,
+so changing one row changes the others. Use a comprehension such as
+``[[0] * columns for _ in range(rows)]`` to create independent rows.
+This optional check recognizes literal containers and comprehensions as elements,
+including mutable elements inside tuples. It does not infer the types of names or calls.
+Repetition by a literal integer of one or less is not reported.
+
 .. _B950:
 
 **B950**: Line too long. This is a pragmatic equivalent of
@@ -756,8 +874,32 @@ MIT
 Change Log
 ----------
 
-UNRELEASED
-~~~~~~~~~~
+26.12.10
+~~~~~~~~
+
+* B022, B028, B034: recognize module aliases and names imported from
+  ``contextlib``, ``warnings`` and ``re`` (including ``from ... import ... as ...``),
+  unless shadowed (#357).
+* B905: a parameter or local variable named like an ``itertools`` import
+  (``count``, ``cycle``, ``repeat``) is no longer taken for the infinite
+  iterator.
+* B915: Add an optional check for repeated mutable elements in lists and tuples.
+* B903: only suggest a data class when the initializer assigns directly to the instance.
+* B909: detect augmented assignments to subscripts and slices of the loop iterable.
+* B016: report byte literals and ellipsis in raise statements.
+* README: add Avoid/Prefer code examples for B012, B014, B019, B020, B036 and B040.
+* B909: detect subscript assignments and deletions in unpacked targets.
+* B033: detect duplicate signed numeric literals in sets.
+* B910: also report ``collections.defaultdict(int)``, including when
+  ``collections`` is imported under another name, or ``defaultdict`` is
+  imported from it under another name.
+* B031, B905, B911: recognize names imported from ``itertools`` under another
+  name, e.g. ``bt()`` after ``from itertools import batched as bt``.
+* B031, B905, B910, B911, B912, B913: don't treat ``zip``, ``defaultdict`` and
+  the other checked names as the originals once a module-level unpacking
+  (``zip, map = ...``), ``for`` loop or ``with ... as`` rebinds them.
+* B909: don't report mutations through the loop iterable's name after it is
+  bound to a new container, e.g. ``items = []`` inside ``for item in items:``.
 
 26.11.22
 ~~~~~~~~
@@ -781,6 +923,8 @@ UNRELEASED
 * B017, B022: check every item of a multi-item ``with`` statement, not just the
   first one, e.g. ``with open(path), pytest.raises(Exception):``
 * README: add Avoid/Prefer code examples for B004, B007 and B034
+* B905: don't flag ``zip()`` with a bare ``count()``, ``cycle()`` or ``repeat()``
+  imported from ``itertools``, which are infinite like ``itertools.count()``
 
 26.11.16
 ~~~~~~~~

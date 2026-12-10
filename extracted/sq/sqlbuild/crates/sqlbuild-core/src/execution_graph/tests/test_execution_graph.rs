@@ -1,13 +1,16 @@
+use crate::execution_graph::_helpers::held_chain::held_chain;
+use crate::execution_graph::main::because_of::because_of;
 use crate::execution_graph::main::execution_graph::execution_graph;
 use crate::execution_graph::main::record_outcome::record_outcome;
+use crate::execution_graph::main::seed_outcomes::seed_outcomes;
 use crate::execution_graph::main::skip_reason::skip_reason;
 use crate::execution_graph::main::unended_upstream::unended_upstream;
 use crate::execution_graph::main::verdict::verdict;
 use crate::execution_graph::models::{ExecutionGraph, Outcome, Outcomes, SkipCause, Verdict};
 use crate::execution_graph::tests::helpers::{any_of, graph, layered, skip};
 use crate::execution_graph::tests::test_types::{
-    EdgeCountTestCase, JoinTestCase, UnendedTestCase, VerdictTestCase, WordingTestCase,
-    WorkTestCase,
+    BecauseOfTestCase, EdgeCountTestCase, JoinTestCase, SeedTestCase, UnendedTestCase,
+    VerdictTestCase, WordingTestCase, WorkTestCase,
 };
 
 #[test]
@@ -179,6 +182,63 @@ fn given_recorded_outcomes_when_deciding_a_node_then_holds_it_back_for_the_first
 }
 
 #[test]
+fn given_a_node_that_does_not_run_when_asking_why_then_names_the_upstream_it_read() {
+    let chain = vec![
+        ("asset:a", "asset:b"),
+        ("asset:b", "source:l"),
+        ("source:l", "model:m"),
+    ];
+    let test_cases = [
+        BecauseOfTestCase {
+            description: "a reader two nodes below a failure names its direct upstream, not the root",
+            edges: chain.clone(),
+            gates: vec![],
+            recorded: vec![("asset:a", Outcome::Failed)],
+            node: "model:m",
+            expected_because_of: Some("source:l"),
+        },
+        BecauseOfTestCase {
+            description: "a node directly below the root names the root",
+            edges: chain.clone(),
+            gates: vec![],
+            recorded: vec![("asset:a", Outcome::Failed)],
+            node: "asset:b",
+            expected_because_of: Some("asset:a"),
+        },
+        BecauseOfTestCase {
+            description: "a node kept by a gate that only kept its output names the gate",
+            edges: vec![("asset:a", "asset:v")],
+            gates: vec![("asset:v", "source:g", false)],
+            recorded: vec![("asset:a", Outcome::Succeeded), ("source:g", Outcome::Kept)],
+            node: "asset:v",
+            expected_because_of: Some("source:g"),
+        },
+        BecauseOfTestCase {
+            description: "a node that runs names nothing",
+            edges: chain,
+            gates: vec![],
+            recorded: vec![("asset:a", Outcome::Succeeded)],
+            node: "asset:b",
+            expected_because_of: None,
+        },
+    ];
+
+    for test_case in test_cases {
+        let g: ExecutionGraph = graph(&test_case.edges, &[], &test_case.gates);
+        let mut outcomes: Outcomes = Outcomes::for_graph(&g);
+        for (node, outcome) in &test_case.recorded {
+            outcomes = record_outcome(&g, outcomes, node, *outcome).0;
+        }
+        assert_eq!(
+            because_of(&g, &outcomes, test_case.node).as_deref(),
+            test_case.expected_because_of,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 fn given_a_node_joining_any_upstream_when_deciding_it_then_one_success_runs_it() {
     let test_cases = [
         JoinTestCase {
@@ -287,8 +347,8 @@ fn given_edges_when_building_the_graph_then_counts_each_distinct_edge_once() {
 fn given_a_root_and_cause_when_wording_a_skip_then_uses_one_of_two_wordings() {
     let test_cases = [
         WordingTestCase {
-            description: "a failed root",
-            root: "fetch_orders",
+            description: "a failed root, named without its kind",
+            root: "asset:fetch_orders",
             cause: SkipCause::Failed,
             expected_reason: "upstream fetch_orders failed",
         },
@@ -335,6 +395,123 @@ fn given_a_10k_node_build_when_every_root_fails_then_visits_each_edge_at_most_on
             test_case.description,
             outcomes.visits,
             g.edge_count()
+        );
+    }
+}
+
+#[test]
+fn given_outcomes_another_build_recorded_when_deciding_a_reader_then_decides_as_one_build_would() {
+    let test_cases = [
+        SeedTestCase {
+            description: "a view another build did not run, for a load it skipped, holds back what reads it for that load",
+            seeded: vec![(
+                "model:chain_view",
+                Outcome::NotRun,
+                Some(("source:raw_chain", SkipCause::NotRun)),
+            )],
+            node: "model:chain_report",
+            expected_verdict: skip("source:raw_chain", SkipCause::NotRun),
+            expected_chain: vec![
+                "source:raw_chain",
+                "model:chain_view",
+                "asset:rounds_chain",
+                "model:chain_report",
+            ],
+        },
+        SeedTestCase {
+            description: "a view another build did not run, for a feed that failed there, holds back what reads it as failed",
+            seeded: vec![(
+                "model:chain_view",
+                Outcome::NotRun,
+                Some(("asset:feed_present", SkipCause::Failed)),
+            )],
+            node: "model:chain_report",
+            expected_verdict: skip("asset:feed_present", SkipCause::Failed),
+            expected_chain: vec![
+                "asset:feed_present",
+                "model:chain_view",
+                "asset:rounds_chain",
+                "model:chain_report",
+            ],
+        },
+        SeedTestCase {
+            description: "a view another build built stops a skip made upstream of it, as a relation that stands does",
+            seeded: vec![
+                ("asset:feed", Outcome::NotRun, None),
+                ("asset:step", Outcome::Succeeded, None),
+            ],
+            node: "model:step_report",
+            expected_verdict: Verdict::Run,
+            expected_chain: vec![],
+        },
+        SeedTestCase {
+            description: "a view another build built holds nothing back",
+            seeded: vec![("model:chain_view", Outcome::Succeeded, None)],
+            node: "model:chain_report",
+            expected_verdict: Verdict::Run,
+            expected_chain: vec![],
+        },
+        SeedTestCase {
+            description: "a feed another build skipped softly keeps what reads only it, as one build keeps it",
+            seeded: vec![("asset:feed", Outcome::Kept, None)],
+            node: "asset:step",
+            expected_verdict: Verdict::Keep {
+                root: "asset:feed".to_owned(),
+            },
+            expected_chain: vec![],
+        },
+        SeedTestCase {
+            description: "a failed node another build ran is its own root",
+            seeded: vec![("model:chain_view", Outcome::Failed, None)],
+            node: "asset:rounds_chain",
+            expected_verdict: skip("model:chain_view", SkipCause::Failed),
+            expected_chain: vec!["model:chain_view", "asset:rounds_chain"],
+        },
+    ];
+
+    for test_case in test_cases {
+        let g: ExecutionGraph = execution_graph(
+            [
+                "source:raw_chain",
+                "asset:feed_present",
+                "model:chain_view",
+                "asset:rounds_chain",
+                "model:chain_report",
+                "asset:feed",
+                "asset:step",
+                "model:step_report",
+            ]
+            .map(str::to_owned),
+            [
+                ("model:chain_view", "asset:rounds_chain"),
+                ("asset:rounds_chain", "model:chain_report"),
+                ("asset:feed", "asset:step"),
+                ("asset:step", "model:step_report"),
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned())),
+            (Vec::new(), Vec::new()),
+            ["asset:step".to_owned()],
+        );
+        let outcomes: Outcomes = seed_outcomes(
+            &g,
+            Outcomes::for_graph(&g),
+            test_case.seeded.iter().copied(),
+        );
+        assert_eq!(
+            (
+                verdict(&g, &outcomes, test_case.node),
+                held_chain(&g, &outcomes, test_case.node)
+            ),
+            (
+                test_case.expected_verdict,
+                test_case
+                    .expected_chain
+                    .iter()
+                    .map(|node| (*node).to_owned())
+                    .collect::<Vec<String>>()
+            ),
+            "{}",
+            test_case.description
         );
     }
 }

@@ -22,7 +22,7 @@ from langgraph_api.config import (
     USES_THREAD_TTL,
     langsmith_api_url,
 )
-from langgraph_api.feature_flags import DELTA_CHANNEL_SUPPORT, IS_INMEM_BACKEND
+from langgraph_api.feature_flags import IS_INMEM_BACKEND
 from langgraph_api.graph import GRAPHS, is_js_graph
 from langgraph_api.http import http_request
 from langgraph_api.js.base import is_js_path
@@ -102,8 +102,6 @@ def _dependency_version_metadata() -> dict[str, str]:
 
 def _uses_delta_channel() -> str:
     """Whether a loaded graph uses DeltaChannel; "unknown" when a factory hides its channels."""
-    if not DELTA_CHANNEL_SUPPORT:
-        return "False"
     from langgraph.channels.delta import DeltaChannel  # noqa: PLC0415
     from langgraph.pregel import Pregel  # noqa: PLC0415
 

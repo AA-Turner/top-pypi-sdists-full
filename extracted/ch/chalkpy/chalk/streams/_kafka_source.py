@@ -3,14 +3,15 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Mapping, Optional, U
 
 from chalk.integrations.named import create_integration_variable, load_integration_variable
 from chalk.sink._models import SinkIntegrationProtocol
-from chalk.streams.base import StreamSource
+from chalk.streams.base import StreamSource, WrittenOptionsEquality, written_options
+from chalk.utils.collections import FrozenOrderedSet
 from chalk.utils.duration import Duration
 from chalk.utils.string import comma_join, comma_whitespace_split
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, PrivateAttr
 else:
-    from chalk.utils.pydanticutil.sdk import BaseModel, Field
+    from chalk.utils.pydanticutil.sdk import BaseModel, Field, PrivateAttr
 
 
 _KAFKA_BOOTSTRAP_SERVER_NAME = "KAFKA_BOOTSTRAP_SERVER"
@@ -30,7 +31,7 @@ _KAFKA_AWS_REGION_NAME = "KAFKA_AWS_REGION"
 _KAFKA_AWS_ROLE_ARN_NAME = "KAFKA_AWS_ROLE_ARN"
 
 
-class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True):
+class KafkaSource(StreamSource, SinkIntegrationProtocol, WrittenOptionsEquality, BaseModel, frozen=True):
     bootstrap_server: Optional[Union[str, List[str]]] = None
     """The URL of one of your Kafka brokers from which to fetch initial metadata about your Kafka cluster"""
 
@@ -151,6 +152,8 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
     between them.
     """
 
+    _written: Optional[FrozenOrderedSet[str]] = PrivateAttr(default=None)
+
     def __init__(
         self,
         *,
@@ -179,6 +182,28 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
         # " orders" and "orders" would otherwise be separate consumer groups.
         if consumer_group is not None and consumer_group != consumer_group.strip():
             raise ValueError("KafkaSource consumer_group must not have leading or trailing whitespace.")
+
+        # Before the integration fills anything, and before MSK IAM rewrites the protocol and mechanism.
+        written = written_options(
+            bootstrap_server=bootstrap_server,
+            topic=topic,
+            ssl_keystore_location=ssl_keystore_location,
+            ssl_ca_file=ssl_ca_file,
+            client_id_prefix=client_id_prefix,
+            group_id_prefix=group_id_prefix,
+            security_protocol=security_protocol,
+            sasl_mechanism=sasl_mechanism,
+            sasl_username=sasl_username,
+            sasl_password=sasl_password,
+            dead_letter_queue_topic=dead_letter_queue_topic,
+            additional_kafka_args=additional_kafka_args,
+            aws_region=aws_region,
+            aws_role_arn=aws_role_arn,
+            # Not filled from a falsy value: written when set to anything but the default.
+            late_arrival_deadline=late_arrival_deadline != "infinity",
+            msk_iam_auth=msk_iam_auth is not None,
+            consumer_group=consumer_group is not None,
+        )
 
         # Load MSK IAM auth settings first to determine effective security settings
         effective_msk_iam_auth = (
@@ -269,7 +294,12 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
             ),
             consumer_group=consumer_group,
         )
+        # Pydantic assigns private attributes on frozen models; pyright types every attribute as frozen.
+        self._written = written  # pyright: ignore[reportAttributeAccessIssue]
         self.registry.append(self)
+
+    def _written_option_names(self) -> Optional[FrozenOrderedSet[str]]:
+        return self._written
 
     def config_to_json(self) -> Any:
         # Engines that predate `consumer_group` reject unknown option keys when they

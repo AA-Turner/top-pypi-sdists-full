@@ -28,6 +28,7 @@ from sqlbuild.adapter.contract.classes.historical_timestamp_snapshot_sql import 
     HistoricalTimestampSnapshotSql,
 )
 from sqlbuild.adapter.contract.classes.retention_adapter import RetentionAdapterMixin
+from sqlbuild.adapter.contract.classes.run_statements import RunStatementsMixin
 from sqlbuild.adapter.contract.classes.runs_table import RunsTableMixin
 from sqlbuild.adapter.contract.classes.snapshot_sql import SnapshotSql
 from sqlbuild.adapter.contract.classes.statement_recorder import StatementRecorder
@@ -71,6 +72,7 @@ from sqlbuild.adapter.contract.models import (
     RowDiffSampling,
     RowDiffTolerance,
     RowDiffTolerances,
+    RunStatementsCancellation,
     SchemaDiffResult,
     SnapshotChangeTarget,
     SnapshotSqlDialect,
@@ -112,7 +114,7 @@ _COLLECTION_SQL_VALUE_KINDS: frozenset[SqlValueKind] = frozenset(
 )
 
 
-class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
+class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, RunStatementsMixin, StrictAdapter):
     """Adapter base with ANSI SQL defaults."""
 
     adapter_name: ClassVar[str]
@@ -126,6 +128,7 @@ class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
     execution_duration_limit_seconds: ClassVar[int | None] = None
     statement_cancellation_is_asynchronous: ClassVar[bool] = False
     statement_limit_excludes_queueing: ClassVar[bool] = False
+    warehouse_enforces_build_deadline: ClassVar[bool] = False
     metadata_inspection_concurrency: ClassVar[int] = 1
     concurrent_ddl_limit: ClassVar[int] = 1
     supports_session_warehouse: ClassVar[bool] = False
@@ -173,6 +176,23 @@ class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
 
         del connection
         return False
+
+    def cancel_run_statements(
+        self,
+        *,
+        connection: Any,
+        run_id: str,
+        principal: str | None,
+        untagged_statements: int,
+    ) -> RunStatementsCancellation:
+        """Fail closed: this adapter can't find a run's statements in the warehouse."""
+
+        del connection, principal, untagged_statements
+        return self._unconfirmed(
+            run_id=run_id,
+            statements=f"{self.adapter_name} statements",
+            detail="this adapter can't find a run's statements",
+        )
 
     def lists_relations_authoritatively(self, *, database: str | None, schema: str) -> bool:
         """Return whether ``list_relations`` reports every relation in this scope."""

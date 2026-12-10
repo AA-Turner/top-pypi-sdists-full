@@ -6,10 +6,14 @@ import base64
 import binascii
 import hashlib
 import json
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 from ....sdk import errors
 from ....foundation.token_budget.token_budget import count_tokens
 from ....shared.reads.search_contract import Channel
+from ...delivery.delivery import ContinuationError
 from ...delivery.delivery import encode as _encode_delivery_cursor
 from ...delivery.context import current_delivery
 
@@ -70,6 +74,103 @@ def _join_cursor(exact: str | None, semantic: str | None) -> str | None:
         if value
     }
     return _pack_cursor(cursors) if cursors else None
+
+
+#: A hit's fingerprint in a search cursor: 6 bytes of blake2b as 8 base64url characters. Ids only, and short:
+#: a cursor rides every page inside the token budget; two of one search's 100 hits collide about once in 10^11.
+HIT_FINGERPRINT_CHARS = 8
+_REST, _THEN = "rest", "then"
+
+
+@dataclass(frozen=True)
+class SearchCursor:
+    """A search page to read: the channel cursors it fetches with and, after a cut, the fingerprints of the
+    hits not yet shown (`rest`, in order) and the channel cursors that come after them (`then_*`)."""
+
+    exact: str | None = None
+    semantic: str | None = None
+    rest: tuple[str, ...] | None = None
+    then_exact: str | None = None
+    then_semantic: str | None = None
+
+
+def get_hit_fingerprints(hits: list[dict], merged_by: Callable[[dict], Any] | None = None) -> list[str]:
+    """Each hit's fingerprint, in order. A hit is named by what `merged_by` merged it on (a collapsed
+    experiment), else by its kind, id (or doc id) and channel, so an exact and a semantic hit on one run stay
+    apart; a key seen before also counts how often. Not the snippet: the engine sends one hit per document,
+    previewing its best chunk for that read, which can change between pages. 6 bytes of hash: a clash
+    between two hits of one search is about one in 10**11, and costs one hit shown in the other's place."""
+    seen: Counter[str] = Counter()
+    prints = []
+    for hit in hits:
+        merged = merged_by(hit) if merged_by is not None else None
+        if merged is not None:
+            key = repr(merged)
+        else:
+            card = hit.get("card") if isinstance(hit.get("card"), dict) else {}
+            why = hit.get("why_matched") if isinstance(hit.get("why_matched"), dict) else {}
+            key = "|".join(str(part) for part in (
+                hit.get("entity_type"), hit.get("id") or card.get("doc_id") or "", why.get("channel") or ""))
+        digest = hashlib.blake2b(f"{key}#{seen[key]}".encode(), digest_size=6).digest()
+        seen[key] += 1
+        prints.append(base64.urlsafe_b64encode(digest).decode())
+    return prints
+
+
+def split_search_cursor(cursor: str | None) -> SearchCursor:
+    """search's opaque cursor; a malformed `rest` is refused like any malformed cursor."""
+    if not cursor:
+        return SearchCursor()
+    parsed = _unpack_cursor(cursor, hint="search")
+    rest, then = parsed.get(_REST), parsed.get(_THEN) or {}
+    bad_rest = rest is not None and (not isinstance(rest, str) or not rest or len(rest) % HIT_FINGERPRINT_CHARS)
+    bad_then = not isinstance(then, dict) or any(
+        value is not None and not isinstance(value, str) for value in then.values())
+    if bad_rest or bad_then:
+        raise errors.ValidationError("malformed cursor: pass the next_cursor value from a previous search call",
+                                     status=422)
+    prints = None if rest is None else tuple(
+        dict.fromkeys(rest[i:i + HIT_FINGERPRINT_CHARS] for i in range(0, len(rest), HIT_FINGERPRINT_CHARS)))
+    return SearchCursor(parsed.get(Channel.EXACT), parsed.get(Channel.SEMANTIC), prints,
+                        then.get(Channel.EXACT), then.get(Channel.SEMANTIC))
+
+
+def join_search_cursor(page: SearchCursor) -> str | None:
+    """The cursor for `page`: with `rest`, one that re-reads `page`'s channels and shows those hits; without,
+    the channel cursors that follow (`then_*`), or None when nothing follows."""
+    if not page.rest:
+        return _join_cursor(page.then_exact, page.then_semantic)
+    payload: dict[str, Any] = {
+        key: value
+        for key, value in ((Channel.EXACT.value, page.exact), (Channel.SEMANTIC.value, page.semantic))
+        if value
+    }
+    payload[_REST] = "".join(page.rest)
+    then = _join_cursor(page.then_exact, page.then_semantic)
+    if then:
+        payload[_THEN] = _unpack_cursor(then, hint="search")
+    return _pack_cursor(payload)
+
+
+def is_deliverable(native: str | None) -> bool:
+    """Can delivery wrap `native` (a `prb2_` cursor has a size cap)? Always outside delivery."""
+    context = current_delivery()
+    if native is None or context is None or context.request is None:
+        return True
+    try:
+        _encode_delivery_cursor({"native": native}, context.request)
+    except ContinuationError:
+        return False
+    return True
+
+
+def get_delivered_cursor(native: str | None) -> str | None:
+    """`native` as delivery will put it on the page (a bound `prb2_` cursor), to measure a page with; outside
+    delivery, `native` itself."""
+    context = current_delivery()
+    if native is None or context is None or context.request is None:
+        return native
+    return _encode_delivery_cursor({"native": native}, context.request)
 
 #: The state of a delivery cursor of representative size. A read that fits its
 #: own rows to the budget must leave room for the continuation token delivery

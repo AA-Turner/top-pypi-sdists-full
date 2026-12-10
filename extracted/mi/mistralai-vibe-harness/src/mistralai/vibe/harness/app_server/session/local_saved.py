@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from ...core import protocol as core_protocol
 from ...runtime.agents.control_plane import (
     CHILD_SESSION_REQUIRES_PARENT,
     SESSION_CONFIG_MISMATCH,
@@ -26,6 +27,7 @@ from ...runtime.session.configuration import MOVE_WRITABLE_CONFIG_FIELDS, WRITAB
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.journal import SessionJournal
 from ...runtime.session.state import RuntimeSessionState
+from ...runtime.session.transaction import export_checkpoint_conversation
 from .local_listing import (
     ListingContext,
     decode_listing_cursor,
@@ -507,6 +509,18 @@ def _load_without_checkpoint(path: Path) -> RuntimeSessionState | None:
     return validate_saved_state(RuntimeSessionState, value)
 
 
+async def export_saved_conversation(
+    journal_path: Path, session_id: str
+) -> core_protocol.ConversationSeed | None:
+    """Export a saved Session's ``ConversationSeed`` read-only, or ``None`` if absent."""
+    state = await load_saved_journal(JsonFileSessionJournal(journal_path), session_id)
+    if state is None:
+        return None
+    return await asyncio.to_thread(
+        export_checkpoint_conversation, state.config, state.core_checkpoint
+    )
+
+
 def check_reopen(
     snapshot: LocalSessionSnapshot,
     definition: SessionDefinition | None,
@@ -624,6 +638,7 @@ __all__ = [
     "SavedSessionsPolicy",
     "SessionStorage",
     "check_reopen",
+    "export_saved_conversation",
     "file_journal",
     "inspect_unloaded_children",
     "load_saved_journal",

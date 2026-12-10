@@ -778,6 +778,9 @@ class TwitterTweetInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "authorFollowers",
+                "authorVerificationType",
+                "durationMs",
                 "height",
                 "inReplyToId",
                 "inReplyToUserId",
@@ -3435,6 +3438,11 @@ class TwitterTrendsItem(BaseModel):
 class TwitterTweetData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_followers: int | None = Field(
+        default=None,
+        alias="authorFollowers",
+        description="Follower count of the account that posted, or null when the serving source does not report it.",
+    )
     author_handle: str | None = Field(
         default=None,
         alias="authorHandle",
@@ -3453,6 +3461,11 @@ class TwitterTweetData(BaseModel):
         default=None,
         alias="authorName",
         description="Display name of the account that posted.",
+    )
+    author_verification_type: str | None = Field(
+        default=None,
+        alias="authorVerificationType",
+        description="Organization verification X shows on the posting account, Business or Government, or null when the account has none or the serving source does not report it.",
     )
     author_verified: bool | None = Field(
         default=None,
@@ -3498,14 +3511,14 @@ class TwitterTweetData(BaseModel):
     quoted_post: TwitterTweetQuotedPost | None = Field(
         default=None,
         alias="quotedPost",
-        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+        description="The post this post quotes, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
     )
     quotes: int
     replies: int
     retweeted_post: TwitterTweetRetweetedPost | None = Field(
         default=None,
         alias="retweetedPost",
-        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+        description="The post this post retweets, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post's own text is unchanged: on a retweet some sources give it as \"RT @user: ...\".",
     )
     retweets: int
     text: str = Field(
@@ -3519,9 +3532,14 @@ class TwitterTweetData(BaseModel):
 class TwitterTweetMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_ms: int | None = Field(
+        default=None,
+        alias="durationMs",
+        description="Length of a video in milliseconds. Absent on photos and GIFs, and when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
-        description="Pixel height of the media item, when the lane reports it.",
+        description="Pixel height of the media item. Absent when the serving source does not report it.",
     )
     type_: str = Field(alias="type", description="One of photo, video, or gif.")
     url: str = Field(
@@ -3534,39 +3552,125 @@ class TwitterTweetMedia(BaseModel):
     )
     width: int | None = Field(
         default=None,
-        description="Pixel width of the media item, when the lane reports it.",
+        description="Pixel width of the media item. Absent when the serving source does not report it.",
     )
 
 
 class TwitterTweetQuotedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the quoted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the quoted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the quoted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the quoted post, as a string."
     )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the quoted post."
+    )
+    media: list[TwitterTweetMedia2] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the quoted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the quoted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the quoted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the quoted post."
+    )
     text: str | None = Field(default=None, description="Text of the quoted post.")
     url: str | None = Field(default=None, description="Link to the quoted post on X.")
+    views: int | None = Field(
+        default=None, description="Number of views of the quoted post."
+    )
+
+
+class TwitterTweetMedia2(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    height: int | None = Field(
+        default=None,
+        description="Pixel height of the media item, when the source reports it.",
+    )
+    type_: str = Field(alias="type", description="One of photo, video, or gif.")
+    url: str = Field(
+        description="Image URL. For a video or GIF this is the poster/thumbnail frame."
+    )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL. Present only for video and gif items.",
+    )
+    width: int | None = Field(
+        default=None,
+        description="Pixel width of the media item, when the source reports it.",
+    )
 
 
 class TwitterTweetRetweetedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the retweeted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the retweeted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the retweeted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the retweeted post, as a string."
+    )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the retweeted post."
+    )
+    media: list[TwitterTweetMedia2] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the retweeted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the retweeted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the retweeted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the retweeted post."
     )
     text: str | None = Field(default=None, description="Text of the retweeted post.")
     url: str | None = Field(
         default=None, description="Link to the retweeted post on X."
+    )
+    views: int | None = Field(
+        default=None, description="Number of views of the retweeted post."
     )
 
 
@@ -3974,14 +4078,14 @@ class TwitterUserPostsTweet(BaseModel):
     quoted_post: TwitterUserPostsQuotedPost | None = Field(
         default=None,
         alias="quotedPost",
-        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+        description="The post this post quotes, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
     )
     quotes: int | None = Field(default=None, description="Number of quote posts.")
     replies: int = Field(description="Number of replies.")
     retweeted_post: TwitterUserPostsRetweetedPost | None = Field(
         default=None,
         alias="retweetedPost",
-        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+        description="The post this post retweets, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post's own text is unchanged: on a retweet some sources give it as \"RT @user: ...\".",
     )
     retweets: int = Field(description="Number of reposts or retweets.")
     source: str | None = Field(
@@ -4016,32 +4120,96 @@ class TwitterUserPostsMedia(BaseModel):
 class TwitterUserPostsQuotedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the quoted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the quoted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the quoted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the quoted post, as a string."
     )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the quoted post."
+    )
+    media: list[TwitterUserPostsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the quoted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the quoted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the quoted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the quoted post."
+    )
     text: str | None = Field(default=None, description="Text of the quoted post.")
     url: str | None = Field(default=None, description="Link to the quoted post on X.")
+    views: int | None = Field(
+        default=None, description="Number of views of the quoted post."
+    )
 
 
 class TwitterUserPostsRetweetedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the retweeted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the retweeted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the retweeted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the retweeted post, as a string."
+    )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the retweeted post."
+    )
+    media: list[TwitterUserPostsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the retweeted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the retweeted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the retweeted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the retweeted post."
     )
     text: str | None = Field(default=None, description="Text of the retweeted post.")
     url: str | None = Field(
         default=None, description="Link to the retweeted post on X."
+    )
+    views: int | None = Field(
+        default=None, description="Number of views of the retweeted post."
     )
 
 
@@ -4429,14 +4597,14 @@ class TwitterUserTweetsTweet(BaseModel):
     quoted_post: TwitterUserTweetsQuotedPost | None = Field(
         default=None,
         alias="quotedPost",
-        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+        description="The post this post quotes, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
     )
     quotes: int | None = None
     replies: int
     retweeted_post: TwitterUserTweetsRetweetedPost | None = Field(
         default=None,
         alias="retweetedPost",
-        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+        description="The post this post retweets, with its id, url, text and author username, and, where the serving source reports them, its author's display name, creation time, engagement counts and media. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post's own text is unchanged: on a retweet some sources give it as \"RT @user: ...\".",
     )
     retweets: int
     source: str | None = Field(
@@ -4471,32 +4639,96 @@ class TwitterUserTweetsMedia(BaseModel):
 class TwitterUserTweetsQuotedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the quoted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the quoted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the quoted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the quoted post, as a string."
     )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the quoted post."
+    )
+    media: list[TwitterUserTweetsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the quoted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the quoted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the quoted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the quoted post."
+    )
     text: str | None = Field(default=None, description="Text of the quoted post.")
     url: str | None = Field(default=None, description="Link to the quoted post on X.")
+    views: int | None = Field(
+        default=None, description="Number of views of the quoted post."
+    )
 
 
 class TwitterUserTweetsRetweetedPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the retweeted post.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Username of the account that posted the retweeted post, without the @.",
     )
+    bookmarks: int | None = Field(
+        default=None, description="Number of bookmarks of the retweeted post."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
     id: str | None = Field(
         default=None, description="Id of the retweeted post, as a string."
+    )
+    likes: int | None = Field(
+        default=None, description="Number of likes on the retweeted post."
+    )
+    media: list[TwitterUserTweetsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the retweeted post. Empty when it has none.",
+    )
+    quotes: int | None = Field(
+        default=None, description="Number of quote posts of the retweeted post."
+    )
+    replies: int | None = Field(
+        default=None, description="Number of replies to the retweeted post."
+    )
+    retweets: int | None = Field(
+        default=None, description="Number of reposts of the retweeted post."
     )
     text: str | None = Field(default=None, description="Text of the retweeted post.")
     url: str | None = Field(
         default=None, description="Link to the retweeted post on X."
+    )
+    views: int | None = Field(
+        default=None, description="Number of views of the retweeted post."
     )
 
 

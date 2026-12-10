@@ -544,6 +544,9 @@ class Script(RawTextBaseHTML):
         | Var[Literal["", "anonymous", "use-credentials"]]
         | None = None,
         defer: Var[bool] | bool | None = None,
+        fetch_priority: Literal["auto", "high", "low"]
+        | Var[Literal["auto", "high", "low"]]
+        | None = None,
         integrity: Var[str] | str | None = None,
         referrer_policy: Literal[
             "",
@@ -787,6 +790,7 @@ class Script(RawTextBaseHTML):
             char_set: Character encoding of the external script
             cross_origin: Configures the CORS requests for the script
             defer: Indicates that the script should be executed after the page has finished parsing
+            fetch_priority: Priority of fetching the external script relative to other scripts
             integrity: Security feature allowing browsers to verify what they fetch
             referrer_policy: Specifies which referrer information to send when fetching the script
             src: URL of an external script

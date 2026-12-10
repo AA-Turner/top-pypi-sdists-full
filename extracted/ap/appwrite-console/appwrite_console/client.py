@@ -20,12 +20,12 @@ class Client:
         self._endpoint = 'https://cloud.appwrite.io/v1'
         self._global_headers = {
             'content-type': '',
-            'user-agent': f'AppwritePythonSDK/0.21.0 ({platform.uname().system}; {platform.uname().version}; {platform.uname().machine})',
+            'user-agent': f'AppwritePythonSDK/0.22.0 ({platform.uname().system}; {platform.uname().version}; {platform.uname().machine})',
             'x-sdk-name': 'Console Python',
             'x-sdk-platform': 'console',
             'x-sdk-language': 'python',
-            'x-sdk-version': '0.21.0',
-            'X-Appwrite-Response-Format': '2.7.2',
+            'x-sdk-version': '0.22.0',
+            'X-Appwrite-Response-Format': '2.8.0',
         }
         self._config = {}
 
@@ -141,6 +141,13 @@ class Client:
 
         self._global_headers['x-appwrite-platform'] = value
         self._config['platform'] = value
+        return self
+
+    def set_fingerprint(self, value):
+        """A token the Console generates in the browser to prove a request comes from it"""
+
+        self._global_headers['x-appwrite-console-fingerprint'] = value
+        self._config['fingerprint'] = value
         return self
 
     def call(self, method, path='', headers=None, params=None, response_type='json'):

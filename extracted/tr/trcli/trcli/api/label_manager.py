@@ -14,6 +14,14 @@ from trcli.api.api_client import APIClient
 from trcli.cli import Environment
 
 
+def get_label_title(label: dict, default=None):
+    """Return a label's title. Some TestRail versions return it as 'name' instead of 'title'."""
+    if not isinstance(label, dict):
+        return default
+    title = label.get("title")
+    return title if title is not None else label.get("name", default)
+
+
 class LabelManager:
     """Handles all label-related operations for TestRail"""
 
@@ -174,7 +182,7 @@ class LabelManager:
         # Find existing label with the same title
         label_id = None
         for label in existing_labels.get("labels", []):
-            if label.get("title") == title:
+            if get_label_title(label) == title:
                 label_id = label.get("id")
                 break
 
@@ -337,7 +345,7 @@ class LabelManager:
                 return [], error_message
 
             for label in labels_data.get("labels", []):
-                if label.get("title") == label_title:
+                if get_label_title(label) == label_title:
                     target_label_ids.append(label.get("id"))
 
             if not target_label_ids:
@@ -423,7 +431,7 @@ class LabelManager:
             # Find existing label with the same title
             label_id = None
             for label in existing_labels.get("labels", []):
-                if label.get("title") == title:
+                if get_label_title(label) == title:
                     label_id = label.get("id")
                     break
 
@@ -564,7 +572,7 @@ class LabelManager:
                 return [], error_message
 
             for label in labels_data.get("labels", []):
-                if label.get("title") == label_title:
+                if get_label_title(label) == label_title:
                     target_label_ids.append(label.get("id"))
 
             if not target_label_ids:

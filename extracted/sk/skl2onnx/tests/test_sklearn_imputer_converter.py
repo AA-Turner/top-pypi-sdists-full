@@ -24,6 +24,11 @@ except ImportError:
     # changed in 0.20
     SimpleImputer = None
 
+try:
+    from sklearn.impute import IterativeImputer
+except ImportError:
+    IterativeImputer = None
+
 from onnxruntime import __version__ as ort_version
 
 from skl2onnx.sklapi import CastTransformer
@@ -45,6 +50,48 @@ ort_version = ort_version.split("+")[0]
 
 
 class TestSklearnImputerConverter(unittest.TestCase):
+    def test_empty_training_columns(self):
+        X = np.array([[0, np.nan, 1], [2, np.nan, 3]], dtype=np.float32)
+        query = np.array([[np.nan, 7, np.nan], [4, np.nan, 8]], dtype=np.float32)
+        for train, keep, strategy in [
+            (X, False, "mean"),
+            (X, True, "mean"),
+            (np.full_like(X, np.nan), False, "mean"),
+            (X, False, "constant"),
+        ]:
+            if keep and pv.Version(skl_ver) < pv.Version("1.2"):
+                continue
+            with self.subTest(keep=keep, strategy=strategy, train=train.tolist()):
+                model = SimpleImputer(strategy=strategy)
+                if keep:
+                    model.set_params(keep_empty_features=True)
+                model.fit(train)
+                graph = convert_sklearn(
+                    model,
+                    initial_types=[("X", FloatTensorType([None, 3]))],
+                    target_opset=TARGET_OPSET,
+                )
+                session = InferenceSession(
+                    graph.SerializeToString(), providers=["CPUExecutionProvider"]
+                )
+                actual = session.run(None, {"X": query})[0]
+                expected = model.transform(query)
+                width = graph.graph.output[0].type.tensor_type.shape.dim[1]
+                self.assertTrue(width.HasField("dim_value"))
+                self.assertEqual(width.dim_value, expected.shape[1])
+                np.testing.assert_array_equal(actual, expected)
+
+    def test_empty_string_training_column(self):
+        train = [["a", "?", "b"], ["c", "?", "b"]]
+        query = [["?", "present", "?"], ["c", "?", "a"]]
+        model = SimpleImputer(strategy="most_frequent", missing_values="?").fit(train)
+        graph = convert_sklearn(
+            model,
+            initial_types=[("input", StringTensorType([None, 3]))],
+            target_opset=TARGET_OPSET,
+        )
+        self._check_outputs_strings(model, graph, query)
+
     def _check_outputs_ints(self, model, model_onnx, data):
         sess = InferenceSession(
             model_onnx.SerializeToString(), providers=["CPUExecutionProvider"]
@@ -382,6 +429,71 @@ class TestSklearnImputerConverter(unittest.TestCase):
         self.assertIsNotNone(model_onnx.graph.node)
         self.assertEqual(len(model_onnx.graph.output), 1)
         self._check_outputs_strings(model, model_onnx, data)
+
+
+@unittest.skipIf(IterativeImputer is None, reason="IterativeImputer not available")
+class TestSklearnIterativeImputerConverter(unittest.TestCase):
+    def _run_test(self, model, data, decimal=4):
+        X = np.array(data, dtype=np.float32)
+        model_onnx = convert_sklearn(
+            model,
+            "iterative_imputer",
+            [("input", FloatTensorType([None, X.shape[1]]))],
+            target_opset=TARGET_OPSET,
+        )
+        self.assertIsNotNone(model_onnx.graph.node)
+        sess = InferenceSession(
+            model_onnx.SerializeToString(),
+            providers=["CPUExecutionProvider"],
+        )
+        result = sess.run(None, {"input": X})[0]
+        expected = model.transform(X).astype(np.float32)
+        assert_almost_equal(expected, result, decimal=decimal)
+
+    def test_iterative_imputer_default(self):
+        model = IterativeImputer(random_state=0)
+        data = [[1, 2], [np.nan, 3], [7, 6]]
+        model.fit(data)
+        self._run_test(model, data)
+
+    def test_iterative_imputer_some_missing(self):
+        model = IterativeImputer(random_state=0, max_iter=2)
+        data = [[1, 2, 3], [np.nan, 3, 5], [7, 6, np.nan], [4, np.nan, 2]]
+        model.fit(data)
+        self._run_test(model, data)
+
+    def test_iterative_imputer_no_missing_in_test(self):
+        """Transform data with no missing values (pass through unchanged)."""
+        model = IterativeImputer(random_state=0)
+        train = [[1, 2], [np.nan, 3], [7, 6]]
+        model.fit(train)
+        test = [[2, 3], [5, 6], [1, 4]]
+        self._run_test(model, test)
+
+    def test_iterative_imputer_in_pipeline(self):
+        model = Pipeline(
+            [
+                ("imputer", IterativeImputer(random_state=0, max_iter=1)),
+                ("dt", DecisionTreeRegressor(max_depth=2)),
+            ]
+        )
+        data = np.array([[1, 2], [np.nan, 3], [7, 6]], dtype=np.float32)
+        y = [0, 1, 0]
+        model.fit(data, y)
+        model_onnx = convert_sklearn(
+            model,
+            "iterative_imputer_pipeline",
+            [("input", FloatTensorType([None, 2]))],
+            target_opset=TARGET_OPSET,
+        )
+        self.assertIsNotNone(model_onnx.graph.node)
+        sess = InferenceSession(
+            model_onnx.SerializeToString(),
+            providers=["CPUExecutionProvider"],
+        )
+        result = sess.run(None, {"input": data})[0]
+        expected = model.predict(data).reshape(-1, 1).astype(np.float32)
+        assert_almost_equal(expected, result, decimal=4)
 
 
 if __name__ == "__main__":

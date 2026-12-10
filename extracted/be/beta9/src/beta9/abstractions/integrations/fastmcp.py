@@ -167,10 +167,10 @@ class MCPServer(ASGI):
         ):
             return {}, False
 
-        terminal.header("Deploying")
-        deploy_response: DeployStubResponse = self.gateway_stub.deploy_stub(
-            DeployStubRequest(stub_id=self.stub_id, name=self.name)
-        )
+        with terminal.progress("Deploying"):
+            deploy_response: DeployStubResponse = self.gateway_stub.deploy_stub(
+                DeployStubRequest(stub_id=self.stub_id, name=self.name)
+            )
 
         self.deployment_id = deploy_response.deployment_id
         if deploy_response.ok:

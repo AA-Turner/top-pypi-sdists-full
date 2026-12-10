@@ -38,7 +38,8 @@ class CloudDataBucketPresignedUrlRequest(object):
         'access_mode': 'CloudDataBucketAccessMode',
         'scope': 'CloudDataBucketRequestScope',
         'cloud_resource_id': 'str',
-        'cloud_deployment_id': 'str'
+        'cloud_deployment_id': 'str',
+        'project_id': 'str'
     }
 
     attribute_map = {
@@ -47,10 +48,11 @@ class CloudDataBucketPresignedUrlRequest(object):
         'access_mode': 'access_mode',
         'scope': 'scope',
         'cloud_resource_id': 'cloud_resource_id',
-        'cloud_deployment_id': 'cloud_deployment_id'
+        'cloud_deployment_id': 'cloud_deployment_id',
+        'project_id': 'project_id'
     }
 
-    def __init__(self, file_type=None, file_name=None, access_mode=None, scope=None, cloud_resource_id=None, cloud_deployment_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, file_type=None, file_name=None, access_mode=None, scope=None, cloud_resource_id=None, cloud_deployment_id=None, project_id=None, local_vars_configuration=None):  # noqa: E501
         """CloudDataBucketPresignedUrlRequest - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -62,6 +64,7 @@ class CloudDataBucketPresignedUrlRequest(object):
         self._scope = None
         self._cloud_resource_id = None
         self._cloud_deployment_id = None
+        self._project_id = None
         self.discriminator = None
 
         self.file_type = file_type
@@ -73,6 +76,8 @@ class CloudDataBucketPresignedUrlRequest(object):
             self.cloud_resource_id = cloud_resource_id
         if cloud_deployment_id is not None:
             self.cloud_deployment_id = cloud_deployment_id
+        if project_id is not None:
+            self.project_id = project_id
 
     @property
     def file_type(self):
@@ -217,6 +222,29 @@ class CloudDataBucketPresignedUrlRequest(object):
         """
 
         self._cloud_deployment_id = cloud_deployment_id
+
+    @property
+    def project_id(self):
+        """Gets the project_id of this CloudDataBucketPresignedUrlRequest.  # noqa: E501
+
+        The project the file belongs to. For a runtime_env_packages upload on a cloud whose customer bucket is organized by project, the file is placed under this project's folder.  # noqa: E501
+
+        :return: The project_id of this CloudDataBucketPresignedUrlRequest.  # noqa: E501
+        :rtype: str
+        """
+        return self._project_id
+
+    @project_id.setter
+    def project_id(self, project_id):
+        """Sets the project_id of this CloudDataBucketPresignedUrlRequest.
+
+        The project the file belongs to. For a runtime_env_packages upload on a cloud whose customer bucket is organized by project, the file is placed under this project's folder.  # noqa: E501
+
+        :param project_id: The project_id of this CloudDataBucketPresignedUrlRequest.  # noqa: E501
+        :type: str
+        """
+
+        self._project_id = project_id
 
     def to_dict(self):
         """Returns the model properties as a dict"""

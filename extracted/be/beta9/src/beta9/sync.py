@@ -1,6 +1,8 @@
+import configparser
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -55,6 +57,99 @@ MULTIPART_PART_ATTEMPTS = 3
 # before 6.13, and every two seconds at the coarsest (FAT). A write in the same
 # tick as the one before it leaves the file's timestamps where they were.
 TIMESTAMP_TICK_NS = 2_000_000_000
+
+
+# SDK profiles are small text files. Inspect copies by content, without excluding
+# application files merely because they are named config.ini or .env.
+_SDK_CONFIG_SCAN_LIMIT = 256 * 1024
+
+
+class _CredentialFileChanged(RuntimeError):
+    pass
+
+
+def _sdk_config_signature(data: bytes) -> bool:
+    if len(data) > _SDK_CONFIG_SCAN_LIMIT or b"\x00" in data:
+        return False
+    lowered = data.lower()
+    if not all(key in lowered for key in (b"token", b"gateway_host", b"gateway_port")):
+        return False
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read_string(data.decode("utf-8-sig"))
+    except (UnicodeError, configparser.Error):
+        return False
+    profiles = [
+        parser.defaults(),
+        *(dict(parser.items(name, raw=True)) for name in parser.sections()),
+    ]
+    return any(
+        all(str(profile.get(key, "")).strip() for key in ("token", "gateway_host", "gateway_port"))
+        for profile in profiles
+    )
+
+
+def is_sdk_credential_file(
+    path: str, data: Optional[bytes] = None, stat_result: Optional[os.stat_result] = None
+) -> bool:
+    """Protect the configured file, aliases of it, and copied SDK INI profiles.
+
+    Copied-profile detection is a bounded heuristic for valid UTF-8 INI files
+    up to 256 KiB, not general secret scanning. Known paths are always excluded.
+    A caller sending bytes must pass that same snapshot. The open file's stat
+    also protects aliases replaced between opening the file and checking it.
+    """
+    candidate = Path(path).expanduser()
+    protected = (
+        get_settings().config_path,
+        Path.home() / ".beta9" / "config.ini",
+        Path.home() / ".beam" / "config.ini",
+    )
+    try:
+        resolved = candidate.resolve()
+        for configured in protected:
+            configured = Path(configured).expanduser()
+            if resolved == configured.resolve():
+                return True
+            if stat_result is not None:
+                try:
+                    st = configured.stat()
+                except OSError:
+                    continue
+                if (st.st_dev, st.st_ino) == (stat_result.st_dev, stat_result.st_ino):
+                    return True
+    except (OSError, RuntimeError, ValueError):
+        return True
+    if data is None:
+        try:
+            with candidate.open("rb") as source:
+                return is_sdk_credential_file(
+                    path, source.read(_SDK_CONFIG_SCAN_LIMIT + 1), os.fstat(source.fileno())
+                )
+        except OSError:
+            return False
+    return _sdk_config_signature(data)
+
+
+def _credential_safe_sync_events(operation, path, new_path=None, directory=False):
+    """Exclude credentials even when ignore/include patterns would select them.
+
+    Delete-only updates also remove a previously synced copy. A move from a
+    known credential path remains excluded even if its data is not parseable.
+    """
+    if directory or operation == SyncContainerWorkspaceOperation.DELETE:
+        return [(operation, path, new_path)]
+    if operation == SyncContainerWorkspaceOperation.WRITE and is_sdk_credential_file(path):
+        return [(SyncContainerWorkspaceOperation.DELETE, path, None)]
+    if operation == SyncContainerWorkspaceOperation.MOVED:
+        if not new_path:
+            return []
+        if is_sdk_credential_file(new_path) or is_sdk_credential_file(path):
+            return [
+                (SyncContainerWorkspaceOperation.DELETE, value, None)
+                for value in dict.fromkeys((path, new_path))
+            ]
+    return [(operation, path, new_path)]
 
 
 def ignore_file_name() -> str:
@@ -122,7 +217,8 @@ class FileSyncer:
         if self.ignore_file_path.exists():
             return
 
-        terminal.detail(f"Writing {ignore_file_name()} file")
+        if not terminal.in_step():
+            terminal.detail(f"Writing {ignore_file_name()} file")
         with self.ignore_file_path.open(mode="w") as f:
             f.writelines(ignore_file_contents())
 
@@ -141,6 +237,8 @@ class FileSyncer:
         return patterns
 
     def _should_ignore(self, path: str, directory: bool = False) -> bool:
+        if not directory and is_sdk_credential_file(path):
+            return True
         # A directory is matched as `dir/`, so `!src/` can re-include it after `*`.
         relative_path = os.path.relpath(path, self.root_dir) + ("/" if directory else "")
         spec = getattr(self, "_ignore_spec", None) or PathSpec.from_lines(
@@ -202,7 +300,9 @@ class FileSyncer:
         ignore_patterns: Optional[List[str]] = None,
         include_patterns: Optional[List[str]] = None,
     ) -> FileSyncResult:
-        terminal.header("Syncing files")
+        # prepare_runtime already frames this under a StepTracker step.
+        if not terminal.in_step():
+            terminal.header("Syncing files")
 
         if not ignore_patterns and self.use_project_ignore:
             self._init_ignore_file()
@@ -258,10 +358,16 @@ class FileSyncer:
                 _empty_sync_results[empty_key] = result
             return result
 
-        if cache.object_id and cache.manifest is not None:
-            object_id = self._upload_delta(manifest, hash, size, cache)
-        if object_id is None:
-            object_id = self._upload_full(manifest, hash)
+        try:
+            if cache.object_id and cache.manifest is not None:
+                object_id = self._upload_delta(manifest, hash, size, cache)
+            if object_id is None:
+                object_id = self._upload_full(manifest, hash)
+        except _CredentialFileChanged:
+            terminal.error(
+                "An SDK credential file changed while syncing; retry the sync.", exit=False
+            )
+            return FileSyncResult()
 
         if object_id is None:
             terminal.error("File sync failed")
@@ -321,13 +427,30 @@ class FileSyncer:
 
     def _write_archive(self, paths: List[str]) -> str:
         temp_zip_name = tempfile.NamedTemporaryFile(delete=False).name
-        with zipfile.ZipFile(temp_zip_name, "w") as zipf:
-            for rel in paths:
-                try:
-                    zipf.write(self.root_dir / rel, rel)
-                except OSError as e:
-                    terminal.warn(f"Failed to add {rel}: {e}")
-        return temp_zip_name
+        try:
+            with zipfile.ZipFile(temp_zip_name, "w") as zipf:
+                for rel in paths:
+                    path = self.root_dir / rel
+                    try:
+                        with path.open("rb") as source:
+                            snapshot = source.read(_SDK_CONFIG_SCAN_LIMIT + 1)
+                            if is_sdk_credential_file(
+                                str(path), snapshot, os.fstat(source.fileno())
+                            ):
+                                raise _CredentialFileChanged()
+                            info = zipfile.ZipInfo.from_file(path, rel)
+                            # Small files are written from the checked snapshot,
+                            # rather than reopening a path that may have changed.
+                            with zipf.open(info, "w") as target:
+                                target.write(snapshot)
+                                if len(snapshot) > _SDK_CONFIG_SCAN_LIMIT:
+                                    shutil.copyfileobj(source, target, CHUNK_SIZE)
+                    except OSError as e:
+                        terminal.warn(f"Failed to add {rel}: {e}")
+            return temp_zip_name
+        except BaseException:
+            os.remove(temp_zip_name)
+            raise
 
     @staticmethod
     def _put_archive(
@@ -385,7 +508,10 @@ class FileSyncer:
     def _upload_full(self, manifest: "_Manifest", hash: str) -> Optional[str]:
         temp_zip_name = self._write_archive(sorted(manifest.entries))
         try:
-            terminal.header("Uploading")
+            if terminal.in_step():
+                terminal.update_progress("Uploading")
+            else:
+                terminal.header("Uploading")
             # The object record's size is the archive's byte length, as the
             # stream and delta paths record it (the manifest's uncompressed
             # total only drives the delta heuristic).
@@ -441,11 +567,15 @@ class FileSyncer:
 
         temp_zip_name = self._write_archive(sorted(changed))
         try:
-            terminal.header("Uploading")
-            terminal.detail(
-                f"Uploading {len(changed)} changed file(s) ({terminal.humanize_memory(delta_size, base=10)}), "
-                f"{len(removed)} removed"
+            summary = (
+                f"Uploading {len(changed)} changed file(s) "
+                f"({terminal.humanize_memory(delta_size, base=10)}), {len(removed)} removed"
             )
+            if terminal.in_step():
+                terminal.update_progress(summary)
+            else:
+                terminal.header("Uploading")
+                terminal.detail(summary)
             create_response: CreateObjectDeltaResponse = self.gateway_stub.create_object_delta(
                 CreateObjectDeltaRequest(
                     hash=hash,
@@ -629,8 +759,14 @@ class SyncEventHandler(FileSystemEventHandler):
             if not self.hide_logs:
                 terminal.warn(f"Detected changes in '{event.src_path}'. Reloading...")
 
+    def _queue_event(self, operation, event, new_path=None) -> None:
+        for safe_event in _credential_safe_sync_events(
+            operation, event.src_path, new_path, event.is_directory
+        ):
+            self.queue.put(safe_event)
+
     def on_created(self, event) -> None:
-        self.queue.put((SyncContainerWorkspaceOperation.WRITE, event.src_path, None))
+        self._queue_event(SyncContainerWorkspaceOperation.WRITE, event)
 
     def on_modified(self, event: FileSystemEvent) -> None:
         self.on_created(event)
@@ -639,4 +775,4 @@ class SyncEventHandler(FileSystemEventHandler):
         self.queue.put((SyncContainerWorkspaceOperation.DELETE, event.src_path, None))
 
     def on_moved(self, event: FileSystemEvent) -> None:
-        self.queue.put((SyncContainerWorkspaceOperation.MOVED, event.src_path, event.dest_path))
+        self._queue_event(SyncContainerWorkspaceOperation.MOVED, event, event.dest_path)

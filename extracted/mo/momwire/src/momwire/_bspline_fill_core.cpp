@@ -16,6 +16,7 @@
 #include "_bspline_transmitted_core.h"
 #include "_field_galerkin_inline.h"
 #include "_somm_pairs_core.h"
+#include "_remainder_graded_core.h"  // the remainder's per-pair rule (momwire#2298)
 #include "_somm_remainder_core.h"
 #include "_mw_times.h"
 #include "_fma_inline.h"
@@ -44,6 +45,9 @@
 #include <set>
 #include <stdexcept>
 #include <type_traits>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 
 namespace mw {
 namespace bspline {
@@ -2306,6 +2310,70 @@ std::vector<Boundary> boundary_pairs(const std::vector<int64_t> &m, int64_t nA, 
     return out;
 }
 
+// `BaseRows::subtract_from` on every thread (momwire#2291). It was the
+// calling thread's alone: the off-edge runs' Toeplitz blocks one run at a
+// time, each boundary a kernel call of one row or column, too small for a
+// team, and every `out -= block` a serial loop. Why the window is the serial
+// route's to the bit:
+//  * Each entry of the window has one writer, and gets the subtractions the
+//    serial route gives it, in its order. A run's Toeplitz blocks write only
+//    the run's rows (runs are disjoint row ranges) at its partners' columns,
+//    its ties after its blocks within the same task; its direct columns, the
+//    short runs and the same-edge part follow the tasks on the calling
+//    thread, as before, and write other entries or later ones. A row-split
+//    subtraction gives each (p, q, row) line of out to one thread.
+//  * A task's values are its own pairs', from const inputs: `eval(false)`
+//    reads the geometry and builds its block (`offedge`, which keeps no
+//    state). Kernels nested in a task run on its thread alone (an inactive
+//    nested team) and compute each pair on one thread at any team size, as
+//    in `reuse_values` (momwire#2256), whose allocation argument holds here.
+//  * A failure is the lowest-numbered failing task's, the serial loop's first.
+// The same-edge part's Toeplitz runs (`fill(.., true, ..)`) stay serial: they
+// fill `tables_` and the reg nodes lazily.
+std::atomic<bool> g_base_parallel{true};
+std::atomic<int64_t> g_base_parallel_min{static_cast<int64_t>(PLACE_PARALLEL_MIN)};
+std::atomic<int64_t> g_base_task_phases{0}, g_base_tasks{0}, g_base_row_splits{0};
+
+// Whether `out -= block` over `elements` entries is split by rows: on, not in
+// a team already (a task's rows stay on its thread), and large enough to pay
+// for a team's start (PLACE_PARALLEL_MIN, as `place`).
+bool base_rows_split(size_t elements) {
+#if defined(_OPENMP)
+    if (elements == 0 || !g_base_parallel.load(std::memory_order_relaxed) || omp_in_parallel()) return false;
+    if (static_cast<int64_t>(elements) < g_base_parallel_min.load(std::memory_order_relaxed)) return false;
+    g_base_row_splits.fetch_add(1, std::memory_order_relaxed);
+    return true;
+#else
+    (void)elements;
+    return false;
+#endif
+}
+
+// `f(0) .. f(n - 1)` side by side, or in order on this thread (off, one task,
+// or in a team already); a failure rethrown is the lowest-numbered one's.
+template <class F>
+void base_rows_tasks(size_t n, const F &f) {
+#if defined(_OPENMP)
+    if (n > 1 && g_base_parallel.load(std::memory_order_relaxed) && !omp_in_parallel()) {
+        std::vector<std::exception_ptr> err(n);
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (std::ptrdiff_t t = 0; t < static_cast<std::ptrdiff_t>(n); t++) {
+            try {
+                f(static_cast<size_t>(t));
+            } catch (...) {
+                err[static_cast<size_t>(t)] = std::current_exception();
+            }
+        }
+        g_base_task_phases.fetch_add(1, std::memory_order_relaxed);
+        g_base_tasks.fetch_add(static_cast<int64_t>(n), std::memory_order_relaxed);
+        for (const std::exception_ptr &e : err)
+            if (e) std::rethrow_exception(e);
+        return;
+    }
+#endif
+    for (size_t t = 0; t < n; t++) f(t);
+}
+
 // `_exact_kernel_base.BaseRows`, its cross mode (momwire#1438, ported for
 // momwire#1615) included, without its cross-window cache (a cached diagonal
 // is the same representative's value, so the cache moves no bit). With
@@ -2744,29 +2812,42 @@ class BaseRows {
         return is_reg ? reg(e, rows, cols) : offedge_rows(rows, cols);
     }
 
-    // out[rows a:b, cols c:f] -= blk[rows bi.., cols bj..] (a sub-block of blk)
+    // out[rows a:b, cols c:f] -= blk[rows bi.., cols bj..] (a sub-block of
+    // blk); split by (p, q, row) lines when large (`base_rows_split`)
     void put(int64_t a, int64_t b, int64_t c, int64_t f, Blk &blk, int64_t bi, int64_t bj) {
         std::vector<cdouble> &o = *out_;
-        for (int p = 0; p < nd_; p++)
-            for (int q = 0; q < nd_; q++)
-                for (int64_t i = a; i < b; i++)
-                    for (int64_t j = c; j < f; j++) {
-                        cdouble &d = o[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * nr_ + (i - r0_)) * n_ + j)];
-                        const cdouble s = blk.at(nd_, p, q, bi + (i - a), bj + (j - c));
-                        d = cdouble(d.real() - s.real(), d.imag() - s.imag());
-                    }
+        const int64_t m = b - a;
+        const std::ptrdiff_t lines = static_cast<std::ptrdiff_t>(nd_ * nd_ * m);
+#if defined(_OPENMP)
+        #pragma omp parallel for schedule(static) if (base_rows_split(static_cast<size_t>(lines * (f - c))))
+#endif
+        for (std::ptrdiff_t x = 0; x < lines; x++) {
+            const int pq = static_cast<int>(x / m), p = pq / nd_, q = pq % nd_;
+            const int64_t i = a + x % m;
+            for (int64_t j = c; j < f; j++) {
+                cdouble &d = o[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * nr_ + (i - r0_)) * n_ + j)];
+                const cdouble s = blk.at(nd_, p, q, bi + (i - a), bj + (j - c));
+                d = cdouble(d.real() - s.real(), d.imag() - s.imag());
+            }
+        }
     }
     // out -= a real block (complex minus float: the imaginary part minus 0)
     void put_real(int64_t a, int64_t b, int64_t c, int64_t f, const Blk &blk) {
         std::vector<cdouble> &o = *out_;
-        for (int p = 0; p < nd_; p++)
-            for (int q = 0; q < nd_; q++)
-                for (int64_t i = a; i < b; i++)
-                    for (int64_t j = c; j < f; j++) {
-                        cdouble &d = o[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * nr_ + (i - r0_)) * n_ + j)];
-                        const double s = blk.v[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * blk.nr + (i - a)) * blk.nc + (j - c))].real();
-                        d = cdouble(d.real() - s, d.imag() - 0.0);
-                    }
+        const int64_t m = b - a;
+        const std::ptrdiff_t lines = static_cast<std::ptrdiff_t>(nd_ * nd_ * m);
+#if defined(_OPENMP)
+        #pragma omp parallel for schedule(static) if (base_rows_split(static_cast<size_t>(lines * (f - c))))
+#endif
+        for (std::ptrdiff_t x = 0; x < lines; x++) {
+            const int pq = static_cast<int>(x / m), p = pq / nd_, q = pq % nd_;
+            const int64_t i = a + x % m;
+            for (int64_t j = c; j < f; j++) {
+                cdouble &d = o[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * nr_ + (i - r0_)) * n_ + j)];
+                const double s = blk.v[static_cast<size_t>(((static_cast<int64_t>(p) * nd_ + q) * blk.nr + (i - a)) * blk.nc + (j - c))].real();
+                d = cdouble(d.real() - s, d.imag() - 0.0);
+            }
+        }
     }
 
     Ranges span(bool is_reg, int64_t e) const {
@@ -2799,6 +2880,11 @@ class BaseRows {
 
     void fill(int64_t lo, int64_t hi, bool is_reg, int64_t e) {
         Ranges shorts;
+        struct Toe {
+            int64_t A, ra0, ra1;
+            std::vector<int64_t> B;
+        };
+        std::vector<Toe> toes;
         for (int64_t A = run_of_[lo]; A <= run_of_[hi - 1]; A++) {
             const Run &ra = runs_[A];
             const int64_t ra0 = std::max(ra.s0, lo), ra1 = std::min(ra.s1, hi);
@@ -2821,11 +2907,22 @@ class BaseRows {
                 shorts.push_back({ra0, ra1});
                 continue;
             }
-            for (int64_t B : toe) toeplitz(A, ra0, ra1, B, is_reg, e, false);
+            toes.push_back({A, ra0, ra1, std::move(toe)});
+        }
+        // each run's Toeplitz blocks, a task per off-edge run (see
+        // `base_rows_tasks`); then its other columns, a kernel call each
+        const auto blocks = [&](size_t t) {
+            for (int64_t B : toes[t].B) toeplitz(toes[t].A, toes[t].ra0, toes[t].ra1, B, is_reg, e, false);
+        };
+        if (is_reg)
+            for (size_t t = 0; t < toes.size(); t++) blocks(t);
+        else
+            base_rows_tasks(toes.size(), blocks);
+        for (const Toe &t : toes) {
             Ranges holes;
-            for (int64_t B : toe) holes.push_back({runs_[B].s0, runs_[B].s1});
-            const Ranges rest = subtract_ranges(span(is_reg, ra.edge), holes);
-            if (!rest.empty()) direct({{ra0, ra1}}, rest, is_reg, e);
+            for (int64_t B : t.B) holes.push_back({runs_[B].s0, runs_[B].s1});
+            const Ranges rest = subtract_ranges(span(is_reg, runs_[t.A].edge), holes);
+            if (!rest.empty()) direct({{t.ra0, t.ra1}}, rest, is_reg, e);
         }
         if (shorts.empty()) return;
         shorts = merge_ranges(shorts);
@@ -2849,15 +2946,21 @@ class BaseRows {
                 for (const auto &c : other_.at(lab))
                     for (int64_t q = c.first; q < c.second; q++) ci.push_back(q);
                 Blk v = eval(false, e, ri, ci);
-                for (int p = 0; p < nd_; p++)
-                    for (int q = 0; q < nd_; q++)
-                        for (size_t i = 0; i < ri.size(); i++)
-                            for (size_t j = 0; j < ci.size(); j++) {
-                                cdouble &d = o[static_cast<size_t>(
-                                    ((static_cast<int64_t>(p) * nd_ + q) * nr_ + (ri[i] - r0_)) * n_ + ci[j])];
-                                const cdouble sv = v.at(nd_, p, q, static_cast<int64_t>(i), static_cast<int64_t>(j));
-                                d = cdouble(d.real() - sv.real(), d.imag() - sv.imag());
-                            }
+                const int64_t m = static_cast<int64_t>(ri.size());
+                const std::ptrdiff_t lines = static_cast<std::ptrdiff_t>(nd_ * nd_ * m);
+#if defined(_OPENMP)
+                #pragma omp parallel for schedule(static) if (base_rows_split(static_cast<size_t>(lines) * ci.size()))
+#endif
+                for (std::ptrdiff_t x = 0; x < lines; x++) {
+                    const int pq = static_cast<int>(x / m), p = pq / nd_, q = pq % nd_;
+                    const int64_t i = x % m;
+                    for (size_t j = 0; j < ci.size(); j++) {
+                        cdouble &d = o[static_cast<size_t>(
+                            ((static_cast<int64_t>(p) * nd_ + q) * nr_ + (ri[static_cast<size_t>(i)] - r0_)) * n_ + ci[j])];
+                        const cdouble sv = v.at(nd_, p, q, i, static_cast<int64_t>(j));
+                        d = cdouble(d.real() - sv.real(), d.imag() - sv.imag());
+                    }
+                }
             }
             return;
         }
@@ -2966,16 +3069,24 @@ class BaseRows {
                     }
             }
         }
-        for (int64_t i = ra0; i < ra1; i++) {
-            const int64_t t0 = -sA * (i - a0) - m_min;
+        {
             std::vector<cdouble> &o = *out_;
-            for (int pq = 0; pq < nd2; pq++)
+            const int64_t m = ra1 - ra0;
+            const std::ptrdiff_t lines = static_cast<std::ptrdiff_t>(nd2 * m);
+#if defined(_OPENMP)
+            #pragma omp parallel for schedule(static) if (base_rows_split(static_cast<size_t>(lines * nB)))
+#endif
+            for (std::ptrdiff_t x = 0; x < lines; x++) {
+                const int pq = static_cast<int>(x / m);
+                const int64_t i = ra0 + x % m;
+                const int64_t t0 = -sA * (i - a0) - m_min;
                 for (int64_t j = 0; j < nB; j++) {
                     const int64_t t = sB > 0 ? t0 + j : t0 - j;
                     const cdouble s = F[static_cast<size_t>(pq * size + t)];
                     cdouble &d = o[static_cast<size_t>((pq * nr_ + (i - r0_)) * n_ + b0 + j)];
                     d = cdouble(d.real() - s.real(), d.imag() - s.imag());
                 }
+            }
         }
         if (!ties.empty()) {
             for (int64_t i = ra0; i < ra1; i++) {
@@ -3024,6 +3135,19 @@ class BaseRows {
 };
 
 }  // namespace
+
+BaseRowsRoutes base_rows_routes(bool reset) {
+    BaseRowsRoutes r;
+    r.task_phases = reset ? g_base_task_phases.exchange(0) : g_base_task_phases.load();
+    r.tasks = reset ? g_base_tasks.exchange(0) : g_base_tasks.load();
+    r.row_splits = reset ? g_base_row_splits.exchange(0) : g_base_row_splits.load();
+    return r;
+}
+
+bool set_base_rows_parallel(bool on, int64_t min_elements) {
+    g_base_parallel_min.store(min_elements < 0 ? static_cast<int64_t>(PLACE_PARALLEL_MIN) : min_elements);
+    return g_base_parallel.exchange(on);
+}
 
 bool exact_kernel_auto(const Geometry &g, const std::vector<double> &radius_per_wire,
                        const std::vector<uint8_t> *below_wire, const std::vector<uint8_t> *skip) {
@@ -3514,8 +3638,8 @@ std::vector<double> remainder_nodes(const Geometry &g, const std::vector<double>
     return nodes;
 }
 
-constexpr double REMAINDER_GRADED_C = 4.0;  // `_REMAINDER_GRADED_C`
-constexpr int64_t REMAINDER_GRADED_MIN_Q = 16;  // `_REMAINDER_GRADED_MIN_Q` (momwire#1752 S3)
+constexpr double REMAINDER_GRADED_C = graded::LIST_C;  // `_REMAINDER_GRADED_C`
+constexpr int64_t REMAINDER_GRADED_MIN_Q = graded::MIN_Q;  // `_REMAINDER_GRADED_MIN_Q` (momwire#1752 S3)
 
 }  // namespace
 
@@ -3578,278 +3702,35 @@ int64_t remainder_fill_order(const Geometry &g, double ground_z, double k, int64
 // ---------------------------------------------------------------------------
 namespace {
 
-constexpr int64_t REMAINDER_QP_CAP = 192;          // `_REMAINDER_QP_CAP`
-constexpr double REMAINDER_GRADED_EDGE_TOL = 1e-9;  // `_REMAINDER_GRADED_EDGE_TOL`
+constexpr int64_t REMAINDER_QP_CAP = graded::QP_CAP;          // `_REMAINDER_QP_CAP`
+constexpr double REMAINDER_GRADED_EDGE_TOL = graded::EDGE_TOL;  // `_REMAINDER_GRADED_EDGE_TOL`
 // momwire#1860 B1 (`crossing_above_rule`): `_below_interface._B1_MIN_ABOVE_SEGS`
 // and `bspline._B1_NODE_REACH`
 constexpr size_t B1_MIN_ABOVE_SEGS = 64;
 constexpr double B1_NODE_REACH = 2.0;
-constexpr double GRADED_SIGMA = 0.25;               // `_remainder_graded.SIGMA`
-constexpr int64_t GRADED_N_PANEL = 8;               // `N_PANEL`
-constexpr double GRADED_SCALE_FLOOR = 1e-6;         // `SCALE_FLOOR`
 constexpr int64_t PAIR_SCATTER_CHUNK = int64_t(1) << 15;
 
-// numpy's NaN-propagating maximum / minimum, and `np.clip`.
-inline double npmax(double a, double b) { return (a != a) ? a : (b != b) ? b : (a >= b ? a : b); }
-inline double npmin(double a, double b) { return (a != a) ? a : (b != b) ? b : (a <= b ? a : b); }
-inline double npclip(double x, double lo, double hi) { return npmin(npmax(x, lo), hi); }
-// `einsum("ij,ij->i")` over three contiguous components: numpy's two-lane
-// loop, the third term into the first lane (measured: (a0 b0 + a2 b2) + a1 b1),
-// and over two strided ones in order
-inline double edot3(const double *a, const double *b) { return (a[0] * b[0] + a[2] * b[2]) + a[1] * b[1]; }
-inline double edot2(double ax, double ay, double bx, double by) { return (0.0 + ax * bx) + ay * by; }
-inline double vnorm3(double x, double y, double z) { return std::sqrt((x * x + y * y) + z * z); }
-
-struct V3 {
-    double x = 0, y = 0, z = 0;
-};
-
-// `_roots01(a, b, c)`: (task, u) of the real roots in (0, 1)
-void roots01(const std::vector<double> &a, const std::vector<double> &b, const std::vector<double> &c,
-             std::vector<int64_t> &ko, std::vector<double> &uo) {
-    const size_t n = a.size();
-    std::vector<int64_t> kl, kq;
-    std::vector<double> ul, r1, r2;
-    for (size_t i = 0; i < n; i++) {
-        const double scale = (std::fabs(a[i]) + std::fabs(b[i])) + std::fabs(c[i]);
-        const bool lin = std::fabs(a[i]) <= 1e-14 * scale;
-        if (lin) {
-            if (std::fabs(b[i]) > 0.0) {
-                kl.push_back(static_cast<int64_t>(i));
-                ul.push_back(-c[i] / b[i]);
-            }
-            continue;
-        }
-        const double disc = b[i] * b[i] - (4.0 * a[i]) * c[i];
-        if (!(disc >= 0.0)) continue;
-        const double sq = std::sqrt(disc);
-        const double bb = b[i];
-        const double q = -0.5 * (bb + (bb >= 0.0 ? sq : -sq));
-        kq.push_back(static_cast<int64_t>(i));
-        r1.push_back(q / a[i]);
-        r2.push_back(q != 0.0 ? c[i] / q : std::nan(""));
-    }
-    const auto keep = [&](int64_t k, double u) {
-        if (std::isfinite(u) && u > 0.0 && u < 1.0) {
-            ko.push_back(k);
-            uo.push_back(u);
-        }
-    };
-    for (size_t t = 0; t < kl.size(); t++) keep(kl[t], ul[t]);
-    for (size_t t = 0; t < kq.size(); t++) keep(kq[t], r1[t]);
-    for (size_t t = 0; t < kq.size(); t++) keep(kq[t], r2[t]);
-}
-
-struct Lattice {  // `_lattice(grid)`
-    double th_split = 0;
-    std::vector<double> breaks;
-    struct Row {
-        double r0, dr;
-        int64_t n_r;
-        double lo, hi;
-        bool upper;
-    };
-    std::vector<Row> rows;
-};
-
-Lattice lattice_of(const somm_core::Grid &g) {
-    Lattice L;
-    L.th_split = 30.0 * (M_PI / 180.0);  // math.radians(_SOMM_TH_SPLIT_DEG)
-    const double rb = g.r_break, rn = g.r_near, r1 = g.r1_max;
-    const double bounds[3][2] = {{0.0, rb}, {rb, rn}, {rn, r1}};
-    for (size_t idx = 0; idx < g.regions.size(); idx++) {
-        const auto &reg = g.regions[idx];
-        L.rows.push_back({reg.r0, reg.dr, reg.n_r, bounds[idx / 2][0], bounds[idx / 2][1], idx % 2 == 1});
-    }
-    for (double r : {rb, rn})
-        if (0.0 < r && r < r1) L.breaks.push_back(r);
-    return L;
-}
-
-// `_crossings(P, C, D, gz, lattice)`: (task, u) where the pair (P, C + u D)
-// crosses an interpolant seam
-void crossings(const std::vector<V3> &P, const std::vector<V3> &C, const std::vector<V3> &D, double gz,
-               const Lattice &lat, std::vector<int64_t> &task, std::vector<double> &root) {
-    const size_t T = P.size();
-    std::vector<double> h0x(T), h0y(T), hdx(T), hdy(T), c0(T), c1(T), hh0(T), hdd(T), h0d(T);
-    for (size_t i = 0; i < T; i++) {
-        h0x[i] = P[i].x - C[i].x;
-        h0y[i] = P[i].y - C[i].y;
-        hdx[i] = -D[i].x;
-        hdy[i] = -D[i].y;
-        c0[i] = (P[i].z - gz) + (C[i].z - gz);
-        c1[i] = D[i].z;
-        hh0[i] = edot2(h0x[i], h0y[i], h0x[i], h0y[i]);
-        hdd[i] = edot2(hdx[i], hdy[i], hdx[i], hdy[i]);
-        h0d[i] = edot2(h0x[i], h0y[i], hdx[i], hdy[i]);
-    }
-    const double t2 = std::pow(std::tan(lat.th_split), 2.0);
-    {
-        std::vector<double> a(T), b(T), c(T);
-        for (size_t i = 0; i < T; i++) {
-            a[i] = c1[i] * c1[i] - t2 * hdd[i];
-            b[i] = (2.0 * c0[i]) * c1[i] - (2.0 * t2) * h0d[i];
-            c[i] = c0[i] * c0[i] - t2 * hh0[i];
-        }
-        roots01(a, b, c, task, root);
-    }
-    std::vector<double> A(T), Bq(T), C0(T), r_lo(T), r_hi(T);
-    for (size_t i = 0; i < T; i++) {
-        A[i] = hdd[i] + c1[i] * c1[i];
-        Bq[i] = 2.0 * h0d[i] + (2.0 * c0[i]) * c1[i];
-        C0[i] = hh0[i] + c0[i] * c0[i];
-        const double us = npclip(A[i] > 0.0 ? -Bq[i] / (2.0 * A[i]) : 0.0, 0.0, 1.0);
-        const auto r2 = [&](double uu) { return ((A[i] * uu) * uu + Bq[i] * uu) + C0[i]; };
-        r_lo[i] = std::sqrt(npmax(r2(us), 0.0));
-        r_hi[i] = std::sqrt(npmax(npmax(r2(0.0), r2(1.0)), 0.0));
-    }
-    for (double r : lat.breaks) {
-        std::vector<double> c(T);
-        for (size_t i = 0; i < T; i++) c[i] = C0[i] - r * r;
-        roots01(A, Bq, c, task, root);
-    }
-    for (const auto &row : lat.rows) {
-        std::vector<int64_t> own;
-        std::vector<double> kk;
-        for (size_t i = 0; i < T; i++) {
-            const double a_lo = npmax(r_lo[i], row.lo), a_hi = npmin(r_hi[i], row.hi);
-            const double k0 = npmax(std::ceil((a_lo - row.r0) / row.dr), 1.0);
-            const double k1 = npmin(std::floor((a_hi - row.r0) / row.dr), static_cast<double>(row.n_r - 1));
-            const double nn = npmax(k1 - k0 + 1.0, 0.0);
-            const int64_t n = static_cast<int64_t>(nn);
-            for (int64_t t = 0; t < n; t++) {
-                own.push_back(static_cast<int64_t>(i));
-                kk.push_back(k0 + static_cast<double>(t));
-            }
-        }
-        if (own.empty()) continue;
-        std::vector<double> a(own.size()), b(own.size()), c(own.size());
-        for (size_t t = 0; t < own.size(); t++) {
-            const size_t i = static_cast<size_t>(own[t]);
-            const double rr = row.r0 + kk[t] * row.dr;
-            a[t] = A[i];
-            b[t] = Bq[i];
-            c[t] = C0[i] - rr * rr;
-        }
-        std::vector<int64_t> k;
-        std::vector<double> u;
-        roots01(a, b, c, k, u);
-        for (size_t t = 0; t < k.size(); t++) {
-            const size_t i = static_cast<size_t>(own[static_cast<size_t>(k[t])]);
-            const double rho = std::hypot(h0x[i] + u[t] * hdx[i], h0y[i] + u[t] * hdy[i]);
-            const double th = std::atan2(c0[i] + u[t] * c1[i], rho);
-            const bool in_band = row.upper ? (th > lat.th_split) : (th <= lat.th_split);
-            if (in_band) {
-                task.push_back(static_cast<int64_t>(i));
-                root.push_back(u[t]);
-            }
-        }
-    }
-}
-
-// `_panels(task, bp, scale, sigma)`: (owner, x0, x1), stable by owner
-void panels(std::vector<int64_t> task, std::vector<double> bp, std::vector<double> scale,
-            std::vector<int64_t> &own_o, std::vector<double> &x0_o, std::vector<double> &x1_o) {
-    const size_t n = task.size();
-    std::vector<size_t> order(n);
-    for (size_t i = 0; i < n; i++) order[i] = i;
-    std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) {
-        if (task[x] != task[y]) return task[x] < task[y];
-        return bp[x] < bp[y];
-    });
-    std::vector<int64_t> t2;
-    std::vector<double> b2, s2;
-    for (size_t r = 0; r < n; r++) {
-        const size_t i = order[r];
-        const bool first = r == 0 || task[i] != task[order[r - 1]] || bp[i] != bp[order[r - 1]];
-        if (first) {
-            t2.push_back(task[i]);
-            b2.push_back(bp[i]);
-            s2.push_back(scale[i]);
-        } else {
-            s2.back() = std::min(s2.back(), scale[i]);  // `np.minimum.reduceat`
-        }
-    }
-    std::vector<double> a, b, da, db, L;
-    std::vector<int64_t> t;
-    for (size_t r = 0; r + 1 < t2.size(); r++) {
-        if (t2[r + 1] != t2[r]) continue;
-        const double len = b2[r + 1] - b2[r];
-        if (!(len > 0.0)) continue;
-        a.push_back(b2[r]);
-        b.push_back(b2[r + 1]);
-        da.push_back(s2[r]);
-        db.push_back(s2[r + 1]);
-        t.push_back(t2[r]);
-        L.push_back(len);
-    }
-    std::vector<double> anchor, direc, length, delta;
-    std::vector<int64_t> owner;
-    const size_t m = L.size();
-    for (size_t i = 0; i < m; i++)
-        if (da[i] >= L[i] && db[i] >= L[i]) {
-            anchor.push_back(a[i]);
-            direc.push_back(1.0);
-            length.push_back(L[i]);
-            delta.push_back(INFINITY);
-            owner.push_back(t[i]);
-        }
-    for (size_t i = 0; i < m; i++)
-        if (!(da[i] >= L[i] && db[i] >= L[i])) {
-            anchor.push_back(a[i]);
-            direc.push_back(1.0);
-            length.push_back(0.5 * L[i]);
-            delta.push_back(da[i]);
-            owner.push_back(t[i]);
-        }
-    for (size_t i = 0; i < m; i++)
-        if (!(da[i] >= L[i] && db[i] >= L[i])) {
-            anchor.push_back(b[i]);
-            direc.push_back(-1.0);
-            length.push_back(0.5 * L[i]);
-            delta.push_back(db[i]);
-            owner.push_back(t[i]);
-        }
-    const double inv_log = std::log(1.0 / GRADED_SIGMA);  // math.log(1.0 / sigma)
-    std::vector<int64_t> own;
-    std::vector<double> x0, x1;
-    for (size_t i = 0; i < anchor.size(); i++) {
-        const int64_t K =
-            delta[i] >= length[i] ? 0 : static_cast<int64_t>(std::ceil(std::log(length[i] / delta[i]) / inv_log));
-        for (int64_t k = 0; k <= K; k++) {
-            const double far = length[i] * std::pow(GRADED_SIGMA, static_cast<double>(k));
-            const double near = k == K ? 0.0 : far * GRADED_SIGMA;
-            const double lo = direc[i] > 0.0 ? near : -far;
-            const double hi = direc[i] > 0.0 ? far : -near;
-            own.push_back(owner[i]);
-            x0.push_back(anchor[i] + lo);
-            x1.push_back(anchor[i] + hi);
-        }
-    }
-    std::vector<size_t> srt(own.size());
-    for (size_t i = 0; i < srt.size(); i++) srt[i] = i;
-    std::stable_sort(srt.begin(), srt.end(), [&](size_t x, size_t y) { return own[x] < own[y]; });
-    own_o.clear();
-    x0_o.clear();
-    x1_o.clear();
-    for (size_t i : srt) {
-        own_o.push_back(own[i]);
-        x0_o.push_back(x0[i]);
-        x1_o.push_back(x1[i]);
-    }
-}
-
-// `_seg_dist(P, A, D)`: (distance, t raw)
-inline double seg_dist(const V3 &P, const V3 &A, const V3 &D, double &traw) {
-    const double d[3] = {D.x, D.y, D.z};
-    const double pa[3] = {P.x - A.x, P.y - A.y, P.z - A.z};
-    const double dd = edot3(d, d);
-    traw = dd > 0.0 ? edot3(pa, d) / dd : 0.0;
-    const double t = npclip(traw, 0.0, 1.0);
-    return vnorm3(P.x - (A.x + t * D.x), P.y - (A.y + t * D.y), P.z - (A.z + t * D.z));
-}
-
-inline V3 mirror(const V3 &p, double gz) { return {p.x, p.y, 2.0 * gz - p.z}; }
+// numpy's NaN-propagating maximum / minimum, `np.clip`, the einsum dots, the
+// point type, `_roots01`, `_lattice`, `_crossings`, `_panels`, `_seg_dist`
+// and the mirror: the shared remainder core's (`_remainder_graded_core.h`,
+// momwire#2298), which these were until they moved there verbatim.
+using graded::npmax;
+using graded::npmin;
+using graded::npclip;
+using graded::edot3;
+using graded::edot2;
+using graded::vnorm3;
+using graded::V3;
+using graded::roots01;
+using graded::Lattice;
+using graded::lattice_of;
+using graded::crossings;
+using graded::panels;
+using graded::seg_dist;
+using graded::mirror;
+using graded::GRADED_SIGMA;
+using graded::GRADED_N_PANEL;
+using graded::GRADED_SCALE_FLOOR;
 
 struct GradedCtx {
     const Geometry &g;
@@ -3871,49 +3752,10 @@ void inner_moments(const GradedCtx &c, const std::vector<V3> &obs, const std::ve
                    const std::vector<V3> &A_o, const std::vector<V3> &D_o, const std::vector<V3> &t_src,
                    const std::vector<double> &Lj_o, std::vector<cdouble> &v) {
     const size_t n_o = obs.size();
-    std::vector<V3> mobs(n_o);
-    std::vector<double> traw(n_o);
-    for (size_t i = 0; i < n_o; i++) {
-        mobs[i] = mirror(obs[i], c.gz);
-        (void)seg_dist(mobs[i], A_o[i], D_o[i], traw[i]);
-    }
-    std::vector<int64_t> kx;
-    std::vector<double> ux;
-    crossings(obs, A_o, D_o, c.gz, c.lat, kx, ux);
-    std::vector<int64_t> tid;
-    std::vector<double> tv;
-    for (size_t i = 0; i < n_o; i++) {
-        tid.push_back(static_cast<int64_t>(i));
-        tv.push_back(0.0);
-    }
-    for (size_t i = 0; i < n_o; i++) {
-        tid.push_back(static_cast<int64_t>(i));
-        tv.push_back(1.0);
-    }
-    for (size_t i = 0; i < n_o; i++)
-        if (traw[i] > 0.0 && traw[i] < 1.0) {
-            tid.push_back(static_cast<int64_t>(i));
-            tv.push_back(traw[i]);
-        }
-    for (size_t t = 0; t < kx.size(); t++) {
-        tid.push_back(kx[t]);
-        tv.push_back(ux[t]);
-    }
-    std::vector<double> scale(tid.size());
-    for (size_t t = 0; t < tid.size(); t++) {
-        const size_t i = static_cast<size_t>(tid[t]);
-        const V3 spt{A_o[i].x + tv[t] * D_o[i].x, A_o[i].y + tv[t] * D_o[i].y, A_o[i].z + tv[t] * D_o[i].z};
-        const double r1 = vnorm3(mobs[i].x - spt.x, mobs[i].y - spt.y, mobs[i].z - spt.z);
-        scale[t] = npmax(r1 / Lj_o[i], GRADED_SCALE_FLOOR);
-    }
-    std::vector<int64_t> p_own;
+    // the layout is the shared core's (`graded::inner_panels`, momwire#2298)
+    std::vector<int64_t> ptr;
     std::vector<double> p0, p1;
-    panels(tid, tv, scale, p_own, p0, p1);
-    // `ptr = np.searchsorted(p_own, np.arange(n_o + 1))`
-    std::vector<int64_t> ptr(n_o + 1);
-    for (size_t m = 0; m <= n_o; m++)
-        ptr[m] = static_cast<int64_t>(std::lower_bound(p_own.begin(), p_own.end(), static_cast<int64_t>(m)) -
-                                      p_own.begin());
+    graded::inner_panels(c.lat, c.gz, obs, A_o, D_o, Lj_o, ptr, p0, p1);
     std::vector<double> ob(3 * n_o), tob(3 * n_o), ao(3 * n_o), dvo(3 * n_o), tso(3 * n_o);
     for (size_t i = 0; i < n_o; i++) {
         const V3 *src[5] = {&obs[i], &t_obs[i], &A_o[i], &D_o[i], &t_src[i]};
@@ -4326,37 +4168,8 @@ void raised_pairs_on(const std::vector<double> &sl, const std::vector<double> &s
             oq.push_back(kv.second);
         }
     };
-    // `_segment_touch_lists`: segments sharing an endpoint (within 1e-9 of the longest), each with itself
-    double lmax = 0.0;
-    for (int64_t s = 0; s < n; s++) lmax = std::max(lmax, lengths[s]);
-    const double tol = 1e-9 * std::max(lmax, 1e-300);
-    std::vector<std::set<int64_t>> touch(static_cast<size_t>(n));
-    for (int64_t s = 0; s < n; s++) touch[s].insert(s);
-    {
-        std::vector<std::pair<double, int64_t>> ends;  // by x, sweep
-        for (int64_t s = 0; s < n; s++) {
-            ends.push_back({sl[3 * s], 2 * s});
-            ends.push_back({sr[3 * s], 2 * s + 1});
-        }
-        std::sort(ends.begin(), ends.end());
-        const auto pt = [&](int64_t e) {
-            const std::vector<double> &src = (e % 2 == 0) ? sl : sr;
-            const int64_t s = e / 2;
-            return V3{src[3 * s], src[3 * s + 1], src[3 * s + 2]};
-        };
-        for (size_t a = 0; a < ends.size(); a++)
-            for (size_t b = a + 1; b < ends.size() && ends[b].first - ends[a].first <= tol; b++) {
-                const V3 p = pt(ends[a].second), q2 = pt(ends[b].second);
-                const double dx = p.x - q2.x, dy = p.y - q2.y, dz = p.z - q2.z;
-                if (std::sqrt((dx * dx + dy * dy) + dz * dz) <= tol) {
-                    const int64_t sa = ends[a].second / 2, sb = ends[b].second / 2;
-                    if (sa != sb) {
-                        touch[sa].insert(sb);
-                        touch[sb].insert(sa);
-                    }
-                }
-            }
-    }
+    // `_segment_touch_lists` (the shared core's, momwire#2298)
+    const std::vector<std::set<int64_t>> touch = graded::touch_lists(sl.data(), sr.data(), n, lengths.data());
     // dilate: rows, then columns (`_csr_expand` + `_pair_max` each)
     std::vector<int64_t> a1, b1, q1;
     {
@@ -5742,7 +5555,7 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
     const size_t Q = static_cast<size_t>(q);
     // the above/above remainder, field form (`_field_galerkin_block` over
     // `remainder_field_proj` on the above grid)
-    // momwire#1860 B1 (`crossing_above_rule`, off unless asked): a crossing
+    // momwire#1860 B1 (`crossing_above_rule`, on unless set off): a crossing
     // deck with at least `_B1_MIN_ABOVE_SEGS` above segments fills its
     // above/above remainder at the solver's above-ground rule -- the base
     // order and #1189's raised pairs, plus the crossing node's band against
@@ -5750,8 +5563,8 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
     // order (`_crossing_above_remainder_rule`) -- on a grid that costs no
     // more than the shipped route's (`crossing_above_grid`), then the pair
     // correction into a side store subtracted last
-    // (`_crossing_above_remainder`). A deck the grid rule declines takes the
-    // shipped route below.
+    // (`_crossing_above_remainder`). A pair on graded panels (no listable
+    // reads) reads the whole view: B1 declined it until momwire#2298.
     bool b1 = false;
     if (ni_eval::active_features().crossing_above_rule && crossing && a_idx.size() >= B1_MIN_ABOVE_SEGS) {
         const int64_t q1 = n_qp_sommerfeld, q_node = q;
@@ -5899,6 +5712,11 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
                 somm_core::field_proj_nodes(cv, nrd, nrd, reads.data(), reads.data(), gz, marks);
             else
                 need = somm_core::all_nodes_of(G0);
+            somm_core::ensure_nodes(G0, need);
+            b1 = true;
+        } else {
+            // a pair on graded panels: the whole view (`crossing_above_grid`)
+            std::vector<std::vector<uint8_t>> need = somm_core::all_nodes_of(G0);
             somm_core::ensure_nodes(G0, need);
             b1 = true;
         }

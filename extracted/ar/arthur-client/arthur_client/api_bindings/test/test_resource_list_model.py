@@ -113,7 +113,8 @@ class TestResourceListModel(unittest.TestCase):
                                 discovery_source_test = True, 
                                 onboarding_analysis = True, 
                                 agent_task_sync = True, 
-                                gcp_project_exclusions = True, ), ), 
+                                gcp_project_exclusions = True, 
+                                trace_view_levels = True, ), ), 
                         agent_id = '', 
                         project_name = '', 
                         last_inference_or_trace_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), )
@@ -204,7 +205,8 @@ class TestResourceListModel(unittest.TestCase):
                                 discovery_source_test = True, 
                                 onboarding_analysis = True, 
                                 agent_task_sync = True, 
-                                gcp_project_exclusions = True, ), ), 
+                                gcp_project_exclusions = True, 
+                                trace_view_levels = True, ), ), 
                         agent_id = '', 
                         project_name = '', 
                         last_inference_or_trace_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), )

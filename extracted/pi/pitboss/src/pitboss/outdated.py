@@ -1,64 +1,44 @@
-"""The sweep's OUTDATED line: the running pitboss is older than PyPI's newest."""
+"""The state of a PR whose failures were before a change they read (pitboss#662).
 
-import json
-import re
-import subprocess
-from typing import Sequence
+A stale failure is not one to fix: a comment or a job's own re-run runs it again.
+The parser reads it after the plan check and an approving review, which read no
+CI, so neither CI's lateness nor runner pressure, which holds the re-run, holds
+that work, and ``check-ready`` (which reads a PR ``WITHOUT_CI``) and ``act`` name
+the same state.
+"""
 
-from .markers import Marker
-from .running import Run
-
-INDEX = "https://pypi.org/pypi/pitboss/json"
-VERSION = re.compile(r"(\d+(?:\.\d+)*)(?:\.?(?:dev|a|b|rc)\d+)?")
-READ_SECONDS = "10"
-
-
-def newest(run: Run) -> str | None:
-    """The newest release on PyPI.
-
-    Args:
-        run: the runner reads go through.
-
-    Returns:
-        The version, None when PyPI cannot be read or answers another shape.
-    """
-    command = ["curl", "--silent", "--fail", "--max-time", READ_SECONDS, INDEX]
-    try:
-        document = json.loads(run(command).stdout)
-        found = document["info"]["version"]
-    except (OSError, subprocess.CalledProcessError, ValueError, LookupError, TypeError):
-        return None
-    return found if isinstance(found, str) else None
+from .lights import Light, named
+from .seen import Seen
+from .kinds import Tag
+from .states import ChecksPending, Outdated
 
 
-def order(version: str) -> tuple[Sequence[int], int] | None:
-    """Where a version sorts: its numbers, then a pre-release before its release.
+def stale(r: Seen) -> Outdated:
+    """Name the state of failures that were before a change they read.
 
     Args:
-        version: a version such as ``2026.10.30.50353`` or ``...50353.dev1``.
+        r: what was read of the PR.
 
     Returns:
-        The key, None for a version of another form.
+        ``Outdated``.
     """
-    found = VERSION.fullmatch(version)
-    if not found:
-        return None
-    release = found.group(1)
-    return [int(part) for part in release.split(".")], int(release == version)
+    return Outdated(
+        pr=r.pr, checks=named(r.lights, Light.OUTDATED), jobs=r.flags.reds.jobs
+    )
 
 
-def lines(running: str, latest: str | None) -> Sequence[str]:
-    """The OUTDATED line, else nothing.
+def refused_body(r: Seen) -> ChecksPending:
+    """Name the state of a PR whose body the lint refused (pitboss#681).
+
+    A push does not fix a body: the PR waits for the lint to run again on the
+    edited body, and ``check-ready`` and ``act`` both read it so.
 
     Args:
-        running: the version that is running.
-        latest: PyPI's newest release, None when it could not be read.
+        r: what was read of the PR.
 
     Returns:
-        The line when the newest release is higher, else nothing.
+        ``ChecksPending``, tagged ``BODY_REFUSED``, with the lints that refused.
     """
-    ours = order(running)
-    theirs = order(latest) if latest else None
-    if ours is None or theirs is None or ours >= theirs:
-        return []
-    return [f"{Marker.OUTDATED.text} pitboss {running} < {latest}"]
+    return ChecksPending(
+        pr=r.pr, pending=named(r.lights, Light.BODY_REFUSED), tag=Tag.BODY_REFUSED
+    )

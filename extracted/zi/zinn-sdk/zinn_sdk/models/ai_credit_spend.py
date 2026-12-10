@@ -22,6 +22,10 @@ class AiCreditSpend:
 
         Attributes:
             code (str):  Example: assistant.
+            typical_charge_micros (int): What one typical job on this surface is charged, in USD micros (1,000,000 = one
+                dollar), so the credits page can say what a job costs rather than only "By use". Measured, never typed: the cost
+                of one real request of ordinary size times the margin. `0` means none is stated (a `fixed`, `free` or platform-
+                only spend, or a spend priced from a vendor bill) — read `pricing`, never treat `0` as free.
             pricing (AiCreditSpendPricing): `metered` — you pay for what the model actually used, so the same job costs a
                 different amount each time. `fixed` — a published price, charged once. `free` — it costs the customer nothing;
                 the platform pays the provider and no balance moves. The three must not be presented alike: "about 220
@@ -40,6 +44,7 @@ class AiCreditSpend:
     """
 
     code: str
+    typical_charge_micros: int
     pricing: AiCreditSpendPricing
     price_minor: int
     currency: str
@@ -48,6 +53,8 @@ class AiCreditSpend:
 
     def to_dict(self) -> dict[str, Any]:
         code = self.code
+
+        typical_charge_micros = self.typical_charge_micros
 
         pricing = self.pricing.value
 
@@ -62,6 +69,7 @@ class AiCreditSpend:
         field_dict.update(
             {
                 "code": code,
+                "typical_charge_micros": typical_charge_micros,
                 "pricing": pricing,
                 "price_minor": price_minor,
                 "currency": currency,
@@ -76,6 +84,8 @@ class AiCreditSpend:
         d = dict(src_dict)
         code = d.pop("code")
 
+        typical_charge_micros = d.pop("typical_charge_micros")
+
         pricing = AiCreditSpendPricing(d.pop("pricing"))
 
         price_minor = d.pop("price_minor")
@@ -86,6 +96,7 @@ class AiCreditSpend:
 
         ai_credit_spend = cls(
             code=code,
+            typical_charge_micros=typical_charge_micros,
             pricing=pricing,
             price_minor=price_minor,
             currency=currency,

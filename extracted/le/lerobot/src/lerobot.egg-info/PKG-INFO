@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lerobot
-Version: 0.7.0
+Version: 0.7.1
 Summary: 🤗 LeRobot: State-of-the-art Machine Learning for Real-World Robotics in Pytorch
 Author-email: Rémi Cadène <re.cadene@gmail.com>, Simon Alibert <alibert.sim@gmail.com>, Alexander Soare <alexander.soare159@gmail.com>, Quentin Gallouédec <quentin.gallouedec@ec-lyon.fr>, Steven Palma <imstevenpmwork@ieee.org>, Pepijn Kooijmans <pepijnkooijmans@outlook.com>, Michel Aractingi <michel.aractingi@gmail.com>, Adil Zouitine <adilzouitinegm@gmail.com>, Dana Aubakirova <danaaubakirova17@gmail.com>, Caroline Pascal <caroline8.pascal@gmail.com>, Martino Russi <nopyeps@gmail.com>, Thomas Wolf <thomaswolfcontact@gmail.com>
 License: Apache-2.0
@@ -24,31 +24,31 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: torch<2.16.0,>=2.7
 Requires-Dist: torchvision<0.30.0,>=0.22.0
-Requires-Dist: numpy<2.3.0,>=2.0.0
-Requires-Dist: opencv-python-headless<4.14.0,>=4.9.0
+Requires-Dist: numpy<2.6.0,>=2.0.0
+Requires-Dist: opencv-python-headless<4.15.0,>=4.10.0.84
 Requires-Dist: Pillow<14.0.0,>=10.0.0
 Requires-Dist: einops<0.9.0,>=0.8.0
 Requires-Dist: draccus<0.12.0,>=0.11.6
 Requires-Dist: huggingface-hub<3.0.0,>=1.31.0
 Requires-Dist: filelock<5.0.0,>=4.2.1
 Requires-Dist: fsspec<2027.0.0,>=2023.5.0
-Requires-Dist: requests<3.0.0,>=2.32.0
+Requires-Dist: requests<3.0.0,>=2.32.5
 Requires-Dist: gymnasium<2.0.0,>=1.1.1
 Requires-Dist: safetensors<1.0.0,>=0.4.3
 Requires-Dist: packaging<27.0,>=24.2
 Requires-Dist: termcolor<4.0.0,>=2.4.0
 Requires-Dist: tqdm<5.0.0,>=4.66.0
-Requires-Dist: cmake<4.2.0,>=3.29.0.1
+Requires-Dist: cmake<4.6.0,>=3.29.0.1
 Requires-Dist: setuptools<85.0.0,>=71.0.0
 Provides-Extra: lancedb
 Requires-Dist: lerobot[dataset]; extra == "lancedb"
-Requires-Dist: lancedb<0.40.0,>=0.37.1; extra == "lancedb"
+Requires-Dist: lancedb<1.0.0,>=0.37.1; extra == "lancedb"
 Provides-Extra: lancedb-convert
 Requires-Dist: lerobot[lancedb]; extra == "lancedb-convert"
 Requires-Dist: lerobot-lancedb<0.4.0,>=0.3.1; extra == "lancedb-convert"
 Provides-Extra: dataset
 Requires-Dist: datasets<6.0.0,>=4.8.0; extra == "dataset"
-Requires-Dist: pandas<3.0.0,>=2.0.0; extra == "dataset"
+Requires-Dist: pandas<3.2.0,>=2.2.3; extra == "dataset"
 Requires-Dist: pyarrow<30.0.0,>=21.0.0; extra == "dataset"
 Requires-Dist: lerobot[av-dep]; extra == "dataset"
 Requires-Dist: torchcodec<0.18.0,>=0.3.0; ((sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "AMD64")) or (sys_platform == "darwin" and platform_machine == "arm64")) and extra == "dataset"
@@ -65,8 +65,8 @@ Requires-Dist: lerobot[pynput-dep]; extra == "hardware"
 Requires-Dist: lerobot[pyserial-dep]; extra == "hardware"
 Requires-Dist: lerobot[deepdiff-dep]; extra == "hardware"
 Provides-Extra: viz
-Requires-Dist: rerun-sdk<0.34.0,>=0.24.0; extra == "viz"
-Requires-Dist: foxglove-sdk<0.26.0,>=0.25.1; extra == "viz"
+Requires-Dist: rerun-sdk<0.46.0,>=0.38.1; extra == "viz"
+Requires-Dist: foxglove-sdk<0.33.0,>=0.25.1; extra == "viz"
 Provides-Extra: core-scripts
 Requires-Dist: lerobot[dataset]; extra == "core-scripts"
 Requires-Dist: lerobot[hardware]; extra == "core-scripts"
@@ -79,7 +79,7 @@ Requires-Dist: lerobot[viz]; extra == "dataset-viz"
 Provides-Extra: av-dep
 Requires-Dist: av<16.0.0,>=15.0.0; extra == "av-dep"
 Provides-Extra: pygame-dep
-Requires-Dist: pygame<2.7.0,>=2.5.1; extra == "pygame-dep"
+Requires-Dist: pygame-ce<2.6.0,>=2.5.8; extra == "pygame-dep"
 Provides-Extra: placo-dep
 Requires-Dist: placo<0.9.16,>=0.9.6; extra == "placo-dep"
 Requires-Dist: cmeel-urdfdom<5,>=4; extra == "placo-dep"
@@ -111,13 +111,13 @@ Requires-Dist: pyserial<4.0,>=3.5; extra == "pyserial-dep"
 Provides-Extra: rustypot-dep
 Requires-Dist: rustypot<2.0.0,>=1.13.1; extra == "rustypot-dep"
 Provides-Extra: deepdiff-dep
-Requires-Dist: deepdiff<9.0.0,>=7.0.1; extra == "deepdiff-dep"
+Requires-Dist: deepdiff<10.0.0,>=7.0.1; extra == "deepdiff-dep"
 Provides-Extra: pynput-dep
 Requires-Dist: pynput<1.9.0,>=1.7.8; extra == "pynput-dep"
 Provides-Extra: pyzmq-dep
 Requires-Dist: pyzmq<28.0.0,>=26.2.1; extra == "pyzmq-dep"
 Provides-Extra: motorbridge-dep
-Requires-Dist: motorbridge<0.6,>=0.5; extra == "motorbridge-dep"
+Requires-Dist: motorbridge<0.7,>=0.6; extra == "motorbridge-dep"
 Provides-Extra: motorbridge-smart-servo-dep
 Requires-Dist: motorbridge-smart-servo<0.1.0,>=0.0.4; extra == "motorbridge-smart-servo-dep"
 Provides-Extra: timm-dep
@@ -152,16 +152,11 @@ Requires-Dist: onnx<2.0.0,>=1.16.0; extra == "unitree-g1"
 Requires-Dist: meshcat<0.4.0,>=0.3.0; extra == "unitree-g1"
 Requires-Dist: lerobot[matplotlib-dep]; extra == "unitree-g1"
 Requires-Dist: lerobot[pygame-dep]; extra == "unitree-g1"
-Provides-Extra: reachy2
-Requires-Dist: reachy2_sdk<1.1.0,>=1.0.15; extra == "reachy2"
-Requires-Dist: grpcio<=1.73.1; extra == "reachy2"
-Requires-Dist: protobuf<=6.32.0; extra == "reachy2"
 Provides-Extra: rebot
 Requires-Dist: lerobot[motorbridge-dep]; extra == "rebot"
 Requires-Dist: lerobot[motorbridge-smart-servo-dep]; extra == "rebot"
 Provides-Extra: yam
 Requires-Dist: lerobot[motorbridge-dep]; extra == "yam"
-Requires-Dist: lerobot[can-dep]; extra == "yam"
 Requires-Dist: lerobot[placo-dep]; extra == "yam"
 Provides-Extra: kinematics
 Requires-Dist: lerobot[placo-dep]; extra == "kinematics"
@@ -208,7 +203,7 @@ Requires-Dist: decord<1.0.0,>=0.6.0; (platform_machine == "AMD64" or platform_ma
 Provides-Extra: sarm
 Requires-Dist: lerobot[transformers-dep]; extra == "sarm"
 Requires-Dist: pydantic<3.0.0,>=2.0.0; extra == "sarm"
-Requires-Dist: faker<35.0.0,>=33.0.0; extra == "sarm"
+Requires-Dist: faker<41.0.0,>=33.0.0; extra == "sarm"
 Requires-Dist: lerobot[matplotlib-dep]; extra == "sarm"
 Requires-Dist: lerobot[qwen-vl-utils-dep]; extra == "sarm"
 Provides-Extra: robometer
@@ -243,6 +238,7 @@ Provides-Extra: hilserl
 Requires-Dist: lerobot[transformers-dep]; extra == "hilserl"
 Requires-Dist: lerobot[dataset]; extra == "hilserl"
 Requires-Dist: gym-hil<0.2.0,>=0.1.14; extra == "hilserl"
+Requires-Dist: lerobot[pygame-dep]; extra == "hilserl"
 Requires-Dist: lerobot[grpcio-dep]; extra == "hilserl"
 Requires-Dist: lerobot[placo-dep]; extra == "hilserl"
 Provides-Extra: vla-jepa
@@ -260,12 +256,16 @@ Provides-Extra: wall-oss-05
 Requires-Dist: lerobot[transformers-dep]; extra == "wall-oss-05"
 Provides-Extra: g05
 Requires-Dist: lerobot[transformers-dep]; extra == "g05"
+Provides-Extra: nat-vla
+Requires-Dist: lerobot[transformers-dep]; extra == "nat-vla"
 Provides-Extra: lawam
 Requires-Dist: lerobot[transformers-dep]; extra == "lawam"
 Requires-Dist: lerobot[diffusers-dep]; extra == "lawam"
 Provides-Extra: cosmos3
 Requires-Dist: lerobot[transformers-dep]; extra == "cosmos3"
 Requires-Dist: lerobot[diffusers-dep]; extra == "cosmos3"
+Provides-Extra: praxis
+Requires-Dist: lerobot[transformers-dep]; extra == "praxis"
 Provides-Extra: remote
 Requires-Dist: eclipse-zenoh<1.11.0,>=1.9.0; extra == "remote"
 Requires-Dist: msgpack<2.0.0,>=1.1.0; extra == "remote"
@@ -275,7 +275,7 @@ Requires-Dist: lerobot[peft-dep]; extra == "peft"
 Provides-Extra: annotations
 Requires-Dist: lerobot[dataset]; extra == "annotations"
 Requires-Dist: lerobot[transformers-dep]; extra == "annotations"
-Requires-Dist: openai<2.0,>=1.40; extra == "annotations"
+Requires-Dist: openai<4.0,>=1.40; extra == "annotations"
 Provides-Extra: dev
 Requires-Dist: pre-commit<5.0.0,>=3.7.0; extra == "dev"
 Requires-Dist: debugpy<1.9.0,>=1.8.1; extra == "dev"
@@ -286,15 +286,15 @@ Requires-Dist: ruff>=0.14.1; extra == "dev"
 Requires-Dist: lerobot[notebook]; extra == "dev"
 Provides-Extra: notebook
 Requires-Dist: jupyter<2.0.0,>=1.0.0; extra == "notebook"
-Requires-Dist: ipykernel<7.0.0,>=6.0.0; extra == "notebook"
+Requires-Dist: ipykernel<8.0.0,>=6.0.0; extra == "notebook"
 Provides-Extra: test
 Requires-Dist: pytest<10.0.0,>=8.1.0; extra == "test"
 Requires-Dist: pytest-timeout<3.0.0,>=2.4.0; extra == "test"
 Requires-Dist: pytest-cov<8.0.0,>=5.0.0; extra == "test"
 Requires-Dist: mock-serial<0.1.0,>=0.0.1; sys_platform != "win32" and extra == "test"
 Provides-Extra: video-benchmark
-Requires-Dist: scikit-image<0.26.0,>=0.23.2; extra == "video-benchmark"
-Requires-Dist: pandas<2.4.0,>=2.2.2; extra == "video-benchmark"
+Requires-Dist: scikit-image<0.27.0,>=0.23.2; extra == "video-benchmark"
+Requires-Dist: pandas<3.2.0,>=2.2.3; extra == "video-benchmark"
 Provides-Extra: aloha
 Requires-Dist: lerobot[dataset]; extra == "aloha"
 Requires-Dist: gym-aloha<0.2.0,>=0.1.5; extra == "aloha"
@@ -302,10 +302,11 @@ Requires-Dist: lerobot[scipy-dep]; extra == "aloha"
 Provides-Extra: pusht
 Requires-Dist: lerobot[dataset]; extra == "pusht"
 Requires-Dist: gym-pusht<0.2.0,>=0.1.8; extra == "pusht"
+Requires-Dist: lerobot[pygame-dep]; extra == "pusht"
 Provides-Extra: libero
 Requires-Dist: lerobot[dataset]; extra == "libero"
 Requires-Dist: lerobot[transformers-dep]; extra == "libero"
-Requires-Dist: hf-libero<0.2.0,>=0.1.4; sys_platform == "linux" and extra == "libero"
+Requires-Dist: hf-libero<0.2.0,>=0.1.5; sys_platform == "linux" and extra == "libero"
 Requires-Dist: lerobot[scipy-dep]; extra == "libero"
 Provides-Extra: metaworld
 Requires-Dist: lerobot[dataset]; extra == "metaworld"
@@ -326,7 +327,6 @@ Requires-Dist: lerobot[gamepad]; extra == "all"
 Requires-Dist: lerobot[hopejr]; extra == "all"
 Requires-Dist: lerobot[lekiwi]; extra == "all"
 Requires-Dist: lerobot[openarms]; extra == "all"
-Requires-Dist: lerobot[reachy2]; extra == "all"
 Requires-Dist: lerobot[rebot]; extra == "all"
 Requires-Dist: lerobot[yam]; extra == "all"
 Requires-Dist: lerobot[kinematics]; extra == "all"
@@ -351,8 +351,10 @@ Requires-Dist: lerobot[vla_jepa]; extra == "all"
 Requires-Dist: lerobot[lingbot_va]; extra == "all"
 Requires-Dist: lerobot[lingbot_vla_v2]; extra == "all"
 Requires-Dist: lerobot[g05]; extra == "all"
+Requires-Dist: lerobot[nat_vla]; extra == "all"
 Requires-Dist: lerobot[lawam]; extra == "all"
 Requires-Dist: lerobot[cosmos3]; extra == "all"
+Requires-Dist: lerobot[praxis]; extra == "all"
 Requires-Dist: lerobot[remote]; extra == "all"
 Requires-Dist: lerobot[dev]; extra == "all"
 Requires-Dist: lerobot[test]; extra == "all"
@@ -371,7 +373,7 @@ Dynamic: description-content-type
 Dynamic: license-file
 
 <p align="center">
-  <img alt="LeRobot, Hugging Face Robotics Library" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.0/media/readme/lerobot-logo-thumbnail.png" width="100%">
+  <img alt="LeRobot, Hugging Face Robotics Library" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.1/media/readme/lerobot-logo-thumbnail.png" width="100%">
 </p>
 
 <div align="center">
@@ -414,7 +416,7 @@ The base install is lightweight. Add the extras you need, for example `pip insta
 ## Robots & Control
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.0/media/readme/robots_control_video.webp" width="640px" alt="Reachy 2 Demo">
+  <img src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.1/media/readme/robots_control_video.webp" width="640px" alt="Reachy 2 Demo">
 </div>
 
 LeRobot provides a unified `Robot` class interface that decouples control logic from hardware specifics. It supports a wide range of robots and teleoperation devices.
@@ -432,7 +434,7 @@ action = model.select_action(obs)
 robot.send_action(action)
 ```
 
-**Supported Hardware:** SO101, OpenARM, LeKiwi, Unitree G1, reBot B601, Koch, HopeJR, OMX, EarthRover, Reachy2, Gamepads, Keyboards, Phones and more.
+**Supported Hardware:** SO101, OpenARM, LeKiwi, Unitree G1, reBot B601, Koch, HopeJR, OMX, EarthRover, Gamepads, Keyboards, Phones and more.
 
 While these devices are natively integrated into the LeRobot codebase, the library is designed to be extensible. You can easily implement the Robot interface to utilize LeRobot's data collection, training, and visualization tools for your own custom robot.
 
@@ -464,7 +466,7 @@ Learn more about it in the [LeRobotDataset Documentation](https://huggingface.co
 LeRobot implements state-of-the-art policies in pure PyTorch, covering Imitation Learning, Reinforcement Learning, Vision-Language-Action (VLA) models, World Models, and Reward Models, with more coming soon. It also provides you with the tools to instrument and inspect your training process.
 
 <p align="center">
-  <img alt="Gr00t Architecture" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.0/media/readme/VLA_architecture.jpg" width="640px">
+  <img alt="Gr00t Architecture" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.1/media/readme/VLA_architecture.jpg" width="640px">
 </p>
 
 Training a policy is as simple as running a script configuration:
@@ -481,12 +483,28 @@ lerobot-train \
 | **Imitation Learning**     | [ACT](./docs/source/policy_act_README.md), [Diffusion](./docs/source/policy_diffusion_README.md), [VQ-BeT](./docs/source/policy_vqbet_README.md), [Multitask DiT Policy](./docs/source/policy_multi_task_dit_README.md)                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **Reinforcement Learning** | [HIL-SERL](./docs/source/hilserl.mdx), [TDMPC](./docs/source/policy_tdmpc_README.md) & QC-FQL (coming soon)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **VLAs Models**            | [Pi0](./docs/source/pi0.mdx), [Pi0Fast](./docs/source/pi0fast.mdx), [Pi0.5](./docs/source/pi05.mdx), [OpenGalaxea G0.5](./docs/source/g05.mdx), [FineART-VLA](./docs/source/fineart_vla.mdx), [GR00T N1.7](./docs/source/policy_groot_README.md), [SmolVLA](./docs/source/policy_smolvla_README.md), [XVLA](./docs/source/xvla.mdx), [EO-1](./docs/source/eo1.mdx), [MolmoAct2](./docs/source/molmoact2.mdx), [LingBot-VLA 2.0](./docs/source/lingbot_vla_v2.mdx), [WALL-OSS](./docs/source/walloss.mdx), [Wall-OSS-0.5](./docs/source/wall_oss_05.mdx), [EVO1](./docs/source/evo1.mdx), [DM05](./docs/source/dm05.mdx) |
-| **World Models**           | [VLA-JEPA](./docs/source/vla_jepa.mdx), [LingBot-VA](./docs/source/lingbot_va.mdx), [FastWAM](./docs/source/fastwam.mdx), [Long-WAM](./docs/source/longwam.mdx), [LaWAM](./docs/source/lawam.mdx), [FLUX 3 Action](./docs/source/flux3.mdx), [Cosmos3](./docs/source/cosmos3.mdx)                                                                                                                                                                                                                                                                                                                                       |
+| **World Models**           | [VLA-JEPA](./docs/source/vla_jepa.mdx), [LingBot-VA](./docs/source/lingbot_va.mdx), [FastWAM](./docs/source/fastwam.mdx), [Long-WAM](./docs/source/longwam.mdx), [LaWAM](./docs/source/lawam.mdx), [FLUX 3 Action](./docs/source/flux3.mdx), [Cosmos3](./docs/source/cosmos3.mdx), [Praxis-1](./docs/source/praxis.mdx)                                                                                                                                                                                                                                                                                                 |
 | **Reward Models**          | [SARM](./docs/source/sarm.mdx), [TOPReward](./docs/source/topreward.mdx), [Robometer](./docs/source/robometer.mdx)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Similarly to the hardware, you can easily implement your own policy & leverage LeRobot's data collection, training, and visualization tools, and share your model to the HF Hub.
 
 For detailed policy setup guides, see the [Policy Documentation](https://huggingface.co/docs/lerobot/bring_your_own_policies). For GPU/RAM requirements and expected training time per policy, see the [Compute Hardware Guide](https://huggingface.co/docs/lerobot/hardware_guide).
+
+### Third-Party Policies
+
+Beyond the natively supported policies, the community maintains plugins for other policies, such as ACTSmooth, OpenVLA-OFT, TurboVLA, DiTFlow and SeGo-WAM.
+
+Plugins are auto-discovered by package name: LeRobot imports any installed package prefixed with `lerobot_policy_`. Install one and use the `type` it registers straight from the CLI:
+
+```bash
+pip install lerobot_policy_<name>
+
+lerobot-train \
+  --policy.type=<policy_name> \
+  --dataset.repo_id=${HF_USER}/my-dataset
+```
+
+Browse the full list in the [Third-Party Policies](https://huggingface.co/docs/lerobot/main/third_party_policies) documentation.
 
 ## Inference & Evaluation
 
@@ -565,7 +583,7 @@ If you are referencing our research or the academic paper, please also cite our 
 We welcome contributions from everyone in the community! To get started, please read our [CONTRIBUTING.md](https://github.com/huggingface/lerobot/blob/main/CONTRIBUTING.md) guide. Whether you're adding a new feature, improving documentation, or fixing a bug, your help and feedback are invaluable. We're incredibly excited about the future of open-source robotics and can't wait to work with you on what's next—thank you for your support!
 
 <p align="center">
-  <img alt="SO101 Video" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.0/media/readme/so100_video.webp" width="640px">
+  <img alt="SO101 Video" src="https://raw.githubusercontent.com/huggingface/lerobot/v0.7.1/media/readme/so100_video.webp" width="640px">
 </p>
 
 <div align="center">

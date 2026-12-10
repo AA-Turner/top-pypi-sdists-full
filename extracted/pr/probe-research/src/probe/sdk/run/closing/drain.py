@@ -69,13 +69,14 @@ def _close_reserve(timeout: float) -> float:
 #: sent directly, marking what goes with the machine (`_close_preempted_directly`).
 THROWAWAY_WAIT_SECONDS = 1800.0
 
-#: The most a throwaway disk's direct close (`_settle_wait`) may take outside a SIGTERM: its own sync write.
-_DIRECT_CLOSE_SECONDS = 30.0
+#: The most a throwaway disk's direct close (`_settle_wait`) may take outside a SIGTERM: its own sync write. Also
+#: each direct request of `probe run end` under `--flush-timeout`, a close no kill clock cuts short either.
+DIRECT_CLOSE_SECONDS = 30.0
 #: ...after a limit already spent (`flush_timeout=0`: a Ray trial's close, SIGKILLed 200 ms after Ray's SIGTERM, whose
 #: exit kick waits for this close): what is left of that 200 ms. A close cut off here stays queued and is counted lost.
 _SPENT_LIMIT_DIRECT_CLOSE_SECONDS = 0.15
 
-#: The one read after a waited close: the run row (bounded, never part of the wait).
+#: Each run read after a waited close and during its store wait (bounded; never past a limit the caller set).
 _ROW_READ_SECONDS = 10.0
 
 #: Longest single wait for the drain lock before looking again at what of this
@@ -257,11 +258,13 @@ class CloseDrainMixin:
 
     def _close_through_worker(
         self, status: str, summary: dict | None, *, verdict_sent: bool, should_warn: bool,
-        stuck: list, wait: bool, wait_limit: float | None, deadline: float,
+        stuck: list, wait: bool, wait_limit: float | None, deadline: float, warn_by: float,
     ):
         """Close with nothing sent from here but the close itself when the run's queue is empty
-        (a sync write, R4); else queue the close behind the data and wait for the worker."""
+        (a sync write, R4); else queue the close behind the data and wait for the worker. ``warn_by``: when the
+        capture check's reads end (the close's deadline less its reserve)."""
         from ...delivery.outbox.waiter.scan import count_run, worker_queues
+        from ...delivery.transport.deadlines import deadline_scope
 
         queued = count_run(worker_queues(self._client.journal), self.id, min_epoch=self.write_epoch)
         # Refused writes already in failed/ ride the close's accounting (probe_finish.dead_lettered),
@@ -281,36 +284,51 @@ class CloseDrainMixin:
         # skips its draining beat too. Not a SIGTERM's: its wait ends at the drain deadline, and the close's reserve
         # past it is kept for that direct close (plan D9).
         from ..launch import preempt
+        from .stored import STALL_SECONDS
 
         queue_only = preempt.ending() is None and wait_limit is not None and wait_limit <= time.monotonic()
         lost_with = self._get_lost_with_machine() if wait else None
+        # Plan D1 = A: with no limit of the caller's, the store wait also ends once nothing is stored for 2 min. D28's
+        # cap below is not the caller's: on a throwaway disk both apply.
+        stall_seconds = STALL_SECONDS if wait_limit is None else None
+        if wait_limit is None and lost_with is not None:
+            wait_limit = time.monotonic() + THROWAWAY_WAIT_SECONDS  # D28: the queue dies with this machine
         if not verdict_sent and not (left or queued.failed or queued.set_aside):
-            row = self._close_now(status, summary, accounting, should_warn, deadline)
+            row = self._close_now(
+                status, summary, accounting, should_warn, deadline,
+                wait=wait, wait_limit=wait_limit, stall_seconds=stall_seconds, warn_by=warn_by,
+            )
             if row is not None:
                 return row
         elif not verdict_sent:
             sliver = queue_only and left and lost_with
-            unrecorded = self._queue_close(status, summary, accounting, left, deferred=not wait, should_beat=not sliver)
+            with deadline_scope(deadline):  # its draining beat gets what is left of the close's budget
+                unrecorded = self._queue_close(status, summary, accounting, left, deferred=not wait, should_beat=not sliver)
             if unrecorded is not None:
                 return self._close_unrecorded(unrecorded, wait=wait)
         if not wait:
             return self._hand_close_to_worker(left)
-        if wait_limit is None and lost_with is not None:
-            wait_limit = time.monotonic() + THROWAWAY_WAIT_SECONDS  # D28: the queue dies with this machine
         # Plan D21: the key passed in code goes to the service again, before the wait needs it.
         self._client._hand_key_to_service()
         return self._settle_wait(
             self._wait_for_worker(wait_limit), status, summary, accounting, should_warn, verdict_sent,
-            wait_limit=wait_limit, queue_only=queue_only,
+            wait_limit=wait_limit, queue_only=queue_only, stall_seconds=stall_seconds, warn_by=warn_by,
+            deadline=deadline,
         )
 
-    def _close_now(self, status, summary, accounting, should_warn, deadline):
+    def _close_now(
+        self, status, summary, accounting, should_warn, deadline, *, wait=True, wait_limit=None, stall_seconds=None,
+        warn_by=None,
+    ):
         """Nothing of the run is queued: the close is one sync write that returns the row. None
-        when it fell open into the journal: the worker sends it, and the close waits."""
+        when it fell open into the journal: the worker sends it, and the close waits. The store wait
+        after it keeps ``wait_limit`` and ``stall_seconds`` (`_check_stored_data`); ``wait=False`` reads nothing, the
+        capture check included (as on the queued path). It ends by ``warn_by`` (default: ``deadline``), never in the
+        close's reserve."""
         from ...delivery.transport.deadlines import deadline_scope
 
-        if should_warn:
-            self._warn_if_capture_incomplete()
+        if should_warn and wait:
+            self._warn_if_capture_incomplete(by=deadline if warn_by is None else min(warn_by, deadline))
         close_summary = summary
         if accounting:
             close_summary = _with_finish_accounting(summary, {**accounting, "session_id": self.session_id})
@@ -324,17 +342,18 @@ class CloseDrainMixin:
             # is really queued is the worker's to send (`_settle_journaled_finish`'s rule).
             dropped = int(getattr(self._client, "dropped_writes", 0) or 0) > dropped_before
             if dropped and self._latest_terminal_patch() is None:
-                return self._close_unrecorded({"close_unrecorded": True, "remaining": 0}, wait=True)
+                return self._close_unrecorded({"close_unrecorded": True, "remaining": 0}, wait=wait)
             if beating:
                 self.start_heartbeat()  # R6: beat until the queued close is delivered
             return None
         self._warn_unrecoverable(accounting, recorded=True)
         self._release_run_lock()
-        if is_async_ack_declared(self._client):
-            # Its writes went earlier and may have been acked before they were stored (I15d).
-            fresh = self._read_fresh_row()
-            if fresh is not None:
-                self._check_stored_data(fresh)
+        if wait and is_async_ack_declared(self._client):
+            # Its writes went earlier and may have been acked before they were stored (I15d). A failed read
+            # (None) leaves the store unknown, not done: the waiter reads again.
+            self._check_stored_data(
+                self._read_fresh_row(wait_limit=wait_limit), wait_limit=wait_limit, stall_seconds=stall_seconds,
+            )
         return result
 
     def _queue_close(self, status, summary, accounting, left: int, *, deferred: bool, should_beat: bool = True):
@@ -386,10 +405,13 @@ class CloseDrainMixin:
 
     def _settle_wait(
         self, result, status, summary, accounting, should_warn, verdict_sent, *, wait_limit=None, queue_only=False,
+        stall_seconds=None, warn_by=None, deadline=None,
     ):
         """The outcomes table: the row, a queued report (stopped waiting), or `DeliveryIncomplete`. Writes still
         queued on a throwaway disk, whatever ended the wait, go with the machine: the close is sent directly,
-        marking them (D28); within a sliver when the caller's limit left no time at all (``queue_only``)."""
+        marking them (D28); within a sliver when the caller's limit left no time at all (``queue_only``).
+        The capture check ends by ``warn_by``, the close's deadline less its reserve (skipped once it passed); the
+        draining beat by the caller's limit, else ``deadline`` (past either: only its own 1 s floor)."""
         from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server
         from ...delivery.transport.deadlines import deadline_scope
         from ..launch import preempt
@@ -397,14 +419,18 @@ class CloseDrainMixin:
         self.stop_heartbeat()  # R6: the beat ends with the wait
         if result.is_delivered:
             self._release_run_lock()
-            if should_warn and not verdict_sent:
-                self._warn_if_capture_incomplete()
+            if should_warn and not verdict_sent and warn_by is not None:
+                self._warn_if_capture_incomplete(by=warn_by)
             self._warn_unrecoverable(accounting, recorded=True)
-            return self._check_stored_data(self._read_row_after_delivery(), wait_limit=wait_limit)
+            return self._check_stored_data(
+                self._read_row_after_delivery(wait_limit=wait_limit),
+                wait_limit=wait_limit, stall_seconds=stall_seconds,
+            )
         left = result.pending + result.held
         lost_with = None if verdict_sent or not left else self._get_lost_with_machine()
         if self._leased() and not (queue_only and lost_with):  # a spent limit's sliver goes to the close itself
-            self._draining_beat()  # the worker keeps sending: the lease stays live meanwhile
+            with deadline_scope(deadline if wait_limit is None else wait_limit):  # past it: the beat's 1 s floor
+                self._draining_beat()  # the worker keeps sending: the lease stays live meanwhile
         self._release_run_lock()
         if result.outcome == WaitOutcome.NO_SENDER and not self._client._was_key_handed():
             # The key passed in code never reached a service: nothing else can send these (D21).
@@ -418,7 +444,7 @@ class CloseDrainMixin:
             ending = preempt.ending()
             # Bounded like any close's terminal write: past an explicit limit it may not hold the job for minutes, and
             # past a spent one only for what is left of Ray's kill (PR16: it only queued, and died with the disk).
-            budget = _SPENT_LIMIT_DIRECT_CLOSE_SECONDS if queue_only else _DIRECT_CLOSE_SECONDS
+            budget = _SPENT_LIMIT_DIRECT_CLOSE_SECONDS if queue_only else DIRECT_CLOSE_SECONDS
             with deadline_scope(ending.deadline if ending is not None else time.monotonic() + budget):
                 return self._close_preempted_directly(
                     status, summary, lost, result.delivered, accounting, lost_with,
@@ -436,42 +462,56 @@ class CloseDrainMixin:
             return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}
         raise DeliveryIncomplete(result)
 
-    def _check_stored_data(self, row: Any, *, wait_limit: float | None = None) -> Any:
-        """I15d: once delivered, wait (no time cap unless the caller set one) until the server STORED
-        the run's queued data, and raise `DeliveryIncomplete` for what it refused of this attempt. A
-        server or team without the ingest queue serves no `ingest`: the row as is."""
+    def _check_stored_data(
+        self, row: Any, *, wait_limit: float | None = None, stall_seconds: float | None = None,
+    ) -> Any:
+        """I15d: once delivered, wait until the server STORED the run's queued data, and raise
+        `DeliveryIncomplete` for what it refused of this attempt. ``wait_limit`` ends the wait (the
+        caller's limit, or D28's cap); ``stall_seconds``, given only when the caller set no limit, ends it
+        once nothing is stored, or no read answers, for that long (plan D1 = A). A server or team without
+        the ingest queue serves no `ingest`: the row as is."""
         from .stored import wait_for_stored_data
 
         stored = wait_for_stored_data(
-            self._fetch_row_unless_gone, row, run_ref=self.id, write_epoch=self.write_epoch, deadline=wait_limit
+            lambda: self._fetch_row_unless_gone(wait_limit=wait_limit), row,
+            run_ref=self.id, write_epoch=self.write_epoch, deadline=wait_limit, stall_seconds=stall_seconds,
         )
         return stored if isinstance(stored, dict) else self._data
 
-    def _read_row_after_delivery(self) -> dict | None:
-        """The run's row once delivered: None (read again by the store wait) when the read failed
-        and the server is known to have the ingest queue, else the last row this handle saw."""
-        fresh = self._read_fresh_row()
-        if fresh is not None or is_async_ack_declared(self._client):
+    def _read_row_after_delivery(self, *, wait_limit: float | None = None) -> Any:
+        """The run's row once delivered; a `RunGone` when the server said the run is gone (the store wait says so);
+        None (read again by the store wait) when the read failed and the server is known to have the ingest
+        queue, else the last row this handle saw."""
+        from .stored import RunGone
+
+        fresh = self._read_fresh_row(wait_limit=wait_limit)
+        if isinstance(fresh, (dict, RunGone)) or is_async_ack_declared(self._client):
             return fresh
         return self._data
 
-    def _read_fresh_row(self) -> dict | None:
-        """The run as the server has it now, or None when the read failed (asked again later)."""
+    def _read_fresh_row(self, *, wait_limit: float | None = None) -> Any:
+        """The run as the server has it now, None when the read failed (asked again later), or the `RunGone` its
+        answer was: the store wait then says the run is gone, never that the server keeps its data."""
         from .stored import RunGone
 
         try:
-            return self._fetch_row_unless_gone()
-        except RunGone:
-            return None
+            return self._fetch_row_unless_gone(wait_limit=wait_limit)
+        except RunGone as gone:
+            return gone
 
-    def _fetch_row_unless_gone(self) -> dict | None:
+    def _fetch_row_unless_gone(self, *, wait_limit: float | None = None) -> dict | None:
         """`_read_fresh_row`, raising `RunGone` when the server says the run is in the trash or not
-        found: the store wait then ends instead of asking forever."""
+        found: the store wait then ends instead of asking forever. Under the caller's ``wait_limit``
+        the read gets only what is left of it (no read at all once it is spent: None)."""
         from ...delivery.transport.deadlines import fresh_deadline_scope
         from .stored import RunGone, is_run_gone
 
+        now = time.monotonic()
+        read_by = now + _ROW_READ_SECONDS if wait_limit is None else min(now + _ROW_READ_SECONDS, wait_limit)
+        if read_by <= now:
+            return None
         try:
-            with fresh_deadline_scope(time.monotonic() + _ROW_READ_SECONDS):
+            with fresh_deadline_scope(read_by):
                 row = self._client.get_run(self.id)
         except Exception as exc:  # noqa: BLE001 -- a failed read says nothing, unless it is final
             if is_run_gone(exc):

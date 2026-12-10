@@ -80,9 +80,15 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: BulkVendorOperationRequest,
 ) -> Response[BulkVendorOperationResult | Error]:
-    """Run one hosting-platform operation across many of your sites at once.
+    """Deprecated: one hosting-platform operation across many sites (use createBulkJob).
 
-     Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
+     ⛔ **Deprecated since 2026-12-08; stops answering on 2027-03-11.** Use `previewBulkJob` then
+    `createBulkJob` (`POST /v1/bulk-jobs`): `cdn_purge`, `malware_scan` and `clear_ip_blocks` are
+    durable job operations with a per-site preview, a typed confirmation where one is needed and a per-
+    site report. This endpoint runs inside the request, with no preview and no job record. Every
+    response carries `Deprecation`, `Sunset` and a `Link` to the changelog.
+
+    Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
     of sites in **one call to the underlying hosting platform**, instead of one call per site.
 
     ⛔ **This is a rate-limit control, not a convenience.** The upstream platform limits by source IP —
@@ -137,9 +143,15 @@ def sync(
     client: AuthenticatedClient | Client,
     body: BulkVendorOperationRequest,
 ) -> BulkVendorOperationResult | Error | None:
-    """Run one hosting-platform operation across many of your sites at once.
+    """Deprecated: one hosting-platform operation across many sites (use createBulkJob).
 
-     Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
+     ⛔ **Deprecated since 2026-12-08; stops answering on 2027-03-11.** Use `previewBulkJob` then
+    `createBulkJob` (`POST /v1/bulk-jobs`): `cdn_purge`, `malware_scan` and `clear_ip_blocks` are
+    durable job operations with a per-site preview, a typed confirmation where one is needed and a per-
+    site report. This endpoint runs inside the request, with no preview and no job record. Every
+    response carries `Deprecation`, `Sunset` and a `Link` to the changelog.
+
+    Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
     of sites in **one call to the underlying hosting platform**, instead of one call per site.
 
     ⛔ **This is a rate-limit control, not a convenience.** The upstream platform limits by source IP —
@@ -189,9 +201,15 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: BulkVendorOperationRequest,
 ) -> Response[BulkVendorOperationResult | Error]:
-    """Run one hosting-platform operation across many of your sites at once.
+    """Deprecated: one hosting-platform operation across many sites (use createBulkJob).
 
-     Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
+     ⛔ **Deprecated since 2026-12-08; stops answering on 2027-03-11.** Use `previewBulkJob` then
+    `createBulkJob` (`POST /v1/bulk-jobs`): `cdn_purge`, `malware_scan` and `clear_ip_blocks` are
+    durable job operations with a per-site preview, a typed confirmation where one is needed and a per-
+    site report. This endpoint runs inside the request, with no preview and no job record. Every
+    response carries `Deprecation`, `Sunset` and a `Link` to the changelog.
+
+    Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
     of sites in **one call to the underlying hosting platform**, instead of one call per site.
 
     ⛔ **This is a rate-limit control, not a convenience.** The upstream platform limits by source IP —
@@ -244,9 +262,15 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: BulkVendorOperationRequest,
 ) -> BulkVendorOperationResult | Error | None:
-    """Run one hosting-platform operation across many of your sites at once.
+    """Deprecated: one hosting-platform operation across many sites (use createBulkJob).
 
-     Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
+     ⛔ **Deprecated since 2026-12-08; stops answering on 2027-03-11.** Use `previewBulkJob` then
+    `createBulkJob` (`POST /v1/bulk-jobs`): `cdn_purge`, `malware_scan` and `clear_ip_blocks` are
+    durable job operations with a per-site preview, a typed confirmation where one is needed and a per-
+    site report. This endpoint runs inside the request, with no preview and no job record. Every
+    response carries `Deprecation`, `Sunset` and a `Link` to the changelog.
+
+    Purge caches, fetch malware-scan results, regenerate sitemaps or set IP blocks for a whole selection
     of sites in **one call to the underlying hosting platform**, instead of one call per site.
 
     ⛔ **This is a rate-limit control, not a convenience.** The upstream platform limits by source IP —

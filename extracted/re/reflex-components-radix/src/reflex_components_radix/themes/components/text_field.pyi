@@ -16,6 +16,7 @@ from reflex_components_radix.themes.base import RadixThemesComponent
 
 LiteralTextFieldSize = Literal["1", "2", "3"]
 LiteralTextFieldVariant = Literal["classic", "surface", "soft"]
+_HIDDEN_INPUT_WRAPPER = "&:where(:has(> input:is([hidden], [type=hidden i])))"
 
 class TextFieldRoot(elements.Input, RadixThemesComponent):
     @classmethod

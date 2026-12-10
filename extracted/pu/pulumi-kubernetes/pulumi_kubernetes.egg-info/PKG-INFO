@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pulumi_kubernetes
-Version: 4.35.1
+Version: 4.35.2
 Summary: A Pulumi package for creating and managing Kubernetes resources.
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://pulumi.com

@@ -2367,6 +2367,142 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put(self, cloud_id, warm_pool_name, warm_pool_settings, **kwargs):  # noqa: E501
+        """Apply Warm Pool  # noqa: E501
+
+        Creates the warm pool, or changes the idle timeout and max host age of the one that exists. Its other settings can't change. The body is the pool's full settings, so a setting left out takes its default.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put(cloud_id, warm_pool_name, warm_pool_settings, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param WarmPoolSettings warm_pool_settings: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put_with_http_info(cloud_id, warm_pool_name, warm_pool_settings, **kwargs)  # noqa: E501
+
+    def apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put_with_http_info(self, cloud_id, warm_pool_name, warm_pool_settings, **kwargs):  # noqa: E501
+        """Apply Warm Pool  # noqa: E501
+
+        Creates the warm pool, or changes the idle timeout and max host age of the one that exists. Its other settings can't change. The body is the pool's full settings, so a setting left out takes its default.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put_with_http_info(cloud_id, warm_pool_name, warm_pool_settings, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param WarmPoolSettings warm_pool_settings: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'warm_pool_name',
+            'warm_pool_settings'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put`")  # noqa: E501
+        # verify the required parameter 'warm_pool_name' is set
+        if self.api_client.client_side_validation and ('warm_pool_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['warm_pool_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `warm_pool_name` when calling `apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put`")  # noqa: E501
+        # verify the required parameter 'warm_pool_settings' is set
+        if self.api_client.client_side_validation and ('warm_pool_settings' not in local_var_params or  # noqa: E501
+                                                        local_var_params['warm_pool_settings'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `warm_pool_settings` when calling `apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+        if 'warm_pool_name' in local_var_params:
+            path_params['warm_pool_name'] = local_var_params['warm_pool_name']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'warm_pool_settings' in local_var_params:
+            body_params = local_var_params['warm_pool_settings']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools/{warm_pool_name}', 'PUT',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def archive_cluster_environment_api_v2_application_templates_application_template_id_archive_post(self, application_template_id, **kwargs):  # noqa: E501
         """Archive Cluster Environment  # noqa: E501
 
@@ -5118,6 +5254,7 @@ class DefaultApi(object):
 
         :param async_req bool: execute request asynchronously
         :param str flag_key: (required)
+        :param str cloud_id: Evaluate the flag for this cloud, for a flag rolled out per cloud. Without it, the flag is evaluated for the caller's organization.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -5142,6 +5279,7 @@ class DefaultApi(object):
 
         :param async_req bool: execute request asynchronously
         :param str flag_key: (required)
+        :param str cloud_id: Evaluate the flag for this cloud, for a flag rolled out per cloud. Without it, the flag is evaluated for the caller's organization.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -5159,7 +5297,8 @@ class DefaultApi(object):
         local_var_params = locals()
 
         all_params = [
-            'flag_key'
+            'flag_key',
+            'cloud_id'
         ]
         all_params.extend(
             [
@@ -5190,6 +5329,8 @@ class DefaultApi(object):
         query_params = []
         if 'flag_key' in local_var_params and local_var_params['flag_key'] is not None:  # noqa: E501
             query_params.append(('flag_key', local_var_params['flag_key']))  # noqa: E501
+        if 'cloud_id' in local_var_params and local_var_params['cloud_id'] is not None:  # noqa: E501
+            query_params.append(('cloud_id', local_var_params['cloud_id']))  # noqa: E501
 
         header_params = {}
 
@@ -6368,6 +6509,125 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='BillingscriptresponseResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post(self, workspace_id, **kwargs):  # noqa: E501
+        """Copy Workspace Snapshot For Job  # noqa: E501
+
+        Copy a snapshot of the workspace into its cloud's runtime environment package storage and return the copy's URI, for use as a job's working_dir.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post(workspace_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str workspace_id: ID of the Workspace to copy the snapshot of. (required)
+        :param str snapshot_uri: URI of the snapshot to copy, which must be one of the workspace's own. Defaults to the workspace's latest snapshot.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WorkspacejobworkingdirResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post_with_http_info(workspace_id, **kwargs)  # noqa: E501
+
+    def copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post_with_http_info(self, workspace_id, **kwargs):  # noqa: E501
+        """Copy Workspace Snapshot For Job  # noqa: E501
+
+        Copy a snapshot of the workspace into its cloud's runtime environment package storage and return the copy's URI, for use as a job's working_dir.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post_with_http_info(workspace_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str workspace_id: ID of the Workspace to copy the snapshot of. (required)
+        :param str snapshot_uri: URI of the snapshot to copy, which must be one of the workspace's own. Defaults to the workspace's latest snapshot.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WorkspacejobworkingdirResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'workspace_id',
+            'snapshot_uri'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'workspace_id' is set
+        if self.api_client.client_side_validation and ('workspace_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['workspace_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `workspace_id` when calling `copy_workspace_snapshot_for_job_api_v2_experimental_workspaces_workspace_id_job_working_dir_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'workspace_id' in local_var_params:
+            path_params['workspace_id'] = local_var_params['workspace_id']  # noqa: E501
+
+        query_params = []
+        if 'snapshot_uri' in local_var_params and local_var_params['snapshot_uri'] is not None:  # noqa: E501
+            query_params.append(('snapshot_uri', local_var_params['snapshot_uri']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/experimental_workspaces/{workspace_id}/job_working_dir', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WorkspacejobworkingdirResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -11908,6 +12168,133 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post(self, cloud_id, create_warm_pool, **kwargs):  # noqa: E501
+        """Create Warm Pool  # noqa: E501
+
+        Creates a warm pool in the cloud. Fails if the cloud has a pool of that name.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post(cloud_id, create_warm_pool, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param CreateWarmPool create_warm_pool: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post_with_http_info(cloud_id, create_warm_pool, **kwargs)  # noqa: E501
+
+    def create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post_with_http_info(self, cloud_id, create_warm_pool, **kwargs):  # noqa: E501
+        """Create Warm Pool  # noqa: E501
+
+        Creates a warm pool in the cloud. Fails if the cloud has a pool of that name.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post_with_http_info(cloud_id, create_warm_pool, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param CreateWarmPool create_warm_pool: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'create_warm_pool'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post`")  # noqa: E501
+        # verify the required parameter 'create_warm_pool' is set
+        if self.api_client.client_side_validation and ('create_warm_pool' not in local_var_params or  # noqa: E501
+                                                        local_var_params['create_warm_pool'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `create_warm_pool` when calling `create_warm_pool_api_v2_clouds_cloud_id_warm_pools_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'create_warm_pool' in local_var_params:
+            body_params = local_var_params['create_warm_pool']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def create_workload_api_v2_kuberay_workloads_create_post(self, create_workload_request, **kwargs):  # noqa: E501
         """Create Workload  # noqa: E501
 
@@ -15591,6 +15978,129 @@ class DefaultApi(object):
 
         return self.api_client.call_api(
             '/api/v2/user_groups/{group_id}', 'DELETE',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """Delete Warm Pool  # noqa: E501
+
+        Deletes a warm pool. Its idle hosts are terminated, and a host that runs a node is terminated once the node ends.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete_with_http_info(cloud_id, warm_pool_name, **kwargs)  # noqa: E501
+
+    def delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete_with_http_info(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """Delete Warm Pool  # noqa: E501
+
+        Deletes a warm pool. Its idle hosts are terminated, and a host that runs a node is terminated once the node ends.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete_with_http_info(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'warm_pool_name'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete`")  # noqa: E501
+        # verify the required parameter 'warm_pool_name' is set
+        if self.api_client.client_side_validation and ('warm_pool_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['warm_pool_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `warm_pool_name` when calling `delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+        if 'warm_pool_name' in local_var_params:
+            path_params['warm_pool_name'] = local_var_params['warm_pool_name']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools/{warm_pool_name}', 'DELETE',
             path_params,
             query_params,
             header_params,
@@ -30010,6 +30520,118 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get(self, organization_id, **kwargs):  # noqa: E501
+        """Get Inference Pricing  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get(organization_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str organization_id: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: InferencePricing
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get_with_http_info(organization_id, **kwargs)  # noqa: E501
+
+    def get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get_with_http_info(self, organization_id, **kwargs):  # noqa: E501
+        """Get Inference Pricing  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get_with_http_info(organization_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str organization_id: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(InferencePricing, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'organization_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'organization_id' is set
+        if self.api_client.client_side_validation and ('organization_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['organization_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `organization_id` when calling `get_inference_pricing_api_v2_organizations_organization_id_inference_pricing_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'organization_id' in local_var_params:
+            path_params['organization_id'] = local_var_params['organization_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/organizations/{organization_id}/inference/pricing', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='InferencePricing',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def get_instance_usage_budget_api_v2_instance_usage_budgets_instance_usage_budget_id_get(self, instance_usage_budget_id, **kwargs):  # noqa: E501
         """Get Instance Usage Budget  # noqa: E501
 
@@ -42249,6 +42871,129 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """Get Warm Pool  # noqa: E501
+
+        Retrieves one of the cloud's warm pools by its name.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get_with_http_info(cloud_id, warm_pool_name, **kwargs)  # noqa: E501
+
+    def get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get_with_http_info(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """Get Warm Pool  # noqa: E501
+
+        Retrieves one of the cloud's warm pools by its name.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get_with_http_info(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'warm_pool_name'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get`")  # noqa: E501
+        # verify the required parameter 'warm_pool_name' is set
+        if self.api_client.client_side_validation and ('warm_pool_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['warm_pool_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `warm_pool_name` when calling `get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+        if 'warm_pool_name' in local_var_params:
+            path_params['warm_pool_name'] = local_var_params['warm_pool_name']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools/{warm_pool_name}', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def get_workload_credentials_internal_api_v2_integrations_internal_clusters_cluster_id_credentials_get(self, cluster_id, **kwargs):  # noqa: E501
         """Get Workload Credentials Internal  # noqa: E501
 
@@ -45376,6 +46121,116 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='AlerttemplateListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_all_warm_pools_api_v2_warm_pools_get(self, **kwargs):  # noqa: E501
+        """List All Warm Pools  # noqa: E501
+
+        Lists the warm pools of one cloud, or of every cloud the caller can read, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_all_warm_pools_api_v2_warm_pools_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id:
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_all_warm_pools_api_v2_warm_pools_get_with_http_info(**kwargs)  # noqa: E501
+
+    def list_all_warm_pools_api_v2_warm_pools_get_with_http_info(self, **kwargs):  # noqa: E501
+        """List All Warm Pools  # noqa: E501
+
+        Lists the warm pools of one cloud, or of every cloud the caller can read, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_all_warm_pools_api_v2_warm_pools_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id:
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_all_warm_pools_api_v2_warm_pools_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'cloud_id' in local_var_params and local_var_params['cloud_id'] is not None:  # noqa: E501
+            query_params.append(('cloud_id', local_var_params['cloud_id']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/warm_pools', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolListResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -55256,6 +56111,357 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='DatacatalogvolumeListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get(self, cloud_id, **kwargs):  # noqa: E501
+        """List Warm Pool Cloud Resources  # noqa: E501
+
+        Lists the cloud's cloud resources and whether each can hold a warm pool.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get(cloud_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolcloudresourceListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get_with_http_info(cloud_id, **kwargs)  # noqa: E501
+
+    def list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get_with_http_info(self, cloud_id, **kwargs):  # noqa: E501
+        """List Warm Pool Cloud Resources  # noqa: E501
+
+        Lists the cloud's cloud resources and whether each can hold a warm pool.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get_with_http_info(cloud_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolcloudresourceListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `list_warm_pool_cloud_resources_api_v2_clouds_cloud_id_warm_pool_cloud_resources_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pool_cloud_resources', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolcloudresourceListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """List Warm Pool Hosts  # noqa: E501
+
+        Lists the host VMs of one of the cloud's warm pools, as its instance manager has them. Never wakes a hibernated cloud.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolhostsResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get_with_http_info(cloud_id, warm_pool_name, **kwargs)  # noqa: E501
+
+    def list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get_with_http_info(self, cloud_id, warm_pool_name, **kwargs):  # noqa: E501
+        """List Warm Pool Hosts  # noqa: E501
+
+        Lists the host VMs of one of the cloud's warm pools, as its instance manager has them. Never wakes a hibernated cloud.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get_with_http_info(cloud_id, warm_pool_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str warm_pool_name: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolhostsResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'warm_pool_name'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get`")  # noqa: E501
+        # verify the required parameter 'warm_pool_name' is set
+        if self.api_client.client_side_validation and ('warm_pool_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['warm_pool_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `warm_pool_name` when calling `list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+        if 'warm_pool_name' in local_var_params:
+            path_params['warm_pool_name'] = local_var_params['warm_pool_name']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools/{warm_pool_name}/hosts', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolhostsResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get(self, cloud_id, **kwargs):  # noqa: E501
+        """List Warm Pools  # noqa: E501
+
+        Lists the cloud's warm pools, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get(cloud_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WarmpoolListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get_with_http_info(cloud_id, **kwargs)  # noqa: E501
+
+    def list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get_with_http_info(self, cloud_id, **kwargs):  # noqa: E501
+        """List Warm Pools  # noqa: E501
+
+        Lists the cloud's warm pools, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get_with_http_info(cloud_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WarmpoolListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/warm_pools', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WarmpoolListResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -65921,7 +67127,7 @@ class DefaultApi(object):
     def start_workload_api_v2_kuberay_workloads_workload_id_start_post(self, workload_id, **kwargs):  # noqa: E501
         """Start Workload  # noqa: E501
 
-        Start a suspended KubeRay workspace. The inverse of terminating one, which suspends rather than deletes: the RayCluster and its storage survive, so this clears `spec.suspend` and the workspace reads Running once the cluster reports the CR running. Idempotent -- a repeat, or starting a workspace that is already running, still returns 202. Actuated asynchronously by the scheduler. A job or service id is rejected.  # noqa: E501
+        Start a stopped KubeRay workspace. The inverse of terminating one: the RayCluster is applied again from the workspace's stored configuration, through the scheduler queue, with the same workspace id and RayCluster name. The workspace reads Running once the cluster reports it running. Refused with 409 while a stop is still in progress. Idempotent -- a repeat, or starting a workspace that is already running, still returns 202. Actuated asynchronously by the scheduler. A job or service id is rejected.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.start_workload_api_v2_kuberay_workloads_workload_id_start_post(workload_id, async_req=True)
@@ -65946,7 +67152,7 @@ class DefaultApi(object):
     def start_workload_api_v2_kuberay_workloads_workload_id_start_post_with_http_info(self, workload_id, **kwargs):  # noqa: E501
         """Start Workload  # noqa: E501
 
-        Start a suspended KubeRay workspace. The inverse of terminating one, which suspends rather than deletes: the RayCluster and its storage survive, so this clears `spec.suspend` and the workspace reads Running once the cluster reports the CR running. Idempotent -- a repeat, or starting a workspace that is already running, still returns 202. Actuated asynchronously by the scheduler. A job or service id is rejected.  # noqa: E501
+        Start a stopped KubeRay workspace. The inverse of terminating one: the RayCluster is applied again from the workspace's stored configuration, through the scheduler queue, with the same workspace id and RayCluster name. The workspace reads Running once the cluster reports it running. Refused with 409 while a stop is still in progress. Idempotent -- a repeat, or starting a workspace that is already running, still returns 202. Actuated asynchronously by the scheduler. A job or service id is rejected.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.start_workload_api_v2_kuberay_workloads_workload_id_start_post_with_http_info(workload_id, async_req=True)
@@ -67079,7 +68285,7 @@ class DefaultApi(object):
     def terminate_workload_api_v2_kuberay_workloads_workload_id_terminate_post(self, workload_id, **kwargs):  # noqa: E501
         """Terminate Workload  # noqa: E501
 
-        Terminate a KubeRay workload. Accepts a job, service or workspace id. A job or service has its CR deleted (and, via ownerReference GC, the RayCluster + pods beneath it). A workspace is suspended instead: its CR and storage survive so it can be started again, and it reads Stopped once the CR is observed suspended -- deleting a workspace's cluster is `delete`, not this. Idempotent -- a repeat, or terminating an already-finished workload, still returns 202. Actuated asynchronously by the scheduler.  # noqa: E501
+        Terminate a KubeRay workload. Accepts a job, service or workspace id. A job or service has its CR deleted (and, via ownerReference GC, the RayCluster + pods beneath it). A workspace's RayCluster is deleted too, but the workspace, its name and its storage are kept so it can be started again. It reads Terminating until the RayCluster and its pods are gone, then Stopped. Removing the workspace itself is `delete`, not this. Idempotent -- a repeat, or terminating an already-finished workload, still returns 202. Actuated asynchronously by the scheduler.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.terminate_workload_api_v2_kuberay_workloads_workload_id_terminate_post(workload_id, async_req=True)
@@ -67104,7 +68310,7 @@ class DefaultApi(object):
     def terminate_workload_api_v2_kuberay_workloads_workload_id_terminate_post_with_http_info(self, workload_id, **kwargs):  # noqa: E501
         """Terminate Workload  # noqa: E501
 
-        Terminate a KubeRay workload. Accepts a job, service or workspace id. A job or service has its CR deleted (and, via ownerReference GC, the RayCluster + pods beneath it). A workspace is suspended instead: its CR and storage survive so it can be started again, and it reads Stopped once the CR is observed suspended -- deleting a workspace's cluster is `delete`, not this. Idempotent -- a repeat, or terminating an already-finished workload, still returns 202. Actuated asynchronously by the scheduler.  # noqa: E501
+        Terminate a KubeRay workload. Accepts a job, service or workspace id. A job or service has its CR deleted (and, via ownerReference GC, the RayCluster + pods beneath it). A workspace's RayCluster is deleted too, but the workspace, its name and its storage are kept so it can be started again. It reads Terminating until the RayCluster and its pods are gone, then Stopped. Removing the workspace itself is `delete`, not this. Idempotent -- a repeat, or terminating an already-finished workload, still returns 202. Actuated asynchronously by the scheduler.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.terminate_workload_api_v2_kuberay_workloads_workload_id_terminate_post_with_http_info(workload_id, async_req=True)

@@ -6,13 +6,15 @@ import packaging.version as pv
 import numpy as np
 from numpy.testing import assert_almost_equal
 from pandas import DataFrame
+import sklearn
 from sklearn.tree import (
     DecisionTreeClassifier,
     DecisionTreeRegressor,
     ExtraTreeClassifier,
     ExtraTreeRegressor,
 )
-from sklearn.datasets import make_classification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.datasets import make_classification, make_regression
 from skl2onnx.common.data_types import (
     BooleanTensorType,
     FloatTensorType,
@@ -39,7 +41,47 @@ from test_utils import (
 ort_version = ort_version.split("+")[0]
 
 
+def _sklearn_version():
+    # Remove development version 0.22.dev0 becomes 0.22.
+    v = ".".join(sklearn.__version__.split(".")[:2])
+    return pv.Version(v)
+
+
+# The "best" splitter used by decision trees learned to route NaN at fit time
+# in scikit-learn 1.3. Fitting on data holding NaN raises ValueError before it.
+_NAN_BEST_SPLITTER = _sklearn_version() >= pv.Version("1.3")
+
+
 class TestSklearnDecisionTreeModels(unittest.TestCase):
+    def test_multioutput_float32_threshold(self):
+        upper = np.float32(4)
+        lower = np.nextafter(upper, np.float32(0))
+        X = np.array([[lower], [upper]], dtype=np.float32)
+        y = np.array([[0, 1], [1, 0]])
+        for classifier in (
+            DecisionTreeClassifier(max_depth=1, random_state=0),
+            RandomForestClassifier(
+                n_estimators=2, bootstrap=False, max_depth=1, random_state=0
+            ),
+        ):
+            with self.subTest(classifier=type(classifier).__name__):
+                model = classifier.fit(X, y)
+                graph = convert_sklearn(
+                    model,
+                    initial_types=[("input", FloatTensorType([None, 1]))],
+                    target_opset=TARGET_OPSET,
+                    options={"zipmap": False},
+                )
+                session = InferenceSession(
+                    graph.SerializeToString(), providers=["CPUExecutionProvider"]
+                )
+                labels, probabilities = session.run(None, {"input": X})
+                np.testing.assert_array_equal(model.predict(X), y)
+                np.testing.assert_array_equal(labels, y)
+                np.testing.assert_allclose(
+                    probabilities, np.stack(model.predict_proba(X))
+                )
+
     @unittest.skipIf(
         pv.Version(ort_version) <= pv.Version("0.3.0"),
         reason="No suitable kernel definition found for op Cast(9) (node Cast)",
@@ -362,6 +404,86 @@ class TestSklearnDecisionTreeModels(unittest.TestCase):
         self.assertIsNotNone(model_onnx)
         dump_data_and_model(
             X, model, model_onnx, basename="SklearnExtraTreeRegressionBool-Dec4"
+        )
+
+    def test_decision_tree_multioutput_probabilities(self):
+        X = np.arange(6, dtype=np.float32).reshape(-1, 1)
+        y = np.array([[0, 0], [0, 1], [1, 1], [1, 1], [1, 1], [1, 0]])
+        weights = np.array([1, 2, 1, 3, 1, 2])
+        model = DecisionTreeClassifier(max_depth=1, random_state=0).fit(
+            X, y, sample_weight=weights
+        )
+        model_onnx = convert_sklearn(
+            model,
+            initial_types=[("X", FloatTensorType([None, 1]))],
+            target_opset=TARGET_OPSET,
+            options={"zipmap": False},
+        )
+        session = InferenceSession(
+            model_onnx.SerializeToString(), providers=["CPUExecutionProvider"]
+        )
+        labels, probabilities = session.run(None, {"X": X})
+        np.testing.assert_array_equal(labels, model.predict(X))
+        expected = model.predict_proba(X)
+        self.assertTrue(np.any((expected[1] > 0) & (expected[1] < 1)))
+        np.testing.assert_allclose(probabilities, np.stack(expected))
+
+    @unittest.skipIf(
+        not _NAN_BEST_SPLITTER,
+        reason="scikit-learn < 1.3 does not accept NaN in DecisionTree",
+    )
+    def test_decision_tree_classifier_nan(self):
+        rng = np.random.RandomState(12345)
+        X, y = make_classification(
+            n_features=10, n_samples=1000, n_informative=4, random_state=42
+        )
+        rows = rng.randint(0, X.shape[0] - 1, X.shape[0] // 3)
+        cols = rng.randint(0, X.shape[1] - 1, X.shape[0] // 3)
+        X[rows, cols] = np.nan
+        X = X.astype(np.float32)
+
+        model = DecisionTreeClassifier(max_depth=5, random_state=42)
+        model.fit(X, y)
+        self.assertTrue(np.asarray(model.tree_.missing_go_to_left).any())
+
+        model_onnx = convert_sklearn(
+            model,
+            "decision tree classifier",
+            [("input", FloatTensorType([None, X.shape[1]]))],
+            target_opset=TARGET_OPSET,
+            options={"zipmap": False},
+        )
+        self.assertIsNotNone(model_onnx)
+        dump_data_and_model(
+            X, model, model_onnx, basename="SklearnDecisionTreeClassifierNan"
+        )
+
+    @unittest.skipIf(
+        not _NAN_BEST_SPLITTER,
+        reason="scikit-learn < 1.3 does not accept NaN in DecisionTree",
+    )
+    def test_decision_tree_regressor_nan(self):
+        rng = np.random.RandomState(12345)
+        X, y = make_regression(n_features=10, n_samples=1000, random_state=42)
+        rows = rng.randint(0, X.shape[0] - 1, X.shape[0] // 3)
+        cols = rng.randint(0, X.shape[1] - 1, X.shape[0] // 3)
+        X[rows, cols] = np.nan
+        X = X.astype(np.float32)
+        y = y.astype(np.float32)
+
+        model = DecisionTreeRegressor(max_depth=5, random_state=42)
+        model.fit(X, y)
+        self.assertTrue(np.asarray(model.tree_.missing_go_to_left).any())
+
+        model_onnx = convert_sklearn(
+            model,
+            "decision tree regressor",
+            [("input", FloatTensorType([None, X.shape[1]]))],
+            target_opset=TARGET_OPSET,
+        )
+        self.assertIsNotNone(model_onnx)
+        dump_data_and_model(
+            X, model, model_onnx, basename="SklearnDecisionTreeRegressorNan-Dec4"
         )
 
 

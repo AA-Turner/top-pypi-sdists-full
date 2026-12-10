@@ -13,6 +13,7 @@ from .input_helpers import pop_item_if_none
 from .input_helpers import strip_none
 from .input_helpers import build_updated_model
 from .input_helpers import update_attrs_if_not_none
+from .model_helpers.patch import NO_CHANGE, diff_model
 from .output.table import (
     column,
     mapped_column,
@@ -23,9 +24,15 @@ from .output.table import (
 )
 
 
-def _build_updated_issuer(issuer, new_values):
-    issuer = update_attrs_if_not_none(issuer, new_values)
-    return issuer
+def _org_query_kwargs(org_id):
+    return {"org_id": org_id} if org_id is not None else {}
+
+
+def _patch_issuer_diff(apiclient, issuer_id, before, issuer_obj, **kwargs):
+    patch = diff_model(before, issuer_obj.to_dict())
+    if patch is NO_CHANGE:
+        return issuer_obj.to_dict()
+    return apiclient.issuers_api.patch_issuer_merge(issuer_id, patch, **kwargs).to_dict()
 
 
 def _get_issuer(ctx, id, client, **kwargs):
@@ -132,26 +139,22 @@ def _get_issuer_helper(apiclient, org_id, issuer):
     return {}
 
 
-def _update_issuer(ctx, issuer_id, updater, **kwargs):
-    apiclient = context.get_apiclient_from_ctx(ctx)
-    issuer = _get_issuer(ctx, issuer_id, apiclient, **kwargs)
-
-    if not issuer:
-        print(f"Cannot find issuer {issuer_id}")
-        return
-
-    issuer = _build_updated_issuer(issuer, kwargs)
-    return updater(issuer_id, issuer).to_dict()
-
-
 def update_root(ctx, issuer_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
-    return _update_issuer(ctx, issuer_id, apiclient.issuers_api.replace_root, **kwargs)
+    kwargs.pop("org_id", None)
+    patch = {k: v for k, v in kwargs.items() if v is not None}
+    return apiclient.issuers_api.patch_root_merge(issuer_id, patch).to_dict()
 
 
 def update_extension(ctx, issuer_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
-    return _update_issuer(ctx, issuer_id, apiclient.issuers_api.replace_issuer, **kwargs)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    kwargs.pop("org_id", None)
+    patch = {k: v for k, v in kwargs.items() if v is not None}
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    return apiclient.issuers_api.patch_issuer_merge(
+        issuer_id, patch, **patch_kwargs
+    ).to_dict()
 
 
 def delete(ctx, issuer_id, **kwargs):
@@ -173,6 +176,7 @@ def update_managed_upstreams(
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.managed_upstreams:
         if upstream.name == name:
             if status is not None:
@@ -180,9 +184,11 @@ def update_managed_upstreams(
             if prompt_select_account is not None:
                 upstream.prompt_select_account = prompt_select_account
 
-            return apiclient.issuers_api.replace_issuer(
-                issuer_id, issuer, **kwargs
-            ).to_dict()
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            return _patch_issuer_diff(
+                apiclient, issuer_id, before, issuer, **patch_kwargs
+            )
     print(f"{name} is not a managed upstream. Options are:")
     print([x.name for x in issuer.managed_upstreams])
     return
@@ -210,13 +216,15 @@ def update_oidc_upstreams(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = kwargs.pop("org_id", None)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    kwargs.pop("org_id", None)
     issuer = _get_issuer(ctx, issuer_id, apiclient, org_id=org_id, **kwargs)
 
     if not issuer:
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.oidc_upstreams:
         if upstream.name == name:
             if icon is not None:
@@ -248,9 +256,11 @@ def update_oidc_upstreams(
                 upstream.oidc_flavor = oidc_flavor
             if client_authorization_type is not None:
                 upstream.client_authorization_type = client_authorization_type
-            return apiclient.issuers_api.replace_issuer(
-                issuer_id, issuer, **kwargs
-            ).to_dict()
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            return _patch_issuer_diff(
+                apiclient, issuer_id, before, issuer, **patch_kwargs
+            )
     print(f"{name} is not an oidc upstream")
     return
 
@@ -275,11 +285,14 @@ def add_oidc_upstreams(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     issuer = _get_issuer(ctx, issuer_id, apiclient, **kwargs)
 
     if not issuer:
         print(f"Cannot find issuer {issuer_id}")
         return
+
+    before = issuer.to_dict()
 
     upstream = agilicus.OIDCUpstreamIdentityProvider(
         name,
@@ -304,7 +317,9 @@ def add_oidc_upstreams(
 
     issuer.oidc_upstreams.append(upstream)
     kwargs.pop("org_id", None)
-    return apiclient.issuers_api.replace_issuer(issuer_id, issuer, **kwargs).to_dict()
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    patch_kwargs.update(kwargs)
+    return _patch_issuer_diff(apiclient, issuer_id, before, issuer, **patch_kwargs)
 
 
 def delete_oidc_upstreams(ctx, issuer_id, name, **kwargs):
@@ -318,10 +333,13 @@ def delete_oidc_upstreams(ctx, issuer_id, name, **kwargs):
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.oidc_upstreams:
         if upstream.name == name:
             issuer.oidc_upstreams.remove(upstream)
-            apiclient.issuers_api.replace_issuer(issuer_id, issuer, **kwargs)
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            _patch_issuer_diff(apiclient, issuer_id, before, issuer, **patch_kwargs)
             return
 
     print(f"{name} is not an oidc upstream")
@@ -399,13 +417,18 @@ def update_client(
     **kwargs,
 ):
     apiclient = context.get_apiclient(ctx)
-    update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    client = _get_client(ctx, apiclient, client_id, **kwargs)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    kwargs.pop("org_id", None)
 
-    kwargs["saml_metadata_file"] = _get_metadata_contents(metadata_file, metadata_text)
+    metadata_contents = _get_metadata_contents(metadata_file, metadata_text)
+    if metadata_contents is not None:
+        kwargs["saml_metadata_file"] = metadata_contents
 
-    client_model = update_attrs_if_not_none(client, kwargs)
-    return apiclient.issuers_api.replace_client(client_id, client_model).to_dict()
+    patch = {k: v for k, v in kwargs.items() if v is not None}
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    return apiclient.issuers_api.patch_client_merge(
+        client_id, patch, **patch_kwargs
+    ).to_dict()
 
 
 def delete_client(ctx, client_id, **kwargs):
@@ -417,28 +440,44 @@ def delete_client(ctx, client_id, **kwargs):
 
 def _add_to_client_list_and_replace(ctx, client_id, list_name, value, **kwargs):
     apiclient = context.get_apiclient(ctx)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
 
     client = _get_client(ctx, apiclient, client_id, **kwargs)
     items = getattr(client, list_name) or []
     if value in items:
         return client.to_dict()
 
+    before = client.to_dict()
     items.append(value)
     setattr(client, list_name, items)
-    return apiclient.issuers_api.replace_client(client.id, client).to_dict()
+    patch = diff_model(before, client.to_dict())
+    if patch is NO_CHANGE:
+        return client.to_dict()
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    return apiclient.issuers_api.patch_client_merge(
+        client.id, patch, **patch_kwargs
+    ).to_dict()
 
 
 def _remove_from_client_list_and_replace(ctx, client_id, list_name, value, **kwargs):
     apiclient = context.get_apiclient(ctx)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
 
     client = _get_client(ctx, apiclient, client_id, **kwargs)
     items = getattr(client, list_name) or []
     if value not in items:
         return client.to_dict()
 
+    before = client.to_dict()
     items.remove(value)
     setattr(client, list_name, items)
-    return apiclient.issuers_api.replace_client(client.id, client).to_dict()
+    patch = diff_model(before, client.to_dict())
+    if patch is NO_CHANGE:
+        return client.to_dict()
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    return apiclient.issuers_api.patch_client_merge(
+        client.id, patch, **patch_kwargs
+    ).to_dict()
 
 
 def add_redirect(ctx, client_id, redirect_url, **kwargs):
@@ -543,7 +582,9 @@ def update_auth_policy(
 ):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy = _get_auth_policy(apiclient, policy_id, kwargs["org_id"])
+    org_id = kwargs.pop("org_id", None)
+    policy = _get_auth_policy(apiclient, policy_id, org_id)
+    before = policy.to_dict()
 
     if supported_mfa_methods:
         policy.spec.supported_mfa_methods = [*supported_mfa_methods]
@@ -572,7 +613,12 @@ def update_auth_policy(
 
     policy.spec.token_policy = token_policy
 
-    return apiclient.issuers_api.replace_policy(policy_id, policy).to_dict()
+    patch = diff_model(before, policy.to_dict())
+    if patch is NO_CHANGE:
+        return policy.to_dict()
+    return apiclient.issuers_api.patch_policy_merge(
+        policy_id, patch, **_org_query_kwargs(org_id)
+    ).to_dict()
 
 
 def _update_lifetime_scopes(policy, to_update: list[tuple[str, str]]):
@@ -659,18 +705,11 @@ def add_auth_policy_rule(ctx, policy_id, action, **kwargs):
 def update_auth_policy_rule(ctx, policy_id, policy_rule_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy_rule = _get_auth_policy_rule(
-        apiclient, policy_id, policy_rule_id, kwargs["org_id"]
-    )
-    policy_rule.spec = build_updated_model(
-        agilicus.PolicyRuleSpec, policy_rule.spec, kwargs
-    )
-
-    for condition in policy_rule.spec.conditions or []:
-        pop_item_if_none(condition)
-
-    return apiclient.issuers_api.replace_policy_rule(
-        policy_id, policy_rule_id, policy_rule
+    org_id = kwargs.pop("org_id", None)
+    spec_patch = {k: v for k, v in kwargs.items() if v is not None}
+    patch = {"spec": spec_patch} if spec_patch else {}
+    return apiclient.issuers_api.patch_policy_rule_merge(
+        policy_id, policy_rule_id, patch, **_org_query_kwargs(org_id)
     ).to_dict()
 
 
@@ -704,10 +743,9 @@ def convert_condition_list_to_dict(conditions):
 def add_auth_policy_condition(ctx, policy_id, policy_rule_id, condition_type, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy_rule = _get_auth_policy_rule(
-        apiclient, policy_id, policy_rule_id, kwargs["org_id"]
-    )
-    kwargs.pop("org_id", None)
+    org_id = kwargs.pop("org_id", None)
+    policy_rule = _get_auth_policy_rule(apiclient, policy_id, policy_rule_id, org_id)
+    before = policy_rule.to_dict()
 
     condition_dict = convert_condition_list_to_dict(policy_rule.spec.conditions)
     index = condition_dict.get(condition_type, None)
@@ -719,8 +757,11 @@ def add_auth_policy_condition(ctx, policy_id, policy_rule_id, condition_type, **
         new_cond = agilicus.PolicyCondition(condition_type=condition_type, **kwargs)
         policy_rule.spec.conditions.append(new_cond)
 
-    return apiclient.issuers_api.replace_policy_rule(
-        policy_id, policy_rule_id, policy_rule
+    patch = diff_model(before, policy_rule.to_dict())
+    if patch is NO_CHANGE:
+        return policy_rule.to_dict()
+    return apiclient.issuers_api.patch_policy_rule_merge(
+        policy_id, policy_rule_id, patch, **_org_query_kwargs(org_id)
     ).to_dict()
 
 
@@ -729,14 +770,17 @@ def delete_auth_policy_condition(
 ):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy_rule = _get_auth_policy_rule(
-        apiclient, policy_id, policy_rule_id, kwargs["org_id"]
-    )
+    org_id = kwargs.pop("org_id", None)
+    policy_rule = _get_auth_policy_rule(apiclient, policy_id, policy_rule_id, org_id)
+    before = policy_rule.to_dict()
     for cond in policy_rule.spec.conditions:
         if cond.condition_type == condition_type:
             policy_rule.spec.conditions.remove(cond)
-            return apiclient.issuers_api.replace_policy_rule(
-                policy_id, policy_rule_id, policy_rule
+            patch = diff_model(before, policy_rule.to_dict())
+            if patch is NO_CHANGE:
+                return policy_rule.to_dict()
+            return apiclient.issuers_api.patch_policy_rule_merge(
+                policy_id, policy_rule_id, patch, org_id=org_id
             ).to_dict()
     return None
 
@@ -744,27 +788,39 @@ def delete_auth_policy_condition(
 def add_auth_policy_group(ctx, policy_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy = _get_auth_policy(apiclient, policy_id, kwargs["org_id"])
+    org_id = kwargs.pop("org_id", None)
+    policy = _get_auth_policy(apiclient, policy_id, org_id)
+    before = policy.to_dict()
     insertion_index = kwargs.pop("insertion_index", None)
     if insertion_index is None or insertion_index < 0:
         insertion_index = len(policy.spec.policy_groups)
-
-    kwargs.pop("org_id")
     group_spec = agilicus.PolicyGroupSpec(**kwargs)
     policy.spec.policy_groups.insert(
         insertion_index, agilicus.PolicyGroup(spec=group_spec)
     )
-    return apiclient.issuers_api.replace_policy(policy_id, policy).to_dict()
+    patch = diff_model(before, policy.to_dict())
+    if patch is NO_CHANGE:
+        return policy.to_dict()
+    return apiclient.issuers_api.patch_policy_merge(
+        policy_id, patch, **_org_query_kwargs(org_id)
+    ).to_dict()
 
 
 def delete_auth_policy_group(ctx, policy_id, policy_group_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    policy = _get_auth_policy(apiclient, policy_id, kwargs["org_id"])
+    org_id = kwargs.pop("org_id", None)
+    policy = _get_auth_policy(apiclient, policy_id, org_id)
+    before = policy.to_dict()
     for group in policy.spec.policy_groups:
         if group.metadata.id == policy_group_id:
             policy.spec.policy_groups.remove(group)
-            return apiclient.issuers_api.replace_policy(policy_id, policy).to_dict()
+            patch = diff_model(before, policy.to_dict())
+            if patch is NO_CHANGE:
+                return policy.to_dict()
+            return apiclient.issuers_api.patch_policy_merge(
+                policy_id, patch, org_id=org_id
+            ).to_dict()
     # ID not found return original object
     return policy.to_dict()
 
@@ -788,6 +844,7 @@ def set_attribute_mapping(
     apiclient = context.get_apiclient(ctx, token)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
     client = _get_client(ctx, apiclient, client_id, **kwargs)
+    before = client.to_dict()
     attributes = client.attributes
     attr = find_object(attributes, "attribute_name", attribute_name)
     if not attr:
@@ -800,7 +857,12 @@ def set_attribute_mapping(
 
     attributes.append(attr)
 
-    return apiclient.issuers_api.replace_client(client.id, client).attributes
+    patch = diff_model(before, client.to_dict())
+    if patch is NO_CHANGE:
+        return client.attributes
+    return apiclient.issuers_api.patch_client_merge(
+        client.id, patch, **_org_query_kwargs(kwargs.get("org_id"))
+    ).attributes
 
 
 def delete_attribute_mapping(
@@ -813,13 +875,19 @@ def delete_attribute_mapping(
     apiclient = context.get_apiclient(ctx, token)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
     client = _get_client(ctx, apiclient, client_id, **kwargs)
+    before = client.to_dict()
     attributes = client.attributes
     attr = find_object(attributes, "attribute_name", attribute_name)
     if not attr:
         return client.attributes
 
     attributes.remove(attr)
-    return apiclient.issuers_api.replace_client(client.id, client).attributes
+    patch = diff_model(before, client.to_dict())
+    if patch is NO_CHANGE:
+        return client.attributes
+    return apiclient.issuers_api.patch_client_merge(
+        client.id, patch, **_org_query_kwargs(kwargs.get("org_id"))
+    ).attributes
 
 
 def format_issuer_upstreams(ctx, info):
@@ -846,12 +914,15 @@ def update_local_upstream(
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.local_auth_upstreams:
         if upstream.name == name and admin_status is not None:
             upstream.admin_status = admin_status
-            return apiclient.issuers_api.replace_issuer(
-                issuer_id, issuer, **kwargs
-            ).to_dict()
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            return _patch_issuer_diff(
+                apiclient, issuer_id, before, issuer, **patch_kwargs
+            )
 
 
 def list_issuer_upstreams(ctx, issuer_id, **kwargs):
@@ -904,13 +975,15 @@ def update_local_auth_upstream(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = kwargs.pop("org_id", None)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    kwargs.pop("org_id", None)
     issuer_obj = _get_issuer(ctx, issuer_id, apiclient, org_id=org_id, **kwargs)
 
     if not issuer_obj:
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer_obj.to_dict()
     for upstream in issuer_obj.local_auth_upstreams:
         if upstream.name == name:
             if upstream_id is not None:
@@ -924,9 +997,11 @@ def update_local_auth_upstream(
                 upstream.auto_create_status = auto_create_status
             if upstream_domain_name is not None:
                 upstream.upstream_domain_name = upstream_domain_name
-            return apiclient.issuers_api.replace_issuer(
-                issuer_id, issuer_obj, **kwargs
-            ).to_dict()
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            return _patch_issuer_diff(
+                apiclient, issuer_id, before, issuer_obj, **patch_kwargs
+            )
     print(f"{name} is not a local authentication upstream")
     return
 
@@ -944,12 +1019,14 @@ def add_local_auth_upstream(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     issuer_obj = _get_issuer(ctx, issuer_id, apiclient, **kwargs)
 
     if not issuer_obj:
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer_obj.to_dict()
     auto_create_status = agilicus.AutoCreateStatus(auto_create_status)
 
     upstream = agilicus.LocalAuthUpstreamIdentityProvider(
@@ -965,9 +1042,9 @@ def add_local_auth_upstream(
     issuer_obj.local_auth_upstreams.append(upstream)
 
     kwargs.pop("org_id", None)
-    return apiclient.issuers_api.replace_issuer(
-        issuer_id, issuer_obj, **kwargs
-    ).to_dict()
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    patch_kwargs.update(kwargs)
+    return _patch_issuer_diff(apiclient, issuer_id, before, issuer_obj, **patch_kwargs)
 
 
 def delete_local_auth_upstream(ctx, issuer_id, name, **kwargs):
@@ -981,10 +1058,13 @@ def delete_local_auth_upstream(ctx, issuer_id, name, **kwargs):
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.local_auth_upstreams:
         if upstream.name == name:
             issuer.local_auth_upstreams.remove(upstream)
-            apiclient.issuers_api.replace_issuer(issuer_id, issuer, **kwargs)
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            _patch_issuer_diff(apiclient, issuer_id, before, issuer, **patch_kwargs)
             return
 
     print(f"{name} is not a local authentication upstream")
@@ -1050,24 +1130,11 @@ def get_upstream_group_mapping(ctx, issuer_id, upstream_group_mapping_id, **kwar
 def update_upstream_group_mapping(ctx, issuer_id, upstream_group_mapping_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    upstream_group_mapping = _get_upstream_group_mapping(
-        apiclient, issuer_id, upstream_group_mapping_id, kwargs["org_id"]
-    )
-
-    upstream_group_mapping.spec.group_mappings = [
-        pop_item_if_none(entry.to_dict())
-        for entry in upstream_group_mapping.spec.group_mappings
-    ]
-    upstream_group_mapping.spec.excluded_groups = [
-        pop_item_if_none(entry.to_dict())
-        for entry in upstream_group_mapping.spec.excluded_groups
-    ]
-
-    upstream_group_mapping.spec = build_updated_model(
-        agilicus.UpstreamGroupMappingSpec, upstream_group_mapping.spec, kwargs
-    )
-    return apiclient.issuers_api.replace_upstream_group_mapping(
-        issuer_id, upstream_group_mapping_id, upstream_group_mapping
+    org_id = kwargs.pop("org_id", None)
+    spec_patch = {k: v for k, v in kwargs.items() if v is not None}
+    patch = {"spec": spec_patch} if spec_patch else {}
+    return apiclient.issuers_api.patch_upstream_group_mapping_merge(
+        issuer_id, upstream_group_mapping_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1090,10 +1157,11 @@ def add_upstream_group_mapping_entry(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_group_mapping(
-        apiclient, issuer_id, upstream_group_mapping_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_group_mapping_id, org_id
     )
-    kwargs.pop("org_id")
+    before = upstream_mapping.to_dict()
 
     model = agilicus.UpstreamGroupMappingEntry(
         upstream_group_name=upstream_group_name,
@@ -1103,8 +1171,11 @@ def add_upstream_group_mapping_entry(
     )
 
     upstream_mapping.spec.group_mappings.append(model)
-    return apiclient.issuers_api.replace_upstream_group_mapping(
-        issuer_id, upstream_group_mapping_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_group_mapping_merge(
+        issuer_id, upstream_group_mapping_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1113,8 +1184,9 @@ def delete_upstream_group_mapping_entry(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_group_mapping(
-        apiclient, issuer_id, upstream_group_mapping_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_group_mapping_id, org_id
     )
 
     value_to_remove = None
@@ -1126,9 +1198,13 @@ def delete_upstream_group_mapping_entry(
     if not value_to_remove:
         return upstream_mapping
 
+    before = upstream_mapping.to_dict()
     upstream_mapping.spec.group_mappings.remove(value_to_remove)
-    return apiclient.issuers_api.replace_upstream_group_mapping(
-        issuer_id, upstream_group_mapping_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_group_mapping_merge(
+        issuer_id, upstream_group_mapping_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1137,18 +1213,22 @@ def add_upstream_excluded_group(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_group_mapping(
-        apiclient, issuer_id, upstream_group_mapping_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_group_mapping_id, org_id
     )
-    kwargs.pop("org_id")
+    before = upstream_mapping.to_dict()
 
     model = agilicus.UpstreamGroupExcludedEntry(
         upstream_group_name=upstream_group_name, **kwargs
     )
 
     upstream_mapping.spec.excluded_groups.append(model)
-    return apiclient.issuers_api.replace_upstream_group_mapping(
-        issuer_id, upstream_group_mapping_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_group_mapping_merge(
+        issuer_id, upstream_group_mapping_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1157,8 +1237,9 @@ def delete_upstream_excluded_group(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_group_mapping(
-        apiclient, issuer_id, upstream_group_mapping_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_group_mapping_id, org_id
     )
 
     value_to_remove = None
@@ -1170,10 +1251,13 @@ def delete_upstream_excluded_group(
     if not value_to_remove:
         return upstream_mapping
 
+    before = upstream_mapping.to_dict()
     upstream_mapping.spec.excluded_groups.remove(value_to_remove)
-
-    return apiclient.issuers_api.replace_upstream_group_mapping(
-        issuer_id, upstream_group_mapping_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_group_mapping_merge(
+        issuer_id, upstream_group_mapping_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1211,13 +1295,15 @@ def update_application_upstream(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = kwargs.pop("org_id", None)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    kwargs.pop("org_id", None)
     issuer_obj = _get_issuer(ctx, issuer_id, apiclient, org_id=org_id, **kwargs)
 
     if not issuer_obj:
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer_obj.to_dict()
     for upstream in issuer_obj.application_upstreams:
         if upstream.name == name:
             upstream = update_attrs_if_not_none(upstream, kwargs)
@@ -1227,7 +1313,10 @@ def update_application_upstream(
             if clear_cookies is not None:
                 upstream.validation.expected_cookies = []
 
-            return apiclient.issuers_api.replace_issuer(issuer_id, issuer_obj).to_dict()
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            return _patch_issuer_diff(
+                apiclient, issuer_id, before, issuer_obj, **patch_kwargs
+            )
     print(f"{name} is not an application upstream")
     return
 
@@ -1243,12 +1332,15 @@ def add_application_upstream(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     issuer_obj = _get_issuer(ctx, issuer_id, apiclient, **kwargs)
 
     if not issuer_obj:
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer_obj.to_dict()
+    kwargs.pop("org_id", None)
     validation = agilicus.ApplicationUpstreamValidation(
         successful_response_code,
         expected_cookies=list(kwargs.pop("expected_cookies", [])),
@@ -1273,7 +1365,8 @@ def add_application_upstream(
 
     issuer_obj.application_upstreams.append(upstream)
 
-    return apiclient.issuers_api.replace_issuer(issuer_id, issuer_obj).to_dict()
+    patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+    return _patch_issuer_diff(apiclient, issuer_id, before, issuer_obj, **patch_kwargs)
 
 
 def delete_application_upstream(ctx, issuer_id, name, **kwargs):
@@ -1287,10 +1380,13 @@ def delete_application_upstream(ctx, issuer_id, name, **kwargs):
         print(f"Cannot find issuer {issuer_id}")
         return
 
+    before = issuer.to_dict()
     for upstream in issuer.application_upstreams:
         if upstream.name == name:
             issuer.application_upstreams.remove(upstream)
-            apiclient.issuers_api.replace_issuer(issuer_id, issuer, **kwargs)
+            patch_kwargs = {"org_id": org_id} if org_id is not None else {}
+            patch_kwargs.update(kwargs)
+            _patch_issuer_diff(apiclient, issuer_id, before, issuer, **patch_kwargs)
             return
 
     print(f"{name} is not an application upstream")
@@ -1347,19 +1443,11 @@ def get_upstream_alias(ctx, issuer_id, upstream_alias_id, **kwargs):
 def update_upstream_alias(ctx, issuer_id, upstream_alias_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    upstream_alias = _get_upstream_alias(
-        apiclient, issuer_id, upstream_alias_id, kwargs["org_id"]
-    )
-
-    upstream_alias.spec.aliases = [
-        pop_item_if_none(entry.to_dict()) for entry in upstream_alias.spec.aliases
-    ]
-
-    upstream_alias.spec = build_updated_model(
-        agilicus.UpstreamAliasSpec, upstream_alias.spec, kwargs
-    )
-    return apiclient.issuers_api.replace_upstream_alias(
-        issuer_id, upstream_alias_id, upstream_alias
+    org_id = kwargs.pop("org_id", None)
+    spec_patch = {k: v for k, v in kwargs.items() if v is not None}
+    patch = {"spec": spec_patch} if spec_patch else {}
+    return apiclient.issuers_api.patch_upstream_alias_merge(
+        issuer_id, upstream_alias_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1380,10 +1468,11 @@ def add_upstream_alias_mapping(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_alias(
-        apiclient, issuer_id, upstream_alias_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_alias_id, org_id
     )
-    kwargs.pop("org_id")
+    before = upstream_mapping.to_dict()
 
     model = agilicus.UpstreamAliasMapping(
         upstream_provider_name=upstream_provider_name,
@@ -1402,8 +1491,11 @@ def add_upstream_alias_mapping(
     if add_new:
         upstream_mapping.spec.aliases.append(model)
 
-    return apiclient.issuers_api.replace_upstream_alias(
-        issuer_id, upstream_alias_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_alias_merge(
+        issuer_id, upstream_alias_id, patch, **_org_query_kwargs(org_id)
     )
 
 
@@ -1412,8 +1504,9 @@ def delete_upstream_alias_mapping(
 ):
     apiclient = context.get_apiclient(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
+    org_id = kwargs.pop("org_id", None)
     upstream_mapping = _get_upstream_alias(
-        apiclient, issuer_id, upstream_alias_id, kwargs["org_id"]
+        apiclient, issuer_id, upstream_alias_id, org_id
     )
 
     value_to_remove = None
@@ -1425,9 +1518,13 @@ def delete_upstream_alias_mapping(
     if not value_to_remove:
         return upstream_mapping
 
+    before = upstream_mapping.to_dict()
     upstream_mapping.spec.aliases.remove(value_to_remove)
-    return apiclient.issuers_api.replace_upstream_alias(
-        issuer_id, upstream_alias_id, upstream_mapping
+    patch = diff_model(before, upstream_mapping.to_dict())
+    if patch is NO_CHANGE:
+        return upstream_mapping
+    return apiclient.issuers_api.patch_upstream_alias_merge(
+        issuer_id, upstream_alias_id, patch, **_org_query_kwargs(org_id)
     )
 
 

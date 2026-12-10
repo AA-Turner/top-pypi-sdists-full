@@ -52,6 +52,12 @@ CREATE_EMBEDDINGS_INDEX_TABLE_SQL = """
 """
 
 
+CREATE_EMBEDDINGS_CRITERIA_INDEX_SQL = """
+    CREATE INDEX IF NOT EXISTS ix_embeddings_criteria
+    ON embeddings (model_name, detector_backend, aligned, l2_normalized, id);
+"""
+
+
 def _decode_embedding(embedding_bytes: bytes) -> List[float]:
     """
     Embeddings are stored as little-endian float64 bytes to keep them lossless.
@@ -100,6 +106,7 @@ class SqliteClient(Database):
         cur = self.conn.cursor()
         try:
             cur.execute(CREATE_EMBEDDINGS_TABLE_SQL)
+            cur.execute(CREATE_EMBEDDINGS_CRITERIA_INDEX_SQL)
             logger.debug("Ensured 'embeddings' table either exists or was created in SQLite.")
 
             cur.execute(CREATE_EMBEDDINGS_INDEX_TABLE_SQL)
@@ -150,6 +157,9 @@ class SqliteClient(Database):
                 ),
             )
             self.conn.commit()
+        except self.sqlite3.Error:
+            self.conn.rollback()
+            raise
         finally:
             cur.close()
 
@@ -222,7 +232,9 @@ class SqliteClient(Database):
         for e in embeddings:
             face = e["face"]
             face_shape = json.dumps(list(face.shape))
-            face_bytes = face.astype(np.float32).tobytes()
+            # SQLite binds contiguous buffers directly. Standard float32 faces
+            # already have this layout, so do not stage a duplicate bytes gallery.
+            face_buffer = np.ascontiguousarray(face, dtype=np.float32)
             face_json = json.dumps(face.tolist())
 
             # the same bytes are stored and hashed
@@ -235,7 +247,7 @@ class SqliteClient(Database):
             values.append(
                 (
                     e["img_name"],
-                    self.sqlite3.Binary(face_bytes),
+                    self.sqlite3.Binary(face_buffer.data),
                     face_shape,
                     e["model_name"],
                     e["detector_backend"],
@@ -264,6 +276,9 @@ class SqliteClient(Database):
             raise DuplicateEntryError(
                 f"Duplicate detected for extracted face and embedding columns in {i}-th batch"
             ) from e
+        except self.sqlite3.Error:
+            self.conn.rollback()
+            raise
         finally:
             cur.close()
 

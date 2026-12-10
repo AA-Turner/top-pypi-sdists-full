@@ -5,7 +5,7 @@
  *
  * Copyright (c) 2026 by the PyGreSQL Development Team
  *
- * Please see the LICENSE.TXT file for specific restrictions.
+ * Please see the LICENSE.txt file for specific restrictions.
  */
 
 /* Shared headers */
@@ -33,13 +33,15 @@ large_str(largeObject *self)
 {
     char str[80];
     snprintf(str, sizeof(str),
-             self->lo_fd >= 0 ? "Opened large object, oid %ld"
-                              : "Closed large object, oid %ld",
-             (long)self->lo_oid);
+             self->lo_fd >= 0 ? "Opened large object, oid %lu"
+                              : "Closed large object, oid %lu",
+             (unsigned long)self->lo_oid);
     return PyUnicode_FromString(str);
 }
 
-/* Check validity of large object. */
+/* Check validity of large object. If a level is given, the connection is
+   also prepared for a command and marked as busy, and the caller must call
+   _conn_end() after the large object function has been executed. */
 static int
 _check_lo_obj(largeObject *self, int level)
 {
@@ -65,6 +67,16 @@ _check_lo_obj(largeObject *self, int level)
         }
     }
 
+    /* the methods (not the attributes) execute commands */
+    if (level) {
+        if (!_conn_begin(self->pgcnx))
+            return 0;
+        if (_conn_prepare_command(self->pgcnx) < 0) {
+            _conn_end(self->pgcnx);
+            return 0;
+        }
+    }
+
     return 1;
 }
 
@@ -81,26 +93,24 @@ large_getattr(largeObject *self, PyObject *nameobj)
     /* associated pg connection object */
     if (!strcmp(name, "pgcnx")) {
         if (_check_lo_obj(self, 0)) {
-            Py_INCREF(self->pgcnx);
-            return (PyObject *)(self->pgcnx);
+            return Py_NewRef(self->pgcnx);
         }
         PyErr_Clear();
-        Py_INCREF(Py_None);
-        return Py_None;
+        Py_RETURN_NONE;
     }
 
     /* large object oid */
     if (!strcmp(name, "oid")) {
         if (_check_lo_obj(self, 0))
-            return PyLong_FromLong((long)self->lo_oid);
+            return PyLong_FromUnsignedLong((unsigned long)self->lo_oid);
         PyErr_Clear();
-        Py_INCREF(Py_None);
-        return Py_None;
+        Py_RETURN_NONE;
     }
 
     /* error (status) message */
     if (!strcmp(name, "error"))
-        return PyUnicode_FromString(PQerrorMessage(self->pgcnx->cnx));
+        return get_decoded_message(PQerrorMessage(self->pgcnx->cnx),
+                                   PQclientEncoding(self->pgcnx->cnx));
 
     /* seeks name in methods (fallback) */
     return PyObject_GenericGetAttr((PyObject *)self, nameobj);
@@ -108,12 +118,20 @@ large_getattr(largeObject *self, PyObject *nameobj)
 
 /* Get the list of large object attributes. */
 static PyObject *
-large_dir(largeObject *self, PyObject *noargs)
+large_dir(largeObject *self, PyObject *Py_UNUSED(noargs))
 {
-    PyObject *attrs;
+    PyObject *attrs, *ret;
 
-    attrs = PyObject_Dir(PyObject_Type((PyObject *)self));
-    PyObject_CallMethod(attrs, "extend", "[sss]", "oid", "pgcnx", "error");
+    /* the type is a borrowed reference, the result of extend() a new one */
+    if (!(attrs = PyObject_Dir((PyObject *)Py_TYPE(self))))
+        return NULL; /* GCOVR_EXCL_LINE: out of memory */
+    ret =
+        PyObject_CallMethod(attrs, "extend", "[sss]", "oid", "pgcnx", "error");
+    if (!ret) {
+        Py_DECREF(attrs);
+        return NULL; /* GCOVR_EXCL_LINE: out of memory */
+    }
+    Py_DECREF(ret);
 
     return attrs;
 }
@@ -141,15 +159,16 @@ large_open(largeObject *self, PyObject *args)
     }
 
     /* opens large object */
-    if ((fd = lo_open(self->pgcnx->cnx, self->lo_oid, mode)) == -1) {
+    fd = lo_open(self->pgcnx->cnx, self->lo_oid, mode);
+    _conn_end(self->pgcnx);
+    if (fd == -1) {
         PyErr_SetString(PyExc_IOError, "Can't open large object");
         return NULL;
     }
     self->lo_fd = fd;
 
     /* no error : returns Py_None */
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Close large object. */
@@ -157,23 +176,29 @@ static char large_close__doc__[] =
     "close() -- close access to large object data";
 
 static PyObject *
-large_close(largeObject *self, PyObject *noargs)
+large_close(largeObject *self, PyObject *Py_UNUSED(noargs))
 {
+    int ret;
+
     /* checks validity */
     if (!_check_lo_obj(self, CHECK_OPEN)) {
         return NULL;
     }
 
     /* closes large object */
-    if (lo_close(self->pgcnx->cnx, self->lo_fd)) {
+    ret = lo_close(self->pgcnx->cnx, self->lo_fd);
+    _conn_end(self->pgcnx);
+    /* the descriptor cannot be used any more even if this failed (e.g.
+       because the transaction has ended), so that the object can be
+       opened again or unlinked */
+    self->lo_fd = -1;
+    if (ret) {
         PyErr_SetString(PyExc_IOError, "Error while closing large object fd");
         return NULL;
     }
-    self->lo_fd = -1;
 
     /* no error : returns Py_None */
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Read from large object. */
@@ -200,19 +225,23 @@ large_read(largeObject *self, PyObject *args)
         return NULL;
     }
 
+    /* allocate buffer */
+    if (!(buffer = PyBytes_FromStringAndSize((char *)NULL, size)))
+        return NULL; /* GCOVR_EXCL_LINE: out of memory */
+
     /* checks validity */
     if (!_check_lo_obj(self, CHECK_OPEN)) {
+        Py_DECREF(buffer);
         return NULL;
     }
 
-    /* allocate buffer and runs read */
-    buffer = PyBytes_FromStringAndSize((char *)NULL, size);
-
-    if ((size = lo_read(self->pgcnx->cnx, self->lo_fd,
-                        PyBytes_AS_STRING((PyBytesObject *)(buffer)),
-                        (size_t)size)) == -1) {
+    /* runs read */
+    size = lo_read(self->pgcnx->cnx, self->lo_fd, PyBytes_AS_STRING(buffer),
+                   (size_t)size);
+    _conn_end(self->pgcnx);
+    if (size == -1) {
         PyErr_SetString(PyExc_IOError, "Error while reading");
-        Py_XDECREF(buffer);
+        Py_DECREF(buffer);
         return NULL;
     }
 
@@ -224,7 +253,7 @@ large_read(largeObject *self, PyObject *args)
 /* Write to large object. */
 static char large_write__doc__[] =
     "write(string) -- write sized string to large object\n\n"
-    "Object must be opened in read mode before calling this method.\n";
+    "Object must be opened in write mode before calling this method.\n";
 
 static PyObject *
 large_write(largeObject *self, PyObject *args)
@@ -246,15 +275,15 @@ large_write(largeObject *self, PyObject *args)
     }
 
     /* sends query */
-    if ((size = lo_write(self->pgcnx->cnx, self->lo_fd, buffer,
-                         (size_t)bufsize)) != bufsize) {
+    size = lo_write(self->pgcnx->cnx, self->lo_fd, buffer, (size_t)bufsize);
+    _conn_end(self->pgcnx);
+    if (size != bufsize) {
         PyErr_SetString(PyExc_IOError, "Buffer truncated during write");
         return NULL;
     }
 
     /* no error : returns Py_None */
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Go to position in large object. */
@@ -272,7 +301,7 @@ large_seek(largeObject *self, PyObject *args)
     /* gets arguments */
     if (!PyArg_ParseTuple(args, "ii", &offset, &whence)) {
         PyErr_SetString(PyExc_TypeError,
-                        "Method lseek() expects two integer arguments");
+                        "Method seek() expects two integer arguments");
         return NULL;
     }
 
@@ -282,8 +311,9 @@ large_seek(largeObject *self, PyObject *args)
     }
 
     /* sends query */
-    if ((ret = lo_lseek(self->pgcnx->cnx, self->lo_fd, offset, whence)) ==
-        -1) {
+    ret = lo_lseek(self->pgcnx->cnx, self->lo_fd, offset, whence);
+    _conn_end(self->pgcnx);
+    if (ret == -1) {
         PyErr_SetString(PyExc_IOError, "Error while moving cursor");
         return NULL;
     }
@@ -298,7 +328,7 @@ static char large_size__doc__[] =
     "The object must be opened before calling this method.\n";
 
 static PyObject *
-large_size(largeObject *self, PyObject *noargs)
+large_size(largeObject *self, PyObject *Py_UNUSED(noargs))
 {
     int start, end;
 
@@ -309,22 +339,29 @@ large_size(largeObject *self, PyObject *noargs)
 
     /* gets current position */
     if ((start = lo_tell(self->pgcnx->cnx, self->lo_fd)) == -1) {
+        _conn_end(self->pgcnx);
         PyErr_SetString(PyExc_IOError, "Error while getting current position");
         return NULL;
     }
 
     /* gets end position */
     if ((end = lo_lseek(self->pgcnx->cnx, self->lo_fd, 0, SEEK_END)) == -1) {
+        /* GCOVR_EXCL_START: lo_tell() has just succeeded */
+        _conn_end(self->pgcnx);
         PyErr_SetString(PyExc_IOError, "Error while getting end position");
         return NULL;
+        /* GCOVR_EXCL_STOP */
     }
 
     /* move back to start position */
-    if ((start = lo_lseek(self->pgcnx->cnx, self->lo_fd, start, SEEK_SET)) ==
-        -1) {
+    start = lo_lseek(self->pgcnx->cnx, self->lo_fd, start, SEEK_SET);
+    _conn_end(self->pgcnx);
+    if (start == -1) {
+        /* GCOVR_EXCL_START: lo_tell() and lo_lseek() have just succeeded */
         PyErr_SetString(PyExc_IOError,
                         "Error while moving back to first position");
         return NULL;
+        /* GCOVR_EXCL_STOP */
     }
 
     /* returns size */
@@ -337,7 +374,7 @@ static char large_tell__doc__[] =
     "The object must be opened before calling this method.\n";
 
 static PyObject *
-large_tell(largeObject *self, PyObject *noargs)
+large_tell(largeObject *self, PyObject *Py_UNUSED(noargs))
 {
     int start;
 
@@ -347,7 +384,9 @@ large_tell(largeObject *self, PyObject *noargs)
     }
 
     /* gets current position */
-    if ((start = lo_tell(self->pgcnx->cnx, self->lo_fd)) == -1) {
+    start = lo_tell(self->pgcnx->cnx, self->lo_fd);
+    _conn_end(self->pgcnx);
+    if (start == -1) {
         PyErr_SetString(PyExc_IOError, "Error while getting position");
         return NULL;
     }
@@ -364,28 +403,31 @@ static char large_export__doc__[] =
 static PyObject *
 large_export(largeObject *self, PyObject *args)
 {
-    char *name;
+    PyObject *name_obj;
+    int ret;
 
-    /* checks validity */
-    if (!_check_lo_obj(self, CHECK_CLOSE)) {
+    /* gets arguments (a local file name, encoded like by os.fsencode) */
+    if (!PyArg_ParseTuple(args, "O&", PyUnicode_FSConverter, &name_obj)) {
         return NULL;
     }
 
-    /* gets arguments */
-    if (!PyArg_ParseTuple(args, "s", &name)) {
-        PyErr_SetString(PyExc_TypeError,
-                        "The method export() takes a filename as argument");
+    /* checks validity */
+    if (!_check_lo_obj(self, CHECK_CLOSE)) {
+        Py_DECREF(name_obj);
         return NULL;
     }
 
     /* runs command */
-    if (lo_export(self->pgcnx->cnx, self->lo_oid, name) != 1) {
+    ret =
+        lo_export(self->pgcnx->cnx, self->lo_oid, PyBytes_AS_STRING(name_obj));
+    _conn_end(self->pgcnx);
+    Py_DECREF(name_obj);
+    if (ret != 1) {
         PyErr_SetString(PyExc_IOError, "Error while exporting large object");
         return NULL;
     }
 
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Delete a large object. */
@@ -394,22 +436,25 @@ static char large_unlink__doc__[] =
     "The object must be closed when calling this method.\n";
 
 static PyObject *
-large_unlink(largeObject *self, PyObject *noargs)
+large_unlink(largeObject *self, PyObject *Py_UNUSED(noargs))
 {
+    int ret;
+
     /* checks validity */
     if (!_check_lo_obj(self, CHECK_CLOSE)) {
         return NULL;
     }
 
     /* deletes the object, invalidate it on success */
-    if (lo_unlink(self->pgcnx->cnx, self->lo_oid) != 1) {
+    ret = lo_unlink(self->pgcnx->cnx, self->lo_oid);
+    _conn_end(self->pgcnx);
+    if (ret != 1) {
         PyErr_SetString(PyExc_IOError, "Error while unlinking large object");
         return NULL;
     }
     self->lo_oid = 0;
 
-    Py_INCREF(Py_None);
-    return Py_None;
+    Py_RETURN_NONE;
 }
 
 /* Large object methods */
@@ -424,39 +469,19 @@ static struct PyMethodDef large_methods[] = {
     {"tell", (PyCFunction)large_tell, METH_NOARGS, large_tell__doc__},
     {"export", (PyCFunction)large_export, METH_VARARGS, large_export__doc__},
     {"unlink", (PyCFunction)large_unlink, METH_NOARGS, large_unlink__doc__},
-    {NULL, NULL}};
+    {NULL, NULL, 0, NULL}};
 
 static char large__doc__[] = "PostgreSQL large object";
 
 /* Large object type definition */
 PyTypeObject largeType = {
-    PyVarObject_HEAD_INIT(NULL, 0) "pg.LargeObject", /* tp_name */
-    sizeof(largeObject),                             /* tp_basicsize */
-    0,                                               /* tp_itemsize */
-
-    /* methods */
-    (destructor)large_dealloc,   /* tp_dealloc */
-    0,                           /* tp_print */
-    0,                           /* tp_getattr */
-    0,                           /* tp_setattr */
-    0,                           /* tp_compare */
-    0,                           /* tp_repr */
-    0,                           /* tp_as_number */
-    0,                           /* tp_as_sequence */
-    0,                           /* tp_as_mapping */
-    0,                           /* tp_hash */
-    0,                           /* tp_call */
-    (reprfunc)large_str,         /* tp_str */
-    (getattrofunc)large_getattr, /* tp_getattro */
-    0,                           /* tp_setattro */
-    0,                           /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT,          /* tp_flags */
-    large__doc__,                /* tp_doc */
-    0,                           /* tp_traverse */
-    0,                           /* tp_clear */
-    0,                           /* tp_richcompare */
-    0,                           /* tp_weaklistoffset */
-    0,                           /* tp_iter */
-    0,                           /* tp_iternext */
-    large_methods,               /* tp_methods */
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "pg.LargeObject",
+    .tp_basicsize = sizeof(largeObject),
+    .tp_dealloc = (destructor)large_dealloc,
+    .tp_str = (reprfunc)large_str,
+    .tp_getattro = (getattrofunc)large_getattr,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = large__doc__,
+    .tp_methods = large_methods,
 };

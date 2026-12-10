@@ -171,7 +171,8 @@ class WriterLeaseMixin:
                 if self.write_epoch is not None:
                     body["write_epoch"] = self.write_epoch
                 if is_end_named:
-                    # A person chose this end (`set_status`): it wins over the end the run's writer sent.
+                    # A person chose this end (`set_status`): sent as the unleased close sends it. The server
+                    # ignores it on an end-only PATCH; this end stands only until a later end PATCH replaces it.
                     body["ended_at_named"] = True
             if summary is not None:
                 body.update(_summary_wire(summary))

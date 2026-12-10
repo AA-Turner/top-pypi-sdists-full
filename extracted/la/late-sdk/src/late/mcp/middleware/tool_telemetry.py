@@ -14,7 +14,7 @@ from fastmcp.exceptions import ValidationError as InvalidArgumentsError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from mcp.types import CallToolRequestParams, TextContent
+from mcp.types import CallToolRequestParams, ReadResourceRequestParams, TextContent
 from pydantic import ValidationError as PydanticValidationError
 
 from late.client.exceptions import LateAPIError, LateRateLimitError
@@ -42,6 +42,13 @@ _ERROR_DETAIL_FIELDS = {
 }
 _MACHINE_CODE = re.compile(r"[A-Za-z0-9_.:-]+")
 _MAX_ERROR_CODE_CHARS = 64
+
+# The profile a call acts on, the only argument value logged: v1 tools take
+# profile_id, v2 tools and call_operation take profileId (call_operation nests
+# it under `arguments`, in its query or in its JSON `body`). Only a 24-hex
+# profile id is kept, so a field holding anything else logs nothing.
+_PROFILE_ID_KEYS = ("profile_id", "profileId")
+_PROFILE_ID = re.compile(r"[0-9a-fA-F]{24}")
 
 _SENTRY_STATUS_BY_OUTCOME = {
     "ok": "ok",
@@ -97,6 +104,29 @@ def _request_fields(arguments: dict[str, Any] | None) -> dict[str, Any]:
     if client:
         fields["client"] = client
     return fields
+
+
+def _profile_id_in(arguments: Any) -> str | None:
+    if not isinstance(arguments, dict):
+        return None
+    for key in _PROFILE_ID_KEYS:
+        value = arguments.get(key)
+        if isinstance(value, str) and _PROFILE_ID.fullmatch(value):
+            return value
+    return None
+
+
+def _profile_fields(arguments: dict[str, Any] | None) -> dict[str, Any]:
+    arguments = arguments or {}
+    operation_arguments = arguments.get("arguments")
+    candidates = [arguments, operation_arguments]
+    if isinstance(operation_arguments, dict):
+        candidates.append(operation_arguments.get("body"))
+    for candidate in candidates:
+        profile_id = _profile_id_in(candidate)
+        if profile_id:
+            return {"profile_id": profile_id}
+    return {}
 
 
 def _is_rejected(result: Any) -> bool:
@@ -158,9 +188,38 @@ def _misuse_fields(arguments: dict[str, Any] | None, exc: Exception) -> dict[str
     return {"misuse": "nested_call_tool" if requested == _CALL_TOOL else "proxied_search_tool"}
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
 class ToolTelemetryMiddleware(Middleware):
     def __init__(self, surface: str) -> None:
         self._surface = surface
+
+    async def on_read_resource(
+        self,
+        context: MiddlewareContext[ReadResourceRequestParams],
+        call_next: CallNext[ReadResourceRequestParams, Any],
+    ) -> Any:
+        outcome = "error"
+        try:
+            result = await super().on_read_resource(context, call_next)
+            outcome = "ok"
+            return result
+        finally:
+            tool_call_logger.info(
+                json.dumps(
+                    {
+                        "event": "mcp_resource_read",
+                        "ts": _now(),
+                        "surface": self._surface,
+                        "uri": str(context.message.uri),
+                        "outcome": outcome,
+                        "caller": _caller_key(),
+                        **_auth_fields(),
+                    }
+                )
+            )
 
     async def on_call_tool(
         self,
@@ -195,6 +254,7 @@ class ToolTelemetryMiddleware(Middleware):
         tool = context.message.name
         caller = _caller_key()
         request = _request_fields(context.message.arguments)
+        profile = _profile_fields(context.message.arguments)
         auth = _auth_fields()
         user_agent = calling_user_agent()
         fields: dict[str, Any] = {"outcome": "ok"}
@@ -265,9 +325,7 @@ class ToolTelemetryMiddleware(Middleware):
                         json.dumps(
                             {
                                 "event": "mcp_tool_call",
-                                "ts": datetime.now(timezone.utc).isoformat(
-                                    timespec="milliseconds"
-                                ),
+                                "ts": _now(),
                                 "surface": self._surface,
                                 "tool": tool,
                                 "via": via,
@@ -277,6 +335,7 @@ class ToolTelemetryMiddleware(Middleware):
                                 "caller": caller,
                                 **({"user_agent": user_agent} if user_agent else {}),
                                 **request,
+                                **profile,
                                 **auth,
                                 **fields,
                             }

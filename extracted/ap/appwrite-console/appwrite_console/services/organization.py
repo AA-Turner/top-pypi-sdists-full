@@ -1861,10 +1861,17 @@ class Organization(Service):
         self,
         transfer_id: str,
         secret: str,
+        name: Optional[str] = None,
         model_type: Type[T] = dict,
     ) -> Project[T]:
         """
-        Claim a project with the transfer ID and secret its owner shared with you. The project moves to your organization, and the transfer can't be used again.
+        Claim a project with the transfer ID and secret its owner shared with you. The project moves to your organization, and the transfer can't be used again. Pass a name to rename the project as you claim it.
+
+        Once claimed, getting the transfer with its secret answers with the status `accepted` instead of an error.
+
+        The project's API keys are deleted, because the previous owner may still hold them. Create new keys for the project once you have claimed it.
+
+        The project's Git connections are removed too, because they act with the previous owner's Git accounts. Its functions and sites keep their active deployments but are disconnected from their repositories. Connect your own Git account to deploy from a repository again.
 
         Parameters
         ----------
@@ -1872,6 +1879,8 @@ class Organization(Service):
             Transfer ID.
         secret : str
             Transfer secret.
+        name : Optional[str]
+            New project name. Leave empty to keep the current name.
         model_type : Type[T], optional
             Pydantic model class for the user-defined data. Defaults to dict for backward compatibility.
 
@@ -1894,6 +1903,8 @@ class Organization(Service):
             raise AppwriteException('Missing required parameter: "secret"')
         api_path = api_path.replace('{transferId}', self._encode_path(transfer_id))
         api_params['secret'] = self._normalize_value(secret)
+        if name is not None:
+            api_params['name'] = self._normalize_value(name)
 
         response = self.client.call(
             'patch',

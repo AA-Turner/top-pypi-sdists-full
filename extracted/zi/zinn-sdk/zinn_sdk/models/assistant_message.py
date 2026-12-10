@@ -8,7 +8,12 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.assistant_message_handoff_reason import AssistantMessageHandoffReason
+from ..models.assistant_message_rating_type_1 import AssistantMessageRatingType1
+from ..models.assistant_message_rating_type_2_type_1 import AssistantMessageRatingType2Type1
+from ..models.assistant_message_rating_type_3_type_1 import AssistantMessageRatingType3Type1
 from ..models.assistant_role import AssistantRole
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="AssistantMessage")
 
@@ -25,7 +30,13 @@ class AssistantMessage:
             answer a reader trusts most.
         needs_human (bool): The model's own statement that it could not answer from what it was given. Recorded from its
             structured output, never inferred from the prose. This is what the "open a ticket" prompt keys on.
+        handoff_reason (AssistantMessageHandoffReason): P2-195: why a person is offered. `cannot_answer`: the model
+            could not answer. `unverified_screen`: the answer is complete but names a screen we could not confirm exists, so
+            a person should check it. Empty when `needs_human` is false and on rows written before this field. The banner
+            wording keys on it.
         created_at (datetime.datetime):
+        rating (AssistantMessageRatingType1 | AssistantMessageRatingType2Type1 | AssistantMessageRatingType3Type1 | None
+            | Unset): The customer's thumbs on this answer.
     """
 
     id: UUID
@@ -33,7 +44,11 @@ class AssistantMessage:
     text: str
     cited_slugs: list[str]
     needs_human: bool
+    handoff_reason: AssistantMessageHandoffReason
     created_at: datetime.datetime
+    rating: (
+        AssistantMessageRatingType1 | AssistantMessageRatingType2Type1 | AssistantMessageRatingType3Type1 | None | Unset
+    ) = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,7 +62,21 @@ class AssistantMessage:
 
         needs_human = self.needs_human
 
+        handoff_reason = self.handoff_reason.value
+
         created_at = self.created_at.isoformat()
+
+        rating: None | str | Unset
+        if isinstance(self.rating, Unset):
+            rating = UNSET
+        elif isinstance(self.rating, AssistantMessageRatingType1):
+            rating = self.rating.value
+        elif isinstance(self.rating, AssistantMessageRatingType2Type1):
+            rating = self.rating.value
+        elif isinstance(self.rating, AssistantMessageRatingType3Type1):
+            rating = self.rating.value
+        else:
+            rating = self.rating
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -58,9 +87,12 @@ class AssistantMessage:
                 "text": text,
                 "cited_slugs": cited_slugs,
                 "needs_human": needs_human,
+                "handoff_reason": handoff_reason,
                 "created_at": created_at,
             }
         )
+        if rating is not UNSET:
+            field_dict["rating"] = rating
 
         return field_dict
 
@@ -77,7 +109,57 @@ class AssistantMessage:
 
         needs_human = d.pop("needs_human")
 
+        handoff_reason = AssistantMessageHandoffReason(d.pop("handoff_reason"))
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        def _parse_rating(
+            data: object,
+        ) -> (
+            AssistantMessageRatingType1
+            | AssistantMessageRatingType2Type1
+            | AssistantMessageRatingType3Type1
+            | None
+            | Unset
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_1 = AssistantMessageRatingType1(data)
+
+                return rating_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_2_type_1 = AssistantMessageRatingType2Type1(data)
+
+                return rating_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                rating_type_3_type_1 = AssistantMessageRatingType3Type1(data)
+
+                return rating_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                AssistantMessageRatingType1
+                | AssistantMessageRatingType2Type1
+                | AssistantMessageRatingType3Type1
+                | None
+                | Unset,
+                data,
+            )
+
+        rating = _parse_rating(d.pop("rating", UNSET))
 
         assistant_message = cls(
             id=id,
@@ -85,7 +167,9 @@ class AssistantMessage:
             text=text,
             cited_slugs=cited_slugs,
             needs_human=needs_human,
+            handoff_reason=handoff_reason,
             created_at=created_at,
+            rating=rating,
         )
 
         assistant_message.additional_properties = d

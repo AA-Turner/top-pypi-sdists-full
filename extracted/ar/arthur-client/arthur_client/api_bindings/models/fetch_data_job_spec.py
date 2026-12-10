@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.connector_pagination_options import ConnectorPaginationOptions
 from arthur_client.api_bindings.models.data_result_filter import DataResultFilter
+from arthur_client.api_bindings.models.trace_view_level import TraceViewLevel
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -37,7 +38,8 @@ class FetchDataJobSpec(BaseModel):
     operation_id: StrictStr = Field(description="The id of the data retrieval operation.")
     data_filters: List[DataResultFilter] = Field(description="Filters to apply to the metrics data.")
     pagination_options: ConnectorPaginationOptions = Field(description="Pagination options to use for fetching data.")
-    __properties: ClassVar[List[str]] = ["job_type", "dataset_id", "available_dataset_id", "start_timestamp", "end_timestamp", "operation_id", "data_filters", "pagination_options"]
+    level: Optional[TraceViewLevel] = Field(default=None, description="Which rows to fetch from a traces dataset: traces, spans, sessions or users.")
+    __properties: ClassVar[List[str]] = ["job_type", "dataset_id", "available_dataset_id", "start_timestamp", "end_timestamp", "operation_id", "data_filters", "pagination_options", "level"]
 
     @field_validator('job_type')
     def job_type_validate_enum(cls, value):
@@ -127,7 +129,8 @@ class FetchDataJobSpec(BaseModel):
             "end_timestamp": obj.get("end_timestamp"),
             "operation_id": obj.get("operation_id"),
             "data_filters": [DataResultFilter.from_dict(_item) for _item in obj["data_filters"]] if obj.get("data_filters") is not None else None,
-            "pagination_options": ConnectorPaginationOptions.from_dict(obj["pagination_options"]) if obj.get("pagination_options") is not None else None
+            "pagination_options": ConnectorPaginationOptions.from_dict(obj["pagination_options"]) if obj.get("pagination_options") is not None else None,
+            "level": obj.get("level")
         })
         return _obj
 

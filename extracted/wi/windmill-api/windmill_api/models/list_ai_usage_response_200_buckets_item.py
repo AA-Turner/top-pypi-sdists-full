@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Type, TypeVar, Union
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.list_ai_usage_response_200_buckets_item_source import ListAiUsageResponse200BucketsItemSource
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ListAiUsageResponse200BucketsItem")
@@ -12,7 +13,9 @@ T = TypeVar("T", bound="ListAiUsageResponse200BucketsItem")
 class ListAiUsageResponse200BucketsItem:
     """
     Attributes:
-        key (str): the grouped dimension's value; empty when grouping by model
+        key (str): the grouped dimension's value (the step, when grouping by agent); empty when grouping by model
+        source (ListAiUsageResponse200BucketsItemSource):
+        agent (str): the saved agent the step ran as, empty for an inline step, when grouping by agent; empty otherwise
         provider (str):
         model (str):
         input_tokens (int):
@@ -24,6 +27,8 @@ class ListAiUsageResponse200BucketsItem:
     """
 
     key: str
+    source: ListAiUsageResponse200BucketsItemSource
+    agent: str
     provider: str
     model: str
     input_tokens: int
@@ -36,6 +41,9 @@ class ListAiUsageResponse200BucketsItem:
 
     def to_dict(self) -> Dict[str, Any]:
         key = self.key
+        source = self.source.value
+
+        agent = self.agent
         provider = self.provider
         model = self.model
         input_tokens = self.input_tokens
@@ -50,6 +58,8 @@ class ListAiUsageResponse200BucketsItem:
         field_dict.update(
             {
                 "key": key,
+                "source": source,
+                "agent": agent,
                 "provider": provider,
                 "model": model,
                 "input_tokens": input_tokens,
@@ -69,6 +79,10 @@ class ListAiUsageResponse200BucketsItem:
         d = src_dict.copy()
         key = d.pop("key")
 
+        source = ListAiUsageResponse200BucketsItemSource(d.pop("source"))
+
+        agent = d.pop("agent")
+
         provider = d.pop("provider")
 
         model = d.pop("model")
@@ -87,6 +101,8 @@ class ListAiUsageResponse200BucketsItem:
 
         list_ai_usage_response_200_buckets_item = cls(
             key=key,
+            source=source,
+            agent=agent,
             provider=provider,
             model=model,
             input_tokens=input_tokens,

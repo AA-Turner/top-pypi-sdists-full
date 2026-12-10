@@ -7,17 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from . import grammar_cli, mcp_tools
+from . import grammar_cli, command_runner
 from .command_grammar import parse_command
-from .command_registry import BY_PATH, CLI_ANY, GRAMMAR, OPERATOR_WRITE, REGISTRY, Former
+from .command_registry import BY_PATH, CLI_ANY, GRAMMAR, OPERATOR_WRITE, REGISTRY
 
 SESSION = ("login", "logout", "whoami", "doctor", "links")
-
-
-def _formers() -> list[Former]:
-    from .grammar import figures, pods, session, system
-
-    return [*session.FORMER, *pods.FORMER, *system.OPERATOR_AND_SESSION_FORMER, *(former for former in figures.FORMER if former.old.startswith("design-system"))]
 
 
 def _wrapped() -> list:
@@ -40,21 +34,10 @@ def run(*args, **options):
     return status, out.getvalue(), err.getvalue()
 
 
-def test_every_removed_word_says_where_it_went_and_every_new_name_exists():
-    formers = _formers()
-    assert len(formers) >= 35
-    for former in formers:
-        status, _, err = run(*former.old.split())
-        assert status == 2, former.old
-        assert re.search(r"is now |is gone|moved to|was removed", err), (former.old, err)
-        for name in former.new:
-            assert tuple(name.split()) in BY_PATH, (former.old, name)
-    status, _, err = run("auth", "status")
-    assert status == 2 and "papyrus whoami --no-renew" in err
-    status, _, err = run("analysis", "run-now", "--profile", "x")
-    assert status == 2 and "'analysis run-now' is now 'system analysis run-profile'." in err
-    status, _, err = run("analysis", "test", "doi-backfill")
-    assert status == 2 and "npm run test:identifier-backfill" in err
+def test_a_removed_word_is_refused_like_any_unknown_word():
+    for line in (("design-system", "push", "./ds"), ("pod", "check", "./notes"), ("analysis", "run-now", "--profile", "x"), ("account", "up"), ("auth", "status")):
+        status, _, err = run(*line)
+        assert status != 0 and "is now" not in err and "was removed" not in err and "moved to" not in err, (line, err)
 
 
 def test_the_session_verbs_are_top_level_words_that_run_ahead_of_the_site_checks():
@@ -152,10 +135,10 @@ def test_the_hosted_papyrus_tool_serves_figures_show_design_system(monkeypatch):
     monkeypatch.setattr(records, "open_records", lambda client=None: object())
     monkeypatch.setattr(design_system_cli, "read_stored", lambda opened, version: stored if version != 9 else None)
     monkeypatch.setattr(design_system_cli, "describe_stored", lambda item: DESIGN)
-    staff = mcp_tools.StaffReads(client=object())
-    result = mcp_tools.run_command(mcp_tools.Principal("staff", "ada", is_operator=False), "figures show-design-system", {}, staff=staff)
+    staff = command_runner.StaffReads(client=object())
+    result = command_runner.run_command(command_runner.Principal("staff", "ada", is_operator=False), "figures show-design-system", {}, staff=staff)
     assert result["designSystem"] == DESIGN and "download-design-system" in result["next"]
-    none = mcp_tools.run_command(mcp_tools.Principal("staff", "ada", is_operator=False), "figures show-design-system", {"version": 9}, staff=staff)
+    none = command_runner.run_command(command_runner.Principal("staff", "ada", is_operator=False), "figures show-design-system", {"version": 9}, staff=staff)
     assert none["designSystem"] is None
 
 
@@ -166,8 +149,8 @@ def test_the_hosted_papyrus_tool_and_the_command_line_both_serve_the_design_syst
     monkeypatch.setattr(records, "open_records", lambda client=None: object())
     monkeypatch.setattr(design_system_cli, "read_stored", lambda opened, version: stored)
     monkeypatch.setattr(design_system_cli, "describe_stored", lambda item: DESIGN)
-    staff = mcp_tools.StaffReads(object())
-    tool = configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "figures show-design-system"}, staff=staff)
+    staff = command_runner.StaffReads(object())
+    tool = configured_tool(command_runner.Principal("staff", "x", is_agent=True), "papyrus", {"command": "figures show-design-system"}, staff=staff)
     assert tool["ok"] is True and tool["result"]["designSystem"] == DESIGN
     status, out, _ = run("figures", "show-design-system", client=object())
     assert status == 0 and out.splitlines() == design_system_cli.show_lines(DESIGN)

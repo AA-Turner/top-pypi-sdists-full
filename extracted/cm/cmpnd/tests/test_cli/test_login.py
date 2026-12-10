@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
-import threading
-import urllib.parse
-import urllib.request
+import sys
 from argparse import Namespace
 from unittest import mock
 
@@ -28,233 +27,366 @@ def config_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-class TestBrowserFlow:
-    def test_captures_code_and_exchanges_for_token(self, config_dir):
-        captured_url: dict[str, str] = {}
-        exchange_calls: list[tuple[str, str]] = []
+ENDPOINT = "http://localhost:3000"
 
-        def fake_open(url: str) -> bool:
-            captured_url["url"] = url
-            parsed = urllib.parse.urlparse(url)
-            params = dict(urllib.parse.parse_qsl(parsed.query))
-            callback = params["callback"]
-            state = params["state"]
 
-            # Simulate the Rails-side redirect back to the loopback — with
-            # an opaque code, not the credential.
-            def hit_callback():
-                final = f"{callback}?state={urllib.parse.quote(state)}&code=test_code_xyz"
-                urllib.request.urlopen(final, timeout=5).read()
+class Server:
+    """Scripted answers for the start and the exchange, over a real httpx client
+    on a MockTransport, so each test asserts what goes on the wire."""
 
-            threading.Thread(target=hit_callback, daemon=True).start()
-            return True
-
-        def fake_exchange(endpoint: str, code: str) -> str:
-            exchange_calls.append((endpoint, code))
-            return "cmpnd_test_token"
-
-        token = login._run_browser_flow(
-            "http://localhost:3000",
-            open_url=fake_open,
-            print_fn=lambda _s: None,
-            timeout_seconds=10,
-            exchange_fn=fake_exchange,
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.start = httpx.Response(
+            201,
+            json={
+                "device_code": "dev_secret",
+                "user_code": "BCDF-GHJK",
+                "verification_uri": "https://platform.example/cli/auth",
+                "verification_uri_complete": "https://platform.example/cli/auth?code=BCDF-GHJK",
+                "expires_in": 600,
+                "interval": 5,
+            },
         )
-        assert token == "cmpnd_test_token"
-        assert captured_url["url"].startswith("http://localhost:3000/cli/auth?")
-        assert exchange_calls == [("http://localhost:3000", "test_code_xyz")]
+        self.polls: list[httpx.Response | Exception] = []
 
-    def test_rejects_mismatched_state(self, config_dir):
-        def fake_open(url: str) -> bool:
-            parsed = urllib.parse.urlparse(url)
-            params = dict(urllib.parse.parse_qsl(parsed.query))
-            callback = params["callback"]
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path == login.START_PATH:
+            return self.start
+        answer = self.polls.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-            def hit_callback():
-                bad = f"{callback}?state=WRONG&code=test_code_xyz"
-                try:
-                    urllib.request.urlopen(bad, timeout=5).read()
-                except Exception:
-                    pass  # 400 is expected
-
-            threading.Thread(target=hit_callback, daemon=True).start()
-            return True
-
-        with pytest.raises(CliError, match="Timed out"):
-            login._run_browser_flow(
-                "http://localhost:3000",
-                open_url=fake_open,
-                print_fn=lambda _s: None,
-                timeout_seconds=2,
-                exchange_fn=lambda _e, _c: "should_not_be_called",
-            )
-
-    def test_timeout_when_callback_never_arrives(self, config_dir):
-        with pytest.raises(CliError, match="Timed out"):
-            login._run_browser_flow(
-                "http://localhost:3000",
-                open_url=lambda _url: True,
-                print_fn=lambda _s: None,
-                timeout_seconds=1,
-                exchange_fn=lambda _e, _c: "unused",
-            )
+    def bodies(self, path: str) -> list[dict[str, object]]:
+        return [json.loads(r.read()) for r in self.requests if r.url.path == path]
 
 
-def _auth_url_params(**flow_kwargs) -> dict[str, str]:
-    """Run the browser flow to the point the URL is opened; return its query."""
-    captured: dict[str, str] = {}
+def pending(code: str = "authorization_pending", interval: int = 5) -> httpx.Response:
+    return httpx.Response(
+        400,
+        headers={"Retry-After": str(interval)},
+        json={"error": "waiting", "error_code": code, "interval": interval, "retryable": True, "retry_after": interval},
+    )
 
-    def fake_open(url: str) -> bool:
-        captured["url"] = url
-        return True
 
-    with pytest.raises(CliError, match="Timed out"):
-        login._run_browser_flow(
-            "http://localhost:3000",
-            open_url=fake_open,
-            print_fn=lambda _s: None,
-            timeout_seconds=0,
-            exchange_fn=lambda _e, _c: "unused",
-            **flow_kwargs,
+def granted() -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "api_key": "ck_minted",
+            "key_name": "CLI: box 2026-12-10",
+            "user": {"id": "u_1", "email": "u@example.com"},
+            "org": {"id": "o_acme", "name": "Acme", "slug": "acme"},
+        },
+    )
+
+
+def refused(status: int, code: str) -> httpx.Response:
+    return httpx.Response(
+        status,
+        json={
+            "error": "no",
+            "error_code": code,
+            "remedy": {"steps": [{"kind": "command", "command": "cmpnd login"}]},
+        },
+    )
+
+
+@pytest.fixture
+def server(monkeypatch):
+    srv = Server()
+    real_new_client = _http.new_client
+    monkeypatch.setattr(
+        _http, "new_client", lambda **kwargs: real_new_client(transport=httpx.MockTransport(srv.handle), **kwargs)
+    )
+    return srv
+
+
+class Clock:
+    """A fake monotonic clock that advances by each sleep."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def run(server: Server, clock: Clock | None = None, **kwargs) -> login.SignedIn:
+    clock = clock or Clock()
+    out = io.StringIO()
+    kwargs.setdefault("stdout", out)
+    return login.run_device_sign_in(ENDPOINT, sleep=clock.sleep, clock=clock, **kwargs)
+
+
+class TestStart:
+    def test_start_names_the_machine_and_sends_the_release_user_agent(self, server, config_dir):
+        server.polls = [granted()]
+        run(server)
+        start = server.requests[0]
+        assert str(start.url) == ENDPOINT + "/api/v1/auth/device-sign-ins"
+        assert start.headers["User-Agent"] == user_agent.user_agent()
+        assert "X-API-Key" not in start.headers
+        assert server.bodies(login.START_PATH) == [{"hostname": mock.ANY}]
+
+    def test_admin_and_org_ride_on_the_start(self, server, config_dir):
+        server.polls = [granted()]
+        run(server, admin=True, org="acme")
+        assert server.bodies(login.START_PATH) == [{"hostname": mock.ANY, "scope_group": "admin", "org": "acme"}]
+
+    def test_a_relative_link_is_completed_with_the_endpoint(self, server, config_dir):
+        body = json.loads(server.start.content)
+        body["verification_uri_complete"] = "/cli/auth?code=BCDF-GHJK"
+        server.start = httpx.Response(201, json=body)
+        server.polls = [granted()]
+        out = io.StringIO()
+        run(server, stdout=out)
+        assert "Link: http://localhost:3000/cli/auth?code=BCDF-GHJK\n" in out.getvalue()
+
+    def test_a_refused_start_names_its_code(self, server, config_dir):
+        server.start = httpx.Response(
+            429,
+            headers={"Retry-After": "600"},
+            json={"error": "too many", "error_code": "device_sign_ins_rate_limited", "retryable": True},
         )
-    return dict(urllib.parse.parse_qsl(urllib.parse.urlparse(captured["url"]).query))
+        with pytest.raises(CliError, match="Could not start the sign-in: too many") as err:
+            run(server)
+        assert err.value.error_code == "device_sign_ins_rate_limited"
 
 
-class TestAdminScope:
-    def test_plain_login_asks_for_no_scope_group(self, config_dir):
-        # The server mints its default key scopes when no scope is sent.
-        assert "scope" not in _auth_url_params()
+class TestPolling:
+    def test_polls_every_interval_until_the_key_arrives(self, server, config_dir):
+        server.polls = [pending(), pending(), granted()]
+        clock = Clock()
+        got = run(server, clock)
+        assert got == login.SignedIn(
+            api_key="ck_minted",
+            key_name="CLI: box 2026-12-10",
+            user_id="u_1",
+            user_email="u@example.com",
+            org_id="o_acme",
+            org_name="Acme",
+            org_slug="acme",
+        )
+        assert clock.sleeps == [5, 5, 5]
+        assert server.bodies(login.EXCHANGE_PATH) == [{"device_code": "dev_secret"}] * 3
 
-    def test_admin_login_asks_for_the_admin_group(self, config_dir):
-        assert _auth_url_params(admin=True)["scope"] == "admin"
+    def test_retry_after_raises_the_interval(self, server, config_dir):
+        server.polls = [pending(interval=12), granted()]
+        clock = Clock()
+        run(server, clock)
+        assert clock.sleeps == [5, 12]
 
-    def test_admin_timeout_names_the_likely_refusal(self, config_dir):
-        # serve refuses a non-admin's --admin request in the browser, so the CLI
-        # sees only a missing callback; the timeout says what that usually means.
-        with pytest.raises(CliError, match="platform admin"):
-            login._run_browser_flow(
-                "http://localhost:3000",
-                open_url=lambda _url: True,
-                print_fn=lambda _s: None,
-                timeout_seconds=0,
-                exchange_fn=lambda _e, _c: "unused",
-                admin=True,
-            )
+    def test_slow_down_adds_five_seconds_at_least(self, server, config_dir):
+        server.polls = [pending("slow_down", interval=5), pending("slow_down", interval=20), granted()]
+        clock = Clock()
+        run(server, clock)
+        assert clock.sleeps == [5, 10, 20]
 
-    def test_parser_accepts_admin_flag(self):
-        parser = argparse.ArgumentParser(prog="cmpnd")
-        login.register(parser.add_subparsers(dest="resource"))
-        assert parser.parse_args(["login", "--admin"]).admin is True
-        assert parser.parse_args(["login"]).admin is False
+    def test_a_server_blip_or_lost_answer_polls_again(self, server, config_dir):
+        server.polls = [
+            httpx.Response(503, headers={"Retry-After": "7"}, json={"error": "busy", "retryable": True}),
+            httpx.ConnectError("reset"),
+            granted(),
+        ]
+        clock = Clock()
+        run(server, clock)
+        assert clock.sleeps == [5, 7, 7]
 
-    def test_handle_login_passes_admin_to_the_browser_flow(self, config_dir):
-        with (
-            mock.patch.object(login, "_run_browser_flow", autospec=True, return_value="cmpnd_admin_key") as flow,
-            mock.patch.object(login, "_verify_and_store", autospec=True, return_value={}),
-        ):
-            login.handle_login(
-                None,
-                Namespace(endpoint="http://localhost:3000", with_token=False, no_browser=True, admin=True),
-            )
-        flow.assert_called_once_with("http://localhost:3000", no_browser=True, admin=True, org=None)
+    @pytest.mark.parametrize(
+        ("status", "code", "message"),
+        [
+            (403, "access_denied", "denied"),
+            (410, "expired_token", "expired"),
+            (404, "device_code_not_found", "no longer waiting"),
+        ],
+    )
+    def test_a_final_refusal_ends_with_its_code_and_remedy(self, server, config_dir, status, code, message):
+        server.polls = [pending(), refused(status, code)]
+        with pytest.raises(CliError, match=message) as err:
+            run(server)
+        assert err.value.error_code == code
+        assert err.value.remedy is not None and str(err.value.remedy.steps[0]) == "cmpnd login"
 
-    def test_admin_and_org_reach_the_browser_flow_together(self, config_dir):
-        with (
-            mock.patch.object(login, "_run_browser_flow", autospec=True, return_value="cmpnd_admin_key") as flow,
-            mock.patch.object(login, "_verify_and_store", autospec=True, return_value={}) as verify,
-        ):
-            login.handle_login(
-                None,
-                Namespace(endpoint="http://localhost:3000", with_token=False, no_browser=True, admin=True, org="acme"),
-            )
-        flow.assert_called_once_with("http://localhost:3000", no_browser=True, admin=True, org="acme")
-        verify.assert_called_once_with("http://localhost:3000", "cmpnd_admin_key", "acme", admin=True)
+    def test_the_client_gives_up_at_the_expiry(self, server, config_dir):
+        body = json.loads(server.start.content)
+        body["expires_in"] = 12
+        server.start = httpx.Response(201, json=body)
+        server.polls = [pending(), pending(), pending()]
+        with pytest.raises(CliError, match="expired") as err:
+            run(server)
+        assert err.value.error_code == "expired_token"
+        assert len(server.bodies(login.EXCHANGE_PATH)) == 2
 
-    def test_admin_with_token_is_refused(self, config_dir, monkeypatch):
-        # A pasted key keeps the scopes it was minted with, so --admin cannot
-        # apply; saying so beats silently storing a key without admin scopes.
+    def test_an_unknown_refusal_stops(self, server, config_dir):
+        blank = {"error": "device_code is blank", "error_code": "device_code_missing"}
+        server.polls = [httpx.Response(400, json=blank)]
+        with pytest.raises(CliError, match="device_code is blank"):
+            run(server)
+
+
+class TestBrowser:
+    def test_a_desktop_terminal_opens_the_link(self, server, config_dir):
+        server.polls = [granted()]
+        opened: list[str] = []
+        tty = mock.create_autospec(io.StringIO, instance=True)
+        tty.isatty.return_value = True
+        run(server, stdout=tty, open_url=lambda u: opened.append(u) or True, environ={"DISPLAY": ":0"})
+        assert opened == ["https://platform.example/cli/auth?code=BCDF-GHJK"]
+
+    def test_no_browser_and_a_pipe_open_nothing(self, server, config_dir):
+        opened: list[str] = []
+        server.polls = [granted(), granted()]
+        tty = mock.create_autospec(io.StringIO, instance=True)
+        tty.isatty.return_value = True
+        run(server, stdout=tty, no_browser=True, open_url=lambda u: opened.append(u) or True, environ={"DISPLAY": ":0"})
+        run(server, stdout=io.StringIO(), open_url=lambda u: opened.append(u) or True, environ={"DISPLAY": ":0"})
+        assert opened == []
+
+    def test_a_headless_terminal_opens_nothing(self, server, config_dir, monkeypatch):
+        monkeypatch.setattr(login.sys, "platform", "linux")
+        server.polls = [granted()]
+        opened: list[str] = []
+        tty = mock.create_autospec(io.StringIO, instance=True)
+        tty.isatty.return_value = True
+        run(server, stdout=tty, open_url=lambda u: opened.append(u) or True, environ={})
+        assert opened == []
+
+
+def login_args(**kwargs) -> Namespace:
+    defaults = {"endpoint": ENDPOINT, "with_token": False, "no_browser": False, "admin": False, "org": None}
+    defaults["json"] = False
+    return Namespace(**{**defaults, **kwargs})
+
+
+class TestHandleDeviceLogin:
+    @pytest.fixture(autouse=True)
+    def no_sleep(self, monkeypatch):
+        monkeypatch.setattr(login.time, "sleep", lambda _s: None)
+
+    def test_text_output_is_stable_lines_and_the_key_is_stored(self, server, config_dir, capsys):
+        server.polls = [pending(), granted()]
+        login.handle_login(None, login_args())
+        out = capsys.readouterr().out.splitlines()
+        assert out[0] == "Link: https://platform.example/cli/auth?code=BCDF-GHJK"
+        assert out[1] == "Code: BCDF-GHJK"
+        assert "Logged in as u@example.com @ Acme" in out
+        assert credentials.load(ENDPOINT) == "ck_minted"
+        assert credentials.active_org(ENDPOINT) == "o_acme"
+
+    def test_json_prints_the_link_first_then_the_result(self, server, config_dir, capsys):
+        server.polls = [pending(), granted()]
+        login.handle_login(None, login_args(json=True))
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert lines[0] == {
+            "status": "pending",
+            "verification_uri_complete": "https://platform.example/cli/auth?code=BCDF-GHJK",
+            "user_code": "BCDF-GHJK",
+            "expires_in": 600,
+            "interval": 5,
+        }
+        assert lines[1]["status"] == "approved"
+        assert lines[1]["org"] == {"id": "o_acme", "name": "Acme", "slug": "acme"}
+        assert lines[1]["user"] == {"id": "u_1", "email": "u@example.com"}
+        assert len(lines) == 2
+        assert credentials.load(ENDPOINT) == "ck_minted"
+
+    def test_json_denial_prints_its_code_and_remedy_and_stores_nothing(self, server, config_dir, capsys):
+        server.polls = [refused(403, "access_denied")]
+        with pytest.raises(CliError) as err:
+            login.handle_login(None, login_args(json=True))
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert lines[-1] == {
+            "status": "failed",
+            "error": str(err.value),
+            "error_code": "access_denied",
+            "remedy": {"steps": [{"kind": "command", "command": "cmpnd login"}]},
+        }
+        assert err.value._cmpnd_json_reported
+        assert credentials.load(ENDPOINT) is None
+
+    def test_json_reports_a_key_that_could_not_be_saved(self, server, config_dir, capsys, monkeypatch):
+        server.polls = [granted()]
+
+        def refuse(*_args, **_kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(credentials, "save", refuse)
+        with pytest.raises(CliError, match="Could not save the API key") as err:
+            login.handle_login(None, login_args(json=True))
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [line["status"] for line in lines] == ["pending", "failed"]
+        assert lines[-1]["error_code"] == "credentials_not_saved"
+        assert lines[-1]["error"] == str(err.value)
+        assert err.value._cmpnd_json_reported
+
+    def test_json_with_token_on_a_terminal_refuses_and_never_prompts(self, config_dir, capsys, monkeypatch):
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        prompt = mock.create_autospec(login.getpass.getpass)
+        monkeypatch.setattr(login.getpass, "getpass", prompt)
+        with pytest.raises(CliError, match="never prompts") as err:
+            login.handle_login(None, login_args(json=True, with_token=True))
+        prompt.assert_not_called()
+        assert json.loads(capsys.readouterr().out) == {
+            "status": "failed",
+            "error": str(err.value),
+            "error_code": "api_key_not_piped",
+        }
+        assert credentials.load(ENDPOINT) is None
+
+    def test_json_with_an_empty_piped_token_prints_the_failure(self, config_dir, capsys, monkeypatch):
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        monkeypatch.setattr("sys.stdin.read", lambda: "\n")
+        with pytest.raises(CliError, match="No API key") as err:
+            login.handle_login(None, login_args(json=True, with_token=True))
+        assert json.loads(capsys.readouterr().out) == {
+            "status": "failed",
+            "error": "No API key provided.",
+            "error_code": "api_key_missing",
+        }
+        assert err.value._cmpnd_json_reported
+
+    def test_json_with_a_piped_token_prints_one_result(self, config_dir, capsys, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_pasted_key\n")
-        with pytest.raises(CliError, match="--admin"):
-            login.handle_login(
-                None,
-                Namespace(endpoint="http://localhost:3000", with_token=True, no_browser=False, admin=True),
-            )
-        assert credentials.load("http://localhost:3000") is None
-
-
-def _me(scopes: list[str]) -> dict[str, object]:
-    return {
-        "user": {"email": "op@example.com"},
-        "organization": {"name": "Ops"},
-        "api_key": {"id": "k_minted", "name": "CLI admin: box", "scopes": scopes},
-    }
-
-
-def _admin_login(config_dir, me: dict[str, object]):
-    """Drive handle_login --admin with the browser flow returning a fresh key and a
-    spec'd ApiClient answering /auth/me with ``me``; returns the client double."""
-    credentials.save("http://localhost:3000", "cmpnd_previous_working_key")
-    client = mock.create_autospec(login.api_client.ApiClient, instance=True)
-    client.get.return_value = me
-    with (
-        mock.patch.object(login, "_run_browser_flow", autospec=True, return_value="cmpnd_fresh_key"),
-        mock.patch.object(login.api_client, "ApiClient", return_value=client),
-    ):
-        login.handle_login(
-            None,
-            Namespace(endpoint="http://localhost:3000", with_token=False, no_browser=True, admin=True),
-        )
-    return client
-
-
-class TestAdminScopesVerified:
-    """serve and the CLI release independently. A serve that predates --admin
-    ignores scope=admin and mints an ordinary key, which /auth/me accepts, so the
-    CLI reads the scopes back before it stores anything."""
-
-    def test_key_with_admin_scopes_is_stored(self, config_dir, capsys):
-        client = _admin_login(config_dir, _me(["traces:read", "admin:orgs:read", "admin:users:read"]))
-        assert credentials.load("http://localhost:3000") == "cmpnd_fresh_key"
-        client.delete.assert_not_called()
-        assert "op@example.com" in capsys.readouterr().out
-
-    def test_key_without_admin_scopes_is_revoked_and_not_stored(self, config_dir):
-        with pytest.raises(CliError, match="does not support cmpnd login --admin") as err:
-            _admin_login(config_dir, _me(["traces:read", "traces:write"]))
-        assert "has been revoked" in str(err.value)
-        assert "serve release that supports admin login" in str(err.value)
-        # The previously stored, working key survives.
-        assert credentials.load("http://localhost:3000") == "cmpnd_previous_working_key"
-
-    def test_minted_key_is_revoked_by_its_own_id(self, config_dir):
         client = mock.create_autospec(login.api_client.ApiClient, instance=True)
-        client.get.return_value = _me(["traces:read"])
-        with (
-            mock.patch.object(login.api_client, "ApiClient", return_value=client),
-            pytest.raises(CliError),
-        ):
-            login._verify_and_store("http://localhost:3000", "cmpnd_fresh_key", admin=True)
-        client.delete.assert_called_once_with("/api/v1/auth/api-keys/k_minted")
+        client.get.return_value = {
+            "user": {"id": "u_1", "email": "u@example.com"},
+            "organization": {"id": "o_acme", "name": "Acme", "slug": "acme"},
+        }
+        with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=client):
+            login.handle_login(None, login_args(json=True, with_token=True))
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "approved"
+        assert out["org"] == {"id": "o_acme", "name": "Acme", "slug": "acme"}
+        assert credentials.load(ENDPOINT) == "cmpnd_pasted_key"
 
-    def test_failed_revoke_says_to_revoke_by_hand(self, config_dir):
-        client = mock.create_autospec(login.api_client.ApiClient, instance=True)
-        client.get.return_value = _me(["traces:read"])
-        client.delete.side_effect = CliError("boom")
-        with (
-            mock.patch.object(login.api_client, "ApiClient", return_value=client),
-            pytest.raises(CliError, match="Revoke the key it minted"),
-        ):
-            login._verify_and_store("http://localhost:3000", "cmpnd_fresh_key", admin=True)
-        assert credentials.load("http://localhost:3000") is None
+    def test_a_denial_exits_non_zero_through_main(self, server, config_dir, capsys, monkeypatch):
+        from cmpnd import cli
 
-    def test_plain_login_does_not_check_scopes(self, config_dir):
-        client = mock.create_autospec(login.api_client.ApiClient, instance=True)
-        client.get.return_value = _me(["traces:read"])
-        with mock.patch.object(login.api_client, "ApiClient", return_value=client):
-            login._verify_and_store("http://localhost:3000", "cmpnd_plain_key")
-        assert credentials.load("http://localhost:3000") == "cmpnd_plain_key"
-        client.delete.assert_not_called()
+        server.polls = [refused(403, "access_denied")]
+        monkeypatch.setattr(sys, "argv", ["cmpnd", "--endpoint", ENDPOINT, "login", "--no-skill"])
+        with pytest.raises(SystemExit) as exit_:
+            cli.main()
+        assert exit_.value.code == 1
+        err = capsys.readouterr().err
+        assert "denied" in err and "cmpnd login" in err
+
+    def test_admin_with_token_is_refused(self, config_dir):
+        with pytest.raises(CliError, match="--admin applies to signing in"):
+            login.handle_login(None, login_args(with_token=True, admin=True))
+
+    def test_parser_accepts_the_flags(self):
+        parser = argparse.ArgumentParser()
+        login.register(parser.add_subparsers())
+        args = parser.parse_args(["login", "--admin", "--org", "acme", "--json", "--no-browser"])
+        assert (args.admin, args.org, args.json, args.no_browser) == (True, "acme", True, True)
 
 
 class TestHandleLogin:
@@ -301,45 +433,6 @@ class TestHandleLogin:
         assert credentials.active_org(ep) == "o_acme"
         assert credentials.load(ep) == "cmpnd_acme"
 
-    def test_org_flag_rides_on_the_approval_url(self, config_dir):
-        opened: list[str] = []
-        with pytest.raises(CliError, match="Timed out"):
-            login._run_browser_flow(
-                "http://localhost:3000",
-                open_url=lambda url: opened.append(url) or True,
-                print_fn=lambda _s: None,
-                timeout_seconds=0,
-                org="acme",
-            )
-        params = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(opened[0]).query))
-        assert params["org"] == "acme"
-
-    def test_no_org_flag_sends_no_org(self, config_dir):
-        opened: list[str] = []
-        with pytest.raises(CliError, match="Timed out"):
-            login._run_browser_flow(
-                "http://localhost:3000",
-                open_url=lambda url: opened.append(url) or True,
-                print_fn=lambda _s: None,
-                timeout_seconds=0,
-            )
-        params = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(opened[0]).query))
-        assert "org" not in params
-
-    def test_org_flag_passes_through_handle_login(self, config_dir):
-        fake_client = mock.MagicMock()
-        fake_client.get.return_value = {"organization": {"id": "o_acme", "name": "Acme", "slug": "acme"}}
-        with (
-            mock.patch.object(login, "_run_browser_flow", return_value="cmpnd_acme") as flow,
-            mock.patch.object(login.api_client, "ApiClient", return_value=fake_client),
-        ):
-            login.handle_login(
-                None,
-                Namespace(endpoint="http://localhost:3000", with_token=False, no_browser=True, org="acme"),
-            )
-        assert flow.call_args.kwargs["org"] == "acme"
-        assert credentials.active_org("http://localhost:3000") == "o_acme"
-
     def test_key_for_another_org_than_requested_is_not_stored(self, config_dir, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_own\n")
@@ -377,67 +470,6 @@ class TestHandleLogin:
                     Namespace(endpoint="http://localhost:3000", with_token=True, no_browser=False),
                 )
         assert credentials.load("http://localhost:3000") is None
-
-
-class TestCodeExchange:
-    """The code exchange goes through the SDK's HTTP client, so serve can count the
-    release that logged in by its ``User-Agent``."""
-
-    @pytest.fixture
-    def sent(self, monkeypatch):
-        requests: list[httpx.Request] = []
-        answers: list[httpx.Response] = []
-
-        def handle(request: httpx.Request) -> httpx.Response:
-            requests.append(request)
-            return answers.pop(0) if answers else httpx.Response(200, json={"api_key": "cmpnd_exchanged"})
-
-        real_new_client = _http.new_client
-
-        def new_client(**kwargs):
-            return real_new_client(transport=httpx.MockTransport(handle), **kwargs)
-
-        monkeypatch.setattr(_http, "new_client", new_client)
-        return requests, answers
-
-    def test_exchange_sends_the_release_user_agent(self, sent):
-        requests, _ = sent
-        token = login._exchange_code("http://localhost:3000/", "code_abc")
-        assert token == "cmpnd_exchanged"
-        assert len(requests) == 1
-        request = requests[0]
-        assert request.method == "POST"
-        assert str(request.url) == "http://localhost:3000/api/v1/auth/cli/exchange"
-        assert request.headers["User-Agent"] == user_agent.user_agent()
-        assert request.headers["User-Agent"].startswith("cmpnd/")
-        assert request.headers["Content-Type"] == "application/json"
-        assert request.headers["Accept"] == "application/json"
-        assert "X-API-Key" not in request.headers
-        assert json.loads(request.read()) == {"code": "code_abc"}
-
-    def test_refused_code_names_the_server_reason(self, sent):
-        _, answers = sent
-        answers.append(httpx.Response(400, json={"error": "code expired or already used"}))
-        with pytest.raises(CliError, match="Failed to exchange login code.*code expired or already used"):
-            login._exchange_code("http://localhost:3000", "stale")
-
-    def test_unreachable_server_is_a_cli_error(self, monkeypatch):
-        real_new_client = _http.new_client
-
-        def refuse(request: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError("connection refused", request=request)
-
-        monkeypatch.setattr(
-            _http, "new_client", lambda **kwargs: real_new_client(transport=httpx.MockTransport(refuse), **kwargs)
-        )
-        with pytest.raises(CliError, match="Failed to exchange login code"):
-            login._exchange_code("http://localhost:3000", "code_abc")
-
-    def test_answer_without_a_key_is_refused(self, sent):
-        _, answers = sent
-        answers.append(httpx.Response(200, json={"something": "else"}))
-        with pytest.raises(CliError, match="did not include an api_key"):
-            login._exchange_code("http://localhost:3000", "code_abc")
 
 
 class TestHandleLogout:

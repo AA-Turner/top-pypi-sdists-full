@@ -229,6 +229,7 @@ COLUMN_EVENT_ID: str
 NODE_TYPE_MODEL: str
 NODE_TYPE_SEED: str
 AUDIT_GATE_METADATA_KEY: str
+FUNCTIONS_NOT_BUILT_KEY: str
 CUSTOM_HOST_RUNTIME_VERSION: str
 CUSTOM_HOST_LAUNCH_MODULE: str
 CUSTOM_RULE_PROJECT_SUBJECT: str
@@ -1869,6 +1870,14 @@ class NodeOutcome:
     NOT_RUN: ClassVar[NodeOutcome]
     KEPT: ClassVar[NodeOutcome]
 
+class SkipOrigin:
+    """Where the skip of a node that does not run started, as its skip event records it."""
+
+    root: str
+    job_key: str | None
+    failed: bool
+    because_of: str | None
+
 class BuildVerdicts:
     """The one decision of whether each node of a build runs, given what its upstream nodes did."""
 
@@ -1878,7 +1887,8 @@ class BuildVerdicts:
         self, key: CompiledObjectKey, outcome: NodeOutcome
     ) -> tuple[CompiledObjectKey, ...]: ...
     def holds(self, key: CompiledObjectKey) -> bool: ...
-    def skip(self, key: CompiledObjectKey) -> tuple[str, str] | None: ...
+    def skip(self, key: CompiledObjectKey) -> tuple[str, str, str] | None: ...
+    def skip_cause(self, id: str) -> SkipOrigin | None: ...
     @staticmethod
     def for_python(graph: PythonNodeGraph) -> BuildVerdicts: ...
     def record_result(self, result: PythonNodeExecutionResult | LoadExecutionResult) -> None: ...
@@ -1896,6 +1906,11 @@ class WriteClaims:
     def waiting(self) -> set[str]: ...
     def wait(self) -> None: ...
     def release(self, node_keys: list[str]) -> None: ...
+
+class UntaggedStatements:
+    """Counts each statement a worker build sends without its tag, when called."""
+
+    def __call__(self) -> None: ...
 
 def declaration_site() -> tuple[str, int] | None: ...
 def build_orchestration_snapshot(
@@ -2040,8 +2055,10 @@ class NativeCompiledProject:
             bool,
             tuple[str | None, str | None],
             tuple[str | None, str | None] | None,
+            tuple[str | None, str | None],
             bool,
             object,
+            str,
         ],
     ) -> list[NativeFunctionInput]: ...
     def record_function_deps(self, deps: list[list[tuple[str, str]]]) -> None: ...
@@ -2057,7 +2074,7 @@ class NativeCompiledProject:
     ) -> tuple[list[CompileSqlTestInput], list[CompileSqlScenarioInput]]: ...
     def attach_audits(
         self, files: list[tuple[object, ...]], settings: dict[str, object]
-    ) -> tuple[list[NativeAuditInput], list[CompilerDiagnostic]]: ...
+    ) -> list[NativeAuditInput]: ...
     def record_audit_scope_deps(self, deps: list[list[tuple[str, str]]]) -> None: ...
     def compiled_audit(self, index: int) -> NativeCompiledAudit: ...
     def graph_builds(self) -> int: ...
@@ -3321,6 +3338,7 @@ class CliNamespace:
     load_sources: bool | None
     reload: bool
     run_tests: bool
+    build_functions: bool
     run_audits: bool
     allow_snapshot_full_refresh: bool
     allow_table_type_downgrade: bool
@@ -5886,6 +5904,7 @@ def build_seed_command_plan(
     scope: PlannerScope,
     relations: PlannerRelationsContext,
     fingerprints: dict[str, Fingerprint] | None = None,
+    column_dialect: str | None = None,
 ) -> PlanOutput: ...
 def read_selected_seed_fingerprints(
     *, reads: WarehouseReads, seeds: tuple[CompiledSeedView, ...]
@@ -6361,6 +6380,7 @@ def origin_reference_names(
     dialect: str | None,
 ) -> dict[str, str] | None: ...
 def with_declared_columns_hash(*, metadata_json: str, declared_columns_hash: str) -> str: ...
+def without_comments_hash(metadata_json: str) -> str: ...
 def without_declared_columns_hash(metadata_json: str) -> str: ...
 def model_definition_hash(*, model_name: str, query_sql: str, dialect: str | None) -> str: ...
 def baselined_model_definition_hash(
@@ -6752,6 +6772,7 @@ class BuildCommandRequest(NativeRecord):
     debug: bool
     cli_vars: dict[str, object] | None
     run_tests: bool
+    build_functions: bool
     run_audits: bool
     ignore_audit_failures: bool | None
     manifest: bool
@@ -6760,6 +6781,7 @@ class BuildCommandRequest(NativeRecord):
     event_output_path: Path | None
     no_cache: bool
     max_microbatches: int | None
+    query_tag: str | None
     selection_diagnostics: bool
     selector_files: tuple[SelectorFileSummary, ...]
     test_timeout: str | None
@@ -6799,6 +6821,7 @@ class BuildCommandRequest(NativeRecord):
         debug: bool = False,
         cli_vars: dict[str, object] | None = None,
         run_tests: bool = True,
+        build_functions: bool = True,
         run_audits: bool = True,
         ignore_audit_failures: bool | None = None,
         manifest: bool = False,
@@ -6807,6 +6830,7 @@ class BuildCommandRequest(NativeRecord):
         event_output_path: Path | None = None,
         no_cache: bool = False,
         max_microbatches: int | None = None,
+        query_tag: str | None = None,
         selection_diagnostics: bool = False,
         selector_files: tuple[SelectorFileSummary, ...] = (),
         test_timeout: str | None = None,
@@ -10379,9 +10403,12 @@ class CompilePipelineOptions(NativeRecord):
     verbose: bool
     max_microbatches: int | None
     concurrency: int | None
+    query_tag: str | None
     selection_diagnostics: bool
     plan_sql_tests: bool
     configured_run_tests: tuple[str, bool] | None
+    configured_build_functions: tuple[str, bool] | None
+    build_functions: bool
     record_migration_fingerprints: bool
     accepts_unit_test_selectors: bool
     sql_test_selection: SqlTestSelection
@@ -10411,9 +10438,12 @@ class CompilePipelineOptions(NativeRecord):
         verbose: bool = ...,
         max_microbatches: int | None = ...,
         concurrency: int | None = ...,
+        query_tag: str | None = ...,
         selection_diagnostics: bool = ...,
         plan_sql_tests: bool = ...,
         configured_run_tests: tuple[str, bool] | None = ...,
+        configured_build_functions: tuple[str, bool] | None = ...,
+        build_functions: bool = ...,
         record_migration_fingerprints: bool = ...,
         accepts_unit_test_selectors: bool = ...,
         sql_test_selection: SqlTestSelection = ...,
@@ -10626,6 +10656,7 @@ class PlannerSelection(NativeRecord):
     exclude: tuple[str, ...]
     selected_keys: frozenset[CompiledObjectKey] | None
     python_read_source_names: frozenset[str]
+    unbuilt_functions: frozenset[CompiledObjectKey]
     sql_test_selection: SqlTestSelection
     def __init__(
         self,
@@ -10633,6 +10664,7 @@ class PlannerSelection(NativeRecord):
         exclude: tuple[str, ...] = ...,
         selected_keys: frozenset[CompiledObjectKey] | None = ...,
         python_read_source_names: frozenset[str] = ...,
+        unbuilt_functions: frozenset[CompiledObjectKey] = ...,
         sql_test_selection: SqlTestSelection = ...,
     ) -> None: ...
 
@@ -12150,6 +12182,7 @@ class TargetConfig(NativeRecord):
     catalog_connection: str | None
     ignore_audit_failures: bool | None
     run_tests: bool | None
+    build_functions: bool | None
     plan_from: str | None
     pause_dynamic: bool | None
     env_file: str | None
@@ -12185,6 +12218,7 @@ class TargetConfig(NativeRecord):
         catalog_connection: str | None = ...,
         ignore_audit_failures: bool | None = ...,
         run_tests: bool | None = ...,
+        build_functions: bool | None = ...,
         plan_from: str | None = ...,
         pause_dynamic: bool | None = ...,
         env_file: str | None = ...,
@@ -12223,6 +12257,7 @@ class LocalTargetConfig(NativeRecord):
     catalog_connection: str | None
     ignore_audit_failures: bool | None
     run_tests: bool | None
+    build_functions: bool | None
     plan_from: str | None
     pause_dynamic: bool | None
     env_file: str | None
@@ -12259,6 +12294,7 @@ class LocalTargetConfig(NativeRecord):
         catalog_connection: str | None = ...,
         ignore_audit_failures: bool | None = ...,
         run_tests: bool | None = ...,
+        build_functions: bool | None = ...,
         plan_from: str | None = ...,
         pause_dynamic: bool | None = ...,
         env_file: str | None = ...,
@@ -12289,9 +12325,11 @@ class SettingsConfig(NativeRecord):
     allow_warehouse_round_trips: bool
     ignore_audit_failures: bool
     run_tests: bool | None
+    build_functions: bool | None
     record_run_host: bool
     test_run_on: str
     scenario_run_on: str
+    warehouse_comments: bool
     def __init__(
         self,
         sql_analysis: bool = ...,
@@ -12315,9 +12353,11 @@ class SettingsConfig(NativeRecord):
         allow_warehouse_round_trips: bool = ...,
         ignore_audit_failures: bool = ...,
         run_tests: bool | None = ...,
+        build_functions: bool | None = ...,
         record_run_host: bool = ...,
         test_run_on: str = ...,
         scenario_run_on: str = ...,
+        warehouse_comments: bool = ...,
     ) -> None: ...
     @property
     def sql_validation(self) -> bool: ...
@@ -14239,6 +14279,11 @@ class ModelPlanEntry(NativeRecord):
     unique_key: tuple[str, ...]
     replace_key: tuple[str, ...]
     merge_exclude_columns: tuple[str, ...]
+    declared_primary_key: tuple[str, ...]
+    declared_foreign_keys: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...]
+    table_comment: str | None
+    column_comments: tuple[tuple[str, str | None], ...]
+    comments_changed: bool
     snapshot_strategy: str | None
     updated_at_column: str | None
     check_columns: tuple[str, ...]
@@ -14337,6 +14382,11 @@ class ModelPlanEntry(NativeRecord):
         unique_key: tuple[str, ...] = ...,
         replace_key: tuple[str, ...] = ...,
         merge_exclude_columns: tuple[str, ...] = ...,
+        declared_primary_key: tuple[str, ...] = ...,
+        declared_foreign_keys: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...] = ...,
+        table_comment: str | None = ...,
+        column_comments: tuple[tuple[str, str | None], ...] = ...,
+        comments_changed: bool = ...,
         snapshot_strategy: str | None = ...,
         updated_at_column: str | None = ...,
         check_columns: tuple[str, ...] = ...,
@@ -14418,6 +14468,8 @@ class SeedPlanEntry(NativeRecord):
     fingerprint_metadata_json: str
     action: PlanAction
     reason: PlanReason
+    table_comment: str | None
+    column_comments: tuple[tuple[str, str | None], ...]
     def __init__(
         self,
         key: CompiledObjectKey,
@@ -14431,6 +14483,8 @@ class SeedPlanEntry(NativeRecord):
         fingerprint_metadata_json: str = ...,
         action: PlanAction = ...,
         reason: PlanReason = ...,
+        table_comment: str | None = ...,
+        column_comments: tuple[tuple[str, str | None], ...] = ...,
     ) -> None: ...
 
 class LoadPlanEntry(NativeRecord):
@@ -14864,8 +14918,14 @@ class CompileInputError(ValueError):
     code: str
     message: str
     help: str | None
+    location: SourceLocation | None
     def __init__(
-        self, message: str, *, code: str | None = None, help: str | None = None
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        help: str | None = None,
+        location: SourceLocation | None = None,
     ) -> None: ...
 
 class SqlTestReferenceError(CompileInputError):
@@ -15557,6 +15617,7 @@ class CompilePipelineResult(NativeRecord):
     job_limits: dict[str, int]
     node_jobs: dict[CompiledObjectKey, tuple[str, ...]]
     node_warehouses: dict[CompiledObjectKey, str]
+    node_query_tags: dict[CompiledObjectKey, str]
     python_node_warehouses: dict[str, str]
     compile_seconds: float | None
     planning_seconds: float | None
@@ -15570,6 +15631,7 @@ class CompilePipelineResult(NativeRecord):
         job_limits: dict[str, int] = ...,
         node_jobs: dict[CompiledObjectKey, tuple[str, ...]] = ...,
         node_warehouses: dict[CompiledObjectKey, str] = ...,
+        node_query_tags: dict[CompiledObjectKey, str] = ...,
         python_node_warehouses: dict[str, str] = ...,
         compile_seconds: float | None = ...,
         planning_seconds: float | None = ...,

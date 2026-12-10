@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: vercel-sandbox
-Version: 1.3.0
+Version: 1.4.0
 Summary: Python SDK for Vercel Sandbox
 License-Expression: MIT
 License-File: LICENSE
@@ -9,9 +9,9 @@ Requires-Dist: anyio<5,>=4.11.0
 Requires-Dist: cbor2<7,>=6.0
 Requires-Dist: httpx2[ws]>=2
 Requires-Dist: pydantic<3,>=2.7.0
-Requires-Dist: vercel-drives<0.3.0,>=0.2.0
+Requires-Dist: vercel-drives<0.3.0,>=0.2.1
 Requires-Dist: vercel-internal-core<0.4.0,>=0.3.2
-Requires-Dist: vercel-oidc>=0.12.0
+Requires-Dist: vercel-oidc>=0.13.0
 Description-Content-Type: text/markdown
 
 # Vercel Sandbox Python SDK
@@ -52,6 +52,10 @@ both APIs. The former `Process`, `SyncProcess`, `CompletedProcess`,
 remain aliases of the corresponding command classes. `run_process()`,
 `create_process()`, `get_process()`, and `query_processes()` remain available
 as deprecated wrappers and emit `DeprecationWarning`.
+
+If your team has managed AI Gateway credentials enabled, pass
+`credentials=sandbox.SandboxManagedCredentials(ai_gateway=True)` to `create_sandbox()`.
+You can also set `npm=True` on the same credentials object.
 
 To attach a sandbox to a Secure Compute private network, pass its connect
 network ID at creation:

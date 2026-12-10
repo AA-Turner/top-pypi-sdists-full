@@ -75,7 +75,7 @@ INLINE_READS = (
 #: agent to `No such command`.
 INLINE_READS_OLD_CLI = (
     "This session has no Probe MCP tools, and this machine's `probe` CLI is too old to read Probe "
-    "here: update it (`npx -y probe-research update --json`)."
+    f"here: update it (`{AGENT_COMMAND} update --json`)."
 )
 
 

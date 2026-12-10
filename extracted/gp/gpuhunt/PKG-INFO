@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: gpuhunt
-Version: 0.1.38
+Version: 0.1.39
 Summary: A catalog of GPU pricing for different cloud providers
 Author: dstack GmbH
 Project-URL: GitHub, https://github.com/dstackai/gpuhunt
@@ -9,7 +9,7 @@ Keywords: gpu,cloud,pricing
 Classifier: Programming Language :: Python :: 3
 Classifier: License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests
@@ -35,10 +35,10 @@ Provides-Extra: all
 Requires-Dist: gpuhunt[aws,azure,gcp,nebius,oci,verda]; extra == "all"
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
-Requires-Dist: pytest~=7.0; extra == "dev"
+Requires-Dist: pytest~=9.2; extra == "dev"
 Requires-Dist: pytest-mock; extra == "dev"
-Requires-Dist: pyright==1.1.403; extra == "dev"
-Requires-Dist: ruff==0.5.3; extra == "dev"
+Requires-Dist: ty==1.1.0; extra == "dev"
+Requires-Dist: ruff==0.17.6; extra == "dev"
 Requires-Dist: requests-mock; extra == "dev"
 Dynamic: license-file
 

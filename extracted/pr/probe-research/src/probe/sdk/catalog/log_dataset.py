@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 from .. import errors
 from .vocab import HashMode
+from ..guard import iter_callers
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..client.client import Client
@@ -65,7 +66,10 @@ def upload_preview(send: Any, prepared: Prepared, dataset_file_id: str) -> bool:
         try:
             with os.fdopen(handle, "wb") as out:
                 out.write(data)
-            send(f"{PREVIEW_PREFIX}{dataset_file_id}{ext}", tmp, {"preview_of": dataset_file_id})
+            from probe.sdk.guard import raise_to_caller
+
+            with raise_to_caller("a dataset preview"):  # a failure says no preview was uploaded, below
+                send(f"{PREVIEW_PREFIX}{dataset_file_id}{ext}", tmp, {"preview_of": dataset_file_id})
         finally:
             try:
                 os.unlink(tmp)
@@ -150,7 +154,7 @@ def _log_dataset(
     parts = composition_parts(composition) if composition else None
     # A registration naming a moving ref is never queued: a replay would resolve it later (D17). A moving
     # dataset part queues: the body's `event_at` has the server read it as of now (T9.22).
-    sources = list(sources or ())
+    sources = list(iter_callers(sources or ()))  # what the caller's iterator raises reaches it (D32)
     refs = [*(p["target"] for p in parts or ()), *sources]
     queue = all(can_queue_ref(ref) for ref in refs)
     if catalog_available(client) is False:

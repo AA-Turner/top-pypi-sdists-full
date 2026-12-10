@@ -46,6 +46,7 @@ from .app_server.session.models import (
     SessionId,
     SessionModel,
     SessionStatus,
+    SessionUsageUpdatedEvent,
     Termination,
     TextContentBlock,
     ToolCallId,
@@ -67,6 +68,7 @@ SESSION_V1_CALLBACK_EVENT_TASK_TYPE = "vibe_agents.session_event.v1.callback"
 SESSION_V1_PROMPT_SUGGESTION_TASK_TYPE = "vibe_agents.session_event.v1.prompt_suggestion"
 SESSION_V1_ARTIFACT_TASK_TYPE = "vibe_agents.session_event.v1.artifact"
 SESSION_V1_TOOL_CALL_ARGUMENTS_TASK_TYPE = "vibe_agents.session_event.v1.tool_call_arguments"
+SESSION_V1_UNINDEXED_EVENT_TASK_TYPE = "vibe_agents.session_event.v1.unindexed"
 
 
 class WorkflowHistoryEntryMetadata(BaseModel):
@@ -383,6 +385,24 @@ class WorkflowSessionV1ToolCallArgumentsTaskState(BaseModel):
     json_fragment: str = Field(alias="json")
 
 
+# The Session API events that take no history index and travel on the unindexed task type. Its
+# next member makes it a discriminated union on `type`, as the turn and callback events are.
+type WorkflowSessionV1UnindexedEvent = SessionUsageUpdatedEvent
+
+
+class WorkflowSessionV1UnindexedEventTaskState(BaseModel):
+    """One Session API event that takes no history index, carried on the unindexed task type.
+
+    The event goes out as the Session API serves it. A reader reads its ``type`` first and
+    ignores one it does not know. Every event on this task type holds no conversation content,
+    so an encrypted Session publishes it unsealed: an event that holds content does not belong
+    here. It carries no Session id: a reader knows the Session from the Workflow that published the
+    task. Experimental, as its events.
+    """
+
+    event: WorkflowSessionV1UnindexedEvent
+
+
 class WorkflowSessionV1StatusTaskState(BaseModel):
     """One session status transition carried on the Session v1 status task type."""
 
@@ -409,6 +429,7 @@ __all__ = [
     "SESSION_V1_STATUS_EVENT_TASK_TYPE",
     "SESSION_V1_TOOL_CALL_ARGUMENTS_TASK_TYPE",
     "SESSION_V1_TURN_EVENT_TASK_TYPE",
+    "SESSION_V1_UNINDEXED_EVENT_TASK_TYPE",
     "AnsweredCallbackOutcome",
     "AudioContentBlock",
     "AuthCallback",
@@ -446,6 +467,7 @@ __all__ = [
     "SessionId",
     "SessionModel",
     "SessionStatus",
+    "SessionUsageUpdatedEvent",
     "Termination",
     "TextContentBlock",
     "ToolCallId",
@@ -486,6 +508,8 @@ __all__ = [
     "WorkflowSessionV1ToolCallArgumentsTaskState",
     "WorkflowSessionV1TurnEvent",
     "WorkflowSessionV1TurnTaskState",
+    "WorkflowSessionV1UnindexedEvent",
+    "WorkflowSessionV1UnindexedEventTaskState",
     "WorkflowToolCallHistoryEntry",
     "WorkflowToolResultHistoryEntry",
     "WorkflowTurnStartedEvent",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 import errno
 import json
 import math
@@ -28,7 +29,9 @@ from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk import errors
 from probe.sdk.agent_session import queued_event_at, queued_session, run_write_origin
 from probe.sdk.artifact.anchors import Anchor
+from probe.sdk.delivery.journal.artifact_names.artifact_names import refuse_unsendable_name
 from probe.sdk.delivery.journal.contract import is_plain_name
+from probe.sdk.delivery.ops.ops import TYPED_REF_KEY
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from probe.sdk.values import unstorable
@@ -48,6 +51,20 @@ _ASKED_FOR: set[tuple[str, str]] = set()
 #: lock that came free again gets the full bound back.
 APPEND_LOCK_RETRY_SECONDS = 0.25
 APPEND_LOCK_BUSY_WINDOW_SECONDS = 60.0
+
+
+#: The run ref a person typed, for `set_typed_ref`.
+_typed_ref: ContextVar[str | None] = ContextVar("probe_typed_run_ref", default=None)
+
+
+@contextmanager
+def set_typed_ref(ref: str) -> Iterator[None]:
+    """Ops queued inside carry ``ref`` as `TYPED_REF_KEY` when they are filed under another ref."""
+    token = _typed_ref.set(ref)
+    try:
+        yield
+    finally:
+        _typed_ref.reset(token)
 
 
 def append_lock_timeout() -> float | None:
@@ -75,6 +92,25 @@ def _refuse_after_removal() -> None:
     again, so its state folder stays gone. An OSError, as a broken queue's: callers drop and count it."""
     if removal.was_removed():
         raise OSError(errno.ENOENT, "Probe was uninstalled from this computer; nothing more is queued")
+
+
+#: Set while this thread imports the old spool (`import_spool`): a write it makes must not start a second import.
+_importing_spool: ContextVar[bool] = ContextVar("importing_spool", default=False)
+
+
+def _prepare_http_body(method: str, path: str, body: dict | None) -> tuple[dict | None, str | None] | None:
+    """``body`` as `Client.write` prepares it (review of #2053: the hardware rail and other direct appends reach the
+    queue unprepared), and its NUL refusal or None; None when nothing is left to queue (every point unstorable)."""
+    body = unstorable.normalize_json(body)
+    body, unstorable_reasons = unstorable.drop_unstorable_points(method, path, body)
+    if unstorable_reasons and not body.get("points"):
+        return None
+    try:
+        unstorable.validate_nuls(body, path=path, method=method)
+    except errors.ValidationError as exc:
+        return body, str(exc)
+    # scanning disabled: body = scrub_body(body)
+    return body, None
 
 
 class AppendMixin:
@@ -221,6 +257,9 @@ class AppendMixin:
         origin = run_write_origin(session)
         if origin:
             op["write_origin"] = origin
+        typed = _typed_ref.get()
+        if typed is not None and typed != run_ref:
+            op[TYPED_REF_KEY] = typed
         return op
 
     def _is_another_runs_path(self, path: str) -> bool:
@@ -486,17 +525,11 @@ class AppendMixin:
         path = routes.unplaced_experiment_path(path)
 
         if not _prepared:
-            body = unstorable.normalize_json(body)
-            # The same door as `Client.write` (review of #2053): the hardware rail and other
-            # direct appends reach the queue here.
-            body, unstorable_reasons = unstorable.drop_unstorable_points(method, path, body)
-            if unstorable_reasons and not body.get("points"):
+            prepared = _prepare_http_body(method, path, body)
+            if prepared is None:
                 return ""
-            try:
-                unstorable.validate_nuls(body, path=path, method=method)
-            except errors.ValidationError as exc:
-                validation_error = str(exc)
-            # scanning disabled: body = scrub_body(body)
+            body, validation_error = prepared[0], prepared[1] or validation_error
+        refuse_unsendable_name({"method": method, "path": path, "body": body})  # an artifact name Probe refuses (T2)
         if validation_error is not None and correlation is not None:
             raise errors.ValidationError(validation_error, status=422)
         if correlation is not None:
@@ -532,6 +565,27 @@ class AppendMixin:
                 return self._publish_receipt_op(correlation, request, op)["op_id"]
         if self.receipt_enabled:
             raise ValueError("delivery-v1 requires an explicit correlation")
+        op = self._build_http_op(method, path, body, run_ref=run_ref, validation_error=validation_error, sent=sent,
+                                 after=after, lane=lane, page_checkout=page_checkout, is_blocking=blocking,
+                                 is_best_effort=best_effort, tag=tag, is_admitted=admitted)
+        # The `log()` path: one fsync, of the op file (`_append_locked`), and a bounded wait for the
+        # append lock. An admitted op (a run's terminal status, once per run) keeps every fsync
+        # and waits for the lock however long it takes.
+        if admitted:
+            return self._append(op, admitted=True, sync=SYNC_FULL)
+        if should_wait_for_lock:
+            return self._append(op, sync=SYNC_FULL)
+        return self._append_or_park(op, on_late_drop)
+
+    def _build_http_op(
+        self, method: str, path: str, body: dict | None, *, run_ref: str | None = None,
+        validation_error: str | None = None, sent: SentWrite | None = None, after: dict | None = None,
+        lane: str | None = None, page_checkout: dict | None = None, is_blocking: bool = True,
+        is_best_effort: bool = False, tag: str | None = None, is_admitted: bool = False,
+    ) -> dict:
+        """`append_http`'s op for a placed ``path`` and a prepared ``body``, not queued yet: its kind and key, and its
+        binding to a queued create its slug names. The old spool's refused write is built here too, for `failed/`
+        (`set_aside_unsendable`). Raises what a refused slug raises (`refuse_refused_slugs`)."""
         # An unknown kind makes older drainers refuse this too; a new field on kind=http would be
         # ignored and could upload a scrubbed identity alias.
         kind = "rejected_http" if validation_error is not None else "http"
@@ -578,24 +632,17 @@ class AppendMixin:
             op[FIRST_SENT_KEY] = sent.sent_at
         if validation_error is not None:
             op["validation_error"] = validation_error
-        if not blocking:
+        if not is_blocking:
             op["blocking"] = False
-        if best_effort:
+        if is_best_effort:
             op["best_effort"] = True
         if tag is not None:
             op["tag"] = tag
-        if not admitted and validation_error is None:
+        if not is_admitted and validation_error is None:
             # The writer's collect window (plan T2): a drainer may hold this run's telemetry
             # until then and send it in one POST. Optional on disk: older drainers send at once.
             stamp_send_after(op, cap=self.window_cap)
-        # The `log()` path: one fsync, of the op file (`_append_locked`), and a bounded wait for the
-        # append lock. An admitted op (a run's terminal status, once per run) keeps every fsync
-        # and waits for the lock however long it takes.
-        if admitted:
-            return self._append(op, admitted=True, sync=SYNC_FULL)
-        if should_wait_for_lock:
-            return self._append(op, sync=SYNC_FULL)
-        return self._append_or_park(op, on_late_drop)
+        return op
 
     def _ask_worker_for(self, kind: str) -> None:
         """Once per journal and process: a live worker from before ``kind`` is asked to step aside after its
@@ -817,12 +864,17 @@ class AppendMixin:
         """Fold a surviving pre-journal spool into the journal, in order. The spool's two-file
         protocol is honored by reading inflight first, the order ``Spool.flush`` would replay.
         Records import with the CURRENT context pin (the spool never recorded one) and the spool
-        files are removed, so this runs once per machine, ever.
+        files are removed, so this runs once per machine, ever. A record naming an artifact Probe
+        refuses is kept as a dead letter (`set_aside_unsendable`), not imported.
         """
         from ..spool import Spool
 
         spool = spool or Spool()
         if not (spool.file.exists() or spool.inflight_file.exists()):
+            return 0
+        if _importing_spool.get():
+            # Re-entered by a write below, through a fresh Journal's `_ensure_layout` (`live_worker_kinds`): waiting for
+            # the spool lock this import holds would wait forever (flock is not reentrant across handles).
             return 0
         if self.context is None:
             # Stamp the records with the context current AT IMPORT TIME (red team: a null pin
@@ -834,6 +886,14 @@ class AppendMixin:
                 "name": current_context_name() or None,
                 "base_url": resolve().base_url,
             }
+        reset = _importing_spool.set(True)
+        try:
+            return self._import_spool_records(spool)
+        finally:
+            _importing_spool.reset(reset)
+
+    def _import_spool_records(self, spool: Any) -> int:
+        """`import_spool`'s records, under the spool lock: imported in order, then the spool removed."""
         imported = 0
         with file_lock(spool.lock_file):
             # NOT spool.pending(): it takes the same lock we hold and flock is not reentrant across
@@ -853,7 +913,21 @@ class AppendMixin:
             for record in records:
                 # Admitted: a give-up part-way would leave the imported records in the spool, and
                 # the next process would replay them over newer writes (review of #6098).
-                self.append_http(record.method, record.path, record.json_body, admitted=True)
+                try:
+                    self.append_http(record.method, record.path, record.json_body, admitted=True)
+                except errors.UnsendableName as refused:
+                    # Refused on every send (T2): kept as a dead letter, never sent, for `probe outbox rename`; said by
+                    # name, and the rest still imported once, whatever keeping it raised.
+                    try:
+                        self.set_aside_unsendable(record.method, record.path, record.json_body, refused)
+                    except Exception as exc:  # noqa: BLE001 -- the rest is imported and the spool removed regardless
+                        _diagnostics.warn(f"probe: the old spool's {record.method} {record.path} was not imported: "
+                                          f"{refused} (and it could not be kept as a dead letter: {exc})")
+                        continue
+                    _diagnostics.warn(f"probe: the old spool's {record.method} {record.path} is kept as a dead letter, "
+                                      f"never sent: artifact {refused.problem}; `probe outbox rename --all` gives it "
+                                      "a name Probe takes and sends it")
+                    continue
                 imported += 1
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)

@@ -36,8 +36,8 @@ dependencies = [
     "mistralai[workflow-payload-compression]>=2.8.0,<4",
     "mistralai-otel-observability>=0.5.2",
     "mistralai-vibe-harness[workflows,observability]==0.1.35",
-    "mistralai-workflows>=4.0.0,<5",
-    "mistralai-workflows-plugins-mistralai>=4.0.0,<5",
+    "mistralai-workflows>=4.0.2,<5",
+    "mistralai-workflows-plugins-mistralai>=4.0.2,<5",
     # The typed GitHub payloads the built-in GitHub inbounds read.
     "mistralai-workflows-plugins-triggers>=0.2.0,<0.3",
     "packaging>=24.1",
@@ -79,7 +79,7 @@ koyeb = [
 # Experimental, as BlokhusSandbox is: a minor release may change or remove it.
 # Keep in sync with `_BLOKHUS_SDK_VERSIONS`.
 blokhus = [
-    "mistralai-blokhus>=0.214.0,<1"
+    "mistralai-blokhus>=0.214.0,<0.446"
 ]
 
 [dependency-groups]
@@ -97,7 +97,7 @@ dev = [
     # scripts/api_reference.py reads the public API's signatures and docstrings with it.
     "griffe>=1.15",
     "cachetools>=7.1.6,<8",
-    "mistralai-blokhus>=0.214.0,<1",
+    "mistralai-blokhus>=0.214.0,<0.446",
     "hypothesis>=6.170.1",
     "ovide",
     "pytest>=9.1.1",

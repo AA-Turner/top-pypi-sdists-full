@@ -1,4 +1,4 @@
-use crate::runs::models::{RunReasonCode, RunStatus};
+use crate::runs::models::RunStatus;
 use crate::store::errors::ControlError;
 use crate::store::models::ControlStore;
 use crate::store::tests::store_test_types::Backend;
@@ -7,6 +7,7 @@ use crate::warehouse_metadata::models::{
 };
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use sqlbuild_recall::records::models::RecallValue;
 use uuid::Uuid;
 
 pub(crate) struct ApiContractTestCase {
@@ -74,6 +75,15 @@ pub(crate) struct RecallDeliveryTestCase {
     pub(crate) expected_promoted: (f64, i64),
 }
 
+/// A run in the first location waits for a node a run in location `holder_location` holds, and that location's copy of the waiting run's Recall.
+pub(crate) struct SchedulerDecisionDeliveryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) holder_location: usize,
+    /// The holder each copied decision names: the holder's run ID, or null across locations.
+    pub(crate) expected_holder: RecallValue,
+}
+
 pub(crate) struct ApiReadTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
@@ -103,22 +113,6 @@ pub(crate) struct NewerServer {
     pub(crate) real: String,
     pub(crate) edit: NewerEdit,
 }
-
-/// A server a worker reports a warned node to, and what the run then holds.
-pub(crate) struct NodeWarningsServerTestCase {
-    pub(crate) description: &'static str,
-    pub(crate) backend: Backend,
-    /// Of the real API and a server over it that predates node warnings, the one the worker reports to.
-    pub(crate) server: for<'a> fn(&'a TestApi, &'a TestApi) -> &'a TestApi,
-    pub(crate) expected_record: ExpectedReportedRecord,
-}
-
-/// Whether the worker read that the server accepts warnings and reason codes, the node's status and warning count, and the run's status and reason code.
-pub(crate) type ExpectedReportedRecord = (
-    (bool, bool),
-    (&'static str, i64),
-    (RunStatus, Option<RunReasonCode>),
-);
 
 pub(crate) struct TestApi {
     pub(crate) url: String,
@@ -956,4 +950,18 @@ pub(crate) struct UnreadableRunListingTestCase {
     pub(crate) expected_unreadable: (serde_json::Value, serde_json::Value),
     /// The 200 body both run listings declare.
     pub(crate) expected_schema: serde_json::Value,
+}
+
+/// What a location and a worker name as their SQLBuild release, and what the server then does.
+pub(crate) struct ReleaseHandshakeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The `x-sqlbuild-version` both send; none for a release older than the header.
+    pub(crate) sent: Option<&'static str>,
+    /// The location's poll status, its refusal code and reason, and whether it claimed the work.
+    pub(crate) expected_poll: (u16, Option<&'static str>, Option<&'static str>, bool),
+    /// The worker's execution read status.
+    pub(crate) expected_worker_status: u16,
+    /// Whether the location's health names the refusal it received, which a second refusal within a minute, after another check-in, doesn't record again.
+    pub(crate) expected_refusal_shown: bool,
 }

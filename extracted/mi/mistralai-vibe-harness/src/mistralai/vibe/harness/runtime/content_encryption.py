@@ -82,8 +82,9 @@ def seal_v1_entry(
 def sealed_session_event(event: harness_session.SessionEvent) -> harness_session.SessionEvent:
     """A Turn, callback or Session update event with its content sealed or dropped.
 
-    Other kinds come back unchanged: history entries go through ``seal_v1_entry``, and the Session
-    v1 host publishes no other kind. A host that publishes more kinds adds their sealed form here.
+    Other kinds come back unchanged: history entries go through ``seal_v1_entry``, a usage update
+    holds only token counts and a Turn id, and the Session v1 host publishes no other kind. A host
+    that publishes more kinds adds their sealed form here.
     """
 
     match event:

@@ -27,6 +27,22 @@ export function cloneTemplate(id) {
 
 // ---- Markdown ------------------------------------------------------------
 /**
+ * A marked extension: only `~~two~~` tildes strike text through. GFM takes a
+ * single `~one~` too, and a reply writing "~7h … ~2h" for "about" had half a
+ * line struck out.
+ */
+export const doubleTildeOnly = {
+  tokenizer: {
+    /**
+     * `false` hands `~~…~~` to marked's own; nothing else is a strike.
+     * @param {string} src
+     * @returns {false | undefined}
+     */
+    del: (src) => (src.startsWith('~~') ? false : undefined),
+  },
+};
+
+/**
  * Render markdown to sanitized HTML. Degrades to escaped plain text when
  * marked/DOMPurify aren't loaded (offline, blocked CDN, SRI failure).
  * Callers go through `renderMarkdownInto`, which also fixes up workspace refs.
@@ -54,6 +70,15 @@ function renderMarkdown(text) {
 // protocol-relative URL, and the app's own paths (an already-rewritten ref,
 // or a bundled asset).
 const EXTERNAL_REF = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/(?:api|static)\/)/i;
+
+/**
+ * Whether a path the workspace gave is absolute — a file outside the root
+ * (`/home/me/.bashrc`, `C:/Users/me/.bashrc`) — rather than root-relative.
+ * @param {string} path
+ */
+export function isAbsolutePath(path) {
+  return /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path);
+}
 
 /** Collapse `.` / `..` / empty segments into a plain relative path. */
 export function normalizeRel(path) {
@@ -270,6 +295,14 @@ function fragmentFromHtml(html, opts) {
 const _hljsCache = new Map();
 
 /**
+ * Whether a `<code>` names its language (a fence's ```lang, a file's extension).
+ * @param {Element} el
+ */
+export function hasLanguage(el) {
+  return /(?:^|\s)language-\S/.test(el.className);
+}
+
+/**
  * Cached syntax-highlight pass over every `<pre><code>` in `container` (no
  * chrome — callers add their own copy buttons etc.; mermaid blocks are skipped).
  * @param {Element} container
@@ -282,6 +315,9 @@ export function highlightIn(container, { skip = null } = {}) {
     if (el.classList.contains('language-mermaid')) return; // rendered as a diagram instead
     if (el.dataset.highlighted) return;
     if (skip && skip.contains(el)) return;
+    // No language named: plain text. hljs's guess is often wrong (a log read
+    // as C#), and wrong colours mislead where none would not.
+    if (!hasLanguage(el)) return;
     const key = `${el.className}\u0000${el.textContent}`;
     const hit = _hljsCache.get(key);
     if (hit) {

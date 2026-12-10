@@ -17,7 +17,13 @@ logger = get_logger(__name__)
 
 
 class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEventPublisher):
-    """Map canonical Runtime events onto Session v1 Workflow tasks."""
+    """Map canonical Runtime events onto Session v1 Workflow tasks.
+
+    ``session_usage_updated`` goes out on the unindexed task type, and only with
+    ``publish_unindexed_events``: a reader that does not know that task type stores it as a plain
+    custom task, which an encrypted Session refuses. The host sets it when the Session's reader
+    asks for that task type.
+    """
 
     publisher_type: ClassVar[str] = "nuage_session_v1_harness"
     withholds_empty_assistant_messages: ClassVar[bool] = True
@@ -32,6 +38,7 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
         lifecycle_emitter: harness_workflow_events.WorkflowTaskLifecycleEmitter | None = None,
         lifecycle_batch_emitter: harness_workflow_events.WorkflowTaskLifecycleBatchEmitter
         | None = None,
+        publish_unindexed_events: bool = False,
     ) -> None:
         super().__init__(
             lifecycle_emitter=lifecycle_emitter,
@@ -39,6 +46,7 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
             lifecycle_batch_emitter=lifecycle_batch_emitter,
         )
         self._root_session_id = root_session_id if root_session_id is not None else session_id
+        self._publish_unindexed_events = publish_unindexed_events
 
     def project_history_entry(
         self,
@@ -120,6 +128,16 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
             )
             return
 
+        if isinstance(event, harness_session_models.SessionUsageUpdatedEvent):
+            if self._publish_unindexed_events:
+                await self._emit_started_only(
+                    batch,
+                    event_index,
+                    task_type=session_v1_wire.SESSION_V1_UNINDEXED_EVENT_TASK_TYPE,
+                    state=session_v1_wire.WorkflowSessionV1UnindexedEventTaskState(event=event),
+                )
+            return
+
         await super()._publish_one_shot_event(batch, event_index, event)
 
     async def _send_tool_call_arguments(self, entry_id: str, json_fragment: str) -> None:
@@ -155,6 +173,7 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
             session_v1_wire.WorkflowSessionV1TurnTaskState
             | session_v1_wire.WorkflowSessionV1StatusTaskState
             | session_v1_wire.WorkflowSessionV1CallbackTaskState
+            | session_v1_wire.WorkflowSessionV1UnindexedEventTaskState
         ),
     ) -> None:
         await self._emit_lifecycle(
@@ -373,12 +392,14 @@ class EncryptedSessionV1HarnessEventPublisher(SessionV1HarnessEventPublisher):
         lifecycle_emitter: harness_workflow_events.WorkflowTaskLifecycleEmitter | None = None,
         lifecycle_batch_emitter: harness_workflow_events.WorkflowTaskLifecycleBatchEmitter
         | None = None,
+        publish_unindexed_events: bool = False,
     ) -> None:
         super().__init__(
             session_id=session_id,
             root_session_id=root_session_id,
             lifecycle_emitter=lifecycle_emitter,
             lifecycle_batch_emitter=lifecycle_batch_emitter,
+            publish_unindexed_events=publish_unindexed_events,
         )
         # The Runtime's patches of each started entry that no update has sent yet.
         self._unsent_patches: dict[str, list[harness_session.JsonPatchOperation]] = {}

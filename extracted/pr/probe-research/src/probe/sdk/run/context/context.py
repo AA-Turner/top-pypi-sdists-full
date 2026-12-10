@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Mapping
 
+from ...guard import guard_methods
 from .failure import identifiers, remember
 
 #: (coords, labels) of the innermost active unit. The default is a shared
@@ -206,3 +207,12 @@ class FailureContext:
                     # block in the context that entered it: never `yield` inside
                     # `probe.context` (the skill says so).
                     pass
+
+
+def _return_context(context: Any, *_args: Any) -> Any:
+    return context
+
+
+# Enter and exit never stop the block for a Probe reason (an overlapping label warns); the block's own error passes.
+guard_methods(UnitContext, prefix="run.unit", fallbacks={"__enter__": _return_context})
+guard_methods(FailureContext, prefix="probe.context", fallbacks={"__enter__": _return_context})

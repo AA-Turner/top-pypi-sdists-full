@@ -551,10 +551,11 @@ ListCustomersSpendLimitLimitType = Union[
     Literal[
         "absolute",
         "usage_percentage",
+        "amount",
     ],
     UnrecognizedStr,
 ]
-r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
 
 ListCustomersSpendLimitSource = Union[
@@ -569,37 +570,42 @@ r"""Response-only: whether the entry is a customer-level override or inherited f
 
 class ListCustomersSpendLimitTypedDict(TypedDict):
     feature_id: NotRequired[str]
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
     limit_type: NotRequired[ListCustomersSpendLimitLimitType]
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
     skip_overage_billing: NotRequired[bool]
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
     source: NotRequired[ListCustomersSpendLimitSource]
     r"""Response-only: whether the entry is a customer-level override or inherited from an attached plan's defaults."""
+    spent: NotRequired[float]
+    r"""Overage spend counted against this limit so far, before tax, in the customer's currency. Only returned when limit_type is amount."""
 
 
 class ListCustomersSpendLimit(BaseModel):
     feature_id: Optional[str] = None
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
 
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
     limit_type: Optional[ListCustomersSpendLimitLimitType] = None
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
 
     skip_overage_billing: Optional[bool] = None
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
 
     source: Optional[ListCustomersSpendLimitSource] = None
     r"""Response-only: whether the entry is a customer-level override or inherited from an attached plan's defaults."""
+
+    spent: Optional[float] = None
+    r"""Overage spend counted against this limit so far, before tax, in the customer's currency. Only returned when limit_type is amount."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -611,6 +617,7 @@ class ListCustomersSpendLimit(BaseModel):
                 "overage_limit",
                 "skip_overage_billing",
                 "source",
+                "spent",
             ]
         )
         serialized = handler(self)

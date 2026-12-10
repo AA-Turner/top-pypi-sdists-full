@@ -1,6 +1,7 @@
 # built-in dependencies
 from typing import List, Any
 from enum import IntEnum
+from threading import Lock
 
 # 3rd party dependencies
 import cv2
@@ -24,6 +25,7 @@ WEIGHTS_URL = "https://github.com/opencv/opencv_3rdparty/raw/dnn_samples_face_de
 class SsdClient(Detector):
     def __init__(self) -> None:
         self.model = self.build_model()
+        self._inference_lock = Lock()
 
     def build_model(self) -> Any:
         """
@@ -88,11 +90,14 @@ class SsdClient(Detector):
         aspect_ratio_x = original_size[1] / target_size[1]
         aspect_ratio_y = original_size[0] / target_size[0]
 
-        imageBlob = cv2.dnn.blobFromImage(image=current_img)
+        # BGR mean values required by OpenCV's published res10 SSD face detector.
+        imageBlob = cv2.dnn.blobFromImage(image=current_img, mean=(104, 177, 123))
 
         face_detector = self.model
-        face_detector.setInput(imageBlob)
-        detections = face_detector.forward()
+        # Cached detectors share a mutable OpenCV network between callers.
+        with self._inference_lock:
+            face_detector.setInput(imageBlob)
+            detections = face_detector.forward().copy()
 
         class ssd_labels(IntEnum):
             img_id = 0
@@ -105,12 +110,14 @@ class SsdClient(Detector):
 
         faces = detections[0][0]
         faces = faces[
-            (faces[:, ssd_labels.is_face] == 1) & (faces[:, ssd_labels.confidence] >= 0.90)
+            (faces[:, ssd_labels.is_face] == 1)
+            & (faces[:, ssd_labels.confidence] >= 0.90)
         ]
         margins = [ssd_labels.left, ssd_labels.top, ssd_labels.right, ssd_labels.bottom]
         faces[:, margins] = np.int32(faces[:, margins] * 300)
         faces[:, margins] = np.int32(
-            faces[:, margins] * [aspect_ratio_x, aspect_ratio_y, aspect_ratio_x, aspect_ratio_y]
+            faces[:, margins]
+            * [aspect_ratio_x, aspect_ratio_y, aspect_ratio_x, aspect_ratio_y]
         )
         faces[:, [ssd_labels.right, ssd_labels.bottom]] -= faces[
             :, [ssd_labels.left, ssd_labels.top]

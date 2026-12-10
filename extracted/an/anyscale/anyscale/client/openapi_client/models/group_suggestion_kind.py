@@ -32,10 +32,11 @@ class GroupSuggestionKind(object):
     MERGE_SAME_MEMBERS = "merge_same_members"
     MERGE_SAME_BINDINGS = "merge_same_bindings"
     ADD_TO_GROUP = "add_to_group"
+    REDUNDANT_DIRECT = "redundant_direct"
     EMPTY_GROUP = "empty_group"
     SINGLE_MEMBER_GROUP = "single_member_group"
 
-    allowable_values = [CLUSTER, MERGE_SAME_MEMBERS, MERGE_SAME_BINDINGS, ADD_TO_GROUP, EMPTY_GROUP, SINGLE_MEMBER_GROUP]  # noqa: E501
+    allowable_values = [CLUSTER, MERGE_SAME_MEMBERS, MERGE_SAME_BINDINGS, ADD_TO_GROUP, REDUNDANT_DIRECT, EMPTY_GROUP, SINGLE_MEMBER_GROUP]  # noqa: E501
 
     """
     Attributes:

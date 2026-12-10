@@ -26,10 +26,11 @@ class UpdateSchema(BaseModel):
     """
     UpdateSchema
     """ # noqa: E501
+    owner: Optional[StrictStr] = Field(default=None, description="Username of the new owner. The user must already exist.")
     comment: Optional[StrictStr] = Field(default=None, description="User-provided free-form text description.")
     properties: Optional[Dict[str, StrictStr]] = Field(default=None, description="A map of key-value properties attached to the securable.")
     new_name: Optional[StrictStr] = Field(default=None, description="New name for the schema.")
-    __properties: ClassVar[List[str]] = ["comment", "properties", "new_name"]
+    __properties: ClassVar[List[str]] = ["owner", "comment", "properties", "new_name"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -82,6 +83,7 @@ class UpdateSchema(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "owner": obj.get("owner"),
             "comment": obj.get("comment"),
             "properties": obj.get("properties"),
             "new_name": obj.get("new_name")

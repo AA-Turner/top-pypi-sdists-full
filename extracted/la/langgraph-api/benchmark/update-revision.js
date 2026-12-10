@@ -5,10 +5,9 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { createRevision, requireApiKey } from './host-v2.js';
+import { createRevision, DAILY_DEPLOYMENT_ID, requireApiKey } from './host-v2.js';
 
-const DEPLOYMENT_ID =
-  process.env.DEPLOYMENT_ID || '03b7336a-73dd-4ee5-8b5e-da19c48a6cdc';
+const DEPLOYMENT_ID = process.env.DEPLOYMENT_ID || DAILY_DEPLOYMENT_ID;
 
 async function updateRevision() {
   const apiKey = requireApiKey();

@@ -8,6 +8,7 @@ from pathlib import Path
 from ... import errors
 from ...settings.hosted import is_same_service
 from ..journal.journal import Journal
+from probe.foundation.agent_command import AGENT_COMMAND
 
 if TYPE_CHECKING:
     from ...client.client import Client
@@ -59,7 +60,7 @@ def check_tenant(directory: Path, client: Client) -> dict:
         raise errors.ScopeError(
             f"{directory}: this run was recorded for team {recorded!r}, but you are "
             f"logged in to {current!r}. Sign in as that team's account to sync it "
-            "(`npx -y probe-research sign-in --json`; in the tab, \"Use a different account\")."
+            f"(`{AGENT_COMMAND} sign-in --json`; in the tab, \"Use a different account\")."
         )
     return me
 

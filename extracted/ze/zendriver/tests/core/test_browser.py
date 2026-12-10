@@ -683,11 +683,13 @@ async def test_browser_get_new_tab_preserves_history_with_push_state(
         await tab.wait_for_ready_state("complete", timeout=5)
         assert await tab.evaluate("location.pathname") == "/pushed"
         current, entries = await tab.send(cdp.page.get_navigation_history())
-        assert [entry.url for entry in entries] == [
+        expected_urls = ["about:blank"] if headless else []
+        expected_urls += [
             f"{navigation_edge_case_url}/pushstate",
             f"{navigation_edge_case_url}/pushed",
         ]
-        assert current == 1
+        assert [entry.url for entry in entries] == expected_urls
+        assert current == len(expected_urls) - 1
 
 
 @pytest.mark.parametrize("autodiscover", [True, False])
@@ -887,3 +889,19 @@ async def test_start_connects_to_existing_browser_by_host_name(
     await tab.wait_for_ready_state("complete")
     assert await tab.evaluate("document.title") == "Grocery List"
     await remote.stop()
+
+
+async def test_add_extension_loads_extension(
+    create_browser: type[CreateBrowser], headless: bool
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.add_extension(
+        pathlib.Path(__file__).parents[1] / "sample_data" / "extension"
+    )
+    async with browser_context as browser:
+        tab = await browser.get(sample_file("groceries.html"))
+        await tab.wait_for_ready_state("complete")
+        assert (
+            await tab.evaluate("document.documentElement.dataset.zendriverExtension")
+            == "loaded"
+        )

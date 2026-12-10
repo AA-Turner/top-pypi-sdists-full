@@ -39,6 +39,7 @@ __all__ = [
     "get_field",
     "get_http_module",
     "is_error",
+    "make_call_request",
     "make_http_app",
     "make_server_kwargs",
     "open_http_streams",
@@ -95,6 +96,14 @@ def get_error_text(exc: BaseException) -> str:
     if UnexpectedToolError is not None and isinstance(exc, UnexpectedToolError) and exc.__cause__ is not None:
         return f"{exc}: {exc.__cause__}"
     return str(exc)
+
+
+def make_call_request(name: str, arguments: dict[str, Any] | None) -> Any:
+    """A `tools/call` request for `ClientSession.send_request`: 1.x wraps it in `ClientRequest`, 2.x takes it as is."""
+    from mcp import types
+
+    request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
+    return request if IS_V2 else types.ClientRequest(request)
 
 
 def get_http_module() -> Any:

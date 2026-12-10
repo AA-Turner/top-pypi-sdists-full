@@ -41,7 +41,8 @@ class AlertConfigurationCreate(object):
         'thresholds': 'dict(str, AlertThresholdOverride)',
         'channel_ids': 'list[str]',
         'throttle_minutes': 'int',
-        'is_enabled': 'bool'
+        'is_enabled': 'bool',
+        'obs_agent_enabled': 'bool'
     }
 
     attribute_map = {
@@ -53,10 +54,11 @@ class AlertConfigurationCreate(object):
         'thresholds': 'thresholds',
         'channel_ids': 'channel_ids',
         'throttle_minutes': 'throttle_minutes',
-        'is_enabled': 'is_enabled'
+        'is_enabled': 'is_enabled',
+        'obs_agent_enabled': 'obs_agent_enabled'
     }
 
-    def __init__(self, name=None, template_key=None, template_version=None, cloud_id=None, scope=None, thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=True, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, template_key=None, template_version=None, cloud_id=None, scope=None, thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=True, obs_agent_enabled=False, local_vars_configuration=None):  # noqa: E501
         """AlertConfigurationCreate - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -71,6 +73,7 @@ class AlertConfigurationCreate(object):
         self._channel_ids = None
         self._throttle_minutes = None
         self._is_enabled = None
+        self._obs_agent_enabled = None
         self.discriminator = None
 
         self.name = name
@@ -89,6 +92,8 @@ class AlertConfigurationCreate(object):
             self.throttle_minutes = throttle_minutes
         if is_enabled is not None:
             self.is_enabled = is_enabled
+        if obs_agent_enabled is not None:
+            self.obs_agent_enabled = obs_agent_enabled
 
     @property
     def name(self):
@@ -324,6 +329,29 @@ class AlertConfigurationCreate(object):
         """
 
         self._is_enabled = is_enabled
+
+    @property
+    def obs_agent_enabled(self):
+        """Gets the obs_agent_enabled of this AlertConfigurationCreate.  # noqa: E501
+
+        Send the AI analysis of each failed job as a second message to the same channels. Job failed alerts only.  # noqa: E501
+
+        :return: The obs_agent_enabled of this AlertConfigurationCreate.  # noqa: E501
+        :rtype: bool
+        """
+        return self._obs_agent_enabled
+
+    @obs_agent_enabled.setter
+    def obs_agent_enabled(self, obs_agent_enabled):
+        """Sets the obs_agent_enabled of this AlertConfigurationCreate.
+
+        Send the AI analysis of each failed job as a second message to the same channels. Job failed alerts only.  # noqa: E501
+
+        :param obs_agent_enabled: The obs_agent_enabled of this AlertConfigurationCreate.  # noqa: E501
+        :type: bool
+        """
+
+        self._obs_agent_enabled = obs_agent_enabled
 
     def to_dict(self):
         """Returns the model properties as a dict"""

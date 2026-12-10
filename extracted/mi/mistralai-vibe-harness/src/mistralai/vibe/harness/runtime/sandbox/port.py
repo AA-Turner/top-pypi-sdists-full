@@ -26,6 +26,7 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from ... import sandbox_helpers
 from ...core import protocol as core_protocol
 from ...sandbox_helpers import installed as installed_helper
+from ...sandbox_helpers import running_calls
 from ...sandbox_helpers.partial_result_frames import remove_frames
 from ...sandbox_helpers.shell import COMMAND_MARKER_ENV
 from ...session_values import EXPERIMENTAL
@@ -37,6 +38,7 @@ from ..tools.models import (
     ToolExecutionFailed,
     ToolExecutionResult,
     ToolExecutionResultAdapter,
+    ToolExecutionSucceeded,
     ToolFailure,
     build_tool_execution_failure,
 )
@@ -346,6 +348,7 @@ def fail_invalid_image_data(result: ToolExecutionResult) -> ToolExecutionResult:
                     details={"mime_type": block.mime_type},
                 ),
                 output=result.output,
+                duration_ms=result.duration_ms,
             )
     return result
 
@@ -534,6 +537,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
             "workspace": workspace,
             "sandbox": True,
             **({"partial_results": True} if partial_results is not None else {}),
+            **({"call_key": request.call_key} if request.call_key is not None else {}),
             **(
                 {"command_environment": self._windows_shell}
                 if request.operation == "bash" and self._windows_shell is not None
@@ -624,6 +628,40 @@ class SandboxHelperRoute(SandboxToolExecutor):
         if recovery.notice is None:
             return tool_result
         return _with_notice(tool_result, recovery.notice)
+
+    async def stop_call(self, call_key: str) -> running_calls.StopOutcome:
+        """Stop the bash call `call_key` if its helper still runs it, and say what the stop did;
+        see `sandbox_helpers.running_calls`. Raises when the stop could not run."""
+
+        workspace = self._sandbox.workspace
+        if workspace is None:
+            raise WorkflowSandboxUnavailableError("No sandbox is configured")
+        payload: dict[str, JsonValue] = {"workspace": workspace, "call_key": call_key}
+        async with self._requests.command("stop_bash", payload, cwd=workspace) as command:
+            with show_command_partial_results_at(None):
+                result = await self._requests.execute(
+                    SandboxExecuteRequest(
+                        command=command,
+                        operation_name=STOP_CALL_OPERATION_NAME,
+                        arguments={},
+                        cwd=workspace,
+                        timeout_seconds=running_calls.STOP_MAX_SECONDS
+                        + self._settings.transport_reserve_seconds,
+                        retry_mode="retry_safe",
+                    )
+                )
+        if result.exit_code != 0:
+            raise RuntimeError(
+                f"sandbox could not stop a bash call: exit code {result.exit_code}: "
+                f"{_stderr_tail(result.stderr) or '<empty stderr>'}"
+            )
+        stopped = ToolExecutionResultAdapter.validate_json(result.stdout)
+        if not isinstance(stopped, ToolExecutionSucceeded):
+            raise RuntimeError(
+                f"sandbox could not stop a bash call: {stopped.failure.code}: "
+                f"{stopped.failure.message}"
+            )
+        return _StoppedCall.model_validate(stopped.output).call
 
     def _tool_result(
         self, request: SandboxToolRequest, result: SandboxExecuteResult
@@ -1230,6 +1268,16 @@ _HELPER_INSTALL_ATTEMPTS = 2
 
 HELPER_INSTALL_OPERATION_NAME = "sandbox_helper.install"
 """The `operation_name` of the command that installs the helper in the sandbox."""
+
+STOP_CALL_OPERATION_NAME = "sandbox_helper.stop_bash"
+"""The `operation_name` of the command that stops a bash call whose result has no reader."""
+
+
+class _StoppedCall(RuntimeModel):
+    """The output of the helper's `stop_bash` operation."""
+
+    call: running_calls.StopOutcome
+
 
 # Python's exit when the install itself fails, as on a full disk: the next install would fail
 # the same way. A timeout or a kill exits with another code,

@@ -146,6 +146,11 @@ def represent(
                     "confidence": 0,
                 }
             ]
+            if anti_spoofing is True:
+                antispoof_model = modeling.build_model(task="spoofing", model_name="Fasnet")
+                img_objs[0]["is_real"], _ = antispoof_model.analyze(
+                    img=img[:, :, ::-1], facial_area=(0, 0, img.shape[1], img.shape[0])
+                )
         # ---------------------------------
 
         if max_faces is not None and max_faces < len(img_objs):
@@ -191,6 +196,8 @@ def represent(
 
     # Convert list of images to a numpy array for batch processing
     batch_images_np = np.concatenate(batch_images, axis=0)
+    # The batch owns the pixels now; release the per-face arrays before inference.
+    del batch_images, img
 
     # Forward pass through the model for the entire batch
     embeddings = model.forward(batch_images_np)
@@ -204,7 +211,7 @@ def represent(
     resp_objs_dict = defaultdict(list)
     for idy, batch_index in enumerate(batch_indexes):
         resp_obj = {
-            "embedding": embeddings if len(batch_images) == 1 else embeddings[idy],
+            "embedding": embeddings if len(batch_images_np) == 1 else embeddings[idy],
             "facial_area": batch_regions[idy],
             "face_confidence": batch_confidences[idy],
         }

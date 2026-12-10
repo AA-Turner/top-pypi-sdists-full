@@ -276,30 +276,37 @@ class DiscardsMixin:
         target = self._discard_dir()
         moved = 0
         gone: list[dict] = []
+        credited: list[dict] = []
         with file_lock(self.append_lock):
             if self.failed_dir.exists():
                 target.mkdir(parents=True, exist_ok=True, mode=0o700)
-                for path in sorted(self.failed_dir.iterdir()):
-                    op = _read_op_file(path)
-                    if op_id is not None:
-                        if isinstance(op, dict):
-                            if op.get("op_id") != op_id:
+                try:
+                    for path in sorted(self.failed_dir.iterdir()):
+                        op = _read_op_file(path)
+                        if op_id is not None:
+                            if isinstance(op, dict):
+                                if op.get("op_id") != op_id:
+                                    continue
+                            elif op_id not in path.name:
                                 continue
-                        elif op_id not in path.name:
-                            continue
-                    os.replace(path, target / path.name)
-                    counts.add(op)
-                    moved += 1
-                    if isinstance(op, dict):
-                        gone.append(op)
+                        try:
+                            marked = self._move_settled_locked(path, target / path.name)
+                        except FileNotFoundError:
+                            continue  # retried or discarded meanwhile
+                        counts.add(op)
+                        moved += 1
+                        if isinstance(op, dict):
+                            gone.append(op)
+                        if marked is not None:
+                            credited.append(marked)
+                finally:
+                    self._count_moved_settled_locked(credited, target, self.failed_dir)
             if gone and should_set_aside_waiters:
                 # A discarded create's waiting writes are set aside with it (L-f), never held for it.
                 from probe.sdk.delivery.ops.awaited import set_aside_waiters
 
                 set_aside_waiters(self, gone)
             if moved:
-                fsync_directory(target)
-                fsync_directory(self.failed_dir)
                 self._write_status_locked()
                 self._record_dead_letters()
         if moved:
@@ -382,25 +389,41 @@ class DiscardsMixin:
         target = self._discard_dir()
         moved = 0
         gone: list[dict] = []
+        credited: list[dict] = []
         with file_lock(self.append_lock):
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
-            for path, error in doomed.items():
-                op = _read_op_file(path)
-                if not isinstance(op, dict) or str(op.get("last_error") or "") != error:
-                    continue  # retried, discarded or failed again meanwhile
-                os.replace(path, target / path.name)
-                counts.add(op)
-                moved += 1
-                gone.append(op)
+            try:
+                for path, error in doomed.items():
+                    op = _read_op_file(path)
+                    if not isinstance(op, dict) or str(op.get("last_error") or "") != error:
+                        continue  # retried, discarded or failed again meanwhile
+                    try:
+                        marked = self._move_settled_locked(path, target / path.name)
+                    except FileNotFoundError:
+                        continue
+                    counts.add(op)
+                    moved += 1
+                    gone.append(op)
+                    if marked is not None:
+                        credited.append(marked)
+            finally:
+                self._count_moved_settled_locked(credited, target, folder)
             if gone:
                 from probe.sdk.delivery.ops.awaited import set_aside_waiters
 
                 set_aside_waiters(self, gone)  # as a person's discard does (L-f)
             if moved:
-                fsync_directory(target)
-                fsync_directory(folder)
                 self._write_status_locked()
                 self._record_dead_letters()
+
+    def _count_moved_settled_locked(self, ops: list, target: Path, source: Path) -> None:
+        """After a discard's moves, kept even when one failed part-way: the two folders made durable,
+        then the ops that did move counted as settled on their producers (G14). Durable first, so a
+        power loss cannot keep the count and bring the op back. ``ops``: as marked where they moved
+        (`_move_settled_locked`), so a restore can take the credit back. Under the append lock."""
+        fsync_directory(target)
+        fsync_directory(source)
+        self._count_settled_undelivered_locked(ops)
 
     def _discard_dir(self) -> Path:
         """Where this queue's discards go: its own ``discarded/``, or for a credential queue the
@@ -457,10 +480,12 @@ class DiscardsMixin:
                             target / filename, json.dumps(op, indent=2) + "\n", mode=0o600
                         )
                     else:
-                        os.replace(source, target / filename)
+                        marked = self._move_settled_locked(source, target / filename)
                         fsync_directory(source.parent)
                         self._scan_forget(filename)
                     fsync_directory(target)
+                    if source is not None and marked is not None:
+                        self._count_settled_undelivered_locked([marked])  # once the move is on disk
                     # A delta, as an append writes one: a recount re-reads every queued op, per
                     # request. A dead letter's count is the drain's to rewrite, like every status number.
                     if source is not None and source.parent == self.ops_dir:
@@ -562,17 +587,21 @@ class DiscardsMixin:
                 return counts
             by_path = dict(queued)
             target = self._discard_dir()
+            settled: list = []
             with file_lock(self.append_lock):
                 target.mkdir(parents=True, exist_ok=True, mode=0o700)
-                for path in held:
-                    try:
-                        os.replace(path, target / path.name)
-                    except FileNotFoundError:
-                        continue  # delivered meanwhile
-                    self._scan_forget(path.name)
-                    counts.add(by_path.get(path))
-                fsync_directory(target)
-                fsync_directory(self.ops_dir)
+                try:
+                    for path in held:
+                        try:
+                            marked = self._move_settled_locked(path, target / path.name)
+                        except FileNotFoundError:
+                            continue  # delivered meanwhile
+                        self._scan_forget(path.name)
+                        counts.add(by_path.get(path))
+                        if marked is not None:
+                            settled.append(marked)
+                finally:
+                    self._count_moved_settled_locked(settled, target, self.ops_dir)
                 gone = set(held)
                 emptied = {op_credential(op)[0] for path, op in queued if path in gone and isinstance(op, dict)}
                 emptied -= {op_credential(op)[0] for path, op in queued if path not in gone and isinstance(op, dict)}

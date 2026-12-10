@@ -15,6 +15,7 @@ from ...completion.models import (
     CompletionExecutionSucceeded,
     CompletionFailure,
 )
+from ...completion.policy import is_standalone_compaction
 from ...completion.request import materialize_completion_request, plan_completion_history
 from ...completion.state import CompletionHistoryHead, CompletionHistoryMode
 from ...genai import (
@@ -134,6 +135,7 @@ def build_pending_action(
             sequence_key=f"harness/{state.session_id}/{action.action_id}",
             append=request.purpose == "agent",
             reconcile_head=history_planning == "reconcile",
+            tools=None if is_standalone_compaction(request) else request.tools,
         )
         if history_planning != "off"
         else None

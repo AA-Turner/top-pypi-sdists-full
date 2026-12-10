@@ -502,8 +502,9 @@ class RapidataAudience(RapidataAudienceBase):
                 page_size=amount,
             )
             asset_url_prefix = f"https://assets.{self._openapi_service.environment}/"
-            rows = ExampleFormatter.format_to_csv_rows(response.items, asset_url_prefix)
-            return pd.DataFrame(rows)
+            return pd.DataFrame(
+                ExampleFormatter.format_to_columns(response.items, asset_url_prefix)
+            )
 
     def delete_example(self, example_id: str) -> RapidataAudience:
         """Delete a qualification example from this audience.
@@ -591,8 +592,9 @@ class RapidataAudience(RapidataAudienceBase):
         logger.warning(
             "Audience '%s' (%s) has no graduated annotators yet (%d still distilling), "
             "so job '%s' will receive 0 responses until annotators graduate into it. "
-            "Annotators only graduate once the audience has at least 3 qualification "
-            "examples and recruiting has started: if recruiting is already underway "
+            "Annotators only graduate once the audience has as many qualification "
+            "examples as its min_tasks (10 by default, never fewer than 3) and "
+            "recruiting has started: if recruiting is already underway "
             "this may just need time, otherwise add examples and call "
             "start_recruiting(). For a task that needs no special qualification, assign "
             'the job to the ready-to-go "global" audience instead.',

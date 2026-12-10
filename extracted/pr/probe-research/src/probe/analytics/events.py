@@ -120,20 +120,18 @@ def emit_service_event(event: str, props: dict, *, base_url: str | None,
 
 
 def emit_session_switched(*, scope: str, state: str, chat_agent: str | None, control: str | None = None,
-                          trigger: str | None = None) -> bool:
+                          trigger: str | None = None, base_url: str | None) -> bool:
     """`session.switched` (`by: agent`): a coding agent changed what Probe records for the person
-    (fixes-1107b PR C), on this command's context, or a new one when it started none. `control` (auto |
-    manual) and `trigger` (`SwitchTrigger`): probe auto mode. True when it was handed to the sender.
-    Never raises."""
+    (fixes-1107b PR C), on this command's context, or a new one for `base_url` (the caller's settings)
+    when it started none. `control` (auto | manual) and `trigger` (`SwitchTrigger`): probe auto mode.
+    True when it was handed to the sender. Never raises."""
     try:
         from probe.analytics import analytics
 
         context = analytics.current()
         if not analytics.has_context():
-            from probe.sdk.settings.settings import resolve
-
             context = analytics.TelemetryContext.start(via=Via.COMMAND, interactive=False,
-                                                       base_url=resolve().base_url, surface=ProductSurface.CLI)
+                                                       base_url=base_url, surface=ProductSurface.CLI)
         if not context.enabled:
             return False
         context.emit(EVENT_SESSION_SWITCHED, scope=scope, state=state, by="agent", chat_agent=chat_agent,

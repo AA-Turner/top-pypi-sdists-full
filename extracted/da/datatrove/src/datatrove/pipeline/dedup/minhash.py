@@ -501,6 +501,18 @@ class MinhashDedupCluster(PipelineStep):
     """Minhash Deduplication: Third Pipeline Step
 
     Cluster the documents using the previously found duplicate pairs. If A-B and B-C are duplicate pairs, then we will have the A-B-C cluster. Only one document per cluster will be kept after filtering
+
+    Which document is kept: clusters are built with union-find (union by size), and
+    ``MinhashDedupFilter`` keeps only the root of each cluster. When two sets merge, the root of the
+    larger set becomes the root; on equal sizes, the root of the first document in the ``.dups`` pair
+    wins, so the result depends on the order in which pairs are processed. No quality ranking or
+    source preference is applied. Every document connected to an index match
+    (``MinhashDedupBuckets(index_folder=...)``) is removed; ``ignore_index_matches=True`` skips
+    index-match pairs.
+
+    Quality filters applied after ``MinhashDedupFilter`` can remove the kept document even when the
+    discarded copies would have passed, so the cluster loses every copy. Applying those filters
+    before signature generation, as in ``examples/fineweb.py``, avoids this.
     """
 
     type = "🫂 - DEDUP"
@@ -620,13 +632,19 @@ class MinhashDedupFilter(PipelineStep):
         self.load_cluster_sizes = load_cluster_sizes
         self.lines_to_buffer = lines_to_buffer
 
-    def run(self, data: DocumentsPipeline, rank: int = 0, world_size: int = 1):
-        if not self.data_folder.isfile(f"{rank:06d}.remove"):
+    def run(self, data: DocumentsPipeline, rank: int = 0, world_size: int = 1) -> DocumentsPipeline:
+        """Filter duplicates and load the requested cluster metadata for each document."""
+        has_removals = self.data_folder.isfile(f"{rank:06d}.remove")
+        if not has_removals:
             logger.warning(f"No .remove file for {rank=}.")
-            for doc in data:
-                self.stat_update(StatHints.total, StatHints.forwarded)
-                yield doc
-            return
+            has_requested_metadata = (self.load_cluster_ids and self.data_folder.isfile(f"{rank:06d}.clusters")) or (
+                self.load_cluster_sizes and self.data_folder.isfile(f"{rank:06d}.sizes")
+            )
+            if not has_requested_metadata:
+                for doc in data:
+                    self.stat_update(StatHints.total, StatHints.forwarded)
+                    yield doc
+                return
 
         # additional metadata files
         # cluster ids
@@ -638,10 +656,14 @@ class MinhashDedupFilter(PipelineStep):
             logger.warning(f"No .sizes file for {rank=}.")
             raise FileNotFoundError
 
-        with self.data_folder.open(f"{rank:06d}.remove", "rb") as f:
-            with self.exclusion_writer if self.exclusion_writer else contextlib.nullcontext() as exc_writer:
+        with self.data_folder.open(f"{rank:06d}.remove", "rb") if has_removals else contextlib.nullcontext() as f:
+            with (
+                self.exclusion_writer if (self.exclusion_writer and has_removals) else contextlib.nullcontext()
+            ) as exc_writer:
 
-                def get_next():
+                def get_next() -> int | None:
+                    if f is None:
+                        return None
                     data = f.read(struct.calcsize("I"))
                     if data:
                         return struct.unpack("<I", data)[0]

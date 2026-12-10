@@ -141,6 +141,7 @@ class PrivateServiceSDK(WorkloadSDK):
         autopopulate_in_workspace: bool = True,
         cloud_id: Optional[str] = None,
         workspace_requirements_path: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> ServiceConfig:
         """Overrides the runtime_env of each application in the config.
 
@@ -172,6 +173,7 @@ class PrivateServiceSDK(WorkloadSDK):
                 autopopulate_in_workspace=autopopulate_in_workspace,
                 additional_py_modules=config.py_modules,
                 py_executable_override=config.py_executable,
+                project_id=project_id,
             )
         else:
             new_runtime_envs = self.override_and_upload_local_dirs_single_deployment(
@@ -184,6 +186,7 @@ class PrivateServiceSDK(WorkloadSDK):
                 py_executable_override=config.py_executable,
                 # None (no entries) uploads to the cloud's primary resource.
                 cloud_resource_name=cloud_resources[0] if cloud_resources else None,
+                project_id=project_id,
             )
         new_runtime_envs = self.override_and_load_requirements_files(
             new_runtime_envs,
@@ -391,14 +394,15 @@ class PrivateServiceSDK(WorkloadSDK):
         self._warn_if_in_place_rollback_unsupported(existing_config.build_id)
         query_auth_token_enabled = existing_service.auth_token is not None
         cloud_id = self.client.get_cloud_id(compute_config_id=existing_config.compute_config_id)
+        project_id = self.client.get_project_id(parent_cloud_id=cloud_id, name=config.project)
         config = self._override_application_runtime_envs(
             config,
             compute_config_id=existing_config.compute_config_id,
             cloud_id=cloud_id,
             workspace_requirements_path=self.client.get_workspace_requirements_path(),
+            project_id=project_id,
         )
 
-        project_id = self.client.get_project_id(parent_cloud_id=cloud_id, name=config.project)
         connection_ids, connection_config_ids = self.resolve_connection_ids(config.connections)
         return ApplyProductionServiceV2Model(
             name=name,
@@ -505,6 +509,7 @@ class PrivateServiceSDK(WorkloadSDK):
             compute_config_id=compute_config_id,
             cloud_id=cloud_id,
             workspace_requirements_path=requirements_path_to_be_populated_in_runtime_env,
+            project_id=project_id,
         )
 
         ray_gcs_external_storage_config = None

@@ -9,9 +9,6 @@ from django.utils.translation import gettext as _
 
 # Alliance Auth
 from allianceauth.authentication.models import CharacterOwnership
-from allianceauth.services.hooks import get_extension_logger
-
-logger = get_extension_logger(__name__)
 
 
 def dashboard_memberaudit_check(request):
@@ -30,28 +27,28 @@ def dashboard_memberaudit_check(request):
     if unregistered or issues:
         for char in unregistered:
             title = _("Character Registration Issue")
-            msg = f"<span class='text-danger'><i class='fas fa-times-circle' data-bs-tooltip='aa-memberaudit-dashboard' title='{title}'></i></span>"
+            msg = "<span class='text-danger'><i class='fas fa-times-circle' data-bs-tooltip='aa-memberaudit-dashboard' title='{}'></i></span>"
             chars[char.character.character_id] = {
                 "id": char.character.character_id,
                 "name": char.character.character_name,
                 "issues": _(
                     "Character is not registered in {memberaudit_app_name}."
                 ).format(memberaudit_app_name=MEMBERAUDIT_APP_NAME),
-                "icon": format_html(msg),
+                "icon": format_html(msg, title),
             }
 
     if issues:
         for issue in issues:
             if issue.character.eve_character.character_id not in chars:
                 title = _("Character Update Issue")
-                msg = f"<span class='text-warning'><i class='fas fa-triangle-exclamation' data-bs-tooltip='aa-memberaudit-dashboard' title='{title}'></i></span>"
+                msg = "<span class='text-warning'><i class='fas fa-triangle-exclamation' data-bs-tooltip='aa-memberaudit-dashboard' title='{}'></i></span>"
                 chars[issue.character.eve_character.character_id] = {
                     "id": issue.character.eve_character.character_id,
                     "name": issue.character.eve_character.character_name,
                     "issues": _(
                         "Please re-register this character, as there was an issue with the last update."
                     ),
-                    "icon": format_html(msg),
+                    "icon": format_html(msg, title),
                 }
 
     context = {

@@ -552,11 +552,11 @@ class ExcludeNewerOverride(
 
     @builtins.property
     @jsii.member(jsii_name="value")
-    def value(self) -> typing.Union[builtins.str, builtins.bool]:
+    def value(self) -> typing.Union[builtins.bool, builtins.str]:
         '''
         :stability: experimental
         '''
-        return typing.cast(typing.Union[builtins.str, builtins.bool], jsii.get(self, "value"))
+        return typing.cast(typing.Union[builtins.bool, builtins.str], jsii.get(self, "value"))
 
 
 @jsii.enum(jsii_type="projen.python.uvConfig.ForkStrategy")

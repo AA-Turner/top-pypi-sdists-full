@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Final
 
 from pipx.constants import MINGW, WINDOWS
 from pipx.redact import redact_url_credentials
-from pipx.wrap import pipx_wrap
+from pipx.wrap import pipx_wrap, unwrapped
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -41,24 +41,21 @@ class PipxError(Exception):
         self, message: str, *, wrap_message: bool = True, keep_newlines: bool = False, backend_output: str = ""
     ) -> None:
         # a message written as an indented triple-quoted string must not carry its source layout into a JSON envelope
-        self.raw_message: Final[str] = (
-            " ".join(line for raw_line in message.splitlines() if (line := raw_line.strip()))
-            if wrap_message and not keep_newlines
-            else message
-        )
+        self.raw_message: Final[str] = unwrapped(message) if wrap_message and not keep_newlines else message
         # what pip or uv said, for a result envelope to carry when the terminal already showed it live
         self.backend_output: Final[str] = backend_output
+        # main prints a PipxError to standard error
         if not wrap_message:
             super().__init__(message)
         elif keep_newlines:
             super().__init__("\n".join(map(self._wrap_prose, message.splitlines())))
         else:
-            super().__init__(pipx_wrap(message))
+            super().__init__(pipx_wrap(message, stream=sys.stderr))
 
     @staticmethod
     def _wrap_prose(line: str) -> str:
         # wrapping an indented line would split a command a user copies, or redo the layout pip or uv chose
-        return line if line[:1].isspace() else pipx_wrap(line)
+        return line if line[:1].isspace() else pipx_wrap(line, stream=sys.stderr)
 
 
 class InstalledNameMismatchError(PipxError):
@@ -80,7 +77,24 @@ def mkdir(path: Path) -> None:
     if path.is_dir():
         return
     _LOGGER.info("creating directory %s", path)
-    path.mkdir(parents=True, exist_ok=True)
+    mkdir_managed(path)
+
+
+def mkdir_managed(path: Path, *, mode: int = 0o755) -> None:
+    """Create pipx directories without granting group or other write access to newly created parents.
+
+    :param path: the directory to create.
+    :param mode: the requested mode of the leaf directory, before applying the umask.
+    """
+    if WINDOWS:
+        path.mkdir(mode=mode, parents=True, exist_ok=True)
+        return
+    try:
+        path.mkdir(mode=mode, exist_ok=True)
+    except FileNotFoundError:
+        # Path.mkdir applies its mode to the leaf only when parents=True.
+        mkdir_managed(path.parent)
+        path.mkdir(mode=mode, exist_ok=True)
 
 
 def which_on_path(executable: str) -> str | None:
@@ -282,6 +296,7 @@ __all__ = [
     "get_venv_paths",
     "is_file_name",
     "mkdir",
+    "mkdir_managed",
     "open_owner_only",
     "owner_only_file_lock",
     "read_pth_file",

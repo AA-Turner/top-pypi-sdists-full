@@ -177,7 +177,7 @@ class CloseMixin:
                 wait_limit = min(wait_limit, drain_deadline)
             return self._close_through_worker(
                 status, summary, verdict_sent=verdict_sent, should_warn=should_warn,
-                stuck=stuck, wait=wait, wait_limit=wait_limit, deadline=deadline,
+                stuck=stuck, wait=wait, wait_limit=wait_limit, deadline=deadline, warn_by=drain_deadline,
             )
         with deadline_scope(drain_deadline):
             pending, dead, set_aside, delivered, auth_blocked = self._drain_until(
@@ -212,8 +212,8 @@ class CloseMixin:
                 return report
             # AFTER the drain (it makes the env_ref PATCH and code snapshot server-visible),
             # BEFORE the terminal write.
-            if should_warn:
-                self._warn_if_capture_incomplete()
+            if should_warn and wait:  # `wait=False` reads nothing, as on the worker's path
+                self._warn_if_capture_incomplete(by=drain_deadline)  # never the close's reserve
             close_summary = summary
             if accounting:
                 close_summary = _with_finish_accounting(

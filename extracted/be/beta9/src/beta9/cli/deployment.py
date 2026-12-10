@@ -496,7 +496,7 @@ def create_deployment(
         if response.get("stub_id"):
             actions["Logs"] = f"{cli} logs --stub-id {response['stub_id']}"
         actions["Stop"] = f"{cli} deployment stop {response['deployment_id']}"
-        terminal.resource("Next steps", actions, show_labels=False)
+        terminal.resource("Next steps", actions)
 
 
 @management.command(

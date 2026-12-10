@@ -42,6 +42,7 @@ from ..session.commands import (
     SessionCommandResult,
 )
 from ..session.state import PendingAction, RuntimeSessionState
+from .child_operations.state import FailedChildTurn
 from .models import (
     AgentMutationPhase,
     FailedChild,
@@ -292,7 +293,7 @@ def log_child_operation_abandoned(
                 outcome = "started_unused"
         elif result.child_admission is not None:
             outcome = "admitted"
-        elif result.child_unavailability is not None:
+        elif result.child_unavailability is not None or result.child_session_lost:
             outcome = "unavailable"
         elif result.child_start_refused:
             outcome = "start_refused"
@@ -329,7 +330,7 @@ def log_agent_input_admitted(
     command: AgentMessageCommand | InterruptTurnCommand,
     result: SessionCommandResult,
     *,
-    failed_child_turn_id: str | None,
+    failed_child_turn: FailedChildTurn | None,
     child_hold: bool,
     agent_paths_logged: bool,
 ) -> None:
@@ -337,9 +338,9 @@ def log_agent_input_admitted(
 
     A refused input is logged as `harness.command_refused`, and a redelivered agent message
     returns its receipt before admission, so each one is logged once; a parent's hold sent again
-    is taken, and logged, again. ``failed_child_turn_id`` is the child Turn, recorded as running,
-    that a child Session's end fails. ``child_hold`` says the input is a parent's hold after a
-    stop.
+    is taken, and logged, again. ``failed_child_turn`` is the child Turn that a child Session's
+    end fails (see ``child_turn_an_end_fails``). ``child_hold`` says the input is a parent's hold
+    after a stop.
     """
 
     with suppress(Exception):
@@ -372,13 +373,13 @@ def log_agent_input_admitted(
             elif isinstance(message, AgentSessionEndedInput):
                 fields.update(
                     code=message.error.code,
-                    source_turn_id=failed_child_turn_id,
-                    ended_running_turn=failed_child_turn_id is not None,
+                    source_turn_id=None if failed_child_turn is None else failed_child_turn.turn_id,
+                    ended_running_turn=failed_child_turn is not None and failed_child_turn.running,
                 )
         if isinstance(result, AgentMessageAccepted):
             fields["disposition"] = result.disposition
         fields["turn_id"] = getattr(result, "turn_id", None)
-        if failed_child_turn_id is not None:
+        if failed_child_turn is not None:
             fields["error_type"] = fields.get("code")
             logger.warning(AGENT_INPUT_ADMITTED_EVENT, **fields)
         else:

@@ -298,7 +298,7 @@ class ProjectsMixin:
             from ....settings.workspace_limit import annotate_not_found, maybe_hidden_hint
 
             raise annotate_not_found(
-                errors.NotFoundError(
+                errors.ProjectNotFound(
                     f"no project with id {bare!r}"
                     + ("" if ref.startswith("id:") else " (nor with it as its slug)")
                     + ". `probe project list` shows the projects; an id is never created as a project."

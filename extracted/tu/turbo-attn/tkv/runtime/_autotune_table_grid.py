@@ -12,15 +12,37 @@ take the one-term arm. Empty when none does, so fp32 tables keep their keys.
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
 
 import torch
+
+#: ``id(table)`` -> (weakref to the table, its version counter, the answer). The
+#: fingerprint is read on every MTP pick, and a pick is resolved while a decode
+#: graph is being recorded, where a device-to-host copy is refused: the answer
+#: for a table is read from the device once, on the first (uncaptured) step that
+#: asks, and an in-place write or a replaced table asks again.
+_ONE_TERM_MEMO: dict[int, tuple[weakref.ref, int, bool]] = {}
 
 
 def one_term_table(table: torch.Tensor) -> bool:
     """Whether every entry of ``table``, scaled as the decode bodies scale it
     (by the power of two landing its largest magnitude in [2^14, 2^15)), is an
     fp16 value. The host twin of ``exact_table_one_term``."""
+    key = id(table)
+    hit = _ONE_TERM_MEMO.get(key)
+    if hit is not None and hit[0]() is table and hit[1] == table._version:
+        return hit[2]
+    answer = _one_term_table(table)
+    _ONE_TERM_MEMO[key] = (
+        weakref.ref(table, lambda _r, key=key: _ONE_TERM_MEMO.pop(key, None)),
+        table._version,
+        answer,
+    )
+    return answer
+
+
+def _one_term_table(table: torch.Tensor) -> bool:
     t = table.detach().float().reshape(-1).cpu()
     if t.numel() == 0 or not bool(torch.isfinite(t).all()):
         return False

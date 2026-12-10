@@ -562,14 +562,18 @@ class MissingMarker(StrEnum):
     KEYWORD_SEARCH_UNSUPPORTED = "keyword_search_unsupported"
     # The same for `retrieval="direct"`: no `semantic.retrieval: "direct"` echo, so the hits may be agentic.
     DIRECT_SEARCH_UNSUPPORTED = "direct_search_unsupported"
-    # A keyword search matched more than it returned (candidate cap hit, or more ranked than kept). Absence
-    # is NOT evidence of absence: raise `top_k`, add a rarer word, or narrow with `search_in` / `project_id`.
+    # A direct or keyword search matched more than it returned (candidate cap hit, or more ranked than kept;
+    # 50 at most). Absence is NOT evidence of absence, and no cursor reaches them: raise `top_k`, add a rarer
+    # word, or narrow with `search_in` / `project_id`.
     KEYWORD_MATCHES_BEYOND_BACKEND_LIMIT = "keyword_matches_beyond_backend_limit"
-    # Results found that this response could not carry: the budget holds fewer WHOLE cards than were
-    # available (a card is never shrunk or cut), so the report is "there were more, here is the budget that
-    # fits" (`fits_all_at_token_budget` on the payload). Deliberately no cursor: the semantic channel has
-    # no pagination yet and a cursor over unseen rows would skip them silently.
+    # Results found that this response could not carry: the budget (or `top_k`) holds fewer WHOLE cards than
+    # were fetched (a card is never shrunk or cut). `fits_all_at_token_budget` names the budget that fits;
+    # on a team search `next_cursor` shows the rest by id, so a re-ranked index cannot skip or repeat one.
+    # Docs a mixed search left out are not on the cursor: its `docs_note` says how to read them.
     RESULTS_BEYOND_BUDGET = "results_beyond_budget"
+    # A search cursor's page: hits the page before left for it that this re-read no longer returns (deleted,
+    # or no longer matching). The others are shown as named.
+    RESULTS_GONE_SINCE_LAST_PAGE = "results_gone_since_last_page"
     # Even ONE result does not fit the budget asked for. Nothing is truncated (a half card is not a result):
     # the response carries the number that would work, or points at `entity` when none would (8,000 is the ceiling).
     FIRST_RESULT_EXCEEDS_BUDGET = "first_result_exceeds_budget"

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-balancer
-Version: 0.8.0
+Version: 0.8.1
 Summary: Utilities for tracking hosts and ports and load balancing DAGs
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-balancer
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-balancer

@@ -61,7 +61,7 @@ class ExternalLocationsApi:
     ) -> ExternalLocationInfo:
         """Create an external location
 
-        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. 
+        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. Otherwise the request fails with `INVALID_ARGUMENT`. 
 
         :param create_external_location: (required)
         :type create_external_location: CreateExternalLocation
@@ -128,7 +128,7 @@ class ExternalLocationsApi:
     ) -> ApiResponse[ExternalLocationInfo]:
         """Create an external location
 
-        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. 
+        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. Otherwise the request fails with `INVALID_ARGUMENT`. 
 
         :param create_external_location: (required)
         :type create_external_location: CreateExternalLocation
@@ -195,7 +195,7 @@ class ExternalLocationsApi:
     ) -> RESTResponseType:
         """Create an external location
 
-        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. 
+        Creates a new external location entry in the metastore. The caller must be a metastore admin to be able to create external locations. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. Otherwise the request fails with `INVALID_ARGUMENT`. 
 
         :param create_external_location: (required)
         :type create_external_location: CreateExternalLocation
@@ -319,7 +319,7 @@ class ExternalLocationsApi:
     async def delete_external_location(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external tables or mounts.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if the external location is in use.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -335,11 +335,11 @@ class ExternalLocationsApi:
     ) -> None:
         """Delete an external location
 
-        Deletes the specified external location from the metastore. The caller must be a metastore admin or the owner of the external location.
+        Deletes the specified external location from the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, the deletion fails while the location is in use: a table, volume or registered model is stored under it, a catalog or schema keeps its managed storage under it, or a storage cleanup is pending there.
 
         :param name: Name of the external location. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external tables or mounts.
+        :param force: Force deletion even if the external location is in use.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -390,7 +390,7 @@ class ExternalLocationsApi:
     async def delete_external_location_with_http_info(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external tables or mounts.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if the external location is in use.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -406,11 +406,11 @@ class ExternalLocationsApi:
     ) -> ApiResponse[None]:
         """Delete an external location
 
-        Deletes the specified external location from the metastore. The caller must be a metastore admin or the owner of the external location.
+        Deletes the specified external location from the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, the deletion fails while the location is in use: a table, volume or registered model is stored under it, a catalog or schema keeps its managed storage under it, or a storage cleanup is pending there.
 
         :param name: Name of the external location. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external tables or mounts.
+        :param force: Force deletion even if the external location is in use.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -461,7 +461,7 @@ class ExternalLocationsApi:
     async def delete_external_location_without_preload_content(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
-        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if there are dependent external tables or mounts.")] = None,
+        force: Annotated[Optional[StrictBool], Field(description="Force deletion even if the external location is in use.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -477,11 +477,11 @@ class ExternalLocationsApi:
     ) -> RESTResponseType:
         """Delete an external location
 
-        Deletes the specified external location from the metastore. The caller must be a metastore admin or the owner of the external location.
+        Deletes the specified external location from the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, the deletion fails while the location is in use: a table, volume or registered model is stored under it, a catalog or schema keeps its managed storage under it, or a storage cleanup is pending there.
 
         :param name: Name of the external location. (required)
         :type name: str
-        :param force: Force deletion even if there are dependent external tables or mounts.
+        :param force: Force deletion even if the external location is in use.
         :type force: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -589,6 +589,7 @@ class ExternalLocationsApi:
     async def get_external_location(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -604,10 +605,12 @@ class ExternalLocationsApi:
     ) -> ExternalLocationInfo:
         """Get an external location
 
-        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. A BROWSE grant alone requires include_browse=true and returns discovery metadata with browse_only=true. 
 
         :param name: Name of the external location. (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -632,6 +635,7 @@ class ExternalLocationsApi:
 
         _param = self._get_external_location_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -656,6 +660,7 @@ class ExternalLocationsApi:
     async def get_external_location_with_http_info(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -671,10 +676,12 @@ class ExternalLocationsApi:
     ) -> ApiResponse[ExternalLocationInfo]:
         """Get an external location
 
-        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. A BROWSE grant alone requires include_browse=true and returns discovery metadata with browse_only=true. 
 
         :param name: Name of the external location. (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -699,6 +706,7 @@ class ExternalLocationsApi:
 
         _param = self._get_external_location_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -723,6 +731,7 @@ class ExternalLocationsApi:
     async def get_external_location_without_preload_content(
         self,
         name: Annotated[StrictStr, Field(description="Name of the external location.")],
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -738,10 +747,12 @@ class ExternalLocationsApi:
     ) -> RESTResponseType:
         """Get an external location
 
-        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an external location from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. A BROWSE grant alone requires include_browse=true and returns discovery metadata with browse_only=true. 
 
         :param name: Name of the external location. (required)
         :type name: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -766,6 +777,7 @@ class ExternalLocationsApi:
 
         _param = self._get_external_location_serialize(
             name=name,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -785,6 +797,7 @@ class ExternalLocationsApi:
     def _get_external_location_serialize(
         self,
         name,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -809,6 +822,10 @@ class ExternalLocationsApi:
         if name is not None:
             _path_params['name'] = name
         # process the query parameters
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -850,6 +867,7 @@ class ExternalLocationsApi:
         self,
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of external locations to return. If not set, all external locations are returned. ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to the next page.")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -865,12 +883,14 @@ class ExternalLocationsApi:
     ) -> ListExternalLocationsResponse:
         """List external locations
 
-        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. Locations visible only through BROWSE are included only with include_browse=true and return discovery metadata with browse_only=true. 
 
         :param max_results: Maximum number of external locations to return. If not set, all external locations are returned. 
         :type max_results: int
         :param page_token: Opaque pagination token to go to the next page.
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -896,6 +916,7 @@ class ExternalLocationsApi:
         _param = self._list_external_locations_serialize(
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -921,6 +942,7 @@ class ExternalLocationsApi:
         self,
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of external locations to return. If not set, all external locations are returned. ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to the next page.")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -936,12 +958,14 @@ class ExternalLocationsApi:
     ) -> ApiResponse[ListExternalLocationsResponse]:
         """List external locations
 
-        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. Locations visible only through BROWSE are included only with include_browse=true and return discovery metadata with browse_only=true. 
 
         :param max_results: Maximum number of external locations to return. If not set, all external locations are returned. 
         :type max_results: int
         :param page_token: Opaque pagination token to go to the next page.
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -967,6 +991,7 @@ class ExternalLocationsApi:
         _param = self._list_external_locations_serialize(
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -992,6 +1017,7 @@ class ExternalLocationsApi:
         self,
         max_results: Annotated[Optional[Annotated[int, Field(le=1000, strict=True)]], Field(description="Maximum number of external locations to return. If not set, all external locations are returned. ")] = None,
         page_token: Annotated[Optional[StrictStr], Field(description="Opaque pagination token to go to the next page.")] = None,
+        include_browse: Annotated[Optional[StrictBool], Field(description="Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. ")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1007,12 +1033,14 @@ class ExternalLocationsApi:
     ) -> RESTResponseType:
         """List external locations
 
-        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. 
+        Gets an array of external locations (ExternalLocationInfo objects) from the metastore. The caller must be a metastore admin, the owner of the external location, or a user with some privilege on the external location. Locations visible only through BROWSE are included only with include_browse=true and return discovery metadata with browse_only=true. 
 
         :param max_results: Maximum number of external locations to return. If not set, all external locations are returned. 
         :type max_results: int
         :param page_token: Opaque pagination token to go to the next page.
         :type page_token: str
+        :param include_browse: Include discovery metadata for objects visible through BROWSE when ordinary access fails. Such objects have browse_only=true. Ordinary access returns full metadata. 
+        :type include_browse: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1038,6 +1066,7 @@ class ExternalLocationsApi:
         _param = self._list_external_locations_serialize(
             max_results=max_results,
             page_token=page_token,
+            include_browse=include_browse,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1058,6 +1087,7 @@ class ExternalLocationsApi:
         self,
         max_results,
         page_token,
+        include_browse,
         _request_auth,
         _content_type,
         _headers,
@@ -1087,6 +1117,10 @@ class ExternalLocationsApi:
         if page_token is not None:
             
             _query_params.append(('page_token', page_token))
+            
+        if include_browse is not None:
+            
+            _query_params.append(('include_browse', include_browse))
             
         # process the header parameters
         # process the form parameters
@@ -1144,7 +1178,7 @@ class ExternalLocationsApi:
     ) -> ExternalLocationInfo:
         """Update an external location
 
-        Updates an external location in the metastore. The caller must be the owner of the external location or a metastore admin. 
+        Updates an external location in the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, changing the url fails if the location is in use (as described for deleting it), unless the new url is the same as, or a parent of, the old one. Changing `endpoint` or `path_style_access` fails the same way while the location is in use, unless force is true; an `endpoint` that differs from the stored one only in the case of its scheme or host is no change. Such a refusal fails with `INVALID_ARGUMENT`, or with `FAILED_PRECONDITION` when a storage cleanup is pending at, above or under the url. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. An update without `endpoint` keeps the stored one. A location keeps its storage kind, even after its credential was force-deleted: one with an `endpoint` can only get an `s3_compatible_access_key` credential, and one without can get neither an `endpoint` nor such a credential. To move a location to other storage, delete it and create a new one. An update that breaks any of these storage rules fails with `INVALID_ARGUMENT`. Whoever may update a location is trusted with where the data under it lives: changing `endpoint` moves data access for every path under the location, including tables and volumes other principals own, to the new host, which the server itself connects to.
 
         :param name: Name of the external location. (required)
         :type name: str
@@ -1215,7 +1249,7 @@ class ExternalLocationsApi:
     ) -> ApiResponse[ExternalLocationInfo]:
         """Update an external location
 
-        Updates an external location in the metastore. The caller must be the owner of the external location or a metastore admin. 
+        Updates an external location in the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, changing the url fails if the location is in use (as described for deleting it), unless the new url is the same as, or a parent of, the old one. Changing `endpoint` or `path_style_access` fails the same way while the location is in use, unless force is true; an `endpoint` that differs from the stored one only in the case of its scheme or host is no change. Such a refusal fails with `INVALID_ARGUMENT`, or with `FAILED_PRECONDITION` when a storage cleanup is pending at, above or under the url. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. An update without `endpoint` keeps the stored one. A location keeps its storage kind, even after its credential was force-deleted: one with an `endpoint` can only get an `s3_compatible_access_key` credential, and one without can get neither an `endpoint` nor such a credential. To move a location to other storage, delete it and create a new one. An update that breaks any of these storage rules fails with `INVALID_ARGUMENT`. Whoever may update a location is trusted with where the data under it lives: changing `endpoint` moves data access for every path under the location, including tables and volumes other principals own, to the new host, which the server itself connects to.
 
         :param name: Name of the external location. (required)
         :type name: str
@@ -1286,7 +1320,7 @@ class ExternalLocationsApi:
     ) -> RESTResponseType:
         """Update an external location
 
-        Updates an external location in the metastore. The caller must be the owner of the external location or a metastore admin. 
+        Updates an external location in the metastore. The caller must be a metastore admin, the external location owner, or have MANAGE on the external location. Unless force is true, changing the url fails if the location is in use (as described for deleting it), unless the new url is the same as, or a parent of, the old one. Changing `endpoint` or `path_style_access` fails the same way while the location is in use, unless force is true; an `endpoint` that differs from the stored one only in the case of its scheme or host is no change. Such a refusal fails with `INVALID_ARGUMENT`, or with `FAILED_PRECONDITION` when a storage cleanup is pending at, above or under the url. A location whose credential is `s3_compatible_access_key` must have an `s3://` URL and an `endpoint`; one whose credential is `gcp_service_account_key` must have a `gs://` URL; a location with a credential other than `s3_compatible_access_key` must not have an `endpoint`. An update without `endpoint` keeps the stored one. A location keeps its storage kind, even after its credential was force-deleted: one with an `endpoint` can only get an `s3_compatible_access_key` credential, and one without can get neither an `endpoint` nor such a credential. To move a location to other storage, delete it and create a new one. An update that breaks any of these storage rules fails with `INVALID_ARGUMENT`. Whoever may update a location is trusted with where the data under it lives: changing `endpoint` moves data access for every path under the location, including tables and volumes other principals own, to the new host, which the server itself connects to.
 
         :param name: Name of the external location. (required)
         :type name: str

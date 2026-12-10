@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ibm_db_sa
-Version: 0.5.0
+Version: 0.5.1
 Summary: SQLAlchemy support for IBM Data Servers
 Home-page: http://pypi.python.org/pypi/ibm_db_sa/
 Download-URL: https://github.com/ibmdb/python-ibmdbsa
@@ -45,7 +45,7 @@ The IBM_DB_SA adapter provides the Python/SQLAlchemy interface to IBM Data Serve
 
 Version
 --------
-0.5.0 (2026/03/18)
+0.5.1 (2026/12/10)
 
 Prerequisites
 --------------

@@ -130,11 +130,16 @@ from autoware_carla_scenario.rerun import (
 )
 from autoware_carla_scenario.rerun import report as rerun_report
 from autoware_carla_scenario.rerun_report import rerun_errors as _rerun_errors
+from autoware_carla_scenario.coordinate.projection import (
+    PROJECTOR_BY_AUTOWARE_TYPE,
+    missing_map_file,
+)
 from autoware_carla_scenario.coordinate.snap import check_ray_distances
 from autoware_carla_scenario.run_dirs import (
     _batch_output_dir_refusal as _batch_output_dir_refusal,
     _remove_if_empty as _remove_if_empty,
     asks_for_no_job,
+    hydra_flags as _hydra_flags,
     is_multirun_mode_override as _is_multirun_mode_override,
     lanelet_sweeper_requested_in_argv as _lanelet_sweeper_requested_in_argv,
     multirun_requested_in_argv as _multirun_requested_in_argv,
@@ -168,7 +173,9 @@ from autoware_carla_scenario.carla_release import (
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
     BACKENDS,
+    RAY_TRACING_CVAR,
     fog_density_scale_args,
+    quality_level_args,
 )
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
 from autoware_carla_scenario.t4_scene import T4SceneExporter
@@ -731,7 +738,8 @@ def build_autoware_launcher(cfg: DictConfig) -> AutowareLauncher | None:
     key: ``stop_timeout_s`` must be a finite number above 0, and the docker
     launcher's ``ros_domain_ids`` a list of ROS domain ids (ints from 0 to
     232).  The argument lists (``launch``, ``colcon_args``, ``docker_args``,
-    ``command``) must be lists, not strings, of strings or numbers; ``env``
+    ``command``) must be lists, not strings, of strings or numbers, and the
+    type's ``launch`` or ``command`` must not be empty (#3233); ``env``
     and ``mounts`` mappings of strings or numbers; ``bridge_parameters`` a
     mapping; ``workspace`` a non-empty path; ``devcontainer``, ``docker`` and
     ``container_prefix`` non-empty text, and ``image``, ``workspace_mount``,
@@ -851,6 +859,13 @@ def build_autoware_launcher(cfg: DictConfig) -> AutowareLauncher | None:
         options["topic_rates"] = _launcher_topic_rates(settings)
     else:
         argv = _launcher_str_list("command", settings.get("command"))
+        if not argv:
+            # Named by its key here: the launcher's own refusal names argv.
+            raise ValueError(
+                "autoware.launcher.command is required with "
+                "autoware.launcher.type=command: the command that starts "
+                "Autoware in scenario mode"
+            )
         env = _launcher_str_mapping("env", settings.get("env"))
         bridge_parameters = _launcher_bridge_parameters(settings)
         topic_rates = _launcher_topic_rates(settings)
@@ -1603,6 +1618,7 @@ def run_scenario_with_queue(
     map_pack: MapPack | None = None,
     server_backend: str = "carla",
     mini_carla_maps_dir: str | None = None,
+    server_engine_settings: dict[str, str] | None = None,
 ) -> ScenarioResult:
     """Run a single pre-built scenario using :class:`ScenarioQueue`.
 
@@ -1625,6 +1641,8 @@ def run_scenario_with_queue(
     (:func:`build_map_pack`).  *server_backend* and *mini_carla_maps_dir* are
     the simulator the queue launches (``server.backend``,
     :func:`server_backend`; docs/mini_carla.md).
+    *server_engine_settings* are the console variables a CARLA the queue
+    launches starts with (:func:`server_engine_settings`).
 
     This is the extracted orchestration logic that was previously embedded
     inside :func:`run_scenario`.  Downstream projects can use this to execute
@@ -1665,6 +1683,7 @@ def run_scenario_with_queue(
         map_pack=map_pack,
         server_backend=server_backend,
         mini_carla_maps_dir=mini_carla_maps_dir,
+        server_engine_settings=server_engine_settings,
     )
     queue.add(scenario, case=case, file_stem=file_stem)
     with queue:
@@ -1825,10 +1844,48 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
     return value.strip() or None
 
 
+def server_ray_tracing(cfg: DictConfig) -> bool | None:
+    """``server.ray_tracing``, checked: ``true``, ``false``, or *None* (absent
+    or null) to leave CARLA's own setting (on in CARLA 1.0).
+
+    Raises:
+        ValueError: naming the key, when it is not a boolean.
+    """
+    value = (cfg.get("server") or {}).get("ray_tracing")
+    if value is None or isinstance(value, bool):
+        return value
+    raise ValueError(
+        f"server.ray_tracing must be true, false or null (got {shown(value)})"
+    )
+
+
+def server_engine_settings(cfg: DictConfig) -> dict[str, str]:
+    """The console variables a server the run starts starts with, from
+    ``server`` (``server.ray_tracing``; docs/usage.md)."""
+    ray_tracing = server_ray_tracing(cfg)
+    if ray_tracing is None:
+        return {}
+    return {RAY_TRACING_CVAR: "1" if ray_tracing else "0"}
+
+
 def server_extra_args(cfg: DictConfig) -> list[str]:
-    """The arguments a server the run starts is started with, from ``server``."""
+    """The arguments a server the run starts is started with, from ``server``.
+
+    Raises:
+        ValueError: naming the key, for a ``fog_density_scale`` or a
+            ``quality_level`` that is out of range.
+    """
+    args: list[str] = []
     scale = _fog_density_scale(cfg)
-    return [] if scale is None else fog_density_scale_args(scale)
+    if scale is not None:
+        args.extend(fog_density_scale_args(scale))
+    level = (cfg.get("server") or {}).get("quality_level")
+    if level is not None:
+        try:
+            args.extend(quality_level_args(level))
+        except ValueError as exc:
+            raise ValueError(f"server.{exc}") from None
+    return args
 
 
 def _with_fog_density_scale(driver: dict[str, Any], cfg: DictConfig) -> dict[str, Any]:
@@ -1930,15 +1987,28 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     # reads (none when it was not fetched: pack is the repository then).
     resolved = pack if reference != pack else None
     sha256 = getattr(map_paths, "pack_sha256", None)
-    configured = (cfg.get("server") or {}).get("packs_dir")
-    if configured is not None and not isinstance(configured, str):
-        raise ValueError(f"server.packs_dir must be a path, got {configured!r}")
     return MapPack(
         reference,
         sha256=sha256 if isinstance(sha256, str) and sha256 else None,
-        packs_dir=packs_dir(configured),
+        packs_dir=_packs_dir(cfg),
         resolved=resolved,
     )
+
+
+def _packs_dir(cfg: DictConfig) -> Path:
+    """Where *cfg*'s ``map.pack`` is installed: ``server.packs_dir``, or
+    :func:`~autoware_carla_scenario.maps.pack.packs_dir`'s default when it is
+    null.  :func:`_check_batch_queue_settings` reads it too, so a bad one is
+    refused before the pack is fetched, not after (#3233).
+
+    Raises:
+        ValueError: naming ``server.packs_dir``, when it is not text or is
+            blank (#2198).
+    """
+    configured = (cfg.get("server") or {}).get("packs_dir")
+    if configured is not None and not isinstance(configured, str):
+        raise ValueError(f"server.packs_dir must be a path, got {configured!r}")
+    return packs_dir(configured)
 
 
 def _block(cfg: DictConfig, name: str) -> Any:
@@ -2800,6 +2870,7 @@ def _batch_queue(
         map_pack=build_map_pack(first_cfg, map_paths),
         server_backend=server_backend(first_cfg),
         mini_carla_maps_dir=_mini_carla_maps_dir(first_cfg),
+        server_engine_settings=server_engine_settings(first_cfg),
         # The tasks of a SLURM batch write into one directory, each counting
         # its stacks from 0: a case's stem tells their logs apart (#2247).
         stack_logs_by_stem=True,
@@ -2896,10 +2967,13 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     cooldown_max_retries(cfg)
     _max_tick_rate_hz(cfg)
     world_reset_settings(cfg)
-    # server.fog_density_scale, checked whether or not a LiDAR reads it.
+    # server.fog_density_scale, checked whether or not a LiDAR reads it, and
+    # server.quality_level.
     server_extra_args(cfg)
     server_backend(cfg)
+    server_engine_settings(cfg)
     _mini_carla_maps_dir(cfg)
+    _packs_dir(cfg)
     build_traffic_backend(cfg)
     launcher = build_autoware_launcher(cfg)
     # The bridge settings with a launcher, and those of every
@@ -2988,6 +3062,55 @@ def _map_setting(cfg: DictConfig, key: str) -> str | bool | None:
         value = map_cfg.get(key)
         return value is not None and check_flag(f"map.{key}", value)
     return map_setting(map_cfg, key)
+
+
+def _check_projector_type(cfg: DictConfig) -> None:
+    """Refuse *cfg*'s ``map.projector_type`` unless it is null or one of the
+    projectors :func:`~autoware_carla_scenario.coordinate.projection.make_projector`
+    builds, compared as it compares them (``UTM``, Autoware's spelling, is not
+    ``utm``): it was refused only once CARLA was up and its world loaded
+    (``MapManager.initialize``, #3233).
+
+    Raises:
+        ValueError: naming the key.
+    """
+    projector = map_setting(cfg.get("map") or {}, "projector_type")
+    projectors = sorted(set(PROJECTOR_BY_AUTOWARE_TYPE.values()))
+    if projector is not None and projector not in projectors:
+        raise ValueError(
+            f"map.projector_type must be null or one of {projectors}, "
+            f"got {projector!r}"
+        )
+
+
+#: The ``map`` settings naming a file the run reads as it is, and what the
+#: file is: :func:`resolve_map_paths` takes either, when set, over the map
+#: ``map.directory``, ``map.source`` or ``map.pack`` resolves to.
+_MAP_FILE_KEYS = (("lanelet2_path", "Lanelet2"), ("xodr_path", "OpenDRIVE"))
+
+
+def _check_map_files(cfg: DictConfig) -> None:
+    """Refuse *cfg*'s ``map.lanelet2_path`` or ``map.xodr_path`` when it is
+    set to a path that is not an existing file here -- expanded and, when
+    relative, taken from the working directory, as the run reads it.  Each was
+    refused only once CARLA was up and its world loaded
+    (``MapManager.initialize``, #3233).  A map named by ``map.directory``,
+    ``map.source`` or ``map.pack`` alone is left to :func:`resolve_map_paths`:
+    its files may yet be fetched.  Only a run reading them on this machine
+    checks them (:func:`check_run_config`): a batch's cases may run where the
+    paths are another machine's (``launcher.remote_cwd``).
+
+    Raises:
+        ValueError: naming the key.
+    """
+    map_cfg = cfg.get("map") or {}
+    for key, kind in _MAP_FILE_KEYS:
+        value = map_setting(map_cfg, key)
+        if value is None:
+            continue
+        path = Path(value).expanduser()
+        if not path.is_file():
+            raise ValueError(f"map.{key}: {missing_map_file(kind, path, key)}")
 
 
 def check_batch_map(configs: list[DictConfig], labels: list[str] | None = None) -> None:
@@ -3146,7 +3269,8 @@ def check_batch_configs(
 
     First that the cases share a map (:func:`check_batch_map`, which names
     them by *labels*), and that a declarative scenario's case is on the map
-    its document names (:func:`check_scenario_maps`).
+    its document names (:func:`check_scenario_maps`), and each case's
+    ``map.projector_type`` (:func:`_check_projector_type`).
 
     The ``rerun``, ``t4``, ``driver`` and ``t4scene`` settings, as the batch
     reads them (:func:`_check_batch_writer_settings`); each case's timeout,
@@ -3214,6 +3338,7 @@ def check_batch_configs(
     for i, cfg in enumerate(configs):
         try:
             run_timeout_seconds(cfg)
+            _check_projector_type(cfg)
             # When the scenario is statically checked, and which ego drives
             # it: each refused only once the scenario was built (#2089).
             typecheck_mode(cfg)
@@ -3284,7 +3409,9 @@ def check_run_config(
     with *sweeping*), and that it selects no
     launcher in its config: a single run reads ``launcher=`` off the command
     line alone (:func:`_dispatch`), and would run here what its config says to
-    submit (#2612).
+    submit (#2612).  And, unless *sweeping* (the sweeper reads the map itself,
+    and refuses it in its own words), that the map files it names are here
+    (:func:`_check_map_files`, #3233).
 
     Raises:
         RunConfigError: naming the key of the first value refused.
@@ -3303,6 +3430,11 @@ def check_run_config(
             "launcher=local, to run it here"
         )
     check_batch_configs([cfg], build_scenario_fn=build_scenario_fn, sweeping=sweeping)
+    if not sweeping:
+        try:
+            _check_map_files(cfg)
+        except ValueError as exc:
+            raise RunConfigError(str(exc)) from exc
 
 
 def check_run_extras(cfg: DictConfig) -> None:
@@ -4925,6 +5057,7 @@ def _run_scenario(
         map_pack=build_map_pack(cfg, map_paths),
         server_backend=server_backend(cfg),
         mini_carla_maps_dir=_mini_carla_maps_dir(cfg),
+        server_engine_settings=server_engine_settings(cfg),
     )
 
     status = "PASSED" if result.passed else "FAILED"
@@ -5690,7 +5823,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         remaining = [
             arg
             for arg in remaining
-            if arg not in ("--multirun", "-m")
+            if "--multirun" not in _hydra_flags(arg)
             and not _is_multirun_mode_override(arg)
             and not arg.startswith("hydra/sweeper=")
         ]

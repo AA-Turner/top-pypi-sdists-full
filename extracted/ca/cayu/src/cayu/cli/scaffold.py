@@ -33,7 +33,6 @@ from cayu.cli._bounded_command import (
     BoundedCommandTimeoutError,
     run_bounded_command,
 )
-from cayu.cli._constant_branches import ConstantBranchError, simplify_constant_branches
 from cayu.cli._guarded_tree_publication import (
     DestinationPolicy,
     GuardedTreePublicationError,
@@ -41,16 +40,6 @@ from cayu.cli._guarded_tree_publication import (
     publish_guarded_tree,
 )
 from cayu.cli._identity import identity_markdown
-from cayu.cli._release_check import _is_terminal, describe_newer_release, newer_release
-from cayu.cli.scaffold_app_database import APP_DATABASE, app_database_files
-from cayu.cli.scaffold_ci import CI_WORKFLOW_PATH, ci_files, ci_guidance
-from cayu.cli.scaffold_convention import (
-    application_guidance,
-    capability_card,
-    convention_files,
-    local_database_path,
-    scaffold_contract,
-)
 from cayu.cli.scaffold_plan import (
     ADAPTERS,
     CAPABILITIES,
@@ -67,8 +56,6 @@ from cayu.cli.scaffold_plan import (
     preset_spec,
     removed_capability_files,
 )
-from cayu.cli.scaffold_remembered_approvals import remembered_approvals_files
-from cayu.cli.scaffold_web_app import web_app_project_files
 from cayu.workspaces.local import LocalWorkspace
 
 _NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
@@ -1007,7 +994,10 @@ For production, use the OpenAI Platform API or another officially supported
 provider. Run `uv run --no-sync cayu guide providers#openai-subscription` for the local
 support boundary.
 
-Deployed to Cayu Cloud, the starter agent's model comes from its `primary` model
+Deployed to a Cayu Cloud that runs its Gateway, the project needs none of these
+settings: for an Agent that sets no provider of its own, Cloud sets
+`CAYU_PROVIDER=cayu-gateway` and the Gateway's address and key. The starter agent's
+model comes from its `primary` model
 slot (declared with `app.require_model` in `agents/registration.py`): bind it with
 `cayu cloud connections bind --application AGENT primary --model MODEL` and new
 sessions use that model. Run limits and retries are Agent settings: change them on
@@ -1066,6 +1056,7 @@ yourself, use the Cayu feature that already does it:
 | Work that runs in the background or later | `TaskStore`, dispatcher and worker, run as a `[tool.cayu.workers]` entry (`cayu worker NAME`), not only inside the web server | `cayu guide references#background-work` |
 | Reminders, chasing, or expiry ("remind after 24 hours", "expire after a week") | A one-shot task with `available_at` and `TaskSchedulePolicy`, run by `run_task_worker`. Do not write a polling loop over timestamps. | `cayu guide long-running#timers` |
 | Remembering facts across conversations | The knowledge tools (remember, search) | `cayu guide references#knowledge` |
+| Knowledge that stays true, notes that go stale, "is this still right?" | Say what each entry rests on and register checks with `app.knowledge_checks.register(...)`; people find flagged entries with `cayu knowledge flags list`. Do not build a staleness job or an "outdated" column. | `cayu guide knowledge-upkeep#register-a-check` |
 | Running a fixed command or parsing files in isolation | `cayu new NAME --execution docker` on the agent preset: a hardened per-session sandbox your tools reach with `require_sandbox_runner(ctx)`. Don't switch to the coding preset for this. | `cayu guide references#environments` |
 __CODING_CONVERSION_ROW__| Another agent for a sub-task | Subagent tools | `cayu guide references#subagents` |
 | Spending or usage limits | Budgets and run limits | `cayu guide references#cost-control` |
@@ -1093,8 +1084,11 @@ This scaffold is for local development. Deployment is a separate task.
 sleeps when it has been idle and wakes on the next request, and nothing it
 started runs while it sleeps. Put work that must keep going without requests
 (polling, task workers, timers, watchers) in `[tool.cayu.workers]`, which runs
-as the Agent's `[worker]` and never sleeps, and work on a timetable in
-`[[schedules]]`. Don't try to stop the web process from sleeping in the
+as the Agent's `[worker]`, and work on a timetable in `[[schedules]]`. A worker
+whose entrypoint returns `run_task_worker_until_idle`'s result when
+`worker_until_idle_requested()` is true can get `--until-idle` (`cayu cloud init`
+says when it does and why not), and Cayu Cloud then
+starts it only when its tasks are due, so an idle Agent costs nothing. Don't try to stop the web process from sleeping in the
 manifest: `idle_timeout_seconds` can't turn sleep off.
 
 If people outside your own team will use the application, do not improvise
@@ -2749,6 +2743,8 @@ def _root_conftest(plan: ApplicationPlan) -> str:
 
 
 def add_new_parser(subparsers: argparse._SubParsersAction) -> None:
+    from cayu.cli.scaffold_ci import CI_WORKFLOW_PATH
+
     parser = subparsers.add_parser(
         "new",
         help="Scaffold a new Cayu agent project.",
@@ -2955,6 +2951,8 @@ def project_files(
 ) -> dict[str, str]:
     """Render every project file, keeping only the selected capability branches."""
 
+    from cayu.cli._constant_branches import ConstantBranchError, simplify_constant_branches
+
     if application_plan is None:
         application_plan = normalize_application_plan(
             name=name,
@@ -3029,6 +3027,8 @@ def _rendered_project_files(
     without_capabilities: tuple[str, ...] = (),
     application_plan: ApplicationPlan | None = None,
 ) -> dict[str, str]:
+    from cayu.cli.scaffold_ci import ci_files, ci_guidance
+
     if application_plan is None:
         application_plan = normalize_application_plan(
             name=name,
@@ -3069,6 +3069,17 @@ def _rendered_preset_files(
     coding_command_authority: str | None,
     application_plan: ApplicationPlan,
 ) -> dict[str, str]:
+    from cayu.cli.scaffold_app_database import APP_DATABASE, app_database_files
+    from cayu.cli.scaffold_convention import (
+        application_guidance,
+        capability_card,
+        convention_files,
+        local_database_path,
+        scaffold_contract,
+    )
+    from cayu.cli.scaffold_remembered_approvals import remembered_approvals_files
+    from cayu.cli.scaffold_web_app import web_app_project_files
+
     plan = application_plan
     resolved_agent_name = plan.agent_name
     provider = plan.provider_alias
@@ -3788,6 +3799,8 @@ def _render_new_receipt(
     plan: ApplicationPlan,
     coding_toolchain: str | None,
 ) -> None:
+    from cayu.cli.scaffold_ci import CI_WORKFLOW_PATH
+
     print(f"Scaffolded {target}/ — Cayu application convention {plan.convention}")
     print(f"  Plan: preset={plan.preset} provider={plan.provider} execution={plan.execution}")
     capabilities = ", ".join(plan.capabilities) if plan.capabilities else "none"
@@ -3883,6 +3896,8 @@ def _new_command_arguments(args: argparse.Namespace, *, name: str) -> list[str]:
 def _newer_release_notice(args: argparse.Namespace, *, name: str) -> dict[str, str] | None:
     """Warn on stderr when PyPI has a newer Cayu than the one scaffolding."""
 
+    from cayu.cli._release_check import describe_newer_release, newer_release
+
     # A source checkout scaffolds projects that point at the checkout itself.
     if _cayu_source_checkout() is not None:
         return None
@@ -3914,6 +3929,8 @@ def _confirm_older_release(installed: str) -> bool:
 
 def run_new(args: argparse.Namespace) -> int:
     """Plan, render, validate, and atomically publish one Cayu application."""
+
+    from cayu.cli._release_check import _is_terminal
 
     discovered = _run_new_discovery(args)
     if discovered is not None:

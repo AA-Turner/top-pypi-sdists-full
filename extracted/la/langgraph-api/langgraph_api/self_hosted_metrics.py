@@ -13,16 +13,10 @@ from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from langgraph_api import asyncio as lg_asyncio
 from langgraph_api import config
 from langgraph_api.api.meta import meta_pool_stats
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
+from langgraph_api.grpc.ops import Runs
 from langgraph_api.http_metrics_utils import HTTP_LATENCY_BUCKETS
+from langgraph_api.runtime.metrics import get_metrics
 from langgraph_runtime.database import connect
-from langgraph_runtime.metrics import get_metrics
-
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Runs
-else:
-    from langgraph_runtime.ops import Runs
-
 
 logger = structlog.stdlib.get_logger(__name__)
 

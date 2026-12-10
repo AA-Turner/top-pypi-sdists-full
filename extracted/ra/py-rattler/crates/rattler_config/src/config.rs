@@ -15,7 +15,10 @@ use std::{
 };
 
 use indexmap::IndexMap;
-use rattler_conda_types::{ChannelConfig, NamedChannelOrUrl};
+use rattler_conda_types::{
+    ChannelConfig, ChannelOrMultiChannel, ChannelSpecifier, MultiChannelError, MultiChannels,
+    NamedChannelOrUrl,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use url::Url;
@@ -27,7 +30,7 @@ use crate::config::{
     run_post_link_scripts::RunPostLinkScripts,
     virtual_package_detectors::VirtualPackageDetectorsConfig,
 };
-use crate::locations::{ConfigLayer, ConfigLocation};
+use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError};
 
 pub mod build;
 pub mod channel_config;
@@ -180,6 +183,22 @@ pub struct CommonConfig {
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub mirrors: IndexMap<Url, Vec<Url>>,
 
+    /// Named groups of channels that are requested as a whole, like the
+    /// `defaults` channel of conda. A channel name that matches one of these
+    /// refers to all of its channels, which share a single channel priority
+    /// tier when solving.
+    ///
+    /// ```toml
+    /// [multichannels]
+    /// defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+    /// ```
+    ///
+    /// When several configuration files define a multichannel with the same
+    /// name, the definition of the later file replaces the earlier one.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "MultiChannels::is_empty")]
+    pub multichannels: MultiChannels,
+
     #[serde(default, skip_serializing_if = "BuildConfig::is_default")]
     pub build: BuildConfig,
 
@@ -265,6 +284,7 @@ impl Default for CommonConfig {
             tls_no_verify: None,
             tls_root_certs: None,
             mirrors: IndexMap::new(),
+            multichannels: MultiChannels::new(),
             build: BuildConfig::default(),
             channel_config: default_channel_config(),
             repodata_config: RepodataConfig::default(),
@@ -278,6 +298,24 @@ impl Default for CommonConfig {
             allow_ref_links: None,
             virtual_package_detectors: VirtualPackageDetectorsConfig::default(),
         }
+    }
+}
+
+impl CommonConfig {
+    /// Resolves a channel against the [`multichannels`](Self::multichannels)
+    /// of this configuration and its [`channel_config`](Self::channel_config).
+    ///
+    /// A channel name that matches a multichannel resolves to that
+    /// multichannel, any other channel to a single channel. An inline
+    /// multichannel (`NAME=CHANNEL,CHANNEL,...`) takes precedence over a
+    /// definition with the same name.
+    pub fn resolve_channel(
+        &self,
+        channel: impl Into<ChannelSpecifier>,
+    ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
+        channel
+            .into()
+            .resolve(&self.multichannels, &self.channel_config)
     }
 }
 
@@ -344,6 +382,12 @@ impl Config for CommonConfig {
                 .chain(other.mirrors.iter())
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            multichannels: self
+                .multichannels
+                .clone()
+                .into_iter()
+                .chain(other.multichannels.clone())
+                .collect(),
             build: self.build.merge_config(&other.build)?,
             // Currently this is always the default so it doesn't matter which one we take.
             channel_config: self.channel_config,
@@ -371,6 +415,16 @@ impl Config for CommonConfig {
                 ValidationError::InvalidValue("exclude-newer".to_string(), err.to_string())
             })?;
         }
+        // Resolving also catches channels that are written differently but
+        // refer to the same URL.
+        for (name, _) in self.multichannels.iter() {
+            if let Some(Err(err)) = self.multichannels.resolve(name, &self.channel_config) {
+                return Err(ValidationError::InvalidValue(
+                    format!("multichannels.{name}"),
+                    err.to_string(),
+                ));
+            }
+        }
         self.build.validate()?;
         self.repodata_config.validate()?;
         self.concurrency.validate()?;
@@ -389,6 +443,7 @@ impl Config for CommonConfig {
             "tls-no-verify".to_string(),
             "tls-root-certs".to_string(),
             "mirrors".to_string(),
+            "multichannels".to_string(),
             "run-post-link-scripts".to_string(),
             "allow-symbolic-links".to_string(),
             "allow-hard-links".to_string(),
@@ -583,11 +638,15 @@ where
 
     /// Parse the file at `path` according to its `layer` and merge it into
     /// `self`, warning about ignored keys.
-    fn merge_from_path(self, path: &Path, layer: ConfigLayer) -> Result<Self, LoadError> {
-        let content = fs_err::read_to_string(path)?;
+    fn merge_from_str(
+        self,
+        content: &str,
+        path: &Path,
+        layer: ConfigLayer,
+    ) -> Result<Self, LoadError> {
         let (mut other, unused) = match layer {
-            ConfigLayer::Shared => Self::from_toml_str_shared(&content)?,
-            ConfigLayer::Tool => Self::from_toml_str(&content)?,
+            ConfigLayer::Shared => Self::from_toml_str_shared(content)?,
+            ConfigLayer::Tool => Self::from_toml_str(content)?,
         };
         for key in &unused {
             match layer {
@@ -621,7 +680,7 @@ where
         P: AsRef<Path>,
     {
         Self::load_from_locations(paths.into_iter().map(|path| ConfigLocation {
-            path: path.as_ref().to_path_buf(),
+            path: ConfigPath::User(path.as_ref().to_path_buf()),
             layer: ConfigLayer::Tool,
         }))
     }
@@ -633,6 +692,11 @@ where
     /// accept the extension keys. Unrecognized keys are reported as
     /// `tracing` warnings; the merged configuration is validated before it
     /// is returned.
+    ///
+    /// A [`ConfigPath::System`] file whose owner or permissions are not
+    /// trusted (see
+    /// [`crate::locations::SystemConfigPath::read_trusted`]) is skipped with
+    /// a `tracing` warning.
     pub fn load_from_locations<I>(locations: I) -> Result<Self, LoadError>
     where
         I: IntoIterator<Item = ConfigLocation>,
@@ -640,7 +704,18 @@ where
         let mut config = Self::default();
 
         for location in locations {
-            config = config.merge_from_path(&location.path, location.layer)?;
+            let content = match &location.path {
+                ConfigPath::User(path) => fs_err::read_to_string(path)?,
+                ConfigPath::System(path) => match path.read_trusted() {
+                    Ok(content) => content,
+                    Err(SystemConfigError::Io(error)) => return Err(error.into()),
+                    Err(error @ SystemConfigError::Untrusted { .. }) => {
+                        tracing::warn!("Ignoring system-wide configuration file: {error}");
+                        continue;
+                    }
+                },
+            };
+            config = config.merge_from_str(&content, location.path.as_path(), location.layer)?;
         }
 
         config.validate()?;
@@ -656,7 +731,7 @@ where
         Self::load_from_locations(
             crate::locations::config_search_paths(tool)
                 .into_iter()
-                .filter(|location| location.path.is_file()),
+                .filter(|location| location.path.as_path().is_file()),
         )
     }
 }

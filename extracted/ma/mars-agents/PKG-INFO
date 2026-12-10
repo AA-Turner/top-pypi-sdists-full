@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mars-agents
-Version: 0.47.4
+Version: 0.47.5
 Classifier: Development Status :: 3 - Alpha
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Rust

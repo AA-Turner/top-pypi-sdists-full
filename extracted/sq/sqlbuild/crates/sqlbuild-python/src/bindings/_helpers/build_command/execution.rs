@@ -173,7 +173,8 @@ fn run_context_facts(
             selector_count: native_field(&file, "selector_count")?.extract()?,
         });
     }
-    let (full_refresh_jobs, job_warehouses, run_tests_sources) = job_run_context(pipeline)?;
+    let (full_refresh_jobs, job_warehouses, (run_tests_sources, build_functions_sources)) =
+        job_run_context(pipeline)?;
     Ok(RunContextFacts {
         command: format!("sqb {}", context.command_name()?),
         run_id: display_text(&native_field(&project, "run_id")?)?,
@@ -186,6 +187,7 @@ fn run_context_facts(
         full_refresh_jobs,
         job_warehouses,
         run_tests_sources,
+        build_functions_sources,
         selected_count,
         total_count,
         date_vars: (
@@ -430,6 +432,7 @@ pub(crate) fn execute_build_plan<'py>(
                 ("job_limits", planned("job_limits")?),
                 ("node_jobs", planned("node_jobs")?),
                 ("node_warehouses", planned("node_warehouses")?),
+                ("node_query_tags", planned("node_query_tags")?),
                 (
                     "write_claims",
                     match &context.worker {

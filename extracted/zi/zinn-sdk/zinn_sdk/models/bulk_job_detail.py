@@ -89,8 +89,9 @@ class BulkJobDetail:
             is not retried). `php_version` switches PHP sites to one of the line's allowed versions (`not_php` otherwise; a
             site whose line does not offer the chosen version is `php_not_offered` at preview and is never enrolled, unless
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
-            the CDN cache (`no_cdn` when the site has none); `malware_scan` queues a scan and `malware_clean` a clean
-            (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
+            the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
+            from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
+            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
         params (BulkJobParams): The operation's arguments. Which keys are read depends on `operation`: `plugin_install`
             takes `slugs` + `activate`; `plugin_activate`, `plugin_deactivate` and `plugin_remove` take a single `slug`;
             `plugin_update` takes `slugs` and treats an empty list as *"everything with an update waiting"*, which is what a

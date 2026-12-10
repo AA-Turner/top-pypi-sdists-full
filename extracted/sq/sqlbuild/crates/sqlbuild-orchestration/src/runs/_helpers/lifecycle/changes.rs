@@ -1,10 +1,13 @@
 //! Lifecycle authority checks precede fact publication and physical claim release.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::runs::_helpers::groups::selection::upstream_outcomes;
+use crate::runs::main::execution::intended_roots::intended_roots;
 use crate::runs::main::execution::run_verdict::run_verdict;
 use crate::runs::models::{
-    ChangingRun, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunOutcome, RunStatus,
+    ChangingRun, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunOutcome, RunRequest,
+    RunStatus,
 };
 use crate::store::errors::ControlError;
 use crate::store::main::query::query;
@@ -72,6 +75,7 @@ pub(crate) fn validate_authority(
         RunAuthority::Scheduler(_) => !matches!(
             request.change,
             RunChange::CancelRequested { .. }
+                | RunChange::ForceCancelRequested { .. }
                 | RunChange::Started
                 | RunChange::NodeStarted { .. }
                 | RunChange::NodeProgress { .. }
@@ -82,6 +86,11 @@ pub(crate) fn validate_authority(
                 | RunChange::Compiled { .. }
                 | RunChange::Planned { .. }
                 | RunChange::ClaimsReleased { .. }
+                | RunChange::WarehouseUser { .. }
+                | RunChange::UntaggedStatements { .. }
+                | RunChange::WarehouseDeadline { .. }
+                | RunChange::LostRunBlockCleared { .. }
+                | RunChange::StatementsConfirmedStopped { .. }
         ),
         RunAuthority::Worker { run_id, claim_id } => {
             run_id == request.run_id
@@ -100,7 +109,12 @@ pub(crate) fn validate_authority(
                         | RunChange::Recovered
                         | RunChange::ClaimsReleased { .. }
                         | RunChange::AuditFailuresIgnored { .. }
+                        | RunChange::WarehouseUser { .. }
+                        | RunChange::UntaggedStatements { .. }
+                        | RunChange::WarehouseDeadline { .. }
+                        | RunChange::LostRunBlockCleared { .. }
                         | RunChange::SinkDeliveries { .. }
+                        | RunChange::NodesHeldBack { .. }
                         | RunChange::Finished {
                             outcome: RunOutcome::Success
                                 | RunOutcome::Warn
@@ -112,6 +126,7 @@ pub(crate) fn validate_authority(
         }
         RunAuthority::Operator(context) => {
             matches!(&request.change, RunChange::CancelRequested { actor, reason }
+                | RunChange::ForceCancelRequested { actor, reason }
                 if !context.actor.trim().is_empty() && context.actor == *actor
                     && !context.granting_role.trim().is_empty() && !reason.trim().is_empty())
         }
@@ -145,15 +160,24 @@ pub(crate) fn validate_change(
     if !matches!(state.status, Queued | Launched | Running | Unresponsive) {
         return Err(ControlError::Invalid("terminal runs cannot change".into()));
     }
-    if !matches!(request.change, RunChange::CancelRequested { .. })
-        && request.claim_id != state.worker_instance
+    if !matches!(
+        request.change,
+        RunChange::CancelRequested { .. } | RunChange::ForceCancelRequested { .. }
+    ) && request.claim_id != state.worker_instance
     {
         return Err(ControlError::Invalid(
             "run change does not belong to the current claim".into(),
         ));
     }
+    if matches!(request.change, RunChange::ForceCancelRequested { .. })
+        && state.cancel_requested_at.is_none()
+    {
+        return Err(ControlError::Invalid(
+            "only a run being cancelled can be forced; cancel it first".into(),
+        ));
+    }
     let valid = match request.change {
-        RunChange::LaunchFailed { .. } => false,
+        RunChange::LaunchFailed { .. } | RunChange::StatementsConfirmedStopped { .. } => false,
         RunChange::Launched { .. } => state.worker_instance.is_some(),
         RunChange::Started => {
             state.worker_instance.is_some() && matches!(state.status, Queued | Launched)
@@ -168,7 +192,12 @@ pub(crate) fn validate_change(
         | RunChange::Planned { .. }
         | RunChange::ClaimsReleased { .. }
         | RunChange::AuditFailuresIgnored { .. }
-        | RunChange::SinkDeliveries { .. } => {
+        | RunChange::WarehouseUser { .. }
+        | RunChange::UntaggedStatements { .. }
+        | RunChange::WarehouseDeadline { .. }
+        | RunChange::LostRunBlockCleared { .. }
+        | RunChange::SinkDeliveries { .. }
+        | RunChange::NodesHeldBack { .. } => {
             matches!(state.status, Running | Unresponsive)
         }
         RunChange::WorkerLost { worker_id, .. } => {
@@ -178,6 +207,7 @@ pub(crate) fn validate_change(
         RunChange::Unresponsive => state.status == Running,
         RunChange::Recovered => state.status == Unresponsive,
         RunChange::CancelRequested { .. } => state.cancel_requested_at.is_none(),
+        RunChange::ForceCancelRequested { .. } => true,
         RunChange::Finished { outcome, .. } => {
             state.worker_instance.is_some()
                 || matches!(outcome, RunOutcome::Failed | RunOutcome::Cancelled)
@@ -221,7 +251,31 @@ pub(crate) async fn check_finish(
             Ok((key, (settled, cause)))
         })
         .collect::<Result<BTreeMap<_, _>, ControlError>>()?;
-    if run_verdict(&nodes).0 != outcome {
+    let elsewhere = nodes.iter().any(|(key, (_, cause))| {
+        cause
+            .as_ref()
+            .is_some_and(|cause| cause != key && !nodes.contains_key(cause))
+    });
+    let (transaction, intended) = if elsewhere {
+        let (transaction, rows) = query(
+            transaction,
+            "SELECT request_json FROM sqb_runs WHERE run_id=$1",
+            vec![Parameter::Id(request.run_id)],
+        )
+        .await?;
+        let run: RunRequest = rows
+            .into_iter()
+            .next()
+            .map(|row| serde_json::from_value(row["request_json"].clone()))
+            .transpose()
+            .map_err(|error| ControlError::Invalid(error.to_string()))?
+            .ok_or_else(mismatch)?;
+        let (transaction, upstream) = upstream_outcomes(transaction, &run).await?;
+        (transaction, intended_roots(&upstream))
+    } else {
+        (transaction, BTreeSet::new())
+    };
+    if run_verdict(&nodes, &intended).0 != outcome {
         return Err(mismatch());
     }
     Ok(transaction)

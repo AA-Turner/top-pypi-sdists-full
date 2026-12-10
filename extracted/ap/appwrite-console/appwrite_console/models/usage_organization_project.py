@@ -36,6 +36,8 @@ class UsageOrganizationProject(AppwriteModel):
         Aggregated stats for total databases reads.
     databaseswritestotal : float
         Aggregated stats for total databases writes.
+    reviewcredits : float
+        Code review credits spent by the project in the period.
     imagetransformations : float
         Aggregated stats for file transformations.
     imagetransformationstotal : float
@@ -65,6 +67,7 @@ class UsageOrganizationProject(AppwriteModel):
     authphoneestimate: float = Field(..., alias='authPhoneEstimate')
     databasesreadstotal: float = Field(..., alias='databasesReadsTotal')
     databaseswritestotal: float = Field(..., alias='databasesWritesTotal')
+    reviewcredits: float = Field(..., alias='reviewCredits')
     imagetransformations: float = Field(..., alias='imageTransformations')
     imagetransformationstotal: float = Field(..., alias='imageTransformationsTotal')
     screenshotsgenerated: float = Field(..., alias='screenshotsGenerated')
@@ -98,6 +101,8 @@ class UsageOrganizationProject(AppwriteModel):
             data['databasesReadsTotal'] = 0
         if 'databasesWritesTotal' not in data and 'databaseswritestotal' not in data:
             data['databasesWritesTotal'] = 0
+        if 'reviewCredits' not in data and 'reviewcredits' not in data:
+            data['reviewCredits'] = 0
         if 'imageTransformations' not in data and 'imagetransformations' not in data:
             data['imageTransformations'] = 0
         if 'imageTransformationsTotal' not in data and 'imagetransformationstotal' not in data:

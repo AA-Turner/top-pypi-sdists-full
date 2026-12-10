@@ -297,6 +297,9 @@ class McpToolCallSucceeded(core_protocol.UnsetStructuredContentOmitted, RuntimeM
     annotations: dict[str, JsonValue] = Field(default_factory=dict)
     mocked: bool = Field(default=False, exclude_if=lambda mocked: not mocked)
     """A replacement implementation, such as a test double, produced this result, not the tool."""
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the call to the server ran, in milliseconds, set by the host that made it.
+    Not serialized: the dynamic router's result carries it next to this one."""
 
 
 class McpToolCallFailed(core_protocol.UnsetStructuredContentOmitted, RuntimeModel):
@@ -311,6 +314,9 @@ class McpToolCallFailed(core_protocol.UnsetStructuredContentOmitted, RuntimeMode
     whose agent uses ``tool_errors="raise"``; a server's failure never sets it."""
     mocked: bool = Field(default=False, exclude_if=lambda mocked: not mocked)
     """A replacement implementation, such as a test double, produced this result, not the tool."""
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the call to the server ran, in milliseconds, set by the host that made it.
+    Not serialized: the dynamic router's result carries it next to this one."""
 
 
 type McpToolCallResult = Annotated[
@@ -842,10 +848,7 @@ class SessionMaterialization(RuntimeModel):
 
     def all_skills(self) -> list[core_protocol.SkillDefinition]:
         """The skills the model can read: the agent's, then each plugin's."""
-        return [
-            *self.core_capabilities.skills,
-            *(skill for plugin in self.core_plugins for skill in plugin.capabilities.skills),
-        ]
+        return core_protocol.catalog_skills(self.core_capabilities.skills, self.core_plugins)
 
     def plugin_for_path(self, path: str) -> PluginCapabilityConfiguration | None:
         """The plugin whose root, as the sandbox's commands see it, holds the file `path`."""
@@ -994,6 +997,9 @@ class ProvidedToolInvocationSucceeded(core_protocol.UnsetStructuredContentOmitte
     refresh_capabilities_requested: bool = False
     mocked: bool = Field(default=False, exclude_if=lambda mocked: not mocked)
     """A replacement implementation, such as a test double, produced this result, not the tool."""
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the tool ran, in milliseconds, measured by the host that ran it.
+    Not serialized, because an older Runtime rejects unknown fields."""
 
     def to_core_result(self) -> core_protocol.ToolSuccessResult:
         """The result Core records for this success; partial results are built the same way."""
@@ -1018,6 +1024,9 @@ class ProvidedToolInvocationFailed(core_protocol.UnsetStructuredContentOmitted, 
     annotations: dict[str, JsonValue] = Field(default_factory=dict)
     mocked: bool = Field(default=False, exclude_if=lambda mocked: not mocked)
     """A replacement implementation, such as a test double, produced this result, not the tool."""
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the tool ran, in milliseconds, measured by the host that ran it.
+    Not serialized, because an older Runtime rejects unknown fields."""
 
 
 class CapabilityInvocationFailed(RuntimeModel):

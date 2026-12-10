@@ -31,6 +31,7 @@ Nothing here is a second implementation: every function holds a real
 """
 
 from __future__ import annotations
+import functools
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -38,7 +39,12 @@ from .. import errors
 from ..client.client import Client
 from ..settings.settings import Mode, resolve_mode
 from ..run.context.context import FailureContext
+from ..guard import (
+    SDK_GUARD, drop_bad_argument, drop_unknown_arguments, enter_guard, guard_function, leave_guard, mark_guarded,
+    stop_if_critical,
+)
 from .config_args import RunConfigArgs
+from .capture_exclusions import settle_capture_exclusions
 
 if TYPE_CHECKING:
 
@@ -56,6 +62,7 @@ def active_run() -> "Run | None":
     return found.run if found else None
 
 
+@mark_guarded
 def init(
     *,
     client: Client | None = None,
@@ -64,6 +71,11 @@ def init(
     **kw: Any,
 ) -> "Run":
     """Open a run and bind it as the active one. Returns the run.
+
+    NEVER STOPS THE JOB for a Probe problem below the bar (`probe.sdk.guard`, D31): a refusal records the run
+    offline with a warning naming `probe sync`, and anything else warns and binds a run that records nothing.
+    It stops, before training starts, only for a CRITICAL one: no key or a refused key, no access, no project or
+    one that does not exist, a client too old, or nowhere to save. ``PROBE_STRICT=1`` raises as before.
 
     Takes the same arguments as :meth:`~probe.sdk.client.client.Client.run`
     (``experiment``, ``question``, ``name``, ``project``, ``source``, ``tags``,
@@ -150,75 +162,176 @@ def init(
     ``create_new`` ones included. Here the default is ``finish_previous``
     (D16), each choice acts on the caller's own scope, and ``create_new`` runs
     close with their handle or at exit."""
-    run_mode = resolve_mode(mode)
-    if run_mode is Mode.ONLINE and _names_offline_run():
-        # An offline `execute()` hands its child its `local:<key>` id: a run only this
-        # machine's queue holds, so the child joins it offline (no server knows it yet).
-        run_mode = Mode.OFFLINE
-    reinit_mode = _reinit_mode(reinit)
-    # `config_file=` / `config_inputs=` (or PROBE_CONFIG_FILE / PROBE_CONFIG_INPUTS): the file's values
-    # join `config=` before the run opens; once open, the file is kept and the named lines linked.
-    run_config = RunConfigArgs() if run_mode is Mode.DISABLED else RunConfigArgs.load_from(kw)
-    kw.pop("config_file", None)
-    kw.pop("config_inputs", None)
-    if run_mode is not Mode.DISABLED:
-        # This process does a run's work from here on, offline too: what it
-        # writes is the run's, never its agent being active (R41).
-        from .. import agent_session as _agent_session
+    before = _find_open_here()  # this thread's run, on which a failure here counts (never another thread's)
+    # Guarded inline, so a warning's stacklevel inside still reaches the script's line.
+    token = enter_guard("probe.init")
+    try:
+        if token is not None and resolve_mode(mode) is not Mode.DISABLED:
+            # An argument Probe does not take is dropped with a warning naming it; the run records (Revision 5).
+            dropped = drop_unknown_arguments("probe.init", kw, _get_init_arguments())
+            # Read once, before any retry: an iterator is spent by its first read (finding 5).
+            settle_capture_exclusions(kw, dropped)
+        given = dict(kw)
+        while True:
+            kw = dict(given)  # each try starts from what the script passed (this body pops what it reads)
+            try:
+                run_mode = resolve_mode(mode)
+                if run_mode is Mode.ONLINE and _names_offline_run():
+                    # An offline `execute()` hands its child its `local:<key>` id: a run only this
+                    # machine's queue holds, so the child joins it offline (no server knows it yet).
+                    run_mode = Mode.OFFLINE
+                reinit_mode = _reinit_mode(reinit)
+                # `config_file=` / `config_inputs=` (or PROBE_CONFIG_FILE / PROBE_CONFIG_INPUTS): the file's values
+                # join `config=` before the run opens; once open, the file is kept and the named lines linked.
+                run_config = RunConfigArgs() if run_mode is Mode.DISABLED else RunConfigArgs.load_from(kw)
+                kw.pop("config_file", None)
+                kw.pop("config_inputs", None)
+                if run_mode is not Mode.DISABLED:
+                    # This process does a run's work from here on, offline too: what it
+                    # writes is the run's, never its agent being active (R41).
+                    from .. import agent_session as _agent_session
 
-        _agent_session.mark_run_process()
-    if run_mode is Mode.OFFLINE:
-        # Replacing an open run follows `reinit`, as for every other mode.
-        return _replace_previous(
-            reinit_mode,
-            {**kw, "client": client},
-            lambda: _start_run_config(run_config, _init_offline(kw, reinit_mode=reinit_mode)),
-        )
-    if run_mode is Mode.DISABLED:
-        # Replacing an open run follows `reinit` too: a disabled run bound
-        # over an online one left that one open for the reaper (review of
-        # #2016). Its arguments are all ignored, so all are named if unused.
-        return _replace_previous(
-            reinit_mode,
-            {**kw, "client": client},
-            lambda: _init_disabled(kw, bind=reinit_mode != "create_new"),
-        )
-    # Read capture (lineage): on by default for the run a script opens itself,
-    # since this process IS the run's work. Popped before the attach check,
-    # which names every other kwarg it has to ignore.
-    capture_reads = kw.pop("capture_reads", None)
-    # A researcher's run, created or attached: the scrubber may cache (plan
-    # (k); off in every multi-tenant process, see redaction.py).
-    from .. import redaction as _redaction
+                    _agent_session.mark_run_process()
+                if run_mode is Mode.OFFLINE:
+                    # Replacing an open run follows `reinit`, as for every other mode.
+                    return _replace_previous(
+                        reinit_mode,
+                        {**kw, "client": client},
+                        lambda: _start_run_config(run_config, _init_offline(kw, reinit_mode=reinit_mode)),
+                    )
+                if run_mode is Mode.DISABLED:
+                    # Replacing an open run follows `reinit` too: a disabled run bound
+                    # over an online one left that one open for the reaper (review of
+                    # #2016). Its arguments are all ignored, so all are named if unused.
+                    return _replace_previous(
+                        reinit_mode,
+                        {**kw, "client": client},
+                        lambda: _init_disabled(kw, bind=reinit_mode != "create_new"),
+                    )
+                # Read capture (lineage): on by default for the run a script opens itself,
+                # since this process IS the run's work. Popped before the attach check,
+                # which names every other kwarg it has to ignore.
+                capture_reads = kw.pop("capture_reads", None)
+                # A researcher's run, created or attached: the scrubber may cache (plan
+                # (k); off in every multi-tenant process, see redaction.py).
+                from .. import redaction as _redaction
 
-    _redaction.enable_scrub_cache()
-    outputs = kw.pop("outputs", None)
-    capture_outputs = kw.pop("capture_outputs", None)
-    # `.probeignore` patterns (plan (n)): they apply to an attached run's
-    # capture too, so they are popped before the attach check drops extras.
-    ignore = kw.pop("ignore", None)
-    if ignore is not None:
-        from ..recording_rules import recording_rules as _ignore
+                _redaction.enable_scrub_cache()
+                outputs = kw.pop("outputs", None)
+                capture_outputs = kw.pop("capture_outputs", None)
+                # `.probeignore` patterns (plan (n)): they apply to an attached run's
+                # capture too, so they are popped before the attach check drops extras.
+                ignore = kw.pop("ignore", None)
+                if ignore is not None:
+                    from ..recording_rules import recording_rules as _ignore
 
-        try:
-            ignore = _ignore.normalize(ignore)
-        except ValueError as exc:
-            raise errors.ValidationError(str(exc)) from None
-    return _replace_previous(
-        reinit_mode,
-        {
-            **kw,
-            "client": client,
-            "capture_reads": capture_reads,
-            "outputs": outputs,
-            "capture_outputs": capture_outputs,
-            "ignore": ignore,
-        },
-        lambda: _start_run_config(
-            run_config,
-            _open_and_bind(client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore),
-        ),
+                    try:
+                        ignore = _ignore.normalize(ignore)
+                    except ValueError as exc:
+                        raise errors.BadArgument(str(exc), argument="ignore") from None
+                return _replace_previous(
+                    reinit_mode,
+                    {
+                        **kw,
+                        "client": client,
+                        "capture_reads": capture_reads,
+                        "outputs": outputs,
+                        "capture_outputs": capture_outputs,
+                        "ignore": ignore,
+                    },
+                    lambda: _start_run_config(
+                        run_config,
+                        _open_and_bind(client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore),
+                    ),
+                )
+            except errors.CannotJoinRun as exc:
+                # PROBE_RUN_ID names a run this machine cannot join: a new run, online else offline (Revision 5).
+                if token is None or not _start_new_run_instead(exc):
+                    raise
+            except errors.BadArgument as exc:
+                # A value Probe cannot use, refused before anything was sent: dropped with a warning, init again.
+                held = {**given, "reinit": reinit}
+                if token is None or not drop_bad_argument("probe.init", held, exc):
+                    raise
+                reinit = held.pop("reinit", "default")
+                given = held
+    except Exception as exc:  # noqa: BLE001 -- the ladder ran inside the opener; this is what is left (D32)
+        stop_if_critical(exc)  # inside an adapter's guard too, which judges mid-run (finding 1)
+        if token is None or not SDK_GUARD.should_swallow(exc, is_creating=True):
+            raise
+        SDK_GUARD.record_failure("probe.init", exc, run=_get_scope_run(before), stacklevel=3)
+        return _keep_or_record_nothing(reinit, kw)
+    finally:
+        leave_guard(token)
+
+
+def _start_new_run_instead(exc: errors.CannotJoinRun) -> bool:
+    """Whether init opens a new run in place of the one `PROBE_RUN_ID` names, which it could not join: the variable is
+    unset for this process (its workers would fail the same join) with one warning saying so. False under
+    `PROBE_STRICT=1`, under a per-run token (no new run can be made with it) or with nothing left to unset."""
+    from ..guard import is_strict
+
+    named = os.environ.get("PROBE_RUN_ID", "").strip()
+    if is_strict() or not named or not exc.can_open_another:
+        return False
+    for name in ("PROBE_RUN_ID", "PROBE_RUN_EPOCH"):
+        os.environ.pop(name, None)
+    from ...foundation.safe_warn import safe_warn
+
+    safe_warn.warn(
+        f"probe: {exc}; this job opens a new run instead (online, else offline) and PROBE_RUN_ID is unset for it. "
+        "If the launcher's run was meant, join it from the machine that can reach it.",
+        stacklevel=3,
     )
+    return True
+
+
+def _get_scope_run(binding: Any) -> Any:
+    """``binding``'s run when this thread bound it and it is open, else None."""
+    if binding is None or binding.closed or binding.owner[:2] != _bindings._here()[:2]:
+        return None
+    return binding.run
+
+
+def _keep_or_record_nothing(reinit: Any, kw: dict) -> "Run":
+    """What a failed init returns (D32: one handle, one binding): the open run bound now in this scope, if any (this
+    init's, or the one it was replacing), else a run that records nothing, bound so `probe.log()` and `finish()` still
+    work. Never another thread's run (finding 6)."""
+    try:
+        is_unbound = _reinit_mode(reinit) == "create_new"
+    except Exception:  # noqa: BLE001 -- a bad `reinit` is the failure being recovered from
+        is_unbound = False
+    found = None if is_unbound else _find_open_here()
+    if found is not None:
+        return found.run
+    return _init_disabled({"name": kw.get("name")}, bind=not is_unbound)
+
+
+def _find_open_here() -> Any:
+    """The open binding this thread bound: its context's, else the process default (a notebook's later cells reach a
+    run a top-level-await cell opened only through it, as `_open_binding` allows). Never another thread's run."""
+    here = _bindings._here()[:2]
+    for found in (_bindings._current.get(), _bindings._process_default):
+        # The owner check: a context copied from another thread (`asyncio.to_thread`), or a worker's default.
+        if found is not None and found.owner[:2] == here and not found.closed and (
+            getattr(found.run, "_closed_status", None) is None
+        ):
+            return found
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def _get_init_arguments() -> frozenset[str]:
+    """Every keyword `probe.init()` takes: `Client.run`'s and the create's, an offline run's, and its config file's."""
+    import inspect
+
+    from ..client.client import Client as _Client  # the class itself: a test may replace this module's `Client`
+    from ..delivery.offline import offline as _offline
+
+    taken = {*inspect.signature(_Client.run).parameters, *inspect.signature(_Client.create_run).parameters}
+    taken |= {*_offline._CREATE_FIELDS, *_offline._HOME_FIELDS, *_offline._SKIPPED_FIELDS}
+    taken |= {"config_file", "config_inputs"}
+    return frozenset(taken - {"self", "run_kw", "experiment_id", "project_id"})
 
 
 def _start_run_config(run_config: RunConfigArgs, run: "Run") -> "Run":
@@ -236,6 +349,7 @@ def _names_offline_run() -> bool:
     return named.startswith(LOCAL_PREFIX)
 
 
+@guard_function("probe.finish", run_of=lambda *_args, **_kw: _get_bound_run())
 def finish(status: str | None = None, **kw: Any):
     """Close the active run, flush its spool, and release the client init built. ``status``
     defaults to ``completed``; ``exit_code=`` maps as `Run.finish` maps it.
@@ -269,6 +383,7 @@ def finish(status: str | None = None, **kw: Any):
 # Deliberately small. These are the calls that happen deep inside a training loop
 # where threading a handle through is the actual friction; anything rarer is one
 # `probe.active_run().<verb>()` away and does not need ambient state.
+@guard_function("probe.log", run_of=lambda *_args, **_kw: _get_bound_run())
 def log(metrics: dict[str, Any], **kw: Any):
     """Append metric points to the active run. See :meth:`probe.sdk.run.run.Run.log`."""
     try:
@@ -279,6 +394,7 @@ def log(metrics: dict[str, Any], **kw: Any):
     return binding.run.log(metrics, **kw)
 
 
+@guard_function("probe.expect", run_of=lambda *_args, **_kw: _get_bound_run())
 def expect(ranges: dict[str, Any], **kw: Any):
     """Declare where metrics should stay; Probe emails you when one leaves.
 
@@ -298,12 +414,14 @@ def expect(ranges: dict[str, Any], **kw: Any):
     return binding.run.expect(ranges, **kw)
 
 
+@guard_function("probe.update_config", run_of=lambda *_args, **_kw: _get_bound_run())
 def update_config(values: Any, **kw: Any):
     """Merge ``values`` into the active run's config (plan (c)): shallow, new
     wins. See :meth:`probe.sdk.run.run.Run.update_config`."""
     return _binding().run.update_config(values, **kw)
 
 
+@guard_function("probe.log_hw", run_of=lambda *_args, **_kw: _get_bound_run())
 def log_hw(metrics: dict[str, Any], **kw: Any):
     """Hardware metrics with dimensions. See :meth:`probe.sdk.run.run.Run.log_hw`."""
     try:
@@ -314,6 +432,7 @@ def log_hw(metrics: dict[str, Any], **kw: Any):
     return binding.run.log_hw(metrics, **kw)
 
 
+@guard_function("probe.log_artifact", run_of=lambda *_args, **_kw: _get_bound_run())
 def log_artifact(name: str, **kw: Any):
     """Record an artifact on the active run. See :meth:`probe.sdk.run.run.Run.log_artifact`."""
     try:
@@ -324,12 +443,14 @@ def log_artifact(name: str, **kw: Any):
     return binding.run.log_artifact(name, **kw)
 
 
+@guard_function("probe.span", fallback=lambda *_args, **_kw: _make_disabled_span(), run_of=lambda *_args, **_kw: _get_bound_run())
 def span(span_type: str, **kw: Any) -> "SpanHandle":
     """Open a span on the active run. See :meth:`probe.sdk.run.run.Run.span` — the
     returned handle is a context manager."""
     return _binding().run.span(span_type, **kw)
 
 
+@guard_function("probe.context", fallback=lambda **_ids: FailureContext(None, {}))
 def context(**ids: Any) -> FailureContext:
     """Name the batch/sample the block is processing, for crash reports ONLY::
 
@@ -348,7 +469,20 @@ def context(**ids: Any) -> FailureContext:
     not run under ``probe.init()``."""
     found = _binding(required=False)
     return FailureContext(getattr(found.run, "id", None) if found is not None else None, ids)
-from probe.sdk.fluent.bindings import _init_disabled, _release  # noqa: E402 -- pieces need each other; the front door loads this one first
+def _get_bound_run() -> "Run | None":
+    """The run bound here, without waiting for a reinit: the one a guarded call's failure counts on."""
+    found = _open_binding()
+    return found.run if found is not None else None
+
+
+def _make_disabled_span() -> Any:
+    from ..run.disabled import DisabledSpan
+
+    return DisabledSpan()
+
+
+from probe.sdk.fluent import bindings as _bindings  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.fluent.bindings import _init_disabled, _open_binding, _release  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.fluent.reinit import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _ReinitStillOpening,
     _binding,

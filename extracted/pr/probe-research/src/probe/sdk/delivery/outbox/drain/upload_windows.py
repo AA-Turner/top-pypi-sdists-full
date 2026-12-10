@@ -276,6 +276,8 @@ def _many_item(journal, op: dict, client: Any):
             "step_index": sent.get("step_index"),
             "kind": sent.get("kind"),
             "meta": sent.get("meta") or None,
+            "coords": sent.get("coords") or None,
+            "labels": sent.get("labels") or None,
         }
         body = {key: value for key, value in fields.items() if value is not None}
     except Exception:  # noqa: BLE001 -- alone, `_execute` meets it and decides

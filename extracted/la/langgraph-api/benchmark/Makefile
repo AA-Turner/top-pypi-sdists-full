@@ -32,7 +32,7 @@ benchmark-staircase-reset:
 	python staircase.py
 
 benchmark-clean:
-	rm -f results_*.json summary_*.json raw_data_*.json staircase_*.json *_chart_*.png
+	rm -f results_*.json summary_*.json server_metrics_*.json raw_data_*.json staircase_*.json *_chart_*.png
 
 benchmark-clean-charts:
 	rm -f *_chart_*.png

@@ -244,7 +244,10 @@ def test_an_eager_master_file_still_reads(monkeypatch, cold, tmp_path):
     whole = _sommerfeld.SommerfeldGrid(
         eps, _sommerfeld._K2_REF, rb, lattice_eps=eps, **kw
     )
-    _somm_disk_cache.store(("above", eps, rb, eps), whole)
+    # the layout in the key since momwire#2298
+    _somm_disk_cache.store(
+        ("above", eps, rb, eps), whole, extra=_sommerfeld._layout_key()
+    )
     m = _sommerfeld._norm_master(eps, rb, eps)
     assert m.missing(_sommerfeld._all_nodes(m)) is None
     for a, b in zip(m._regions, whole._regions, strict=True):
@@ -309,7 +312,10 @@ def test_a_later_point_of_a_rung_pair_fills_only_what_it_reads(
 
     monkeypatch.setattr(_sommerfeld, "census_pays_view", spy)
     first = _dipole_over_ground()
-    second = dict(first, wavelength=WL7 * 1.005)  # the same rung pair and r1 bucket
+    # the same rung pair and r1 bucket: on the 2 % ladder (momwire#2298) WL7
+    # sits just under the next rung in |Im|, so the second point steps away
+    # from it (up in frequency, |Im| down) rather than across it
+    second = dict(first, wavelength=WL7 * 0.995)
     RazorSolver(**first, nec5_quadrature=True).compute_impedance()
     n_pairs, fresh, every = seen[-1]
     assert fresh == every

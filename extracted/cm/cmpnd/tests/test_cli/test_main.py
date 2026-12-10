@@ -21,6 +21,17 @@ class TestMainDispatch:
         kwargs = launch.call_args.kwargs
         assert kwargs == {"api_key": None, "endpoint": None}
 
+    def test_the_shell_prints_caller_notices_as_the_commands_do(self):
+        from cmpnd import caller_notices
+
+        try:
+            with mock.patch("sys.argv", ["cmpnd"]):
+                with mock.patch("cmpnd.cli.shell.launch", autospec=True):
+                    main()
+            assert caller_notices._reporter is caller_notices.print_to_stderr
+        finally:
+            caller_notices.report_with(caller_notices.warn)
+
     def test_auth_me_dispatch(self, capsys):
         mock_response = {"user": {"email": "test@example.com"}}
         with mock.patch("sys.argv", ["cmpnd", "auth", "me"]):

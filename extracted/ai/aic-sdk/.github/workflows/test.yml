@@ -14,6 +14,8 @@ jobs:
       AIC_SDK_LICENSE: ${{ secrets.AIC_SDK_LICENSE }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -21,14 +23,18 @@ jobs:
           enable-cache: true
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: stable
+        run: rustup toolchain install
 
       - name: Install dependencies and build
         run: |
           uv sync --group dev
           uvx maturin develop
 
-      - name: Run tests
+      - name: Run Rust tests
+        run: |
+          # The test executable embeds the Python interpreter selected by uv.
+          python_lib_dir=$(uv run python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
+          LD_LIBRARY_PATH="$python_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run cargo test --locked --lib
+
+      - name: Run Python tests
         run: uv run pytest

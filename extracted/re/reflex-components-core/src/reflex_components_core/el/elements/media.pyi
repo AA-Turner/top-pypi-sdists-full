@@ -320,6 +320,7 @@ class Area(VoidBaseHTML):
         """
 
 CrossOrigin = Literal["anonymous", "use-credentials", ""]
+FetchPriority = Literal["auto", "high", "low"]
 
 class Audio(BaseHTML):
     @classmethod
@@ -612,6 +613,9 @@ class Img(VoidBaseHTML):
         decoding: Literal["async", "auto", "sync"]
         | Var[Literal["async", "auto", "sync"]]
         | None = None,
+        fetch_priority: Literal["auto", "high", "low"]
+        | Var[Literal["auto", "high", "low"]]
+        | None = None,
         loading: Literal["eager", "lazy"] | Var[Literal["eager", "lazy"]] | None = None,
         referrer_policy: Literal[
             "",
@@ -856,6 +860,7 @@ class Img(VoidBaseHTML):
             alt: Alternative text for the image
             cross_origin: Configures the CORS requests for the image
             decoding: How the image should be decoded
+            fetch_priority: Priority of fetching the image relative to other images
             loading: Specifies the loading behavior of the image
             referrer_policy: Referrer policy for the image
             sizes: Sizes of the image for different layouts
@@ -3075,11 +3080,13 @@ class Source(VoidBaseHTML):
     def create(
         cls,
         *children,
+        height: Var[int] | int | None = None,
         media: Var[str] | str | None = None,
         sizes: Var[str] | str | None = None,
         src: Var[str] | str | None = None,
         src_set: Var[str] | str | None = None,
         type: Var[str] | str | None = None,
+        width: Var[int] | int | None = None,
         access_key: Var[str] | str | None = None,
         auto_capitalize: Literal[
             "characters", "none", "off", "on", "sentences", "words"
@@ -3291,11 +3298,13 @@ class Source(VoidBaseHTML):
 
         Args:
             *children: The children of the component.
+            height: Intrinsic height of the image in pixels, for a source of a picture element
             media: Media query indicating what device the linked resource is optimized for
             sizes: Sizes of the source for different layouts
             src: URL of the media file or an image for the element to use
             src_set: A set of source sizes and URLs for responsive images
             type: Media type of the source
+            width: Intrinsic width of the image in pixels, for a source of a picture element
             access_key: Provides a hint for generating a keyboard shortcut for the current element.
             auto_capitalize: Controls whether and how text input is automatically capitalized as it is entered/edited by the user.
             content_editable: Indicates whether the element's content is editable.
@@ -4108,9 +4117,9 @@ class Line(BaseHTML):
         Args:
             *children: The children of the component.
             x1: The x-axis coordinate of the line starting point.
-            x2: The x-axis coordinate of the the line ending point.
+            x2: The x-axis coordinate of the line ending point.
             y1: The y-axis coordinate of the line starting point.
-            y2: The y-axis coordinate of the the line ending point.
+            y2: The y-axis coordinate of the line ending point.
             path_length: The total path length, in user units.
             access_key: Provides a hint for generating a keyboard shortcut for the current element.
             auto_capitalize: Controls whether and how text input is automatically capitalized as it is entered/edited by the user.

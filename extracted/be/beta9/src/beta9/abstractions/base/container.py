@@ -15,7 +15,7 @@ from ...clients.gateway import (
     SyncContainerWorkspaceOperation,
     SyncContainerWorkspaceRequest,
 )
-from ...sync import SyncEventHandler
+from ...sync import SyncEventHandler, _credential_safe_sync_events, is_sdk_credential_file
 from .runner import BaseAbstraction
 
 DEFAULT_SYNC_INTERVAL = 0.1
@@ -127,28 +127,30 @@ class Container(BaseAbstraction):
                 try:
                     operation, path, new_path = file_update_queue.get_nowait()
 
-                    if on_event:
-                        on_event(operation, path, new_path)
+                    directory = os.path.isdir(new_path or path)
+                    for operation, path, new_path in _credential_safe_sync_events(
+                        operation, path, new_path, directory
+                    ):
+                        req = SyncContainerWorkspaceRequest(
+                            container_id=container_id,
+                            path=os.path.relpath(path, start=dir),
+                            is_dir=os.path.isdir(path),
+                            op=operation,
+                        )
 
-                    req = SyncContainerWorkspaceRequest(
-                        container_id=container_id,
-                        path=os.path.relpath(path, start=dir),
-                        is_dir=os.path.isdir(path),
-                        op=operation,
-                    )
+                        if operation == SyncContainerWorkspaceOperation.WRITE:
+                            if not req.is_dir:
+                                with open(path, "rb") as f:
+                                    req.data = f.read()
+                                    if is_sdk_credential_file(path, req.data, os.fstat(f.fileno())):
+                                        req.op = SyncContainerWorkspaceOperation.DELETE
+                                        req.data = b""
+                        elif operation == SyncContainerWorkspaceOperation.MOVED:
+                            req.new_path = os.path.relpath(new_path, start=dir)
 
-                    if operation == SyncContainerWorkspaceOperation.WRITE:
-                        if not req.is_dir:
-                            with open(path, "rb") as f:
-                                req.data = f.read()
-
-                    elif operation == SyncContainerWorkspaceOperation.DELETE:
-                        pass
-
-                    elif operation == SyncContainerWorkspaceOperation.MOVED:
-                        req.new_path = os.path.relpath(new_path, start=dir)
-
-                    yield ContainerStreamMessage(sync_container_workspace=req)
+                        if on_event:
+                            on_event(req.op, path, new_path)
+                        yield ContainerStreamMessage(sync_container_workspace=req)
 
                     file_update_queue.task_done()
                 except Empty:

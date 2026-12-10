@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+from typing import Any
 
 import pytest
 
@@ -35,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 # Every key `cmpnd traces list` is capable of posting. Kept in step with
-# searchPayload in serve/internal/tracesapi/tracesapi.go — a key added here that
+# traces.SearchBody in serve/internal/traces/search_body.go — a key added here that
 # the API does not read is silently dropped, which is the whole failure mode.
 POSTABLE_KEYS = {
     "page",
@@ -53,6 +54,10 @@ POSTABLE_KEYS = {
     "start_time_from",
     "start_time_to",
     "max_window",
+    "order_by",
+    "order_direction",
+    "costs",
+    "scan",
 }
 
 
@@ -105,6 +110,9 @@ class TestPostedFieldNames:
                 start_time_to="2026-01-03T03:04:05Z",
                 per_page=10,
                 page=2,
+                order_by="span_count",
+                order="asc",
+                costs=False,
             ),
         )
         body = mock_client.post.call_args[1]["json"]
@@ -340,6 +348,12 @@ class TestRelativeWindowFlags:
             traces.handle_list(mock_client, _args(max_window=True, start_time_from="7d"))
         mock_client.post.assert_not_called()
 
+    def test_a_scan_without_costs_is_refused_locally(self, mock_client):
+        """A scan totals costs with its rows, so the route refuses costs false."""
+        with pytest.raises(api_client.CliError, match="--no-costs"):
+            traces.handle_list(mock_client, _args(scan="1h", start_time_from="7d", costs=False))
+        mock_client.post.assert_not_called()
+
     def test_to_without_from_is_refused_locally(self, mock_client):
         """An upper bound alone is a 422 at the route; say so in the user's own flags.
 
@@ -408,3 +422,55 @@ class TestDeprecatedNames:
         assert args._deprecated_as == ("search", "list")
         mock_client.post.return_value = {"traces": [], "total": 0}
         args.func(mock_client, args)
+
+
+class TestOrderCostsAndScan:
+    """`--order-by`, `--order`, `--no-costs` and `--scan` reach the keys the
+    search reads, and a combination the search refuses exits before sending."""
+
+    def _post(self, mock_client: Any, argv: list[str]) -> dict[str, Any]:
+        mock_client.post.return_value = {"traces": []}
+        args = _build_parser().parse_args(["traces", "list", *argv])
+        args.func(mock_client, args)
+        return mock_client.post.call_args[1]["json"]
+
+    def test_order_and_no_costs(self, mock_client):
+        body = self._post(mock_client, ["--order-by", "duration_ns", "--order", "asc", "--no-costs"])
+        assert body["order_by"] == "duration_ns"
+        assert body["order_direction"] == "asc"
+        assert body["costs"] is False
+
+    def test_defaults_send_none_of_them(self, mock_client):
+        body = self._post(mock_client, [])
+        assert not {"order_by", "order_direction", "costs", "scan"} & set(body)
+
+    def test_an_order_the_search_does_not_take_exits(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["traces", "list", "--order-by", "cost"])
+
+    def test_first_slice_of_a_scan(self, mock_client):
+        body = self._post(
+            mock_client, ["--since", "2026-12-01T00:00:00Z", "--until", "2026-12-01T01:00:00Z", "--scan", "1h"]
+        )
+        assert body["scan"] == {"interval": "1h"}
+        assert body["start_time_from"] == "2026-12-01T00:00:00Z"
+
+    def test_next_slice_carries_the_cursor(self, mock_client):
+        body = self._post(
+            mock_client, ["--since", "2026-11-30T23:00:00Z", "--scan", "1h", "--scan-cursor", "eyJnIjoiZzEifQ"]
+        )
+        assert body["scan"] == {"interval": "1h", "cursor": "eyJnIjoiZzEifQ"}
+
+    @pytest.mark.parametrize(
+        ("argv", "names"),
+        [
+            (["--scan-cursor", "abc"], "--scan INTERVAL"),
+            (["--scan", "1h"], "--since"),
+            (["--since", "1d", "--scan", "1h", "--order-by", "span_count"], "--order-by"),
+        ],
+    )
+    def test_a_scan_the_search_refuses_exits_before_sending(self, mock_client, argv, names):
+        args = _build_parser().parse_args(["traces", "list", *argv])
+        with pytest.raises(api_client.CliError, match=names):
+            args.func(mock_client, args)
+        mock_client.post.assert_not_called()

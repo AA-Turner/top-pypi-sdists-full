@@ -36,7 +36,7 @@ class TestCli:
         will result in printing version information."""
         _, cli_runner = cli_resources
         mocker.patch("sys.argv", ["trcli"])
-        result = cli_runner.invoke(cli)
+        result = cli_runner.invoke(cli, env={"TRCLI_NO_MIGRATION_NOTICE": "1"})
         assert result.exit_code == 0, f"Exit code 0 expected. Got: {result.exit_code} instead."
         assert result.output == trcli_description, f"Output should show trcli description (version, tool information)."
 
@@ -284,3 +284,26 @@ class TestEnvironmentPriorityTagMapping:
             env.priority_tag_mapping = ["critical:not_a_number"]
         captured = capsys.readouterr()
         assert "priority ID must be an integer" in captured.err
+
+
+class TestGetCommandImportFailure:
+    @pytest.mark.cli
+    def test_import_failure_names_command_and_cause(self, monkeypatch, capsys):
+        import builtins
+
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "trcli.commands.cmd_parse_robot":
+                raise ModuleNotFoundError("No module named 'robot'")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        result = cli.get_command(None, "parse_robot")
+        monkeypatch.undo()
+
+        assert result is None
+        out = capsys.readouterr().out
+        assert "parse_robot" in out
+        assert "ModuleNotFoundError" in out
+        assert "No module named 'robot'" in out

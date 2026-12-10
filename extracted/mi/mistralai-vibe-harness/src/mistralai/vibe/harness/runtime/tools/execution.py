@@ -38,6 +38,7 @@ def tool_execution_result_to_core_event(
             action_id=action.action_id,
             call_id=action.call_id,
             result=failure,
+            duration_ms=result.duration_ms,
         )
 
     success = core_protocol.ToolSuccessResult(content=result.content)
@@ -48,6 +49,7 @@ def tool_execution_result_to_core_event(
         action_id=action.action_id,
         call_id=action.call_id,
         result=success,
+        duration_ms=result.duration_ms,
     )
 
 

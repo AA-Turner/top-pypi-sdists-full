@@ -176,6 +176,9 @@ def _create(client: Any, upload: dict) -> dict:
             step_index=upload.get("step_index"),
             kind=upload.get("kind"),
             meta=upload.get("meta"),
+            # The run file's coordinate (#35); an older server's create ignores fields it does not know.
+            coords=upload.get("coords") or None,
+            labels=upload.get("labels") or None,
         )
     body = {k: v for k, v in body.items() if v is not None}
     try:

@@ -16,6 +16,7 @@ import datetime
 from dateutil.parser import parse
 from enum import Enum
 import decimal
+import importlib
 import json
 import mimetypes
 import os
@@ -28,7 +29,6 @@ from pydantic import SecretStr
 
 from unitycatalog.client.configuration import Configuration
 from unitycatalog.client.api_response import ApiResponse, T as ApiResponseT
-import unitycatalog.client.models
 from unitycatalog.client import rest
 from unitycatalog.client.exceptions import (
     ApiValueError,
@@ -61,7 +61,7 @@ class ApiClient:
     PRIMITIVE_TYPES = (float, bool, bytes, str, int)
     NATIVE_TYPES_MAPPING = {
         'int': int,
-        'long': int, # TODO remove as only py3 is supported?
+        'long': int,
         'float': float,
         'str': str,
         'bool': bool,
@@ -90,7 +90,7 @@ class ApiClient:
             self.default_headers[header_name] = header_value
         self.cookie = cookie
         # Set default User-Agent.
-        self.user_agent = 'OpenAPI-Generator/0.7.0/python'
+        self.user_agent = 'OpenAPI-Generator/0.8.0/python'
         self.client_side_validation = configuration.client_side_validation
 
     async def __aenter__(self):
@@ -422,6 +422,17 @@ class ApiClient:
 
         return self.__deserialize(data, response_type)
 
+    def _lookup_model(self, name):
+        # The UC models win a name clash. That is safe because no Delta API returns a type named like a
+        # UC model, which the client tests assert for every Delta API response type. Imported on first use
+        # so importing the UC client does not load the Delta models.
+        packages = ("unitycatalog.client.models", "unitycatalog.client.delta.models")
+        for package in packages:
+            module = importlib.import_module(package)
+            if hasattr(module, name):
+                return getattr(module, name)
+        raise AttributeError("no model named '{}' in {} or {}".format(name, *packages))
+
     def __deserialize(self, data, klass):
         """Deserializes dict, list, str into an object.
 
@@ -452,7 +463,7 @@ class ApiClient:
             if klass in self.NATIVE_TYPES_MAPPING:
                 klass = self.NATIVE_TYPES_MAPPING[klass]
             else:
-                klass = getattr(unitycatalog.client.models, klass)
+                klass = self._lookup_model(klass)
 
         if klass in self.PRIMITIVE_TYPES:
             return self.__deserialize_primitive(data, klass)

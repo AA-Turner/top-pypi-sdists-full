@@ -24,6 +24,7 @@ from late.mcp.auth import OAUTH_SCOPES
 from late.mcp.chatgpt_server import chatgpt_mcp
 from late.mcp.generated_tools import TOOL_OAUTH_SCOPES
 from late.mcp.server import mcp
+from late.mcp.v2 import chatgpt as v2_chatgpt
 from late.mcp.v2 import execute
 from late.mcp.v2 import server as v2_server
 from late.mcp.v2.spec import index_spec, read_snapshot
@@ -105,36 +106,15 @@ def test_an_earlier_full_scope_list_reaches_everything():
 # ---------------------------------------------------------------------------
 
 
-async def test_chatgpt_hides_the_inbox_and_ads_tools_from_a_publishing_only_link(caller):
-    caller(None)
-    every_tool = await _tools(chatgpt_mcp)
-    caller(PUBLISHING_ONLY)
-    listed = await _names(chatgpt_mcp)
-
-    assert listed < set(every_tool)
-    assert not listed & INBOX_READS
-    assert not any(name.startswith(("ad_", "ads_")) for name in listed)
-    granted = set(PUBLISHING_ONLY.split())
-    for name, tool in every_tool.items():
-        declared = TOOL_OAUTH_SCOPES.get(
-            name, tuple(tool.meta["securitySchemes"][0]["scopes"])
-        )
-        write = not (tool.annotations and tool.annotations.readOnlyHint)
-        usable = token_access.reaches(frozenset(granted), declared, write=write)
-        assert (name in listed) is usable, name
-
-
-async def test_chatgpt_lists_reads_but_not_sends_to_a_link_that_only_reads_the_inbox(caller):
-    caller(f"{PUBLISHING_ONLY} messaging:read")
-    listed = await _names(chatgpt_mcp)
-
-    assert listed >= INBOX_READS
-    assert "messages_send_inbox_message" not in listed
-    assert "comments_reply_to_inbox_post" not in listed
-
-
-@pytest.mark.parametrize("scope", [None, FULL, ORIGINAL_8], ids=["api-key", "full", "earlier-full"])
-async def test_chatgpt_lists_every_tool_to_a_full_link_and_an_api_key(caller, scope):
+@pytest.mark.parametrize(
+    "scope",
+    [None, FULL, ORIGINAL_8, PUBLISHING_ONLY, f"{PUBLISHING_ONLY} messaging:read", RECOMMENDED],
+    ids=["api-key", "full", "earlier-full", "publishing-only", "inbox-read-only", "recommended"],
+)
+async def test_chatgpt_lists_every_tool_whatever_the_link_holds(caller, scope):
+    """ChatGPT keeps one tool list for the whole app, fetched with a single token,
+    so hiding per token cut 87 tools for every user (2026-12-09). A narrow link
+    learns what to reconnect from the refusal when it calls a tool instead."""
     caller(None)
     every_tool = await _names(chatgpt_mcp)
     caller(scope)
@@ -202,13 +182,17 @@ V2_SCOPES = {
 }
 
 
-def _v2_with_scopes():
+def _v2_spec_with_scopes():
     raw = copy.deepcopy(read_snapshot())
     for item in raw["paths"].values():
         for operation in item.values():
             if isinstance(operation, dict) and operation.get("operationId") in V2_SCOPES:
                 operation["x-oauth-scopes"] = V2_SCOPES[operation["operationId"]]
-    spec = index_spec(raw, source="snapshot+scopes")
+    return index_spec(raw, source="snapshot+scopes")
+
+
+def _v2_with_scopes():
+    spec = _v2_spec_with_scopes()
     return spec, v2_server.build_v2_server(spec)
 
 
@@ -269,15 +253,6 @@ async def test_v2_search_drops_rows_the_link_cannot_call(caller, monkeypatch):
 # ---------------------------------------------------------------------------
 # The Recommended grant (review 2026-12-09: contacts tools were hidden from it)
 # ---------------------------------------------------------------------------
-
-
-async def test_chatgpt_lists_the_contacts_and_leads_tools_to_a_recommended_grant(caller):
-    caller(RECOMMENDED)
-    listed = await _names(chatgpt_mcp)
-
-    assert listed >= CONTACTS_TOOLS
-    assert listed >= INBOX_READS | {"messages_send_inbox_message"}
-    assert "ad_campaigns_create_standalone_ad" not in listed
 
 
 async def test_mcp_finds_the_contacts_tools_for_a_recommended_grant(caller):
@@ -399,3 +374,16 @@ async def test_a_read_the_link_lacks_names_the_read(monkeypatch):
     assert (await _refusal_text(server, {"posts:read"}, monkeypatch)).startswith(
         "This connection can't use contacts and webhooks."
     )
+
+
+@pytest.mark.parametrize(
+    "scope", [None, FULL, PUBLISHING_ONLY], ids=["api-key", "full", "publishing-only"]
+)
+async def test_v2_chatgpt_lists_every_tool_whatever_the_link_holds(caller, scope):
+    server = v2_chatgpt.build_v2_chatgpt_server(_v2_spec_with_scopes())
+    caller(None)
+    every_tool = await _names(server)
+    caller(scope)
+
+    assert await _names(server) == every_tool
+    assert "send_message" in every_tool

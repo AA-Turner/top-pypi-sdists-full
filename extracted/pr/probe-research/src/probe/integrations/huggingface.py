@@ -163,10 +163,11 @@ except ImportError as _missing:
 
 import probe
 from probe.generated.records import RunType
-from probe.sdk import errors, fluent
+from probe.sdk import fluent
 from probe.sdk.agent_session import ComposedName
 from probe.sdk.artifact import hashing
 from probe.foundation.safe_warn import safe_warn
+from probe.sdk.guard import Guard, find_critical, guard_hooks
 from probe.sdk.settings.settings import env_run_id as _env_run_id
 
 from probe.sdk.run import trainer_facts
@@ -321,6 +322,7 @@ class ProbeCallback(TrainerCallback):
         self._rank_lease: _rank_lease.RankLease | None = None  # every other rank
         self._owns_run = False  # opened here (not the script's, not a launcher's)
         self._disabled = False  # init failed: a no-op callback from here on
+        self._has_open_failed_after_work = False  # a stop-list problem after evaluate/predict: only train() retries
         self._trained = False  # a train() on this callback has begun
         self._last_step: int | None = None  # the highest step logged to this run
         self._train_began_at = 0.0  # wall time the current train() began
@@ -362,24 +364,35 @@ class ProbeCallback(TrainerCallback):
         self._peers = peers
 
     def on_train_begin(self, args, state, control, model=None, **kwargs):
-        if state.is_world_process_zero and not self._disabled and not self._stands_down():
-            self._begin_on_world_zero(args, state, model, kwargs)
+        try:
+            if state.is_world_process_zero and not self._disabled and not self._stands_down():
+                self._begin_on_world_zero(args, state, model, kwargs)
+        finally:
+            # Every rank meets below, world zero after a failure above too: a rank that skipped a meeting would leave
+            # every other rank waiting in it (the hook guard outside swallows the failure only after).
+            self._join_ranks_at_train_begin(state, control, kwargs)
+
+    def _join_ranks_at_train_begin(self, state: Any, control: Any, kwargs: dict) -> None:
         # Every rank, after world zero has its run for this train().
         self._share_run_identity(state)
         if not self._disabled:
             self._commands.begin(self._run if state.is_world_process_zero else None)
-            self._apply_resume(state, kwargs)
-            self._hold(state, control, kwargs)  # a pause the last train() answered but never held at
+            try:
+                self._apply_resume(state, kwargs)
+            finally:
+                self._hold(state, control, kwargs)  # a pause the last train() answered but never held at
             self._is_save_carried = bool(control.should_save)
 
     def on_evaluate(self, args, state, control, **kwargs):
         # The eval dataloader exists only once evaluation runs: its Hub dataset
         # is recorded then (once per run), as `eval`.
-        if state.is_world_process_zero and self._run is not None and not self._stands_down(warn=False):
-            self._record_data(self._run, evaluate=kwargs.get("eval_dataloader"))
-        # One eval set's metrics carry `eval_runtime`; each of a dict of sets carries `eval_<name>_runtime`.
-        self._is_eval_set_due = self._is_eval_set_due or "eval_runtime" not in (kwargs.get("metrics") or {})
-        self._hold_once_sent(state, control, kwargs)  # this eval's row was logged just before this hook
+        try:
+            if state.is_world_process_zero and self._run is not None and not self._stands_down(warn=False):
+                self._record_data(self._run, evaluate=kwargs.get("eval_dataloader"))
+        finally:
+            # One eval set's metrics carry `eval_runtime`; each of a dict of sets carries `eval_<name>_runtime`.
+            self._is_eval_set_due = self._is_eval_set_due or "eval_runtime" not in (kwargs.get("metrics") or {})
+            self._hold_once_sent(state, control, kwargs)  # this eval's row was logged just before this hook
 
     def _begin_on_world_zero(self, args: Any, state: Any, model: Any, hook: dict | None = None) -> None:
         if self._run is None and self._same_trainer_has_one(state):
@@ -410,7 +423,7 @@ class ProbeCallback(TrainerCallback):
                         "this train()",
                     ),
                 )
-        run = self._ensure_run(args, state, model)
+        run = self._ensure_run(args, state, model, after_work=None)
         self._trained = True
         if run is None:
             return
@@ -460,16 +473,18 @@ class ProbeCallback(TrainerCallback):
         _unchain_signal_notes()
 
     def on_log(self, args, state, control, logs=None, model=None, **kwargs):
-        if state.is_world_process_zero and logs and not self._stands_down():
-            run = self._ensure_run(args, state, model, merge=True)
-            if run is not None:
-                self._log(run, rewrite_logs(logs), state.global_step)
-        self._hold_once_sent(state, control, kwargs)
+        try:
+            if state.is_world_process_zero and logs and not self._stands_down():
+                run = self._ensure_run(args, state, model, after_work="evaluate", merge=True)
+                if run is not None:
+                    self._log(run, rewrite_logs(logs), state.global_step)
+        finally:
+            self._hold_once_sent(state, control, kwargs)  # every rank, world zero after a failure above too
 
     def on_predict(self, args, state, control, metrics=None, **kwargs):
         if not state.is_world_process_zero or not metrics or self._stands_down():
             return
-        run = self._ensure_run(args, state, kwargs.get("model"), merge=True)
+        run = self._ensure_run(args, state, kwargs.get("model"), after_work="predict", merge=True)
         if run is None:
             return
         self._log(run, rewrite_logs(metrics), state.global_step)
@@ -500,12 +515,14 @@ class ProbeCallback(TrainerCallback):
 
     def on_step_end(self, args, state, control, **kwargs):
         if not self._disabled:
-            self._take_commands(state, control, kwargs)
-            # The step that ends an epoch (or training) is followed by the epoch end's own log, eval and save.
-            self._is_epoch_end_due = bool(control.should_training_stop or control.should_epoch_stop
-                                          or float(state.epoch or 0).is_integer())  # fmt: skip
-            self._is_eval_set_due = False
-            self._hold_once_sent(state, control, kwargs)
+            try:
+                self._take_commands(state, control, kwargs)
+            finally:
+                # The step that ends an epoch (or training) is followed by the epoch end's own log, eval and save.
+                self._is_epoch_end_due = bool(control.should_training_stop or control.should_epoch_stop
+                                              or float(state.epoch or 0).is_integer())  # fmt: skip
+                self._is_eval_set_due = False
+                self._hold_once_sent(state, control, kwargs)  # every rank meets, after a failure above too
         if not state.is_world_process_zero or self._run is None:
             return
         progress = getattr(self._run, "progress", None)
@@ -549,10 +566,12 @@ class ProbeCallback(TrainerCallback):
             self._commands.hold(run, _make_applier(self._commands, run, state, control, kwargs))
 
     # -- the run ------------------------------------------------------------------
-    def _ensure_run(self, args: Any, state: Any, model: Any, *, merge: bool = False) -> Any:
-        """The run on the world-zero process (opened on first use), else None."""
-        if self._run is None and not self._disabled:
-            self._open_run(args, state)
+    def _ensure_run(self, args: Any, state: Any, model: Any, *, after_work: str | None, merge: bool = False) -> Any:
+        """The run on the world-zero process (opened on first use), else None. ``after_work``: the Trainer call that
+        already ran when this hook opens the run (``evaluate``, ``predict``), None before training."""
+        is_skipped = after_work is not None and self._has_open_failed_after_work
+        if self._run is None and not self._disabled and not is_skipped:
+            self._open_run(args, state, after_work=after_work)
             if merge and self._run is not None:
                 self._merge_config(self._run, args, model)
         return self._run_for_write()
@@ -713,7 +732,7 @@ class ProbeCallback(TrainerCallback):
             return None
         return str(value["run_id"]), value.get("write_epoch")
 
-    def _open_run(self, args: Any, state: Any) -> None:
+    def _open_run(self, args: Any, state: Any, *, after_work: str | None) -> None:
         try:
             active = probe.active_run()
             if active is not None and active.id in _CALLBACK_RUNS:
@@ -725,8 +744,20 @@ class ProbeCallback(TrainerCallback):
             else:
                 self._run = self._init_run(args, state)
         except Exception as exc:
-            # No project is a setup mistake, not an outage: stop before the GPU hours.
-            if self._strict or isinstance(exc, errors.ProjectRequired):
+            if self._strict:
+                raise
+            # By the stop list alone: a stop the caller asked for (`on_conflict="error"`) still reaches it.
+            if after_work is not None and find_critical(exc, is_creating=True) is not None:
+                # The work already ran: stopping would lose its results (condition 3). A later train() tries again.
+                self._has_open_failed_after_work = True
+                self._warn_once(
+                    "init_after_work",
+                    f"probe: the Hugging Face callback could not open a run after {after_work} finished and recorded "
+                    f"nothing ({type(exc).__name__}: {exc}); your results are returned.",
+                )
+                return
+            # A CRITICAL problem (no key, no project, ...) stops before the GPU hours; the rest disables (D31).
+            if not _CATCH.should_swallow(exc, is_creating=True):
                 raise
             self._disabled = True
             self._warn_once(
@@ -996,12 +1027,14 @@ class ProbeCallback(TrainerCallback):
             meta["score"] = _score_at(state, _metric_key(monitor), step)
             meta["best"] = local == _abspath(getattr(state, "best_model_checkpoint", None))
         meta = {k: v for k, v in meta.items() if v is not None}
-        name, meta, artifact_id = _checkpoints.record_row(
+        saved = _checkpoints.record_row(
             run, local, mode=self._checkpoints, name=os.path.basename(local), step=step, meta=meta, size=size,
             is_strict=self._strict_arg, warn=self._warn_once, taken=self._set_names, should_sync=command_id is not None,
         )  # fmt: skip
-        self._checkpoint_rows[local] = {"name": name, "size": size, "step": step, "meta": meta}
-        return artifact_id
+        # A row never written (a set name Probe refuses) is kept as gone, so no refresh re-sends it.
+        self._checkpoint_rows[local] = {"name": saved.name, "size": size, "step": step, "meta": saved.meta,
+                                        "gone": not saved.is_recorded}  # fmt: skip
+        return saved.artifact_id
 
     def _refresh_checkpoints(self, run: Any, args: Any, state: Any) -> None:
         """Re-send a row whose truth changed since it was written: ``best``
@@ -1071,8 +1104,9 @@ class ProbeCallback(TrainerCallback):
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
-            if self._strict:
+            if self._strict or not _CATCH.should_swallow(exc):
                 raise
+            _CATCH.count_failure(what, run=self._run)  # on `run.losses`, as every guarded failure (D33)
             self._warn_once(
                 what,
                 f"probe: the Hugging Face callback's {what} failed ({type(exc).__name__}: "
@@ -1084,10 +1118,14 @@ class ProbeCallback(TrainerCallback):
         if key in self._warned:
             return
         self._warned.add(key)
-        safe_warn.warn(message, stacklevel=_user_stacklevel())
+        safe_warn.warn(message, stacklevel=safe_warn.get_user_stacklevel(*_FRAMEWORK_PACKAGES))
 
 
 _FAILED = object()
+#: What the callback's own catches pass on (D31: the SDK guard's CRITICAL list, MemoryError); they failed open before.
+_CATCH = Guard("huggingface", subject="the Hugging Face callback")
+# Every Trainer hook, whole: a callback is Probe's work, never the training step (D32). New: obeys PROBE_STRICT.
+guard_hooks(ProbeCallback, Guard("huggingface", subject="the Hugging Face callback", should_obey_strict=True))
 
 _ATTR = {"project": "_project", "experiment": "_experiment_name", "name": "_run_name"}
 
@@ -1406,25 +1444,9 @@ def _unchain_signal_notes() -> None:
             continue
 
 
-#: Packages a warning must not point into: the line it names should be the
-#: user's own (`trainer.train()`), not one in here or in the Trainer.
-_INTERNAL_PACKAGES = ("probe", "transformers", "accelerate", "torch")
-
-
-def _user_stacklevel() -> int:
-    """The ``stacklevel`` (1 = the caller of this) of the first frame outside
-    Probe, transformers, accelerate and torch; the outermost when all are."""
-    roots = tuple(
-        os.path.dirname(os.path.abspath(module.__file__)) + os.sep
-        for module in (sys.modules.get(name) for name in _INTERNAL_PACKAGES)
-        if getattr(module, "__file__", None)
-    )
-    frame = sys._getframe(1)
-    level = 1
-    while frame.f_back is not None and os.path.abspath(frame.f_code.co_filename).startswith(roots):
-        frame = frame.f_back
-        level += 1
-    return level
+#: Frameworks a warning must not point into, beside Probe: the line it names
+#: should be the user's own (`trainer.train()`), not one in here or in the Trainer.
+_FRAMEWORK_PACKAGES = ("transformers", "accelerate", "torch")
 
 
 def _register_report_to() -> None:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: text2spoken
-Version: 0.0.2a307
+Version: 0.0.2a309
 Summary: Rewrite written forms into the words a speaker says: numbers, dates, times, money, units and more, one file per language
 Author-email: JarbasAI <jarbasai@mailfence.com>
 License: Apache-2.0

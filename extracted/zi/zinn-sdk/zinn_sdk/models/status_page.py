@@ -44,6 +44,8 @@ class StatusPage:
         show_response_times (bool | Unset):
         logo (str | Unset): The stored logo's path (empty when none).
         favicon (str | Unset): The stored favicon's path (empty when none).
+        paid_features (bool | Unset): Whether the organisation holds paid Uptime (own address, incident posts and
+            subscribers). The basic page is free.
         hostname_records (list[StatusPageHostnameRecordsItem] | Unset):
         hostname_claim (BrandHostnameClaim | None | Unset): An own address asked for and not yet proven (STATUSHOST),
             with the TXT record that proves it; `null` when there is none.
@@ -68,6 +70,7 @@ class StatusPage:
     show_response_times: bool | Unset = UNSET
     logo: str | Unset = UNSET
     favicon: str | Unset = UNSET
+    paid_features: bool | Unset = UNSET
     hostname_records: list[StatusPageHostnameRecordsItem] | Unset = UNSET
     hostname_claim: BrandHostnameClaim | None | Unset = UNSET
     updated_at: datetime.datetime | None | Unset = UNSET
@@ -111,6 +114,8 @@ class StatusPage:
         logo = self.logo
 
         favicon = self.favicon
+
+        paid_features = self.paid_features
 
         hostname_records: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.hostname_records, Unset):
@@ -163,6 +168,8 @@ class StatusPage:
             field_dict["logo"] = logo
         if favicon is not UNSET:
             field_dict["favicon"] = favicon
+        if paid_features is not UNSET:
+            field_dict["paid_features"] = paid_features
         if hostname_records is not UNSET:
             field_dict["hostname_records"] = hostname_records
         if hostname_claim is not UNSET:
@@ -214,6 +221,8 @@ class StatusPage:
         logo = d.pop("logo", UNSET)
 
         favicon = d.pop("favicon", UNSET)
+
+        paid_features = d.pop("paid_features", UNSET)
 
         _hostname_records = d.pop("hostname_records", UNSET)
         hostname_records: list[StatusPageHostnameRecordsItem] | Unset = UNSET
@@ -277,6 +286,7 @@ class StatusPage:
             show_response_times=show_response_times,
             logo=logo,
             favicon=favicon,
+            paid_features=paid_features,
             hostname_records=hostname_records,
             hostname_claim=hostname_claim,
             updated_at=updated_at,

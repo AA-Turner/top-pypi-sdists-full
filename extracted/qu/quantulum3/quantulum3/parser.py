@@ -58,8 +58,6 @@ def substitute_values(text, values):
 
 ###############################################################################
 def words_before_span(text, span, k):
-    if span[0] == 0:
-        return []
     return [w.strip().lower() for w in text[: span[0]].split()[-k:]]
 
 
@@ -70,6 +68,10 @@ def is_coordinated(quantity1, quantity2, context, lang="en_US"):
 
 def is_ranged(quantity1, quantity2, context, lang="en_US"):
     return _get_parser(lang).is_ranged(quantity1, quantity2, context)
+
+
+def range_opening(text, quantity, lang="en_US"):
+    return _get_parser(lang).range_opening(text, quantity)
 
 
 def range_bound(quantity1, quantity2, lang="en_US"):
@@ -103,21 +105,33 @@ def get_values(item, lang="en_US"):
     """
 
     def callback(pattern):
-        return " %s" % (reg.unicode_fractions()[pattern.group(0)])
+        return " %s" % (reg.UNICODE_FRACTIONS[pattern.group(0)])
 
-    fracs = r"|".join(reg.unicode_fractions())
+    fracs = r"|".join(reg.UNICODE_FRACTIONS)
 
     value = item.group("value")
-    # Remove grouping operators
+    # Remove grouping operators: before three digits ("1,234") or Indian, before
+    # twos and a last three ("12,34,567")
     value = re.sub(
-        r"(?<=\d)[%s](?=\d{3})" % reg.grouping_operators_regex(lang), "", value
+        r"(?<=\d)(?:[%s](?=\d{3})|[%s](?=(?:\d{2}[%s])+\d{3}))"
+        % (
+            reg.grouping_operators_regex(lang),
+            reg.indian_grouping_operators_regex(lang),
+            reg.indian_grouping_operators_regex(lang),
+        ),
+        "",
+        value,
     )
-    # Replace unusual exponents by e (including e)
+    # Scientific notation with "x10" and a normal or superscript exponent:
+    # "1.5x10^4", "1.5 x 10⁴" and "1.5x10e4" are 1.5e4
     value = re.sub(
-        r"(?<=\d)(%s)(e|E|10)\^?" % reg.multiplication_operators_regex(lang), "e", value
+        r"(?<=\d)\ ?(?:%s)\ ?(?:e|E|10)\^?([+-]?\d+|[⁺⁻]?[%s]+)"
+        % (reg.multiplication_operators_regex(lang), reg.unicode_superscript_regex()),
+        lambda match: "e" + match.group(1).translate(reg.SUPERSCRIPT_DIGITS),
+        value,
     )
     # calculate other exponents
-    value, factors = resolve_exponents(value)
+    value, factors = resolve_exponents(value, lang)
     _LOGGER.debug("After exponent resolution: {}".format(value))
 
     value = re.sub(fracs, callback, value)
@@ -191,7 +205,14 @@ def resolve_exponents(value, lang="en_US"):
         reg.number_pattern_groups(lang), value, re.IGNORECASE | re.VERBOSE
     )
     for item in matches:
-        if item.group("base") and item.group("exponent"):
+        if item.group("scale") and not item.group("base"):
+            # a power of the number itself: "10^4", "-2^3" is -(2^3)
+            number = item.group("number")
+            exp = float(item.group("exponent").translate(reg.SUPERSCRIPT_DIGITS))
+            sign = "-" if number.startswith("-") else ""
+            value = value.replace(number + item.group("scale"), sign + "1", 1)
+            factors.append(abs(float(number)) ** exp)
+        elif item.group("base") and item.group("exponent"):
             base = item.group("base")
             exp = item.group("exponent")
             if base in ["e", "E"]:
@@ -204,13 +225,11 @@ def resolve_exponents(value, lang="en_US"):
             if re.match(r"\d+\^?", base):
                 if not (
                     "^" in base
-                    or re.match(r"[%s]" % reg.unicode_superscript_regex(), exp)
+                    or re.match(r"[⁺⁻%s]" % reg.unicode_superscript_regex(), exp)
                 ):
                     factors.append(1)
                     continue
-            for superscript, substitute in reg.unicode_superscript().items():
-                exp.replace(superscript, substitute)
-            exp = float(exp)
+            exp = float(exp.translate(reg.SUPERSCRIPT_DIGITS))
             base = float(base.replace("^", ""))
             factor = base**exp
             stripped = str(value).replace(item.group("scale"), "")
@@ -223,18 +242,6 @@ def resolve_exponents(value, lang="en_US"):
             factors.append(1)
             continue
     return value, factors
-
-
-###############################################################################
-def build_unit_name(dimensions, lang="en_US"):
-    """
-    Build the name of the unit from its dimensions.
-    """
-    name = _get_parser(lang).name_from_dimensions(dimensions)
-
-    _LOGGER.debug("\tUnit inferred name: %s", name)
-
-    return name
 
 
 ###############################################################################
@@ -255,7 +262,7 @@ def get_unit_from_dimensions(
     except KeyError:
         _LOGGER.debug("\tCould not find unit for: %s", key)
         unit = cls.Unit(
-            name=build_unit_name(dimensions, lang),
+            name=name_from_dimensions(dimensions, lang),
             dimensions=dimensions,
             entity=get_entity_from_dimensions(
                 dimensions, text, lang, classifier_path, context
@@ -274,15 +281,6 @@ def name_from_dimensions(dimensions, lang="en_US"):
         dimensions: List of dimensions
     """
     return _get_parser(lang).name_from_dimensions(dimensions)
-
-
-def infer_name(unit):
-    """
-    Return unit name based on dimensions
-    :return: new name of this unit
-    """
-    name = name_from_dimensions(unit.dimensions) if unit.dimensions else None
-    return name
 
 
 ###############################################################################
@@ -325,11 +323,11 @@ def get_entity_from_dimensions(
 
 
 ###############################################################################
-def parse_unit(item, unit, slash, lang="en_US"):
+def parse_unit(unit, slash, lang="en_US"):
     """
     Parse surface and power from unit text.
     """
-    return _get_parser(lang).parse_unit(item, unit, slash)
+    return _get_parser(lang).parse_unit(unit, slash)
 
 
 ###############################################################################
@@ -350,6 +348,35 @@ def disambiguation_context(item, text, end=None, orig_text=None, shifts=None):
             stop -= 1
         return orig_text, (start, stop)
     return text, span
+
+
+def is_plural_ending(item, index, lang="en_US"):
+    """
+    Whether unit group `index` of a regex hit is an "s" glued to the unit
+    word before it: the plural ending of a word without that plural among the
+    surfaces ("centavos", "5 PESOS"), not seconds (or siemens). After a
+    symbol, a glued "s" stays a unit ("5 Js" is joule seconds).
+    """
+    if index < 2 or item.group("operator%d" % index) is not None:
+        return False
+    unit, before = item.group("unit%d" % index), item.group("unit%d" % (index - 1))
+    return (
+        unit is not None
+        and unit.lower() == "s"
+        and before is not None
+        and before.strip().lower() in load.units(lang).surfaces_lower
+    )
+
+
+def is_unit_word(unit_surface, lang="en_US"):
+    """
+    Whether a unit text is only a unit word ("stone"), not also a symbol.
+    """
+    units_ = load.units(lang)
+    lower = unit_surface.lower()
+    return (unit_surface in units_.surfaces or lower in units_.surfaces_lower) and not (
+        unit_surface in units_.symbols or lower in units_.symbols_lower
+    )
 
 
 def get_unit(
@@ -376,10 +403,14 @@ def get_unit(
         derived, slash = [], False
         unit_ends = []  # end of each unit in `derived`, for the context span
         multiplication_operator = False
+        # units glued together since the last operator: (index, is a word)
+        glued = []
         for index in range(0, 5):
             unit = item.group(group_units[index])
             operator_index = None if index < 1 else group_operators[index - 1]
             operator = None if index < 1 else item.group(operator_index)
+            if is_plural_ending(item, index, lang):
+                continue
 
             # disallow spaces as operators in units expressed in their symbols
             # Enforce consistency among multiplication and division operators
@@ -423,8 +454,32 @@ def get_unit(
             # Determine which unit follows
             if unit:
                 # the prefix may be spaced from the amount ("$ 100")
-                unit_surface, power = parse_unit(item, unit.strip(), slash, lang)
+                unit_surface, power = parse_unit(unit.strip(), slash, lang)
+                # Only symbols are glued into compound units ("kWh"); unit
+                # words are separated ("newton metre"). A glued chain with a
+                # word is a plain word: "milestone", "keystone" (k-ey-stone)
+                word = is_unit_word(unit_surface, lang)
+                if index > 1 and operator is None and glued:
+                    glued.append((index, word))
+                    if any(w for _, w in glued):
+                        first = glued[0][0]
+                        cut = group_operators[first - 1]
+                        if item.group(cut) is None:
+                            cut = group_units[first]
+                        unit_shortening = item.end() - item.start(cut)
+                        del derived[len(derived) - (len(glued) - 1) :]
+                        del unit_ends[len(unit_ends) - (len(glued) - 1) :]
+                        _LOGGER.debug(
+                            "Unit word glued to a unit, cut the word: '{}'".format(
+                                text[item.start(group_units[first]) : item.end()]
+                            )
+                        )
+                        break
+                elif index > 0:
+                    glued = [(index, word)]
                 end = item.end(group_units[index])
+                if index < 4 and is_plural_ending(item, index + 1, lang):
+                    end = item.end(group_units[index + 1])
                 context = disambiguation_context(item, text, end, orig_text, shifts)
                 base = dis.disambiguate_unit(
                     unit_surface,
@@ -490,7 +545,12 @@ def is_quote_artifact(orig_text, span):
     """
 
     res = False
-    cursor = re.finditer(r'["\'][^ .,:;?!()*+-].*?["\']', orig_text)
+    # an opening quote follows no letter or digit: the apostrophe in "I'm" and
+    # the primes in 6'2" are none, nor does a contraction split off by a
+    # tokenizer ("the ship 's list") start one
+    cursor = re.finditer(
+        r'(?<!\w)["\'](?!(?:s|re|ve|d|ll|m)\b)[^ .,:;?!()*+-].*?["\']', orig_text
+    )
 
     for item in cursor:
         if span[0] <= item.span()[1] <= span[1]:
@@ -544,12 +604,7 @@ def clean_text(text, lang="en_US"):
 
 
 ###############################################################################
-def extract_range_ands(text, lang="en_US"):
-    return _get_parser(lang).extract_range_ands(text)
-
-
-###############################################################################
-def handle_consecutive_quantities(quantities, context):
+def handle_consecutive_quantities(quantities, context, lang="en_US"):
     """
     [45] and/or [50 mg] --> add unit to first [45 mg] [50 mg]
     between [44 mg] and [50 mg] --> range [47+/-3 mg]
@@ -565,8 +620,14 @@ def handle_consecutive_quantities(quantities, context):
             skip_next = False
             continue
         # "$20-$30 million" is 20 to 30 million
-        bound = range_bound(q1, q2)
-        range_span = is_ranged(bound, q2, context)
+        bound = range_bound(q1, q2, lang)
+        # a bare number before a compound quantity is in its largest unit:
+        # "between 5 and 6 feet 2 inches" from 60 inches
+        if q1.unit.name == "dimensionless" and q2.parts:
+            sizes = load.units(lang).compound_sizes
+            size = sizes[q2.parts[0].unit.name][1] / sizes[q2.unit.name][1]
+            bound = bound.with_vals(value=bound.value * size)
+        range_span = is_ranged(bound, q2, context, lang)
         if range_span:
             if q1.unit.name == q2.unit.name or q1.unit.name == "dimensionless":
                 if (
@@ -578,6 +639,8 @@ def handle_consecutive_quantities(quantities, context):
                     value = (a.value + b.value) / 2.0
                     uncertainty = b.value - value
                     surface = context[range_span[0] : range_span[1]]
+                    # (a range of compound quantities, "5'6" to 6'2"", has
+                    # no parts)
                     q1 = q1.with_vals(
                         uncertainty=uncertainty,
                         value=value,
@@ -586,9 +649,10 @@ def handle_consecutive_quantities(quantities, context):
                         surface=surface,
                     )
                     skip_next = True
-        elif is_coordinated(q1, q2, context):
+        elif is_coordinated(q1, q2, context, lang):
+            # "2 or 2 hours 30 minutes" are 2 hours
             if q1.unit.name == "dimensionless":
-                q1 = q1.with_vals(unit=q2.unit)
+                q1 = q1.with_vals(unit=(q2.parts or [q2])[0].unit)
         results.append(q1)
     if not skip_next:
         results.append(quantities[-1])
@@ -637,7 +701,35 @@ def parse(
     text, shifts = substitute_values(text, values)
 
     quantities = []
+    previous_end, previous_part = None, False
+    compound_point = re.compile(reg.compound_regex(lang))
     for item in reg.units_regex(lang).finditer(text):
+        # A match right after a letter is the second part of a compound
+        # quantity ("2in" of "6ft2in"), only one after its first part (not
+        # after "A6ft"). One after a letter and a dash is the next amount of a
+        # range with a compound quantity, right after it ("6ft2in" of
+        # "5ft6in-6ft2in", not "COVID-19") or a compound itself ("1h30min" of
+        # "30min-1h30min")
+        start = item.start()
+        part = start > 0 and text[start - 1].isalpha()
+        dashed = (
+            start > 1
+            and text[start].isdigit()
+            and text[start - 1] == "-"
+            and text[start - 2].isalpha()
+        )
+        orphan = (part and start != previous_end) or (
+            dashed
+            and not (
+                start - 1 == previous_end
+                and (previous_part or compound_point.match(text, item.end()))
+            )
+        )
+        if orphan:
+            # nor are the parts after it: "2in" of "5ft-6ft2in"
+            previous_end, previous_part = None, False
+            continue
+        previous_end, previous_part = item.end(), part
         groups = dict([i for i in item.groupdict().items() if i[1] and i[1].strip()])
         _LOGGER.debug("Quantity found: %s", groups)
 
@@ -668,7 +760,10 @@ def parse(
     if verbose:  # pragma: no cover
         logging.root.setLevel(prev_level)
 
-    quantities = handle_consecutive_quantities(quantities, orig_text)
+    quantities = _get_parser(lang).merge_compounds(
+        quantities, orig_text, classifier_path
+    )
+    quantities = handle_consecutive_quantities(quantities, orig_text, lang)
     return quantities
 
 
@@ -693,20 +788,10 @@ def inline_parse(text, verbose=False):  # pragma: no cover
 ###############################################################################
 def inline_parse_and_replace(text, lang="en_US", verbose=False):  # pragma: no cover
     """
-    Parse text and replace with the standardised quantities as string
+    Parse text and replace the quantities with their standardised string,
+    which is their spoken form: the same as inline_parse_and_expand
     """
-
-    parsed = parse(text, lang=lang, verbose=verbose)
-
-    shift = 0
-    for quantity in parsed:
-        index_start = quantity.span[0] + shift
-        index_end = quantity.span[1] + shift
-        to_add = str(quantity)
-        text = text[0:index_start] + to_add + text[index_end:]
-        shift += len(to_add) - (quantity.span[1] - quantity.span[0])
-
-    return text
+    return inline_parse_and_expand(text, lang=lang, verbose=verbose)
 
 
 ###############################################################################
@@ -720,8 +805,24 @@ def inline_parse_and_expand(text, lang="en_US", verbose=False):
     for quantity in parsed:
         index_start = quantity.span[0] + shift
         index_end = quantity.span[1] + shift
+        # a range is spoken "between x and y", also in place of its "from"
+        index_start -= len(range_opening(text[:index_start], quantity, lang))
         to_add = quantity.to_spoken()
+        # A capitalized word stays capitalized: "Between", "From", "One"
+        if re.match(r"[A-Z][a-z]", text[index_start:index_end]):
+            to_add = to_add[:1].upper() + to_add[1:]
+        # Keep spoken words apart from a word or number written right next
+        # to the quantity: 6'2" is "six feet two inches", not "six feettwo".
+        # A plural "s" stays attached: the 1920s
+        if text[index_start - 1 : index_start].isalnum() and to_add[:1].isalnum():
+            to_add = " " + to_add
+        if (
+            text[index_end : index_end + 1].isalnum()
+            and to_add[-1:].isalnum()
+            and not re.match(r"s\b", text[index_end:])
+        ):
+            to_add = to_add + " "
         text = text[0:index_start] + to_add + text[index_end:]
-        shift += len(to_add) - (quantity.span[1] - quantity.span[0])
+        shift += len(to_add) - (index_end - index_start)
 
     return text

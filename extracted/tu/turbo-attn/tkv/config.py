@@ -756,6 +756,7 @@ class TkvFlags:
     prefill_route_receipt: bool = False
     prefill_int8_pdown: str = "auto"
     prefill_int8_fresh_s8: bool = True
+    prefill_int8_relbias_mma: bool = True
     prefill_int8_window_build: bool = True
     prefill_int8_predec_window: int = -1  # auto: predec_scratch.predec_window_keys
     prefill_int8_jbound: str = "auto"

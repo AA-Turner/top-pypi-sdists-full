@@ -33,8 +33,12 @@ def _fit_whole_results(
     budget: Budget,
     *,
     available: int | None = None,
+    measure: Callable[[list[dict], dict | None], dict] | None = None,
 ) -> dict:
     """As many WHOLE result cards as the budget holds, and an honest note.
+
+    `measure` builds the page as it goes out on the wire (a delivery cursor in place of the native one), when
+    that differs from what `build` returns; every size check uses it.
 
     A card is a fixed shape: title, preview, ids, url, provenance. It is never
     shrunk to make one more fit and never cut in half, so the only thing that
@@ -50,6 +54,7 @@ def _fit_whole_results(
     bad guess looks exactly like one cut by a real limit.
     """
     available = len(results) if available is None else available
+    measure = measure or build
 
     def note(_kept: int) -> dict:
         """What the trial envelope carries, so the measurement includes it."""
@@ -67,7 +72,7 @@ def _fit_whole_results(
     low, high, kept = 1, len(results), 0
     while low <= high:
         mid = (low + high) // 2
-        if budget.fits(build(results[:mid], note(mid))):
+        if budget.fits(measure(results[:mid], note(mid))):
             kept, low = mid, mid + 1
         else:
             high = mid - 1
@@ -81,12 +86,12 @@ def _fit_whole_results(
             results[:kept],
             {
                 "results_available": available,
-                "fits_all_at_token_budget": _budget_for(build, results),
+                "fits_all_at_token_budget": _budget_for(measure, results),
             },
         )
 
     # Not even one card fits. Nothing is truncated to pretend otherwise.
-    one = build(results[:1], {"results_available": available})
+    one = measure(results[:1], {"results_available": available})
     needed = _budget_cost(one)
     refusal = build(
         [],

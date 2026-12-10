@@ -90,6 +90,50 @@ class TestPublicContent:
         assert not offenders, f"run the CLI as a bare `cmpnd`: {offenders}"
 
 
+class TestHostedChecks:
+    """`hosted-checks.md` names exactly the packages the kernel's inventory lists."""
+
+    KERNEL_MODULES = SDK_ROOT.parent / "worker-wasm" / "docs" / "guest-modules.md"
+    # Inventory rows a program does not import as packages: the kernel's own modules,
+    # componentize-py's generated ones, a Cython artifact, and `mmap`, a stdlib name
+    # whose stand-in raises when constructed.
+    NOT_USER_PACKAGES = frozenset({"kernel_app", "wit_world", "cython_runtime", "mmap"})
+
+    def named_packages(self) -> set[str]:
+        text = (BUNDLE / "references" / "hosted-checks.md").read_text("utf-8")
+        start = text.index("**The sandbox holds a fixed set of packages.**")
+        paragraph = text[start : text.index("\n- ", start)]
+        return set(re.findall(r"`([a-z0-9_]+)`", paragraph))
+
+    def kernel_packages(self) -> list[set[str]]:
+        """One set of import names per row of the kernel's third-party table."""
+        text = self.KERNEL_MODULES.read_text("utf-8")
+        start = text.index("## Third-party packages")
+        table = text[start : text.index("\n#", start + 1)]
+        rows = [
+            set(re.findall(r"`([A-Za-z0-9_]+)`", line.split("|")[1]))
+            for line in table.splitlines()
+            if line.startswith("| `")
+        ]
+        return [row for row in rows if not row & self.NOT_USER_PACKAGES]
+
+    def test_reads_both_lists(self):
+        assert "numpy" in self.named_packages()
+        assert {"requests"} in self.kernel_packages()
+
+    def test_every_named_package_is_in_the_kernel(self):
+        shipped = set().union(*self.kernel_packages())
+        extra = sorted(self.named_packages() - shipped)
+        assert not extra, f"hosted-checks.md names packages the kernel's inventory lacks: {extra}"
+
+    def test_every_kernel_package_is_named(self):
+        named = self.named_packages()
+        missing = [sorted(row) for row in self.kernel_packages() if not row & named]
+        assert not missing, (
+            f"hosted-checks.md leaves out packages the kernel ships, so an agent would flag them: {missing}"
+        )
+
+
 # --------------------------------------------------------------------------
 # Commands the skill tells agents to run
 # --------------------------------------------------------------------------

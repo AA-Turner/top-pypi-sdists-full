@@ -66,11 +66,18 @@ pub(crate) async fn project_run_state(
     let now = transaction.now;
     match &request.change {
         RunChange::LaunchFailed { .. }
+        | RunChange::ForceCancelRequested { .. }
         | RunChange::CheckStarted { .. }
         | RunChange::CheckFinished { .. }
         | RunChange::Compiled { .. }
         | RunChange::ClaimsReleased { .. }
-        | RunChange::SinkDeliveries { .. } => {}
+        | RunChange::SinkDeliveries { .. }
+        | RunChange::WarehouseUser { .. }
+        | RunChange::UntaggedStatements { .. }
+        | RunChange::WarehouseDeadline { .. }
+        | RunChange::LostRunBlockCleared { .. }
+        | RunChange::StatementsConfirmedStopped { .. }
+        | RunChange::NodesHeldBack { .. } => {}
         RunChange::NodeStarted { .. } | RunChange::NodeFinished { .. } => {
             return project_node(transaction, (request, &state.node_counts_json), cursor).await;
         }

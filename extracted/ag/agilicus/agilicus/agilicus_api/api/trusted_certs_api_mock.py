@@ -16,6 +16,12 @@ class TrustedCertsApiMock:
         self.mock_list_cert_orgs = MagicMock()
         self.mock_list_labels = MagicMock()
         self.mock_list_trusted_certs = MagicMock()
+        self.mock_patch_bundle = MagicMock()
+        self.mock_patch_bundle_merge = MagicMock()
+        self.mock_patch_bundle_json = MagicMock()
+        self.mock_patch_trusted_cert = MagicMock()
+        self.mock_patch_trusted_cert_merge = MagicMock()
+        self.mock_patch_trusted_cert_json = MagicMock()
         self.mock_replace_bundle = MagicMock()
         self.mock_replace_trusted_cert = MagicMock()
 
@@ -96,6 +102,42 @@ class TrustedCertsApiMock:
         This method mocks the original api TrustedCertsApi.list_trusted_certs with MagicMock.
         """
         return self.mock_list_trusted_certs(self, *args, **kwargs)
+
+    def patch_bundle(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_bundle with MagicMock.
+        """
+        return self.mock_patch_bundle(self, *args, **kwargs)
+
+    def patch_bundle_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_bundle_merge with MagicMock.
+        """
+        return self.mock_patch_bundle_merge(self, *args, **kwargs)
+
+    def patch_bundle_json(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_bundle_json with MagicMock.
+        """
+        return self.mock_patch_bundle_json(self, *args, **kwargs)
+
+    def patch_trusted_cert(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_trusted_cert with MagicMock.
+        """
+        return self.mock_patch_trusted_cert(self, *args, **kwargs)
+
+    def patch_trusted_cert_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_trusted_cert_merge with MagicMock.
+        """
+        return self.mock_patch_trusted_cert_merge(self, *args, **kwargs)
+
+    def patch_trusted_cert_json(self, *args, **kwargs):
+        """
+        This method mocks the original api TrustedCertsApi.patch_trusted_cert_json with MagicMock.
+        """
+        return self.mock_patch_trusted_cert_json(self, *args, **kwargs)
 
     def replace_bundle(self, *args, **kwargs):
         """

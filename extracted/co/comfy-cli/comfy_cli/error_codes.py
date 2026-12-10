@@ -139,6 +139,41 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "pass a different `--name`",
     ),
     ErrorCode(
+        "workflow_name_unavailable",
+        "`comfy workflow save --folder <folder>` on Comfy Cloud writes `<name>.json` into that one "
+        "Workflows-sidebar folder, then `<name> (2).json` and so on. Every candidate was already a file there or "
+        "matched the name of an existing workflow record the file would have been merged into, so nothing was "
+        "saved and nothing was replaced. `details` carries `folder`, `name` and `tries`; "
+        "`details.inconclusive_lookups`, when present, counts names skipped because Cloud's workflow search gave no "
+        "answer, and then a retry is the fix rather than a new name.",
+        "pass a different `--name`",
+    ),
+    ErrorCode(
+        "workflow_replace_missing",
+        "`comfy workflow save --replace <filename>` on Comfy Cloud read the Workflows-sidebar file it names "
+        "and Cloud has no such file, so nothing was written (`--replace` only overwrites a file that exists; "
+        "it never makes one). `details.filename` is the file asked for.",
+        "save without `--replace` to make a new sidebar folder; nothing was written",
+    ),
+    ErrorCode(
+        "workflow_replace_changed",
+        "`comfy workflow save --replace <filename> --expected-sha256 <hex>` on Comfy Cloud found the "
+        "Workflows-sidebar file's current bytes hash differently from `--expected-sha256`: it was edited on "
+        "Cloud since the caller saved it. Nothing was written. `details` carries `filename`, "
+        "`current_sha256` and `expected_sha256`.",
+        "ask the person, then retry without `--expected-sha256` to replace the file anyway, or save a new copy "
+        "without `--replace`",
+    ),
+    ErrorCode(
+        "workflow_replace_unsupported",
+        "`comfy workflow save --replace` writes a Comfy Cloud Workflows-sidebar file, and this save could not "
+        "go there: the workspace saves workflow records instead (`cli_cloud_save_enabled` is not on, or "
+        "`/api/features` could not be read; `details.reason` is `sidebar_save_off`), or the workflow is API "
+        "format, which the sidebar cannot open (`details.reason` is `api_format`). Nothing was written. "
+        "`details.filename` is the file asked for.",
+        "save without `--replace`; for an API-format workflow, save the editor format (ComfyUI `File > Save`) first",
+    ),
+    ErrorCode(
         "invalid_output_node_ids",
         "`comfy run --output-node-ids` named no ids, a node id that is not in the submitted "
         "API-format workflow (`details.unknown_node_ids`), or a node that is not an output node "
@@ -403,6 +438,31 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "check `details.body` for the server's message",
     ),
     ErrorCode(
+        "cloud_project_refused",
+        "Comfy Cloud refused the cloud project the request named (`--cloud-project`, "
+        "`COMFY_CLOUD_PROJECT_ID` or `comfy cloud project use`). `details.cloud_project` is the id sent and "
+        "`details.reason` the server's code: `not_found` (no such project, or you cannot see it), "
+        "`permission_denied` (your project role does not allow this), `project_frozen` (the project takes no "
+        "changes), `project_id_invalid` (malformed id) or `projects_not_available` (Projects is off for the "
+        "workspace, on routes that require Projects; elsewhere Cloud ignores the selection). The refused request "
+        "had no effect, but a refusal while following a submitted job leaves that job's outcome unknown: restore "
+        "access to the project, then check the job with `comfy jobs status <prompt_id> --where cloud "
+        "--cloud-project <id>` instead of submitting again.",
+        "check the project id and your access. If a job was already submitted, keep the project: restore access, "
+        "then check it with `comfy jobs status <prompt_id> --where cloud --cloud-project <id>`. Otherwise, to use "
+        "the workspace's default project, drop `--cloud-project`, unset `COMFY_CLOUD_PROJECT_ID` or run "
+        "`comfy cloud project clear`",
+    ),
+    ErrorCode(
+        "cloud_project_management_refused",
+        "Comfy Cloud refused a `comfy cloud project` list, create or member request. `details.reason` is the "
+        "server's code: `projects_not_available` (Projects is off for the workspace), `permission_denied` "
+        "(`details.permission` names the missing permission when sent), `project_frozen`, `not_found`, "
+        "`project_name_taken`, `project_limit_reached`, `not_workspace_member` (`details.user_ids`) or "
+        "`invalid_request` (`details.fields` names the fields). Nothing changed.",
+        "follow the hint for `details.reason`; `comfy cloud project list` shows the projects and quota",
+    ),
+    ErrorCode(
         "cloud_rate_limited",
         "Comfy Cloud only: the cloud API throttled the request (HTTP 429). Throttling is not a verdict "
         "on the request, so do not edit it; `details.retry_after` carries the server's Retry-After seconds "
@@ -419,6 +479,17 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "the workflow; nothing was queued. `details.status` is the HTTP status, `details.reason` the "
         "server's refusal type when it sent one, and `details.body` its message.",
         "do not retry or edit the workflow: tell the user the server's message; running it needs a plan that allows it",
+    ),
+    ErrorCode(
+        "cloud_api_key_not_allowed",
+        "Comfy Cloud only: the cloud refused an API-key request because the account is on the free tier "
+        "(HTTP 403 `FREE_TIER_NOT_ALLOWED`). The workflow is not the problem and a signed-in session on the same "
+        "account can still use the free allowance. On submit nothing was queued; while polling the job was "
+        "already submitted and this refusal does not establish its outcome. `details.status` is 403, "
+        "`details.reason` is `FREE_TIER_NOT_ALLOWED`; on submit `details.body` is the server's message, "
+        "while polling read it from `message`.",
+        "do not retry or edit the workflow: sign in with `comfy cloud login` instead of the API key (unset "
+        "COMFY_CLOUD_API_KEY if it is set, since it outranks a sign-in), or move the workspace to a paid plan",
     ),
     ErrorCode(
         "cloud_billing_unavailable",
@@ -1180,11 +1251,51 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "interrupt it with Ctrl-C in the terminal running it",
     ),
     ErrorCode(
+        "hf_not_a_file",
+        "The `--url` is a Hugging Face page (a bare repo, a `tree` browser, a dataset or space) "
+        "rather than one model file. Hugging Face serves those as `200 text/html`, so without this "
+        "refusal the download would succeed and write the page's HTML to the model destination.",
+        "use the file's own download link, `https://huggingface.co/<org>/<repo>/resolve/<branch>/<file>`",
+    ),
+    ErrorCode(
         "hf_unauthorized",
         "Hugging Face returned 401 for the model URL and no Hugging Face API token is configured "
         "(gated or private repo).",
         "set the token via `comfy model download --set-hf-api-token <token>` or the `HF_API_TOKEN` "
         "environment variable",
+    ),
+    ErrorCode(
+        "model_download_option_conflict",
+        "`comfy model download` was given an option that does not apply to its `--where`: a local-only option "
+        "(`--relative-path`, `--filename`, `--downloader`, `--background`, `--set-civitai-api-token`, "
+        "`--set-hf-api-token`) with `--where cloud`, or `--type` without it. `details.options` names them. "
+        "Nothing was downloaded or imported.",
+        "drop the options named, or pick the other `--where`",
+    ),
+    ErrorCode(
+        "model_import_invalid",
+        "`comfy model download --where cloud` refused the import before asking Comfy Cloud to start it: "
+        "`details.reason` is missing_type (no `--type`), unsupported_model_type (`details.valid_types` lists "
+        "the folders), insecure_url (not https) or unsupported_source (not huggingface.co, civitai.com or "
+        "civitai.red). Nothing was imported.",
+        "fix the url or `--type` named in the message",
+    ),
+    ErrorCode(
+        "model_import_refused",
+        "Comfy Cloud refused to import the model; nothing was imported. `details.server_code` is its code: "
+        "PRIVATE_MODELS_DISABLED (the workspace is not eligible: model imports need an active Creator, Pro, Team or "
+        "Enterprise plan on the workspace, and an operator can also disable them), "
+        "MODEL_STORAGE_LIMIT_REACHED (the workspace's model storage is full; every plan has the same cap), or "
+        "a 400 for a url Comfy Cloud cannot download (the message is the server's).",
+        "for PRIVATE_MODELS_DISABLED ask whoever manages the workspace's plan (Settings > Plan & Credits); "
+        "for MODEL_STORAGE_LIMIT_REACHED "
+        "delete unused models in the Model Library; otherwise act on the message, do not retry unchanged",
+    ),
+    ErrorCode(
+        "model_import_failed",
+        "Comfy Cloud accepted the import but its download task failed or was cancelled (`details.task_id`, "
+        "`details.status`); the message carries the task's error. Nothing was added to the library.",
+        "check that the url points at the model file, or try another copy of the model",
     ),
     ErrorCode(
         "download_no_outputs",
@@ -1364,6 +1475,25 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "normalized — signals become 128+N, and 2 becomes 1 so it can't be confused with a "
         "CLI usage error).",
         "read the cm-cli output above for the failing pack, then re-run `comfy update all`",
+    ),
+    # --- ComfyUI install (`comfy install`) ------------------------------------
+    ErrorCode(
+        "install_target_not_git_repo",
+        "`comfy install` found the target workspace directory already present but it is not a git "
+        "repository (e.g. a leftover or unrelated folder), so nothing was cloned or installed. "
+        "`details.path` is the directory.",
+        "choose another --workspace, or remove/rename the existing folder and re-run `comfy install`",
+    ),
+    ErrorCode(
+        "install_target_not_comfyui",
+        "A nightly `comfy install` (no `--version`) found that the target workspace directory is a git "
+        "repository but not a recognized ComfyUI checkout, so it stopped before installing anything into "
+        "it. `details.path` is the directory and `details.remotes` its git remote URLs. "
+        "`details.cloned_by_this_run` tells the two cases apart: false means the directory was already "
+        "there and is untouched; true means this run cloned it from an unrecognized `--url` and left the "
+        "clone in place. A versioned install does not raise this code: it accepts any git repository as "
+        "the target and checks the requested tag out in it.",
+        "choose another --workspace, or remove/rename the existing folder and re-run `comfy install`",
     ),
     ErrorCode(
         "update_cli_failed",
@@ -1899,7 +2029,8 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "The deploy control plane left the reads of a watch (`comfy deploy up`, `promote`, `rollback`, "
         "`comfy deploy status --watch`) unanswered, with an HTTP 5xx or no response, for the whole retry window "
         "of about a minute, or `up`, `promote` or `rollback` followed a move onto another release for an hour "
-        "without it landing. Only the watch "
+        "without it landing, or `comfy deploy cancel` followed the update it stopped for ten minutes without it "
+        "ending. Only the watch "
         "ended: the deployment's outcome is unknown and it may still be coming up. The exit code is 75, not 1, so a "
         "script can tell this from a deployment that failed. `details.deployment_id` names the deployment.",
         "re-attach with `comfy deploy status --deployment <id> --watch` once the deploy service answers again; "
@@ -1944,12 +2075,11 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "The command needs deployment updates, which are not on for this workspace yet: the deployment "
         "carries no `revision`. `comfy deploy promote` and `rollback` need it to move a deployment in place, "
         "`history` needs it to list the releases a deployment ran, and `comfy deploy events --release` needs it, "
-        "since only there does each event say which release made it. `comfy deploy cancel` answers it too where "
-        "the deploy service is too old to cancel an update. "
+        "since only there does each event say which release made it. "
         "`details.deployment_id` names the deployment that was read.",
         "for `events --release`, run it without `--release`; for `history`, read `comfy deploy events`; for "
         "`promote` or `rollback`, run the hint's `comfy deploy up --create --release <id>` to start a separate "
-        "deployment on that release; for `cancel`, wait until the update lands or fails",
+        "deployment on that release",
     ),
     ErrorCode(
         "deploy_delete_needs_confirm",
@@ -2042,6 +2172,11 @@ REGISTRY: tuple[ErrorCode, ...] = (
         "deploy_idempotency_reuse",
         "The v2 data plane rejected a previously used single-use idempotency key and did not execute the duplicate request.",
         "do not retry the duplicate invocation automatically",
+    ),
+    ErrorCode(
+        "deploy_endpoint_unreachable",
+        "A job submission failed before reaching the deployment's data plane (connection refused, DNS failure, or a proxy refused the tunnel), so no job was created.",
+        "check the network path to the endpoint host in details.host (a proxy or firewall must allow it), then submit again",
     ),
     ErrorCode(
         "deploy_job_submit_unknown",

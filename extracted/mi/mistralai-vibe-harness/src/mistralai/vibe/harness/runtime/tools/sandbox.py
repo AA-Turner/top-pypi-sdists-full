@@ -6,6 +6,7 @@ context and perform the local or managed-sandbox effect.
 """
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -15,10 +16,14 @@ from typing import Annotated, Literal, Protocol, cast
 from pydantic import Field, JsonValue, StringConstraints, TypeAdapter, ValidationError
 
 from ...core import protocol as core_protocol
+from ...sandbox_helpers.running_calls import StopOutcome
+from ..logging import get_logger
 from ..model import RuntimeModel
 from ..sandbox_loss import SandboxLostError
 from .handler import BuiltinToolHandler, FilesystemHandler
 from .models import ToolExecutionFailed, ToolExecutionResult, build_tool_execution_failure
+
+logger = get_logger(__name__)
 
 type SandboxToolOperation = Literal[
     "read_file",
@@ -43,6 +48,8 @@ class SandboxToolRequest(RuntimeModel):
 
     name: FilesystemToolName
     arguments: dict[str, JsonValue]
+    # Names a bash call while it runs, so `SandboxToolExecutor.stop_call` can stop it.
+    call_key: str | None = None
 
     @property
     def operation(self) -> SandboxToolOperation:
@@ -68,6 +75,18 @@ class SandboxToolExecutor(Protocol):
     """Execute a validated built-in with adapter-owned workspace context."""
 
     async def execute(self, request: SandboxToolRequest) -> ToolExecutionResult: ...
+
+    async def stop_call(self, call_key: str) -> StopOutcome:
+        """Stop a bash call this executor started, by its `SandboxToolRequest.call_key`, when it
+        still runs: its result has no reader any more. Say what the stop did; raise when it could
+        not run."""
+        ...
+
+
+def bash_call_key(action: core_protocol.RuntimeBuiltinToolCallAction) -> str:
+    """Name a bash call by its Action, which a restored Session keeps."""
+
+    return f"{action.turn_id}:{action.action_id}"
 
 
 class BashCommandGuard(Protocol):
@@ -209,6 +228,7 @@ class SandboxToolHandler(BuiltinToolHandler):
         self._executor = executor
         self._bash_guard = bash_guard
         self._write_locks = write_locks or _FileWriteLocks()
+        self._running_bash_calls: set[str] = set()
 
     async def execute(
         self,
@@ -261,6 +281,15 @@ class SandboxToolHandler(BuiltinToolHandler):
                     details={"tool": self._name, "command": command},
                 )
 
+        if self._name == "file_system.bash":
+            call_key = bash_call_key(action)
+            self._running_bash_calls.add(call_key)
+            try:
+                return await self._executor.execute(
+                    SandboxToolRequest(name=self._name, arguments=arguments, call_key=call_key)
+                )
+            finally:
+                self._running_bash_calls.discard(call_key)
         request = SandboxToolRequest(name=self._name, arguments=arguments)
         path_argument = _WRITE_PATH_ARGUMENT.get(self._name)
         if path_argument is None:
@@ -270,6 +299,47 @@ class SandboxToolHandler(BuiltinToolHandler):
             raise TypeError(f"validated {path_argument} must be a string")
         async with self._write_locks.hold(path):
             return await self._executor.execute(request)
+
+    async def abandon(self, action: core_protocol.RuntimeBuiltinToolCallAction) -> None:
+        """Stop the bash call `action` started in a process that is gone, if it still runs:
+        nothing will read its result.
+
+        A call this handler still runs is left alone: cancelling its execution here stops its
+        command. The handler keeps its own running calls because a tool gets only its call, not
+        the Session's scheduler, which also knows them. Only this handler's own calls are known
+        here: a handler that replaced it (a Session that changed folder during the Turn) stops
+        such a call, which cancelling would stop as well. A stop that fails is logged, never
+        raised, and leaves the command to its timeout, as before stops existed; it holds back no
+        other abandonment. Other tools start nothing that outlives their call.
+        """
+
+        if self._name != "file_system.bash":
+            return
+        call_key = bash_call_key(action)
+        if call_key in self._running_bash_calls:
+            return
+        started = time.monotonic()
+        try:
+            outcome = await self._executor.stop_call(call_key)
+        # Any failure: the stop is a cleanup, and the abandonment outbox must go on to the next
+        # Action whatever this sandbox raised.
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "abandoned_bash_call_not_stopped",
+                action_id=action.action_id,
+                turn_id=action.turn_id,
+                error_type=type(error).__name__,
+                error=str(error),
+            )
+            return
+        log = logger.warning if outcome == "killed" else logger.info
+        log(
+            "abandoned_bash_call_stopped",
+            action_id=action.action_id,
+            turn_id=action.turn_id,
+            outcome=outcome,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
 
 
 class SandboxFilesystemHandler(FilesystemHandler):
@@ -343,6 +413,7 @@ __all__ = [
     "SandboxToolRequest",
     "SandboxToolRetryMode",
     "UNSET_BASH_TIMEOUT_SECONDS",
+    "bash_call_key",
     "build_sandbox_tool_handlers",
     "builtin_tool_changes_sandbox",
     "builtin_tool_retry_mode",

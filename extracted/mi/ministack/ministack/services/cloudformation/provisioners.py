@@ -36,6 +36,7 @@ import ministack.services.cloudfront as _cf
 import ministack.services.cloudwatch as _cw
 import ministack.services.cloudwatch_logs as _cw_logs
 import ministack.services.codebuild as _codebuild
+import ministack.services.codedeploy as _codedeploy
 import ministack.services.cognito as _cognito
 import ministack.services.documentdb as _docdb
 import ministack.services.dynamodb as _dynamodb
@@ -2392,6 +2393,9 @@ def _lambda_create(logical_id, props, stack_name):
     role = props.get("Role", f"arn:aws:iam::{get_account_id()}:role/dummy-role")
     timeout = int(props.get("Timeout", 3))
     memory = int(props.get("MemorySize", 128))
+    err = _lambda_svc._memory_size_error({"MemorySize": memory})
+    if err:
+        raise ValueError(f"AWS::Lambda::Function create failed: {err[2]!r}")
     env_vars = props.get("Environment", {}).get("Variables", {})
     description = props.get("Description", "")
     # The Lambda API's own resolution, so a template cannot attach a foreign
@@ -6790,6 +6794,22 @@ def _lambda_alias_update(physical_id, old_props, new_props, stack_name, logical_
     return physical_id, {"AliasArn": physical_id}
 
 
+async def _lambda_alias_codedeploy(policy, old_props, new_props, stack_id, on_started):
+    """Shift an alias to its new FunctionVersion through the CodeDeploy deployment its
+    CodeDeployLambdaAliasUpdate update policy names, before the in-place update applies the rest."""
+    _func, func_name, _arn, _qualifier = _lambda_function_for_cfn_ref(new_props.get("FunctionName", ""))
+    alias_name = new_props.get("Name", "")
+
+    def update_alias(data):
+        resp = _lambda_svc._update_alias(func_name, alias_name, data)
+        if resp[0] >= 400:
+            raise ValueError(f"AWS::Lambda::Alias update failed: {resp[2]!r}")
+
+    await _codedeploy.shift_alias(policy, func_name, alias_name, str(old_props.get("FunctionVersion", "$LATEST")),
+                                  str(new_props.get("FunctionVersion", "$LATEST")), stack_id,
+                                  on_started=on_started, update_alias=update_alias)
+
+
 def _lambda_alias_delete(physical_id, props):
     func, _func_name, _resource_arn, _qualifier = _lambda_function_for_cfn_ref(props.get("FunctionName", ""))
     alias_name = props.get("Name", "")
@@ -8143,6 +8163,40 @@ def _codebuild_project_create(logical_id, props, stack_name):
     _codebuild._create_project(data)
     arn = _codebuild._project_arn(name)
     return name, {"Arn": arn}
+
+
+def _codedeploy_application_create(logical_id, props, stack_name):
+    name = props.get("ApplicationName") or _physical_name(stack_name, logical_id, max_len=100)
+    _codedeploy.create_application(name, props.get("ComputePlatform") or "Server")
+    return name, {}
+
+
+def _codedeploy_application_update(physical_id, old_props, new_props, stack_name):
+    return physical_id, {}
+
+
+def _codedeploy_application_delete(physical_id, props):
+    _codedeploy.delete_application(physical_id)
+
+
+def _codedeploy_group_create(logical_id, props, stack_name):
+    name = props.get("DeploymentGroupName") or _physical_name(stack_name, logical_id, max_len=100)
+    if name in (_codedeploy._groups.get(props.get("ApplicationName", "")) or {}):
+        raise ValueError(f"Deployment group {name} already exists")
+    _codedeploy.put_deployment_group(props.get("ApplicationName", ""), name, props)
+    return name, {}
+
+
+def _codedeploy_group_update(physical_id, old_props, new_props, stack_name):
+    app = new_props.get("ApplicationName", "")
+    current = (_codedeploy._groups.get(app) or {}).get(physical_id)
+    _codedeploy.put_deployment_group(app, physical_id, new_props,
+                                     group_id=current["deploymentGroupId"] if current else None)
+    return physical_id, {}
+
+
+def _codedeploy_group_delete(physical_id, props):
+    _codedeploy.delete_deployment_group(props.get("ApplicationName", ""), physical_id)
 
 
 def _codebuild_project_delete(physical_id, props):
@@ -9536,11 +9590,13 @@ def _elbv2_listener_create(logical_id, props, stack_name):
 
 
 def _elbv2_listener_delete(physical_id, props):
-    _alb._listeners.pop(physical_id, None)
+    listener = _alb._listeners.pop(physical_id, None)
     _alb._tags.pop(physical_id, None)
     for rule_arn in [k for k, v in list(_alb._rules.items()) if v.get("ListenerArn") == physical_id]:
         _alb._rules.pop(rule_arn, None)
         _alb._tags.pop(rule_arn, None)
+    if listener:
+        _alb._sync_target_group_load_balancers(listener.get("LoadBalancerArn"))
 
 
 def _elbv2_listener_update(physical_id, old_props, new_props, stack_name,
@@ -9573,6 +9629,7 @@ def _elbv2_listener_update(physical_id, old_props, new_props, stack_name,
     for rule in _alb._rules.values():
         if rule.get("ListenerArn") == physical_id and rule.get("IsDefault"):
             rule["Actions"] = actions
+    _alb._sync_target_group_load_balancers(listener["LoadBalancerArn"])
     _elbv2_merge_attributes(
         _alb._listener_attrs.setdefault(physical_id, []),
         new_props.get("ListenerAttributes"),
@@ -10400,11 +10457,15 @@ def _elbv2_listener_rule_create(logical_id, props, stack_name):
         "Transforms": transforms,
     }
     _alb._rules[rule_arn] = rule
+    _alb._sync_target_group_load_balancers(lb_arn)
     return rule_arn, {"RuleArn": rule_arn}
 
 
 def _elbv2_listener_rule_delete(physical_id, props):
-    _alb._rules.pop(physical_id, None)
+    rule = _alb._rules.pop(physical_id, None)
+    if rule:
+        _alb._sync_target_group_load_balancers(
+            _alb._listeners.get(rule.get("ListenerArn"), {}).get("LoadBalancerArn"))
 
 
 def _elbv2_listener_rule_update(physical_id, old_props, new_props, stack_name,
@@ -10430,6 +10491,7 @@ def _elbv2_listener_rule_update(physical_id, old_props, new_props, stack_name,
     rule["Conditions"] = _flatten_listener_rule_conditions(new_props.get("Conditions") or [])
     rule["Actions"] = _elbv2_listener_actions(new_props, None, prop="Actions")
     rule["Transforms"] = transforms
+    _alb._sync_target_group_load_balancers(_alb._listeners.get(rule["ListenerArn"], {}).get("LoadBalancerArn"))
     return physical_id, {"RuleArn": physical_id}
 
 
@@ -15620,6 +15682,8 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     "AWS::WAFv2::WebACL": ("Name", "Scope"),
     "AWS::CertificateManager::Certificate": _ACM_REPLACEMENT_PROPERTIES,
     "AWS::CloudFront::Function": ("Name",),
+    "AWS::CodeDeploy::Application": ("ApplicationName", "ComputePlatform"),
+    "AWS::CodeDeploy::DeploymentGroup": ("ApplicationName", "DeploymentGroupName"),
     "AWS::SSM::Parameter": ("Name",),
     "AWS::SES::ConfigurationSet": ("Name",),
     "AWS::SES::ConfigurationSetEventDestination": ("ConfigurationSetName",),
@@ -16342,6 +16406,11 @@ _RESOURCE_HANDLERS = {
         "delete": _elbv2_listener_rule_delete,
     },
     "AWS::CodeBuild::Project": {"create": _codebuild_project_create, "update": _codebuild_project_update, "delete": _codebuild_project_delete},
+    "AWS::CodeDeploy::Application": {"create": _codedeploy_application_create,
+                                     "update": _codedeploy_application_update,
+                                     "delete": _codedeploy_application_delete},
+    "AWS::CodeDeploy::DeploymentGroup": {"create": _codedeploy_group_create, "update": _codedeploy_group_update,
+                                         "delete": _codedeploy_group_delete},
     "AWS::IAM::ManagedPolicy": {
         "create": _iam_managed_policy_create,
         "update": _iam_managed_policy_update,

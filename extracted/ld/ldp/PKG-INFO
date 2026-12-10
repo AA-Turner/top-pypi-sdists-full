@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ldp
-Version: 1.11.2
+Version: 1.12.0
 Summary: Agent framework for constructing language model agents and training on constructive tasks.
 Author-email: FutureHouse technical staff <hello@futurehouse.org>
 License:                                  Apache License
@@ -230,7 +230,6 @@ Requires-Dist: tenacity
 Requires-Dist: tqdm
 Requires-Dist: typing-extensions; python_version <= "3.11"
 Provides-Extra: dev
-Requires-Dist: aiohttp<3.14.0; extra == "dev"
 Requires-Dist: deptry; extra == "dev"
 Requires-Dist: fhaviary[xml]>=0.19; extra == "dev"
 Requires-Dist: fhlmi[dev]; extra == "dev"
@@ -253,7 +252,7 @@ Requires-Dist: pytest-xdist; extra == "dev"
 Requires-Dist: pytest>=9; extra == "dev"
 Requires-Dist: refurb>=2; extra == "dev"
 Requires-Dist: usearch>=2.13; extra == "dev"
-Requires-Dist: vcrpy>=8; extra == "dev"
+Requires-Dist: vcrpy>=8.2; extra == "dev"
 Provides-Extra: monitor
 Requires-Dist: wandb; extra == "monitor"
 Provides-Extra: nn

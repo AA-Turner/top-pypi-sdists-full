@@ -890,19 +890,23 @@ def get_closed_epics(repo: str, *, label: str = "epic") -> list[dict]:
 def get_issue(repo: str, issue_number: int) -> dict:
     """Fetch a single issue by number.
 
-    Returns ``{number, title, body, state, milestone, labels, ...}``.
-    ``milestone`` is ``None`` when the issue has none, else ``{"number":
-    ..., "title": ...}`` — used by ``coord milestone order`` (#768) to
-    resolve a tracking issue's milestone and validate node membership
-    without a second call. ``labels`` is a list of ``{"name": ..., ...}``
-    dicts — #1138's ``enforce_oracle_readiness`` reads issue labels (e.g.
-    ``oracle:exempt``) off this same call, so it must be requested here
-    too, not just on the list endpoints (``get_open_issues``,
-    ``get_closed_epics``).
+    Returns ``{number, title, body, state, milestone, labels, stateReason,
+    ...}``. ``milestone`` is ``None`` when the issue has none, else
+    ``{"number": ..., "title": ...}`` — used by ``coord milestone order``
+    (#768) to resolve a tracking issue's milestone and validate node
+    membership without a second call. ``labels`` is a list of ``{"name":
+    ..., ...}`` dicts — #1138's ``enforce_oracle_readiness`` reads issue
+    labels (e.g. ``oracle:exempt``) off this same call, so it must be
+    requested here too, not just on the list endpoints (``get_open_issues``,
+    ``get_closed_epics``). ``stateReason`` (#4365) is ``"reopened"`` when a
+    human explicitly reopened this issue, ``""``/``None`` otherwise — the
+    same field ``get_open_issues`` already requests, now also available for
+    a single-issue live read (``coord drive-queue add`` forcing a fresh
+    read of ONE issue, rather than waiting for the next periodic sync).
     """
     return _gh_json(
         "issue", "view", str(issue_number), "--repo", repo,
-        "--json", "number,title,body,state,milestone,labels",
+        "--json", "number,title,body,state,milestone,labels,stateReason",
         default={}, caller="github_ops.get_issue")
 
 
@@ -2562,6 +2566,184 @@ def find_pr_for_branch(repo: str, branch: str) -> dict | None:
         "--limit", "1",
         default=[], caller="github_ops.find_pr_for_branch")
     return items[0] if items else None
+
+
+def find_latest_pr_for_branch(repo: str, branch: str) -> dict | None:
+    """Return ``{number, url, state}`` for *branch*'s most recent PR,
+    OPEN or not, or ``None`` when no PR was ever opened for it (or ``gh``
+    fails).
+
+    Unlike :func:`find_pr_for_branch` (``pr list --state open`` — only ever
+    finds an OPEN PR), this lists every state so a CLOSED-without-merging
+    PR is still visible — the exact case :func:`ensure_live_pr_for_branch`
+    (#4350) needs a PR number for before it can try to reopen it.
+    ``--limit 1`` relies on ``gh pr list``'s default newest-first ordering,
+    same as :func:`pr_is_merged`'s own ``--state all`` list.
+    """
+    items = _gh_json(
+        "pr", "list", "--repo", repo, "--state", "all",
+        "--head", branch,
+        "--json", "number,url,state",
+        "--limit", "1",
+        default=[], caller="github_ops.find_latest_pr_for_branch")
+    return items[0] if items else None
+
+
+def reopen_pr(repo: str, number: int, *, comment: str | None = None) -> None:
+    """Reopen a closed PR, optionally posting *comment* first.
+
+    Mirror of :func:`reopen_issue` for the PR side of the same lifecycle —
+    PRs share the GitHub issue comment stream, so *comment* (if given)
+    posts via :func:`post_issue_comment` exactly like :func:`close_pr`
+    already does for the complement direction. Idempotent — reopening an
+    already-open PR is a no-op. Raises ``RuntimeError`` on any other
+    ``gh`` failure (the PR is MERGED, its base branch is gone, its
+    conversation is locked, ...) — :func:`ensure_live_pr_for_branch` is the
+    caller that falls back to opening a fresh PR when this raises.
+
+    Shells out directly rather than through :func:`_gh` for the same
+    idempotency reason as :func:`reopen_issue` — see that docstring — but
+    still records the same #1896 forge-availability observation.
+    """
+    if comment:
+        post_issue_comment(repo, number, comment)
+    args = ["pr", "reopen", str(number), "--repo", repo]
+    _t0 = time.monotonic()
+    try:
+        result = subprocess.run(
+            ["gh", *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        record_gh_call(tuple(args), outcome="unreachable",
+                        duration_s=time.monotonic() - _t0, detail=str(exc),
+                        caller="github_ops.reopen_pr")
+        raise
+    duration = time.monotonic() - _t0
+    if result.returncode != 0:
+        stderr = result.stderr.strip()
+        record_gh_call(tuple(args), outcome=_classify_gh_exit(stderr),
+                        duration_s=duration, detail=stderr, caller="github_ops.reopen_pr")
+        if "already open" not in stderr.lower():
+            raise RuntimeError(
+                f"gh pr reopen #{number} failed: {stderr}"
+            )
+    else:
+        record_gh_call(tuple(args), outcome="ok", duration_s=duration,
+                        caller="github_ops.reopen_pr")
+
+
+def ensure_live_pr_for_branch(
+    repo: str,
+    branch: str,
+    *,
+    base: str | None = None,
+    title: str | None = None,
+    body: str | None = None,
+) -> dict | None:
+    """Make sure *branch* has a LIVE (open) PR before a leg's result lands
+    on it — the #4350 self-heal.
+
+    Nothing in the dispatch path used to check, before pushing a new leg's
+    result onto a branch, whether that branch still had a live PR: an
+    operator closing a branch's only PR early (a dead no-op fix-round, a
+    believed-empty diff, ...) leaves the issue open/queued, so the drive
+    queue correctly keeps dispatching real work onto that branch — but
+    with no open PR left, ``coord merge`` structurally cannot see any of
+    it, and nothing ever reopened or recreated one (vimcode#1810: an
+    operator had to run ``gh pr reopen`` by hand).
+
+    *base*/*title*/*body* are all optional so this can be called exactly
+    as ``ensure_live_pr_for_branch(repo, branch)`` — the two-positional-arg
+    shape `coord.dispatch.dispatch`'s *pr_liveness_ensurer* hook uses. When
+    omitted: *base* is read live via :func:`get_repo_default_branch`
+    (falling back to ``"main"`` only if that read itself fails — a closed
+    PR needing a fallback base is already a degraded path, so a hard
+    failure here would make the self-heal worse than doing nothing);
+    *title*/*body* are a generic, self-describing message. A caller that
+    already knows the right base/title/body (e.g. because it is also the
+    one that originally created the PR) may still pass them explicitly to
+    skip the extra read and get its own wording.
+
+    Three cases, checked in order:
+
+    1. An OPEN PR already exists (:func:`find_pr_for_branch`) — return it
+       unchanged: ``{"number", "url", "existed": True}``. The overwhelmingly
+       common case; costs one read.
+    2. The branch's most recent PR (any state, :func:`find_latest_pr_for_branch`)
+       is CLOSED — try :func:`reopen_pr` first, so the original discussion
+       and review history survive. ``gh pr reopen`` exiting 0 is a request,
+       not an observation, so the result is re-confirmed with a fresh
+       :func:`find_pr_for_branch` call before reporting success —
+       ``{"number", "url", "reopened": True}`` only once that confirms the
+       PR is actually OPEN. If ``gh`` itself refuses the reopen (the PR
+       merged in the meantime, its base branch is gone, it's locked, ...),
+       or the post-reopen confirmation still finds no OPEN PR, fall back to
+       opening a brand-new PR via :func:`create_pr`.
+    3. No PR was ever opened for *branch*, or ``gh`` could not resolve one
+       — call :func:`create_pr`, the same thing every never-had-a-PR branch
+       already got before this function existed.
+
+    Returns ``None`` only when every attempt fails (GitHub unreachable,
+    rate-limited, ...) — callers must treat that exactly like any other
+    transient probe failure, never a hard block: a work/test/smoke leg
+    landing a commit on an existing branch does not itself require a PR to
+    exist, only the review/merge gates downstream do.
+    """
+    try:
+        existing = find_pr_for_branch(repo, branch)
+    except RuntimeError:
+        existing = None
+    if existing is not None:
+        return {"number": existing["number"], "url": existing.get("url"), "existed": True}
+
+    try:
+        latest = find_latest_pr_for_branch(repo, branch)
+    except RuntimeError:
+        latest = None
+    if latest is not None and str(latest.get("state", "")).upper() == "CLOSED":
+        number = latest.get("number")
+        if number is not None:
+            try:
+                reopen_pr(repo, int(number))
+            except RuntimeError:
+                pass  # fall through — open a fresh PR instead
+            else:
+                # Confirm the reopen actually landed before reporting
+                # success — see docstring.
+                try:
+                    confirmed = find_pr_for_branch(repo, branch)
+                except RuntimeError:
+                    confirmed = None
+                if confirmed is not None:
+                    return {
+                        "number": confirmed["number"],
+                        "url": confirmed.get("url"),
+                        "reopened": True,
+                    }
+                # `gh pr reopen` exited 0 but the PR still isn't OPEN
+                # (re-closed by automation, a branch protection hook,
+                # ...) — fall through to a fresh PR below.
+
+    if base is None:
+        try:
+            base = get_repo_default_branch(repo)
+        except RuntimeError:
+            base = "main"
+    if title is None:
+        title = f"Resume work on {branch}"
+    if body is None:
+        body = (
+            f"Opened automatically because `{branch}` had no live PR "
+            "before new work landed on it."
+        )
+
+    try:
+        return create_pr(repo, base=base, head=branch, title=title, body=body)
+    except RuntimeError:
+        return None
 
 
 def find_open_pr_for_branch_patterns(repo: str, patterns: Sequence[str]) -> dict | None:

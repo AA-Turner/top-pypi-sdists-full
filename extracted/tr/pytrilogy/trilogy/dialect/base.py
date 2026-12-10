@@ -31,6 +31,7 @@ from trilogy.constants import (
     Rendering,
     logger,
 )
+from trilogy.core.address_inputs import bind_address, cte_datasource
 from trilogy.core.constants import ALL_ROWS_ADDRESS, UNNEST_NAME
 from trilogy.core.enums import (
     AddressType,
@@ -102,7 +103,6 @@ from trilogy.core.models.execute import (
     CTE,
     INVALID_ALIAS_PREFIX,
     CompiledCTE,
-    DatasourceCTE,
     Join,
     RecursiveCTE,
     SemiJoinFilter,
@@ -439,14 +439,6 @@ def _existence_alias(target: str, cte: "CTE | UnionCTE | None") -> str:
     if isinstance(cte, CTE) and target in cte.from_scope_aliases():
         return f"{target}_set"
     return target
-
-
-def _cte_datasource(cte: CTE) -> BuildDatasource | None:
-    """The one raw datasource a CTE reads, if it reads exactly one."""
-    if isinstance(cte, DatasourceCTE):
-        return cte.datasource
-    base = cte.source.base_datasource
-    return base if isinstance(base, BuildDatasource) else None
 
 
 def _is_build_row_tuple(x: Any) -> bool:
@@ -1347,6 +1339,9 @@ class BaseDialect:
         self._existence_ref_overrides: dict[str, str] = {}
         # COUNTs a comparison being rendered only tests against zero
         self._zero_tested_counts: frozenset[str] = frozenset()
+        # the query being rendered's CTE names, as one alternation: see stable_key
+        self._cte_names: re.Pattern[str] | None = None
+        self._cte_plans: dict[str, str] = {}
 
     def prepare_sources(
         self, addresses: Iterable[Address], executor: "Executor"
@@ -1369,9 +1364,11 @@ class BaseDialect:
         """``request`` is the contract pushdown for a script source (see
         ``trilogy.dialect.source_pushdown``); dialects that cannot use it ignore
         it, which is always safe because the caller keeps its own WHERE."""
+        if address.bound_columns:
+            # No CTE to pin the inputs from: report the first one.
+            return self.render_address(address)
         if address.is_table_function:
-            # No CTE to pin the bound arguments from: report the first one.
-            return self.render_table_function(address)
+            return self._table_function_call(address)
         if address.type == AddressType.QUERY:
             return f"({address.location})"
         if address.is_file:
@@ -1396,35 +1393,40 @@ class BaseDialect:
         from trilogy.dialect.python_source import speaks_request
         from trilogy.dialect.source_pushdown import request_for_cte
 
-        datasource = _cte_datasource(cte)
+        datasource = cte_datasource(cte)
         if datasource is None:
             return None
-        return request_for_cte(cte, datasource, speaks_request(address.location))
-
-    def render_table_function(self, address: Address, cte: CTE | None = None) -> str:
-        """One call of a table-function address, with each bound column's
-        argument pinned by ``cte``'s condition and projected back as that
-        column (see ``trilogy.dialect.table_function``)."""
-        from trilogy.dialect.table_function import bound_values
-
-        datasource = _cte_datasource(cte) if cte is not None else None
-        bound = bound_values(
-            address, cte.condition if cte is not None else None, datasource
+        return request_for_cte(
+            cte, datasource, speaks_request(address.location), set(address.inputs)
         )
-        args: list[str] = []
-        for arg in address.arguments or []:
-            value = self.render_expr(
-                bound[str(arg.value)] if arg.bound else arg.value, cte
-            )
-            args.append(f"{arg.name} := {value}" if arg.name else value)
-        call = f"{self.safe_quote(address.location)}({', '.join(args)})"
-        if not bound:
-            return call
+
+    def render_address(
+        self, address: Address, cte: CTE | UnionCTE | None = None
+    ) -> str:
+        """One read of an address, each column input filled from ``cte``'s
+        condition and projected back as its column (see
+        ``trilogy.core.address_inputs``)."""
+        bound = bind_address(address, cte if isinstance(cte, CTE) else None)
+        if bound.is_table_function:
+            source = self._table_function_call(bound)
+        elif cte is None:
+            source = self.render_source(bound)
+        else:
+            source = self.render_source(bound, self.source_pushdown(cte, bound))
+        if not bound.inputs:
+            return source
         projected = ", ".join(
             f"{self.render_expr(value, cte)} AS {self.quote(column)}"
-            for column, value in bound.items()
+            for column, value in bound.inputs.items()
         )
-        return f"(SELECT *, {projected} FROM {call})"
+        return f"(SELECT *, {projected} FROM {source})"
+
+    def _table_function_call(self, address: Address) -> str:
+        args: list[str] = []
+        for arg in address.arguments or []:
+            value = self.render_expr(arg.value)
+            args.append(f"{arg.name} := {value}" if arg.name else value)
+        return f"{self.safe_quote(address.location)}({', '.join(args)})"
 
     def make_table_column(
         self,
@@ -1679,7 +1681,9 @@ class BaseDialect:
             )
         if len(renders) == 1:
             return renders.pop()
-        return self.FUNCTION_MAP[FunctionType.COALESCE](sorted(renders), [])
+        return self.FUNCTION_MAP[FunctionType.COALESCE](
+            sorted(renders, key=self.stable_key), []
+        )
 
     def _ungrouped_rollup_read(
         self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
@@ -2607,6 +2611,7 @@ class BaseDialect:
             | list
             | bool
             | float
+            | Decimal
             | date
             | datetime
             | DataType
@@ -3068,7 +3073,11 @@ class BaseDialect:
 
         if self.GROUP_MODE == GroupMode.AUTO:
             result = sorted(
-                self.render_concept_sql(c, cte, alias=False) for c in cte.group_concepts
+                (
+                    self.render_concept_sql(c, cte, alias=False)
+                    for c in cte.group_concepts
+                ),
+                key=self.stable_key,
             )
             if not result:
                 return constant_output_fallback
@@ -3095,7 +3104,9 @@ class BaseDialect:
                         indices.append(existing_idx)
                 else:
                     fallbacks.append(sql)
-        rendered = [str(i) for i in sorted(indices)] + sorted(fallbacks)
+        rendered = [str(i) for i in sorted(indices)] + sorted(
+            fallbacks, key=self.stable_key
+        )
         if not rendered:
             return constant_output_fallback
         return rendered
@@ -3115,7 +3126,25 @@ class BaseDialect:
             use_map=self.used_map,
             unnest_mode=self.UNNEST_MODE,
             null_wrapper=self.NULL_WRAPPER,
+            sort_key=self.stable_key,
         )
+
+    def _name_ctes(self, ctes: Sequence[CTE | UnionCTE]) -> None:
+        self._cte_plans = {cte.name: cte.source.identifier for cte in ctes}
+        names = sorted(self._cte_plans, key=len, reverse=True)
+        self._cte_names = (
+            re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b")
+            if names
+            else None
+        )
+
+    def stable_key(self, rendered: str) -> str:
+        """Sort key for rendered SQL: each CTE name read as the plan it names.
+        A name is drawn from the session's name map, so it follows what earlier
+        statements planned; sorting the text itself would too."""
+        if self._cte_names is None:
+            return rendered
+        return self._cte_names.sub(lambda m: self._cte_plans[m.group(1)], rendered)
 
     def render_cte(self, cte: CTE | UnionCTE, auto_sort: bool = True) -> CompiledCTE:
         if isinstance(cte, UnionCTE):
@@ -3180,7 +3209,7 @@ class BaseDialect:
                 if c.address not in cte.hidden_concepts
             }
         if auto_sort:
-            render_columns = sorted(select_columns.values(), key=lambda x: x)
+            render_columns = sorted(select_columns.values(), key=self.stable_key)
         else:
             render_columns = list(select_columns.values())
         if not render_columns:
@@ -3219,11 +3248,8 @@ class BaseDialect:
             # source_address / base_*_override path (set by inline), the same
             # path a non-inlined leaf datasource uses for its own FROM.
             addr = cte.source_address
-            if isinstance(addr, Address) and addr.is_table_function:
-                assert isinstance(cte, CTE)
-                source = self.render_table_function(addr, cte)
-            elif isinstance(addr, Address):
-                source = self.render_source(addr, self.source_pushdown(cte, addr))
+            if isinstance(addr, Address):
+                source = self.render_address(addr, cte)
             elif cte.quote_address:
                 source = safe_quote(addr, self.QUOTE_CHARACTER)
             else:
@@ -3320,6 +3346,7 @@ class BaseDialect:
         self,
         query: ProcessedQuery,
     ) -> list[CompiledCTE]:
+        self._name_ctes(query.ctes)
         compiled = [
             self.render_cte(self._expose_inline_unnests(cte)) for cte in query.ctes[:-1]
         ]

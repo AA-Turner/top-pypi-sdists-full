@@ -368,6 +368,7 @@ from openapi_client.models.create_user import CreateUser
 from openapi_client.models.create_user_group_request import CreateUserGroupRequest
 from openapi_client.models.create_user_project_collaborator import CreateUserProjectCollaborator
 from openapi_client.models.create_user_project_collaborator_value import CreateUserProjectCollaboratorValue
+from openapi_client.models.create_warm_pool import CreateWarmPool
 from openapi_client.models.create_workload_request import CreateWorkloadRequest
 from openapi_client.models.create_workload_response import CreateWorkloadResponse
 from openapi_client.models.create_workspace_from_template import CreateWorkspaceFromTemplate
@@ -716,6 +717,7 @@ from openapi_client.models.import_cluster_environment import ImportClusterEnviro
 from openapi_client.models.import_workload_request import ImportWorkloadRequest
 from openapi_client.models.import_workload_response import ImportWorkloadResponse
 from openapi_client.models.importworkloadresponse_response import ImportworkloadresponseResponse
+from openapi_client.models.inference_pricing import InferencePricing
 from openapi_client.models.instance_usage_budget import InstanceUsageBudget
 from openapi_client.models.instance_usage_budget_evaluation_period import InstanceUsageBudgetEvaluationPeriod
 from openapi_client.models.instance_usage_budget_unit import InstanceUsageBudgetUnit
@@ -879,6 +881,7 @@ from openapi_client.models.mini_schedule import MiniSchedule
 from openapi_client.models.mini_user import MiniUser
 from openapi_client.models.minibuild_list_response import MinibuildListResponse
 from openapi_client.models.minicomputetemplate_list_response import MinicomputetemplateListResponse
+from openapi_client.models.model_pricing import ModelPricing
 from openapi_client.models.nfs_mount_target import NFSMountTarget
 from openapi_client.models.networking_mode import NetworkingMode
 from openapi_client.models.node_counts import NodeCounts
@@ -902,7 +905,6 @@ from openapi_client.models.notification_channel_webhook_config import Notificati
 from openapi_client.models.oauth_auth_url_response import OauthAuthUrlResponse
 from openapi_client.models.object_storage import ObjectStorage
 from openapi_client.models.obs_agent_entity_type import ObsAgentEntityType
-from openapi_client.models.observability_config import ObservabilityConfig
 from openapi_client.models.on_violation_action import OnViolationAction
 from openapi_client.models.operation_error import OperationError
 from openapi_client.models.operation_progress import OperationProgress
@@ -1251,6 +1253,7 @@ from openapi_client.models.terminateworkloadresponse_response import Terminatewo
 from openapi_client.models.terms_status_response import TermsStatusResponse
 from openapi_client.models.termsstatusresponse_response import TermsstatusresponseResponse
 from openapi_client.models.text_query import TextQuery
+from openapi_client.models.token_price import TokenPrice
 from openapi_client.models.tool import Tool
 from openapi_client.models.topology_summary import TopologySummary
 from openapi_client.models.totals import Totals
@@ -1353,6 +1356,17 @@ from openapi_client.models.waitlist_status_response import WaitlistStatusRespons
 from openapi_client.models.waitlist_status_type import WaitlistStatusType
 from openapi_client.models.waitliststatusresponse_response import WaitliststatusresponseResponse
 from openapi_client.models.wand_b_run_details import WandBRunDetails
+from openapi_client.models.warm_pool import WarmPool
+from openapi_client.models.warm_pool_cloud_resource import WarmPoolCloudResource
+from openapi_client.models.warm_pool_host import WarmPoolHost
+from openapi_client.models.warm_pool_host_state import WarmPoolHostState
+from openapi_client.models.warm_pool_hosts import WarmPoolHosts
+from openapi_client.models.warm_pool_market import WarmPoolMarket
+from openapi_client.models.warm_pool_settings import WarmPoolSettings
+from openapi_client.models.warmpool_list_response import WarmpoolListResponse
+from openapi_client.models.warmpool_response import WarmpoolResponse
+from openapi_client.models.warmpoolcloudresource_list_response import WarmpoolcloudresourceListResponse
+from openapi_client.models.warmpoolhosts_response import WarmpoolhostsResponse
 from openapi_client.models.work_os_authorize_url_response import WorkOSAuthorizeUrlResponse
 from openapi_client.models.work_os_event_status import WorkOSEventStatus
 from openapi_client.models.worker_node_type import WorkerNodeType
@@ -1388,6 +1402,7 @@ from openapi_client.models.workspace_event import WorkspaceEvent
 from openapi_client.models.workspace_event_fields import WorkspaceEventFields
 from openapi_client.models.workspace_event_source import WorkspaceEventSource
 from openapi_client.models.workspace_event_source_filter import WorkspaceEventSourceFilter
+from openapi_client.models.workspace_job_working_dir import WorkspaceJobWorkingDir
 from openapi_client.models.workspace_proxied_artifacts_metadata import WorkspaceProxiedArtifactsMetadata
 from openapi_client.models.workspace_readme import WorkspaceReadme
 from openapi_client.models.workspace_snapshot_states import WorkspaceSnapshotStates
@@ -1409,6 +1424,7 @@ from openapi_client.models.workspaceconnectioninfo_response import Workspaceconn
 from openapi_client.models.workspacedataplaneartifacts_response import WorkspacedataplaneartifactsResponse
 from openapi_client.models.workspacedataplaneproxiedartifacts_with_metadata_response import WorkspacedataplaneproxiedartifactsWithMetadataResponse
 from openapi_client.models.workspaceevent_list_response import WorkspaceeventListResponse
+from openapi_client.models.workspacejobworkingdir_response import WorkspacejobworkingdirResponse
 from openapi_client.models.workspacereadme_response import WorkspacereadmeResponse
 from openapi_client.models.workspacesshdetails_response import WorkspacesshdetailsResponse
 from openapi_client.models.workspacetemplate_list_response import WorkspacetemplateListResponse

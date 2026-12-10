@@ -123,35 +123,44 @@ class StatusHoldsMixin:
         positions (anything else), with the drainer woken to deliver them."""
         if not names:
             return
+        from ......foundation.durable.durable import file_lock
+
         moved = False
         for name in names:
-            path = self.journal.failed_dir / name
-            try:
-                op = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue  # retried by hand meanwhile, or gone: nothing to undo
-            hold = op.pop(_TAKEOVER_HOLD_KEY, None)
-            if not isinstance(hold, dict):
-                continue
-            try:
-                if retire:
-                    op["last_error"] = (
-                        f"{RETIRED_BY_TAKEOVER}: the relaunch of this run owns its verdict now"
-                    )
-                    self._move_op(path, path, op)
-                else:
-                    op["last_error"] = hold.get("last_error")
-                    if hold.get("blocking") is None:
-                        op.pop("blocking", None)
-                    else:
-                        op["blocking"] = hold["blocking"]
-                    self._move_op(path, self.journal.ops_dir / name, op)
-                    moved = True
-            except Exception:  # noqa: BLE001 -- the next barrier restores an expired hold
-                continue
+            # Read and moved under the append lock, which every mover of failed/ holds: a letter the service's look
+            # rewrites in place there (`auto_retries._stamp_first_refusals`) is never brought back beside this one.
+            # Taken after the drain lock where a caller holds that, as every holder of both does.
+            with file_lock(self.journal.append_lock):
+                moved = self._release_status_write(self.journal.failed_dir / name, should_retire=retire) or moved
         self._recount_outbox()
         if moved:
             self._kick_drainer(force=True)
+
+    def _release_status_write(self, path: Path, *, should_retire: bool) -> bool:
+        """One held op of `_release_status_writes`, under the append lock. Whether it went back in the queue."""
+        try:
+            op = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False  # retried by hand meanwhile, or gone: nothing to undo
+        hold = op.pop(_TAKEOVER_HOLD_KEY, None)
+        if not isinstance(hold, dict):
+            return False
+        try:
+            if should_retire:
+                op["last_error"] = (
+                    f"{RETIRED_BY_TAKEOVER}: the relaunch of this run owns its verdict now"
+                )
+                self._move_op(path, path, op)
+                return False
+            op["last_error"] = hold.get("last_error")
+            if hold.get("blocking") is None:
+                op.pop("blocking", None)
+            else:
+                op["blocking"] = hold["blocking"]
+            self._move_op(path, self.journal.ops_dir / path.name, op)
+            return True
+        except Exception:  # noqa: BLE001 -- the next barrier restores an expired hold
+            return False
 
     def _restore_expired_holds(self) -> None:
         """Put back holds whose relaunch died before releasing them: expired,

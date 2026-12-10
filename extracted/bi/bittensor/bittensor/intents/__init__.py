@@ -5,14 +5,14 @@ directly, or discover/build them by name via the registry helpers.
 """
 
 from ._money import ALL, UNBOUNDED, Money, Spend
-from .association import AssociateEvmKey, AssociateHotkey
+from .association import AssociateEvmKey, AssociateHotkey, DisassociateHotkey
 from .base import Intent
 from .batch import Batch
 from .children import DecreaseTake, IncreaseTake, SetChildkeyTake, SetChildren, SetTake
 from .coldkey import (
-    AnnounceColdkeySwap,
     ClearColdkeySwapAnnouncement,
     DisputeColdkeySwap,
+    SwapColdkey,
     SwapColdkeyAnnounced,
 )
 from .collateral import AddCollateral, SetMinCollateral
@@ -89,6 +89,7 @@ from .registration import (
     SwapHotkey,
 )
 from .registry import REGISTRY, build, list_tools, register
+from .remark import Remark
 from .root import SetRootClaimThreshold, SetSubnetEmissionEnabled, SetSubnetGammaEmissionWhitelisted
 from .serving import ResetAxon, ServeAxon, ServeAxonTls, ServePrometheus, SetService
 from .staking import (
@@ -128,7 +129,6 @@ __all__ = [
     "AddProxy",
     "AddStake",
     "AddStakeLimit",
-    "AnnounceColdkeySwap",
     "AnnounceProxyCall",
     "AssociateEvmKey",
     "AssociateHotkey",
@@ -147,6 +147,7 @@ __all__ = [
     "CreatePureProxy",
     "DecreaseTake",
     "DepositGamma",
+    "DisassociateHotkey",
     "DisputeColdkeySwap",
     "DissolveCrowdloan",
     "EvmWithdraw",
@@ -179,6 +180,7 @@ __all__ = [
     "RegisterLeasedNetwork",
     "RegisterSubnet",
     "RejectProxyAnnouncement",
+    "Remark",
     "RemoveProxies",
     "RemoveProxy",
     "RemoveProxyAnnouncement",
@@ -220,6 +222,7 @@ __all__ = [
     "StartCall",
     "SwapBasket",
     "SwapBasketMany",
+    "SwapColdkey",
     "SwapColdkeyAnnounced",
     "SwapHotkey",
     "SwapStake",

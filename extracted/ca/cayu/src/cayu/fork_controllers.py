@@ -10,9 +10,9 @@ text and ordinary fork requests never introduce controller tools or authority.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping
-from contextlib import aclosing
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import aclosing, suppress
+from dataclasses import KW_ONLY, dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
@@ -31,10 +31,14 @@ from cayu.approvals.actors import ResolutionActor, ResolutionActorSource
 from cayu.budgets.base import (
     BudgetLimit,
     _copy_budget_limit,
+    _copy_budget_limit_fields,
     _effective_budget_limits,
     _EffectiveBudgetLimit,
+    budget_pricing_preflight_error,
     fork_controller_total_namespace,
+    reserved_session_cap,
 )
+from cayu.budgets.pricing import PriceBook, default_price_book
 from cayu.mcp.tools import McpToolset
 from cayu.sessions._fork_controller_bounds import fork_lineage_admits
 from cayu.sessions.event_queries import EventOrder, EventQuery
@@ -61,10 +65,15 @@ if TYPE_CHECKING:
     from cayu.applications import CayuApp
     from cayu.events import Event
     from cayu.execution_profiles import ExecutionProfileAdoptionIntent
+    from cayu.providers.gateway import GatewayPrices
     from cayu.runtime._runtime_records import RegisteredAgentState
     from cayu.sessions.forks import ForkSourceSnapshot
     from cayu.sessions.records import EventRecord, Session
     from cayu.sessions.requests import ForkSessionRequest, ResumeRequest
+
+#: Prices a controller's caps: returns the price book for its per-fork cap and total.
+#: The runtime awaits it before each model step of the controller's forks.
+ForkCapPricing = Callable[[], Awaitable[PriceBook]]
 
 _FORK_CONTROLLER_MAX_SUBJECTS = 64
 _FORK_CONTROLLER_MAX_AGENTS = 256
@@ -126,6 +135,9 @@ class ForkController:
     session in the controller's fork lineage; see ``fork_lineage_budget_limits``.
     ``total_budget_limit`` is optional: a host that sets it also caps what the
     whole lineage spends together, across every fork, resume and subagent.
+    ``total_budget_epoch`` is optional and needs ``total_budget_limit``: each
+    epoch keeps the total in its own ledger, so a host that grants a new total
+    for a new period sets a new epoch and the new total starts from nothing.
     """
 
     name: str
@@ -139,9 +151,20 @@ class ForkController:
     allow_model_runs: bool = False
     fork_budget_limit: BudgetLimit | None = None
     total_budget_limit: BudgetLimit | None = None
+    total_budget_epoch: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", validate_fork_controller_name(self.name, "name"))
+        if self.total_budget_epoch is not None:
+            object.__setattr__(
+                self,
+                "total_budget_epoch",
+                validate_fork_controller_name(self.total_budget_epoch, "total_budget_epoch"),
+            )
+            if self.total_budget_limit is None:
+                raise ValueError(
+                    "total_budget_epoch needs total_budget_limit, whose ledger it names."
+                )
         if type(self.allow_model_runs) is not bool:
             raise TypeError("allow_model_runs must be a bool.")
         if self.fork_budget_limit is not None:
@@ -261,10 +284,27 @@ class ForkBudgetLimitView(BaseModel):
     currency: str
 
 
+class ForkTotalBudgetLimitView(ForkBudgetLimitView):
+    """A controller total as a controller sees it, with the epoch whose ledger it charges."""
+
+    epoch: str | None = None
+
+
 def _budget_limit_view(limit: BudgetLimit | None) -> ForkBudgetLimitView | None:
     if limit is None:
         return None
     return ForkBudgetLimitView(max_estimated_cost=limit.max_estimated_cost, currency=limit.currency)
+
+
+def _total_budget_limit_view(controller: ForkController) -> ForkTotalBudgetLimitView | None:
+    limit = controller.total_budget_limit
+    if limit is None:
+        return None
+    return ForkTotalBudgetLimitView(
+        max_estimated_cost=limit.max_estimated_cost,
+        currency=limit.currency,
+        epoch=controller.total_budget_epoch,
+    )
 
 
 class ForkAgentAvailability(BaseModel):
@@ -274,8 +314,10 @@ class ForkAgentAvailability(BaseModel):
     ``reason``: ``hosted_tools_not_allowed`` when the agent carries a
     provider-hosted tool the controller's ``host_tools`` don't name, or
     ``environment_not_registered`` when the agent's default environment is not
-    registered in this process and nothing here can rebuild environments. A
-    session that ran in an environment this process does not register, such
+    registered in this process and nothing here can rebuild environments, or
+    ``model_unpriced`` when the controller may run forks but its per-fork cap or
+    total cannot price the agent's model, so every fork model step would be
+    refused. A session that ran in an environment this process does not register, such
     as one an application registers per job in a worker, is forkable only when
     its durable rebuild record names a kind in the enrollment's
     ``rebuildable_environment_kinds``.
@@ -285,7 +327,9 @@ class ForkAgentAvailability(BaseModel):
 
     agent: str
     forkable: bool
-    reason: Literal["hosted_tools_not_allowed", "environment_not_registered"] | None = None
+    reason: (
+        Literal["hosted_tools_not_allowed", "environment_not_registered", "model_unpriced"] | None
+    ) = None
 
 
 class ForkControllerEnrollment(BaseModel):
@@ -305,7 +349,7 @@ class ForkControllerEnrollment(BaseModel):
     served_tools: tuple[str, ...]
     allow_model_runs: bool
     fork_budget_limit: ForkBudgetLimitView | None = None
-    total_budget_limit: ForkBudgetLimitView | None = None
+    total_budget_limit: ForkTotalBudgetLimitView | None = None
     agent_availability: tuple[ForkAgentAvailability, ...] = ()
     rebuildable_environment_kinds: tuple[str, ...] = ()
 
@@ -375,7 +419,7 @@ class ForkControllerAccess:
             served_tools=controller.served_tool_names,
             allow_model_runs=controller.allow_model_runs,
             fork_budget_limit=_budget_limit_view(controller.fork_budget_limit),
-            total_budget_limit=_budget_limit_view(controller.total_budget_limit),
+            total_budget_limit=_total_budget_limit_view(controller),
             agent_availability=tuple(
                 self._agent_availability(agent) for agent in controller.agents
             ),
@@ -405,7 +449,50 @@ class ForkControllerAccess:
             return ForkAgentAvailability(
                 agent=agent_name, forkable=False, reason="environment_not_registered"
             )
+        if self._caps_refuse_model(agent_name):
+            return ForkAgentAvailability(agent=agent_name, forkable=False, reason="model_unpriced")
         return ForkAgentAvailability(agent=agent_name, forkable=True)
+
+    def _caps_refuse_model(self, agent_name: str) -> bool:
+        """Whether the controller's caps cannot price the agent's model, checked as a step is.
+
+        The model is the agent's own provider and model, priced under the
+        provider's billing name as model steps are, with the caps as last
+        priced for a controller enrolled with ``cap_pricing``. An agent whose
+        model cannot be resolved here is left to the checks that run with the fork.
+        """
+
+        from cayu.sessions.requests import RunRequest
+
+        controller = self.__app._agent_registry.priced_fork_controller(
+            self.__verified.controller.name
+        )
+        limits = tuple(
+            limit
+            for limit in (controller.fork_budget_limit, controller.total_budget_limit)
+            if limit is not None
+        )
+        if not controller.allow_model_runs:
+            return False
+        try:
+            target = self.__app.resolve_run_model_target(
+                RunRequest(agent_name=agent_name, messages=[])
+            )
+            provider = self.__app.get_provider(target.provider_name)
+        except (LookupError, RuntimeError, ValueError):
+            # Such as an agent registered before any provider; a run says why.
+            return False
+        provider_name = provider.billing_provider_name or target.provider_name
+        return any(
+            budget_pricing_preflight_error(
+                limit.pricing,
+                provider_name=provider_name,
+                model=target.model,
+                currency=limit.currency,
+            )
+            is not None
+            for limit in limits
+        )
 
     async def fork(self, request: ForkSessionRequest) -> AsyncIterator[Event]:
         """Fork one host session with this controller's overlay."""
@@ -432,6 +519,16 @@ class ForkControllerAccess:
                 or existing_record.overlay.controller != self.controller_name
             ):
                 raise ForkControllerDenied("The fork destination is not available.")
+        # Scope the source first: refusals about its state carry a reason, which
+        # must never describe a session this controller may not fork. A missing
+        # source is left to the fork, which may still replay an existing child.
+        source = None
+        with suppress(KeyError, ValueError):
+            source = await self.__app.session_store.load(
+                await self.__app._resolve_public_session_id(request.source_session_id)
+            )
+        if source is not None:
+            await self._require_source_in_scope(source)
         request = request.model_copy(
             update={"profile_adoption": self._verified_adoption(request.profile_adoption)}
         )
@@ -467,19 +564,24 @@ class ForkControllerAccess:
 
         private_id = await self.__app._resolve_public_session_id(source_session_id)
         source = await self.__app.session_store.load(private_id)
+        if source is None:
+            raise ForkControllerDenied("The source is not an agent this controller may fork.")
+        await self._require_source_in_scope(source)
+        return await self.__app.snapshot_fork_source(source_session_id)
+
+    async def _require_source_in_scope(self, source: Session) -> None:
+        """Deny a source this controller may not fork, before any of its state is judged."""
+
         enrolled = self.__verified.controller.agents
-        if source is None or (
-            source.agent_name not in enrolled
-            and source.agent_name
-            not in {fork_controller_agent_name(agent, self.controller_name) for agent in enrolled}
-        ):
+        if source.agent_name not in enrolled and source.agent_name not in {
+            fork_controller_agent_name(agent, self.controller_name) for agent in enrolled
+        }:
             raise ForkControllerDenied("The source is not an agent this controller may fork.")
         lineage = await resolve_fork_lineage_async(source, self.__app.session_store.load)
         if not fork_lineage_admits(lineage, self.controller_name):
             # Another controller's fork, and every session created under it, is
             # private to that controller even without its own body.
             raise ForkControllerDenied("The source is not an agent this controller may fork.")
-        return await self.__app.snapshot_fork_source(source_session_id)
 
     def event_correlation_ids(self, record: EventRecord) -> dict[str, str]:
         """Keyed correlation values for one event this controller read.
@@ -711,13 +813,12 @@ def fork_controller_budget_limits(
     limit = controller.fork_budget_limit
     if limit is None:
         return ()
-    session_id = require_durable_clean_nonblank(session_id, "session_id")
-    instance_id = require_durable_clean_nonblank(instance_id, "instance_id")
-    return _effective_budget_limits(
-        (limit,),
-        identity_namespace=(
-            f"{FORK_CONTROLLER_BUDGET_NAMESPACE_PREFIX}{controller.name}"
-            f":currency:{limit.currency}:session:{session_id}:instance:{instance_id}"
+    return (
+        reserved_session_cap(
+            limit,
+            owner=f"{FORK_CONTROLLER_BUDGET_NAMESPACE_PREFIX}{controller.name}",
+            session_id=session_id,
+            instance_id=instance_id,
         ),
     )
 
@@ -732,7 +833,9 @@ def fork_controller_total_budget_limits(
     one ledger entry: concurrent forks cannot jointly spend past the total.
     Like the per-fork cap, the identity names the controller and currency but
     not the amount, so a host that changes the total keeps charging earlier
-    reservations. The runtime's check before each step counts the spend of
+    reservations. A ``total_budget_epoch`` joins the identity, so each epoch
+    has its own ledger entry; without one the identity is the same as before
+    epochs existed. The runtime's check before each step counts the spend of
     every session in the lineage, not only the session about to run.
     """
 
@@ -741,7 +844,9 @@ def fork_controller_total_budget_limits(
         return ()
     return _effective_budget_limits(
         (limit,),
-        identity_namespace=fork_controller_total_namespace(controller.name, limit.currency),
+        identity_namespace=fork_controller_total_namespace(
+            controller.name, limit.currency, controller.total_budget_epoch
+        ),
     )
 
 
@@ -773,6 +878,66 @@ def fork_lineage_budget_limits(
         *fork_controller_budget_limits(controller, session_id, instance_id),
         *fork_controller_total_budget_limits(controller),
     )
+
+
+def priced_fork_controller(controller: ForkController, pricing: PriceBook) -> ForkController:
+    """``controller`` with its per-fork cap and total priced by ``pricing``.
+
+    The amounts, reservation and total's epoch are kept, and so are the caps'
+    ledger identities, which never depend on the price book.
+    """
+
+    if type(controller) is not ForkController:
+        raise TypeError("controller must be a ForkController.")
+    if type(pricing) is not PriceBook:
+        raise TypeError("pricing must be a PriceBook.")
+
+    def repriced(limit: BudgetLimit | None) -> BudgetLimit | None:
+        if limit is None:
+            return None
+        fields = _copy_budget_limit_fields(limit)
+        fields["pricing"] = pricing
+        return BudgetLimit(**fields)
+
+    return replace(
+        controller,
+        fork_budget_limit=repriced(controller.fork_budget_limit),
+        total_budget_limit=repriced(controller.total_budget_limit),
+    )
+
+
+def gateway_fork_cap_pricing(
+    prices: Iterable[GatewayPrices], *, base: PriceBook | None = None
+) -> ForkCapPricing:
+    """Price a controller's caps from Cayu Gateway catalogs as they refresh.
+
+    Each call reads every ``GatewayPrices`` (each reads its catalog at most once
+    per ``refresh_after_s``) and adds their prices to ``base``, which defaults to
+    Cayu's bundled book and wins wherever both price a model. It returns the same
+    book until a catalog is read again, and raises ``GatewayPricesUnavailable``
+    when one can't be read. Pass it to ``CayuApp.enroll_fork_controller`` as
+    ``cap_pricing``.
+    """
+
+    sources = tuple(prices)
+    if not sources:
+        raise ValueError("gateway_fork_cap_pricing needs at least one GatewayPrices.")
+    base_book = default_price_book() if base is None else base
+    if type(base_book) is not PriceBook:
+        raise TypeError("base must be a PriceBook.")
+    last: list[tuple[tuple[PriceBook, ...], PriceBook]] = []
+
+    async def pricing() -> PriceBook:
+        catalogs = tuple([await source.price_book() for source in sources])
+        if last and all(a is b for a, b in zip(last[0][0], catalogs, strict=True)):
+            return last[0][1]
+        book = base_book
+        for catalog in catalogs:
+            book = book.with_fallback(catalog)
+        last[:] = [(catalogs, book)]
+        return book
+
+    return pricing
 
 
 def require_fork_controller_hosted_tools(
@@ -850,11 +1015,15 @@ __all__ = [
     "FORK_CONTROLLER_READ_DEFAULT_BYTES",
     "FORK_CONTROLLER_READ_MAX_BYTES",
     "ForkBudgetLimitView",
+    "ForkCapPricing",
     "ForkController",
     "ForkControllerAccess",
     "ForkControllerDenied",
     "ForkControllerEnrollment",
     "ForkControllerMode",
+    "ForkTotalBudgetLimitView",
     "VerifiedForkController",
     "fork_controller_access",
+    "gateway_fork_cap_pricing",
+    "priced_fork_controller",
 ]

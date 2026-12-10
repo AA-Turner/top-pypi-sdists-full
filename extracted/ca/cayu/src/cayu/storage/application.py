@@ -1,4 +1,4 @@
-"""Environment-selected session, task, knowledge, product, snapshot and watcher stores and ledger."""
+"""Environment-selected session, task, knowledge, product, snapshot, watcher and notice stores and ledger."""
 
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ if TYPE_CHECKING:
     from cayu.approvals.authorization_grants import ToolAuthorizationGrantStore
     from cayu.budgets.base import BudgetLedger
     from cayu.knowledge.base import KnowledgeStore
+    from cayu.knowledge.records import KnowledgeBasisRequirement
     from cayu.knowledge.scopes import KnowledgeAccessScope
+    from cayu.notices import NoticeStore
     from cayu.observability.watchers import EventWatcherStore
     from cayu.runtime.public_authority import PublicAuthorityAliasCodec
     from cayu.server import ProductOperationStore
@@ -46,6 +48,7 @@ class ApplicationStores:
     ``budget_ledger`` and ``event_watcher_store`` are recorded beside
     ``session_store``: a ``CayuApp`` built on that session store without its own
     ``budget_ledger`` or ``event_watcher_store`` uses them.
+    ``notice_store`` is recorded the same way, for an app without its own ``notice_store``.
 
     :meth:`knowledge_store_for` builds further knowledge stores, each bound to its
     own scope, in the same database; it owns and closes those as well.
@@ -62,6 +65,7 @@ class ApplicationStores:
         "_event_watcher_store",
         "_knowledge_store",
         "_knowledge_store_factory",
+        "_notice_store",
         "_pool",
         "_pool_max_size",
         "_product_store",
@@ -84,6 +88,7 @@ class ApplicationStores:
         tool_authorization_grant_store: ToolAuthorizationGrantStore | None = None,
         budget_ledger: BudgetLedger | None = None,
         event_watcher_store: EventWatcherStore | None = None,
+        notice_store: NoticeStore | None = None,
         pool: Any | None = None,
         pool_max_size: int | None = None,
         task_admission_listener: bool = False,
@@ -98,6 +103,10 @@ class ApplicationStores:
             )
 
             attach_session_store_event_watcher_store(session_store, event_watcher_store)
+        if notice_store is not None:
+            from cayu._store_notices import attach_session_store_notice_store
+
+            attach_session_store_notice_store(session_store, notice_store)
         self._backend = backend
         self._session_store = session_store
         self._task_store = task_store
@@ -107,6 +116,7 @@ class ApplicationStores:
         self._tool_authorization_grant_store = tool_authorization_grant_store
         self._budget_ledger = budget_ledger
         self._event_watcher_store = event_watcher_store
+        self._notice_store = notice_store
         self._pool = pool
         self._pool_max_size = pool_max_size
         self._task_admission_listener = task_admission_listener
@@ -131,6 +141,7 @@ class ApplicationStores:
             f"tool_authorization_grants={self._tool_authorization_grant_store is not None!r}, "
             f"budget_ledger={self._budget_ledger is not None!r}, "
             f"event_watchers={self._event_watcher_store is not None!r}, "
+            f"notices={self._notice_store is not None!r}, "
             f"pool_max_size={self._pool_max_size!r})"
         )
 
@@ -213,6 +224,12 @@ class ApplicationStores:
         return self._event_watcher_store
 
     @property
+    def notice_store(self) -> NoticeStore | None:
+        """The notice store in the same database, when built: inbox notices and knowledge flags."""
+
+        return self._notice_store
+
+    @property
     def pool_max_size(self) -> int | None:
         """Maximum pooled PostgreSQL connections shared by the stores, if any."""
 
@@ -259,6 +276,7 @@ class ApplicationStores:
             self._tool_authorization_grant_store,
             self._budget_ledger,
             self._event_watcher_store,
+            self._notice_store,
             self._knowledge_store,
             *self._scoped_knowledge_stores,
             self._session_store,
@@ -293,11 +311,13 @@ def open_application_stores(
     sqlite_path: str | os.PathLike[str],
     tasks: bool = True,
     knowledge_scope: KnowledgeAccessScope | None = None,
+    knowledge_basis_requirement: KnowledgeBasisRequirement | None = None,
     product_operations: bool = False,
     agent_snapshots: bool = False,
     tool_authorization_grants: bool = False,
     budget_ledger: bool = True,
     event_watchers: bool = True,
+    notices: bool = True,
     public_authority_alias_codec: PublicAuthorityAliasCodec | None = None,
     pool_max_size: int | None = None,
     direct_database_url: str | None = None,
@@ -320,6 +340,9 @@ def open_application_stores(
     scheme raises :class:`~cayu.storage.targets.SessionStoreTargetError`.
 
     ``tasks`` and ``knowledge_scope`` choose which optional stores exist.
+    ``knowledge_basis_requirement`` makes the knowledge store, and every store
+    :meth:`ApplicationStores.knowledge_store_for` builds, refuse entries that don't say
+    what they rest on (``KnowledgeBasisRequirement``); by default none is required.
     ``product_operations=True`` adds the maintained service's product operation
     store (it requires the server extra); on PostgreSQL it shares the pool, so the
     connection budget is unchanged. ``agent_snapshots=True`` adds an
@@ -345,8 +368,17 @@ def open_application_stores(
     cursors survive restarts and a restarted app does not deliver old events
     again. Passing ``CayuApp(event_watcher_store=...)`` still selects any other
     store; ``event_watchers=False`` builds none and leaves the in-memory default.
-    Diagnostic inspection never builds one. Nothing connects to PostgreSQL during
-    construction.
+    Diagnostic inspection never builds one.
+
+    ``notices=True`` (the default) adds a notice store for inbox notices: a
+    ``SQLiteNoticeStore`` in the same SQLite file, or a ``PostgresNoticeStore`` on
+    the shared pool. A ``CayuApp`` built on this session store without its own
+    ``notice_store`` uses it, so the app's notices and knowledge flags are kept for
+    people. It raises nothing itself: a notice exists only once the application
+    raises one, or registers a knowledge check that finds an entry wrong. Passing
+    ``CayuApp(notice_store=...)`` still selects any other store; ``notices=False``
+    builds none. Diagnostic inspection never builds one. Nothing connects to
+    PostgreSQL during construction.
     """
 
     if type(tasks) is not bool:
@@ -361,6 +393,8 @@ def open_application_stores(
         raise TypeError("budget_ledger must be a bool.")
     if type(event_watchers) is not bool:
         raise TypeError("event_watchers must be a bool.")
+    if type(notices) is not bool:
+        raise TypeError("notices must be a bool.")
     target = application_store_target(database_url, sqlite_path=sqlite_path)
     if target.backend is SessionStoreBackend.SQLITE:
         assert target.sqlite_path is not None
@@ -368,11 +402,13 @@ def open_application_stores(
             target.sqlite_path,
             tasks=tasks,
             knowledge_scope=knowledge_scope,
+            knowledge_basis_requirement=knowledge_basis_requirement,
             product_operations=product_operations,
             agent_snapshots=agent_snapshots,
             tool_authorization_grants=tool_authorization_grants,
             budget_ledger=budget_ledger,
             event_watchers=event_watchers,
+            notices=notices,
             public_authority_alias_codec=public_authority_alias_codec,
         )
     assert target.postgres_dsn is not None
@@ -396,11 +432,13 @@ def open_application_stores(
         pool_max_size=pool_max_size,
         tasks=tasks,
         knowledge_scope=knowledge_scope,
+        knowledge_basis_requirement=knowledge_basis_requirement,
         product_operations=product_operations,
         agent_snapshots=agent_snapshots,
         tool_authorization_grants=tool_authorization_grants,
         budget_ledger=budget_ledger,
         event_watchers=event_watchers,
+        notices=notices,
         public_authority_alias_codec=public_authority_alias_codec,
     )
 
@@ -410,11 +448,13 @@ def _open_sqlite_stores(
     *,
     tasks: bool,
     knowledge_scope: KnowledgeAccessScope | None,
+    knowledge_basis_requirement: KnowledgeBasisRequirement | None,
     product_operations: bool,
     agent_snapshots: bool,
     tool_authorization_grants: bool,
     budget_ledger: bool,
     event_watchers: bool,
+    notices: bool,
     public_authority_alias_codec: PublicAuthorityAliasCodec | None,
 ) -> ApplicationStores:
     from cayu.storage.knowledge_sqlite import SQLiteKnowledgeStore
@@ -429,7 +469,9 @@ def _open_sqlite_stores(
     )
     task_store = SQLiteTaskStore(path) if tasks else None
     knowledge_store = (
-        SQLiteKnowledgeStore(path, access_scope=knowledge_scope)
+        SQLiteKnowledgeStore(
+            path, access_scope=knowledge_scope, basis_requirement=knowledge_basis_requirement
+        )
         if knowledge_scope is not None
         else None
     )
@@ -450,7 +492,9 @@ def _open_sqlite_stores(
         grant_store = SQLiteToolAuthorizationGrantStore(path)
     ledger = None
     watcher_store = None
-    # Diagnostic inspection is read-only: it never reserves budget or claims events.
+    notice_store = None
+    # Diagnostic inspection is read-only: it never reserves budget, claims events or
+    # raises notices.
     if current_diagnostic_store_inspection() is None:
         if budget_ledger:
             from cayu.storage.budget_ledger import SQLiteBudgetLedger
@@ -460,6 +504,10 @@ def _open_sqlite_stores(
             from cayu.storage.event_watchers import SQLiteEventWatcherStore
 
             watcher_store = SQLiteEventWatcherStore(path)
+        if notices:
+            from cayu.storage.notices_sqlite import SQLiteNoticeStore
+
+            notice_store = SQLiteNoticeStore(path)
     stores = ApplicationStores(
         backend=SessionStoreBackend.SQLITE,
         session_store=session_store,
@@ -470,8 +518,11 @@ def _open_sqlite_stores(
         tool_authorization_grant_store=grant_store,
         budget_ledger=ledger,
         event_watcher_store=watcher_store,
+        notice_store=notice_store,
     )
-    stores._knowledge_store_factory = lambda scope: SQLiteKnowledgeStore(path, access_scope=scope)
+    stores._knowledge_store_factory = lambda scope: SQLiteKnowledgeStore(
+        path, access_scope=scope, basis_requirement=knowledge_basis_requirement
+    )
     return stores
 
 
@@ -482,11 +533,13 @@ def _open_postgres_stores(
     pool_max_size: int,
     tasks: bool,
     knowledge_scope: KnowledgeAccessScope | None,
+    knowledge_basis_requirement: KnowledgeBasisRequirement | None,
     product_operations: bool,
     agent_snapshots: bool,
     tool_authorization_grants: bool,
     budget_ledger: bool,
     event_watchers: bool,
+    notices: bool,
     public_authority_alias_codec: PublicAuthorityAliasCodec | None,
 ) -> ApplicationStores:
     try:
@@ -496,6 +549,7 @@ def _open_postgres_stores(
         from cayu.storage.event_watchers_postgres import PostgresEventWatcherStore
         from cayu.storage.knowledge_postgres import PostgresKnowledgeStore
         from cayu.storage.migrations import SchemaMode
+        from cayu.storage.notices_postgres import PostgresNoticeStore
         from cayu.storage.postgres import PostgresSessionStore
         from cayu.storage.tasks_postgres import PostgresTaskStore
     except ModuleNotFoundError as exc:
@@ -530,7 +584,12 @@ def _open_postgres_stores(
         )
         task_store = PostgresTaskStore(dsn, max_size=pool_max_size) if tasks else None
         knowledge_store = (
-            PostgresKnowledgeStore(dsn, max_size=pool_max_size, access_scope=knowledge_scope)
+            PostgresKnowledgeStore(
+                dsn,
+                max_size=pool_max_size,
+                access_scope=knowledge_scope,
+                basis_requirement=knowledge_basis_requirement,
+            )
             if knowledge_scope is not None
             else None
         )
@@ -552,7 +611,11 @@ def _open_postgres_stores(
             ),
         )
         stores._knowledge_store_factory = lambda scope: PostgresKnowledgeStore(
-            dsn, max_size=pool_max_size, read_only=True, access_scope=scope
+            dsn,
+            max_size=pool_max_size,
+            read_only=True,
+            access_scope=scope,
+            basis_requirement=knowledge_basis_requirement,
         )
         return stores
 
@@ -585,6 +648,7 @@ def _open_postgres_stores(
             pool=pool,
             schema_mode=SchemaMode.VALIDATE,
             access_scope=knowledge_scope,
+            basis_requirement=knowledge_basis_requirement,
         )
         if knowledge_scope is not None
         else None
@@ -620,12 +684,18 @@ def _open_postgres_stores(
             if event_watchers
             else None
         ),
+        notice_store=(
+            PostgresNoticeStore(pool=pool, schema_mode=SchemaMode.VALIDATE) if notices else None
+        ),
         pool=pool,
         pool_max_size=pool_max_size,
         task_admission_listener=task_store is not None,
     )
     stores._knowledge_store_factory = lambda scope: PostgresKnowledgeStore(
-        pool=pool, schema_mode=SchemaMode.VALIDATE, access_scope=scope
+        pool=pool,
+        schema_mode=SchemaMode.VALIDATE,
+        access_scope=scope,
+        basis_requirement=knowledge_basis_requirement,
     )
     return stores
 

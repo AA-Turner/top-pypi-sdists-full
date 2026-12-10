@@ -8,6 +8,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.list_ai_usage_group_by import ListAiUsageGroupBy
 from ...models.list_ai_usage_response_200 import ListAiUsageResponse200
 from ...models.list_ai_usage_scope import ListAiUsageScope
+from ...models.list_ai_usage_source import ListAiUsageSource
 from ...types import UNSET, Response, Unset
 
 
@@ -17,6 +18,7 @@ def _get_kwargs(
     days: Union[Unset, None, int] = UNSET,
     group_by: Union[Unset, None, ListAiUsageGroupBy] = UNSET,
     scope: Union[Unset, None, ListAiUsageScope] = UNSET,
+    source: Union[Unset, None, ListAiUsageSource] = UNSET,
 ) -> Dict[str, Any]:
     pass
 
@@ -34,6 +36,12 @@ def _get_kwargs(
         json_scope = scope.value if scope else None
 
     params["scope"] = json_scope
+
+    json_source: Union[Unset, None, str] = UNSET
+    if not isinstance(source, Unset):
+        json_source = source.value if source else None
+
+    params["source"] = json_source
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -77,6 +85,7 @@ def sync_detailed(
     days: Union[Unset, None, int] = UNSET,
     group_by: Union[Unset, None, ListAiUsageGroupBy] = UNSET,
     scope: Union[Unset, None, ListAiUsageScope] = UNSET,
+    source: Union[Unset, None, ListAiUsageSource] = UNSET,
 ) -> Response[ListAiUsageResponse200]:
     """list aggregated AI token usage
 
@@ -85,6 +94,7 @@ def sync_detailed(
         days (Union[Unset, None, int]):
         group_by (Union[Unset, None, ListAiUsageGroupBy]):
         scope (Union[Unset, None, ListAiUsageScope]):
+        source (Union[Unset, None, ListAiUsageSource]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -99,6 +109,7 @@ def sync_detailed(
         days=days,
         group_by=group_by,
         scope=scope,
+        source=source,
     )
 
     response = client.get_httpx_client().request(
@@ -115,6 +126,7 @@ def sync(
     days: Union[Unset, None, int] = UNSET,
     group_by: Union[Unset, None, ListAiUsageGroupBy] = UNSET,
     scope: Union[Unset, None, ListAiUsageScope] = UNSET,
+    source: Union[Unset, None, ListAiUsageSource] = UNSET,
 ) -> Optional[ListAiUsageResponse200]:
     """list aggregated AI token usage
 
@@ -123,6 +135,7 @@ def sync(
         days (Union[Unset, None, int]):
         group_by (Union[Unset, None, ListAiUsageGroupBy]):
         scope (Union[Unset, None, ListAiUsageScope]):
+        source (Union[Unset, None, ListAiUsageSource]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -138,6 +151,7 @@ def sync(
         days=days,
         group_by=group_by,
         scope=scope,
+        source=source,
     ).parsed
 
 
@@ -148,6 +162,7 @@ async def asyncio_detailed(
     days: Union[Unset, None, int] = UNSET,
     group_by: Union[Unset, None, ListAiUsageGroupBy] = UNSET,
     scope: Union[Unset, None, ListAiUsageScope] = UNSET,
+    source: Union[Unset, None, ListAiUsageSource] = UNSET,
 ) -> Response[ListAiUsageResponse200]:
     """list aggregated AI token usage
 
@@ -156,6 +171,7 @@ async def asyncio_detailed(
         days (Union[Unset, None, int]):
         group_by (Union[Unset, None, ListAiUsageGroupBy]):
         scope (Union[Unset, None, ListAiUsageScope]):
+        source (Union[Unset, None, ListAiUsageSource]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,6 +186,7 @@ async def asyncio_detailed(
         days=days,
         group_by=group_by,
         scope=scope,
+        source=source,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -184,6 +201,7 @@ async def asyncio(
     days: Union[Unset, None, int] = UNSET,
     group_by: Union[Unset, None, ListAiUsageGroupBy] = UNSET,
     scope: Union[Unset, None, ListAiUsageScope] = UNSET,
+    source: Union[Unset, None, ListAiUsageSource] = UNSET,
 ) -> Optional[ListAiUsageResponse200]:
     """list aggregated AI token usage
 
@@ -192,6 +210,7 @@ async def asyncio(
         days (Union[Unset, None, int]):
         group_by (Union[Unset, None, ListAiUsageGroupBy]):
         scope (Union[Unset, None, ListAiUsageScope]):
+        source (Union[Unset, None, ListAiUsageSource]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,5 +227,6 @@ async def asyncio(
             days=days,
             group_by=group_by,
             scope=scope,
+            source=source,
         )
     ).parsed

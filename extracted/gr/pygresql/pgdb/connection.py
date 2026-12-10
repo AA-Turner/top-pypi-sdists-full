@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
-from typing import Any, Sequence
+from typing import Any
 
 from pg.core import Connection as Cnx
 from pg.core import (
@@ -43,15 +44,16 @@ class Connection:
 
     def __init__(self, cnx: Cnx) -> None:
         """Create a database connection object."""
+        # check the connection first, the type cache also uses it
+        try:
+            cnx.source()
+        except Exception as e:
+            raise op_error("Invalid connection") from e
         self._cnx: Cnx | None = cnx  # connection
         self._tnx = False  # transaction state
         self.type_cache = TypeCache(cnx)
         self.cursor_type = Cursor
         self.autocommit = False
-        try:
-            self._cnx.source()
-        except Exception as e:
-            raise op_error("Invalid connection") from e
 
     def __enter__(self) -> Connection:
         """Enter the runtime context for the connection object.
@@ -108,26 +110,30 @@ class Connection:
         if not self._cnx:
             raise op_error("Connection has been closed")
         if self._tnx:
-            self._tnx = False
             try:
                 self._cnx.source().execute("COMMIT")
             except DatabaseError:
+                self._tnx = False  # the transaction has ended anyway
                 raise  # database provides error message
             except Exception as e:
+                # the command has not been sent, e.g. the connection is busy
                 raise op_error("Can't commit transaction") from e
+            self._tnx = False
 
     def rollback(self) -> None:
         """Roll back to the start of any pending transaction."""
         if not self._cnx:
             raise op_error("Connection has been closed")
         if self._tnx:
-            self._tnx = False
             try:
                 self._cnx.source().execute("ROLLBACK")
             except DatabaseError:
+                self._tnx = False  # the transaction has ended anyway
                 raise  # database provides error message
             except Exception as e:
+                # the command has not been sent, e.g. the connection is busy
                 raise op_error("Can't rollback transaction") from e
+            self._tnx = False
 
     def cursor(self) -> Cursor:
         """Return a new cursor object using the connection."""
@@ -138,18 +144,20 @@ class Connection:
         except Exception as e:
             raise op_error("Invalid connection") from e
 
-    if shortcutmethods:  # otherwise do not implement and document this
+    # a constant, otherwise do not implement and document this
+    if shortcutmethods:  # pragma: no branch
 
-        def execute(self, operation: str,
-                    parameters: Sequence | None = None) -> Cursor:
+        def execute(self, operation: str | bytes,
+                    parameters: Mapping | Sequence | None = None
+                    ) -> Cursor:
             """Shortcut method to run an operation on an implicit cursor."""
             cursor = self.cursor()
             cursor.execute(operation, parameters)
             return cursor
 
-        def executemany(self, operation: str,
-                        seq_of_parameters: Sequence[Sequence | None]
-                        ) -> Cursor:
+        def executemany(self, operation: str | bytes,
+                        seq_of_parameters: Sequence[
+                            Mapping | Sequence | None]) -> Cursor:
             """Shortcut method to run an operation against a sequence."""
             cursor = self.cursor()
             cursor.executemany(operation, seq_of_parameters)

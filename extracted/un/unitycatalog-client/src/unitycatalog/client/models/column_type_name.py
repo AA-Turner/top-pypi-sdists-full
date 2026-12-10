@@ -48,6 +48,8 @@ class ColumnTypeName(str, Enum):
     NULL = 'NULL'
     USER_DEFINED_TYPE = 'USER_DEFINED_TYPE'
     TABLE_TYPE = 'TABLE_TYPE'
+    GEOMETRY = 'GEOMETRY'
+    GEOGRAPHY = 'GEOGRAPHY'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

@@ -13,6 +13,7 @@ from typing import Annotated, Protocol
 from pydantic import Field, JsonValue
 
 from ....core import protocol as core_protocol
+from ....sandbox_helpers.running_calls import StopOutcome
 from ...model import RuntimeModel
 from ...tools.handler import BuiltinToolHandler
 from ...tools.models import (
@@ -506,6 +507,13 @@ class _BashkitSandboxToolExecutor(SandboxToolExecutor):
                 }
             }
         )
+
+    async def stop_call(self, call_key: str) -> StopOutcome:
+        """Bashkit runs a call's command inside the process that runs the call, with no process
+        of its own that could outlive it, so nothing is left to stop."""
+
+        del call_key
+        return "not_running"
 
 
 def build_bashkit_tool_handlers(

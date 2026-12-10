@@ -25,6 +25,7 @@ from pyicloud.const import FIND_MY_APP_KEY
 from pyicloud.diagnostics import PROBED_SERVICES
 from pyicloud.endpoints import WEBSERVICES
 from pyicloud.exceptions import (
+    PyiCloud2FARequiredException,
     PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudConnectionException,
@@ -81,6 +82,7 @@ from pyicloud.services.reminders.models import (
     RemindersList,
     UrgentPresentationAlarms,
     URLAttachment,
+    VehicleTrigger,
 )
 
 account_index_module = importlib.import_module("pyicloud.cli.account_index")
@@ -805,7 +807,7 @@ class FakeReminders:
                 trigger_id="Trigger/A",
             )
         }
-        self.trigger_rows = {
+        self.trigger_rows: dict[str, LocationTrigger | VehicleTrigger] = {
             "Trigger/A": LocationTrigger(
                 id="Trigger/A",
                 alarm_id="Alarm/A",
@@ -2136,6 +2138,14 @@ def test_devices_without_one_factor_uses_the_stored_session() -> None:
         ),
         (PyiCloudConnectionException("No route to host"), "Could not reach iCloud"),
         (PyiCloudFailedLoginException("Denied"), "Bad username or password"),
+        (
+            PyiCloudAPIResponseException(
+                "upstream error",
+                503,
+                MagicMock(status_code=503, text=""),
+            ),
+            "iCloud is unavailable right now",
+        ),
     ],
 )
 def test_devices_one_factor_maps_login_failures_to_aborts(
@@ -3412,6 +3422,54 @@ def test_auth_login_explicit_password_does_not_delete_stored_keyring_secret() ->
     delete_password.assert_not_called()
 
 
+def test_auth_login_server_error_does_not_delete_stored_keyring_secret() -> None:
+    """An Apple 5xx during login is an outage, not a stale stored password."""
+    error = PyiCloudAPIResponseException(
+        "upstream error", 503, MagicMock(status_code=503, text="")
+    )
+
+    with (
+        patch.object(
+            context_module, "configurable_ssl_verification", return_value=nullcontext()
+        ),
+        patch.object(
+            context_module,
+            "PyiCloudService",
+            side_effect=error,
+        ),
+        patch.object(context_module, "confirm", return_value=False),
+        patch.object(
+            context_module.utils, "password_exists_in_keyring", return_value=True
+        ),
+        patch.object(
+            context_module.utils,
+            "get_password_from_keyring",
+            return_value="stored-secret",
+        ),
+        patch.object(
+            context_module.utils, "delete_password_in_keyring"
+        ) as delete_password,
+    ):
+        result = _runner().invoke(
+            app,
+            [
+                "auth",
+                "login",
+                "--username",
+                "user@example.com",
+                "--password",
+                "secret",
+                "--non-interactive",
+                "--session-dir",
+                str(_unique_session_dir("auth-login-outage")),
+            ],
+        )
+
+    assert result.exit_code != 0
+    assert "iCloud is unavailable right now" in str(result.exception)
+    delete_password.assert_not_called()
+
+
 def test_account_lock_cli_handlers_preserve_stored_keyring_secret() -> None:
     """CLI account-lock handlers should preserve credentials and give guidance."""
     error = context_module.PyiCloudAccountLockedException("-20209", MagicMock())
@@ -3768,6 +3826,370 @@ def test_trusted_device_2fa_retries_invalid_codes_before_success() -> None:
         call("111111"),
         call("222222"),
         call("333333"),
+    ]
+
+
+def test_spent_challenge_requests_replacement_code() -> None:
+    """A consumed bridge challenge triggers one replacement and a fresh code."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.return_value = True
+    fake_api.validate_2fa_code.side_effect = [
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent"),
+        True,
+    ]
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111", "222222"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code == 0
+    assert "a new code has been requested" in _unwrapped(result)
+    assert fake_api.request_2fa_code.call_count == 2  # initial + replacement
+    assert fake_api.validate_2fa_code.call_args_list == [
+        call("111111"),
+        call("222222"),
+    ]
+
+
+def test_spent_challenge_announces_replacement_delivery_route() -> None:
+    """The replacement request reports where its new code was delivered.
+
+    A replacement can fall back to SMS, so the delivery notice must be
+    re-announced instead of leaving the original trusted-device message.
+    """
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+
+    request_count = {"calls": 0}
+
+    def request_with_sms_fallback() -> bool:
+        request_count["calls"] += 1
+        if request_count["calls"] > 1:
+            fake_api.two_factor_delivery_method = "sms"
+            fake_api.two_factor_delivery_notice = (
+                "Trusted-device prompt failed; falling back to SMS."
+            )
+        return True
+
+    fake_api.request_2fa_code.side_effect = request_with_sms_fallback
+    fake_api.validate_2fa_code.side_effect = [
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent"),
+        True,
+    ]
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111", "222222"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    output = _unwrapped(result)
+    assert result.exit_code == 0
+    assert "a new code has been requested" in output
+    assert "Trusted-device prompt failed; falling back to SMS." in output
+    assert "Requested a 2FA code by SMS." in output
+    assert fake_api.request_2fa_code.call_count == 2  # initial + replacement
+
+
+def test_spent_challenge_exhausts_attempts() -> None:
+    """Repeated spent challenges stop at the existing attempt limit."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.return_value = True
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(
+        context_module.typer, "prompt", side_effect=["111111", "222222", "333333"]
+    ):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert fake_api.validate_2fa_code.call_args_list == [
+        call("111111"),
+        call("222222"),
+        call("333333"),
+    ]
+    assert fake_api.request_2fa_code.call_count == 3  # initial + 2 replacements
+
+
+def test_spent_challenge_prompt_failure_aborts() -> None:
+    """A failed replacement prompt is reported instead of issuing a traceback."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        context_module.PyiCloudTrustedDevicePromptException("no prompt"),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert "Failed to request the 2FA trusted-device prompt." in str(result.exception)
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_account_locked() -> None:
+    """An account locked exception during replacement aborts with unlock guidance."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        PyiCloudAccountLockedException("-20209", MagicMock()),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert "Unlock it before trying again." in str(result.exception)
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_connection_failure() -> None:
+    """A connection failure during replacement aborts with connection guidance."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        PyiCloudConnectionException("Connection refused"),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert (
+        "Could not reach iCloud to request a new 2FA code: Connection refused. "
+        "Check your connection and try again." in str(result.exception)
+    )
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_session_expired() -> None:
+    """An expired 2FA session during replacement aborts with re-login guidance."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        PyiCloud2FARequiredException("Session expired", MagicMock()),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert "Two-factor authentication session expired:" in str(result.exception)
+    assert "Run `icloud auth login` again." in str(result.exception)
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_api_response_failure() -> None:
+    """An API response failure during replacement aborts with a descriptive message."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        PyiCloudAPIResponseException("Bad gateway", code=502),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert str(result.exception) == "Failed to request a replacement 2FA code (502)."
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_error_hides_response_body() -> None:
+    """A replacement API error must not echo an auth response body."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        PyiCloudAPIResponseException(
+            "Bad gateway", 502, MagicMock(text="secret-auth-marker")
+        ),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert str(result.exception) == "Failed to request a replacement 2FA code (502)."
+    assert "secret-auth-marker" not in _unwrapped(result)
+
+
+def test_spent_challenge_replacement_os_error() -> None:
+    """An OSError during replacement reports session directory permission guidance."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [
+        True,
+        OSError("Permission denied"),
+    ]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert (
+        "Failed to access the session directory (Permission denied). "
+        "Check permissions and try again." in str(result.exception)
+    )
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_no_code_available() -> None:
+    """When replacement request returns False, abort with clear message."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.side_effect = [True, False]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert "Failed to request a replacement 2FA code; no code is available." in str(
+        result.exception
+    )
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+    assert fake_api.request_2fa_code.call_count == 2
+
+
+def test_spent_challenge_replacement_requires_security_key() -> None:
+    """A replacement that selects a security key must not ask for a code."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "security_key"
+    fake_api.request_2fa_code.side_effect = [True, False]
+    fake_api.validate_2fa_code.side_effect = (
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent")
+    )
+
+    with patch.object(context_module.typer, "prompt", side_effect=["111111"]):
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert "This 2FA challenge requires a security key. Connect one and retry." in str(
+        result.exception
+    )
+    assert fake_api.validate_2fa_code.call_args_list == [call("111111")]
+
+
+def test_spent_challenge_prompts_new_code() -> None:
+    """After a spent challenge and replacement, prompt asks for a new 2FA code."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.return_value = True
+    fake_api.validate_2fa_code.side_effect = [
+        context_module.PyiCloudTrustedDeviceChallengeRequiredException("spent"),
+        True,
+    ]
+
+    with patch.object(
+        context_module.typer, "prompt", side_effect=["111111", "222222"]
+    ) as mock_prompt:
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code == 0
+    assert mock_prompt.call_args_list == [
+        call("Enter 2FA code"),
+        call("Enter new 2FA code"),
+    ]
+    assert fake_api.validate_2fa_code.call_args_list == [
+        call("111111"),
+        call("222222"),
+    ]
+
+
+def test_validate_2fa_connection_failure_aborts() -> None:
+    """An outage must not replay a code against an already-cleared challenge."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.return_value = True
+    fake_api.validate_2fa_code.side_effect = PyiCloudConnectionException(
+        "Network timeout"
+    )
+
+    with patch.object(
+        context_module.typer, "prompt", side_effect=["111111"]
+    ) as mock_prompt:
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code != 0
+    assert (
+        "Could not reach iCloud to verify the 2FA code: Network timeout. "
+        "Check your connection and try again." in str(result.exception)
+    )
+    assert mock_prompt.call_args_list == [call("Enter 2FA code")]
+    fake_api.validate_2fa_code.assert_called_once_with("111111")
+
+
+def test_legacy_w_rejected_code_prompts_reenter() -> None:
+    """A rejected code on the legacy route prompts the user to re-enter 2FA code."""
+    fake_api = FakeAPI()
+    fake_api.requires_2fa = True
+    fake_api.two_factor_delivery_method = "trusted_device"
+    fake_api.request_2fa_code.return_value = True
+    fake_api.validate_2fa_code.side_effect = [False, True]
+
+    with patch.object(
+        context_module.typer, "prompt", side_effect=["111111", "222222"]
+    ) as mock_prompt:
+        result = _invoke(fake_api, "auth", "login", interactive=True)
+
+    assert result.exit_code == 0
+    assert "Invalid 2FA code. 2 attempt(s) remaining." in result.stdout
+    assert mock_prompt.call_args_list == [
+        call("Enter 2FA code"),
+        call("Re-enter 2FA code"),
+    ]
+    assert fake_api.validate_2fa_code.call_args_list == [
+        call("111111"),
+        call("222222"),
     ]
 
 
@@ -4506,10 +4928,10 @@ def test_notes_new_write_commands(command: str) -> None:
     else:
         folder = _unique_session_dir("notes-replace")
         old, new = folder / "old.txt", folder / "new.txt"
-        old.write_text("old text\n", encoding="utf-8")
-        new.write_text("new text\n", encoding="utf-8")
+        old.write_text("old text\nsecond line\n", encoding="utf-8")
+        new.write_text("new text\nupdated line\n", encoding="utf-8")
         args += ["--find-file", str(old), "--replacement-file", str(new)]
-        kwargs.update(old="old text", new="new text")
+        kwargs.update(old="old text\nsecond line", new="new text\nupdated line")
     method = (
         "replace_note_text" if command == "replace-text" else command.replace("-", "_")
     )
@@ -4581,6 +5003,123 @@ def test_notes_unlock_prompt(case: str) -> None:
         assert "--unlock" in str(result.exception)
         prompt.assert_not_called()
         get.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["json", "text", "no-terminal"])
+def test_notes_render_unlock(case: str) -> None:
+    """Use the hidden prompt and return HTML without interpreting its markup."""
+    api = FakeAPI()
+    module = "pyicloud.cli.commands.notes"
+    html = "<p>[bold]Synthetic[/bold]</p>"
+    with (
+        patch(
+            f"{module}.sys",
+            SimpleNamespace(
+                stdin=SimpleNamespace(isatty=lambda: case != "no-terminal")
+            ),
+        ),
+        patch(f"{module}.typer.prompt", return_value="synthetic password") as prompt,
+        patch.object(api.notes, "render_note", return_value=html) as render,
+    ):
+        result = _invoke(
+            api,
+            "notes",
+            "render",
+            "Note/LOCKED",
+            "--unlock",
+            output_format="json" if case == "json" else "text",
+        )
+    if case == "no-terminal":
+        assert result.exit_code != 0
+        assert "--unlock requires an interactive terminal" in str(result.exception)
+        prompt.assert_not_called()
+        render.assert_not_called()
+        return
+    assert result.exit_code == 0, result.output
+    assert "synthetic password" not in result.output
+    if case == "json":
+        assert json.loads(result.stdout) == {"note_id": "Note/LOCKED", "html": html}
+    else:
+        assert result.stdout == html + "\n"
+    prompt.assert_called_once_with("Notes password", hide_input=True, err=True)
+    render.assert_called_once_with(
+        "Note/LOCKED",
+        preview_appearance="light",
+        pdf_object_height=600,
+        password="synthetic password",
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["saved", "no-terminal", "multiline", "empty", "missing-revision"]
+)
+def test_notes_replace_locked_text(case: str) -> None:
+    """Require an interactive prompt, valid input, and an explicit revision."""
+    api = FakeAPI()
+    folder = _unique_session_dir("notes-locked-replace")
+    old, new = folder / "old.txt", folder / "new.txt"
+    old.write_text("old text\n", encoding="utf-8")
+    new.write_text(
+        {"multiline": "new\ntext\n", "empty": "\n"}.get(case, "new text\n"),
+        encoding="utf-8",
+    )
+    args = [
+        "notes",
+        "replace-text",
+        "Note/LOCKED",
+        "--unlock",
+        "--find-file",
+        str(old),
+        "--replacement-file",
+        str(new),
+    ]
+    if case != "missing-revision":
+        args.extend(["--if-match", "old-tag"])
+    module = "pyicloud.cli.commands.notes"
+    with (
+        patch(
+            f"{module}.sys",
+            SimpleNamespace(
+                stdin=SimpleNamespace(isatty=lambda: case != "no-terminal")
+            ),
+        ),
+        patch(f"{module}.typer.prompt", return_value="synthetic password") as prompt,
+        patch.object(
+            api.notes,
+            "replace_locked_note_text",
+            create=True,
+            return_value=NoteWriteResult(id="Note/LOCKED", record_change_tag="new-tag"),
+        ) as write,
+        patch.object(api.notes, "replace_note_text", create=True) as plain_write,
+    ):
+        result = _invoke(api, *args, output_format="json")
+    plain_write.assert_not_called()
+    assert "synthetic password" not in result.output
+    if case == "saved":
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {
+            "id": "Note/LOCKED",
+            "record_change_tag": "new-tag",
+        }
+        prompt.assert_called_once_with("Notes password", hide_input=True, err=True)
+        write.assert_called_once_with(
+            "Note/LOCKED",
+            old="old text",
+            new="new text",
+            expected_change_tag="old-tag",
+            password="synthetic password",
+        )
+    else:
+        assert result.exit_code != 0
+        message = {
+            "no-terminal": "requires an interactive terminal",
+            "multiline": "requires non-empty single-line text",
+            "empty": "requires non-empty single-line text",
+            "missing-revision": "--if-match",
+        }[case]
+        assert message in _plain_output(result) or message in str(result.exception)
+        prompt.assert_not_called()
+        write.assert_not_called()
 
 
 def test_notes_commands_report_errors() -> None:
@@ -5533,6 +6072,14 @@ def test_reminders_subgroup_commands() -> None:
 
     fake_api = FakeAPI()
 
+    alarm = fake_api.reminders.alarm_rows["Alarm/A"]
+    fake_api.reminders.trigger_rows[alarm.trigger_id] = VehicleTrigger(
+        id=alarm.trigger_id, alarm_id=alarm.id, event=1
+    )
+    alarm_table = _invoke(fake_api, "reminders", "alarm", "list", "Reminder/A")
+    assert alarm_table.exit_code == 0
+    assert "Vehicle" in alarm_table.stdout
+
     alarm_list_result = _invoke(
         fake_api,
         "reminders",
@@ -5544,6 +6091,7 @@ def test_reminders_subgroup_commands() -> None:
     alarm_list_payload = json.loads(alarm_list_result.stdout)
     assert alarm_list_result.exit_code == 0
     assert alarm_list_payload[0]["alarm"]["id"] == "Alarm/A"
+    assert alarm_list_payload[0]["trigger"]["event"] == 1
 
     alarm_create_result = _invoke(
         fake_api,
@@ -5568,10 +6116,11 @@ def test_reminders_subgroup_commands() -> None:
     alarm_create_payload = json.loads(alarm_create_result.stdout)
     assert alarm_create_result.exit_code == 0
     assert alarm_create_payload["trigger"]["title"] == "Home"
-    assert (
-        fake_api.reminders.trigger_rows[alarm_create_payload["trigger"]["id"]].proximity
-        == Proximity.LEAVING
-    )
+    created_trigger = fake_api.reminders.trigger_rows[
+        alarm_create_payload["trigger"]["id"]
+    ]
+    assert isinstance(created_trigger, LocationTrigger)
+    assert created_trigger.proximity == Proximity.LEAVING
 
     hashtag_list_result = _invoke(
         fake_api,
@@ -5936,6 +6485,31 @@ def test_main_returns_clean_error_for_expected_cli_error(
     assert code == 1
     assert captured.out == ""
     assert captured.err == f"{message}\n"
+
+
+def test_main_reports_server_error_without_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A classified Apple 5xx at the top level gets a retry hint."""
+    error = PyiCloudAPIResponseException(
+        "upstream error", 503, MagicMock(status_code=503, text="")
+    )
+
+    with patch.object(cli_module, "app", side_effect=error):
+        code = cli_module.main()
+    assert code == 1
+    assert "iCloud is unavailable right now" in capsys.readouterr().err
+
+
+def test_main_reraises_non_server_api_error() -> None:
+    """Only classified 5xx errors are swallowed at the top level."""
+    error = PyiCloudAPIResponseException("bad request", 400)
+
+    with (
+        patch.object(cli_module, "app", side_effect=error),
+        pytest.raises(PyiCloudAPIResponseException),
+    ):
+        cli_module.main()
 
 
 def _advertised_webservices() -> dict[str, Any]:

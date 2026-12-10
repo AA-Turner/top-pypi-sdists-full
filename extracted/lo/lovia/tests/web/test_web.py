@@ -81,8 +81,8 @@ def test_healthz_and_index() -> None:
     assert res.status_code == 200
     assert "<html" in res.text.lower()
     # lovia's own welcome copy is translatable; a deployer's is shown verbatim.
-    assert 'data-i18n="welcome.title">Where shall we begin?' in res.text
-    assert 'data-i18n="welcome.description">A good question' in res.text
+    assert 'data-i18n="welcome.title">What are we working on today?' in res.text
+    assert 'data-i18n="welcome.description">Write code, research a topic' in res.text
 
 
 def test_index_accepts_custom_welcome() -> None:
@@ -297,8 +297,8 @@ def test_index_at_the_root_has_no_base_path() -> None:
     assert cfg["i18n"] == {"default_lang": None, "messages": {}}
 
 
-# The public styling contract: deployer CSS may target these (docs list them
-# in web-customizing.md); renaming one is a breaking change.
+# Parts deployer CSS may target (web-customizing.md lists them). Renaming a
+# structural one is a breaking change; stability.md says which those are.
 _PUBLIC_PARTS = (
     "sidebar", "sidebar-header", "sidebar-toggle",
     "sidebar-nav", "new-chat", "schedules", "settings",

@@ -15,6 +15,9 @@ from ..ops.ops import DELIVERY_SCHEMA, HOST_BLOB_PREFIX, OP_KINDS, SCHEMA
 JOURNAL_VERSION = 1
 #: Every version this release's drain reads.
 READ_VERSIONS = (1,)
+#: An optional v1 multipart field a pod's spill sets on an op whose staged copy changed while it was packed: the import
+#: leaves that op out and says so on the run's loss report (outbox follow-ups E41).
+SPILL_CHANGED_KEY = "spill_changed"
 #: The `schema` of a v1 op: the queue's, and the delivery-v1 receipts' (`delivery-v1/`).
 V1_SCHEMAS = frozenset({SCHEMA, DELIVERY_SCHEMA})
 #: The op kinds released SDKs queued, oldest first (R8, `git log -S` on the ops module):

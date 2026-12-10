@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: an
-Version: 0.1.455
+Version: 0.1.456
 Summary: AI-driven structured animation in Python: scene.md to rendered video.
-Project-URL: Homepage, https://github.com/thorwhalen/an
-Project-URL: Repository, https://github.com/thorwhalen/an
-Project-URL: Documentation, https://thorwhalen.github.io/an
+Project-URL: Homepage, https://github.com/reeleehq/an
+Project-URL: Repository, https://github.com/reeleehq/an
+Project-URL: Documentation, https://reeleehq.github.io/an
 Author: Thor Whalen
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -71,7 +71,7 @@ AI-driven structured animation in Python. The user is the **director**; an AI ag
 pip install an
 ```
 
-Renamed from `anima` (PyPI conflict). Repo: <https://github.com/thorwhalen/an>.
+Renamed from `anima` (PyPI conflict). Repo: <https://github.com/reeleehq/an>.
 
 ---
 

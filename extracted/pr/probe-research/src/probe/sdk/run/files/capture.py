@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 import os
+import time
 import warnings
 from typing import Any
 
@@ -179,16 +180,24 @@ class CaptureMixin:
         except Exception:  # noqa: BLE001 -- finalize warns itself; never block a close
             return None
 
-    def _warn_if_capture_incomplete(self) -> None:
+    def _warn_if_capture_incomplete(self, by: float) -> None:
         """Completion warning, never a gate (maintainer decision 2026-08-06):
         an incomplete capture makes the record honest about itself at the one
         moment someone claims success -- but nothing, opt-in or otherwise, may
         block a run. PROBE_AUTO_SNAPSHOT=0 means capture was declined; a
         warning would be nagging about a choice, so it is silent too.
         Placed after the journal drain so it never fires on writes this very
-        finish() is about to deliver (the async_writes false-positive)."""
+        finish() is about to deliver (the async_writes false-positive).
+        Its reads end by ``by`` (monotonic; before the close's reserve), and none
+        is sent once it passed: a slow run read here held `finish(flush_timeout=2)`
+        20 s and made the close miss its limit (smoke S1.1 of 0.840.0)."""
+        from ...delivery.transport.deadlines import deadline_scope
+
+        if by <= time.monotonic():
+            return
         try:
-            result = self._client.check_run(self.id)
+            with deadline_scope(by):
+                result = self._client.check_run(self.id)
         except BaseException:  # noqa: BLE001
             return  # a completeness probe must never break a close-out
         # Everything below is diagnostics, and all of it used to be able to kill

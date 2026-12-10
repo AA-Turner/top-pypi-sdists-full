@@ -29,6 +29,7 @@ __lazy_modules__ = [
     "pipx.venv",
     "pipx.wrap",
     "secrets",
+    "shlex",
     "shutil",
     "tempfile",
     "urllib.parse",
@@ -42,6 +43,8 @@ import logging
 import os
 import re
 import secrets
+import shlex
+import sys
 import tempfile
 import urllib.parse
 from contextlib import contextmanager, suppress
@@ -81,7 +84,14 @@ from pipx.requires_python import interpreter_for, unsatisfied_by_interpreter
 from pipx.script import ScriptMetadata, download_script, local_script, read_script_file, read_script_metadata
 from pipx.subprocess_runner import exec_app, run_pypackage_bin
 from pipx.trash import rmdir
-from pipx.util import PipxError, cli_operand_path, get_pypackage_bin_path, get_venv_paths, owner_only_file_lock
+from pipx.util import (
+    PipxError,
+    cli_operand_path,
+    get_pypackage_bin_path,
+    get_venv_paths,
+    mkdir_managed,
+    owner_only_file_lock,
+)
 from pipx.venv import Venv, VenvContainer
 from pipx.wrap import pipx_wrap
 
@@ -313,6 +323,7 @@ def _run_script(
                 will not apply to this run.
                 """,
                 subsequent_indent=" " * 4,
+                stream=sys.stderr,
             )
         )
 
@@ -664,7 +675,7 @@ def _run_managed_script(
             if (cached := ready.with_suffix("")).is_dir():
                 _LOGGER.info("Reusing cached venv %s", cached)
                 return cached
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        mkdir_managed(cache_dir)
         # An installer can outlive pipx. A retry must use a path the earlier installer never received.
         run_venv_dir: Final[Path] = Path(tempfile.mkdtemp(prefix="venv-", dir=cache_dir))
         venv: Final[Venv] = Venv(run_venv_dir, python=python, verbose=options.verbose, backend=options.backend)
@@ -813,6 +824,7 @@ def run_package(  # ruff:ignore[too-many-arguments]  # The uv tool fallback also
                 {app_path}. Downloading and running anyway.
                 """,
                 subsequent_indent=" " * 4,
+                stream=sys.stderr,
             )
         )
 
@@ -966,9 +978,9 @@ def _prepare_venv(
             app, app_filename = _app_names(apps[0])
             print(f"NOTE: running app {app!r} from {package_name!r}")  # ruff:ignore[print]  # user-facing CLI output
         else:
+            spec: Final[str] = redact_url_credentials(package_or_url)
             app_lines: Final[str] = "\n    ".join(
-                f"{name} - usage: 'pipx run --spec {redact_url_credentials(package_or_url)} {name} [arguments?]'"
-                for name in apps
+                f"{name} - usage: {_shell_command(['pipx', 'run', '--spec', spec, name])} [arguments?]" for name in apps
             )
             msg = (
                 f"'{app}' executable script not found in package '{package_name}'.\n"
@@ -981,6 +993,13 @@ def _prepare_venv(
         (venv_dir / _VENV_EXPIRED_FILENAME).touch()
 
     return _PreparedVenv(venv, app, app_filename)
+
+
+def _shell_command(args: list[str]) -> str:
+    if WINDOWS:
+        # cmd.exe does not treat single quotes as quoting, so Windows gets double quotes where a shell needs them
+        return " ".join(arg if shlex.quote(arg) == arg else '"{}"'.format(arg.replace('"', '\\"')) for arg in args)
+    return shlex.join(args)
 
 
 class _PreparedVenv(NamedTuple):

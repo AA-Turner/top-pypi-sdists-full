@@ -77,6 +77,68 @@ class Gridjs(NoSSRComponent):
             The component.
         """
 
+_BACKGROUND = "var(--color-panel-solid, #fff)"
+_BORDER = "var(--gray-5, #e5e7eb)"
+_CONTROL_BORDER = "var(--gray-7, #d2d6dc)"
+_MUTED_TEXT = "var(--gray-11, #6b7280)"
+_HOVER = "var(--gray-3, #f7f7f7)"
+_THEME_STYLE = {
+    "overflow": "auto",
+    "& .gridjs-container": {"color": "var(--gray-12, #000)"},
+    "& .gridjs-wrapper": {"border_color": _BORDER},
+    "& .gridjs-footer": {"background_color": _BACKGROUND, "border_color": _BORDER},
+    "& input.gridjs-input": {
+        "background_color": "var(--color-surface, #fff)",
+        "border_color": _CONTROL_BORDER,
+        "color": "var(--gray-12, #000)",
+    },
+    "& input.gridjs-input:focus": {"border_color": "var(--accent-8, #9bc2f7)"},
+    "& .gridjs-pagination": {"color": "var(--gray-12, #3d4044)"},
+    "& .gridjs-pagination .gridjs-pages button": {
+        "background_color": _BACKGROUND,
+        "border_color": _CONTROL_BORDER,
+    },
+    "& .gridjs-pagination .gridjs-pages button:focus, & .gridjs-pagination .gridjs-pages button:last-child": {
+        "border_color": _CONTROL_BORDER
+    },
+    "& .gridjs-pagination .gridjs-pages button:hover": {
+        "background_color": _HOVER,
+        "color": "var(--gray-12, rgb(60, 66, 87))",
+    },
+    "& .gridjs-pagination .gridjs-pages button.gridjs-currentPage": {
+        "background_color": _HOVER
+    },
+    "& .gridjs-pagination .gridjs-pages button.gridjs-spread": {
+        "background_color": _BACKGROUND
+    },
+    "& .gridjs-pagination .gridjs-pages button:disabled, & .gridjs-pagination .gridjs-pages button:hover:disabled": {
+        "background_color": _BACKGROUND,
+        "color": _MUTED_TEXT,
+    },
+    "& table.gridjs-table, & .gridjs-tbody, & td.gridjs-td": {
+        "background_color": _BACKGROUND
+    },
+    "& td.gridjs-td": {"border_color": _BORDER},
+    "& th.gridjs-th": {
+        "background_color": "var(--color-panel-solid, #f9fafb)",
+        "background_image": "linear-gradient(var(--gray-a2, transparent), var(--gray-a2, transparent))",
+        "border_color": _BORDER,
+        "color": _MUTED_TEXT,
+    },
+    "& th.gridjs-th-fixed": {"box_shadow": f"0 1px 0 0 {_BORDER}"},
+    "@supports (-moz-appearance: none)": {
+        "& th.gridjs-th-fixed": {"box_shadow": f"0 0 0 1px {_BORDER}"}
+    },
+    "& th.gridjs-th-sort:hover, & th.gridjs-th-sort:focus": {
+        "background_color": "var(--gray-5, #e5e7eb)"
+    },
+    "& .gridjs-tr-selected td": {"background_color": "var(--accent-3, #ebf5ff)"},
+    "& .gridjs-loading-bar": {"background_color": _BACKGROUND},
+    ".dark & button.gridjs-sort, .dark-theme & button.gridjs-sort": {
+        "filter": "invert(1)"
+    },
+}
+
 class DataTable(Gridjs):
     @classmethod
     def create(
@@ -158,3 +220,4 @@ class DataTable(Gridjs):
         """
 
     def add_imports(self) -> ImportDict: ...
+    def add_style(self) -> dict[str, Any]: ...

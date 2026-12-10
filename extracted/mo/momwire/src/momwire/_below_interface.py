@@ -240,17 +240,42 @@ def grounded_junctions(polylines, ground_z, groups):
 
 
 # The closest two crossing nodes the crossing serve completes, in metres: the
-# smallest separation gated on both kinds of evidence (momwire#2209,
-# `scratch/2209-many-radials/`). The two-node ε̃ = 1 collapse (antennaknobs
-# plan U9 (b), PB4) holds bs2's 2x2 Z at its one-node class floor against the
-# free-space two-wire truth — 2.024e-4 Ω at 8 m, 2.031e-4 at 1 m, 2.057e-4 at
-# 0.25 m, while Z12 moves 200 Ω — and sg's the same at its level; razor2p's
-# collapse is structural (its node term is zero at ε̃ = 1), so on soil A the
-# reference-free gates carry it: razor2p's 2-port non-reciprocity falls ≥ 3.7x
-# per doubling and the bs2-vs-razor2p gap ≤ 0.56x, at 1, 0.5, 0.35 and 0.25 m.
-# The collapse alone holds to 0.10 m; the soil gates were not run below 0.25 m,
-# so closer nodes are refused by name.
-MIN_CROSSING_NODE_SEPARATION_M = 0.25
+# smallest separation at which every gate of momwire#2209 holds
+# (`scratch/2209-many-radials/` from 8 m to 0.25 m, `scratch/2209-floor/`
+# below it, both run on `two_node_deck`'s pairs, node-adjacent segments
+# 0.05 m, a = 1 mm).
+#
+# * The two-node ε̃ = 1 collapse (antennaknobs plan U9 (b), PB4) holds bs2's
+#   2x2 Z at its one-node class floor against the free-space two-wire truth —
+#   2.024e-4 Ω at 8 m, 2.057e-4 at 0.25 m, 2.086e-4 at 0.05 m, 1.895e-4 at
+#   0.02 m and 9.7e-5 at 0.01 m, while Z12 moves 480 Ω; sg's holds at its own
+#   level (3.0e-5 Ω) from 2 m down to 1e-4 m. razor2p's collapse is
+#   structural (its node term is zero at ε̃ = 1), so soil A's reference-free
+#   gates carry it:
+# * the bs2-vs-razor2p 2-port Z gap shrinks ≤ 0.55x per doubling at every
+#   rung down to 5 mm (sg's the same, down to 1e-6 m);
+# * razor2p's 2-port non-reciprocity falls ≥ 3.0x per doubling at the
+#   finest doubling (m 8 -> 16) down to 0.02 m (3.04 there). Below 0.25 m the
+#   approach is slower at coarse m — the m 1 -> 2 ratio is 2.75 at 0.10 m —
+#   because the coarse non-reciprocity starts LOWER (0.17x the 0.25 m value
+#   at 0.02 m, m = 1) onto the same h² line: at every m and every rung it is
+#   within 1.12x of the 0.25 m value. The rate returns once the node mesh is
+#   fine against the separation; at 0.01 m it has not by m = 16 (2.19),
+#   which is why 0.01 m is refused.
+# * Against the licensed NEC-5 (black box) on a 32-radial elevated-hub field
+#   whose neighbouring nodes stand d apart, razor2p agrees to 1.6e-4
+#   relative, and bs2 and sg to 0.7 %, at d = 0.25, 0.10, 0.05 and 0.02 m:
+#   bs2's gap is 0.60 % at 0.25 m and 0.67 % at 0.02 m.
+#
+# Closer than this has no measured completion, and some of it is measured
+# WRONG: two nodes inside 1e-9 m read as one node in the corner
+# (`_crossing_fill._SAME_NODE_RHO`) and sg's collapse is off by 600 Ω there,
+# and bs2's own free-space fill of two parallel wires (no crossing at all)
+# stops being physical once they stand a few mm apart on this mesh. Two nodes
+# that close are one conductor drawn twice; the served spelling is ONE
+# crossing node, one above wire over its buried wires (the node fan,
+# momwire#524), which the refusal names.
+MIN_CROSSING_NODE_SEPARATION_M = 0.02
 
 
 def crossing_junction_port_refusal(j_idx):
@@ -384,9 +409,12 @@ def crossing_junctions(
                 f"({pts[j][0]:.6g}, {pts[j][1]:.6g}), stand {sep:.6g} m apart: "
                 "the crossing serve completes several crossing nodes per deck "
                 f"from {MIN_CROSSING_NODE_SEPARATION_M:g} m apart, the closest "
-                "separation its two-node collapse was gated at (antennaknobs "
-                "plan U9, momwire#2209), and closer crossing nodes have no measured "
-                "completion"
+                "separation its two-node gates were measured to hold at "
+                "(antennaknobs plan U9, momwire#2209), and closer crossing nodes "
+                "have no measured completion. Move the two nodes at least "
+                f"{MIN_CROSSING_NODE_SEPARATION_M:g} m apart, or bring their wires "
+                "to the interface as ONE crossing node: one above wire over the "
+                "buried wires (the node fan, momwire#524)"
             )
     for j_idx in crossing:
         n_above = sum(1 for w, _e in groups[j_idx] if media[w] == _medium_spec.ABOVE)
@@ -944,13 +972,10 @@ _B1_MIN_ABOVE_SEGS = 64
 
 
 def crossing_above_grid(somm_grid_fn, eps_t, r1_max, obs, reads, ground_z, cancel_flag):
-    """The grid B1 (`crossing_above_rule`, momwire#1860) reads on this fill,
-    or None when B1 declines it and the shipped route runs as with the
-    feature off.
+    """The grid B1 (`crossing_above_rule`, momwire#1860) reads on this fill.
 
-    B1 must not make the grid dearer than the shipped route makes it. The
-    decision reads the deck alone -- never what the cache holds -- so a deck
-    takes one route on every point of a sweep:
+    The view is decided on the deck alone -- never what the cache holds -- so
+    a deck takes one route on every point of a sweep:
 
     * no lazy view: the shipped route reads the whole grid, and so does B1;
     * the shipped census (`obs` x `obs`, the cross block's order) does not
@@ -963,8 +988,14 @@ def crossing_above_grid(somm_grid_fn, eps_t, r1_max, obs, reads, ground_z, cance
       the shipped census uses. On the decks measured it asks no node the
       shipped census does not, or one (the Beverage: 384 against 383 of
       1937). The rule hands None when a pair goes on #1201's graded panels,
-      whose read points are drawn as they go, and B1 declines (efhw_lo,
-      whose counterpoise pairs are graded).
+      whose read points are drawn as they go: B1 reads the whole view
+      (efhw_lo, whose counterpoise pairs are graded).
+
+    Until B1 was on by default (momwire#2298) it declined that last case,
+    the shipped route then filling the deck at q = 6: B1 was a lighter rule
+    and was not to make the grid dearer. It is the converged rule, and the
+    decks that declined are where q = 6 is furthest off (an 8-radial screen
+    5e-2, the WA7ARK ground-rod EFHW 8e-5), so it no longer declines.
     """
     grid = somm_grid_fn(eps_t, r1_max, lazy=True)
     if getattr(grid, "_lazy_src", None) is None:
@@ -977,7 +1008,8 @@ def crossing_above_grid(somm_grid_fn, eps_t, r1_max, obs, reads, ground_z, cance
         _sommerfeld.ensure_nodes(grid, every, cancel_flag)
         return grid
     if reads is None:
-        return None
+        _sommerfeld.ensure_nodes(grid, every, cancel_flag)
+        return grid
     need = _sommerfeld.proj_census(grid, reads, reads, ground_z)
     if need is None:
         return somm_grid_fn(eps_t, r1_max)
@@ -1243,6 +1275,12 @@ class BuriedFills(NamedTuple):
     # `_remainder_pair_entries` / `_remainder_pair_correction`).
     remainder_pair_entries: Callable | None = None
     remainder_pair_correction: Callable | None = None
+    # The opt-in feature `crossing_cheb` on the crossing serve:
+    # `(ctx, a_idx, b_idx, Z) -> served`, the whole serve (cross blocks and
+    # self completions) folded into the square Z by the formulation's own
+    # table route, or False with Z untouched and the serve below runs. None
+    # (off, or a formulation without one) is the serve below, bit for bit.
+    crossing_cheb: Callable | None = None
 
 
 class BuriedPlan(NamedTuple):
@@ -2028,8 +2066,9 @@ def compute_Z_operator_buried(
         )
 
     # --- the three field-form blocks -----------------------------------
-    # momwire#1860 B1: a crossing deck may take the above-ground rule, on a
-    # grid that costs no more than the shipped route's (`crossing_above_grid`).
+    # momwire#1860 B1 (on by default since momwire#2298): a crossing deck
+    # with `_B1_MIN_ABOVE_SEGS` above segments takes the above-ground rule,
+    # on the grid `crossing_above_grid` chooses.
     b1_rule = grid_b1 = None
     if (
         a_idx.size >= _B1_MIN_ABOVE_SEGS
@@ -2174,61 +2213,68 @@ def compute_Z_operator_buried(
         # the fill with no constraint row and no merged dof.
         f.checkpoint()
         ctx = f.crossing_context(geom, supp_seg, polys)
-        ax_a = _crossing_fill.axis_data(ctx, a_idx)
-        ax_b = _crossing_fill.axis_data(ctx, b_idx)
-        cross_rows = (
-            None if rows is None else _crossing_basis_rows(supp_seg, polys, rows)
+        # `crossing_cheb`: the square Z only (a restricted fill serves below)
+        served = (
+            rows is None
+            and f.crossing_cheb is not None
+            and f.crossing_cheb(ctx, a_idx, b_idx, Z)
         )
-        # Where those rows live in Z: themselves on the square target, their
-        # compact rows on the row-compact one (momwire#1132).
-        z_rows = cross_rows if row_of is None else row_of[cross_rows]
-        if ctx.a_below is not None:
-            # A TWO-RADIUS node (antennaknobs plan U5): the two cross blocks
-            # are no longer transposes — above rows test lines at the above
-            # radius, below rows at the buried one, and the node's point tests
-            # share one radius — and continuity is closed by the crossing
-            # junction's KCL row rather than left to emerge.
-            if cross_rows is None:
-                # `Z -= t_above; Z -= t_below.T`, folded on the blocks' live
-                # support (momwire#1941): neither (n, n) block is held.
-                _crossing_fill.cross_complete_blocks_two_radius(
-                    ctx, a_idx, b_idx, ax_a, ax_b, into=Z
-                )
-                f.checkpoint()
-                _crossing_fill.self_completions_two_radius(ctx, ax_b, ax_a, out=Z)
+        if not served:
+            ax_a = _crossing_fill.axis_data(ctx, a_idx)
+            ax_b = _crossing_fill.axis_data(ctx, b_idx)
+            cross_rows = (
+                None if rows is None else _crossing_basis_rows(supp_seg, polys, rows)
+            )
+            # Where those rows live in Z: themselves on the square target, their
+            # compact rows on the row-compact one (momwire#1132).
+            z_rows = cross_rows if row_of is None else row_of[cross_rows]
+            if ctx.a_below is not None:
+                # A TWO-RADIUS node (antennaknobs plan U5): the two cross blocks
+                # are no longer transposes — above rows test lines at the above
+                # radius, below rows at the buried one, and the node's point tests
+                # share one radius — and continuity is closed by the crossing
+                # junction's KCL row rather than left to emerge.
+                if cross_rows is None:
+                    # `Z -= t_above; Z -= t_below.T`, folded on the blocks' live
+                    # support (momwire#1941): neither (n, n) block is held.
+                    _crossing_fill.cross_complete_blocks_two_radius(
+                        ctx, a_idx, b_idx, ax_a, ax_b, into=Z
+                    )
+                    f.checkpoint()
+                    _crossing_fill.self_completions_two_radius(ctx, ax_b, ax_a, out=Z)
+                else:
+                    t_above, t_below = _crossing_fill.cross_complete_blocks_two_radius(
+                        ctx, a_idx, b_idx, ax_a, ax_b, rows=cross_rows
+                    )
+                    # `t_above` is already its row slice and `t_below` its column
+                    # slice: the two blocks are not transposes at two radii, so
+                    # each is asked for the one half the composition below reads.
+                    Z[z_rows, :] -= t_above
+                    Z[z_rows, :] -= t_below.T
+                    Z[z_rows, :] += _crossing_fill.self_completions_two_radius(
+                        ctx, ax_b, ax_a, rows=cross_rows
+                    )
             else:
-                t_above, t_below = _crossing_fill.cross_complete_blocks_two_radius(
-                    ctx, a_idx, b_idx, ax_a, ax_b, rows=cross_rows
-                )
-                # `t_above` is already its row slice and `t_below` its column
-                # slice: the two blocks are not transposes at two radii, so
-                # each is asked for the one half the composition below reads.
-                Z[z_rows, :] -= t_above
-                Z[z_rows, :] -= t_below.T
-                Z[z_rows, :] += _crossing_fill.self_completions_two_radius(
-                    ctx, ax_b, ax_a, rows=cross_rows
-                )
-        else:
-            if cross_rows is None:
-                # `Z -= t_ab; Z -= t_ab.T`, folded on the block's live support
-                # (momwire#1941): the (n, n) block and its `c1 *` copy were the
-                # fill's high-water mark at bs2 hub_deck(16) x32.
-                _crossing_fill.cross_complete_block_split(
-                    ctx, a_idx, b_idx, ax_a, ax_b, into=Z
-                )
-                f.checkpoint()
-                _crossing_fill.self_completions(ctx, ax_b, ax_a, out=Z)
-            else:
-                t_r, t_c = _crossing_fill.cross_complete_block_split(
-                    ctx, a_idx, b_idx, ax_a, ax_b, rows=cross_rows
-                )
-                Z[z_rows, :] -= t_r
-                f.checkpoint()
-                Z[z_rows, :] -= t_c.T
-                f.checkpoint()
-                Z[z_rows, :] += _crossing_fill.self_completions(
-                    ctx, ax_b, ax_a, rows=cross_rows
-                )
+                if cross_rows is None:
+                    # `Z -= t_ab; Z -= t_ab.T`, folded on the block's live support
+                    # (momwire#1941): the (n, n) block and its `c1 *` copy were the
+                    # fill's high-water mark at bs2 hub_deck(16) x32.
+                    _crossing_fill.cross_complete_block_split(
+                        ctx, a_idx, b_idx, ax_a, ax_b, into=Z
+                    )
+                    f.checkpoint()
+                    _crossing_fill.self_completions(ctx, ax_b, ax_a, out=Z)
+                else:
+                    t_r, t_c = _crossing_fill.cross_complete_block_split(
+                        ctx, a_idx, b_idx, ax_a, ax_b, rows=cross_rows
+                    )
+                    Z[z_rows, :] -= t_r
+                    f.checkpoint()
+                    Z[z_rows, :] -= t_c.T
+                    f.checkpoint()
+                    Z[z_rows, :] += _crossing_fill.self_completions(
+                        ctx, ax_b, ax_a, rows=cross_rows
+                    )
     elif a_idx.size:
         grid_t = _sommerfeld_transmitted.get_grid_below_above(
             eps_t,

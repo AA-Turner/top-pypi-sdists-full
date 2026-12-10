@@ -20,7 +20,7 @@ list the keys you've minted, mint a new scoped key (the response carries the
 one-time token — the server stores only its hash), and revoke one. These hit
 /api/v1/org/keys and are self-scoped to the calling key's user — you only ever
 see and manage your own keys, bound to your active org (the non-interactive
-alternative to the `cmpnd login` loopback).
+alternative to `cmpnd login`, which waits for a person to approve in a browser).
 
 `cmpnd org list` and `cmpnd org switch` move between the orgs you belong to.
 A key is bound to one org when it is minted, so the CLI stores one key per org
@@ -33,6 +33,12 @@ stored. When none is stored for an org you are an approved member of, it
 offers to mint one with the current key's scopes (`--mint` skips the
 question), stores it and switches to it. `cmpnd org leave` removes your own
 membership and drops that org's stored key.
+
+`cmpnd org join <invite link>` joins the org an owner invited you to, the way
+opening the link in a browser does, and `cmpnd org create <name>` creates an org
+you own (platform admins only). A key stays bound to the org it was minted for,
+so `--switch` on either mints a key for the new org with the current key's
+non-admin scopes, stores it and switches to it.
 
 Always registered (no env gate); the server is the authority.
 """
@@ -101,6 +107,19 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         help="When no key is stored for the org, mint one with the current key's scopes without asking",
     )
     switch.set_defaults(func=handle_switch, _skip_resolve_config=True)
+
+    join = sub.add_parser("join", help="Join an organization from an invite link")
+    join.add_argument("invite", help="The invite link (…/auth/invite/<token>) or its token")
+    join.add_argument(
+        "--switch", action="store_true", help="Mint a key for the org you joined, store it and switch to it"
+    )
+    join.set_defaults(func=handle_join)
+
+    create = sub.add_parser("create", help="Create an organization you own (platform admins only)")
+    create.add_argument("name", help="The organization's name")
+    create.add_argument("--github-org", help="Link the org to a GitHub organization login, for auto-join")
+    create.add_argument("--switch", action="store_true", help="Mint a key for the new org, store it and switch to it")
+    create.set_defaults(func=handle_create)
 
     leave = sub.add_parser("leave", help="Leave one of your organizations and drop its stored key")
     leave.add_argument("org", help="Organization slug or id (from `org list`)")
@@ -238,7 +257,7 @@ def _mint_and_switch(client: api_client.ApiClient, row: dict[str, Any], target: 
     The request names no scopes, so serve grants the calling key's own
     non-admin scopes and the new key is never broader than the one in use.
     serve refuses with 400 or 403 when the calling key cannot mint, and the
-    browser login is then the way to get the key.
+    `cmpnd login --org` is then the way to get the key.
     """
     endpoint = client._endpoint
     label = str(row.get("name") or row.get("slug") or target)
@@ -341,6 +360,52 @@ def handle_leave(client: api_client.ApiClient, args: Any) -> None:
                 _say_active_moved(endpoint, moved)
 
 
+def _invite_token(invite: str) -> str:
+    """The token of an invite link, or ``invite`` itself when it is a bare token."""
+    path = urllib.parse.urlsplit(invite.strip()).path
+    marker = "/auth/invite/"
+    if marker in path:
+        return path.split(marker, 1)[1].split("/", 1)[0]
+    return invite.strip()
+
+
+def _work_in(client: api_client.ApiClient, organization: dict[str, Any], switch: bool) -> None:
+    """Mint and switch to a key for ``organization`` when asked, else say how."""
+    org_id = organization.get("id")
+    if not isinstance(org_id, str) or not org_id:
+        return
+    label = str(organization.get("name") or organization.get("slug") or org_id)
+    if switch:
+        _mint_and_switch(client, {**organization, "approved": True}, org_id, ask=False)
+        return
+    print(
+        f"Your current key stays bound to its own organization. Run {top.hint_org_switch(org_id, mint=True)} "
+        f"to work in {label}.",
+        file=sys.stderr,
+    )
+
+
+def handle_join(client: api_client.ApiClient, args: Any) -> Any:
+    token = _invite_token(args.invite)
+    if not token:
+        raise api_client.CliError("The invite link names no token. Copy the whole link the owner sent.")
+    joined = client.post("/api/v1/auth/invites/redeem", json={"token": token})
+    organization = joined.get("organization") if isinstance(joined, dict) else None
+    if isinstance(organization, dict):
+        _work_in(client, organization, getattr(args, "switch", False))
+    return joined
+
+
+def handle_create(client: api_client.ApiClient, args: Any) -> Any:
+    body: dict[str, Any] = {"name": args.name}
+    if getattr(args, "github_org", None):
+        body["github_org"] = args.github_org
+    created = client.post("/api/v1/auth/organizations", json=body)
+    if isinstance(created, dict):
+        _work_in(client, created, getattr(args, "switch", False))
+    return created
+
+
 def handle_members_pending(client: api_client.ApiClient, _args: Any) -> Any:
     return client.get("/api/v1/org/members/pending")
 
@@ -401,25 +466,62 @@ def handle_keys_create(client: api_client.ApiClient, args: Any) -> Any:
     if not target:
         return client.post("/api/v1/org/keys", json=body)
     body["org_id"] = target
+    endpoint = client._endpoint
+    # Saving replaces the key stored for the org, which stays active on the
+    # server, so the command names it. Read the stored keys before the key is
+    # created: reading can rewrite a legacy credentials file, and a failure
+    # must stop the command while nothing exists on the server yet.
+    try:
+        stored = credentials.stored_keys(endpoint, strict=True)
+    except credentials.CredentialsUnreadable as exc:
+        raise api_client.CliError(f"No key was created. {exc}") from exc
+    except OSError as exc:
+        raise api_client.CliError(
+            f"No key was created, because the stored credentials could not be read ({exc})."
+        ) from exc
     created = client.post("/api/v1/org/keys", json=body)
     # A key for another org is exactly what the per-org store holds, so keep it
     # as that org's key. The active org does not change: `org switch` does that.
     token = created.get("token") if isinstance(created, dict) else None
     org_id = created.get("org_id") if isinstance(created, dict) else None
-    if isinstance(token, str) and token and isinstance(org_id, str) and org_id:
-        name = created.get("org_name")
-        slug = created.get("org_slug")
+    if not (isinstance(token, str) and token and isinstance(org_id, str) and org_id):
+        return created
+    name = created.get("org_name")
+    slug = created.get("org_slug")
+    label = name or slug or org_id
+    try:
         credentials.save(
-            client._endpoint,
+            endpoint,
             token,
             org_id=org_id,
             org_name=name if isinstance(name, str) else None,
             org_slug=slug if isinstance(slug, str) else None,
             activate=False,
         )
+    except OSError as exc:
+        # The server shows the key once and keeps only its hash. The output
+        # below still has it, so say it was not stored and how to revoke it.
         print(
-            f"Stored the key for {name or slug or org_id} on {client._endpoint}. "
-            f"Run {top.hint_org_switch(str(slug or org_id))} to use it.",
+            f"Warning: the key for {label} was created but could not be stored ({exc}). "
+            "It is shown below once. Pass it as CMPND_API_KEY or --api-key, or revoke it with "
+            f"`{top.hint_org_keys('revoke', str(created.get('id', 'KEY_ID')))}`.",
+            file=sys.stderr,
+        )
+        return created
+    print(
+        f"Stored the key for {label} on {endpoint}. Run {top.hint_org_switch(str(slug or org_id))} to use it.",
+        file=sys.stderr,
+    )
+    # The org's id comes from the server, so a stored key matches whether the
+    # user named the org by slug or by id.
+    previous = next((k for k in stored if k.org_id == org_id and k.api_key != token), None)
+    if previous is not None:
+        replaced = credentials.masked(previous.api_key)
+        created["replaced_stored_key"] = replaced
+        print(
+            f"This key replaces the stored key {replaced} for {label}. That key still works. "
+            f"Find its id with `{top.hint_org_keys('list')}` and revoke it with "
+            f"`{top.hint_org_keys('revoke', 'KEY_ID')}`.",
             file=sys.stderr,
         )
     return created

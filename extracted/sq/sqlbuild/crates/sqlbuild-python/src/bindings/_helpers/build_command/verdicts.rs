@@ -1,6 +1,6 @@
 //! The build's verdicts: one execution graph over its SQL and Python nodes, and whether each runs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use pyo3::exceptions::PyRuntimeError;
@@ -15,15 +15,17 @@ use sqlbuild_core::execution_graph::main::verdict::verdict;
 use sqlbuild_core::execution_graph::models::{
     ExecutionGraph, Outcome, Outcomes, SkipCause, Verdict,
 };
+use sqlbuild_orchestration::group_outcomes::main::held_back::held_back;
+use sqlbuild_orchestration::group_outcomes::models::{HeldBackNode, UpstreamOutcome};
 use sqlbuild_python_base::build_command::main::frozenset::frozenset;
 use sqlbuild_python_base::build_command::main::tuple::tuple;
 use sqlbuild_python_base::records::main::construct::new_object_key::new_object_key;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
+use sqlbuild_python_base::warehouse_access::models::{KeptOutputs, SkipOrigin};
+use sqlbuild_python_project::compiled_project::constants::{HARD_SKIP_MODE, SOFT_SKIP_MODE};
 
 const SUCCESS_STATUS: &str = "success";
 const FAILED_STATUS: &str = "failed";
-const SOFT_SKIP_MODE: &str = "soft";
-const HARD_SKIP_MODE: &str = "hard";
 
 /// How a completed node ended, as far as the nodes downstream of it are concerned.
 #[pyclass(
@@ -81,13 +83,16 @@ pub(crate) struct BuildVerdicts {
     planned: HashSet<String>,
     /// The graph ids a Python node's result records to: a loader's source loads, else its own node.
     python_ids: HashMap<String, Vec<String>>,
+    /// What the nodes it keeps last produced: whether it stands, and where their skips started; a build that reads sources sets it.
+    pub(crate) kept: KeptOutputs,
 }
 
 impl BuildVerdicts {
-    /// The verdicts over `plan`'s SQL nodes and, given `python`, its Python nodes and loader gates.
+    /// The verdicts over `plan`'s SQL nodes and, given `python`, its Python nodes and loader gates, holding also each node `upstream` names, so `seed` can record them.
     pub(crate) fn build(
         plan: &Bound<'_, PyAny>,
         python: Option<(&Bound<'_, PyAny>, &LoaderGates)>,
+        upstream: &[UpstreamOutcome],
     ) -> PyResult<Self> {
         let mut parts: GraphParts = GraphParts::default();
         let mut sql_ids: HashSet<String> = HashSet::new();
@@ -138,6 +143,8 @@ impl BuildVerdicts {
             }
         }
         parts.nodes.extend(sql_ids.iter().cloned());
+        let seeded = upstream.iter().flat_map(UpstreamOutcome::keys);
+        parts.nodes.extend(seeded);
         Ok(Self::from_parts(parts, (sql_ids, planned), python_ids))
     }
 
@@ -174,24 +181,43 @@ impl BuildVerdicts {
             sql_ids,
             planned,
             python_ids,
+            kept: KeptOutputs::default(),
         }
     }
 
-    /// Record a Python node's result, or a load result ingress ran; a load that didn't run keeps nothing.
+    /// Record how the nodes of a group's upstream members ended, as one build of both would have recorded them, `python` naming the Python nodes this build runs; a node of this run's own selection is left for it to decide, while one another member ended stays as it ended even when this build's plan includes it. Returns each node the seeds hold back, with its root's member, why, and the chain from the root.
+    pub(crate) fn seed(
+        &self,
+        (upstream, selected): (&[UpstreamOutcome], &BTreeSet<String>),
+        python: impl Iterator<Item = PyResult<String>>,
+    ) -> PyResult<Vec<HeldBackNode>> {
+        let mut runs: HashSet<String> = self.planned.clone();
+        for name in python {
+            runs.extend(ids_of(&self.python_ids, &name?));
+        }
+        let seeds: Vec<UpstreamOutcome> = self.kept.seeds(upstream, selected)?;
+        let mut outcomes = self.outcomes.lock().map_err(|_| poisoned())?;
+        let own = runs.iter().map(String::as_str);
+        let held;
+        (*outcomes, held) = held_back(&self.graph, std::mem::take(&mut *outcomes), &seeds, own);
+        self.kept.held(&held);
+        Ok(held)
+    }
+
+    /// Record a Python node's result, or a load result ingress ran; one skipped softly keeps what it last produced.
     pub(crate) fn record_python(&self, result: &Bound<'_, PyAny>) -> PyResult<()> {
         let status: String = native_field(result, "status")?.str()?.extract()?;
         let skip_mode: Bound<'_, PyAny> = native_field(result, "skip_mode")?;
         let soft: bool =
             !skip_mode.is_none() && skip_mode.str()?.extract::<String>()? == SOFT_SKIP_MODE;
-        let load: bool = result.hasattr("source_name")?;
         let outcome: Outcome = match status.as_str() {
             SUCCESS_STATUS => Outcome::Succeeded,
             FAILED_STATUS => Outcome::Failed,
-            _ if soft && !load => Outcome::Kept,
+            _ if soft => Outcome::Kept,
             _ => Outcome::NotRun,
         };
         let mut ids: Vec<String> = Vec::new();
-        if load {
+        if result.hasattr("source_name")? {
             ids.push(format!(
                 "source:{}",
                 native_field(result, "source_name")?.str()?
@@ -213,7 +239,9 @@ impl BuildVerdicts {
         self.record_id(&sql_id(key)?, outcome.into()).map(drop)
     }
 
+    /// Record how the node `id` ended; one kept is not run when what it last produced no longer stands.
     fn record_id(&self, id: &str, outcome: Outcome) -> PyResult<Vec<String>> {
+        let outcome: Outcome = self.kept.recorded(id, outcome)?;
         let mut outcomes = self.outcomes.lock().map_err(|_| poisoned())?;
         let (next, newly) =
             record_outcome(&self.graph, std::mem::take(&mut *outcomes), id, outcome);
@@ -235,11 +263,8 @@ impl BuildVerdicts {
         let Some(verdict) = first else {
             return Ok(None);
         };
-        for id in &ids {
-            let kept: bool = matches!(verdict, Verdict::Keep { .. }) && !self.sql_ids.contains(id);
-            let outcome: Outcome = if kept { Outcome::Kept } else { Outcome::NotRun };
-            self.record_id(id, outcome)?;
-        }
+        ids.iter()
+            .try_for_each(|id| self.record_id(id, self.kept.ended(id, &verdict)).map(drop))?;
         Ok(Some(verdict))
     }
 
@@ -247,9 +272,10 @@ impl BuildVerdicts {
         self.verdict_at(&sql_id(key)?)
     }
 
+    /// Whether the node `id` runs; one kept names where the skip it keeps for started.
     fn verdict_at(&self, id: &str) -> PyResult<Verdict> {
         let outcomes = self.outcomes.lock().map_err(|_| poisoned())?;
-        Ok(verdict(&self.graph, &outcomes, id))
+        Ok(self.kept.name(verdict(&self.graph, &outcomes, id)))
     }
 
     /// The plan keys of the SQL nodes among `ids`.
@@ -291,7 +317,7 @@ impl BuildVerdicts {
     /// The verdicts over a plan's SQL nodes alone, for a build without Python nodes.
     #[staticmethod]
     fn for_plan(plan: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::build(plan, None)
+        Self::build(plan, None, &[])
     }
 
     /// Record how the SQL node `key` ended; returns the plan keys it newly holds back.
@@ -310,9 +336,15 @@ impl BuildVerdicts {
         Ok(matches!(self.verdict_of(key)?, Verdict::Skip { .. }))
     }
 
-    /// Why `key` does not run, `hard` when held back and `soft` when what it last produced stands.
-    fn skip(&self, key: &Bound<'_, PyAny>) -> PyResult<Option<(String, &'static str)>> {
-        Ok(skip_of(self.verdict_of(key)?).map(|(reason, mode, _)| (reason, mode)))
+    /// Why `key` does not run, `hard` when held back and `soft` when what it last produced stands, and which node's outcome decided it, by graph id such as `model:orders`.
+    fn skip(&self, key: &Bound<'_, PyAny>) -> PyResult<Option<(String, &'static str, String)>> {
+        Ok(skip_of(self.verdict_of(key)?))
+    }
+
+    /// Where the skip of the node with graph id `id`, such as `model:orders`, started; none when it runs.
+    fn skip_cause(&self, id: &str) -> PyResult<Option<SkipOrigin>> {
+        let outcomes = self.outcomes.lock().map_err(|_| poisoned())?;
+        Ok(self.kept.origin(&self.graph, &outcomes, id))
     }
 
     /// The verdicts over a Python graph alone, for a command that runs its nodes without a build plan.
@@ -370,7 +402,7 @@ impl BuildVerdicts {
             self.record_id(&id, Outcome::NotRun)?;
         }
         Ok((
-            skip_reason(name_of(&upstream), SkipCause::NotRun),
+            skip_reason(&upstream, SkipCause::NotRun),
             HARD_SKIP_MODE,
             upstream,
         ))
@@ -465,14 +497,10 @@ fn python_parts(
 fn skip_of(verdict: Verdict) -> Option<(String, &'static str, String)> {
     match verdict {
         Verdict::Run => None,
-        Verdict::Skip { root, cause } => {
-            Some((skip_reason(name_of(&root), cause), HARD_SKIP_MODE, root))
+        Verdict::Skip { root, cause } => Some((skip_reason(&root, cause), HARD_SKIP_MODE, root)),
+        Verdict::Keep { root } => {
+            Some((skip_reason(&root, SkipCause::NotRun), SOFT_SKIP_MODE, root))
         }
-        Verdict::Keep { root } => Some((
-            skip_reason(name_of(&root), SkipCause::NotRun),
-            SOFT_SKIP_MODE,
-            root,
-        )),
     }
 }
 
@@ -483,11 +511,6 @@ fn sql_id(key: &Bound<'_, PyAny>) -> PyResult<String> {
         native_field(key, "resource_type")?.str()?,
         native_field(key, "name")?.str()?
     ))
-}
-
-/// The node name of the graph id `id`, `kind:name`.
-fn name_of(id: &str) -> &str {
-    id.split_once(':').map_or(id, |(_, name)| name)
 }
 
 /// The graph ids `name` records to; a name outside the Python graph has none.
@@ -501,5 +524,6 @@ fn poisoned() -> pyo3::PyErr {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<BuildVerdicts>()?;
+    module.add_class::<SkipOrigin>()?;
     module.add_class::<NodeOutcome>()
 }

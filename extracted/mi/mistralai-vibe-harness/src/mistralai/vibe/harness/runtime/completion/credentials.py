@@ -26,9 +26,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from random import uniform
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from ..logging import get_logger
+from .retry_notices import active_retry_notices
+
+if TYPE_CHECKING:
+    from .config import CompletionConfig
 
 logger = get_logger(__name__)
 
@@ -59,8 +63,9 @@ _MAX_BACKOFF_EXPONENT = 16
 class ProviderCredentialSnapshot:
     """One resolution of the provider's credential; never logged or persisted.
 
-    `headers` are sent with each request. Without an `Authorization` header among them,
-    `token`, when set, is sent as the bearer API key.
+    `headers` are sent with each request. `token`, when set and not empty, is sent in the
+    provider's own key header (an `Authorization` bearer, or Anthropic's `x-api-key`) unless
+    `headers` already set that header.
     """
 
     token: str | None = field(repr=False)
@@ -95,6 +100,19 @@ class ProviderCredentialProvider(Protocol):
     async def resolve(self) -> ProviderCredentialResult: ...
 
     async def reject(self, *, observed_revision: str, reason: ProviderRejectionReason) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PerProviderCredentials:
+    """A host's credential per model provider, as a host that serves several providers holds them.
+
+    `for_completion` answers the credential of the provider a completion config calls, or None
+    for that provider to read its environment key. Every built-in provider reads it, so a
+    Session whose calls go to several providers (an agent that compacts on a separate
+    compaction model of another provider) sends each call the key of the provider it calls.
+    """
+
+    for_completion: Callable[[CompletionConfig], ProviderCredentialProvider | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +154,7 @@ async def resolve_credential(
     if credential is _UNANSWERED:
         logger.warning("provider_credential_first_check_timed_out")
         return credential
+    retry_notices = active_retry_notices()
     started = time.monotonic()
     attempt = 0
     announced = False
@@ -151,6 +170,16 @@ async def resolve_credential(
                 delay_seconds=round(delay_s, 2),
                 retry_attempt=attempt,
             )
+            sleep_s = (
+                await retry_notices.announce(
+                    category="connection",
+                    detail=CREDENTIAL_WAIT_DETAIL,
+                    delay_seconds=delay_s,
+                    clock=time.monotonic,
+                )
+                if retry_notices is not None
+                else delay_s
+            )
             if notices is not None:
                 announced = True
                 await _notify(
@@ -162,13 +191,16 @@ async def resolve_credential(
                         retry_attempt=attempt,
                     ),
                 )
-            await sleep(delay_s)
+            await sleep(sleep_s)
             credential = await _check_again(
                 credentials, credential, timeout_s=wait_s - (time.monotonic() - started)
             )
     finally:
         if announced and notices is not None:
             await _notify(notices, None)
+    if retry_notices is not None and attempt > 0:
+        # Clear in the background so it does not hold the model request.
+        retry_notices.start_clear()
     if _unavailable(credential) and attempt > 0:
         logger.warning(
             "provider_credential_still_unavailable",
@@ -231,6 +263,7 @@ __all__ = [
     "DEFAULT_CREDENTIAL_WAIT_S",
     "CredentialWaitNotice",
     "CredentialWaitObserver",
+    "PerProviderCredentials",
     "ProviderAuthReason",
     "ProviderAuthRequired",
     "ProviderCredentialProvider",

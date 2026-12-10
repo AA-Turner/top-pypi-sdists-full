@@ -161,6 +161,7 @@ from anyscale.client.openapi_client.models.workspace_ssh_details import (
     WorkspaceSshDetails,
 )
 from anyscale.cluster_compute import parse_cluster_compute_name_version
+from anyscale.errors import ApiResponseError
 from anyscale.sdk.anyscale_client.configuration import Configuration
 from anyscale.sdk.anyscale_client.models import (
     ApplyProductionServiceV2Model,
@@ -379,6 +380,8 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         self._deleted_jobs: Dict[str, ProductionJob] = {}
         self._requirements_path: Optional[str] = None
         self._upload_uri_mapping: Dict[str, str] = {}
+        # The project each uploaded local dir was sent with, by local dir.
+        self.upload_project_ids: Dict[str, Optional[str]] = {}
         self._upload_bucket_path_mapping: Dict[str, Tuple[List[Optional[str]], str]] = {}
         self._submitted_job: Optional[CreateInternalProductionJob] = None
         self._env_vars: Optional[Dict[str, str]] = None
@@ -2422,6 +2425,12 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         return service
 
     def submit_job(self, model: CreateInternalProductionJob) -> InternalProductionJob:
+        if model.source_workspace_id and model.source_workspace_id not in self._workspaces:
+            # The backend answers a source workspace that does not resolve for the caller
+            # with a 404, and records no job.
+            raise ApiResponseError(
+                f"Source workspace {model.source_workspace_id} was not found.", status=404
+            )
         self._submitted_job = model
 
         job = InternalProductionJob(
@@ -2434,6 +2443,7 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
                 local_vars_configuration=OPENAPI_NO_VALIDATION,
             ),
             project_id=model.project_id,
+            source_workspace_id=model.source_workspace_id,
             local_vars_configuration=OPENAPI_NO_VALIDATION,
         )
 
@@ -2477,11 +2487,13 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         excludes: Optional[List[str]] = None,  # noqa: ARG002
         overwrite_existing_file: bool = False,  # noqa: ARG002
         cloud_resource_name: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> str:
         # Ensure that URIs are consistent for the same passed directory.
         bucket = self.CLOUD_BUCKET.format(cloud_id=cloud_id)
         if cloud_resource_name is not None:
             bucket += f"_{cloud_resource_name}"
+        self.upload_project_ids[local_dir] = project_id
         if local_dir not in self._upload_uri_mapping:
             self._upload_uri_mapping[local_dir] = f"{bucket}/fake_pkg_{uuid.uuid4()!s}.zip"
 
@@ -2495,8 +2507,10 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         cloud_resource_names: List[Optional[str]],
         excludes: Optional[List[str]] = None,  # noqa: ARG002
         overwrite_existing_file: bool = False,  # noqa: ARG002
+        project_id: Optional[str] = None,
     ) -> str:
         bucket = self.CLOUD_BUCKET.format(cloud_id=cloud_id)
+        self.upload_project_ids[local_dir] = project_id
         if local_dir not in self._upload_bucket_path_mapping:
             self._upload_bucket_path_mapping[local_dir] = (
                 cloud_resource_names,
@@ -2696,8 +2710,9 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         if workspace is None:
             raise ValueError(f"Workspace '{workspace_id}' not found.")
         if workspace.kuberay_cr_id:
-            # Resume acts only on a suspended or suspending RayCluster; the backend accepts
-            # a start from any other state and leaves the row as it is.
+            # A start acts only on a stopped workspace; this fake also takes a terminating
+            # one as a shortcut, where the real API returns 409 while a stop is in progress.
+            # The backend accepts a start from any other state and leaves the row as it is.
             if workspace.state in (SessionState.STOPPED, SessionState.TERMINATING):
                 workspace.state = SessionState.RUNNING
             return
@@ -2708,10 +2723,10 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         if workspace is None:
             raise ValueError(f"Workspace '{workspace_id}' not found.")
         if workspace.kuberay_cr_id:
-            # Suspend keeps the CR, so the row settles at Stopped, never Terminated. Left
-            # alone: AwaitingStartup, which suspends only once the scheduler has placed it
+            # A stop keeps the workspace, so the row settles at Stopped, never Terminated. Left
+            # alone: AwaitingStartup, which stops only once the scheduler has placed it
             # (scheduling state this fake does not model), and Terminated/StartupErrored,
-            # which have no RayCluster to suspend.
+            # which have no RayCluster to delete.
             if workspace.state in (
                 SessionState.RUNNING,
                 SessionState.STARTINGUP,

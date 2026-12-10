@@ -582,6 +582,73 @@ def test_build_automations_extracts_component_trigger_with_nested_params(
     assert "then" not in cfg_keys  # placeholder stripped
 
 
+def test_build_automations_peels_an_extends_only_trigger_wrapper(tmp_path: Path) -> None:
+    """A trigger key wrapping a shared trigger schema emits with the base's params and own docs."""
+    trigger_ref = {"key": "Optional", "schema": {"extends": ["sun.ELEVATION_AUTOMATIONS_SCHEMA"]}}
+    schema_dir = _write_schema(
+        tmp_path,
+        "sun.json",
+        {
+            "sun": {
+                "schemas": {
+                    "ELEVATION_AUTOMATIONS_SCHEMA": {
+                        "schema": {
+                            "config_vars": {
+                                "elevation": {"key": "Optional", "default": "-0.83333"},
+                                "then": {"type": "trigger"},
+                            },
+                        },
+                        "type": "trigger",
+                    },
+                    "CONFIG_SCHEMA": {
+                        "schema": {
+                            "config_vars": {
+                                "on_sunrise": {
+                                    **trigger_ref,
+                                    "type": "schema",
+                                    "docs": "An automation to perform at sunrise.",
+                                },
+                                "on_sunset": {**trigger_ref, "type": "schema"},
+                                "on_noon": {
+                                    "key": "Optional",
+                                    "schema": {"extends": ["sun.CONFIG_SCHEMA"]},
+                                    "type": "schema",
+                                },
+                                "on_dusk": {
+                                    "key": "Optional",
+                                    "schema": {
+                                        "extends": ["sun.ELEVATION_AUTOMATIONS_SCHEMA"],
+                                        "config_vars": {"offset": {"key": "Optional"}},
+                                    },
+                                    "type": "schema",
+                                },
+                                "on_dawn": {
+                                    "key": "Optional",
+                                    "schema": {
+                                        "extends": [
+                                            "sun.ELEVATION_AUTOMATIONS_SCHEMA",
+                                            "sun.CONFIG_SCHEMA",
+                                        ],
+                                    },
+                                    "type": "schema",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    )
+    result = sync_components.build_automations(
+        restrictive_references=set(), schema_dir=schema_dir, component_ids=set()
+    )
+    triggers = {t["id"]: t for t in result["triggers"]}
+    assert set(triggers) == {"sun.on_sunrise", "sun.on_sunset"}
+    sunrise = triggers["sun.on_sunrise"]
+    assert sunrise["description"] == "An automation to perform at sunrise."
+    assert [e["key"] for e in sunrise["config_entries"]] == ["elevation"]
+
+
 def test_build_automations_trigger_params_are_not_advanced(tmp_path: Path) -> None:
     """A trigger's per-entry params surface on the main form, not behind 'advanced'."""
     schema_dir = _write_schema(
@@ -1065,6 +1132,40 @@ def test_build_automations_drops_platform_twins_of_domain_level_triggers(
     assert "touchscreen.on_touch" in ids
     assert "xpt2046.touchscreen.on_touch" not in ids
     assert "rotary_encoder.sensor.on_clockwise" in ids
+
+
+def test_build_automations_links_undocumented_triggers_to_their_component(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An undocumented trigger links its component's docs page; a documented one keeps its own."""
+    monkeypatch.setattr(sync_components, "_live_trigger_singles", lambda top_key: frozenset())
+    schema_dir = _write_schema(tmp_path, "lvgl.json", {"lvgl": _trigger_section("on_idle")})
+    _write_schema(
+        tmp_path,
+        "remote_receiver.json",
+        {
+            "remote_receiver": _trigger_section(
+                "on_nec",
+                "Fires. *See also: [Remote](https://esphome.io/components/remote_receiver/#automations)*",
+            )
+        },
+    )
+    _write_schema(tmp_path, "beken_irda.json", {"beken_irda": _trigger_section("on_nec")})
+    result = sync_components.build_automations(
+        restrictive_references=set(),
+        schema_dir=schema_dir,
+        component_ids=set(),
+        component_docs={
+            "lvgl": "https://esphome.io/components/lvgl/",
+            "remote_receiver": "https://esphome.io/components/remote_receiver/",
+        },
+    )
+    urls = {t["id"]: t["docs_url"] for t in result["triggers"]}
+    assert urls["lvgl.on_idle"] == "https://esphome.io/components/lvgl/"
+    assert urls["remote_receiver.on_nec"] == (
+        "https://esphome.io/components/remote_receiver/#automations"
+    )
+    assert urls["beken_irda.on_nec"] == sync_components._CORE_AUTOMATION_DOCS
 
 
 def test_build_automations_keeps_platform_trigger_with_its_own_params(
@@ -1597,3 +1698,40 @@ def test_build_automations_extracts_script_on_stop_trigger(tmp_path: Path) -> No
     assert triggers["script.on_stop"]["applies_to"] == ["script"]
     assert triggers["script.on_stop"]["is_device_level"] is False
     assert triggers["script.on_stop"]["config_entries"] == []
+
+
+def _committed_triggers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]) -> None:
+    """Point the sync at a committed automations index carrying trigger *ids*."""
+    index = tmp_path / "automations.index.json"
+    index.write_text(json.dumps({"triggers": [{"id": trigger_id} for trigger_id in ids]}))
+    monkeypatch.setattr(sync_components, "_AUTOMATIONS_INDEX_FILE", index)
+    live = {"sun": frozenset({("on_sunrise", False)}), "esphome": frozenset({("on_boot", True)})}
+    monkeypatch.setattr(
+        sync_components, "_live_trigger_singles", lambda top_key: live.get(top_key, frozenset())
+    )
+
+
+def test_vanished_live_trigger_fails_the_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_triggers(tmp_path, monkeypatch, ["sun.on_sunrise", "on_boot", "cover.on_open"])
+    with pytest.raises(SystemExit, match=r"(?s)on_boot.*sun\.on_sunrise") as exc:
+        sync_components._fail_on_vanished_live_triggers([])
+    assert "cover.on_open" not in str(exc.value)
+
+
+def test_upstream_removed_or_emitted_triggers_pass_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_triggers(tmp_path, monkeypatch, ["sun.on_sunrise", "cover.on_open"])
+    sync_components._fail_on_vanished_live_triggers([{"id": "sun.on_sunrise"}])
+
+
+def test_allow_dropped_triggers_skips_the_vanished_trigger_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_triggers(tmp_path, monkeypatch, ["sun.on_sunrise"])
+    monkeypatch.setattr(sync_components, "_fail_on_unhandled_schema_shapes", lambda: None)
+    sync_components._guard_automations({"triggers": []}, allow_dropped_triggers=True)
+    with pytest.raises(SystemExit, match="--allow-dropped-triggers"):
+        sync_components._guard_automations({"triggers": []}, allow_dropped_triggers=False)

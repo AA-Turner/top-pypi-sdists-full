@@ -17,7 +17,8 @@ A session whose metadata sets ``cayu:attention_handoff`` to ``False`` is never h
 nor is an eval trial (runtime-owned metadata ``cayu:eval_trial``, which only the eval
 runner causes), nor any session created under either as a child or fork: the runtime
 copies both marks to such a session when it creates it. Trials run in the deployed
-application but have nobody to answer them.
+application but have nobody to answer them. A fork controller's fork isn't handed off
+either: its gates wait for its controller, not for a person.
 
 When the application keeps notices (``CayuApp(notice_store=...)``, ``cayu.notices``) and the
 receiver's state says it takes them (``"notices": true``), each repair pass also hands it
@@ -584,7 +585,14 @@ class HumanAttentionHandoff:
         ``complete`` is true only when that is every open notice.
         """
 
+        from cayu.knowledge._flag_views import PERSON_CONFIRMED_REASON
+        from cayu.knowledge.flags import parse_knowledge_flag_key
         from cayu.sessions._inbox_item_ids import inbox_notice_item_id
+
+        def handed(key: str) -> bool:
+            # A person's confirmation mark answers nothing, even if one was left open.
+            parsed = parse_knowledge_flag_key(key)
+            return parsed is None or parsed[1] != PERSON_CONFIRMED_REASON
 
         store = app.notice_store
         assert store is not None
@@ -609,6 +617,7 @@ class HumanAttentionHandoff:
                     "severity": notice.severity,
                 }
                 for notice in page
+                if handed(notice.key)
             ]
             await self._guarded(
                 receiver.notices(notices, complete=complete, paged=paged, after=after)

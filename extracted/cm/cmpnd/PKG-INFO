@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.143.0
+Version: 0.157.0
 Summary: DSPy observability and deployment SDK for cmpnd
-Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/74f67541be23a6e9e56bfffceef3b5c6f1deeaeb
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/3ec10f72e4e9a21b2ced6d8aaea984840ca08c3d
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT
@@ -643,7 +643,10 @@ A refusal raises `cmpnd.OptimizeError`, whose `error_code` says why, such as
 ## Command line
 
 The package installs the `cmpnd` command. `cmpnd login` saves your API key for
-the command line. `cmpnd -h` lists the commands, and `cmpnd COMMAND -h`
+the command line. It prints a link and a code; open the link in a browser on
+any device, check the code, and approve. A coding agent runs it the same way
+and hands the link to you, and `cmpnd login --json` prints the link and code
+as JSON. `cmpnd -h` lists the commands, and `cmpnd COMMAND -h`
 describes one:
 
 ```
@@ -677,7 +680,8 @@ the names your organization holds.
 `cmpnd programs rename PROGRAM NAME` gives a program a new name, or names one
 that has none. PROGRAM is a program name or a `p_` id, and the program keeps
 its id and its history. The old name is free at once, so update the code that
-declares it.
+declares it. `cmpnd programs rename PROGRAM --clear` leaves a program with no
+name.
 
 A program calls tools on an MCP server once your organization seals the
 server's key, registers the server and allows its tools:

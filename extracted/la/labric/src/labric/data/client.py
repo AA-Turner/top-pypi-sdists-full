@@ -69,8 +69,11 @@ class DataClient:
         the parent foreign key, and an integer order column.
 
         Only a parser job's run can write a parser table, and it can write only
-        parser tables. A series counts as a write to its raw table. A request that
-        breaks either rule fails with 403 and writes nothing.
+        parser tables. A write with a personal API key is a parser run when
+        job_execution_id names an execution an off-platform script opened under a
+        parser job. A request without an API key is never a parser run. The job's
+        category when the run starts decides. A request that breaks either rule
+        fails with 403 and writes nothing.
 
         Every row, series, and lookup is checked before anything is written, and
         all of those problems are reported together in errors. Each has a path
@@ -335,8 +338,11 @@ class AsyncDataClient:
         the parent foreign key, and an integer order column.
 
         Only a parser job's run can write a parser table, and it can write only
-        parser tables. A series counts as a write to its raw table. A request that
-        breaks either rule fails with 403 and writes nothing.
+        parser tables. A write with a personal API key is a parser run when
+        job_execution_id names an execution an off-platform script opened under a
+        parser job. A request without an API key is never a parser run. The job's
+        category when the run starts decides. A request that breaks either rule
+        fails with 403 and writes nothing.
 
         Every row, series, and lookup is checked before anything is written, and
         all of those problems are reported together in errors. Each has a path

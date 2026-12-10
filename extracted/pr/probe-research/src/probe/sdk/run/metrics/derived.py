@@ -8,6 +8,7 @@ from ....models import (
     MetricBatch,
     MetricPointIn)
 from probe.sdk.routes import WriteOp, path_for
+from probe.sdk.guard import iter_callers
 
 
 def _metric_batch_body(
@@ -166,7 +167,7 @@ class DerivedMetricsMixin:
                 dimensions=dimensions,
                 agg=agg,
             )
-            for step, value in pairs
+            for step, value in iter_callers(pairs)  # what the caller's iterator raises reaches it (D32)
         ]
         if not rows:
             return None

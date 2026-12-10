@@ -8,6 +8,7 @@ Every method maps onto a real v4 endpoint (Probe v0.4.0.0 ingestion fold-in).
 """
 
 from __future__ import annotations
+import inspect
 import threading
 from typing import Any
 from ..delivery.transport.protocols import observe_with
@@ -566,3 +567,7 @@ class Client(
     #: No "group" or "artifact": sweep groups and files stopped carrying notes
     #: (`notes.FILE_NOTES_REMOVED`).
     NOTES_ENTITIES = ("project", "experiment", "run")
+
+
+# `inspect.signature(Client)` reads `__new__` before `__init__`: name `__init__`'s keywords, not `*_args, **kwargs` (#4745).
+Client.__new__.__signature__ = inspect.signature(Client.__init__)  # type: ignore[attr-defined]

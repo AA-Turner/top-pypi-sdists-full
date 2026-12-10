@@ -90,3 +90,21 @@ class RedisConnectFailureException(InternalBaseException):
     def __init__(self, message: str = None, **kwargs):
         _message = message or self.message
         super().__init__(status.HTTP_500_INTERNAL_SERVER_ERROR, self.code, _message, **kwargs)
+
+
+class TooManyResultsException(InternalBaseException):
+    code = "error_too_many_results"
+    message = "Query returns more than {max} records; add filters or use the paginated API"
+
+    def __init__(self, max_count: int, message: str = None, **kwargs):
+        _message = message or self.message.format(max=max_count)
+        super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, self.code, _message, **kwargs)
+
+
+class PageSizeTooLargeException(InternalBaseException):
+    code = "error_page_size_too_large"
+    message = "page_size must be at most {max}"
+
+    def __init__(self, max_page_size: int, message: str = None, **kwargs):
+        _message = message or self.message.format(max=max_page_size)
+        super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, self.code, _message, **kwargs)

@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import warnings
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from ... import errors
@@ -113,21 +114,29 @@ class SnapshotMixin:
             probe_remote=True, is_env_optional=is_env_optional,
         )
         manifest = cap.manifest
-        n_dropped = getattr(self._client, "dropped_writes", 0)
+        code_bytes = None
+        if strict is True or (strict is None and not self._client.fail_open):
+            # The bytes before the record: its route pins env_ref, so a failed upload raises before any pin, as
+            # the old flow's PATCH came after the upload (review of #6875, strict pin before upload).
+            code_bytes = self._upload_pending_code(
+                manifest, cwd, upload=upload, max_upload_bytes=max_upload_bytes, strict=strict
+            )
+        n_dropped = get_thread_drop_count()  # after the upload: a write it dropped is not the record (#6939 L2)
         exec_rec, is_old_way = self._send_execution_record(cap.body, is_strict=strict)
         content_hash = exec_rec.get("content_hash") if exec_rec else None
         # Neither sent nor queued: the outbox refused the record (a full disk, below its floor; fix round 1, I2).
-        is_record_dropped = exec_rec is None and getattr(self._client, "dropped_writes", 0) > n_dropped
+        # This thread's drops only: another thread's dropped metric is not this record (L3).
+        is_record_dropped = exec_rec is None and get_thread_drop_count() > n_dropped
 
         # Store the bytes git cannot supply. Runs BEFORE the code-snapshot
         # artifact is written, so its meta records the real outcome rather than
         # a promise: `pending_upload` in that meta means those bytes are gone,
         # and it must never say 0 because an upload was merely attempted.
-        if exec_rec is None:
+        if code_bytes is None and exec_rec is None:
             # The record waits in the outbox (T9.11): the bytes take the open's queued path too, one
             # archive staged now, never a live upload that could fail while Probe is down.
             code_bytes = self._stage_pending_code(manifest, cwd, should_upload=upload, max_upload_bytes=max_upload_bytes)
-        else:
+        elif code_bytes is None:
             code_bytes = self._upload_pending_code(
                 manifest, cwd, upload=upload, max_upload_bytes=max_upload_bytes, strict=strict
             )
@@ -262,7 +271,10 @@ class SnapshotMixin:
         return SimpleNamespace(
             git=git, git_error=git_error, manifest=manifest, deps=deps,
             env_provenance=env_provenance, lockfiles=lockfiles,
-            body=record.model_dump(mode="json", exclude_none=True),
+            # When it was captured, never hashed: the server never pins it over a record captured later (from
+            # another machine, whose outbox orders only its own writes; review of #6875).
+            body={**record.model_dump(mode="json", exclude_none=True),
+                  "recorded_at": datetime.now(timezone.utc).isoformat()},
         )
 
     def _send_execution_record(self, body: dict, *, is_strict: bool | None) -> tuple[dict | None, bool]:
@@ -279,7 +291,8 @@ class SnapshotMixin:
         if is_supported is False:
             return send_record_old_way(client, body), True
         should_raise = is_strict is True or (is_strict is None and not client.fail_open)
-        is_record_queued = has_queued_record(client, self.id)
+        # Strict scans an outbox of any size: the cap's "yes" would drain the whole lane for nothing (L1).
+        is_record_queued = has_queued_record(client, self.id, should_scan_any_size=should_raise)
         if is_record_queued and should_raise:
             client.flush(run_ref=self.id)
             if has_queued_record(client, self.id, should_scan_any_size=True):
@@ -578,6 +591,7 @@ class SnapshotMixin:
 
 from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_queue import PendingSnapshot  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.notices import get_thread_drop_count  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.record_route import ask_record_route, has_queued_record, send_record_old_way  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.code_upload import CODE_STORAGE_ARCHIVE, CODE_STORAGE_ARTIFACTS, _warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first
 

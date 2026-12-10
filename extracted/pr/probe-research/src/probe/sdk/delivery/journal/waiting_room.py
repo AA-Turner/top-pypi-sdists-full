@@ -107,10 +107,13 @@ class WaitingRoomMixin:
 
     def waiting(self, *, run_ref: str | None = None, producer_id: object = ANY_PRODUCER) -> list[str]:
         """Op ids still in the waiting room (queued, or promoted halfway), in
-        the order they were queued; ``producer_id``: only those that producer queued."""
+        the order they were queued; ``run_ref``: those of that run, its id in any spelling, and every unreadable one;
+        ``producer_id``: only those that producer queued."""
+        from probe.sdk.routes import is_same_run
+
         found = [
             op_id for _, op_id, ref, readable, _ in self._waiting_items()
-            if run_ref is None or ref == run_ref or not readable
+            if run_ref is None or not readable or is_same_run(ref, run_ref)
         ]
         if producer_id is ANY_PRODUCER:
             return found

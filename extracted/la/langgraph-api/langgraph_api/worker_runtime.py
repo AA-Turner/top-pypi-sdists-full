@@ -20,16 +20,16 @@ from langgraph_api.config import (
 from langgraph_api.drain import GraphDrained, ServerRunControl, new_run_control
 from langgraph_api.event_streaming.constants import EVENT_STREAMING_V2_CONFIG_KEY
 from langgraph_api.feature_flags import (
-    IS_POSTGRES_OR_GRPC_BACKEND,
     PREFER_GRPC_CHECKPOINTER,
 )
 from langgraph_api.graph import restore_dd_trace_context
+from langgraph_api.grpc.ops.runs import GrpcRetryableException
 from langgraph_api.otel_context import restore_otel_trace_context
+from langgraph_api.runtime.retry import RETRIABLE_EXCEPTIONS
 from langgraph_api.state import patch_interrupt, state_snapshot_to_thread_state
 from langgraph_api.stream import astream_state
 from langgraph_api.utils import with_user
 from langgraph_runtime.database import connect
-from langgraph_runtime.retry import RETRIABLE_EXCEPTIONS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
@@ -41,14 +41,7 @@ if TYPE_CHECKING:
 
 logger = structlog.stdlib.get_logger(__name__)
 
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops.runs import GrpcRetryableException
-
-    GRPC_RETRIABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (
-        GrpcRetryableException,
-    )
-else:
-    GRPC_RETRIABLE_EXCEPTIONS = ()
+GRPC_RETRIABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (GrpcRetryableException,)
 
 ALL_RETRIABLE_EXCEPTIONS = (
     asyncio.CancelledError,
@@ -105,14 +98,12 @@ class RunCheckpointTracker:
             return
         for task in self.checkpoint["tasks"]:
             if task["id"] == task_result["id"]:
+                interrupts = task.get("interrupts", [])
+                task.update(task_result)
                 if task_result.get("error") is not None:
                     # A failed attempt reports no interrupts, but langgraph still
                     # lists the task's interrupt until the task finishes.
-                    task_result = {
-                        **task_result,
-                        "interrupts": task.get("interrupts", []),
-                    }
-                task.update(task_result)
+                    task["interrupts"] = interrupts
                 break
 
 
@@ -159,10 +150,7 @@ async def fetch_missing_checkpoint(
 ) -> CheckpointPayload | None:
     if checkpoint is not None or temporary:
         return checkpoint
-    if IS_POSTGRES_OR_GRPC_BACKEND:
-        from langgraph_api.grpc.ops import Threads  # noqa: PLC0415
-    else:
-        from langgraph_runtime.ops import Threads  # noqa: PLC0415
+    from langgraph_api.grpc.ops import Threads  # noqa: PLC0415
 
     # A forked run's config still pins the checkpoint it started from. Drop the
     # pin so the read returns the state the run left behind; ``checkpoint_ns``
@@ -217,8 +205,7 @@ async def resumes_strictly(run: Run, attempt: int) -> bool:
     it. An earlier claim counted by an older server leaves this one at attempt
     1, so a run that already wrote the thread's latest checkpoint is a retry too.
     A run that cancels runs in flight (`interrupt` or `rollback`) arrives without
-    the flag: `Create` in the Go core and `Runs.put` in the in-memory runtime
-    clear it.
+    the flag: `Create` in the Go core clears it.
     """
     kwargs = run["kwargs"]
     if not kwargs.get("strict_resume") or attempt != 1:

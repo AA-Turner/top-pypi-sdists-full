@@ -25,6 +25,13 @@ from typing import Dict
 client_missing_msg = """No client was passed to this function. The default admin client will be used, but this is deprecated and will be removed soon.
 Please create a client using octostar.client.make_client() and run the function via client.execute()."""
 
+deprecated_msg = """DELETE /api/v1/entities/delete is deprecated and will be removed. Call the v2 routes instead:
+DELETE /api/v2/entities/{os_workspace}/_records for records, with body {"ids": [...]} (up to 10,000, one workspace
+per call; without it the route deletes every record of the workspace; one id that is not a live record fails the
+whole call), POST /api/v2/files/delete for files and folders,
+DELETE /api/v2/workspaces/{os_workspace} for a workspace. They answer 202 and run a job (files/delete: one per
+workspace, in jobs[]); poll GET /api/v1/tasks/status/{tracking_id} if you need the delete to be done."""
+
 
 def _get_kwargs(
     *,
@@ -33,6 +40,7 @@ def _get_kwargs(
     recurse: Union[Unset, None, bool] = False,
     accept: Union[Unset, str] = "application/json",
 ) -> Dict[str, Any]:
+    warn(deprecated_msg, FutureWarning, stacklevel=2)
     if not client:
         warn(client_missing_msg, FutureWarning, stacklevel=2)
         client = get_default_client()

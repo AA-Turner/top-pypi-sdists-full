@@ -47,7 +47,9 @@ class ImportWorkloadResponse(object):
         'cloud_provider': 'str',
         'customer_storage_bucket_name': 'str',
         'customer_storage_bucket_region': 'str',
-        'observability_config': 'ObservabilityConfig',
+        'observability_config': 'object',
+        'workload_identity': 'object',
+        'customer_storage': 'object',
         'ssh_public_key': 'str',
         'username': 'str',
         'service_id': 'str'
@@ -69,12 +71,14 @@ class ImportWorkloadResponse(object):
         'customer_storage_bucket_name': 'customer_storage_bucket_name',
         'customer_storage_bucket_region': 'customer_storage_bucket_region',
         'observability_config': 'observability_config',
+        'workload_identity': 'workload_identity',
+        'customer_storage': 'customer_storage',
         'ssh_public_key': 'ssh_public_key',
         'username': 'username',
         'service_id': 'service_id'
     }
 
-    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, bucket_log_prefix=None, cloud_id=None, organization_id=None, organization_public_identifier=None, project_id=None, project_name=None, cloud_provider=None, customer_storage_bucket_name=None, customer_storage_bucket_region=None, observability_config=None, ssh_public_key=None, username=None, service_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, bucket_log_prefix=None, cloud_id=None, organization_id=None, organization_public_identifier=None, project_id=None, project_name=None, cloud_provider=None, customer_storage_bucket_name=None, customer_storage_bucket_region=None, observability_config=None, workload_identity=None, customer_storage=None, ssh_public_key=None, username=None, service_id=None, local_vars_configuration=None):  # noqa: E501
         """ImportWorkloadResponse - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -95,6 +99,8 @@ class ImportWorkloadResponse(object):
         self._customer_storage_bucket_name = None
         self._customer_storage_bucket_region = None
         self._observability_config = None
+        self._workload_identity = None
+        self._customer_storage = None
         self._ssh_public_key = None
         self._username = None
         self._service_id = None
@@ -120,6 +126,8 @@ class ImportWorkloadResponse(object):
             self.customer_storage_bucket_region = customer_storage_bucket_region
         if observability_config is not None:
             self.observability_config = observability_config
+        self.workload_identity = workload_identity
+        self.customer_storage = customer_storage
         if ssh_public_key is not None:
             self.ssh_public_key = ssh_public_key
         if username is not None:
@@ -451,9 +459,10 @@ class ImportWorkloadResponse(object):
     def observability_config(self):
         """Gets the observability_config of this ImportWorkloadResponse.  # noqa: E501
 
+        kubernetes_cloud_provider.ObservabilityConfig as proto JSON.  # noqa: E501
 
         :return: The observability_config of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: ObservabilityConfig
+        :rtype: object
         """
         return self._observability_config
 
@@ -461,12 +470,63 @@ class ImportWorkloadResponse(object):
     def observability_config(self, observability_config):
         """Sets the observability_config of this ImportWorkloadResponse.
 
+        kubernetes_cloud_provider.ObservabilityConfig as proto JSON.  # noqa: E501
 
         :param observability_config: The observability_config of this ImportWorkloadResponse.  # noqa: E501
-        :type: ObservabilityConfig
+        :type: object
         """
 
         self._observability_config = observability_config
+
+    @property
+    def workload_identity(self):
+        """Gets the workload_identity of this ImportWorkloadResponse.  # noqa: E501
+
+        kubernetes_cloud_provider.WorkloadIdentity as proto JSON.  # noqa: E501
+
+        :return: The workload_identity of this ImportWorkloadResponse.  # noqa: E501
+        :rtype: object
+        """
+        return self._workload_identity
+
+    @workload_identity.setter
+    def workload_identity(self, workload_identity):
+        """Sets the workload_identity of this ImportWorkloadResponse.
+
+        kubernetes_cloud_provider.WorkloadIdentity as proto JSON.  # noqa: E501
+
+        :param workload_identity: The workload_identity of this ImportWorkloadResponse.  # noqa: E501
+        :type: object
+        """
+        if self.local_vars_configuration.client_side_validation and workload_identity is None:  # noqa: E501
+            raise ValueError("Invalid value for `workload_identity`, must not be `None`")  # noqa: E501
+
+        self._workload_identity = workload_identity
+
+    @property
+    def customer_storage(self):
+        """Gets the customer_storage of this ImportWorkloadResponse.  # noqa: E501
+
+        kubernetes_cloud_provider.CustomerStorage as proto JSON.  # noqa: E501
+
+        :return: The customer_storage of this ImportWorkloadResponse.  # noqa: E501
+        :rtype: object
+        """
+        return self._customer_storage
+
+    @customer_storage.setter
+    def customer_storage(self, customer_storage):
+        """Sets the customer_storage of this ImportWorkloadResponse.
+
+        kubernetes_cloud_provider.CustomerStorage as proto JSON.  # noqa: E501
+
+        :param customer_storage: The customer_storage of this ImportWorkloadResponse.  # noqa: E501
+        :type: object
+        """
+        if self.local_vars_configuration.client_side_validation and customer_storage is None:  # noqa: E501
+            raise ValueError("Invalid value for `customer_storage`, must not be `None`")  # noqa: E501
+
+        self._customer_storage = customer_storage
 
     @property
     def ssh_public_key(self):

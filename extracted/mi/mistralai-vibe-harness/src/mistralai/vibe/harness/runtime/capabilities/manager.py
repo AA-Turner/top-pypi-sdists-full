@@ -226,9 +226,6 @@ class CapabilityManager:
         )
         skill_snapshot = prepared_skills.snapshot
         core_skills = [*base_config.capabilities.skills, *skill_definitions(skill_snapshot)]
-        skill_fingerprint = (
-            core_protocol.skill_catalog_fingerprint(core_skills) if core_skills else None
-        )
         model_visible_tools = [*configuration.provided_tools, *prepared_mcp.model_visible_tools]
         all_core_tools = keeping_stored_tools_taking_objects(
             _build_core_tool_groups(
@@ -244,6 +241,12 @@ class CapabilityManager:
         core_plugins = _build_core_plugins(
             configuration,
             {group.name: group for group in all_core_tools if group.name in plugin_names},
+        )
+        catalog_skills = core_protocol.catalog_skills(
+            core_skills, [*base_config.plugins, *core_plugins]
+        )
+        skill_fingerprint = (
+            core_protocol.skill_catalog_fingerprint(catalog_skills) if catalog_skills else None
         )
         capabilities_without_hooks = base_config.capabilities.model_copy(
             update={

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +32,7 @@ from sqlbuild.adapter.contract.classes.base_adapter import (
     _render_typed_value_list,
     _validate_rectangular_typed_array,
 )
+from sqlbuild.adapter.contract.classes.comment_on import CommentOnMixin
 from sqlbuild.adapter.contract.classes.consumption import ConsumptionMixin
 from sqlbuild.adapter.contract.classes.historical_check_snapshot_sql import (
     HistoricalCheckSnapshotSql,
@@ -52,7 +54,7 @@ from sqlbuild.adapter.contract.constants import (
     DIFF_RIGHT_SIDE,
     QUALIFIED_NAME_SEPARATOR,
 )
-from sqlbuild.adapter.contract.exceptions import AdapterUserError
+from sqlbuild.adapter.contract.exceptions import AdapterUserError, RunStatementsUnconfirmedError
 from sqlbuild.adapter.contract.main.estimates_by_name import estimates_by_name
 from sqlbuild.adapter.contract.main.information_schema_columns_sql import (
     information_schema_columns_sql,
@@ -84,6 +86,7 @@ from sqlbuild.adapter.contract.models import (
     RowDiffSampling,
     RowDiffTolerance,
     RowDiffTolerances,
+    RunStatementsCancellation,
     SchemaDiffResult,
     SnapshotChangeTarget,
     SnapshotSqlDialect,
@@ -120,7 +123,16 @@ from sqlbuild.adapters.postgres._helpers.grants import (
 from sqlbuild.adapters.postgres._helpers.view_rebind import render_postgres_view_rebind
 from sqlbuild.adapters.postgres.classes.postgres_connection import _PostgresConnection
 from sqlbuild.adapters.postgres.constants import (
+    APPLICATION_NAME_BYTES,
+    APPLICATION_NAME_KEY,
+    APPLICATION_NAME_VARIABLE,
+    CANCEL_BACKEND_SQL,
+    CONNINFO_KEY,
+    HIDDEN_BACKENDS_MESSAGE,
     ROW_COUNT_RELATION_KINDS,
+    RUN_BACKENDS_SQL,
+    RUN_SESSION_PREFIX,
+    RUNNING_BACKEND_STATE,
     TABLE_FUNCTION_RETURN_TYPE,
     TEMPORARY_TEST_FUNCTIONS_KEY,
 )
@@ -129,12 +141,14 @@ from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.runtime.execution_limits.main.execution_deadlines_suspended import (
     execution_deadlines_suspended,
 )
+from sqlbuild.runtime.query_tags.main.session_name import session_name
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
 _LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.postgres")
 
 
 class PostgresAdapter(
+    CommentOnMixin,
     MicrobatchMixin,
     ConsumptionMixin,
     ObservationsMixin,
@@ -202,6 +216,40 @@ class PostgresAdapter(
 
         connection.raw_connection.cancel_safe()
         return True
+
+    def cancel_run_statements(
+        self,
+        *,
+        connection: Any,
+        run_id: str,
+        principal: str | None,
+        untagged_statements: int,
+    ) -> RunStatementsCancellation:
+        """Cancel the run's active backends, named by the application_name its sessions carry."""
+
+        del principal
+        tag: str = f"{RUN_SESSION_PREFIX}{run_id}"
+        return self._stop_run_statements(
+            untagged_statements=untagged_statements,
+            run_id=run_id,
+            statements="Postgres statements",
+            list_running=lambda: self._run_backends(connection=connection, tag=tag),
+            cancel=lambda pid: self._cancel_backend(connection=connection, pid=pid),
+        )
+
+    def _run_backends(self, *, connection: Any, tag: str) -> tuple[int, ...]:
+        rows: tuple[tuple[object, ...], ...] = self.query(
+            connection=connection,
+            sql=RUN_BACKENDS_SQL.format(tag=tag, suffix_length=len(tag) + 1),
+            limit=None,
+        ).rows
+        hidden: int = sum(1 for _, state in rows if state is None)
+        if hidden:
+            raise RunStatementsUnconfirmedError(HIDDEN_BACKENDS_MESSAGE.format(count=hidden))
+        return tuple(int(str(pid)) for pid, state in rows if state == RUNNING_BACKEND_STATE)
+
+    def _cancel_backend(self, *, connection: Any, pid: int) -> None:
+        _ = self.query(connection=connection, sql=CANCEL_BACKEND_SQL.format(pid=pid), limit=None)
 
     def lists_relations_authoritatively(self, *, database: str | None, schema: str) -> bool:
         """Return whether ``list_relations`` reports every relation in this scope."""
@@ -2197,9 +2245,23 @@ class PostgresAdapter(
                 code="A401",
             ) from error
 
+        from psycopg.conninfo import conninfo_to_dict
+
         connect_config: dict[str, Any] = dict(config)
         self.temporary_test_functions = bool(
             connect_config.pop(TEMPORARY_TEST_FUNCTIONS_KEY, self.temporary_test_functions)
+        )
+        connect_config[APPLICATION_NAME_KEY] = session_name(
+            user_name=str(
+                connect_config.get(APPLICATION_NAME_KEY)
+                or conninfo_to_dict(str(connect_config.get(CONNINFO_KEY) or "")).get(
+                    APPLICATION_NAME_KEY
+                )
+                or os.environ.get(APPLICATION_NAME_VARIABLE)
+                or ""
+            )
+            or None,
+            limit=APPLICATION_NAME_BYTES,
         )
         raw_connection: Any = psycopg.connect(**connect_config, autocommit=True)
         return _PostgresConnection(raw_connection)

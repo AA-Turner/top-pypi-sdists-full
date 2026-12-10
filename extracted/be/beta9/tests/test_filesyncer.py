@@ -1,10 +1,18 @@
+import hashlib
 import os
 import tempfile
 import time
 import zipfile
 from pathlib import Path
+from queue import Queue
+from threading import Event
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+
+from watchdog.events import FileCreatedEvent, FileMovedEvent
+
+from beta9.abstractions.base.container import Container
 
 from beta9.abstractions.image import Image, dockerignore_patterns
 from beta9.clients.gateway import (
@@ -14,15 +22,18 @@ from beta9.clients.gateway import (
     CreateObjectResponse,
     HeadObjectResponse,
     ObjectUploadPart,
+    SyncContainerWorkspaceOperation,
 )
 from beta9.sync import (
     TIMESTAMP_TICK_NS,
     FileSyncer,
     FileSyncResult,
+    SyncEventHandler,
     _Manifest,
     _ManifestEntry,
     _SyncCache,
     ignore_file_name,
+    is_sdk_credential_file,
 )
 
 
@@ -102,6 +113,7 @@ class TestIncrementalSync(TestCase):
         (self.root / "main.py").write_text("print(1)\n")
         self.cache_dir = Path(self.tmp.name) / "cache"
         self.puts = []
+        self.archives = []
 
         self.part_bodies = {}
         self.part_attempts = {}
@@ -120,7 +132,9 @@ class TestIncrementalSync(TestCase):
                 self.part_bodies[url] = data
                 resp.headers = {"ETag": f'"etag-{len(self.part_bodies)}"'}
                 return resp
-            names = sorted(zipfile.ZipFile(data.name).namelist())
+            with zipfile.ZipFile(data.name) as archive:
+                names = sorted(archive.namelist())
+                self.archives.append({name: archive.read(name) for name in names})
             self.puts.append((url, names))
             return resp
 
@@ -191,6 +205,274 @@ class TestIncrementalSync(TestCase):
             FileSyncer(_FakeGateway(), root_dir=str(self.root)).sync(ignore_patterns=[])
 
         self.assertEqual(self.puts[0][1], ["main.py"])
+
+    def _write_sdk_profile(self, path):
+        path.write_text(
+            "[synthetic-context]\n"
+            "token = synthetic-sdk-upload-guard-token\n"
+            "gateway_host = gateway.example.test\n"
+            "gateway_port = 443\n"
+        )
+
+    def _credential_settings(self, configured=None):
+        return patch(
+            "beta9.sync.get_settings",
+            return_value=SimpleNamespace(
+                name="Beam", config_path=configured or self.root / "sdk-auth.private"
+            ),
+        )
+
+    def test_sdk_credentials_and_aliases_are_absent_from_full_archive(self):
+        configured = self.root / "sdk-auth.private"
+        configured.write_bytes(b"opaque-sdk-credential-fixture")
+        (self.root / "credential-alias.txt").symlink_to(configured)
+        os.link(configured, self.root / "credential-hardlink.txt")
+        for name in ("config.ini", "config.backup.ini", "renamed-settings.txt"):
+            self._write_sdk_profile(self.root / name)
+        (self.root / "app.ini").write_text("[app]\ntoken = application-token\nport = 8000\n")
+        (self.root / ".env").write_text("AUTH_TOKEN=application-runtime-token\n")
+        with self._credential_settings(configured):
+            result = FileSyncer(_FakeGateway(), root_dir=str(self.root)).sync(
+                include_patterns=["**"], ignore_patterns=["!config.ini", "!sdk-auth.private"]
+            )
+        self.assertTrue(result.success)
+        names = self.puts[0][1]
+        for name in (
+            "sdk-auth.private",
+            "credential-alias.txt",
+            "credential-hardlink.txt",
+            "config.ini",
+            "config.backup.ini",
+            "renamed-settings.txt",
+        ):
+            self.assertNotIn(name, names)
+        self.assertIn("app.ini", names)
+        self.assertIn(".env", names)
+        self.assertEqual(self.archives[0][".env"], b"AUTH_TOKEN=application-runtime-token\n")
+        for contents in self.archives[0].values():
+            self.assertNotIn(b"synthetic-sdk-upload-guard-token", contents)
+            self.assertNotIn(b"opaque-sdk-credential-fixture", contents)
+
+    def test_sdk_guard_preserves_benign_ini_profiles(self):
+        benign = {
+            "empty-token.ini": "[app]\ntoken =\ngateway_host = app.example.test\ngateway_port = 443\n",
+            "split-sections.ini": "[auth]\ntoken = app-token\n[server]\ngateway_host = app.example.test\ngateway_port = 443\n",
+            "app.ini": "[app]\ntoken = app-token\nport = 8000\n",
+        }
+        for name, contents in benign.items():
+            (self.root / name).write_text(contents)
+        with self._credential_settings():
+            self.assertTrue(self._sync(_FakeGateway()).success)
+        for name, contents in benign.items():
+            self.assertEqual(self.archives[0][name], contents.encode())
+
+    def test_delta_removes_credential_entries_from_legacy_manifest(self):
+        gw = _FakeGateway()
+        with self._credential_settings():
+            self.assertTrue(self._sync(gw).success)
+            copied = self.root / "config.backup.ini"
+            self._write_sdk_profile(copied)
+            st = copied.stat()
+            cache = _SyncCache.load(self.root, [])
+            cache.manifest.entries[copied.name] = _ManifestEntry(
+                st.st_size, st.st_mtime_ns, hashlib.sha256(copied.read_bytes()).hexdigest(), 0o644
+            )
+            cache.save("legacy-object-with-credential", cache.manifest)
+            self.assertTrue(self._sync(gw).success)
+        self.assertEqual(gw.deltas[0].base_object_id, "legacy-object-with-credential")
+        self.assertIn("config.backup.ini", gw.commits[0].removed_paths)
+        self.assertNotIn("config.backup.ini", self.puts[-1][1])
+
+    def test_delta_removes_application_file_replaced_with_sdk_profile(self):
+        path = self.root / "settings.ini"
+        path.write_text("[app]\nport = 8000\n")
+        gw = _FakeGateway()
+        with self._credential_settings():
+            self.assertTrue(self._sync(gw).success)
+            self._write_sdk_profile(path)
+            self.assertTrue(self._sync(gw).success)
+        self.assertIn(path.name, gw.commits[0].removed_paths)
+        self.assertNotIn(path.name, self.puts[-1][1])
+        for archive in self.archives:
+            for data in archive.values():
+                self.assertNotIn(b"synthetic-sdk-upload-guard-token", data)
+
+    def test_dockerfile_context_cannot_reinclude_sdk_credentials(self):
+        dockerfile = self.root / "Dockerfile"
+        dockerfile.write_text("FROM scratch\nCOPY . /\n")
+        self._write_sdk_profile(self.root / "config.ini")
+        (self.root / "app.ini").write_text("[app]\nport = 8000\n")
+        (self.root / ".dockerignore").write_text("*\n!config.ini\n!app.ini\n")
+        image = Image.from_dockerfile(str(dockerfile))
+        image.gateway_stub = _FakeGateway()
+        with self._credential_settings():
+            image.sync_files(str(self.root))
+        self.assertEqual(self.puts[0][1], ["app.ini"])
+        self.assertTrue(image.build_ctx_object)
+
+    def test_credential_change_before_archive_aborts_without_upload(self):
+        path = self.root / "config.ini"
+        path.write_text("[app]\nport = 8000\n")
+        original = FileSyncer._write_archive
+
+        def changed_before_archive(syncer, paths):
+            self._write_sdk_profile(path)
+            return original(syncer, paths)
+
+        gw = _FakeGateway()
+        with self._credential_settings(), patch.object(
+            FileSyncer, "_write_archive", autospec=True, side_effect=changed_before_archive
+        ):
+            result = self._sync(gw)
+        self.assertFalse(result.success)
+        self.assertEqual(gw.created, [])
+        self.assertEqual(self.puts, [])
+
+    def test_live_sdk_write_and_move_emit_only_deletions(self):
+        copied = self.root / "config.backup.ini"
+        self._write_sdk_profile(copied)
+        queue = Queue()
+        handler = SyncEventHandler(queue)
+        with self._credential_settings():
+            handler.on_created(FileCreatedEvent(str(copied)))
+            self.assertEqual(
+                queue.get_nowait(), (SyncContainerWorkspaceOperation.DELETE, str(copied), None)
+            )
+            renamed = self.root / "renamed.txt"
+            copied.rename(renamed)
+            handler.on_moved(FileMovedEvent(str(copied), str(renamed)))
+            self.assertEqual(
+                queue.get_nowait(), (SyncContainerWorkspaceOperation.DELETE, str(copied), None)
+            )
+            self.assertEqual(
+                queue.get_nowait(), (SyncContainerWorkspaceOperation.DELETE, str(renamed), None)
+            )
+        self.assertTrue(queue.empty())
+
+    def test_live_benign_write_and_move_remain_supported(self):
+        old = self.root / "app.ini"
+        old.write_text("[app]\nport = 8000\n")
+        queue = Queue()
+        handler = SyncEventHandler(queue)
+        with self._credential_settings():
+            handler.on_created(FileCreatedEvent(str(old)))
+            self.assertEqual(
+                queue.get_nowait(), (SyncContainerWorkspaceOperation.WRITE, str(old), None)
+            )
+            new = self.root / "moved.ini"
+            old.rename(new)
+            handler.on_moved(FileMovedEvent(str(old), str(new)))
+            self.assertEqual(
+                queue.get_nowait(), (SyncContainerWorkspaceOperation.MOVED, str(old), str(new))
+            )
+
+    def test_live_write_rechecks_the_bytes_after_event_queueing(self):
+        path = self.root / "settings.ini"
+        path.write_text("[app]\nport = 8000\n")
+        observer = MagicMock()
+        captured = {}
+        observer.schedule.side_effect = lambda handler, *a, **k: captured.update(handler=handler)
+
+        def queue_then_change():
+            captured["handler"].on_created(FileCreatedEvent(str(path)))
+            self._write_sdk_profile(path)
+
+        observer.start.side_effect = queue_then_change
+        stopped = Event()
+        container = object.__new__(Container)
+        with self._credential_settings(), patch(
+            "beta9.abstractions.base.container.Observer", return_value=observer
+        ), patch(
+            "beta9.abstractions.base.container._credential_safe_sync_events",
+            side_effect=lambda op, path, new_path, directory: [(op, path, new_path)],
+        ):
+            stream = container._sync_dir_to_workspace(
+                dir=str(self.root), container_id="fixture-container", stopped=stopped
+            )
+            try:
+                request = next(stream).sync_container_workspace
+                self.assertEqual(request.op, SyncContainerWorkspaceOperation.DELETE)
+                self.assertEqual(request.data, b"")
+            finally:
+                stopped.set()
+                stream.close()
+        observer.stop.assert_called_once()
+
+    def test_live_move_from_configured_path_excludes_opaque_credentials(self):
+        configured = self.root / "sdk-auth.private"
+        configured.write_bytes(b"opaque-sdk-credential-fixture")
+        destination = self.root / "renamed.txt"
+        configured.rename(destination)
+        queue = Queue()
+        with self._credential_settings(configured):
+            SyncEventHandler(queue).on_moved(FileMovedEvent(str(configured), str(destination)))
+        self.assertEqual(
+            queue.get_nowait(), (SyncContainerWorkspaceOperation.DELETE, str(configured), None)
+        )
+        self.assertEqual(
+            queue.get_nowait(), (SyncContainerWorkspaceOperation.DELETE, str(destination), None)
+        )
+        self.assertTrue(queue.empty())
+
+    def test_small_archive_file_uses_only_the_checked_snapshot(self):
+        path = self.root / "settings.ini"
+        original_data = "[app]\nport = 8000\n"
+        path.write_text(original_data)
+        original_info = zipfile.ZipInfo.from_file
+
+        def changed_after_snapshot(filename, *args, **kwargs):
+            if Path(filename) == path:
+                self._write_sdk_profile(path)
+            return original_info(filename, *args, **kwargs)
+
+        with self._credential_settings(), patch.object(
+            zipfile.ZipInfo, "from_file", side_effect=changed_after_snapshot
+        ):
+            self.assertTrue(self._sync(_FakeGateway()).success)
+        self.assertEqual(self.archives[0][path.name], original_data.encode())
+        for value in self.archives[0].values():
+            self.assertNotIn(b"synthetic-sdk-upload-guard-token", value)
+
+    def test_live_move_rechecks_the_destination_after_event_queueing(self):
+        source = self.root / "old.ini"
+        destination = self.root / "new.ini"
+        destination.write_text("[app]\nport = 8000\n")
+        observer = MagicMock()
+        captured = {}
+        observer.schedule.side_effect = lambda handler, *a, **k: captured.update(handler=handler)
+
+        def queue_then_change():
+            captured["handler"].on_moved(FileMovedEvent(str(source), str(destination)))
+            self._write_sdk_profile(destination)
+
+        observer.start.side_effect = queue_then_change
+        stopped = Event()
+        with self._credential_settings(), patch(
+            "beta9.abstractions.base.container.Observer", return_value=observer
+        ):
+            stream = object.__new__(Container)._sync_dir_to_workspace(
+                dir=str(self.root), container_id="fixture-container", stopped=stopped
+            )
+            try:
+                requests = [next(stream).sync_container_workspace for _ in range(2)]
+                self.assertEqual(
+                    [r.op for r in requests], [SyncContainerWorkspaceOperation.DELETE] * 2
+                )
+                self.assertEqual([r.path for r in requests], [source.name, destination.name])
+                self.assertTrue(all(r.data == b"" and not r.new_path for r in requests))
+            finally:
+                stopped.set()
+                stream.close()
+
+    def test_open_file_identity_protects_replaced_alias(self):
+        configured = self.root / "sdk-auth.private"
+        configured.write_bytes(b"opaque-fixture")
+        with self._credential_settings(configured):
+            self.assertTrue(
+                is_sdk_credential_file(
+                    str(self.root / "now-benign-alias.txt"), b"opaque-fixture", configured.stat()
+                )
+            )
 
     def test_manifest_hash_depends_on_content_path_and_mode(self):
         a = _Manifest({"x": _ManifestEntry(1, 1, "h1", 0o644)})

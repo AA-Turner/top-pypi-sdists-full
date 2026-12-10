@@ -44,7 +44,7 @@ from chalk.features._encoding.protobuf import (
     convert_proto_message_type_to_pyarrow_type,
     serialize_message_file_descriptor,
 )
-from chalk.features._encoding.pyarrow import rich_to_pyarrow
+from chalk.features._encoding.pyarrow import UnsupportedDecimalDTypeError, rich_to_pyarrow
 from chalk.parsed.materialized_feature_selection import materialized_feature_names
 
 TRich = TypeVar("TRich")
@@ -192,8 +192,22 @@ class ToProtoConverter:
     def _convert_stream_source(source: StreamSource) -> sources_pb.StreamSource:
         options: Dict[str, TJSON] = source.config_to_dict()
         options.pop("name", None)  # Name is stored separately
+        written = source._written_option_names()  # pyright: ignore[reportPrivateUsage]
+        if written is not None:
+            # Unwritten options are left to the reader, which fills them from the source's integration
+            # variables and the same defaults; an engine that predates `options_mode` does the same.
+            options = {k: v for k, v in options.items() if k in written}
         options_proto = {k: value_to_proto(v) for k, v in options.items()}
-        return sources_pb.StreamSource(source_type=source.streaming_type, name=source.name, options=options_proto)
+        return sources_pb.StreamSource(
+            source_type=source.streaming_type,
+            name=source.name,
+            options=options_proto,
+            options_mode=(
+                sources_pb.STREAM_SOURCE_OPTIONS_MODE_UNSPECIFIED
+                if written is None
+                else sources_pb.STREAM_SOURCE_OPTIONS_MODE_WRITTEN
+            ),
+        )
 
     @staticmethod
     def _convert_named_query(source: NamedQuery) -> pb.NamedQuery:
@@ -1316,6 +1330,9 @@ class ToProtoConverter:
     def convert_feature(o: Feature) -> pb.FeatureType:
         try:
             return ToProtoConverter._convert_feature(o)
+        except UnsupportedDecimalDTypeError as e:
+            # The CLI displays the export exception without its chained causes.
+            raise UnsupportedDecimalDTypeError(e.dtype, o.fqn) from e
         except Exception as e:
             raise RuntimeError(f"Error converting feature '{o.namespace}.{o.name}'") from e
 

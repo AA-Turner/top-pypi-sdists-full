@@ -6,8 +6,8 @@ that ``POST /api/v1/org/credentials`` takes: a ``preset``, an ``api_base`` and, 
 ``protocols``. The CLI and the Client both call it, so the two surfaces ask for the
 same things and send the same body.
 
-Serve holds the preset table (``credentialPresets`` in
-``serve/internal/web/credentials_lm.go``) and fills each preset's endpoint and
+Serve holds the preset table (``presets`` in
+``serve/internal/credentials/lm.go``) and fills each preset's endpoint and
 protocols. This module copies only each type's name, its label and its endpoint's
 host, for two jobs: to know which names are types, and to name the provider of a
 listed endpoint. ``tests/test_provider_types.py`` holds the copy to serve's table.

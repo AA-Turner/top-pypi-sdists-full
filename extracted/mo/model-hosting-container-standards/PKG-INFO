@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: model-hosting-container-standards
-Version: 0.1.16
+Version: 0.1.17
 Summary: Python toolkit for standardized model hosting container implementations with Amazon SageMaker integration
 License: Apache-2.0
 Author: Amazon Web Services
@@ -12,6 +12,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: fastapi
 Requires-Dist: httpx
 Requires-Dist: jmespath

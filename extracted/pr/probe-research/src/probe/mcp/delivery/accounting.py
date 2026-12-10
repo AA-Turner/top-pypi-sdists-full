@@ -11,11 +11,15 @@ import logging
 import os
 import queue
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Literal
+
+from pydantic import ValidationError as PydanticValidationError
 
 from ...foundation.request_identity.request_identity import CLIENT_KIND_HEADER, CLIENT_VERSION_HEADER
 from ...shared.reads.search_contract import EntityType
@@ -30,8 +34,9 @@ from ...sdk.agent_session import (
     HIDE_SESSION_WORK_HEADER,
     valid_session_id,
 )
+from ...sdk import errors
 from ...sdk.delivery.transport.headers import queued_session_scope
-from ...foundation.token_budget.token_budget import MAX_TOKENS, MIN_TOKENS
+from ...foundation.token_budget.token_budget import MAX_TOKENS, MIN_TOKENS, InvalidBudget
 
 _logger = logging.getLogger("probe.mcp.accounting")  # the old module's name (agent:17)  restructure-guard-ok: a logger name, not an import
 
@@ -234,6 +239,8 @@ def begin_request(
         "tool": None,
         "view": None,
         "response_bytes": 0,
+        # Request state: `emit` turns it into `duration_ms` (the whole hosted request, auth included).
+        "started": time.monotonic(),
     }
     return {"holder": holder, "token": _request.set(holder)}
 
@@ -429,6 +436,62 @@ def note_delivery(
         pass
 
 
+class Outcome(str, Enum):
+    """How a served tool call ended: `ok`, or the kind of error (`mcp.tool_served.outcome`). Closed set."""
+
+    OK = "ok"
+    BAD_ARGUMENTS = "bad_arguments"
+    NOT_FOUND = "not_found"
+    DENIED = "denied"
+    REFUSED = "refused"  # a plan limit (402), not a failure
+    RATE_LIMITED = "rate_limited"
+    OVERLOADED = "overloaded"  # shed before it ran
+    TOO_LARGE = "too_large"
+    TRANSPORT = "transport"  # the API could not be reached
+    SERVER_ERROR = "server_error"
+    ERROR = "error"
+
+
+#: Checked in order against each exception in the chain; subclasses before their bases.
+_ERROR_OUTCOMES: tuple[tuple[tuple[type[BaseException], ...], Outcome], ...] = (
+    ((errors.LimitReachedError,), Outcome.REFUSED),
+    ((errors.RateLimitedError,), Outcome.RATE_LIMITED),
+    ((errors.NotFoundError,), Outcome.NOT_FOUND),
+    ((errors.AuthError, errors.ScopeError), Outcome.DENIED),
+    ((errors.ValidationError, InvalidBudget), Outcome.BAD_ARGUMENTS),
+    ((errors.TransportError,), Outcome.TRANSPORT),
+    ((errors.ServerError,), Outcome.SERVER_ERROR),
+)
+
+
+def get_error_outcome(exc: BaseException) -> Outcome:
+    """The `Outcome` a failed call's exception names, read down its chain (`ToolError` wraps the cause)."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for kinds, outcome in _ERROR_OUTCOMES:
+            if isinstance(current, kinds):
+                return outcome
+        # FastMCP's refusal of the call's arguments; any other pydantic error (an API answer that no
+        # longer parses) is ours, not the caller's, so it stays `error`.
+        if isinstance(current, PydanticValidationError) and current.title.endswith("Arguments"):
+            return Outcome.BAD_ARGUMENTS
+        current = current.__cause__ or current.__context__
+    return Outcome.ERROR
+
+
+def record_outcome(outcome: Outcome) -> None:
+    """Record how the served call ended. The first one noted wins: a shed or a size refusal is
+    noted where it is raised, before the generic handler sees the `ToolError`. Never raises."""
+    try:
+        holder = _request.get()
+        if holder is not None and isinstance(outcome, Outcome):
+            holder.setdefault("outcome", outcome.value)
+    except Exception:
+        pass
+
+
 def counting_send(state: dict, send: Any) -> Any:
     """Wrap an ASGI ``send`` so response body bytes are accumulated into the holder."""
     holder = state["holder"]
@@ -479,6 +542,12 @@ def emit(state: dict, identity: dict | None) -> None:
         properties: dict[str, Any] = {
             "tool": tool, "response_bytes": holder["response_bytes"], "surface": ProductSurface.MCP.value,
         }
+        started = holder.get("started")
+        if isinstance(started, float):
+            properties["duration_ms"] = max(0, round((time.monotonic() - started) * 1000))
+        # Absent when the call never finished (the client left mid-call).
+        if holder.get("outcome"):
+            properties["outcome"] = holder["outcome"]
         delivery = holder.get("delivery")
         if isinstance(delivery, dict):
             properties.update(
@@ -493,6 +562,9 @@ def emit(state: dict, identity: dict | None) -> None:
             properties["agent"] = holder["agent"]
         if holder.get("agent_session_id"):
             properties["agent_session_id"] = holder["agent_session_id"]
+        # Absent, never false (alerting audit D1): every PostHog destination drops `test_team: true`.
+        if ident.get("test_team") is True:
+            properties["test_team"] = True
         # The CALLER's client, not ours. "mcp" when they reported nothing, which is
         # still true of them and keeps the surface breakdown complete.
         # Stamp at EMIT. Delivery is a queue drained by one thread doing blocking

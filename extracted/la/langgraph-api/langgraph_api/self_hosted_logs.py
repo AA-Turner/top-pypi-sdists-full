@@ -21,7 +21,8 @@ _customer_attributes = {}
 
 # see https://github.com/open-telemetry/opentelemetry-python/issues/3649 for why we need this
 class AttrFilteredLoggingHandler(LoggingHandler):
-    DROP_ATTRIBUTES = ("_logger",)
+    # Exception messages and stack traces can include run inputs and outputs.
+    DROP_ATTRIBUTES = ("_logger", "exception.message", "exception.stacktrace")
 
     @staticmethod
     def _get_attributes(record: logging.LogRecord) -> Attributes:

@@ -1,14 +1,12 @@
 Metadata-Version: 2.4
 Name: ocpsvg
-Version: 0.7.0
-Requires-Python: >=3.11
+Version: 0.8.0
+Requires-Python: >=3.12
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: cadquery_ocp_proxy<9.0,>=8.0
+Requires-Dist: nanocct<9.0,>=8.0
 Requires-Dist: svgelements<2,>=1.9.1
 Provides-Extra: dev
-Requires-Dist: cadquery_ocp_novtk<9.0,>=8.0; extra == "dev"
-Requires-Dist: cadquery-ocp-stubs<9.0,>=8.0; extra == "dev"
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: coverage; extra == "dev"
 Requires-Dist: mypy; extra == "dev"
@@ -17,7 +15,7 @@ Dynamic: license-file
 
 # OCPSVG
 
-- works at the [`OCP`](https://github.com/CadQuery/OCP) level
+- works at the [`nanocct`](https://github.com/bernhard-42/nanocct) level
 - uses [`svgelements`](https://github.com/meerk40t/svgelements) to:
   - convert SVG path strings to and from `TopoDS_Edge`, `TopoDS_Wire`, and `TopoDS_Face` objects
   - import `TopoDS_Wire` and `TopoDS_Face` objects from an SVG document

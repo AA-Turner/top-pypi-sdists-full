@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: marin-finestore
-Version: 0.2.448.dev48357010101
+Version: 0.2.458.dev48618594174
 Summary: Transactional Parquet tables and named objects on conditional object storage.
 Requires-Python: >=3.12
-Requires-Dist: marin-rigging==0.2.448.dev48357010101
+Requires-Dist: marin-rigging==0.2.458.dev48618594174
 Requires-Dist: pyarrow>=23.0.0
 Requires-Dist: pydantic>=2.0

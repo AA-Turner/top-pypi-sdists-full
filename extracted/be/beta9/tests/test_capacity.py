@@ -464,3 +464,15 @@ class TestStepTracker(TestCase):
         output = buffer.getvalue()
         self.assertIn("✓ Image ready", output)
         self.assertIn("✗ Syncing files", output)
+
+    def test_in_step_tracks_nesting_and_clears_on_exit(self):
+        self.assertFalse(terminal.in_step())
+        with terminal.StepTracker().step("Preparing image", "Image ready"):
+            self.assertTrue(terminal.in_step())
+        self.assertFalse(terminal.in_step())
+
+        with self.assertRaises(RuntimeError):
+            with terminal.StepTracker().step("Syncing files"):
+                self.assertTrue(terminal.in_step())
+                raise RuntimeError("boom")
+        self.assertFalse(terminal.in_step())

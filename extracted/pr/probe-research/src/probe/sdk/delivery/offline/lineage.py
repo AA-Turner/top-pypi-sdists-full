@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from ... import errors
+from probe.foundation.durable.durable import fsync_directory
 from ..journal.journal import Journal
 
 if TYPE_CHECKING:
@@ -99,11 +100,16 @@ def _drop_untaken_lineage(journal: Journal, client: Client) -> dict[str, int]:
                 continue
         except errors.RosError:
             continue  # unreachable: the drain will say so
+        gone = []
         for path, op in journal.pending():
             if _lineage_feature(op) == feature:
                 try:
                     path.unlink()
                 except OSError:
                     continue
+                gone.append(journal.mark_settled(op))  # as every op credited settled is (G14)
                 dropped[feature] = dropped.get(feature, 0) + 1
+        if gone:
+            fsync_directory(journal.ops_dir)  # the removal on disk before its producers count it (G14)
+        journal.count_settled_undelivered(gone)
     return dropped

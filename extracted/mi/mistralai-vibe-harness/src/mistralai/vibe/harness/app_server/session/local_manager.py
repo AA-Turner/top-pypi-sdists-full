@@ -94,8 +94,10 @@ from ...runtime.session.journal import SessionJournal
 from ...runtime.session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
 from ...runtime.session.processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    DEFAULT_PROCESS_WATCHER_POLICY,
     BackgroundNotificationPolicy,
     BackgroundProcessSupervisor,
+    ProcessWatcherPolicy,
 )
 from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from ...runtime.session.state import RuntimeSessionState
@@ -274,6 +276,7 @@ class LocalSessionManager(SessionControlPlane):
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         residency_policy: LocalSessionResidencyPolicy = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY,
         callback_timeout: timedelta = DEFAULT_CALLBACK_TIMEOUT,
@@ -317,6 +320,7 @@ class LocalSessionManager(SessionControlPlane):
         self._wait_policy = wait_policy
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
+        self._process_watcher_policy = process_watcher_policy
         self._completion_policy = completion_policy
         self._residency_policy = residency_policy
         self._binds_workdir = binds_workdir
@@ -1595,11 +1599,12 @@ class LocalSessionManager(SessionControlPlane):
         """
         written = params.config
         current = (await self._held_record(params.session_id)).agent_config
-        if current is None or current.workdir is None or written.workdir is None:
-            # Nothing to move from or to: a plain write, which keeps `workdir` immutable.
+        if current is None or written.workdir is None:
+            # Nothing to move to: a plain write, which keeps `workdir` immutable.
             return params
         workdir = await _moved_workdir(current.workdir, written.workdir)
         if workdir is None:
+            assert current.workdir is not None
             return _keeping_folder(params, current.workdir)
         moved: tuple[str, str | None, str | None] | None = None
         try:
@@ -2959,6 +2964,7 @@ class LocalSessionManager(SessionControlPlane):
             wait_policy=self._wait_policy,
             turn_policy=self._turn_policy,
             notification_policy=self._notification_policy,
+            process_watcher_policy=self._process_watcher_policy,
             completion_policy=self._completion_policy,
             completion_metadata=binding.completion_metadata,
             conversation=conversation,
@@ -3404,6 +3410,11 @@ def _unavailable_session_error(session_id: str) -> SessionControlPlaneError:
 
 def _moved_note(previous: str | None, workdir: str | None) -> str:
     """The note the CLI gives the model after its Session moved to ``workdir``."""
+    if previous is None:
+        return (
+            f"The working directory is now {workdir}. Paths earlier "
+            "in this conversation may refer to a previous directory."
+        )
     return (
         f"The working directory changed from {previous} to {workdir}. Paths earlier "
         "in this conversation refer to the previous directory."
@@ -3542,7 +3553,7 @@ def _keeping_folder(params: ConfigWriteParams, workdir: str) -> ConfigWriteParam
     return params.model_copy(update={"config": config})
 
 
-async def _moved_workdir(current: str, written: str) -> str | None:
+async def _moved_workdir(current: str | None, written: str) -> str | None:
     """The folder a write of ``written`` moves a Session in ``current`` to, or None when it
     names ``current``, under any path. Raises ``LocalSessionConfigRejectedError``
     (``invalid_workdir``) for a path that is not absolute or not a directory."""
@@ -3554,7 +3565,7 @@ async def _moved_workdir(current: str, written: str) -> str | None:
             code="invalid_workdir",
             fields=("workdir",),
         )
-    if await _same_folder(current, workdir):
+    if current is not None and await _same_folder(current, workdir):
         return None
     if not await asyncio.to_thread(Path(workdir).is_dir):
         raise LocalSessionConfigRejectedError(

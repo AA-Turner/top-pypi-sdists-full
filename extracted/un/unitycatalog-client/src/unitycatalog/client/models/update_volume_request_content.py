@@ -27,9 +27,10 @@ class UpdateVolumeRequestContent(BaseModel):
     """
     UpdateVolumeRequestContent
     """ # noqa: E501
+    owner: Optional[StrictStr] = Field(default=None, description="Username of the new owner. The user must already exist.")
     comment: Optional[Annotated[str, Field(min_length=1, strict=True, max_length=65536)]] = Field(default=None, description="The comment attached to the volume")
     new_name: Optional[StrictStr] = Field(default=None, description="New name for the volume.")
-    __properties: ClassVar[List[str]] = ["comment", "new_name"]
+    __properties: ClassVar[List[str]] = ["owner", "comment", "new_name"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -82,6 +83,7 @@ class UpdateVolumeRequestContent(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "owner": obj.get("owner"),
             "comment": obj.get("comment"),
             "new_name": obj.get("new_name")
         })

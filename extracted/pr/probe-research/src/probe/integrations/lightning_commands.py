@@ -34,11 +34,14 @@ except ImportError:  # pragma: no cover - exercised only without `lightning`
 
 from probe.foundation.safe_warn import safe_warn
 
+from probe.sdk.guard import guard_hooks
 from probe.sdk.run import trainer_facts
 
 from . import _checkpoints
-from ._commands import OptimizerLrSetter, TrainerCommands, apply_resume_overrides, get_save_result
-from .lightning import COMMANDED_OWNER, ProbeLogger
+from ._commands import (
+    RANK_ZERO_GUARD, OptimizerLrSetter, TrainerCommands, apply_resume_overrides, get_save_result,
+)
+from .lightning import COMMANDED_OWNER, HOOK_GUARD, ProbeLogger
 
 #: Where a checkpoint asked for is saved, under the trainer's root.
 CHECKPOINT_FOLDER = "probe-commands"
@@ -156,8 +159,11 @@ class ProbeCommands(Callback):
         # `probe run resume`: Lightning restored the checkpoint (`fit(ckpt_path=...)`) before this hook, so the asked
         # learning rate goes on now, on every rank (agentic W&B C.2).
         schedulers = [config.scheduler for config in getattr(trainer, "lr_scheduler_configs", None) or []]
-        apply_resume_overrides(run, getattr(trainer, "optimizers", None) or [], schedulers)
-        self._commands.hold(run, self._make_apply(run, trainer))  # a pause the last fit answered but never held at
+        try:
+            apply_resume_overrides(run, getattr(trainer, "optimizers", None) or [], schedulers)
+        finally:
+            # Every rank meets here, after a failure above too: a rank that skipped it would leave the others waiting.
+            self._commands.hold(run, self._make_apply(run, trainer))  # a pause the last fit answered but never held at
         if run is not None:  # rank 0: the trainer's own step count (inf without max_steps or max_epochs: unknown).
             # Lightning logs at `_batches_that_stepped` before it counts the batch, so its steps run 0..count-1.
             trainer_facts.send_total_steps(run, getattr(trainer, "estimated_stepping_batches", None),
@@ -179,7 +185,7 @@ class ProbeCommands(Callback):
         self._commands.run(run, trainer.global_step, apply)
         if self._commands.is_hold_due:
             if run is not None:
-                _send_batch_now(trainer)
+                RANK_ZERO_GUARD.call("the held step's metrics", _send_batch_now, trainer)  # never skips the hold
             self._commands.hold(run, apply)
 
     def _make_apply(self, run: Any, trainer: Any) -> Callable[[dict], None]:
@@ -187,3 +193,7 @@ class ProbeCommands(Callback):
 
 
 __all__ = ["CHECKPOINT_FOLDER", "ProbeCommands"]
+
+
+# Each hook whole: taking and answering commands is Probe's work, never the training step (D32).
+guard_hooks(ProbeCommands, HOOK_GUARD)

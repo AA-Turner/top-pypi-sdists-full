@@ -13,6 +13,8 @@ import sys
 # `[project].name` in pyproject.toml — a mismatch is silent, and degrades `probe
 # --version` to the dev fallback below.
 DISTRIBUTION = "probe-research"
+#: `VERSION` with no release installed: a source tree.
+SOURCE_TREE_VERSION = "0.0.0.dev0"
 
 
 
@@ -49,7 +51,7 @@ def _read_version() -> str:
     try:  # the installed dist is the single source of version truth (pyproject)
         return metadata.version(DISTRIBUTION)
     except metadata.PackageNotFoundError:  # running from a source tree
-        return "0.0.0.dev0"
+        return SOURCE_TREE_VERSION
 
 
 VERSION = _read_version()

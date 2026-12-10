@@ -16,7 +16,7 @@ OBJECT_ID_REGEX = re.compile(r"^[0-9a-f]{24}$", re.I)
 
 ULID_REGEX = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$", re.I)
 NUMBER_REGEX = re.compile(r"^\d+$")
-DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}$")
+DATE_REGEX = re.compile(r"\A(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4})\Z")
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9.!#$%&\'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
 )
@@ -87,7 +87,10 @@ def replace_url_segment_with_param(segment):
     except ValueError:
         pass
 
-    if len(segment) in HASH_LENGTHS and HASH_REGEX.match(segment):
+    if len(segment) >= 32 and any(
+        len(part) in HASH_LENGTHS and HASH_REGEX.match(part)
+        for part in segment.split("-")
+    ):
         return ":hash"
 
     if looks_like_a_secret(segment):

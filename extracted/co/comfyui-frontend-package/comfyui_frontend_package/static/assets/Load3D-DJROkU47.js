@@ -1,1 +1,0 @@
-export{t as default}from"./Load3D-35zsukQs.js";

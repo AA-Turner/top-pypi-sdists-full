@@ -32,6 +32,17 @@ export function cellWindow(steps) {
   return { startTime: started[0], endTime: ended[ended.length - 1] };
 }
 
+/** A ramp summary's window; its timestamps are UTC with `:` written as `-`. */
+export function summaryWindow(summary) {
+  const iso = (stamp) => {
+    const match = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})$/.exec(stamp ?? "");
+    return match ? new Date(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`).toISOString() : null;
+  };
+  const startTime = iso(summary?.startTimestamp);
+  const endTime = iso(summary?.endTimestamp);
+  return startTime && endTime ? { startTime, endTime } : null;
+}
+
 /** Series keep the dashboard's own names so the report and the UI say the same thing. */
 export function summarizeServerMetrics(section) {
   const groups = {};

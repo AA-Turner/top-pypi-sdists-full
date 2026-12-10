@@ -1,23 +1,23 @@
 Metadata-Version: 2.4
 Name: rbloom
-Version: 1.5.4
+Version: 1.6.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 License-File: LICENSE
 Summary: Highly optimized Bloom filter that mimics the Python set API, written in Rust
 License-Expression: MIT
-Requires-Python: >=3.7
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
-Project-URL: Source Code, https://github.com/KenanHanke/rbloom
 Project-URL: Homepage, https://github.com/KenanHanke/rbloom
 Project-URL: Issues, https://github.com/KenanHanke/rbloom/issues
+Project-URL: Source Code, https://github.com/KenanHanke/rbloom
 
 # rBloom
 
 [![PyPI](https://img.shields.io/pypi/v/rbloom)](https://pypi.org/project/rbloom/)
 [![license](https://img.shields.io/github/license/KenanHanke/rbloom)](https://github.com/KenanHanke/rbloom/blob/main/LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17084810.svg)](https://doi.org/10.5281/zenodo.17084810)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17084925.svg)](https://doi.org/10.5281/zenodo.17084925)
 [![build](https://img.shields.io/github/actions/workflow/status/KenanHanke/rbloom/CI.yml)](https://github.com/KenanHanke/rbloom/actions)
 
 A fast, simple and lightweight
@@ -124,11 +124,11 @@ This resulted in the following average runtimes on an M1 Pro (confirmed to be pr
 
 | Library                                                            | Time    | Notes                                 |
 | ------------------------------------------------------------------ | ------- | ------------------------------------- |
-| [rBloom](https://pypi.org/project/rbloom/)                         | 2.52s   | works out-of-the-box                  |
-| [pybloomfiltermmap3](https://pypi.org/project/pybloomfiltermmap3/) | 4.78s   | unreliable [1]                        |
-| [pybloom3](https://pypi.org/project/pybloom3/)                     | 46.76s  | works out-of-the-box                  |
-| [Flor](https://pypi.org/project/Flor/)                             | 76.94s  | doesn't work on arbitrary objects [2] |
-| [bloom-filter2](https://pypi.org/project/bloom-filter2/)           | 165.54s | doesn't work on arbitrary objects [2] |
+| [rBloom](https://pypi.org/project/rbloom/)                         | 1.96s   | works out-of-the-box                  |
+| [pybloomfiltermmap3](https://pypi.org/project/pybloomfiltermmap3/) | 3.54s   | unreliable [1]                        |
+| [pybloom3](https://pypi.org/project/pybloom3/)                     | 32.02s  | works out-of-the-box                  |
+| [Flor](https://pypi.org/project/Flor/)                             | 53.85s  | doesn't work on arbitrary objects [2] |
+| [bloom-filter2](https://pypi.org/project/bloom-filter2/)           | 123.08s | doesn't work on arbitrary objects [2] |
 
 [1] The official package failed to install on Python 3.11 and kept segfaulting on 3.10 (Linux, January 2023). It seems to be fine for now (October 2024).
 [2] I was forced to convert to a byte representation, which is bad default behavior as it presents

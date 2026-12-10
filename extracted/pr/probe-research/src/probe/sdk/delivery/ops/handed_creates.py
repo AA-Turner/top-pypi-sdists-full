@@ -28,8 +28,12 @@ class HandedCreate:
     standing: CreateStanding
 
     def to_record(self) -> dict:
-        """As the list on disk holds it."""
-        return asdict(self)
+        """As the list on disk holds it. A capped create is written as waiting, marked `capped`: a child of an older
+        version, which knows no `CreateStanding.CAPPED`, still reads it as holding its slug."""
+        record = asdict(self)
+        if self.standing is CreateStanding.CAPPED:
+            record.update(standing=CreateStanding.WAITING.value, capped=True)
+        return record
 
 
 def list_pending_creates(journal: Journal) -> list[HandedCreate]:
@@ -63,6 +67,8 @@ def find_handed_create(slug: str, kinds: tuple[str, ...] = SCOPE) -> HandedCreat
         if isinstance(row, dict) and row.get("slug") == slug and row.get("kind") in kinds:
             try:
                 standing = CreateStanding(row.get("standing"))
+                if standing is CreateStanding.WAITING and row.get("capped") is True:
+                    standing = CreateStanding.CAPPED
             except ValueError:
                 continue  # a standing this version does not know: that row holds nothing
             return HandedCreate(str(row["slug"]), str(row["kind"]), str(row.get("op_id")), standing)

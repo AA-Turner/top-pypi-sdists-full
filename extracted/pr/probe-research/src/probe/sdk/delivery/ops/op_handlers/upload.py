@@ -40,6 +40,8 @@ def _upload_fallback_request(op: dict) -> tuple[str, dict] | None:
         "is_reference": True,
         "span_id": upload.get("span_id"),
         "step_index": upload.get("step_index"),
+        "coords": upload.get("coords") or None,  # the op's coordinate (#35)
+        "labels": upload.get("labels") or None,
         "meta": {
             **(upload.get("meta") or {}),
             "local_path": source,

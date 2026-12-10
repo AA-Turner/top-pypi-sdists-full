@@ -49,3 +49,29 @@ def test_dict():
     test_value = "some-other-value"
     settings.value = test_value
     assert settings.dict()["value"] == test_value
+
+
+def test_settings_instance_dict_and_monkeypatch(monkeypatch):
+    import pytest
+
+    from solara.minisettings import _Field
+
+    assert isinstance(MySettings.value, _Field)
+    settings = MySettings()
+    assert settings.__dict__["some_int"] == 42
+    monkeypatch.setattr(settings, "some_int", 99)
+    assert settings.some_int == 99
+    assert settings.dict()["some_int"] == 99
+
+    class ChildSettings(MySettings):
+        child_only: int = 1
+
+    child = ChildSettings()
+    child.value = "override"
+    assert child.dict() == {"child_only": 1, "value": "override"}
+
+    del child.value
+    assert not hasattr(child, "value")
+    with pytest.raises(AttributeError):
+        _ = child.value
+    assert child.dict() == {"child_only": 1}

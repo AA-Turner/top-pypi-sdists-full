@@ -19,7 +19,7 @@ class Notification(AppwriteModel):
     messageid : Optional[str]
         Stable message ID used for dedup.
     type : str
-        Notification type: info, warning, error.
+        Notification type: info, warning, error. A monitor alert&#039;s notification takes its severity, which can also be critical.
     channel : str
         Channel: email, sms, push, console, webhook.
     resourcetype : str
@@ -32,6 +32,14 @@ class Notification(AppwriteModel):
         Parent resource ID for the notification.
     projectid : Optional[str]
         Project the notification pertains to.
+    teamid : str
+        Organization the notification pertains to. Empty when the notification is not about an organization.
+    subjecttype : str
+        Kind of thing the notification is about, such as alerts. Empty when it is about nothing that changes.
+    subjectid : str
+        ID of the thing the notification is about. Each later change to it updates this notification. Empty when subjectType is empty.
+    status : str
+        Where the subject stands: firing, acknowledged or resolved for an alert. Empty when subjectType is empty.
     title : str
         Notification title.
     body : str
@@ -55,6 +63,10 @@ class Notification(AppwriteModel):
     parentresourcetype: str = Field(..., alias='parentResourceType')
     parentresourceid: str = Field(..., alias='parentResourceId')
     projectid: Optional[str] = Field(default=None, alias='projectId')
+    teamid: str = Field(..., alias='teamId')
+    subjecttype: str = Field(..., alias='subjectType')
+    subjectid: str = Field(..., alias='subjectId')
+    status: str = Field(..., alias='status')
     title: str = Field(..., alias='title')
     body: str = Field(..., alias='body')
     read: Optional[bool] = Field(default=None, alias='read')
@@ -86,6 +98,14 @@ class Notification(AppwriteModel):
             data['parentResourceType'] = ''
         if 'parentResourceId' not in data and 'parentresourceid' not in data:
             data['parentResourceId'] = ''
+        if 'teamId' not in data and 'teamid' not in data:
+            data['teamId'] = ''
+        if 'subjectType' not in data and 'subjecttype' not in data:
+            data['subjectType'] = ''
+        if 'subjectId' not in data and 'subjectid' not in data:
+            data['subjectId'] = ''
+        if 'status' not in data:
+            data['status'] = ''
         if 'title' not in data:
             data['title'] = ''
         if 'body' not in data:

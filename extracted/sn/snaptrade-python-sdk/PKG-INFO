@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: snaptrade-python-sdk
-Version: 13.4.22
+Version: 13.4.23
 Summary: Client for SnapTrade
 License: MIT
 Author: SnapTrade
@@ -87,7 +87,7 @@ See https://docs.snaptrade.com/docs/ratelimiting.
 
 
 
-[![PyPI](https://img.shields.io/badge/PyPI-v13.4.22-blue)](https://pypi.org/project/snaptrade-python-sdk/13.4.22)
+[![PyPI](https://img.shields.io/badge/PyPI-v13.4.23-blue)](https://pypi.org/project/snaptrade-python-sdk/13.4.23)
 [![README.md](https://img.shields.io/badge/README-Click%20Here-green)](https://github.com/passiv/snaptrade-sdks/tree/master/sdks/python#readme)
 [![More Info](https://img.shields.io/badge/More%20Info-Click%20Here-orange)](https://snaptrade.com/)
 
@@ -186,7 +186,7 @@ Python >=3.8
 ## Installation<a id="installation"></a>
 
 ```sh
-pip install snaptrade-python-sdk==13.4.22
+pip install snaptrade-python-sdk==13.4.23
 ```
 
 ## Authentication<a id="authentication"></a>
@@ -3488,7 +3488,9 @@ Comma separated value of brokerage slugs
 
 ### `snaptrade.reference_data.list_all_brokerage_instruments`<a id="snaptradereference_datalist_all_brokerage_instruments"></a>
 
-Returns a list of all brokerage instruments available for a given brokerage. Not all brokerages support this. The ones that don't will return an empty list.
+Returns the instruments available for a given brokerage. Brokerages without a catalog return an empty list.
+Derivative listings can have a native contract ticker and a null `universal_symbol_id`. Use the exact native ticker when placing a futures order.
+
 
 #### 🛠️ Usage<a id="🛠️-usage"></a>
 

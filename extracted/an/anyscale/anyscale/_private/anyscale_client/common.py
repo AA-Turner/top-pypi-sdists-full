@@ -822,11 +822,15 @@ class AnyscaleClientInterface(ABC):
         excludes: Optional[List[str]] = None,
         overwrite_existing_file: bool = False,
         cloud_resource_name: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> str:
         """Upload the provided directory to cloud storage and return a URI for it.
 
         `cloud_resource_name` is the name or id of the cloud resource whose bucket
         receives the upload, or None for the cloud's primary resource.
+
+        `project_id` is the project the upload is for. The backend places the zip under
+        that project's folder when the cloud's bucket is organized by project.
 
         The directory will be zipped and the resulting URI can be used in a Ray runtime_env.
 
@@ -847,9 +851,12 @@ class AnyscaleClientInterface(ABC):
         cloud_resource_names: List[Optional[str]],
         excludes: Optional[List[str]] = None,
         overwrite_existing_file: bool = False,
+        project_id: Optional[str] = None,
     ) -> str:
         """Upload the provided directory to the object storage for each of the provided
         cloud resources and return the bucket path of the uploaded file.
+
+        `project_id` is passed on as in `upload_local_dir_to_cloud_storage`.
 
         Each entry of `cloud_resource_names` is a cloud resource's name or id, or
         None for the cloud's primary resource.

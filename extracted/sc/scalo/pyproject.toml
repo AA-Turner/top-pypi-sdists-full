@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.23"
+version = "2.32.25"
 description = "Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI."
 readme = "docs/pypi.md"
 requires-python = ">=3.15"
@@ -358,17 +358,17 @@ no_tips = true
 
 [tool.hatch.build.targets.sdist]
 exclude = [
+    "/CLAUDE.md",
+    "/GEMINI.md",
+    "/hyperi-ai",
     "/.windsurf",
     "/STATE.md",
-    "/.gemini",
-    "/CLAUDE.md",
-    "/.cursor",
     "/ci",
-    "/.claude",
-    "/GEMINI.md",
     "/.github/copilot-instructions.md",
     "/CURSOR.md",
-    "/hyperi-ai",
+    "/.gemini",
+    "/.cursor",
+    "/.claude",
 ]
 
 [dependency-groups]

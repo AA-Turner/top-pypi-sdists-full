@@ -202,10 +202,10 @@ class Config:
         self.screen = screen
         self._extensions: list[PathLike] = []
 
-        # when using posix-ish operating system and running as root
-        # you must use no_sandbox = True, which in case is corrected here
-        if is_posix and is_root() and sandbox:
-            logger.info("detected root usage, auto disabling sandbox mode")
+        if sandbox and is_root():
+            logger.info(
+                "detected root or administrator usage, auto disabling sandbox mode"
+            )
             self.sandbox = False
 
         self.autodiscover_targets = True
@@ -287,7 +287,11 @@ class Config:
         elif path.is_dir():
             for item in path.rglob("manifest.*"):
                 path = item.parent
-            self._extensions.append(path)
+            self._extensions.append(path.resolve())
+
+    @property
+    def extensions(self) -> list[str]:
+        return [str(path) for path in self._extensions]
 
     # def __getattr__(self, item):
     #     if item not in self.__dict__:
@@ -327,6 +331,7 @@ class Config:
             args += ["--disable-webgl", "--disable-webgl2"]
         if self._extensions:
             args.append("--enable-unsafe-extension-debugging")
+            args.append("--load-extension=%s" % ",".join(self.extensions))
 
         return merge_disable_features_args(args)
 
@@ -388,7 +393,7 @@ def merge_disable_features_args(args: list[str]) -> list[str]:
 def is_root() -> bool:
     """
     helper function to determine if user trying to launch chrome
-    under linux as root, which needs some alternative handling
+    as root (or as administrator on windows), which needs the sandbox disabled
     :return:
     :rtype:
     """

@@ -26,7 +26,9 @@ from langgraph_api.errors import (
     UserTimeout,
     unknown_interrupt_error,
 )
-from langgraph_api.feature_flags import IS_POSTGRES_OR_GRPC_BACKEND
+from langgraph_api.grpc.ops import Runs, Threads
+from langgraph_api.harness import controller as harness
+from langgraph_api.harness.graph import is_harness_graph
 from langgraph_api.js.errors import RemoteException
 from langgraph_api.metadata import incr_runs
 from langgraph_api.metrics_otlp import (
@@ -43,6 +45,7 @@ from langgraph_api.metrics_otlp import (
     LATENCY_RUN_EXECUTION,
     get_otlp_metrics_reporter,
 )
+from langgraph_api.run_error_category import run_error_category
 from langgraph_api.schema import Run, StreamMode
 from langgraph_api.serde import json_dumpb
 from langgraph_api.stream import AnyStream, consume, publish_event
@@ -59,11 +62,6 @@ from langgraph_api.worker_runtime import (
     stream_run,
 )
 from langgraph_runtime.database import connect
-
-if IS_POSTGRES_OR_GRPC_BACKEND:
-    from langgraph_api.grpc.ops import Runs, Threads
-else:
-    from langgraph_runtime.ops import Runs, Threads
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -97,6 +95,9 @@ async def worker(
 
     # Set context before early logs and max-attempt failures.
     set_run_logging_context(run, attempt)
+
+    if is_harness_graph(run["kwargs"]["config"]["configurable"].get("graph_id")):
+        return await harness.worker(run, attempt)
 
     checkpoint: CheckpointPayload | None = None
     exception: Exception | asyncio.CancelledError | None = None
@@ -158,6 +159,7 @@ async def worker(
             ):
                 logger.exception(
                     f"Run encountered an error in graph: {type(e)}({e})",
+                    export_event=f"Run encountered an error in graph: {type(e)}",
                     run_id=str(run_id),
                     thread_id=thread_id,
                 )
@@ -303,7 +305,7 @@ async def worker(
                 status = "timeout"
                 reporter.inc_counter(
                     COUNTER_RUN_FAILED_AFTER_RETRY,
-                    attributes={"status": status},
+                    attributes={"status": status, "error_category": "timeout"},
                 )
                 await logger.awarning(
                     "Background run timed out. To increase the timeout, set the BG_JOB_TIMEOUT_SECS environment variable (integer, defaults to 86400).",
@@ -335,6 +337,9 @@ async def worker(
                     attributes={"status": status},
                 )
                 if not temporary:
+                    # Before set_joint_status, which enqueues the thread's next
+                    # run: that run must not start from this run's checkpoints.
+                    await cleanup_custom_checkpointer_for_run(str(run_id))
                     try:
                         await Threads.set_joint_status(
                             conn,
@@ -358,9 +363,6 @@ async def worker(
                             )
                         else:
                             raise
-
-                    # Clean up the custom checkpointer's data for this run.
-                    await cleanup_custom_checkpointer_for_run(str(run_id))
 
                     checkpoint = None  # reset the checkpoint
             elif isinstance(exception, UserInterrupt):
@@ -427,6 +429,7 @@ async def worker(
                 reporter.inc_counter(COUNTER_RUN_FAILED_RETRIABLE)
                 await logger.awarning(
                     f"Background run failed, will retry. Exception: {type(exception)}({exception})",
+                    export_event=f"Background run failed, will retry. Exception: {type(exception)}",
                     **log_info,
                 )
                 # Don't update thread status yet.
@@ -440,7 +443,10 @@ async def worker(
                 status = "error"
                 reporter.inc_counter(
                     COUNTER_RUN_FAILED_AFTER_RETRY,
-                    attributes={"status": status},
+                    attributes={
+                        "status": status,
+                        "error_category": run_error_category(exception),
+                    },
                 )
                 if isinstance(exception, GraphRecursionError):
                     reporter.inc_counter(COUNTER_GRAPH_RECURSION_LIMIT_ERROR)
@@ -480,6 +486,7 @@ async def worker(
                 elif refusal is None:
                     await logger.aerror(
                         f"Background run failed. Exception: {type(exception)}({exception})",
+                        export_event=f"Background run failed. Exception: {type(exception)}",
                         exc_info=exc_info,
                         **log_info,
                     )
@@ -511,7 +518,14 @@ async def worker(
                 await _publish_end(
                     run_id, run["thread_id"], status, resumable=resumable
                 )
-                await Threads.delete(conn, run["thread_id"])
+                try:
+                    await Threads.delete(
+                        conn, run["thread_id"], deleted_by_run_id=run_id
+                    )
+                except HTTPException as e:
+                    # The thread was already deleted, which rolled this run back.
+                    if e.status_code != 404:
+                        raise
 
             reporter.record_latency(
                 LATENCY_RUN_EXECUTION,

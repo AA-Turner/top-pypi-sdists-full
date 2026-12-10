@@ -479,6 +479,35 @@ SetupPaymentItemBillingMethod = Literal[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+SetupPaymentVolumeDiscountItemToTypedDict = TypeAliasType(
+    "SetupPaymentVolumeDiscountItemToTypedDict", Union[float, str]
+)
+
+
+SetupPaymentVolumeDiscountItemTo = TypeAliasType(
+    "SetupPaymentVolumeDiscountItemTo", Union[float, str]
+)
+
+
+class SetupPaymentVolumeDiscountItemTierTypedDict(TypedDict):
+    to: SetupPaymentVolumeDiscountItemToTypedDict
+    percent_off: float
+
+
+class SetupPaymentVolumeDiscountItemTier(BaseModel):
+    to: SetupPaymentVolumeDiscountItemTo
+
+    percent_off: float
+
+
+class SetupPaymentItemVolumeDiscountTypedDict(TypedDict):
+    tiers: List[SetupPaymentVolumeDiscountItemTierTypedDict]
+
+
+class SetupPaymentItemVolumeDiscount(BaseModel):
+    tiers: List[SetupPaymentVolumeDiscountItemTier]
+
+
 class SetupPaymentItemPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -504,6 +533,8 @@ class SetupPaymentItemPriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[SetupPaymentItemVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class SetupPaymentItemPrice(BaseModel):
@@ -539,6 +570,9 @@ class SetupPaymentItemPrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[SetupPaymentItemVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -551,9 +585,10 @@ class SetupPaymentItemPrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 
@@ -1358,6 +1393,35 @@ SetupPaymentAddItemBillingMethod = Literal[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+SetupPaymentVolumeDiscountAddItemToTypedDict = TypeAliasType(
+    "SetupPaymentVolumeDiscountAddItemToTypedDict", Union[float, str]
+)
+
+
+SetupPaymentVolumeDiscountAddItemTo = TypeAliasType(
+    "SetupPaymentVolumeDiscountAddItemTo", Union[float, str]
+)
+
+
+class SetupPaymentVolumeDiscountAddItemTierTypedDict(TypedDict):
+    to: SetupPaymentVolumeDiscountAddItemToTypedDict
+    percent_off: float
+
+
+class SetupPaymentVolumeDiscountAddItemTier(BaseModel):
+    to: SetupPaymentVolumeDiscountAddItemTo
+
+    percent_off: float
+
+
+class SetupPaymentAddItemVolumeDiscountTypedDict(TypedDict):
+    tiers: List[SetupPaymentVolumeDiscountAddItemTierTypedDict]
+
+
+class SetupPaymentAddItemVolumeDiscount(BaseModel):
+    tiers: List[SetupPaymentVolumeDiscountAddItemTier]
+
+
 class SetupPaymentAddItemPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -1383,6 +1447,8 @@ class SetupPaymentAddItemPriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[Nullable[SetupPaymentAddItemVolumeDiscountTypedDict]]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class SetupPaymentAddItemPrice(BaseModel):
@@ -1418,6 +1484,9 @@ class SetupPaymentAddItemPrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[SetupPaymentAddItemVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1430,9 +1499,10 @@ class SetupPaymentAddItemPrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 
@@ -2338,35 +2408,36 @@ class SetupPaymentAutoTopup(BaseModel):
 SetupPaymentSpendLimitLimitType = Literal[
     "absolute",
     "usage_percentage",
+    "amount",
 ]
-r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
 
 class SetupPaymentSpendLimitTypedDict(TypedDict):
     feature_id: NotRequired[str]
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
     limit_type: NotRequired[SetupPaymentSpendLimitLimitType]
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
     skip_overage_billing: NotRequired[bool]
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
 
 
 class SetupPaymentSpendLimit(BaseModel):
     feature_id: Optional[str] = None
-    r"""Optional feature ID this spend limit applies to."""
+    r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
 
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
     limit_type: Optional[SetupPaymentSpendLimitLimitType] = None
-    r"""How overage_limit is interpreted: an absolute overage cap (default) or a percentage of the main-plan allowance."""
+    r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
-    r"""Overage cap for the feature: absolute units, or a percent (e.g. 120) when limit_type is usage_percentage."""
+    r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
 
     skip_overage_billing: Optional[bool] = None
     r"""When true, overage for this feature is not posted to Stripe. Usage tracking and balance resets still behave normally."""
@@ -2931,6 +3002,35 @@ SetupPaymentUpsertLicenseAddItemBillingMethod = Literal[
 r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
 
+SetupPaymentVolumeDiscountUpsertLicenseToTypedDict = TypeAliasType(
+    "SetupPaymentVolumeDiscountUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+SetupPaymentVolumeDiscountUpsertLicenseTo = TypeAliasType(
+    "SetupPaymentVolumeDiscountUpsertLicenseTo", Union[float, str]
+)
+
+
+class SetupPaymentVolumeDiscountUpsertLicenseTierTypedDict(TypedDict):
+    to: SetupPaymentVolumeDiscountUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class SetupPaymentVolumeDiscountUpsertLicenseTier(BaseModel):
+    to: SetupPaymentVolumeDiscountUpsertLicenseTo
+
+    percent_off: float
+
+
+class SetupPaymentUpsertLicenseVolumeDiscountTypedDict(TypedDict):
+    tiers: List[SetupPaymentVolumeDiscountUpsertLicenseTierTypedDict]
+
+
+class SetupPaymentUpsertLicenseVolumeDiscount(BaseModel):
+    tiers: List[SetupPaymentVolumeDiscountUpsertLicenseTier]
+
+
 class SetupPaymentUpsertLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -2956,6 +3056,10 @@ class SetupPaymentUpsertLicensePriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[
+        Nullable[SetupPaymentUpsertLicenseVolumeDiscountTypedDict]
+    ]
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
 class SetupPaymentUpsertLicensePrice(BaseModel):
@@ -2993,6 +3097,9 @@ class SetupPaymentUpsertLicensePrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
+    volume_discount: OptionalNullable[SetupPaymentUpsertLicenseVolumeDiscount] = UNSET
+    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -3005,9 +3112,10 @@ class SetupPaymentUpsertLicensePrice(BaseModel):
                 "billing_units",
                 "max_purchase",
                 "group_by",
+                "volume_discount",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by"])
+        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
         serialized = handler(self)
         m = {}
 

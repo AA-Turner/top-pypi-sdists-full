@@ -15,7 +15,8 @@ from reflex_base.components.component import (
 )
 from reflex_base.event import EventType, PointerEventInfo
 from reflex_base.utils.imports import ImportDict, ImportTypes, ImportVar
-from reflex_base.vars.base import Var
+from reflex_base.vars.base import Var, VarData
+from reflex_base.vars.sequence import LiteralArrayVar
 from reflex_components_core.core.breakpoints import Breakpoints
 from reflex_components_core.el.elements.typography import Div
 
@@ -44,6 +45,7 @@ class Plugin(SimpleNamespace):
         additional_imports={"": "katex/dist/katex.min.css"},
     )
     raw = create("rehype-raw@7.0.0", "rehypeRaw")
+    sanitize = create("rehype-sanitize@6.0.0", "rehypeSanitize")
     _undefined = Var(_js_expr="() => undefined")
 
     @staticmethod
@@ -67,6 +69,21 @@ class Plugin(SimpleNamespace):
         Returns:
             The plugin Var.
         """
+
+_SANITIZE_PLUGINS = (
+    LiteralArrayVar.create([
+        Plugin.sanitize,
+        Var(
+            _js_expr='{...defaultSchema, attributes: {...defaultSchema.attributes, code: [["className", /^language-./, "math-inline", "math-display"]]}}',
+            _var_data=VarData(
+                imports={"rehype-sanitize@6.0.0": ImportVar(tag="defaultSchema")}
+            ),
+        ),
+    ]),
+    Var(
+        _js_expr='(() => (tree) => {const p = "user-content-"; const visit = (node) => {const id = node.properties?.id; if (typeof id === "string" && id.startsWith(p + p)) node.properties.id = id.slice(p.length); node.children?.forEach(visit);}; visit(tree);})'
+    ),
+)
 
 @lru_cache
 def get_base_component_map() -> dict[str, Callable]: ...
@@ -166,6 +183,7 @@ class MarkdownWrapper(Div):
         use_unwrap_images: bool | Var[bool] | bool | None = True,
         use_katex: bool | Var[bool] | bool | None = True,
         use_raw: bool | Var[bool] | bool | None = True,
+        sanitize: bool | None = None,
         access_key: Var[str] | str | None = None,
         auto_capitalize: Literal[
             "characters", "none", "off", "on", "sentences", "words"
@@ -382,6 +400,11 @@ class MarkdownWrapper(Div):
             use_unwrap_images: Whether to use the unwrap images plugin.
             use_katex: Whether to use the KaTeX plugin.
             use_raw: Whether to use the raw HTML plugin.
+            sanitize: Whether to sanitize raw HTML with rehype-sanitize, removing
+                scripts, event handlers, iframes and other markup that can run
+                code. Defaults to sanitizing markdown that depends on state, which
+                may hold user input; literal markdown written in the app is
+                trusted. Has no effect when use_raw is False.
             access_key: Provides a hint for generating a keyboard shortcut for the current element.
             auto_capitalize: Controls whether and how text input is automatically capitalized as it is entered/edited by the user.
             content_editable: Indicates whether the element's content is editable.
@@ -441,6 +464,7 @@ class MarkdownNamespace(ComponentNamespace):
         use_unwrap_images: bool | Var[bool] | bool | None = True,
         use_katex: bool | Var[bool] | bool | None = True,
         use_raw: bool | Var[bool] | bool | None = True,
+        sanitize: bool | None = None,
         access_key: Var[str] | str | None = None,
         auto_capitalize: Literal[
             "characters", "none", "off", "on", "sentences", "words"
@@ -657,6 +681,11 @@ class MarkdownNamespace(ComponentNamespace):
             use_unwrap_images: Whether to use the unwrap images plugin.
             use_katex: Whether to use the KaTeX plugin.
             use_raw: Whether to use the raw HTML plugin.
+            sanitize: Whether to sanitize raw HTML with rehype-sanitize, removing
+                scripts, event handlers, iframes and other markup that can run
+                code. Defaults to sanitizing markdown that depends on state, which
+                may hold user input; literal markdown written in the app is
+                trusted. Has no effect when use_raw is False.
             access_key: Provides a hint for generating a keyboard shortcut for the current element.
             auto_capitalize: Controls whether and how text input is automatically capitalized as it is entered/edited by the user.
             content_editable: Indicates whether the element's content is editable.

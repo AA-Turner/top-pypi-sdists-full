@@ -372,6 +372,7 @@ from cayu.sessions.cleanup import (
     RecoveryCleanupStep,
 )
 from cayu.sessions.event_queries import EventOrder, EventQuery
+from cayu.sessions.fork_overlays import carries_fork_overlay
 from cayu.sessions.interactions import (
     INTERACTION_LIFECYCLE_EVENT_TYPES,
     INTERACTION_TERMINAL_EVENT_TYPES,
@@ -863,6 +864,7 @@ class RecoveryCoordinator:
         session = await self._session_store.load(session_id)
         if session is None:
             raise HumanReviewDenied()
+        _refuse_controller_fork(session)
         policy = require_review_authority(
             self._human_review_policy,
             context,
@@ -916,6 +918,7 @@ class RecoveryCoordinator:
         session = await self._session_store.load(session_id)
         if session is None:
             raise HumanReviewDenied()
+        _refuse_controller_fork(session)
         for action in ("inspect", "decide"):
             require_review_authority(
                 self._human_review_policy,
@@ -958,12 +961,12 @@ class RecoveryCoordinator:
         session_id: str,
         reference: HumanReviewReference | None,
     ) -> None:
+        session = await self._session_store.load(session_id)
+        if session is not None:
+            _refuse_controller_fork(session)
         if self._human_review_policy is None and reference is None:
             return
-        if reference is None:
-            raise HumanReviewDenied()
-        session = await self._session_store.load(session_id)
-        if session is None:
+        if reference is None or session is None:
             raise HumanReviewDenied()
         require_review_authority(
             self._human_review_policy,
@@ -1335,6 +1338,7 @@ class RecoveryCoordinator:
             budget_policy=budget_policy_snapshot,
             request_loop_policies=request_loop_policies,
         )
+        self._foreground_gate_policy_owner.retain_invocation(invocation_context)
         return execution_profile_snapshot, invocation_context, adoption, model_continuation_check
 
     async def resolve_user_input(
@@ -2856,6 +2860,17 @@ class RecoveryCoordinator:
             expected_revision=record.revision,
         )
 
+    async def _receipt_recovery_loop_policies(
+        self, session: Session, request: ToolEffectReconciliationRequest
+    ) -> tuple[LoopPolicy, ...]:
+        if request.loop_policies is not None:
+            return request.loop_policies
+        checkpoint = await self._session_store.load_checkpoint(session.id)
+        profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
+        if profile is None:
+            return ()
+        return self._foreground_gate_policy_owner.for_invocation(session, profile)
+
     async def recover_tool_approval_request(
         self,
         request: ToolApprovalRecoveryRequest | ToolEffectReconciliationRequest,
@@ -2900,7 +2915,9 @@ class RecoveryCoordinator:
                 return
             if replay is None and request.expected_run_epoch != loaded_session.run_epoch:
                 raise ToolEffectConflict("Receipt recovery has stale session authority.")
-            request_loop_policies = ()
+            request_loop_policies = await self._receipt_recovery_loop_policies(
+                loaded_session, request
+            )
             requested_structured_output = None
         elif type(request) is ToolApprovalRecoveryRequest:
             approval_id = request.approval_id
@@ -3360,7 +3377,9 @@ class RecoveryCoordinator:
                 raise ToolEffectConflict("Receipt recovery has stale session authority.")
             requested_round_id = request.tool_round_id
             requested_structured_output = None
-            request_loop_policies = ()
+            request_loop_policies = await self._receipt_recovery_loop_policies(
+                loaded_session, request
+            )
         elif type(request) is ToolRoundRecoveryRequest:
             requested_round_id = request.round_id
             requested_structured_output = request.structured_output
@@ -3547,6 +3566,7 @@ class RecoveryCoordinator:
                 invocation_semantics=invocation_semantics,
                 execution_profile_snapshot=execution_profile_snapshot,
                 budget_policy=budget_policy_snapshot,
+                request_loop_policies=request_loop_policies,
                 after_admission=after_admission,
             )
             async for event in recovery_stream:
@@ -3818,9 +3838,7 @@ class RecoveryCoordinator:
                 start_task_on_enter=False,
                 release_run_fence_on_exit=False,
                 run_limit_accounting=run_limit_accounting,
-                completed_tool_round_model_step=_completed_tool_round_model_step(
-                    model_step, max_steps=semantics.max_steps
-                ),
+                completed_tool_round_model_step=_completed_tool_round_model_step(model_step),
                 previous_tool_exposure_profile_id=_continued_tool_exposure_profile_id(
                     tool_exposure
                 ),
@@ -3914,7 +3932,6 @@ class RecoveryCoordinator:
             effective_retry_policy=self._effective_retry_policy,
             ceiling=ceiling,
         )
-        effective_max_steps = invocation_semantics.max_steps
         effective_limits = invocation_semantics.limits
         effective_budget_limits = invocation_semantics.budget_limits
         effective_retry_policy = invocation_semantics.retry_policy
@@ -4509,9 +4526,7 @@ class RecoveryCoordinator:
                 ),
                 close_publication_id=f"user-input-close:{pending.input_id}",
                 request_metadata=self._secret_redactor.redact_json_values(response.metadata),
-                completed_model_step=_completed_tool_round_model_step(
-                    pending.model_step, max_steps=effective_max_steps
-                ),
+                completed_model_step=_completed_tool_round_model_step(pending.model_step),
             )
             if marker is not None:
                 target_checkpoint[FOREGROUND_CHILD_POST_ACTION_CONTINUATION_KEY] = marker
@@ -4820,7 +4835,6 @@ class RecoveryCoordinator:
             effective_retry_policy=self._effective_retry_policy,
             ceiling=ceiling,
         )
-        effective_max_steps = invocation_semantics.max_steps
         effective_limits = invocation_semantics.limits
         effective_budget_limits = invocation_semantics.budget_limits
         effective_retry_policy = invocation_semantics.retry_policy
@@ -5590,6 +5604,8 @@ class RecoveryCoordinator:
                 metadata=self._secret_redactor.redact_json_values(request.metadata),
             )
             if gate_continuation is not None:
+                target_checkpoint.pop("foreground_child_wait", None)
+                target_checkpoint.pop("foreground_child_terminal", None)
                 target_checkpoint["foreground_parent_continuation"] = gate_continuation
             from cayu.sessions._foreground_child_checkpoint import (
                 FOREGROUND_CHILD_POST_ACTION_CONTINUATION_KEY,
@@ -5606,9 +5622,7 @@ class RecoveryCoordinator:
                 ),
                 close_publication_id=f"approval-close:{pending_approval.approval_id}",
                 request_metadata=self._secret_redactor.redact_json_values(request.metadata),
-                completed_model_step=_completed_tool_round_model_step(
-                    durable_round.model_step, max_steps=effective_max_steps
-                ),
+                completed_model_step=_completed_tool_round_model_step(durable_round.model_step),
             )
             if marker is not None:
                 target_checkpoint[FOREGROUND_CHILD_POST_ACTION_CONTINUATION_KEY] = marker
@@ -7050,6 +7064,9 @@ class RecoveryCoordinator:
                         ),
                     )
                 )
+                recovery_tool_event = _restore_targeted_tool_invocation_event_authority(
+                    recovery_tool_event, tool_call
+                )
                 recovery_tool_event = event_with_execution_profile_authority(
                     recovery_tool_event,
                     execution_profile_snapshot.profile,
@@ -7312,7 +7329,7 @@ class RecoveryCoordinator:
             authority: _IncompleteRecoveryClaimAuthority,
         ) -> InvocationContext:
             try:
-                return reconstruct_invocation_context(
+                context = reconstruct_invocation_context(
                     runtime_hooks=self._runtime_hooks,
                     loop_policies=self._loop_policies,
                     session=claimed_session,
@@ -7324,6 +7341,8 @@ class RecoveryCoordinator:
                     request_loop_policies=request_loop_policies,
                     recovery_claim_id=authority.claim_id,
                 )
+                self._foreground_gate_policy_owner.retain_invocation(context)
+                return context
             except BaseException as reconstruction_failure:
                 failure = reconstruction_failure
                 # Claiming is durable before invocation reconstruction. If
@@ -7975,6 +7994,7 @@ class RecoveryCoordinator:
         invocation_semantics: _RecoveryInvocationSemantics,
         execution_profile_snapshot: ActiveInvocationExecutionProfile,
         budget_policy: BudgetPolicy | None,
+        request_loop_policies: tuple[LoopPolicy, ...],
         after_admission: RecoveryMutationHook | None = None,
         participant_context: CollaborationAccessContext | None = None,
     ) -> AsyncGenerator[Event, None]:
@@ -7993,9 +8013,7 @@ class RecoveryCoordinator:
             registered_environment=registered_environment,
             execution_profile_snapshot=execution_profile_snapshot,
             budget_policy=budget_policy,
-            request_loop_policies=(
-                request.loop_policies if type(request) is ToolRoundRecoveryRequest else ()
-            ),
+            request_loop_policies=request_loop_policies,
             after_admission=after_admission,
         )
         if isinstance(claim, _ManualRecoveryInterruptionReplay):
@@ -8554,6 +8572,9 @@ class RecoveryCoordinator:
                     registered_agent=registered_agent,
                     tool_calls=[tool_call],
                 ),
+            )
+            recovery_tool_event = _restore_targeted_tool_invocation_event_authority(
+                recovery_tool_event, tool_call
             )
             recovery_tool_event = event_with_execution_profile_authority(
                 recovery_tool_event,
@@ -9630,9 +9651,7 @@ class RecoveryCoordinator:
             )
             if result is None:
                 continue
-            tool_call = runtime_records.ToolCallRequest(
-                id=call.tool_call_id, name=call.tool_name, arguments=arguments
-            )
+            tool_call = approval_support.tool_call_request_from_pending(call, arguments=arguments)
             event = Event(
                 type=EventType.TOOL_CALL_FAILED
                 if result.is_error
@@ -9754,3 +9773,15 @@ def _require_wake_authority(
 
 def _has_run_budget_limit(limits: tuple[BudgetLimit, ...]) -> bool:
     return any(limit.scope == "run" for limit in limits)
+
+
+def _refuse_controller_fork(session: Session) -> None:
+    """No person reviews or decides a fork controller's overlay fork.
+
+    Its gates wait for the controller that owns it, and deciding one would run
+    the tool or continue the fork outside that controller. A malformed overlay
+    record is refused the same way.
+    """
+
+    if carries_fork_overlay(session.metadata):
+        raise HumanReviewDenied()

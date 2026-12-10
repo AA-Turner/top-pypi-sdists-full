@@ -48,10 +48,13 @@ from sqlbuild.adapter.contract.constants import (
     CANCELLABLE_DURATION_LIMIT_SECONDS,
     DIFF_LEFT_SIDE,
     DIFF_RIGHT_SIDE,
+    FOREIGN_KEY_NAME_PREFIX,
     NULL_SAFE_KEY_MATCH,
+    UNRECORDED_PRINCIPAL,
 )
 from sqlbuild.adapter.contract.exceptions import (
     AdapterUserError,
+    RunStatementsUnconfirmedError,
     UnsupportedTypedSqlRenderingError,
 )
 from sqlbuild.adapter.contract.main.complete_table_freshness_results import (
@@ -64,6 +67,7 @@ from sqlbuild.adapter.contract.main.same_view_definition import same_view_defini
 from sqlbuild.adapter.contract.models import (
     ColumnInfo,
     CursorValue,
+    DeclaredTableKeys,
     ExpressionInferenceProfile,
     FunctionDefinition,
     FunctionInfo,
@@ -87,6 +91,7 @@ from sqlbuild.adapter.contract.models import (
     RowDiffSampling,
     RowDiffTolerance,
     RowDiffTolerances,
+    RunStatementsCancellation,
     SchemaDiffResult,
     SnapshotChangeTarget,
     SnapshotSqlDialect,
@@ -123,6 +128,7 @@ from sqlbuild.adapter.type_system.main.first_arg_nullability import first_arg_nu
 from sqlbuild.adapter.type_system.main.normalize_numeric_family import normalize_numeric_family
 from sqlbuild.adapter.type_system.main.types_equal import types_equal
 from sqlbuild.adapters.bigquery._helpers.clone_refusal import is_bigquery_clone_refusal
+from sqlbuild.adapters.bigquery._helpers.declared_keys import declared_key_actions
 from sqlbuild.adapters.bigquery._helpers.grants import (
     bigquery_relation_grants,
     render_bigquery_view_grants,
@@ -151,14 +157,19 @@ from sqlbuild.adapters.bigquery.constants import (
     NOT_FOUND_ERROR_CLASS_NAME,
     NUMERIC_FRACTION_DIGITS,
     NUMERIC_INTEGER_DIGITS,
+    OTHER_PRINCIPAL_JOBS_REMEDY,
+    REDACTED_JOB_FIELD,
     SELECT_STATEMENT_TYPE,
     STRING_LITERAL_ESCAPES,
     TABLE_NAME_WILDCARD,
     TIMESTAMP_TYPE_TOKEN,
+    UNFINISHED_JOB_STATES,
 )
 from sqlbuild.compiler.compile.types import FunctionLanguage
 from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.runtime.observability.classes.statement_lifecycle import StatementLifecycle
+from sqlbuild.runtime.query_tags.main.job_labels import job_labels
+from sqlbuild.runtime.query_tags.main.run_job_label import run_job_label
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
 _LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.bigquery")
@@ -186,6 +197,7 @@ class BigQueryAdapter(
 
     execution_duration_limit_seconds: ClassVar[int | None] = CANCELLABLE_DURATION_LIMIT_SECONDS
     statement_cancellation_is_asynchronous: ClassVar[bool] = True
+    warehouse_enforces_build_deadline: ClassVar[bool] = True
     adapter_name: ClassVar[str] = BuiltinAdapter.BIGQUERY.value
     sql_analysis_dialect_name: ClassVar[str | None] = "bigquery"
     sql_lexical_syntax: ClassVar[SqlLexicalSyntax] = SqlLexicalSyntax(
@@ -805,6 +817,12 @@ class BigQueryAdapter(
         destination: str,
         statement_recorder: StatementRecorder,
     ) -> None:
+        self._drop_keys_blocking(
+            connection=connection,
+            relation=origin,
+            column=None,
+            statement_recorder=statement_recorder,
+        )
         statements: tuple[str, ...] = self.render_rename(origin=origin, destination=destination)
         statement_recorder.record_many(statements)
         stmt: str
@@ -883,6 +901,12 @@ class BigQueryAdapter(
         new_name: str,
         statement_recorder: StatementRecorder,
     ) -> None:
+        self._drop_keys_blocking(
+            connection=connection,
+            relation=destination,
+            column=old_name,
+            statement_recorder=statement_recorder,
+        )
         statements: tuple[str, ...] = self.render_rename_column(
             destination=destination, old_name=old_name, new_name=new_name
         )
@@ -1577,6 +1601,68 @@ class BigQueryAdapter(
         connection.cancel_active_jobs()
         return True
 
+    def cancel_run_statements(
+        self,
+        *,
+        connection: Any,
+        run_id: str,
+        principal: str | None,
+        untagged_statements: int,
+    ) -> RunStatementsCancellation:
+        """Cancel the run's unfinished jobs, found by their `sqlbuild_run` label."""
+
+        from google.api_core.exceptions import Forbidden
+
+        try:
+            worker: str | None = self._warehouse_user(connection=connection)
+        except Exception as error:
+            return self._unconfirmed(run_id=run_id, statements="BigQuery jobs", detail=str(error))
+        all_users: bool = principal is None or principal != worker
+        denied: str = self._other_principal_detail(
+            ran_as=principal,
+            worker=worker,
+            remedy=OTHER_PRINCIPAL_JOBS_REMEDY.format(worker=worker or UNRECORDED_PRINCIPAL),
+        )
+        label: tuple[str, str] = run_job_label(run_id)
+
+        def list_running() -> tuple[tuple[str, str | None], ...]:
+            try:
+                jobs: tuple[Any, ...] = self._unfinished_jobs(
+                    connection=connection, all_users=all_users
+                )
+            except Forbidden as error:
+                raise RunStatementsUnconfirmedError(denied) from error
+            if any(REDACTED_JOB_FIELD not in job.to_api_repr() for job in jobs):
+                raise RunStatementsUnconfirmedError(denied)
+            name, value = label
+            return tuple(
+                (str(job.job_id), job.location)
+                for job in jobs
+                if (job.labels or {}).get(name) == value
+            )
+
+        def cancel(job: tuple[str, str | None]) -> None:
+            try:
+                connection.client.cancel_job(job[0], location=job[1])
+            except Forbidden as error:
+                raise RunStatementsUnconfirmedError(denied) from error
+
+        return self._stop_run_statements(
+            untagged_statements=untagged_statements,
+            run_id=run_id,
+            statements="BigQuery jobs",
+            list_running=list_running,
+            cancel=cancel,
+        )
+
+    def _unfinished_jobs(self, *, connection: Any, all_users: bool) -> tuple[Any, ...]:
+        """Pending and running jobs; another user's come without a configuration if redacted."""
+
+        jobs: list[Any] = []
+        for state in UNFINISHED_JOB_STATES:
+            jobs.extend(connection.client.list_jobs(all_users=all_users, state_filter=state))
+        return tuple(jobs)
+
     def lists_relations_authoritatively(self, *, database: str | None, schema: str) -> bool:
         """Return whether ``list_relations`` reports every relation in this scope."""
 
@@ -2235,20 +2321,24 @@ class BigQueryAdapter(
         destination_table: str = self._strip_identifier_quotes(destination)
         job_config: Any = bigquery.CopyJobConfig(
             write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+            labels=job_labels(),
         )
         try:
+            job_config = connection.bounded_by_build_deadline(job_config)
             if self._layout_differs(
                 connection=connection, origin=origin_table, destination=destination_table
             ):
                 statement_recorder.record(f"DROP TABLE IF EXISTS {destination}")
                 connection.client.delete_table(destination_table, not_found_ok=True)
             statement_recorder.record(f"COPY WRITE_TRUNCATE {origin} TO {destination}")
-            connection.client.copy_table(
-                origin_table,
-                destination_table,
-                job_config=job_config,
-                location=connection.location,
-            ).result()
+            connection.job_outcome(
+                connection.client.copy_table(
+                    origin_table,
+                    destination_table,
+                    job_config=job_config,
+                    location=connection.location,
+                )
+            )
         finally:
             invalidate_cached_relations(adapter=self, qualified_names=(destination, origin))
 
@@ -2484,6 +2574,130 @@ class BigQueryAdapter(
         table: Any = connection.client.get_table(self._strip_identifier_quotes(relation))
         return tuple(self._column_info_from_schema_field(field) for field in table.schema)
 
+    def supports_declared_keys(self) -> bool:
+        return True
+
+    def apply_declared_keys(
+        self,
+        *,
+        connection: _BigQueryConnection,
+        destination: str,
+        keys: DeclaredTableKeys,
+        statement_recorder: StatementRecorder,
+    ) -> tuple[str, ...]:
+        """Alter live keys to `keys` in one rate-limit-friendly statement, else key by key."""
+
+        try:
+            constraints: Any = self._table_constraints(connection=connection, relation=destination)
+        except Exception as error:
+            return (f"keys not written: can't read the table's keys: {error}",)
+        actions: tuple[tuple[str, str], ...] = declared_key_actions(
+            keys=keys,
+            live_primary=self._primary_key_columns(constraints),
+            live_foreign=frozenset(key.name for key in self._foreign_keys(constraints)),
+        )
+        if not actions:
+            return ()
+        if self._alter_keys(
+            connection=connection,
+            destination=destination,
+            actions=tuple(action for _, action in actions),
+            statement_recorder=statement_recorder,
+        ):
+            return ()
+        refusals: list[str] = []
+        for what, action in actions:
+            try:
+                self._alter_keys(
+                    connection=connection,
+                    destination=destination,
+                    actions=(action,),
+                    statement_recorder=statement_recorder,
+                    raise_refusal=True,
+                )
+            except AdapterUserError as error:
+                refusals.append(f"{what} not written: {error.message}")
+        return tuple(refusals)
+
+    def _alter_keys(
+        self,
+        *,
+        connection: _BigQueryConnection,
+        destination: str,
+        actions: tuple[str, ...],
+        statement_recorder: StatementRecorder,
+        raise_refusal: bool = False,
+    ) -> bool:
+        """Run `actions` as one ALTER TABLE; whether BigQuery accepted it."""
+
+        statement: str = f"ALTER TABLE {destination} " + ", ".join(actions)
+        statement_recorder.record(statement)
+        try:
+            self.execute(connection=connection, sql=statement)
+        except AdapterUserError:
+            if raise_refusal:
+                raise
+            return False
+        return True
+
+    def _table_constraints(self, *, connection: _BigQueryConnection, relation: str) -> Any:
+        return connection.client.get_table(
+            self._strip_identifier_quotes(relation)
+        ).table_constraints
+
+    @staticmethod
+    def _primary_key_columns(constraints: Any) -> tuple[str, ...]:
+        primary: Any = None if constraints is None else constraints.primary_key
+        return () if primary is None else tuple(primary.columns)
+
+    @staticmethod
+    def _foreign_keys(constraints: Any) -> tuple[Any, ...]:
+        return () if constraints is None else tuple(constraints.foreign_keys or ())
+
+    @staticmethod
+    def _uses_column(*, key: Any, column: str) -> bool:
+        """Whether SQLBuild's foreign key `key` has `column` among its own columns."""
+
+        return key.name.startswith(FOREIGN_KEY_NAME_PREFIX) and any(
+            reference.referencing_column.casefold() == column.casefold()
+            for reference in key.column_references
+        )
+
+    def _drop_keys_blocking(
+        self,
+        *,
+        connection: _BigQueryConnection,
+        relation: str,
+        column: str | None,
+        statement_recorder: StatementRecorder,
+    ) -> None:
+        """Drop the PK and SQLBuild FKs over `column` a rename can't keep; next build re-adds."""
+
+        from google.api_core.exceptions import NotFound
+
+        try:
+            constraints: Any = self._table_constraints(connection=connection, relation=relation)
+        except NotFound:
+            return
+        primary: tuple[str, ...] = self._primary_key_columns(constraints)
+        actions: list[str] = [
+            f"DROP CONSTRAINT IF EXISTS {key.name}"
+            for key in self._foreign_keys(constraints)
+            if column is not None and self._uses_column(key=key, column=column)
+        ]
+        if primary and (
+            column is None or column.casefold() in {name.casefold() for name in primary}
+        ):
+            actions.append("DROP PRIMARY KEY IF EXISTS")
+        if actions:
+            self._alter_keys(
+                connection=connection,
+                destination=self._quote_identifier_path(relation),
+                actions=tuple(actions),
+                statement_recorder=statement_recorder,
+                raise_refusal=True,
+            )
+
     def query_column_names(self, *, connection: Any, sql: str) -> tuple[str, ...]:
         cursor: Any = self.execute(
             connection=connection, sql=f"SELECT * FROM ({sql}) AS __describe_source LIMIT 0"
@@ -2555,6 +2769,7 @@ class BigQueryAdapter(
             source_format=bigquery.SourceFormat.CSV,
             skip_leading_rows=1,
             write_disposition=write_disposition,
+            labels=job_labels(),
         )
         if csv_settings.delimiter is not None:
             job_config.field_delimiter = csv_settings.delimiter
@@ -2567,12 +2782,14 @@ class BigQueryAdapter(
         )
         try:
             with file_path.open("rb") as seed_file:
-                connection.client.load_table_from_file(
-                    seed_file,
-                    self._strip_identifier_quotes(destination),
-                    job_config=job_config,
-                    location=connection.location,
-                ).result()
+                connection.job_outcome(
+                    connection.client.load_table_from_file(
+                        seed_file,
+                        self._strip_identifier_quotes(destination),
+                        job_config=connection.bounded_by_build_deadline(job_config),
+                        location=connection.location,
+                    )
+                )
         finally:
             invalidate_cached_relations(adapter=self, qualified_names=(destination,))
 

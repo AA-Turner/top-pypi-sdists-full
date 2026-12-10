@@ -3,6 +3,8 @@
  */
 
 export const STAGING_TENANT_ID = '8f32dc68-61a1-439c-81d3-33511ef55527';
+/** The standard daily benchmark deployment, used when `DEPLOYMENT_ID` is unset. */
+export const DAILY_DEPLOYMENT_ID = '03b7336a-73dd-4ee5-8b5e-da19c48a6cdc';
 export const HOST_V2_BASE =
   process.env.HOST_API_V2_BASE || 'https://beta.api.host.langchain.com/v2';
 

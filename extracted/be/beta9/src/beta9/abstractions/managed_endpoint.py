@@ -202,10 +202,10 @@ class ManagedEndpoint(RunnerAbstraction):
             self.deploy_error = "stub preparation failed (see the build log)"
             return {}, False
 
-        terminal.header("Deploying")
-        resp: DeployStubResponse = self.gateway_stub.deploy_stub(
-            DeployStubRequest(stub_id=self.stub_id, name=self.name, rollout="auto")
-        )
+        with terminal.progress("Deploying"):
+            resp: DeployStubResponse = self.gateway_stub.deploy_stub(
+                DeployStubRequest(stub_id=self.stub_id, name=self.name, rollout="auto")
+            )
         self.deployment_id = resp.deployment_id
         if not resp.ok:
             return self._fail(resp.err_msg or "deploy failed")

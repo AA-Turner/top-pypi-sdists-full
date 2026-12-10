@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: arize-phoenix-client
-Version: 3.8.0
+Version: 4.0.0
 Summary: LLM Observability
 Project-URL: Documentation, https://arize.com/docs/phoenix/
 Project-URL: Issues, https://github.com/Arize-ai/phoenix/issues
@@ -163,6 +163,11 @@ The Phoenix Client organizes functionality into resources that correspond to key
 
 Manage prompt templates and versions:
 
+Pass tag names to `prompts.create()` to save the version and its tags atomically.
+This requires Phoenix 22.2.0 or later. Duplicate tag names are applied once.
+The `tags` argument accepts names only. To set tag descriptions, use a separate
+`prompts.tags.create()` call.
+
 ```python
 from phoenix.client import Client
 from phoenix.client.types import PromptVersion
@@ -179,14 +184,15 @@ in a few concise bullet points that are easy for beginners to understand.
 prompt = client.prompts.create(
     name="article-bullet-summarizer",
     version=PromptVersion(
-        messages=[{"role": "user", "content": content}],
+        [{"role": "user", "content": content}],
         model_name="gpt-4o-mini",
     ),
     prompt_description="Summarize an article in a few bullet points",
+    tags=["production"],
 )
 
 # Retrieve and use prompts
-prompt = client.prompts.get(prompt_identifier="article-bullet-summarizer")
+prompt = client.prompts.get(prompt_identifier="article-bullet-summarizer", tag="production")
 
 # Format the prompt with variables
 prompt_vars = {
@@ -277,6 +283,8 @@ dataset = client.datasets.create_dataset(
 Retrieve traces for a project with optional filtering and sorting:
 
 ```python
+from datetime import datetime, timedelta
+
 from phoenix.client import Client
 
 client = Client()
@@ -284,11 +292,12 @@ client = Client()
 # Get the latest 100 traces
 traces = client.traces.get_traces(project_identifier="my-llm-app")
 for trace in traces:
-    print(f"Trace {trace.trace_id}: {trace.status} ({trace.latency_ms}ms)")
+    start = datetime.fromisoformat(trace["start_time"])
+    end = datetime.fromisoformat(trace["end_time"])
+    latency_ms = (end - start).total_seconds() * 1000
+    print(f"Trace {trace['trace_id']}: {latency_ms:.0f}ms")
 
 # Filter by time range
-from datetime import datetime, timedelta
-
 traces = client.traces.get_traces(
     project_identifier="my-llm-app",
     start_time=datetime.now() - timedelta(hours=24),

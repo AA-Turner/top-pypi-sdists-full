@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.connector_pagination_options import ConnectorPaginationOptions
 from arthur_client.api_bindings.models.data_result_filter import DataResultFilter
+from arthur_client.api_bindings.models.trace_view_level import TraceViewLevel
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -33,7 +34,8 @@ class PostDataRetrievalOperation(BaseModel):
     end_timestamp: datetime = Field(description="End timestamp to retrieve data for.")
     data_retrieval_filters: Optional[List[DataResultFilter]] = Field(default=None, description="Filters to apply to retrieved data")
     pagination_options: Optional[ConnectorPaginationOptions] = Field(default=None, description="Pagination options to apply to retrieved data")
-    __properties: ClassVar[List[str]] = ["start_timestamp", "end_timestamp", "data_retrieval_filters", "pagination_options"]
+    level: Optional[TraceViewLevel] = Field(default=None, description="Which rows to retrieve from a traces dataset: traces, spans, sessions or users. Other dataset kinds support only trace.")
+    __properties: ClassVar[List[str]] = ["start_timestamp", "end_timestamp", "data_retrieval_filters", "pagination_options", "level"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -99,7 +101,8 @@ class PostDataRetrievalOperation(BaseModel):
             "start_timestamp": obj.get("start_timestamp"),
             "end_timestamp": obj.get("end_timestamp"),
             "data_retrieval_filters": [DataResultFilter.from_dict(_item) for _item in obj["data_retrieval_filters"]] if obj.get("data_retrieval_filters") is not None else None,
-            "pagination_options": ConnectorPaginationOptions.from_dict(obj["pagination_options"]) if obj.get("pagination_options") is not None else None
+            "pagination_options": ConnectorPaginationOptions.from_dict(obj["pagination_options"]) if obj.get("pagination_options") is not None else None,
+            "level": obj.get("level")
         })
         return _obj
 

@@ -11,16 +11,16 @@ summary and asks again with its standalone retry request, so the limit needs no
 failure kind of its own.
 
 An attempt covers the whole call, from opening the stream to its finished item. A
-stream that breaks after the model started answering, or ends after its first item
-without its finished item, is retried from the start within
+stream that breaks or stalls after the model started answering, or ends after its first
+item without its finished item, is retried from the start within
 `CompletionRequestPolicy.stream_retries`, and so is a compaction reply with no part.
 An agent reply with no text and no tool call is not retried: it ends the Turn with no
 text (see `CompletionResultAssembler.finish`). Nothing from a failed attempt reaches
 the result. Live output is
 best effort: once a failed attempt has published deltas, a restartable publisher
 decides what the retry shows (see `RestartableCompletionDeltaPublisher`), and any
-other publisher is muted for the rest of the call. A stall is not retried here: the
-host retries it (see `StreamStalledError`).
+other publisher is muted for the rest of the call. A stall before the first output is
+not retried here: the host retries it (see `StreamStalledError`).
 """
 
 import asyncio
@@ -153,8 +153,9 @@ async def execute_completion(
     provider's wait only if it was waiting on a Retry-After. The
     stream guard bounds the silence of each model call that a `ModelCallProgress` item
     starts: `first_output_timeout_seconds` before its first output and
-    `idle_timeout_seconds` after it (None for the guard's defaults). A silent stream
-    raises `StreamStalledError`, which the host retries once, unless `showed_live_output`
+    `idle_timeout_seconds` after it (None for the guard's defaults). A stream silent after
+    its first output is retried like a broken stream. One silent before it raises
+    `StreamStalledError`, which the host retries once, unless `showed_live_output`
     reports output already shown: a retry could not continue it, so the call returns
     `stream_timeout_failure()` instead.
 
@@ -507,11 +508,16 @@ async def _execute_attempt(
                     if on_finished is not None:
                         await _call_finished_hook(on_finished, None)
                     return CompletionExecutionSucceeded(result=result)
-        except StreamStalledError:
-            if result is None:
+        except StreamStalledError as stalled:
+            if result is None and not guard.output_started:
+                # Before any output, the host retries with a fresh call deadline.
                 raise
-            # The answer is complete; only the stream's end is missing.
             await _close_quietly(stream)
+            if result is None:
+                error = CompletionError(stream_timeout_failure(str(stalled)))
+                # `retry_notice()` reads the cause to report a timeout.
+                error.__cause__ = stalled
+                raise _InterruptedStreamError(error) from stalled
         if result is None:
             # A stream cut off upstream: once it started, it is retried as a broken stream.
             raise CompletionError(
@@ -824,6 +830,8 @@ async def _close_quietly(stream: AsyncIterator[CompletionStreamItem]) -> None:
                 timeout_seconds=_STREAM_CLOSE_TIMEOUT_SECONDS,
                 error_type=TimeoutError.__name__,
             )
+        if task_is_cancelling():
+            raise asyncio.CancelledError from None
 
 
 type _CloseErrorPolicy = Literal["raise", "log"]
@@ -875,17 +883,19 @@ async def close_provider_stream(
             raise
         _log_close_failure(error, keep_active_error=keep_active_error, deduplicate=True)
     except Exception as error:
-        if close_deadline.expired():
+        timed_out = close_deadline.expired()
+        if timed_out:
             logger.warning(
                 "Harness model stream did not close in time and was left open",
                 timeout_seconds=timeout,
                 error_type=TimeoutError.__name__,
             )
-            return
         if close_errors == "log" and task_is_cancelling():
-            # The close turned the task's cancellation into this error: keep the cancellation,
-            # also over the error that ended the stream.
-            raise asyncio.CancelledError from error
+            # Keep task cancellation (also over timeout or active stream error) without
+            # chaining raw provider error text.
+            raise asyncio.CancelledError from None
+        if timed_out:
+            return
         if not keep_active_error and close_errors == "raise":
             raise
         _log_close_failure(
@@ -927,7 +937,8 @@ class ProgressWatchedProvider(DescribedCompletionProvider):
     Every Host wraps the attempt's provider in this, so all Hosts read output the same way. A
     caller that stops reading closes the stream; the provider's closes with it within
     `close_timeout_seconds`, and its close error never replaces the error that ended the
-    stream. `close_errors` says what a close error does after a stream that ended without one
+    stream. `close_errors` says what a close failure does after a completed stream, including
+    teardown errors raised by a provider generator after yielding `ModelCompletionFinished`
     (see `close_provider_stream`).
     """
 
@@ -954,10 +965,22 @@ class ProgressWatchedProvider(DescribedCompletionProvider):
         self._progress.record_call()
         stream = aiter(self._provider.complete(request))
         ended_with_error = False
+        finished = False
         try:
             async for item in stream:
                 self._progress.record_item(item)
+                if isinstance(item, ModelCompletionFinished):
+                    finished = True
                 yield item
+        except Exception as error:
+            if finished and self._close_errors == "log":
+                if task_is_cancelling():
+                    ended_with_error = True
+                    raise asyncio.CancelledError from None
+                _log_close_failure(error, keep_active_error=False, deduplicate=True)
+                return
+            ended_with_error = True
+            raise
         except BaseException:
             ended_with_error = True
             raise

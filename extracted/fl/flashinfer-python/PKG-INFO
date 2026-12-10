@@ -1,15 +1,17 @@
 Metadata-Version: 2.4
 Name: flashinfer-python
-Version: 0.7.6.post1
+Version: 0.7.7
 Summary: FlashInfer: Kernel Library for LLM Serving
 Author: FlashInfer team
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/flashinfer-ai/flashinfer
-Requires-Python: <4.0,>=3.10
+Requires-Python: <4.0,>=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: NOTICE
+License-File: LICENSE.deepep.txt
 License-File: LICENSE.kda-for-kda.txt
+License-File: LICENSE.sm120-fp8-prefill.txt
 License-File: licenses/LICENSE.kda-for-kda
 License-File: licenses/LICENSE.cudnn-frontend-MIT.txt
 License-File: licenses/LICENSE.batch-invariant-ops.txt
@@ -19,7 +21,7 @@ Requires-Dist: cuda-python>=12.0
 Requires-Dist: cuda-tile>=1.4.0
 Requires-Dist: einops
 Requires-Dist: filelock
-Requires-Dist: nccl-extensions>=0.1.0; sys_platform != "win32"
+Requires-Dist: nccl-extensions>=0.2.0; sys_platform != "win32"
 Requires-Dist: nccl4py>=0.4.1; sys_platform != "win32"
 Requires-Dist: ninja
 Requires-Dist: numpy
@@ -132,6 +134,7 @@ High-Performance GPU Kernels for Inference
 Latest: [![GitHub Release](https://img.shields.io/github/v/release/flashinfer-ai/flashinfer)](https://github.com/flashinfer-ai/flashinfer/releases/latest)
 
 Notable updates:
+- [2026-11-24] FlashInfer reached [10,000 issues and PRs](https://github.com/flashinfer-ai/flashinfer/pull/10000) 🎉
 - [2025-10-08] Blackwell support added in [v0.4.0](https://github.com/flashinfer-ai/flashinfer/releases/tag/v0.4.0)
 - [2025-03-10] [Blog Post](https://flashinfer.ai/2025/03/10/sampling.html) Sorting-Free GPU Kernels for LLM Sampling, which explains the design of sampling kernels in FlashInfer.
 
@@ -288,10 +291,10 @@ Users can customize their own attention variants with additional parameters. For
 
 ## CUDA Support
 
-**Supported CUDA Versions:** 12.9, 13.0, and 13.4 (PyTorch nightly)
+**Supported CUDA Versions:** 12.9, 13.0, 13.4, and 13.5 (PyTorch nightly)
 
 > **Note:** FlashInfer strives to follow PyTorch's supported CUDA versions plus the latest CUDA release.
-> CUDA 13.4 wheels are built with the preview toolkit and PyTorch nightly; runtime CI currently covers CUDA 12.9 and 13.0.
+> CUDA 13.4 and 13.5 wheels are built with the preview toolkit and PyTorch nightly; runtime CI currently covers CUDA 12.9 and 13.0.
 
 ## Adoption
 

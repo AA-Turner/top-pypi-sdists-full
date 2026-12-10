@@ -62,6 +62,7 @@ from cayu.providers._http import (
     stream_sse_json_events,
     validate_url,
 )
+from cayu.providers._limit_refusals import apply_server_refusal, should_retry_header
 from cayu.providers._rejection_diagnostics import (
     project_rejection_error,
     project_rejection_response,
@@ -416,11 +417,17 @@ class HttpxChatCompletionsTransport:
             protocol_error=ChatCompletionsProtocolError,
             error_response_text=_safe_error_response_text,
             raise_context_overflow=_raise_chat_context_overflow_if_applicable,
-            api_error_from_response=_chat_api_error_from_response,
+            api_error_from_response=self._api_error_from_response,
         )
         async with aclosing_provider_stream(events):
             async for event in events:
                 yield event
+
+    def _api_error_from_response(
+        self, response: httpx.Response, message: str, retry_after_s: float | None
+    ) -> ChatCompletionsAPIError:
+        """Build the error for a failed response; a service's subclass may read its own signals."""
+        return _chat_api_error_from_response(response, message, retry_after_s)
 
 
 class ChatCompletionsProvider(ModelProvider):
@@ -1454,6 +1461,7 @@ def _stream_error_chunk_exception(
     )
 
     failure.rejection_diagnostic = project_rejection_error(error) if type(error) is dict else {}
+    apply_server_refusal(failure, error_mapping)
     attach_provider_error_text(failure, error_mapping.get("message"))
     return failure
 
@@ -2440,6 +2448,7 @@ def _chat_api_error_from_response(
     )
 
     failure.rejection_diagnostic = project_rejection_response(response)
+    apply_server_refusal(failure, error, should_retry_header(response))
     return failure
 
 

@@ -121,7 +121,8 @@ except ImportError:  # pragma: no cover - exercised only without `lightning`
         ) from _missing
 
 import probe
-from probe.sdk import errors, fluent
+from probe.sdk import fluent
+from probe.sdk.guard import Guard, guard_hooks
 from probe.sdk.artifact import hashing
 from probe.foundation.safe_warn import safe_warn
 from probe.sdk.settings.settings import env_run_id as _env_run_id
@@ -342,8 +343,8 @@ class ProbeLogger(Logger):
                 else:
                     self._run = self._init_run()
         except Exception as exc:
-            # No project is a setup mistake, not an outage: stop before the GPU hours.
-            if self._strict or isinstance(exc, errors.ProjectRequired):
+            # A CRITICAL problem (no key, no project, ...) stops before the GPU hours; the rest disables (D31).
+            if self._strict or not _CATCH.should_swallow(exc, is_creating=True):
                 raise
             self._disabled = True
             self._warn_once(
@@ -774,7 +775,7 @@ class ProbeLogger(Logger):
             if not complete:
                 meta["size_partial"] = True
         meta = {k: v for k, v in meta.items() if v is not None}
-        name, meta, artifact_id = _checkpoints.record_row(
+        name, meta, artifact_id, is_recorded = _checkpoints.record_row(
             run, local, mode=self._checkpoints, name=os.path.basename(local.rstrip(os.sep)), step=view.step,
             meta=meta, size=size, is_strict=self._strict, warn=self._warn_once, taken=self._set_names,
             should_sync=command_id is not None,
@@ -796,6 +797,8 @@ class ProbeLogger(Logger):
             meta=meta,
             signature=signature,
         )
+        # A row never written (a set name Probe refuses) is kept as gone, so no refresh re-sends it.
+        self._checkpoint_rows[local].gone = not is_recorded
         return artifact_id
 
     def _refresh_checkpoints(self, run: Any, view: _CallbackView | None) -> None:
@@ -843,8 +846,9 @@ class ProbeLogger(Logger):
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
-            if self._strict:
+            if self._strict or not _CATCH.should_swallow(exc):
                 raise
+            _CATCH.count_failure(what, run=self._run)  # on `run.losses`, as every guarded failure (D33)
             self._warn_once(
                 what,
                 f"probe: the Lightning logger's {what} failed ({type(exc).__name__}: "
@@ -856,32 +860,15 @@ class ProbeLogger(Logger):
         if key in self._warned:
             return
         self._warned.add(key)
-        safe_warn.warn(message, stacklevel=_user_stacklevel())
+        safe_warn.warn(message, stacklevel=safe_warn.get_user_stacklevel(*_FRAMEWORK_PACKAGES))
 
 
 _ATTR = {"project": "_project", "experiment": "_experiment_name", "name": "_run_name"}
 
 
-#: Packages a warning must not point into: the line it names should be the
-#: user's own (`trainer.fit(...)`), not one in here or in Lightning's hooks.
-_INTERNAL_PACKAGES = ("probe", "lightning", "pytorch_lightning", "lightning_fabric", "torch")
-
-
-def _user_stacklevel() -> int:
-    """The ``stacklevel`` (1 = the caller of this) of the first frame outside
-    Probe, Lightning and torch; the outermost frame when every one is inside
-    (a worker process, whose stack starts in multiprocessing)."""
-    roots = tuple(
-        os.path.dirname(os.path.abspath(module.__file__)) + os.sep
-        for module in (sys.modules.get(name) for name in _INTERNAL_PACKAGES)
-        if getattr(module, "__file__", None)
-    )
-    frame = sys._getframe(1)
-    level = 1
-    while frame.f_back is not None and os.path.abspath(frame.f_code.co_filename).startswith(roots):
-        frame = frame.f_back
-        level += 1
-    return level
+#: Frameworks a warning must not point into, beside Probe: the line it names
+#: should be the user's own (`trainer.fit(...)`), not one in here or in Lightning's hooks.
+_FRAMEWORK_PACKAGES = ("lightning", "pytorch_lightning", "lightning_fabric", "torch")
 
 
 def _shared_run_message(label: str, why: str) -> str:
@@ -904,6 +891,13 @@ def _newest_mtime_ns(folder: str) -> int:
             except OSError:
                 continue
     return newest
+
+
+#: What the logger's own catches pass on (D31: the SDK guard's CRITICAL list, MemoryError); they failed open before.
+_CATCH = Guard("lightning", subject="the Lightning logger")
+#: The Logger API Lightning calls: Probe's work, never the training step (D32). New: obeys PROBE_STRICT.
+HOOK_GUARD = Guard("lightning", subject="the Lightning logger", should_obey_strict=True)
+guard_hooks(ProbeLogger, HOOK_GUARD, include=lambda name: not name.startswith("_"))
 
 
 class _CheckpointRow:

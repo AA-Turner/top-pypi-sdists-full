@@ -15,9 +15,11 @@ def find_hostname_in_context(hostname, context: Context, port):
         # Validate hostname and port input
         return None
 
-    # We don't want to block outgoing requests to the same host as the server
-    # (often happens that we have a match on headers like `Host`, `Origin`, `Referer`, etc.)
-    if is_request_to_itself(context.url, hostname, port):
+    # Skip requests to the app's own host, which often shows up in headers like `Host`,
+    # but only behind a trusted proxy, because otherwise the client controls that host.
+    if context.is_behind_trusted_proxy and is_request_to_itself(
+        context.url, hostname, port
+    ):
         return None
 
     # Gets the different hostname options: with/without punycode, with/without brackets for IPv6

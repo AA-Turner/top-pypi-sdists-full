@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from cayu.knowledge._activation_rules import (
     _activation_receipt_matches,
+    _approval_with_validity,
     _prepare_review_approval_receipts,
     _replay_review_approval_from_receipts,
     _validate_review_approval_authority,
@@ -21,7 +22,7 @@ from cayu.knowledge.access import runtime_knowledge_operation
 from cayu.storage import _knowledge_order_schema as knowledge_order_schema
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
-from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
+from cayu.storage._knowledge_validity_schema import KNOWLEDGE_CONFIRMER_REVISION
 
 if TYPE_CHECKING:
     from cayu.knowledge.maintenance_governance import (
@@ -69,6 +70,7 @@ from cayu.knowledge._access_rules import (
     _require_knowledge_successor_access,
     _require_session_label_keys,
 )
+from cayu.knowledge._confirmation_rules import _confirmation_arguments, _knowledge_confirmation
 from cayu.knowledge._maintenance_rules import (
     _knowledge_maintenance_successors,
     _require_knowledge_maintenance_current_entries,
@@ -110,7 +112,7 @@ from cayu.knowledge.activation_contracts import (
     copy_knowledge_activation_authority,
     copy_knowledge_activation_receipt,
 )
-from cayu.knowledge.base import KnowledgeStore
+from cayu.knowledge.base import KnowledgeStore, _entry_existence_hidden
 from cayu.knowledge.changes import (
     KnowledgeChange,
     KnowledgeChangeBatch,
@@ -177,8 +179,12 @@ from cayu.knowledge.records import (
     DEFAULT_KNOWLEDGE_LIMIT,
     DEFAULT_KNOWLEDGE_MAX_BYTES,
     KnowledgeActorType,
+    KnowledgeBasisItem,
+    KnowledgeBasisRequirement,
     KnowledgeChunk,
     KnowledgeChunkConflict,
+    KnowledgeConfirmation,
+    KnowledgeConfirmer,
     KnowledgeEntry,
     KnowledgeEntryReadLimitExceeded,
     KnowledgeEvidence,
@@ -195,12 +201,14 @@ from cayu.knowledge.records import (
     _knowledge_publication_operation_id,
     _knowledge_semantic_watch_identity,
     _next_knowledge_revision,
+    _require_entry_validity_not_future,
     _validate_knowledge_revision,
     _validate_positive_int,
     copy_knowledge_chunk,
     copy_knowledge_entry,
     copy_knowledge_revision_refs,
     knowledge_entry_payload_bytes,
+    knowledge_entry_without_validity,
 )
 from cayu.knowledge.relations import (
     KnowledgeLineageCurrentness,
@@ -469,7 +477,9 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
     resource_knowledge_access_version = 1
 
     # Lists drive from cayu_knowledge_entry_order.
-    _min_required_revision = KNOWLEDGE_LOOKUP_TOTALS_REVISION
+    # What revisions rest on, and their confirmations, live in revision-166 tables.
+    # Who made a confirmation is a revision-167 column.
+    _min_required_revision = KNOWLEDGE_CONFIRMER_REVISION
     # Inspection (`cayu knowledge`) reads through a store whose every transaction is read-only.
     _supports_read_only = True
 
@@ -484,7 +494,12 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         read_only: bool = False,
         access_scope: KnowledgeAccessScope | None = None,
         clock: Callable[[], datetime] | None = None,
+        basis_requirement: KnowledgeBasisRequirement | None = None,
     ) -> None:
+        """``basis_requirement`` refuses entries that don't say what they rest on
+        (``KnowledgeBasisRequirement``)."""
+
+        self._set_basis_requirement(basis_requirement)
         self._default_access_scope = (
             None if access_scope is None else copy_knowledge_access_scope(access_scope)
         )
@@ -1132,6 +1147,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             operation="publish_entry_revision",
                         )
                         _validate_revision_successor(existing_entry, copied_entry)
+                        self._require_basis(copied_entry, existing_entry)
                         if (
                             self._min_required_revision >= 75
                             and copied_authority is None
@@ -1375,6 +1391,12 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         )
                         if approval is None:
                             raise KnowledgeActivationConflict("operation_mismatch")
+                        approval = _approval_with_validity(
+                            approval,
+                            await self._load_validity(
+                                cur, approval.entry.id, approval.entry.revision
+                            ),
+                        )
                         _validate_review_approval_scope(
                             approval.entry,
                             expected_namespace=expected_namespace,
@@ -1407,7 +1429,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             expected_revision=request.expected_revision,
                             actual_revision=current.revision,
                         )
-                    if current != request.candidate_entry:
+                    if knowledge_entry_without_validity(current) != request.candidate_entry:
                         raise KnowledgeActivationConflict("candidate_material_mismatch")
                     if current.status is not KnowledgeStatus.PENDING:
                         raise ValueError("Reviewed approval requires a pending entry.")
@@ -3165,6 +3187,104 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             total_evidence_known=total_evidence_known,
         )
 
+    @runtime_knowledge_operation("modify")
+    async def confirm_entry(
+        self,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        confirmed_at: datetime | None = None,
+        basis: Sequence[KnowledgeBasisItem] | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+        confirmed_by: KnowledgeConfirmer | None = None,
+    ) -> KnowledgeConfirmation:
+        scope = self._operation_access_scope(access_scope)
+        clean_id, confirmed_at, refreshed = _confirmation_arguments(
+            entry_id,
+            expected_revision=expected_revision,
+            confirmed_at=confirmed_at,
+            basis=basis,
+            confirmed_by=confirmed_by,
+        )
+        await self._ensure_ready()
+        async with self._connection() as conn:
+            try:
+                async with conn.cursor() as cur:
+                    await _lock_knowledge_entry(cur, clean_id)
+                    current = await self._load_entry(cur, clean_id)
+                    previous = (
+                        None
+                        if current is None
+                        else await self._load_confirmation(cur, clean_id, current.revision)
+                    )
+                    confirmation = _knowledge_confirmation(
+                        scope,
+                        clean_id,
+                        current,
+                        expected_revision=expected_revision,
+                        confirmed_at=confirmed_at or self._clock(),
+                        basis=refreshed,
+                        previous=previous,
+                        confirmed_by=confirmed_by,
+                    )
+                    await cur.execute(
+                        """
+                        INSERT INTO cayu_knowledge_confirmations (
+                            entry_id, entry_revision, confirmed_at, basis_json,
+                            confirmed_by_json
+                        )
+                        VALUES (%s, %s, %s, %s::jsonb, %s::jsonb)
+                        ON CONFLICT (entry_id, entry_revision) DO UPDATE SET
+                            confirmed_at = EXCLUDED.confirmed_at,
+                            basis_json = EXCLUDED.basis_json,
+                            confirmed_by_json = EXCLUDED.confirmed_by_json
+                        """,
+                        (
+                            confirmation.entry_id,
+                            confirmation.entry_revision,
+                            confirmation.confirmed_at,
+                            _basis_json(confirmation.basis),
+                            _confirmer_json(confirmation.confirmed_by),
+                        ),
+                    )
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+        return confirmation
+
+    async def _entry_exists_for_maintenance(self, entry_id: str) -> bool | None:
+        if _entry_existence_hidden():
+            return None
+        clean_id = _knowledge_entry_id(entry_id)
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT 1 FROM cayu_knowledge_entries WHERE id = %s LIMIT 1", (clean_id,)
+            )
+            row = await cur.fetchone()
+        return row is not None
+
+    @runtime_knowledge_operation("read")
+    async def read_confirmation(
+        self,
+        entry_id: str,
+        *,
+        revision: int | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeConfirmation | None:
+        scope = self._review_read_access_scope(access_scope)
+        entry_id = _knowledge_entry_id(entry_id)
+        if revision is not None:
+            _validate_knowledge_revision(revision, "revision")
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            await _begin_knowledge_read_snapshot(cur)
+            entry = await self._load_entry_in_scope(cur, entry_id, scope, revision=revision)
+            if entry is None:
+                return None
+            return await self._load_confirmation(cur, entry.id, entry.revision)
+
     @runtime_knowledge_operation("read")
     async def read_changes(
         self,
@@ -4144,6 +4264,8 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         )
 
     async def _insert_entry(self, cur: Any, entry: KnowledgeEntry) -> None:
+        # Every new entry is inserted here: a revision 1 must meet the basis requirement.
+        self._require_basis(entry)
         await cur.execute(
             """
             INSERT INTO cayu_knowledge_entries (
@@ -4228,6 +4350,23 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 """,
                 [(entry.id, entry.revision, target) for target in entry.impact_targets],
             )
+        if entry.basis or entry.valid_until is not None or entry.last_confirmed_at is not None:
+            _require_entry_validity_not_future(entry)
+            await cur.execute(
+                """
+                INSERT INTO cayu_knowledge_revision_validity (
+                    entry_id, entry_revision, basis_json, valid_until, last_confirmed_at
+                )
+                VALUES (%s, %s, %s::jsonb, %s, %s)
+                """,
+                (
+                    entry.id,
+                    entry.revision,
+                    _basis_json(entry.basis),
+                    pg_support.to_utc_optional(entry.valid_until),
+                    pg_support.to_utc_optional(entry.last_confirmed_at),
+                ),
+            )
 
     async def _advance_current_revision(
         self,
@@ -4299,6 +4438,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 operation=operation,
             )
         _validate_revision_successor(current, entry)
+        self._require_basis(entry, current)
         _require_knowledge_successor_access(access_scope, entry, operation=operation)
         if self._min_required_revision >= 75 and await self._has_activation_receipts(
             cur,
@@ -5999,6 +6139,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 entry_id,
                 selected_revision,
             ),
+            validity=await self._load_validity(cur, entry_id, selected_revision),
         )
 
     async def _load_entry_at_change_sequence(
@@ -6127,6 +6268,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 entry_id,
                 selected_revision,
             ),
+            validity=await self._load_validity(cur, entry_id, selected_revision),
         )
 
     async def _load_entry_payload_bytes_in_scope(
@@ -6257,6 +6399,69 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         )
         return [row[0] for row in await cur.fetchall()]
 
+    async def _load_validity(
+        self,
+        cur: Any,
+        entry_id: str,
+        revision: int,
+    ) -> dict[str, Any] | None:
+        await cur.execute(
+            """
+            SELECT basis_json, valid_until, last_confirmed_at
+            FROM cayu_knowledge_revision_validity
+            WHERE entry_id = %s AND entry_revision = %s
+            """,
+            (entry_id, revision),
+        )
+        row = await cur.fetchone()
+        return None if row is None else _validity_from_row(row)
+
+    async def _load_validity_for_entries(
+        self,
+        cur: Any,
+        entry_ids: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        if not entry_ids:
+            return {}
+        await cur.execute(
+            """
+            SELECT validity.entry_id, validity.basis_json, validity.valid_until,
+                   validity.last_confirmed_at
+            FROM cayu_knowledge_revision_validity AS validity
+            JOIN cayu_knowledge_entries AS logical
+              ON logical.id = validity.entry_id
+             AND logical.current_revision = validity.entry_revision
+            WHERE validity.entry_id = ANY(%s)
+            """,
+            (entry_ids,),
+        )
+        return {row[0]: _validity_from_row(row[1:]) for row in await cur.fetchall()}
+
+    async def _load_confirmation(
+        self,
+        cur: Any,
+        entry_id: str,
+        revision: int,
+    ) -> KnowledgeConfirmation | None:
+        await cur.execute(
+            """
+            SELECT confirmed_at, basis_json, confirmed_by_json
+            FROM cayu_knowledge_confirmations
+            WHERE entry_id = %s AND entry_revision = %s
+            """,
+            (entry_id, revision),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        return KnowledgeConfirmation(
+            entry_id=entry_id,
+            entry_revision=revision,
+            confirmed_at=pg_support.to_utc(row[0]),
+            basis=_json_list(row[1]),
+            confirmed_by=_confirmer_from_json(row[2]),
+        )
+
     async def _load_impact_targets(
         self,
         cur: Any,
@@ -6316,12 +6521,14 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         labels = await self._load_labels_for_entries(cur, unique_ids)
         aspects = await self._load_aspects_for_entries(cur, unique_ids)
         impact_targets = await self._load_impact_targets_for_entries(cur, unique_ids)
+        validity = await self._load_validity_for_entries(cur, unique_ids)
         return {
             row[0]: _knowledge_entry_from_row(
                 row,
                 labels=labels.get(row[0], {}),
                 aspects=aspects.get(row[0], []),
                 impact_targets=impact_targets.get(row[0], []),
+                validity=validity.get(row[0]),
             )
             for row in rows
         }
@@ -6737,6 +6944,7 @@ def _knowledge_entry_from_row(
     labels: dict[str, str],
     aspects: list[str],
     impact_targets: list[str],
+    validity: dict[str, Any] | None = None,
 ) -> KnowledgeEntry:
     return KnowledgeEntry(
         id=row[0],
@@ -6764,7 +6972,34 @@ def _knowledge_entry_from_row(
         aspects=aspects,
         impact_targets=impact_targets,
         metadata=pg_support._json_obj(row[21]),
+        **(validity or {}),
     )
+
+
+def _basis_json(basis: list[KnowledgeBasisItem]) -> str:
+    return pg_support._dumps([item.model_dump(mode="json") for item in basis])
+
+
+def _confirmer_json(confirmer: KnowledgeConfirmer | None) -> str | None:
+    return None if confirmer is None else pg_support._dumps(confirmer.model_dump(mode="json"))
+
+
+def _confirmer_from_json(value: Any) -> KnowledgeConfirmer | None:
+    """The confirmer a confirmation names; ``None`` when it names no one (NULL)."""
+
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return KnowledgeConfirmer.model_validate_json(value)
+    return KnowledgeConfirmer.model_validate(value)
+
+
+def _validity_from_row(row: Sequence[Any]) -> dict[str, Any]:
+    return {
+        "basis": _json_list(row[0]),
+        "valid_until": pg_support.to_utc_optional(row[1]),
+        "last_confirmed_at": pg_support.to_utc_optional(row[2]),
+    }
 
 
 def _knowledge_chunk_row_values(chunk: KnowledgeChunk) -> tuple[object, ...]:
@@ -7022,6 +7257,18 @@ def _postgres_knowledge_list_filter_sql(
         source_id=query.source_id,
         include_expired=query.include_expired,
     )
+    if query.basis_kind is not None:
+        # One revision's basis is at most MAX_KNOWLEDGE_BASIS_ITEMS items, read by its key.
+        where_sql += """
+            AND EXISTS (
+                SELECT 1
+                FROM cayu_knowledge_revision_validity AS validity
+                WHERE validity.entry_id = e.id
+                  AND validity.entry_revision = e.revision
+                  AND validity.basis_json @> %s::jsonb
+            )
+        """
+        params.append(json.dumps([{"kind": query.basis_kind, "reference": query.basis_reference}]))
     if query.cursor is not None:
         importance, updated_at, entry_id = decode_knowledge_list_cursor(query.cursor)
         where_sql += """

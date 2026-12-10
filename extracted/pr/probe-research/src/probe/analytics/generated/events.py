@@ -210,7 +210,9 @@ class Event(StrEnum):
 
     # --- Hosted MCP ---
     #: The hosted MCP's per-tool accounting event (`probe.mcp.delivery.accounting`, its own sender).
-    #: `surface` is `mcp`; `client_kind` is the caller's client.
+    #: `surface` is `mcp`; `client_kind` is the caller's client. `duration_ms`: the whole hosted
+    #: request, auth included; `outcome`: `ok` or the error kind (`accounting.Outcome`), absent when
+    #: the caller left mid-call.
     MCP_TOOL_SERVED = "mcp.tool_served"
 
     # --- Agent install (the install prompt) ---
@@ -221,9 +223,9 @@ class Event(StrEnum):
     # `wizard.recorder_changed`, `wizard.imports_chosen`, `wizard.uninstall_*`), stamped
     # `agent_install: true`, `chat_agent`, `install_attempt` and `profile`, in one `session_id` per
     # command (PR24).
-    #: `npx probe-research sign-in` asked for a sign-in code and opened the tab (the npm launcher
-    #: sends it, before any CLI exists; anonymous, by machine): `chat_agent`, the coding agent it
-    #: runs in.
+    #: `npx -y probe-research@latest sign-in` asked for a sign-in code and opened the tab (the npm
+    #: launcher sends it, before any CLI exists; anonymous, by machine): `chat_agent`, the coding
+    #: agent it runs in.
     AGENT_INSTALL_SIGNIN_STARTED = "agent_install.signin_started"
     #: `sign-in --wait` saved the approved sign-in. `account_changed`: this computer was signed in
     #: as someone else before. `team_changed`: the same person, signed in for another team (the
@@ -279,11 +281,11 @@ class Event(StrEnum):
     #: --demo-choice`, which the agent runs once they answer; a yes also starts the example
     #: (`example.stage_reached` project).
     AGENT_INSTALL_DEMO_CHOICE = "agent_install.demo_choice"
-    #: The re-paste menu's Update (`npx probe-research update --json` from a coding agent's chat,
-    #: PR26) ended, however it ended: `outcome` (`AgentRunOutcome`), `reason` (null when it
-    #: finished; setup_busy while a live run holds updates off), `duration_seconds`, `updated` and
-    #: `not_current` (the parts that moved and the parts left behind: cli, plugin, tap; both empty:
-    #: already current) and `cli_from`/`cli_to` when the CLI moved.
+    #: The re-paste menu's Update (`npx -y probe-research@latest update --json` from a coding
+    #: agent's chat, PR26) ended, however it ended: `outcome` (`AgentRunOutcome`), `reason` (null
+    #: when it finished; setup_busy while a live run holds updates off), `duration_seconds`,
+    #: `updated` and `not_current` (the parts that moved and the parts left behind: cli, plugin,
+    #: tap; both empty: already current) and `cli_from`/`cli_to` when the CLI moved.
     AGENT_INSTALL_UPDATED = "agent_install.updated"
     #: A coding agent changed what Probe records for the person, after they asked (`--directed`,
     #: fixes-1107b T2/T3) or, in auto mode, on its own by the work: `scope` chat (this chat's

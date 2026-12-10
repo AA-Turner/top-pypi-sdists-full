@@ -56,6 +56,16 @@ except ImportError:
 __all__ = ["pyarrow_to_primitive", "pyarrow_to_polars", "rich_to_pyarrow", "strip_extension_types"]
 
 
+class UnsupportedDecimalDTypeError(ValueError):
+    def __init__(self, dtype: pa.DataType, name: str | None):
+        self.dtype = dtype
+        prefix = "No" if name is None else f"Feature {name!r} has no"
+        super().__init__(
+            f"{prefix} Chalkpy converter for {dtype}."
+            + " Use Python decimal.Decimal without an explicit Arrow decimal dtype."
+        )
+
+
 def strip_extension_types(dtype: pa.DataType) -> pa.DataType:
     """Return `dtype` with every (possibly nested) extension type replaced by its storage type.
 

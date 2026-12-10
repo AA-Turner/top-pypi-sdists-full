@@ -14,13 +14,17 @@ POSIX sh only: the sandbox's `sh` may be dash.
 import shlex
 from typing import Literal
 
+from ...sandbox_helpers import running_calls
+
 type ProcessGroupStopOutcome = Literal["stopped", "killed", "not_started"]
 """What a stop did: the group ended within the grace (or had already), the group got SIGKILL, or
 no group was recorded to stop."""
 
-PROCESS_GROUP_STOP_GRACE_SECONDS = 5
+# TODO: stop a cancelled command through the helper's `stop_bash`, as an interrupted call is
+# stopped, and remove this module.
+PROCESS_GROUP_STOP_GRACE_SECONDS = running_calls.STOP_GRACE_SECONDS
 """How long a stopped command's processes get between SIGTERM and SIGKILL, as on the local host
-sandbox."""
+sandbox and in a stop of an interrupted call."""
 
 PROCESS_GROUP_FILE_PREFIX = "/tmp/.vibe-harness-process-group-"  # noqa: S108
 """Where a command writes its process group, for a stop to read. Every command in the sandbox runs

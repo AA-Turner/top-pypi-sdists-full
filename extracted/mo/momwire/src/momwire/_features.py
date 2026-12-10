@@ -10,7 +10,9 @@ variable, ``MOMWIRE_X_<NAME>`` -- except one PROMOTED to on by default
 1..reach) unless the keyword is False or the variable is set to a value that
 is not an on value ("0", say), and off by default outside its reach.
 Default-on is a separate decision from reach (the maintainer's, recorded in
-the entry), and its bar is :data:`DEFAULT_DRIFT_MAX`.
+the entry), and its bar is :data:`DEFAULT_DRIFT_MAX` -- except for one that
+CORRECTS the default answer (``corrects``, the issue that measured the off
+route unconverged), whose drift is the off route's error.
 
 On outside its reach, a feature is handled by its KIND:
 
@@ -282,6 +284,16 @@ class Feature:
     # where it cannot serve the deck; never a thread, path or approximate
     # one. The maintainer marks it, in its own PR.
     pragma: bool = False
+    # The issue whose measurement shows the off route UNCONVERGED, for a
+    # promoted feature that corrects the default answer rather than
+    # approximating it (0: none). Its `drift` is then the off route's
+    # measured error against the converged answer, which the feature
+    # reaches, so DEFAULT_DRIFT_MAX does not bound it: the bar is the
+    # convergence evidence in the entry. The maintainer's call, in its own
+    # PR. Never pragma-eligible (a default-on feature never is), and never a
+    # "faster" switch to a front end: it moves the printed answer, toward
+    # the converged one.
+    corrects: int = 0
 
     @property
     def stable(self) -> bool:
@@ -668,14 +680,37 @@ FEATURES: dict[str, Feature] = {
             drift=5e-3,
             offer=True,
         ),
-        # nec5-bs2's and nec42-bs2's crossing route fills the above x
-        # above Sommerfeld remainder at the no-rod deck's rule (momwire#1860
-        # B1): the base order plus #1189's raised pairs, where the shipped
-        # route takes the cross block's q = 6, on a grid no dearer than the
-        # shipped one (else that fill declines). The shipped kernels, a
-        # different quadrature. Reach 9: the two bspline executables carry it;
-        # nec5-razor2p's accepts the variable and, as Python's razor2p,
-        # ignores it.
+        # bs2's crossing route fills the above x above Sommerfeld remainder
+        # at the no-rod deck's rule (momwire#1860 B1): the base order plus
+        # #1189's raised pairs (c = 4, graded panels from q = 16), the
+        # crossing node's band at the cross block's order, where the route
+        # before it took ONE fixed order, q = max(n_qp_sommerfeld, 6) = 6,
+        # for every above pair. The shipped kernels, a different quadrature.
+        # Reach 9: the two bspline executables carry it; nec5-razor2p's
+        # accepts the variable and, as Python's razor2p, ignores it.
+        #
+        # On by default since 2026-12-08 (Steve, momwire#2298): the q = 6
+        # route is not converged on a radial field, and B1 is. A deck with
+        # no crossing never enters either route, and one with fewer than
+        # `_below_interface._B1_MIN_ABOVE_SEGS` (64) above segments keeps
+        # q = 6, where it is within 1e-7 of B1 on every such fixture. A deck
+        # whose B1 pairs go on graded panels reads the whole grid view; B1
+        # declined those until the promotion. The evidence (Rocketlake, the
+        # NEC-5 drop-in, |dZin|/|Zin|; the reference is B1 with c x4):
+        #
+        #   deck (invented)              q = 6 vs ref   B1 vs ref
+        #   32 radials, 0.15 m hub        1.0e-2         4.5e-8
+        #   16 radials                    2.0e-2         2.7e-8
+        #   64 radials                    4.8e-3         2.3e-8
+        #   32 radials, mesh x2           5.1e-3         1.6e-8
+        #   8 radials (reuse fixture)     5.2e-2         6.8e-8
+        #   WA7ARK ground-rod EFHW        8.2e-5         1.5e-10
+        #   rod Beverage                  7.0e-7         5.3e-7
+        #
+        # and every other crossing fixture in tests/ under 1e-7 either way.
+        # So `drift` is the q = 6 route's error, not B1's (`corrects`): over
+        # DEFAULT_DRIFT_MAX by design. MOMWIRE_X_CROSSING_ABOVE_RULE=0, or
+        # the keyword False, is the q = 6 route, bit for bit as before.
         Feature(
             name="crossing_above_rule",
             reach=9,
@@ -686,20 +721,21 @@ FEATURES: dict[str, Feature] = {
             since="2026-11-09",
             kwarg="crossing_above_rule",
             paths=("tests/test_crossing_above_rule_1860.py",),
-            label="lighter above-ground rule at a crossing",
+            label="converged above-ground rule at a crossing",
             summary=(
                 "On a deck where a wire crosses the ground, fill the above-ground "
-                "pairs with the rule used when nothing crosses, keeping the finer "
-                "rule next to the crossing. Helps nec5-bs2 and nec42-bs2 "
-                "when most of the antenna is above ground. Measured to move the "
-                "input impedance by at most 3e-8 relative."
+                "pairs with the per-pair rule used when nothing crosses, raising "
+                "the order where wires come close to the ground, instead of one "
+                "fixed order. On by default in bs2: over a buried radial field the"
+                " fixed order left the input impedance up to a few percent off "
+                "the converged answer. Turning it off gives that older answer."
             ),
-            # Not default-on: approved for promotion 2026-11-15, held back
-            # because the pre-tag sweep measured |dZin|/|Zin| = 1.28e-6 on
-            # default|sommerfeld|ground_rod_efhw_wa7ark (nec5-bs2, Skylake),
-            # over this declared 1e-7 and over DEFAULT_DRIFT_MAX.
-            drift=1e-7,
+            # The q = 6 route's measured error (8 radials, 5.2e-2), with
+            # margin: the size of the move a promotion-day printout shows.
+            drift=6e-2,
             offer=True,
+            default=True,
+            corrects=2298,
         ),
         # The near-interface sheets' build weights retuned (momwire#1956):
         # the plane and height census at a lower node weight than the 0.15
@@ -1017,6 +1053,82 @@ FEATURES: dict[str, Feature] = {
             drift=5e-8,
             offer=False,
         ),
+        # The crossing fill's transmitted kernels from one table per fill
+        # (`_crossing_cheb_inline.h`): the six kernels, their closed-form
+        # singular part taken out and the above-ground ray divided out,
+        # interpolated (Chebyshev, degree 4) on boxes sized by their distance
+        # from the crossing node and by the soil's 1/|k_m|, every node the
+        # column twin's; the corner zone (2 cm around a crossing node) and
+        # anything outside the deck's extents the column twin itself. No
+        # sheet census and no sheets. Two crossing fills read it:
+        #   razor2p's cross blocks and crossing node charges, contracted
+        #   directly (`_razor_crossing_core.cpp`'s `main_cheb` /
+        #   `end_vectors_cheb`): no triple memo, every pair read and
+        #   contracted at once, and a far source segment (6 or more of its
+        #   lengths away) takes 3 Gauss nodes where the shipped rule grades;
+        #   bs2's crossing serve (`_bspline_crossing_core.cpp`), whose memos
+        #   take every fresh row from the table (`Memo::cheb`): its
+        #   quadrature, its memo order and its contraction are the shipped
+        #   serve's, only the kernel values move.
+        # One C++ route per family for the executables and the Python solver,
+        # which hands the C++ fill its matrix (`razor_crossing_cheb`,
+        # `bspline_crossing_cheb`), so the two write the same bits. A fill
+        # whose extents need more boxes than a table holds, or (Python) a
+        # restricted fill or one the C++ route does not take as the fill's,
+        # takes the shipped cross terms. Reach 8, as crossing_anchors: the
+        # Python routes and the nec5 executables (nec5-razor2p and nec5-bs2);
+        # the nec42-bs2 executable is level 9: it refuses it asked, and runs
+        # without it by default (so on a deck over the scope it is the
+        # Python NEC-4.2 drop-in's answer within `drift`, not its bytes).
+        #
+        # On by default since 2026-12-09 (Steve, "turn crossing_cheb on by
+        # default with a size threshold"), within a SIZE SCOPE: a fill takes
+        # the table only when its crossing is large enough to repay one --
+        # the quadrature nodes on its above segments times those on its
+        # below segments, at bs2's near knobs (`near_axis_size`), at least
+        # `ni_eval::CROSSING_CHEB_MIN_NODE_PAIRS` (131,072), or those on
+        # segments with an end on the plane, at least
+        # `CROSSING_CHEB_MIN_PLANE_PAIRS` (4,096). Both bounds live in
+        # _near_interface_eval.h, with the measurement that set them. Under
+        # both the fill is the shipped one, bit for bit, whatever asked for
+        # the feature. The measure is a count of the deck's own quadrature, so
+        # Python and the executables (one C++ route) and every thread count
+        # place a deck the same way.
+        Feature(
+            name="crossing_cheb",
+            reach=8,
+            env="MOMWIRE_X_CROSSING_CHEB",
+            solvers=("bspline", "razor"),
+            kind="native",
+            issue=1173,
+            since="2026-12-08",
+            kwarg="crossing_cheb",
+            paths=(
+                "src/momwire/_crossing_cheb_inline.h",
+                "tests/test_crossing_cheb_1173.py",
+                "tests/test_crossing_cheb_bs2_1173.py",
+            ),
+            label="table for the entries across the ground",
+            summary=(
+                "On a deck with wires both above and below the ground (a vertical "
+                "over buried radials), read the entries between them from one "
+                "table per frequency and add them up directly, instead of "
+                "computing each. On by default where the deck is large enough "
+                "for the table to pay; much faster on large radial fields; the "
+                "input impedance moves by about one part in a billion."
+            ),
+            # |dZin|/|Zin| against off, full precision (the nec5-razor2p
+            # executable's MW_EXE_ARRAYS, Rocketlake avx2, 8 threads both
+            # sides): every deck under tests/fixtures the table route took (50
+            # decks, 54 runs), worst 2.4e-9 (buried_grazing_1672/deep_s40),
+            # and invented radial fields of 16 to 64 radials, over 5 mS/m and
+            # 0.5 S/m, with buried legs to 3 m, at 7 and 28 MHz: at most
+            # 3.4e-10. Every built box sat within 8e-9 (key-scaled) of the
+            # column twin at sampled interior points.
+            drift=1e-8,
+            offer=True,
+            default=True,
+        ),
         # NEC-2's free-end condition on the point-matched sinusoidal basis
         # (momwire#2033, Steve 2026-11-18): the current runs onto the end cap,
         # X = J1(ka)/J0(ka) in NEC Part I's Eqs. 23 and 54-64, where the
@@ -1303,6 +1415,65 @@ FEATURES: dict[str, Feature] = {
             drift=1e-9,
             offer=False,
             pragma=True,
+        ),
+        # The sector route for a deck that is only partly symmetric
+        # (momwire#2238): a radial field under a flat head, a feed line or a
+        # counterpoise off to one side, a far wire carrying a virtual source.
+        # On, the route reads the deck three ways -- N rotated sectors (as
+        # rotational_symmetry), the deck's group of rotations and vertical
+        # mirrors (`_mirror_symmetry`), and a sub-structure split, the
+        # C_N part solved by harmonics and the rest through a Schur complement
+        # (`_substructure`) -- and takes the one whose fill is smallest, a
+        # tie to the harmonic reading, then the split, then the mirror group
+        # (`_rotational_symmetry.select`). The keyword
+        # insists as rotational_symmetry's does; the variable tries, and a
+        # deck no reading serves is solved densely and says why. Off, the
+        # route is rotational_symmetry's alone, bit for bit; the readings are
+        # chosen per solver (`_rotational_readings`), never process-wide.
+        #
+        # bs2 / bs1 take all three readings; the point-matched sinusoidal
+        # solver the rotation and the mirror group (the split is bs2's
+        # alone). Reach 1, the hosted app: a new feature, and offering it
+        # further is the maintainer's call. Python-kind, so a drop-in runs it
+        # stamped uncertified; no executable carries it.
+        #
+        # `drift`: every served reading against the dense solve of the same
+        # deck, |dZin|/|Zin| (Rocketlake, avx2, 2026-12-07;
+        # scratch/2238-switch/agree.jsonl), on invented decks: free, PEC,
+        # reflection-coefficient, Sommerfeld over and buried; N = 8, 16 and
+        # 32; the headed, feed-line and far-wire variants, a mast and head
+        # 1.5x the radials' radius, and the adversarial 1 mm moves:
+        #   above the ground, every reading      2.4e-13 (sinusoidal 5.1e-13)
+        #   buried, the split                    3.0e-11
+        #   buried, the mirror group (mixed r)   1.1e-10
+        # The buried figures are the dense fill's own ACA floor, not the
+        # route: with it off (MOMWIRE_CROSSING_FORCE_DENSE=1) they are 8.9e-14
+        # and 2.3e-13. On momwire's nec_portal corpus (71 decks, 27 served)
+        # the port admittance moves 2.8e-12 (bs2) and 3.4e-11 (sinusoidal) at
+        # most. 1e-9 is the route's own bar, as rotational_symmetry's.
+        Feature(
+            name="partial_rotational_symmetry",
+            reach=1,
+            env="MOMWIRE_X_PARTIAL_ROTATIONAL_SYMMETRY",
+            solvers=("bspline", "sinusoidal"),
+            kind="python",
+            issue=2238,
+            since="2026-12-07",
+            kwarg="partial_rotational_symmetry",
+            paths=(
+                "src/momwire/_mirror_symmetry.py",
+                "src/momwire/_substructure.py",
+                "tests/test_partial_rotational_symmetry_2238.py",
+            ),
+            label="partial rotational symmetry (radials under a head)",
+            summary=(
+                "Solves a deck that is only partly symmetric, such as a radial "
+                "field under a flat top or beside a feed line, from the rows of "
+                "its symmetric part, instead of the whole matrix. A deck with no "
+                "symmetric part is solved as usual."
+            ),
+            drift=1e-9,
+            offer=False,
         ),
     )
 }

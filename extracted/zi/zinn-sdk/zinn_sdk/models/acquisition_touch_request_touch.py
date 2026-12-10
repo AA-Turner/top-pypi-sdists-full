@@ -13,7 +13,8 @@ T = TypeVar("T", bound="AcquisitionTouchRequestTouch")
 class AcquisitionTouchRequestTouch:
     """Captured on landing. Kept keys: utm_source, utm_medium, utm_campaign, utm_term, utm_content, gclid, gbraid, wbraid,
     fbclid, ttclid, msclkid, twclid (a malformed twclid is dropped), oppref, ref, zd_vid, referrer_host, landing_page,
-    and entry (only the value `direct`). Others are dropped.
+    first_seen (epoch seconds, only within the last 400 days; context only, never a touch on its own), and entry (only
+    the value `direct`). Others are dropped, including method, which only the server writes.
 
     """
 

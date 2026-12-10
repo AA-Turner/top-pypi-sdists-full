@@ -1912,3 +1912,51 @@ class TestDeleteOptimization:
         with pytest.raises(optimization.OptimizeError):
             _sdk().delete_optimization("op_run")
         assert len(sent) == 1
+
+
+class TestTheOptimizeBindingLine:
+    """``optimize`` prints one line per binding of serve's initiate answer, before it uploads."""
+
+    def test_the_line_names_the_wire_the_runs_rollouts_call(self, wire, capsys):
+        """A program LM that DSPy runs over Responses prints ``responses``, the wire serve
+        answers from the deployment's kernel, and not the ``chat_completions`` the binding
+        declared. A line that named the declared protocol would misstate what the run speaks."""
+        wire.answer(
+            "POST",
+            201,
+            {
+                "optimization_id": "op_run",
+                "status": "awaiting_data",
+                "upload_url": "http://localhost:3000/api/v1/optimizations/op_run/bundle",
+                "bindings": [
+                    {
+                        "role": "student",
+                        "binding": "default-lm",
+                        "protocol": "chat_completions",
+                        "wire": "responses",
+                        "model": "openai/gpt-5.6-sol",
+                        "credential": "openai",
+                        "api_base": "https://api.openai.com",
+                    }
+                ],
+            },
+        )
+        wire.answer("PUT", 200, {})
+        wire.answer("GET", 200, {"status": "completed", "best_score": 1.0, "result_deployment_id": "d_result"})
+
+        cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://localhost:3000")
+        with _no_sleep():
+            optimization._run_optimization(
+                cfg,
+                b"bundle",
+                "d_run",
+                optimizer="gepa",
+                config={"max_metric_calls": 4},
+                may_author_code=None,
+                seed=0,
+                poll_interval=0.0,
+                timeout=60.0,
+            )
+
+        lines = [line for line in capsys.readouterr().err.splitlines() if "default-lm" in line]
+        assert lines == ["optimize: default-lm: responses openai/gpt-5.6-sol → openai (https://api.openai.com)"]

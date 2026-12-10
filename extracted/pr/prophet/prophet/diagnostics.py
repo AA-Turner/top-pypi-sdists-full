@@ -76,6 +76,10 @@ def generate_cutoffs(
     -------
     list of pd.Timestamp
     """
+    # Each pass subtracts `period` from the cutoff, so anything but a positive
+    # period leaves it where it was and the loop below never terminates.
+    if period <= pd.Timedelta(0):
+        raise ValueError('period must be positive.')
     # Last cutoff is 'latest date in data - horizon' date
     cutoff = df['ds'].max() - horizon
     if cutoff < df['ds'].min():
@@ -394,10 +398,12 @@ def prophet_copy(m: _ModelT, cutoff: pd.Timestamp | None = None) -> _ModelT:
             m.stan_backend.get_type() if m.stan_backend is not None
             else None
         ),
+        scaling=m.scaling,
     )
     m2.extra_regressors = deepcopy(m.extra_regressors)
     m2.seasonalities = deepcopy(m.seasonalities)
     m2.country_holidays = deepcopy(m.country_holidays)
+    m2.fit_kwargs = deepcopy(m.fit_kwargs)
     return m2
 
 

@@ -41,7 +41,13 @@ from urllib.parse import quote, unquote
 from pydantic import BaseModel, ConfigDict
 
 from cayu.knowledge.records import KnowledgeRevisionRef
-from cayu.notices import Notice, NoticeSeverity, NoticeStatus, NoticeStore
+from cayu.notices import (
+    MAX_NOTICE_KEY_PREFIXES,
+    Notice,
+    NoticeSeverity,
+    NoticeStatus,
+    NoticeStore,
+)
 
 #: Every flag's notice key starts with this.
 KNOWLEDGE_FLAG_KEY_PREFIX = "knowledge-flag:"
@@ -88,7 +94,13 @@ class NoticeWriter(Protocol):
     """
 
     async def raise_notice(
-        self, key: str, title: str, *, text: str | None = None, severity: NoticeSeverity = "warning"
+        self,
+        key: str,
+        title: str,
+        *,
+        text: str | None = None,
+        severity: NoticeSeverity = "warning",
+        reopen: int | None = None,
     ) -> Notice: ...
 
     async def resolve_notice(self, key: str) -> Notice | None: ...
@@ -167,11 +179,16 @@ async def raise_knowledge_flag(
     *,
     text: str | None = None,
     severity: NoticeSeverity = "warning",
+    reopen: int | None = None,
 ) -> KnowledgeFlag:
-    """Flag ``ref`` for ``reason``. Idempotent: an open or acknowledged flag is updated."""
+    """Flag ``ref`` for ``reason``. Idempotent: an open or acknowledged flag is updated.
+
+    ``reopen`` names an acknowledged occurrence to ask about again: while the flag is
+    still that occurrence, it opens as a new one (``NoticeStore.raise_notice``).
+    """
 
     notice = await notices.raise_notice(
-        knowledge_flag_key(ref, reason), title, text=text, severity=severity
+        knowledge_flag_key(ref, reason), title, text=text, severity=severity, reopen=reopen
     )
     return KnowledgeFlag(ref=ref, reason=reason, notice=notice)
 
@@ -232,16 +249,30 @@ async def current_knowledge_flags(
     *,
     statuses: tuple[NoticeStatus, ...] = ("open",),
 ) -> dict[KnowledgeRevisionRef, list[KnowledgeFlag]]:
-    """The flags on exactly these revisions, by revision. Revisions with none are left out."""
+    """The flags on exactly these revisions, by revision. Revisions with none are left out.
 
-    wanted = set(refs)
+    Each revision's flags share one key prefix, so the stores Cayu ships read them for up
+    to ``MAX_NOTICE_KEY_PREFIXES`` revisions in one query per page.
+    """
+
+    wanted = list(dict.fromkeys(refs))
     found: dict[KnowledgeRevisionRef, list[KnowledgeFlag]] = {}
-    flags = await list_knowledge_flags(
-        store, entry_ids=[ref.entry_id for ref in refs], statuses=statuses
-    )
-    for flag in flags:
-        if flag.ref in wanted:
-            found.setdefault(flag.ref, []).append(flag)
+    for start in range(0, len(wanted), MAX_NOTICE_KEY_PREFIXES):
+        part = wanted[start : start + MAX_NOTICE_KEY_PREFIXES]
+        asked = set(part)
+        prefixes = [f"{_entry_prefix(ref.entry_id)}{ref.revision}:" for ref in part]
+        after: str | None = None
+        while True:
+            page = await store.list_notices_with_prefixes(
+                prefixes, statuses=statuses, after=after, limit=_PAGE
+            )
+            for notice in page:
+                flag = knowledge_flag(notice)
+                if flag is not None and flag.ref in asked:
+                    found.setdefault(flag.ref, []).append(flag)
+            if len(page) < _PAGE:
+                break
+            after = page[-1].key
     return found
 
 

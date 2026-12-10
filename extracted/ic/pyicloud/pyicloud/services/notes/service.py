@@ -60,7 +60,12 @@ from pyicloud.services.notes.decoding import BodyDecoder
 from pyicloud.session import PyiCloudSession
 
 from ._constants import NOTES_ZONE, NOTES_ZONE_NAME, NOTES_ZONE_REQ
-from ._locked_note import decrypt_locked_note_body
+from ._locked_asset import download_locked_asset
+from ._locked_note import (
+    decrypt_locked_note_asset,
+    decrypt_locked_note_body,
+    rewrite_locked_note_body,
+)
 from .client import CloudKitNotesClient
 from .domain import AttachmentId, NoteBody
 from .encoding import (
@@ -109,6 +114,7 @@ from .models.write import (
     NoteTagResult,
     NoteWriteResult,
 )
+from .protobuf import notes_pb2
 from .rendering.exporter import NoteExporter, build_datasource, decode_and_parse_note
 from .rendering.options import ExportConfig
 from .rendering.renderer import NoteRenderer
@@ -155,6 +161,36 @@ _IMAGE_METADATA = (
     "ReplicaIDToUserIDEncrypted",
 )
 _IMAGE_NOTE_FIELDS = _PLAIN_NOTE_FIELDS.union(_IMAGE_METADATA)
+_LOCKED_BYTES = (
+    "TitleEncrypted",
+    "PasswordHint",
+    "CryptoInitializationVector",
+    "CryptoSalt",
+    "CryptoTag",
+    "CryptoWrappedKey",
+    "ReplicaIDToNotesVersionDataEncrypted",
+    "ReplicaIDToUserIDEncrypted",
+)
+_LOCKED_INTS = (
+    "AttachmentViewType",
+    "CryptoIterationCount",
+    "Deleted",
+    "MinimumSupportedNotesVersion",
+    "PaperStyleType",
+)
+_LOCKED_DATES = ("CreationDate", "FoldersModificationDate", "ModificationDate")
+_LOCKED_FIELDS = frozenset((
+    *_LOCKED_BYTES,
+    *_LOCKED_INTS,
+    *_LOCKED_DATES,
+    "Folder",
+    "Folders",
+    "TextDataEncrypted",
+))
+_UNSUPPORTED_LOCKED_EDIT = (
+    "Only supported private locked notes without attachments can be edited"
+)
+_UNVERIFIED_LOCKED_ATTACHMENT = "Could not verify the locked Notes attachment."
 _UNVERIFIED_IMAGE = (
     "Could not verify the note's existing image preview; no note write submitted"
 )
@@ -168,6 +204,34 @@ _RESTORE_BEFORE_EDIT = "Restore the note before editing it"
 
 
 # ----------------------------- NotesService ----------------------------------
+
+
+def _folder_records(
+    records: Iterable[CKRecord | CKTombstoneRecord | CKErrorItem],
+) -> Iterator[CKRecord]:
+    """Yield Folder records, raising rather than dropping CloudKit errors."""
+    for record in records:
+        if isinstance(record, CKErrorItem):
+            details = {
+                "serverErrorCode": record.serverErrorCode,
+                "reason": record.reason,
+                "recordName": record.recordName,
+            }
+            LOGGER.error(
+                "CloudKit error during folder discovery: %s (%s) record=%s",
+                record.serverErrorCode or "UNKNOWN",
+                record.reason,
+                record.recordName,
+            )
+            raise NotesApiError(
+                (
+                    "CloudKit error during folder discovery: "
+                    f"{record.serverErrorCode or 'UNKNOWN'}"
+                ),
+                payload=details,
+            )
+        if isinstance(record, CKRecord) and record.recordType == "Folder":
+            yield record
 
 
 class NotesService(BaseService):
@@ -363,11 +427,7 @@ class NotesService(BaseService):
                 reverse=False,
             )
         ):
-            records.extend(
-                record
-                for record in zone.records
-                if isinstance(record, CKRecord) and record.recordType == "Folder"
-            )
+            records.extend(_folder_records(zone.records))
         parents: dict[str, str | None] = {}
         for record in records:
             parent = record.fields.get_value("ParentFolder")
@@ -548,6 +608,140 @@ class NotesService(BaseService):
         if body is None or not body.text:
             raise NoteLockedError(error)
         return body
+
+    def locked_attachment_ids(
+        self, note_id: str, *, password: str
+    ) -> tuple[AttachmentId, ...]:
+        """Discover supported image IDs from the authenticated locked note body."""
+        _, attachments = self._locked_attachment_source(note_id, password)
+        return attachments
+
+    def _locked_attachment_source(
+        self, note_id: str, password: str
+    ) -> tuple[CKRecord, tuple[AttachmentId, ...]]:
+        record = self._lookup_note_record(note_id, require_single=True)
+        summary = self._summary_from_record(record)
+        if not summary.is_locked or summary.is_deleted or record.deleted:
+            raise NoteLockedError("Expected an active custom-password locked note.")
+        body = self._read_locked_body(record, summary, password, False)
+        return record, tuple(
+            item
+            for item in body.attachment_ids
+            if item.identifier and item.type_uti in {"public.jpeg", "public.png"}
+        )
+
+    def download_locked_attachment(
+        self, note_id: str, attachment_id: str, *, password: str
+    ) -> bytes:
+        """Return one authenticated JPEG or PNG without writing a local file."""
+        note, body_attachments = self._locked_attachment_source(note_id, password)
+        matches = [
+            item for item in body_attachments if item.identifier == attachment_id
+        ]
+        if len(matches) != 1:
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        attachment = self._resolve_locked_attachment(note, attachment_id)
+        uti = matches[0].type_uti
+        if uti is None:
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        media = self._locked_attachment_media(note_id, attachment, uti)
+        return self._read_locked_attachment_image(media, password, uti)
+
+    def _locked_attachment_media(
+        self, note_id: str, attachment: CKRecord, uti: str
+    ) -> CKRecord:
+        media_ref = attachment.fields.get_value("Media")
+        note_ref = attachment.fields.get_value("Note")
+        if (
+            not isinstance(media_ref, CKReference)
+            or not media_ref.recordName.strip()
+            or not isinstance(note_ref, CKReference)
+            or note_ref.recordName != note_id
+            or any(
+                ref.zoneID is not None and ref.zoneID.zoneName != NOTES_ZONE_NAME
+                for ref in (media_ref, note_ref)
+            )
+            or self._coerce_string(attachment, ["AttachmentUTI", "UTI"]) != uti
+        ):
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        return self._lookup_locked_child(note_id, media_ref.recordName, "Media")
+
+    @staticmethod
+    def _read_locked_attachment_image(
+        media: CKRecord, password: str, uti: str
+    ) -> bytes:
+        asset = media.fields.get_value("Asset")
+        if not isinstance(asset, CKAssetToken):
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        data = download_locked_asset(asset)
+        try:
+            image = decrypt_locked_note_asset(data, password)
+        except ValueError:
+            raise NotesError(
+                "Could not authenticate the locked Notes attachment."
+            ) from None
+        magic = b"\xff\xd8\xff" if uti == "public.jpeg" else b"\x89PNG\r\n\x1a\n"
+        if not image.startswith(magic):
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        return image
+
+    def _resolve_locked_attachment(self, note: CKRecord, identifier: str) -> CKRecord:
+        refs = note.fields.get_value("Attachments")
+        if (
+            not isinstance(refs, list)
+            or not refs
+            or not all(
+                isinstance(ref, CKReference)
+                and ref.recordName.strip()
+                and (ref.zoneID is None or ref.zoneID.zoneName == NOTES_ZONE_NAME)
+                for ref in refs
+            )
+        ):
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+
+        names = dict.fromkeys(ref.recordName for ref in refs)
+        records = self._raw.lookup(list(names)).records
+        seen: set[str] = set()
+        matches: list[CKRecord] = []
+        for record in records:
+            if not isinstance(record, CKRecord) or record.recordName not in names:
+                raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+            name = record.recordName
+            if name in seen:
+                raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+            seen.add(name)
+            attachment = self._verify_locked_child(
+                note.recordName, name, "Attachment", record
+            )
+            aliases = self._attachment_aliases(attachment, name)
+            # The body identifier may be either the record name or the logical
+            # AttachmentIdentifier; the export datasource indexes both.
+            if identifier in aliases:
+                matches.append(attachment)
+        if seen != names.keys() or len(matches) != 1:
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        return matches[0]
+
+    def _lookup_locked_child(self, note_id: str, record_id: str, kind: str) -> CKRecord:
+        records = self._raw.lookup([record_id]).records
+        record = records[0] if len(records) == 1 else None
+        return self._verify_locked_child(note_id, record_id, kind, record)
+
+    def _verify_locked_child(
+        self, note_id: str, record_id: str, kind: str, record: object
+    ) -> CKRecord:
+        if (
+            not isinstance(record, CKRecord)
+            or record.recordName != record_id
+            or record.recordType != kind
+            or record.deleted
+            or record.fields.get_value("Deleted")
+            or not self._is_private_record(record)
+            or record.parent is None
+            or record.parent.recordName != note_id
+        ):
+            raise NotesError(_UNVERIFIED_LOCKED_ATTACHMENT)
+        return record
 
     def create_note(
         self, title: str, text: str | RichNoteBody = "", *, folder_id: str
@@ -1037,6 +1231,89 @@ class NotesService(BaseService):
             ModificationDate=NotesWriteField(value=time.time_ns() // 1_000_000),
         )
         return self._submit_note_update(record, folder_id, fields)
+
+    def replace_locked_note_text(
+        self,
+        note_id: str,
+        *,
+        old: str,
+        new: str,
+        password: str,
+        expected_change_tag: str,
+    ) -> NoteWriteResult:
+        """Replace one text fragment without removing a custom-password lock."""
+        if any(not text or text.splitlines() != [text] for text in (old, new)):
+            raise ValueError("Locked replacement requires non-empty single-line text.")
+        record, folder_id = self._require_write_note(
+            note_id, expected_change_tag, locked=True
+        )
+        if folder_id == _TRASH_FOLDER_ID:
+            raise NotesError(_RESTORE_BEFORE_EDIT)
+        raw = record.fields.get_value("TextDataEncrypted")
+        if not isinstance(raw, bytes):
+            raise NoteLockedError(_UNSUPPORTED_LOCKED_EDIT)
+        fields = self._locked_edit_fields(record)
+
+        def edit(body: bytes) -> bytes:
+            if inline_note_objects(body):
+                raise ValueError(_UNSUPPORTED_LOCKED_EDIT)
+            return base64.b64decode(replace_inline_note_text(body, old, new).body)
+
+        try:
+            encrypted = rewrite_locked_note_body(raw, password, edit)
+        except ValueError:
+            raise NoteLockedError(
+                "Could not edit this custom-password locked note."
+            ) from None
+        fields["TextDataEncrypted"] = NotesWriteField(
+            value=base64.b64encode(encrypted).decode("ascii")
+        )
+        fields["ModificationDate"] = NotesWriteField(value=time.time_ns() // 1_000_000)
+        return self._raw.modify_note(
+            NotesModifyOperation(
+                operationType="update",
+                record=NotesWriteRecord(
+                    recordName=note_id,
+                    recordType="PasswordProtectedNote",
+                    recordChangeTag=expected_change_tag,
+                    createShortGUID=True,
+                    parent=CKWriteParent(recordName=folder_id),
+                    fields=fields,
+                ),
+            )
+        )
+
+    def _locked_edit_fields(self, record: CKRecord) -> dict[str, NotesWriteField]:
+        fields: dict[str, NotesWriteField] = {}
+        for name in _LOCKED_BYTES:
+            value = record.fields.get_value(name)
+            if not isinstance(value, bytes):
+                raise NoteLockedError(_UNSUPPORTED_LOCKED_EDIT)
+            fields[name] = NotesWriteField(
+                value=base64.b64encode(value).decode("ascii")
+            )
+        for name in _LOCKED_INTS:
+            value = record.fields.get_value(name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise NoteLockedError(_UNSUPPORTED_LOCKED_EDIT)
+            fields[name] = NotesWriteField(value=value)
+        for name in _LOCKED_DATES:
+            value = record.fields.get_value(name)
+            if not isinstance(value, datetime):
+                raise NoteLockedError(_UNSUPPORTED_LOCKED_EDIT)
+            fields[name] = NotesWriteField(value=self._date_millis(value))
+        folder = record.fields.get_value("Folder")
+        if not isinstance(folder, CKReference) or folder.zoneID is None:
+            raise NoteLockedError(_UNSUPPORTED_LOCKED_EDIT)
+        ref = NotesFolderReference(
+            recordName=folder.recordName,
+            zoneID=CKZoneIDReq.model_validate(
+                folder.zoneID.model_dump(exclude_none=True)
+            ),
+        )
+        fields["Folder"] = NotesWriteField(value=ref)
+        fields["Folders"] = NotesWriteField(value=[ref])
+        return fields
 
     def add_note_tag(
         self, note_id: str, *, tag: str, expected_change_tag: str
@@ -1714,7 +1991,12 @@ class NotesService(BaseService):
         )
 
     def _require_write_note(
-        self, note_id: str, tag: str, *, existing_image: bool | None = False
+        self,
+        note_id: str,
+        tag: str,
+        *,
+        existing_image: bool | None = False,
+        locked: bool = False,
     ) -> tuple[CKRecord, str]:
         """Verify the note revision, supported data shape, and folder privacy."""
         if not note_id.strip() or not tag.strip():
@@ -1729,17 +2011,19 @@ class NotesService(BaseService):
         allowed = (
             _IMAGE_NOTE_FIELDS if existing_image is not False else _PLAIN_NOTE_FIELDS
         )
+        if locked:
+            allowed = _LOCKED_FIELDS
         if existing_image is None:
             existing_image = (
                 record.fields.get_value("FirstAttachmentThumbnail") is not None
             )
         empty_assets = ("TextDataAsset",) if existing_image else _EMPTY_ASSET_FIELDS
         if (
-            record.recordType != "Note"
+            record.recordType != ("PasswordProtectedNote" if locked else "Note")
             or record.deleted
             or record.fields.get_value("Deleted")
             or not self._is_private_record(record)
-            or not record.shortGUID
+            or (not locked and not record.shortGUID)
             or not set(record.fields.keys()) <= allowed
             or any(record.fields.get_value(name) is not None for name in empty_assets)
             or not isinstance(folder, CKReference)
@@ -1751,7 +2035,7 @@ class NotesService(BaseService):
                 and record.parent.recordName != folder.recordName
             )
         ):
-            raise NotesError(_UNSUPPORTED_WRITE)
+            raise NotesError(_UNSUPPORTED_LOCKED_EDIT if locked else _UNSUPPORTED_WRITE)
         self._verify_note_source_folder(folder.recordName)
         return record, folder.recordName
 
@@ -1866,12 +2150,15 @@ class NotesService(BaseService):
             raise NotesError(f"Failed to export note: {note_id}")
         return path
 
-    def render_note(self, note_id: str, **config_kwargs: Any) -> str:
+    def render_note(
+        self, note_id: str, *, password: str | None = None, **config_kwargs: Any
+    ) -> str:
         """
         Render a note to an HTML fragment string.
 
         Args:
             note_id: The UUID of the note to render.
+            password: Optional custom Notes password for local, text-only rendering.
             **config_kwargs: Keyword arguments forwarded to ``ExportConfig`` to
                 tune preview selection or link behavior for the rendered HTML.
 
@@ -1882,6 +2169,14 @@ class NotesService(BaseService):
         target = self._lookup_note_record(note_id)
 
         config = ExportConfig(**config_kwargs)
+        if (
+            str(target.recordType).lower()
+            == NotesRecordType.PasswordProtectedNote.lower()
+        ):
+            summary = self._summary_from_record(target)
+            body = self._read_locked_body(target, summary, password, False)
+            document = notes_pb2.NoteStoreProto.FromString(body.bytes)
+            return NoteRenderer(config).render(document.document.note)
         note = decode_and_parse_note(target)
         if not note:
             return ""

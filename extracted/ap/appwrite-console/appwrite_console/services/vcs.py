@@ -441,6 +441,7 @@ class Vcs(Service):
         queries: Optional[List[str]] = None,
         search: Optional[str] = None,
         total: Optional[bool] = None,
+        shared: Optional[bool] = None,
     ) -> InstallationList:
         """
         List all VCS installations configured for the current project. This endpoint returns a list of installations including their provider, organization, and other configuration details.
@@ -453,6 +454,8 @@ class Vcs(Service):
             Search term to filter your list results. Max length: 256 chars.
         total : Optional[bool]
             When set to false, the total count returned will be 0 and will not be calculated.
+        shared : Optional[bool]
+            When set to true, lists GitHub organization installations of the other projects in this project's organization instead, which can be reused with the create installation endpoint.
         Returns
         -------
         InstallationList
@@ -472,6 +475,8 @@ class Vcs(Service):
             api_params['search'] = self._normalize_value(search)
         if total is not None:
             api_params['total'] = self._normalize_value(total)
+        if shared is not None:
+            api_params['shared'] = self._normalize_value(shared)
 
         response = self.client.call(
             'get',
@@ -484,6 +489,47 @@ class Vcs(Service):
         )
 
         return self._parse_response(response, model=InstallationList)
+
+    def create_installation(
+        self,
+        installation_id: str,
+    ) -> Installation:
+        """
+        Connect a GitHub installation that another project in the same organization already has to this project. The provider app is not installed again, so its repository access stays as it is.
+
+        Parameters
+        ----------
+        installation_id : str
+            ID of the installation to reuse, from another project in the same organization.
+        Returns
+        -------
+        Installation
+            API response as a typed Pydantic model
+
+        Raises
+        ------
+        AppwriteException
+            If API request fails
+        """
+
+        api_path = '/vcs/installations'
+        api_params = {}
+        if installation_id is None:
+            raise AppwriteException('Missing required parameter: "installation_id"')
+        api_params['installationId'] = self._normalize_value(installation_id)
+
+        response = self.client.call(
+            'post',
+            api_path,
+            {
+                'X-Appwrite-Project': self.client.get_config('project'),
+                'content-type': 'application/json',
+                'accept': 'application/json',
+            },
+            api_params,
+        )
+
+        return self._parse_response(response, model=Installation)
 
     def get_installation(
         self,

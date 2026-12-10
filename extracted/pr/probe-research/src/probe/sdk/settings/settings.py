@@ -33,7 +33,7 @@ Env vars:
                       once Probe answers (default 90; 0 = a few quick retries only)
 
 Config file: $XDG_CONFIG_HOME/probe/config.json (default ~/.config/probe/config.json),
-written by the Probe wizard's sign-in (``npx probe-research``), which captures the token
+written by the Probe wizard's sign-in (``npx -y probe-research@latest``), which captures the token
 via the browser handoff; ``probe wizard --action login --token`` is the air-gap-friendly
 paste path.
 
@@ -554,9 +554,19 @@ def save_context(updates: dict, *, name: str | None = None) -> Path:
                 ctx[key] = value
         data[CONTEXTS_KEY][target] = ctx
         data[CURRENT_CONTEXT_KEY] = data.get(CURRENT_CONTEXT_KEY) or target
+        is_current = data[CURRENT_CONTEXT_KEY] == target
         data[VERSION_KEY] = CONFIG_VERSION
         _save_json_file(target_path, data, private=True, _resolved=True)
-        return path
+    if updates.get("token") and is_current and not os.environ.get(CONFIG_PATH_ENV):
+        # A sign-in (a new key): a machine Probe retired (its old key refused for good) starts services again
+        # (T6). The refused key written back (a context copied or migrated), a key for another context, or one
+        # saved to a job's own config (`PROBE_CONFIG_PATH`) is no sign-in here.
+        from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
+
+        mark = load_retired_mark()
+        if mark is not None and mark.fingerprint != get_fingerprint(str(updates["token"])):
+            clear_retired_mark(mark.fingerprint)
+    return path
 
 
 def use_context(name: str) -> Path:
@@ -754,22 +764,26 @@ class Mode(StrEnum):
     OFFLINE = "offline"
 
 
-def keep_stored_keys_home(settings: Settings, stored: Mapping, context_name: str | None = None) -> Settings:
+def keep_stored_keys_home(
+    settings: Settings, stored: Mapping, context_name: str | None = None, env: Mapping[str, str] | None = None,
+) -> Settings:
     """Plan D26: a stored key is only ever sent to the address it was stored for. Where `settings`
     aim elsewhere (an address from the environment, a registry entry, a pinned op), only the
     environment's own keys go there: the stored login's that `resolve` may have paired with it are
-    dropped. AuthError when no key is left. The one rule for the drain and the box watcher."""
+    dropped. AuthError when no key is left. The one rule for the drain and the box watcher.
+    `env`: the environment `settings` were resolved from, when not this process's (`resolve`)."""
     from .. import errors
     from ..session_marker import SIGN_IN_HINT
     from .hosted import is_same_service
 
+    env = os.environ if env is None else env
     stored_base = normalize_endpoint(stored.get("base_url") or DEFAULT_BASE_URL)
     if is_same_service(stored_base, settings.base_url):
         return settings
-    if settings.token and settings.token == stored.get("token") and not os.environ.get("PROBE_TOKEN"):
+    if settings.token and settings.token == stored.get("token") and not env.get("PROBE_TOKEN"):
         settings.token = None
     if (settings.ingest_token and settings.ingest_token == stored.get("ingest_token")
-            and not os.environ.get("PROBE_INGEST_TOKEN")):
+            and not env.get("PROBE_INGEST_TOKEN")):
         settings.ingest_token = None
     if not (settings.token or settings.ingest_token):
         raise errors.AuthError(

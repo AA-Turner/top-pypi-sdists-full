@@ -45,6 +45,12 @@ from cayu.storage._knowledge_lookup_schema import (
     POSTGRES_KNOWLEDGE_LOOKUP_DDL,
 )
 from cayu.storage._knowledge_order_schema import POSTGRES_KNOWLEDGE_ORDER_DDL
+from cayu.storage._knowledge_validity_schema import (
+    KNOWLEDGE_CONFIRMER_REVISION,
+    KNOWLEDGE_VALIDITY_REVISION,
+    POSTGRES_KNOWLEDGE_CONFIRMER_DDL,
+    POSTGRES_KNOWLEDGE_VALIDITY_DDL,
+)
 from cayu.storage._model_policy_schema import POSTGRES_MODEL_POLICY_DDL
 from cayu.storage._notice_schema import NOTICE_REVISION, POSTGRES_NOTICE_DDL
 from cayu.storage._participant_bindings_schema import POSTGRES_PARTICIPANT_BINDINGS_DDL
@@ -1089,6 +1095,10 @@ _MIGRATION_STEPS: dict[int, tuple[str, ...]] = {
     REDUNDANT_INDEX_REVISION: POSTGRES_REDUNDANT_INDEX_DDL,
     # Each session's event chain: its start and, by trigger, its latest hash.
     EVENT_CHAIN_REVISION: POSTGRES_EVENT_CHAIN_DDL,
+    # What knowledge revisions rest on, and their latest confirmations.
+    KNOWLEDGE_VALIDITY_REVISION: POSTGRES_KNOWLEDGE_VALIDITY_DDL,
+    # Who or what made a revision's latest confirmation.
+    KNOWLEDGE_CONFIRMER_REVISION: POSTGRES_KNOWLEDGE_CONFIRMER_DDL,
     128: (
         """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE "C" PRIMARY KEY,

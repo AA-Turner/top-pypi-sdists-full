@@ -72,7 +72,11 @@ ESTIMATED_EVENT_TYPES = frozenset({
 # PRAGMA user_version this module migrates to. v7 split the lifetime rollup
 # into measured / estimated columns; mass rolled up before v7 has no reliable
 # split and is reported as "legacy unclassified", never as measured.
-SCHEMA_VERSION = 9
+# v10 adds the cache-aware spend ledger: `usage_sessions.cache_write_tokens`
+# (billed at a different rate from cache reads) and per-model-call rows in
+# `usage_turns`, so a report can price fresh / cached / written / output tokens
+# instead of multiplying one token ratio by a flat rate.
+SCHEMA_VERSION = 10
 
 # Lifetime rollup split columns (user_version 7). Pre-v7 rollup mass is
 # total_* minus these, i.e. legacy.
@@ -334,6 +338,31 @@ class MetricsTracker:
             pass
 
     @staticmethod
+    def _ensure_spend_tables(cursor) -> None:
+        """Creates the per-model-call ledger (user_version 10).
+
+        Session totals cannot be split by model, and a spend report needs the
+        fresh / cached / written / output buckets separately because their rates
+        differ by ~10x. Idempotent: both init branches call it.
+        """
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS usage_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                turn_index INTEGER NOT NULL,
+                ts TEXT NOT NULL DEFAULT '',
+                agent TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                fresh_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(session_id, turn_index)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_turns_ts ON usage_turns(ts)")
+
+    @staticmethod
     def _ensure_usage_context_columns(cursor) -> None:
         """Adds the user_version 6 context/cache columns to an existing table.
 
@@ -348,6 +377,7 @@ class MetricsTracker:
             "ALTER TABLE usage_sessions ADD COLUMN compactions INTEGER NOT NULL DEFAULT 0;",
             "ALTER TABLE usage_sessions ADD COLUMN miss_tokens INTEGER NOT NULL DEFAULT 0;",
             "ALTER TABLE usage_sessions ADD COLUMN miss_events INTEGER NOT NULL DEFAULT 0;",
+            "ALTER TABLE usage_sessions ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
         ):
             try:
                 cursor.execute(alter_sql)
@@ -445,6 +475,8 @@ class MetricsTracker:
                         # session's peak prompt, its host compactions and the
                         # uncached reads are what a long session is billed for.
                         self._ensure_usage_context_columns(cursor)
+                        # user_version 10: per-call spend ledger.
+                        self._ensure_spend_tables(cursor)
                         # user_version 7: measured/estimated lifetime split.
                         # New columns start at 0, so all pre-v7 rollup mass
                         # reads as legacy unclassified (total minus split).
@@ -607,6 +639,7 @@ class MetricsTracker:
                         tool_calls INTEGER NOT NULL DEFAULT 0,
                         input_tokens INTEGER NOT NULL DEFAULT 0,
                         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
                         output_tokens INTEGER NOT NULL DEFAULT 0,
                         reasoning_chars INTEGER NOT NULL DEFAULT 0,
                         visible_chars INTEGER NOT NULL DEFAULT 0,
@@ -620,6 +653,8 @@ class MetricsTracker:
                 """)
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_updated ON usage_sessions(updated_at)")
                 self._ensure_usage_context_columns(cursor)
+                # Per-model-call spend ledger (user_version 10).
+                self._ensure_spend_tables(cursor)
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS quota_daily (
                         day_key TEXT PRIMARY KEY,
@@ -1437,6 +1472,7 @@ class MetricsTracker:
         compactions: int = 0,
         miss_tokens: int = 0,
         miss_events: int = 0,
+        cache_write_tokens: int = 0,
     ) -> None:
         """Upserts one session's measured transcript totals plus the byte offset."""
         now = datetime.now().isoformat()
@@ -1445,10 +1481,10 @@ class MetricsTracker:
                 """
                 INSERT INTO usage_sessions (
                     session_id, updated_at, agent, model, source, llm_turns, tool_calls,
-                    input_tokens, cache_read_tokens, output_tokens, reasoning_chars,
-                    visible_chars, offset, peak_context_tokens, last_context_tokens,
-                    compactions, miss_tokens, miss_events
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                    reasoning_chars, visible_chars, offset, peak_context_tokens,
+                    last_context_tokens, compactions, miss_tokens, miss_events
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     updated_at = excluded.updated_at,
                     agent = excluded.agent,
@@ -1458,6 +1494,7 @@ class MetricsTracker:
                     tool_calls = excluded.tool_calls,
                     input_tokens = excluded.input_tokens,
                     cache_read_tokens = excluded.cache_read_tokens,
+                    cache_write_tokens = excluded.cache_write_tokens,
                     output_tokens = excluded.output_tokens,
                     reasoning_chars = excluded.reasoning_chars,
                     visible_chars = excluded.visible_chars,
@@ -1470,12 +1507,192 @@ class MetricsTracker:
                 """,
                 (
                     session_id, now, agent, model, source, int(llm_turns), int(tool_calls),
-                    int(input_tokens), int(cache_read_tokens), int(output_tokens),
-                    int(reasoning_chars), int(visible_chars), int(offset),
+                    int(input_tokens), int(cache_read_tokens), int(cache_write_tokens),
+                    int(output_tokens), int(reasoning_chars), int(visible_chars), int(offset),
                     int(peak_context_tokens), int(last_context_tokens), int(compactions),
                     int(miss_tokens), int(miss_events),
                 ),
             )
+
+    def record_usage_turns(self, session_id: str, agent: str, rows: List[Dict[str, Any]]) -> None:
+        """Stores one row per model call (idempotent on ``session_id, turn_index``)."""
+        if not rows:
+            return
+        payload = [
+            (
+                session_id,
+                int(row.get("turn_index") or 0),
+                str(row.get("ts") or ""),
+                str(agent or ""),
+                str(row.get("model") or ""),
+                int(row.get("fresh") or 0),
+                int(row.get("cache_read") or 0),
+                int(row.get("cache_write") or 0),
+                int(row.get("output") or 0),
+            )
+            for row in rows
+        ]
+        with self._get_connection() as conn:
+            conn.executemany(
+                """
+                INSERT INTO usage_turns (
+                    session_id, turn_index, ts, agent, model,
+                    fresh_tokens, cache_read_tokens, cache_write_tokens, output_tokens
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id, turn_index) DO UPDATE SET
+                    ts = excluded.ts,
+                    agent = excluded.agent,
+                    model = excluded.model,
+                    fresh_tokens = excluded.fresh_tokens,
+                    cache_read_tokens = excluded.cache_read_tokens,
+                    cache_write_tokens = excluded.cache_write_tokens,
+                    output_tokens = excluded.output_tokens
+                """,
+                payload,
+            )
+
+    def clear_usage_turns(self, session_id: str) -> None:
+        """Drops per-turn rows for a session whose transcript was rewritten."""
+        try:
+            with self._get_connection() as conn:
+                conn.execute("DELETE FROM usage_turns WHERE session_id = ?", (session_id,))
+        except Exception:
+            pass
+
+    def get_cost_summary(self, days: Optional[int] = None) -> Dict[str, Any]:
+        """Cache-aware API-equivalent spend over the measured usage ledger.
+
+        Prices every bucket with :mod:`tokensafe.pricing`; a model that is not
+        in the table contributes its tokens but no dollars, and the response
+        says so instead of pricing it at a made-up rate.
+        """
+        from tokensafe import pricing
+
+        cutoff = ""
+        if days:
+            cutoff = (datetime.now() - timedelta(days=int(days))).isoformat()
+
+        with self._get_connection() as conn:
+            turn_sql = (
+                "SELECT session_id, agent, model, fresh_tokens, cache_read_tokens, "
+                "cache_write_tokens, output_tokens FROM usage_turns"
+            )
+            params: Tuple[Any, ...] = ()
+            if cutoff:
+                turn_sql += " WHERE ts >= ?"
+                params = (cutoff,)
+            turn_rows = [dict(r) for r in conn.cursor().execute(turn_sql, params).fetchall()]
+
+            sess_sql = "SELECT * FROM usage_sessions"
+            if cutoff:
+                sess_sql += " WHERE updated_at >= ?"
+            session_rows = [dict(r) for r in conn.cursor().execute(sess_sql, params).fetchall()]
+
+        covered = {str(r.get("session_id") or "") for r in turn_rows}
+        buckets = {"fresh": 0, "cache_read": 0, "cache_write": 0, "output": 0}
+        by_model: Dict[str, Dict[str, Any]] = {}
+        unpriced_tokens = 0
+
+        def clean_model(value: Any) -> str:
+            """Old rows stored the host's model dict as its repr; unwrap it."""
+            text = str(value or "")
+            if text.startswith("{"):
+                import ast
+
+                try:
+                    parsed = ast.literal_eval(text)
+                    if isinstance(parsed, dict):
+                        text = str(parsed.get("modelId") or parsed.get("model") or text)
+                except (ValueError, SyntaxError):
+                    pass
+            return text
+
+        def add(model: str, fresh: int, cached: int, write: int, output: int) -> None:
+            nonlocal unpriced_tokens
+            entry = by_model.setdefault(
+                model or "unknown",
+                {"model": model or "unknown", "fresh": 0, "cache_read": 0,
+                 "cache_write": 0, "output": 0, "usd": 0.0, "priced": False},
+            )
+            entry["fresh"] += fresh
+            entry["cache_read"] += cached
+            entry["cache_write"] += write
+            entry["output"] += output
+            cost = pricing.usd(model, fresh, cached, output, write)
+            if cost["priced"]:
+                entry["usd"] = round(entry["usd"] + float(cost["usd"]), 6)
+                entry["priced"] = True
+            else:
+                unpriced_tokens += fresh + cached + write + output
+
+        for row in turn_rows:
+            fresh = int(row.get("fresh_tokens") or 0)
+            cached = int(row.get("cache_read_tokens") or 0)
+            write = int(row.get("cache_write_tokens") or 0)
+            output = int(row.get("output_tokens") or 0)
+            buckets["fresh"] += fresh
+            buckets["cache_read"] += cached
+            buckets["cache_write"] += write
+            buckets["output"] += output
+            add(clean_model(row.get("model")), fresh, cached, write, output)
+
+        # Sessions parsed before v10 have no per-turn rows: price their totals
+        # from the session row. `miss_tokens` is the uncached part where the
+        # ledger recorded it; older rows predate that column, so derive it from
+        # the host convention: Claude reports the uncached part in input_tokens,
+        # ZCode and Codex report the whole prompt there.
+        claude_like = ("claude", "claude_code", "claude-code", "kimi", "kimi_code")
+        for row in session_rows:
+            if str(row.get("session_id") or "") in covered:
+                continue
+            if (row.get("source") or "measured") != "measured":
+                continue
+            cached = int(row.get("cache_read_tokens") or 0)
+            write = int(row.get("cache_write_tokens") or 0)
+            output = int(row.get("output_tokens") or 0)
+            fresh = int(row.get("miss_tokens") or 0)
+            if not fresh:
+                inp = int(row.get("input_tokens") or 0)
+                if str(row.get("agent") or "").strip().lower() in claude_like:
+                    fresh = inp
+                else:
+                    fresh = max(0, inp - cached - write)
+            if not (fresh or cached or write or output):
+                continue
+            buckets["fresh"] += fresh
+            buckets["cache_read"] += cached
+            buckets["cache_write"] += write
+            buckets["output"] += output
+            add(clean_model(row.get("model")), fresh, cached, write, output)
+
+        billable = buckets["fresh"] + buckets["cache_read"] + buckets["cache_write"]
+        total_usd = round(sum(entry["usd"] for entry in by_model.values()), 6)
+        return {
+            "window_days": days,
+            **buckets,
+            "prompt_tokens": billable,
+            "cache_hit_pct": round(
+                buckets["cache_read"] / billable * 100.0, 2
+            ) if billable else 0.0,
+            "usd_api_equiv": total_usd,
+            "pricing_snapshot": pricing.snapshot(),
+            "unpriced_tokens": unpriced_tokens,
+            "by_model": sorted(
+                by_model.values(), key=lambda item: item["fresh"] + item["cache_read"], reverse=True
+            ),
+        }
+
+    def get_usage_turns(self, session_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        """Per-call rows for one session, newest last."""
+        try:
+            with self._get_connection() as conn:
+                rows = conn.cursor().execute(
+                    "SELECT * FROM usage_turns WHERE session_id = ? ORDER BY turn_index DESC LIMIT ?",
+                    (session_id, int(limit)),
+                ).fetchall()
+        except Exception:
+            return []
+        return [dict(r) for r in reversed(rows)]
 
     def get_usage_summary(self) -> Dict[str, Any]:
         """Aggregates measured output usage. Steps-only sessions never enter
@@ -1502,6 +1719,11 @@ class MetricsTracker:
             "tool_calls": tools,
             "input_tokens": total("input_tokens"),
             "cache_read_tokens": total("cache_read_tokens"),
+            "cache_write_tokens": total("cache_write_tokens"),
+            # `miss_tokens` is the uncached part of the prompt in both host
+            # conventions, so it is the fresh bucket of a spend report.
+            "fresh_tokens": total("miss_tokens"),
+            "compactions": total("compactions"),
             "output_tokens": output,
             "output_per_call": round(output / turns, 1) if turns else 0.0,
             "output_per_tool_call": round(output / tools, 1) if tools else 0.0,
@@ -1994,11 +2216,13 @@ class MetricsTracker:
         steps = 0
         token_tools = 0
         turn_events = 0
+        unbound_tools = 0
         session_saved = 0
         session_measured = 0
         session_estimated = 0
         session_known = False
         basis = "unknown"
+        window = "none"
         unknown_reason = ""
 
         if conv:
@@ -2017,6 +2241,23 @@ class MetricsTracker:
                     binding = "exact" if bound_exact else "prompt"
                     since = anchor["timestamp"]
                     anchor_root = str(self._event_row(anchor)["details"].get("root") or "")
+                    # Report what the user has not seen yet: the window starts at
+                    # the previous footer, not at TURN_START. A TURN_START can land
+                    # after the first calls of its own turn (PreInvocation fallback,
+                    # a superseded prompt, a mid-turn Stop), and anchoring on it
+                    # silently dropped those calls. The first footer of a
+                    # conversation still starts at its TURN_START.
+                    window_id = int(anchor["id"])
+                    window = "turn"
+                    last_footer = cursor.execute(
+                        "SELECT id, timestamp FROM events WHERE event_type = 'FOOTER_SERVED'"
+                        " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))"
+                        " ORDER BY id DESC LIMIT 1",
+                        (conv, conv),
+                    ).fetchone()
+                    if last_footer is not None:
+                        window_id = int(last_footer["id"])
+                        window = "since_last_footer"
                     cursor.execute(
                         "SELECT COALESCE(SUM(CASE WHEN measurement <> 'invalid' THEN 1 ELSE 0 END), 0) AS events,"
                         " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN saved_tokens ELSE 0 END), 0) AS measured_saved,"
@@ -2033,7 +2274,7 @@ class MetricsTracker:
                         " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                         "          AND details LIKE '%\"tool\": \"session_context\"%')"
                         " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))",
-                        (int(anchor["id"]), conv, conv),
+                        (window_id, conv, conv),
                     )
                     row = cursor.fetchone()
                     turn_events = int(row["events"] or 0)
@@ -2042,6 +2283,22 @@ class MetricsTracker:
                     token_tools = max(int(row["mcp_uses"] or 0), int(row["mcp_tool_calls"] or 0))
                     host_steps = max(int(row["host_calls"] or 0), int(row["command_filters"] or 0))
                     steps = host_steps + token_tools
+                    if turn_events == 0 and token_tools == 0:
+                        # A missing PreToolUse marker for an MCP tool (older
+                        # hooks.json did not match mcp__tokensafe__*) leaves the
+                        # call with no conversation_id, so the bound window above
+                        # sees nothing. Count those calls as unbound instead of
+                        # claiming "no calls this turn".
+                        urow = cursor.execute(
+                            "SELECT COUNT(*) AS n FROM events WHERE id > ?"
+                            " AND measurement <> 'invalid'"
+                            " AND conversation_id IS NULL"
+                            " AND session_id LIKE 'mcp%'"
+                            " AND event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
+                            " AND NOT (details LIKE '%\"tool\": \"session_context\"%')",
+                            (window_id,),
+                        ).fetchone()
+                        unbound_tools = int(urow["n"] or 0) if urow else 0
                     # Basis follows the money, not the event count: a measured
                     # zero-value TOOL_CALL used to force "+0 tokens" while the
                     # real estimated savings sat in estimated_saved.
@@ -2055,6 +2312,8 @@ class MetricsTracker:
                         # zero measured shadowing real estimated savings, which
                         # the branch above now wins.
                         basis = "measured"
+                    elif unbound_tools > 0:
+                        basis = "partial"
                     elif boundary_known:
                         basis = "none"
                     try:
@@ -2101,6 +2360,12 @@ class MetricsTracker:
                 f"no TURN_START for conversation '{conv}' in the metrics DB; "
                 "the turn boundary is unknown (the footer says so)."
             )
+        elif turn_events == 0 and unbound_tools > 0:
+            note = (
+                f"the TURN_START is known, but {unbound_tools} TokenSafe call(s) in this window "
+                "were recorded without a conversation marker; the footer says unbound, not zero. "
+                "Run `tokensafe repair` so the MCP PreToolUse matcher is installed."
+            )
         elif turn_events == 0:
             note = (
                 "the TURN_START is known and no TokenSafe event followed it; "
@@ -2108,6 +2373,9 @@ class MetricsTracker:
             )
         else:
             note = "quote saved_tokens/steps/total_measured_tokens; Session is hook + MCP for this conversation"
+        if window == "since_last_footer":
+            note += (" window=since_last_footer: the TURN_START landed after the first calls of "
+                     "this turn, so the footer counts everything since the previous one.")
         if binding == "prompt":
             note += (" binding=prompt: the per-call marker was missing; the single live prompt "
                      "marker for this workspace was used.")
@@ -2121,10 +2389,15 @@ class MetricsTracker:
             unknown_reason = "no_turn_start"
         elif binding == "unknown":
             unknown_reason = binding_reason or "ambiguous_windows"
+        elif basis == "partial":
+            unknown_reason = "unbound_events"
         if not boundary_known:
             turn_label = "turn boundary unknown"
-            if unknown_reason:
-                turn_label += f" ({unknown_reason})"
+        elif turn_saved == 0 and turn_saved_estimated == 0 and token_tools == 0 and unbound_tools > 0:
+            plural = "" if unbound_tools == 1 else "s"
+            turn_label = f"{unbound_tools} unbound call{plural} | savings unavailable"
+        elif turn_saved == 0 and turn_saved_estimated == 0 and token_tools == 0:
+            turn_label = f"no TokenSafe calls this turn | {steps} steps"
         elif turn_saved == 0 and turn_saved_estimated == 0 and token_tools == 0:
             turn_label = f"no TokenSafe calls this turn | {steps} steps"
         else:
@@ -2182,6 +2455,8 @@ class MetricsTracker:
             "steps": steps,
             "token_tools": token_tools,
             "turn_events": turn_events,
+            "unbound_tools": unbound_tools,
+            "window": window,
             "total_measured_tokens": total_measured,
             "session_saved_tokens": session_saved,
             "session_measured_tokens": session_measured,
@@ -2525,6 +2800,23 @@ class MetricsTracker:
             conn.execute("DELETE FROM quota_daily WHERE day_key < ?", (cutoff_qd,))
             try:
                 conn.execute("DELETE FROM quota_banner_state WHERE updated_at < ?", (cutoff_banner,))
+            except sqlite3.OperationalError:
+                pass
+            # Per-call spend rows follow the same retention as the events they
+            # explain, with a hard cap for hosts that carry no timestamps.
+            if days is not None and days > 0:
+                cutoff_iso = (datetime.now() - timedelta(days=days)).isoformat()
+                try:
+                    conn.execute(
+                        "DELETE FROM usage_turns WHERE ts <> '' AND ts < ?", (cutoff_iso,)
+                    )
+                except sqlite3.OperationalError:
+                    pass
+            try:
+                conn.execute(
+                    "DELETE FROM usage_turns WHERE id NOT IN "
+                    "(SELECT id FROM usage_turns ORDER BY id DESC LIMIT 200000)"
+                )
             except sqlite3.OperationalError:
                 pass
 

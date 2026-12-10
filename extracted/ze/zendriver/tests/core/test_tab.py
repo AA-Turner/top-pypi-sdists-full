@@ -808,6 +808,7 @@ async def test_element_call_escapes_method_name(browser: zd.Browser) -> None:
 
 async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hello</textarea>')"
     )
@@ -818,8 +819,33 @@ async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
     assert await textarea.apply("(e) => e.value") == ""
 
 
+async def test_element_value_returns_value_attribute(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\" value=\"Boston\">')"
+    )
+    city = await tab.select("#city")
+
+    assert city.value == "Boston"
+
+
+async def test_element_get_value_returns_typed_text(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\">')"
+    )
+    city = await tab.select("#city")
+
+    await city.send_keys("Denver")
+
+    assert await city.get_value() == "Denver"
+
+
 async def test_clear_input_by_deleting_clears_textarea(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hi</textarea>')"
     )
@@ -895,6 +921,7 @@ async def test_shadow_children_includes_closed_shadow_root(
     browser: zd.Browser,
 ) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         """
         const root = document.querySelector("h1").attachShadow({ mode: "closed" });
@@ -910,6 +937,7 @@ async def test_shadow_children_includes_closed_shadow_root(
 
 async def test_get_position_abs_includes_scroll_offset(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate("document.body.style.height = '5000px'")
     button = await tab.select("#download_file")
 
@@ -931,7 +959,46 @@ async def test_element_get_only_returns_html_attributes(browser: zd.Browser) -> 
 
 async def test_element_get_returns_empty_attribute_value(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate("document.querySelector('#download_file').disabled = true")
     button = await tab.select("#download_file")
 
     assert button.get("disabled") == ""
+
+
+async def test_send_raises_error_data(browser: zd.Browser) -> None:
+    tab = browser.main_tab
+    assert tab is not None
+    await tab.send(zd.cdp.web_authn.enable())
+    authenticator_id = await tab.send(
+        zd.cdp.web_authn.add_virtual_authenticator(
+            zd.cdp.web_authn.VirtualAuthenticatorOptions(
+                protocol=zd.cdp.web_authn.AuthenticatorProtocol.CTAP2,
+                transport=zd.cdp.web_authn.AuthenticatorTransport.INTERNAL,
+                has_resident_key=True,
+            )
+        )
+    )
+    credential = zd.cdp.web_authn.Credential(
+        credential_id="AAAA",
+        is_resident_credential=True,
+        private_key="not base64!",
+        sign_count=0,
+        rp_id="example.com",
+        user_handle="AAAA",
+    )
+
+    with pytest.raises(ProtocolException, match="invalid base64"):
+        await tab.send(zd.cdp.web_authn.add_credential(authenticator_id, credential))
+
+
+async def test_send_raises_result_parse_error(browser: zd.Browser) -> None:
+    tab = browser.main_tab
+    assert tab is not None
+
+    def get_missing_field() -> Generator[dict[str, Any], dict[str, Any], Any]:
+        result = yield {"method": "Browser.getVersion", "params": {}}
+        return result["missing"]
+
+    with pytest.raises(KeyError, match="missing"):
+        await tab.send(get_missing_field(), timeout=5)

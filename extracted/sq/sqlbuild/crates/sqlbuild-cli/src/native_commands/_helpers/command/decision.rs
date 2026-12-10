@@ -8,6 +8,7 @@ use sqlbuild_orchestration::run_output::models::{OutputSettings, OutputStore};
 use sqlbuild_orchestration::store::models::ControlStore;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -17,6 +18,7 @@ use sqlbuild_orchestration::credentials::models::{
     AuditRetention, BuiltinRole, CredentialScope, NewServiceAccount,
 };
 use sqlbuild_orchestration::declarations::models::TriggerChange;
+use sqlbuild_orchestration::lost_runs::models::StaleClaimTimeout;
 use sqlbuild_orchestration::platform::models::{LocationWork, LocationWorkRequest};
 use sqlbuild_orchestration::runs::models::RunLogRetention;
 use sqlbuild_orchestration::runs::models::{JobRunRequest, RerunRequest, RunWindow};
@@ -44,7 +46,7 @@ use crate::native_commands::models::{
 };
 use crate::server_config::models::{ServerConfig, ServerSection};
 use sqlbuild_core::cost_command::constants::DESCENDING_ORDER;
-use sqlbuild_orchestration::health::models::ServerHealth;
+use sqlbuild_orchestration::health::models::{ServerHealth, SlowRequestLimit};
 
 /// Whether `sqb review --json` failed to parse, which Python reports as a JSON document.
 pub(crate) fn review_json_failure(arguments: &[String], outcome: &ArgvOutcome) -> bool {
@@ -64,6 +66,15 @@ pub(crate) fn text(namespace: &Namespace, name: &str) -> Option<String> {
 
 pub(crate) fn flag(namespace: &Namespace, name: &str) -> bool {
     namespace.get(name) == Some(&Value::Bool(true))
+}
+
+/// The `--reason` an admin command gives, refused when blank.
+fn admin_reason(namespace: &Namespace) -> Result<String, ControlError> {
+    let reason = text(namespace, "admin_reason").unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(ControlError::Invalid("--reason must not be blank".into()));
+    }
+    Ok(reason)
 }
 
 pub(crate) fn control_admin(namespace: &Namespace) -> Result<ControlAdmin, ControlError> {
@@ -94,6 +105,10 @@ pub(crate) fn control_admin(namespace: &Namespace) -> Result<ControlAdmin, Contr
         .map_err(|_| ControlError::Invalid("a valid subject UUID is required".into()))?;
     match action.as_deref() {
         Some("location-work") => Ok(ControlAdmin::LocationWork(id)),
+        Some("confirm-stopped") => Ok(ControlAdmin::ConfirmStopped {
+            run_id: id,
+            reason: admin_reason(namespace)?,
+        }),
         Some("check-location") => {
             let request_id =
                 Uuid::parse_str(&text(namespace, "admin_event_id").unwrap_or_default())
@@ -122,10 +137,7 @@ pub(crate) fn control_admin(namespace: &Namespace) -> Result<ControlAdmin, Contr
             };
             let event_id = Uuid::parse_str(&text(namespace, "admin_event_id").unwrap_or_default())
                 .map_err(|_| ControlError::Invalid(format!("{identity_option} must be a UUID")))?;
-            let reason = text(namespace, "admin_reason").unwrap_or_default();
-            if reason.trim().is_empty() {
-                return Err(ControlError::Invalid("--reason must not be blank".into()));
-            }
+            let reason = admin_reason(namespace)?;
             if matches!(action.as_deref(), Some("request-run" | "rerun-run")) {
                 let priority = match namespace.get("admin_priority") {
                     Some(Value::Int(value)) => value.parse::<i64>().map_err(|_| {
@@ -212,6 +224,7 @@ pub(crate) fn control_admin(namespace: &Namespace) -> Result<ControlAdmin, Contr
                     event_id,
                     run_id: id,
                     reason,
+                    force: flag(namespace, "admin_force"),
                 });
             }
             let kind = text(namespace, "admin_trigger_change")
@@ -388,6 +401,12 @@ pub(crate) fn control_api_settings(
             run_logs,
             state_history,
             pool_caps: Default::default(),
+            slow_request: config
+                .server
+                .slow_request_ms
+                .map_or_else(SlowRequestLimit::default, |millis| {
+                    SlowRequestLimit(Duration::from_millis(u64::from(millis)))
+                }),
             attention_snooze: match &config.server.attention_snooze {
                 Some(text) => AttentionSnooze::parse(text).map_err(|error| match error {
                     ControlError::Invalid(message) => {
@@ -396,6 +415,15 @@ pub(crate) fn control_api_settings(
                     other => other,
                 })?,
                 None => AttentionSnooze::default(),
+            },
+            stale_claim_timeout: match &config.server.stale_claim_timeout {
+                Some(text) => StaleClaimTimeout::parse(text).map_err(|error| match error {
+                    ControlError::Invalid(message) => {
+                        ControlError::Invalid(format!("[server] {message}"))
+                    }
+                    other => other,
+                })?,
+                None => StaleClaimTimeout::default(),
             },
         },
     ))

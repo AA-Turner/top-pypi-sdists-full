@@ -14,8 +14,10 @@ from albucore.convert import convert_dtype
 from albucore.tensor_bridge import dispatch_tensor_image
 from albucore.utils import (
     _LINUX_X86_64,
+    _MAX_OPENCV_CHANNELS,
     MAX_OPENCV_WORKING_CHANNELS,
     get_num_channels,
+    maybe_process_in_chunks,
 )
 from albucore.utils import _MACOS_ARM64 as _IS_MACOS_ARM64
 
@@ -88,7 +90,8 @@ def _median_blur_uint8(
     dst: NDArray[np.uint8] | None = None,
 ) -> NDArray[np.uint8]:
     """Apply OpenCV directly, or per plane where kernels of 7+ do not support the channel count."""
-    if ksize in (3, 5) or get_num_channels(img) <= MAX_OPENCV_WORKING_CHANNELS:
+    # Whether OpenCV accepts two channels here depends on the platform and image size.
+    if ksize in (3, 5) or get_num_channels(img) in (1, 3, MAX_OPENCV_WORKING_CHANNELS):
         if img.shape[-1] == 1 and dst is None:
             dst = np.empty_like(img, order="C")
         return cast("NDArray[np.uint8]", cv2.medianBlur(img, ksize, dst=dst))
@@ -177,10 +180,10 @@ def median_blur(
 ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32] | torch.Tensor:
     """Median blur with dtype- and kernel-aware OpenCV routing.
 
-    uint8 images use OpenCV directly; kernels 7 and larger filter each plane when C > 4, and contiguous uint8 Tensors
-    filter their channel planes without repacking. Float32 kernels 3 and 5
-    use OpenCV on the original values; larger float32 kernels use a documented float32-to-uint8 fallback because
-    OpenCV supports native CV_32F median filtering only for apertures 3 and 5.
+    uint8 images use OpenCV directly; kernels 7 and larger filter each plane when C is 2 or above 4, and contiguous
+    uint8 Tensors filter their channel planes without repacking. Float32 kernels 3 and 5 use OpenCV on the original
+    values; larger float32 kernels use a documented float32-to-uint8 fallback because OpenCV supports native CV_32F
+    median filtering only for apertures 3 and 5.
 
     Args:
         img: ``(H, W, C)`` NumPy image or channel-first CPU Tensor with uint8, float16, or float32 dtype.
@@ -198,12 +201,13 @@ def median_blur(
             return _median_blur_tensor_planes(img, ksize)
         return dispatch_tensor_image(img, layout, median_blur, ksize)
 
+    if img.shape[-1] > _MAX_OPENCV_CHANNELS:
+        return maybe_process_in_chunks(median_blur, ksize=ksize)(img)
     if img.dtype == np.uint8:
         # OpenCV reads row-padded uint8 crops directly and copies other strides itself.
         return _median_blur_uint8(cast("NDArray[np.uint8]", img), ksize)
 
-    if not img.flags["C_CONTIGUOUS"]:
-        img = cast("NDArray[np.float16] | NDArray[np.float32]", np.ascontiguousarray(img))
+    img = cast("NDArray[np.float16] | NDArray[np.float32]", np.ascontiguousarray(img))
 
     result: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]
     nonnegative_result = _median_blur_float16_nonnegative(img, ksize)

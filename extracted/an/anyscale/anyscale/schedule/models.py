@@ -29,7 +29,7 @@ config = ScheduleConfig(
 
     __doc_yaml_example__ = """\
 timezone: local
-cron_expression: 0 0 * * * *
+cron_expression: 0 0 * * *
 job_config:
     name: my-schedule-job
     entrypoint: python main.py

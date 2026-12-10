@@ -28,6 +28,22 @@ if TYPE_CHECKING:  # Run only in annotations: importing it here would loop back 
 #: beats inside even the floor, so one dropped request never looks like death.
 _HEARTBEAT_INTERVAL_SECONDS = 60.0
 
+#: The slowest a run may beat. The server's outage guard reads a run as late once 2.5 of its
+#: intervals passed with no beat, and only while the run is still heard (300 s): with half its
+#: beats lost, a run beating every 80 s still reads late over 10% of the time, the guard's
+#: brownout line; slower beats would hide a brownout from it. research-os
+#: `tests/unit/runs/lifecycle/outage_guard/test_beat_bound.py` ties the two.
+_MAX_HEARTBEAT_INTERVAL_SECONDS = 80.0
+
+
+def _clamp_interval(seconds: float) -> float:
+    """At most `_MAX_HEARTBEAT_INTERVAL_SECONDS`; a non-positive value stays the kill switch, and a
+    value that is not a number is the default (a NaN wait returns at once: a beat loop with no
+    pause)."""
+    if math.isnan(seconds):
+        return _HEARTBEAT_INTERVAL_SECONDS
+    return min(seconds, _MAX_HEARTBEAT_INTERVAL_SECONDS) if seconds > 0 else seconds
+
 
 def _heartbeat_interval() -> float:
     """Read PROBE_HEARTBEAT_SECONDS at call time, never at import time.
@@ -38,7 +54,7 @@ def _heartbeat_interval() -> float:
     if raw is None:
         return _HEARTBEAT_INTERVAL_SECONDS
     try:
-        return float(raw)
+        return _clamp_interval(float(raw))
     except ValueError:
         return _HEARTBEAT_INTERVAL_SECONDS
 
@@ -409,7 +425,7 @@ class HeartbeatMixin:
         that tells them apart.
 
         Interval precedence: explicit argument, then PROBE_HEARTBEAT_SECONDS,
-        then the 60s default. Non-positive disables.
+        then the 60s default; never slower than 80s. Non-positive disables.
 
         The thread also stops when this handle is garbage-collected (an
         abandoned run's process may still be alive, but nobody can ever finish
@@ -432,7 +448,10 @@ class HeartbeatMixin:
                     self._hb_thread.join(timeout=1.0)
             else:
                 return
-        interval = _heartbeat_interval() if interval_seconds is None else float(interval_seconds)
+        if interval_seconds is None:
+            interval = _heartbeat_interval()
+        else:
+            interval = _clamp_interval(float(interval_seconds))
         if interval <= 0:
             return
         self._hb_role = role

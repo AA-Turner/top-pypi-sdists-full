@@ -17,7 +17,6 @@ class TestClassicTutorial(unittest.TestCase):
         db = DB(dbname, dbhost, dbport, user=dbuser, passwd=dbpasswd)
         db.query("set datestyle to 'iso'")
         db.query("set default_with_oids=false")
-        db.query("set standard_conforming_strings=false")
         db.query("set client_min_messages=warning")
         db.query("drop table if exists fruits cascade")
         db.query("create table fruits(id serial primary key, name varchar)")
@@ -44,7 +43,7 @@ class TestClassicTutorial(unittest.TestCase):
         banana = r = db.insert('fruits', name='banana')
         self.assertIsInstance(r, dict)
         self.assertEqual(r, {'name': 'banana', 'id': 2})
-        more_fruits = ['cherimaya', 'durian', 'eggfruit', 'fig', 'grapefruit']
+        more_fruits = ['cherimoya', 'durian', 'eggfruit', 'fig', 'grapefruit']
         data = list(enumerate(more_fruits, start=3))
         n = db.inserttable('fruits', data)
         self.assertEqual(n, 5)
@@ -79,7 +78,7 @@ class TestClassicTutorial(unittest.TestCase):
         self.assertEqual(r[1], '--+---------')
         self.assertEqual(r[2], ' 1|apple    ')
         self.assertEqual(r[3], ' 2|Banana   ')
-        self.assertEqual(r[4], ' 3|cherimaya')
+        self.assertEqual(r[4], ' 3|cherimoya')
         self.assertEqual(r[5], '(3 rows)')
         r = db.query('update fruits set name=initcap(name)')
         self.assertIsInstance(r, str)
@@ -115,7 +114,6 @@ class TestDbApi20Tutorial(unittest.TestCase):
         cur = con.cursor()
         cur.execute("set datestyle to 'iso'")
         cur.execute("set default_with_oids=false")
-        cur.execute("set standard_conforming_strings=false")
         cur.execute("set client_min_messages=warning")
         cur.execute("drop table if exists fruits cascade")
         cur.execute("create table fruits(id serial primary key, name varchar)")
@@ -126,6 +124,7 @@ class TestDbApi20Tutorial(unittest.TestCase):
         con = self.con
         cur = con.cursor()
         cur.execute("drop table fruits")
+        con.commit()
         cur.close()
         con.close()
 
@@ -134,7 +133,7 @@ class TestDbApi20Tutorial(unittest.TestCase):
         cursor = con.cursor()
         cursor.execute("insert into fruits (name) values ('apple')")
         cursor.execute("insert into fruits (name) values (%s)", ('banana',))
-        more_fruits = ['cherimaya', 'durian', 'eggfruit', 'fig', 'grapefruit']
+        more_fruits = ['cherimoya', 'durian', 'eggfruit', 'fig', 'grapefruit']
         parameters = [(name,) for name in more_fruits]
         cursor.executemany("insert into fruits (name) values (%s)", parameters)
         con.commit()

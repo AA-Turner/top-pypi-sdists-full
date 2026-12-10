@@ -46,6 +46,9 @@ class MessageCode(StrEnum):
     DATA_REFUSED = "data_refused"
     # A tenant's queued data is over its share of the ingest queue: resend after Retry-After (I16).
     INGEST_BACKLOG = "ingest_backlog"
+    # A 401 for a key that ended for good (revoked, its machine removed, its team or account deleted,
+    # expired, its owner left the team): the `message_id` says which. A bare 401 explains nothing.
+    CREDENTIAL_ENDED = "credential_ended"
     # A staff notice's codes (non-blocking).
     UPDATE_RECOMMENDED = "update_recommended"
     MAINTENANCE = "maintenance"

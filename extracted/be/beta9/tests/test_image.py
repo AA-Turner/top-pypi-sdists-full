@@ -269,3 +269,35 @@ class TestImageLookupDedup(TestCase):
         self.assertTrue(
             all(r == ImageBuildResult(True, "img-1", results[0].python_version) for r in results)
         )
+
+    def test_cached_lookup_is_quiet_under_a_step(self):
+        # Deploy/serve wrap Image.build in a StepTracker step; the step's own
+        # ✓ Image ready line is the result, so cache chatter must stay off.
+        import io
+        from unittest.mock import patch
+
+        from beta9 import terminal
+        from beta9.abstractions.image import ImageBuildResult
+
+        image = Image()
+        with (
+            patch.object(Image, "_prepare_context", lambda self: None),
+            patch.object(Image, "_cached_build_result", return_value=None),
+            patch.object(Image, "_cache_key", return_value="quiet-under-step"),
+            patch.object(
+                Image, "_exists", return_value=(True, ImageBuildResult(True, "cached-id"))
+            ),
+        ):
+            noisy = io.StringIO()
+            with terminal.redirect_terminal_to_buffer(noisy):
+                self.assertEqual(image.build().image_id, "cached-id")
+            self.assertIn("Using cached image", noisy.getvalue())
+
+            quiet = io.StringIO()
+            with terminal.redirect_terminal_to_buffer(quiet):
+                with terminal.StepTracker().step("Preparing image", "Image ready"):
+                    self.assertEqual(image.build().image_id, "cached-id")
+            output = quiet.getvalue()
+            self.assertIn("✓ Image ready", output)
+            self.assertNotIn("Checking image cache", output)
+            self.assertNotIn("Using cached image", output)

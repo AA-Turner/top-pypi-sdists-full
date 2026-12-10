@@ -8,7 +8,7 @@ import os
 import tarfile
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +33,20 @@ _RECEIPTS = "delivery-v1"
 UNLISTED_DETAIL = "left on this machine: a queue file at no path the outbox spill packs (spill_unlisted)"
 
 
+#: A multipart op's folders in a queue: packed after the staged copies, so an op whose copy changed while it was read
+#: goes out marked (`contract.SPILL_CHANGED_KEY`) and the import leaves it out (E41).
+_MULTIPART_OPS = ("multipart/ops/", "multipart/held/")
+_STAGED = "multipart/staged/"
+
+
 @dataclass(frozen=True)
 class _Member:
     name: str
     path: Path
     size: int
     mtime: int
+    #: A staged copy's identity on its op, (inode, size, mtime_ns): its read is checked against it (E41).
+    expected: tuple | None = None
 
     def to_header(self) -> bytes:
         info = tarfile.TarInfo(self.name)
@@ -112,7 +120,24 @@ def make_spill_plan(queue: Path, *, max_bytes: int | None = None) -> SpillPlan:
         plan.size += cost
     plan.size += _get_end_bytes(plan.size)
     plan.left_out = _get_upload_names(queue, {Path(m.name).name for m in left_out}) if left_out else []
+    plan.members = _order_for_marks(plan.members)
     return plan
+
+
+def _order_for_marks(members: list[_Member]) -> list[_Member]:
+    """Each staged copy with the identity its op recorded, and the multipart ops last (E41)."""
+    identities: dict[str, tuple] = {}
+    for member in members:
+        if member.name.startswith(_MULTIPART_OPS):
+            try:
+                op = json.loads(member.path.read_bytes())
+                seen = op["multipart"]["identity"]
+                identities[str(op["op_id"])] = (seen["ino"], seen["size"], seen["mtime_ns"])
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+    marked = [replace(m, expected=identities.get(Path(m.name).name.split(".", 1)[0]))
+              if m.name.startswith(_STAGED) else m for m in members]
+    return sorted(marked, key=lambda m: m.name.startswith(_MULTIPART_OPS))  # stable
 
 
 def _iter_v1_files(queue: Path) -> Iterator[tuple[Path, bool]]:
@@ -188,14 +213,47 @@ def _get_upload_names(outbox: Path, blob_names: set[str]) -> list[str]:
 
 
 def stream_spill(plan: SpillPlan, deadline: float) -> Iterator[bytes]:
-    """The tar, exactly `plan.size` bytes, read from disk as it goes; raises TimeoutError past ``deadline``."""
+    """The tar, exactly `plan.size` bytes, read from disk as it goes; raises TimeoutError past ``deadline``. A staged
+    copy that is not, before and after its read, the file its op recorded marks that op (`SPILL_CHANGED_KEY`, E41)."""
     sent = 0
+    changed: set[str] = set()
     for member in plan.members:
         header = member.to_header()
         yield header
         sent += len(header) + _get_padded_size(member.size)
+        op_id = Path(member.name).name[: -len(".json")].rsplit("-", 1)[-1]
+        if member.name.startswith(_MULTIPART_OPS) and op_id in changed:
+            yield from _read_marked_op(member)
+            continue
+        is_unchanged = _is_as_recorded(member)
         yield from _read_member(member, deadline)
+        if member.expected is not None and not (is_unchanged and _is_as_recorded(member)):
+            changed.add(Path(member.name).name.split(".", 1)[0])
     yield b"\0" * (plan.size - sent)
+
+
+def _is_as_recorded(member: _Member) -> bool:
+    try:
+        stat = member.path.stat()
+    except OSError:
+        return False
+    return (stat.st_ino, stat.st_size, stat.st_mtime_ns) == member.expected
+
+
+def _read_marked_op(member: _Member) -> Iterator[bytes]:
+    """The op file with `SPILL_CHANGED_KEY` set, padded with spaces to its member's size; unreadable, all spaces
+    (torn)."""
+    from ...delivery.journal.contract import SPILL_CHANGED_KEY
+
+    try:
+        op = json.loads(member.path.read_bytes())
+        op["multipart"][SPILL_CHANGED_KEY] = True
+        body = json.dumps(op, separators=(",", ":")).encode()
+    except (OSError, ValueError, KeyError, TypeError):
+        body = b""
+    body = body if len(body) <= member.size else b""
+    yield body + b" " * (member.size - len(body))
+    yield b"\0" * (_get_padded_size(member.size) - member.size)
 
 
 def _read_member(member: _Member, deadline: float) -> Iterator[bytes]:
@@ -228,6 +286,7 @@ def send_spill(queue: Path, url: str, *, deadline: float) -> SpillResult:
     from probe.foundation.tls.tls import ssl_context
 
     try:
+        _resolve_changed_versions(queue)
         plan = make_spill_plan(queue)
         if plan.size > MAX_SPILL_BYTES:  # the queue files alone
             return SpillResult(False, error="the queue alone is larger than one spill")
@@ -241,6 +300,15 @@ def send_spill(queue: Path, url: str, *, deadline: float) -> SpillResult:
         return SpillResult(True, tuple(plan.left_out), unlisted=plan.unlisted)
     except Exception as exc:  # noqa: BLE001 -- best effort: the close already went
         return SpillResult(False, error=f"{type(exc).__name__}: {exc}"[:200])
+
+
+def _resolve_changed_versions(queue: Path) -> None:
+    """Newest wins before packing (E10): N in-place versions are N links to one inode, each packed in full otherwise,
+    and the import cannot see a same-size rewrite."""
+    from ...artifact.storage_handlers import multipart
+    from ...delivery.journal.journal import Journal
+
+    multipart.resolve_changed_versions(Journal(queue))
 
 
 def is_outbox_throwaway(run: Any) -> bool:

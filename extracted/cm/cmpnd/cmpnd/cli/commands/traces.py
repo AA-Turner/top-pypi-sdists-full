@@ -15,7 +15,7 @@ from cmpnd_ingest.trace_facts import LabelsChange, MetadataFact
 from ... import _timespec, _traces, resolve_references
 from ... import labels as trace_labels
 from .. import api_client, deprecation, label_args, pagination, trace_render
-from . import programs
+from . import programs, shares
 
 _HEX_DIGITS = frozenset("0123456789abcdef")
 
@@ -87,7 +87,42 @@ _PROGRAM_FILTER_KEYS = ("program_name", "program_id")
 _monotonic = time.monotonic
 
 
+# The orders the search takes (`traces.SearchOrderColumns` in serve), and the
+# slice widths a scan takes (scan.interval).
+SEARCH_ORDER_COLUMNS = ("start_time", "duration_ns", "prompt_tokens", "completion_tokens", "span_count")
+SCAN_INTERVALS = ("1m", "5m", "10m", "30m", "1h", "1d")
+
+
 def _add_list_args(p: ArgumentParser) -> None:
+    _add_filter_args(p)
+    pagination.add_args(p, with_page_aliases=True, default_limit=50)
+    p.add_argument(
+        "--order-by",
+        choices=SEARCH_ORDER_COLUMNS,
+        help="Sort field (default: start_time)",
+    )
+    p.add_argument("--order", choices=["asc", "desc"], help="Sort direction (default: desc)")
+    p.add_argument(
+        "--no-costs",
+        dest="costs",
+        action="store_false",
+        help="Skip derived costs: every cost reads no_evidence, and the search answers faster",
+    )
+    p.add_argument(
+        "--scan",
+        metavar="INTERVAL",
+        choices=SCAN_INTERVALS,
+        help="Read the --since/--until window as one slice of a scan, bucketed by INTERVAL "
+        f"({', '.join(SCAN_INTERVALS)}); the answer's scan.cursor resumes the next slice",
+    )
+    p.add_argument(
+        "--scan-cursor",
+        metavar="CURSOR",
+        help="The scan.cursor the previous slice answered; carries its totals into this slice",
+    )
+
+
+def _add_filter_args(p: ArgumentParser) -> None:
     p.add_argument("--status", help="Filter by status (ok, error, incomplete, in_progress)")
     p.add_argument(
         "-q",
@@ -168,7 +203,6 @@ def _add_list_args(p: ArgumentParser) -> None:
         "start_time_from says which window you got. Cannot be combined with --since/--until; "
         "for anything older, name the range with --since",
     )
-    pagination.add_args(p, with_page_aliases=True, default_limit=50)
 
 
 def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
@@ -217,6 +251,34 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     show.set_defaults(func=handle_show, _skip_resolve_config=_reads_a_file)
 
+    stats = sub.add_parser(
+        "stats",
+        help="Figures of the traces the filters match: count, errors, p50 and p99 latency, "
+        "average tokens, cost and how many are running",
+    )
+    _add_filter_args(stats)
+    stats.add_argument(
+        "--usage",
+        metavar="PERIOD",
+        choices=["1m", "5m", "10m", "30m", "1h", "1d"],
+        help="Add the volume, status split, tokens and cost per PERIOD across the window (1m, 5m, 10m, 30m, 1h, 1d)",
+    )
+    stats.set_defaults(func=handle_stats)
+
+    grep = sub.add_parser(
+        "grep",
+        help="Find where a term occurs inside one trace: the spans whose name or bodies hold it",
+    )
+    grep.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
+    grep.add_argument("term", help="The text to find, matched as a case-insensitive substring")
+    grep.add_argument(
+        "--words",
+        type=int,
+        metavar="N",
+        help="Instead of span ids, list up to N words (1 to 50) that start with TERM, each with its span",
+    )
+    grep.set_defaults(func=handle_grep)
+
     update = sub.add_parser(
         "update",
         help="Set or remove labels on a finished trace — stamp an id you only learned afterwards",
@@ -246,6 +308,17 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     delete.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
     delete.set_defaults(func=handle_delete)
 
+    share = sub.add_parser(
+        "share",
+        help="Make a trace public: anyone with its link may open it. Prints the share with its url",
+    )
+    share.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
+    share.set_defaults(func=handle_share)
+
+    unshare = sub.add_parser("unshare", help="Make a shared trace private again; its link stops opening it")
+    unshare.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
+    unshare.set_defaults(func=handle_unshare)
+
     follow = sub.add_parser("follow", help="Tail a trace's spans live as they land, until it finishes")
     follow.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
     # JSON-first, like the rest of `traces`: the default is NDJSON (one compact
@@ -261,7 +334,8 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     follow.set_defaults(func=handle_follow)
 
 
-def handle_list(client: api_client.ApiClient, args: Any) -> Any:
+def _filter_body(args: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """Add the filter flags ``args`` holds to a search body, refusing a combination serve refuses."""
     max_window = bool(getattr(args, "max_window", False))
     if max_window and (getattr(args, "start_time_from", None) or getattr(args, "start_time_to", None)):
         raise api_client.CliError("--all searches all history; drop --since/--until, or drop --all")
@@ -279,11 +353,6 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
             "-q searches inside one program: add --program NAME-OR-ID, or drop -q and filter "
             "with --status, --model, --label, --deployment or --since"
         )
-
-    # This route paginates by page/page_size; the shared helper maps the
-    # user-facing --limit/--offset (and the deprecated --page/--per-page) onto
-    # that pair. --limit N is "the most recent N": offset 0 → page 1, page_size N.
-    body: dict[str, Any] = pagination.wire(args, "page_size")
     if max_window:
         body["max_window"] = True
     for attr, key in [
@@ -315,6 +384,44 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
         body["start_time_from"] = _timespec.resolve_search_time(str(body["start_time_from"]))
     if "start_time_to" in body:
         body["start_time_to"] = _timespec.resolve_search_time(str(body["start_time_to"]), end_of_day=True)
+    return body
+
+
+def _list_body(args: Any) -> dict[str, Any]:
+    """The order, cost and scan keys `traces list` adds to its search body,
+    refusing a combination serve refuses in the flags the user typed."""
+    body: dict[str, Any] = {}
+    order_by = getattr(args, "order_by", None)
+    order = getattr(args, "order", None)
+    scan = getattr(args, "scan", None)
+    cursor = getattr(args, "scan_cursor", None)
+    if cursor and not scan:
+        raise api_client.CliError("--scan-cursor resumes a scan: add --scan INTERVAL, the interval of the first slice")
+    if scan:
+        if order_by or order:
+            raise api_client.CliError("a scan reads newest first: drop --order-by/--order, or drop --scan")
+        if getattr(args, "costs", True) is False:
+            raise api_client.CliError("a scan reads costs with its totals: drop --no-costs, or drop --scan")
+        if not getattr(args, "start_time_from", None):
+            raise api_client.CliError(
+                "--scan reads one slice of a window: add --since (and --until for the slice's end)"
+            )
+        body["scan"] = {"interval": scan, **({"cursor": cursor} if cursor else {})}
+    if order_by:
+        body["order_by"] = order_by
+    if order:
+        body["order_direction"] = order
+    if getattr(args, "costs", True) is False:
+        body["costs"] = False
+    return body
+
+
+def handle_list(client: api_client.ApiClient, args: Any) -> Any:
+    # This route paginates by page/page_size; the shared helper maps the
+    # user-facing --limit/--offset (and the deprecated --page/--per-page) onto
+    # that pair. --limit N is "the most recent N": offset 0 → page 1, page_size N.
+    body = _filter_body(args, pagination.wire(args, "page_size"))
+    body.update(_list_body(args))
     started = _monotonic()
 
     def say_we_wait(attempt: int, seconds: float) -> None:
@@ -344,16 +451,7 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
             file=sys.stderr,
         )
 
-    # A window the caller did not ask for has to be visible: read as an org
-    # figure, a windowed total is simply wrong, and nothing in the numbers says
-    # so. The bound comes from the response, so this reports the window actually
-    # applied rather than restating a default this side only assumes.
-    if resp.get("default_window_applied") and (lower := resp.get("start_time_from")):
-        print(
-            f"note: no time filter given, so results cover traces since {lower} only "
-            f"(total and total_cost are for that window). Widen with --since 30d, or --all for everything.",
-            file=sys.stderr,
-        )
+    _note_default_window(resp, "total and total_cost are")
 
     # The server names the body keys it did not understand. Left unreported they
     # look exactly like a filter that worked: a plausible result set that
@@ -394,6 +492,93 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     return resp
 
 
+def _note_default_window(resp: Any, figures: str) -> None:
+    """Say on stderr when serve chose the window an answer's figures cover.
+
+    A window the caller did not ask for has to be visible: read as an org
+    figure, a windowed total is simply wrong, and nothing in the numbers says
+    so. The bound comes from the response, so this reports the window actually
+    applied rather than restating a default this side only assumes.
+    """
+    if isinstance(resp, dict) and resp.get("default_window_applied") and (lower := resp.get("start_time_from")):
+        print(
+            f"note: no time filter given, so results cover traces since {lower} only "
+            f"({figures} for that window). Widen with --since 30d, or --all for everything.",
+            file=sys.stderr,
+        )
+
+
+STATS_PATH = "/api/v1/traces/stats"
+
+
+def handle_stats(client: api_client.ApiClient, args: Any) -> Any:
+    """The figures of the traces the filter flags match: counts, latency, tokens, cost and volume."""
+    body = _filter_body(args, {})
+    if (period := getattr(args, "usage", None)) is not None:
+        body["include"] = ["usage"]
+        body["usage_period"] = period
+    resp = client.post(STATS_PATH, json=body)
+    _note_default_window(resp, "the figures are")
+    return resp
+
+
+def handle_grep(client: api_client.ApiClient, args: Any) -> Any:
+    """Where a term occurs inside one trace: the spans that hold it, or the words that start with it."""
+    params: dict[str, str] = {"q": args.term}
+    if getattr(args, "words", None) is not None:
+        params["words"] = str(args.words)
+    return client.get(f"/api/v1/traces/{resolve_trace_id(client, args.id)}/span-matches", params=params)
+
+
+def _zero_time(value: Any) -> Any:
+    """None for the zero time serve writes when it knows no time, else the value."""
+    return None if not value or str(value).startswith("0001-01-01") else value
+
+
+def tree_records(tree: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The trace record and flat span records the human views render, from a tree answer.
+
+    ``GET /api/v1/traces/{id}/tree`` nests each span's children and carries no
+    bodies; the views take the records a trace walk answers, so this flattens
+    the tree into them.
+    """
+    trace = {
+        "trace_id": tree.get("trace_id"),
+        "status": tree.get("status"),
+        "duration_ns": tree.get("duration_ns"),
+        "total_tokens": tree.get("total_tokens"),
+        "program_id": tree.get("program_id") or None,
+        "program_name": tree.get("program_name") or "",
+        "signature_name": tree.get("signature_name"),
+        "labels": tree.get("labels") or {},
+        "start_time": _zero_time(tree.get("start_time")),
+        "created_at": _zero_time(tree.get("created_at")),
+    }
+    spans: list[dict[str, Any]] = []
+
+    def walk(nodes: Any) -> None:
+        for node in nodes or []:
+            spans.append(
+                {
+                    "span_id": node.get("span_id"),
+                    "parent_span_id": node.get("parent_span_id") or None,
+                    "name": node.get("name"),
+                    "span_type": node.get("span_type"),
+                    "status": node.get("status"),
+                    "start_time": _zero_time(node.get("start_time")),
+                    "created_at": _zero_time(node.get("created_at")),
+                    "duration_ns": node.get("duration_ns"),
+                    "total_tokens": node.get("total_tokens"),
+                    "model_name": node.get("model_name") or None,
+                    "error_message": node.get("error_message") or None,
+                }
+            )
+            walk(node.get("children"))
+
+    walk(tree.get("spans"))
+    return trace, spans
+
+
 def _reads_a_file(args: Any) -> bool:
     return bool(getattr(args, "file", None))
 
@@ -428,24 +613,28 @@ def handle_show(client: api_client.ApiClient | None, args: Any) -> Any:
         # missing trace 404s, which ApiClient raises → non-zero exit; a valid
         # RLM trace returns the notebook → exit 0.
         return client.get(f"/api/v1/traces/{resolve_trace_id(client, args.id)}/notebook.ipynb")
+    # --arrivals never reaches the wire: every read answers created_at on the
+    # trace and on every span, so the flag only decides whether the human views
+    # spend a column on it.
+    arrivals = bool(getattr(args, "arrivals", False))
+    tree, timeline = getattr(args, "tree", False), getattr(args, "timeline", False)
     if path is not None:
         pages = _file_pages(path)
+    elif tree or timeline:
+        # The human views render no bodies, so they read the tree, which
+        # carries none, rather than walking every span's bodies.
+        assert client is not None
+        trace_id = resolve_trace_id(client, args.id)
+        trace, spans = tree_records(client.get(f"/api/v1/traces/{trace_id}/tree"))
+        _print_view(trace, spans, tree=tree, arrivals=arrivals)
+        return None
     else:
         assert client is not None
         pages = _traces.iter_pages(client, resolve_trace_id(client, args.id))
-    # --arrivals never reaches the wire: the route returns created_at on the
-    # trace and on every span whether or not it is asked to, so the flag only
-    # decides whether the human views spend a column on it.
-    arrivals = bool(getattr(args, "arrivals", False))
-    tree, timeline = getattr(args, "tree", False), getattr(args, "timeline", False)
     if tree or timeline:
         # The human views render no bodies, so drop them as pages arrive.
         trace, spans = _span_metadata(pages)
-        color = trace_render.use_color(sys.stdout)
-        if tree:
-            print(trace_render.render_tree(trace, spans, color=color, arrivals=arrivals))
-        else:
-            print(trace_render.render_timeline(trace, spans, color=color, arrivals=arrivals))
+        _print_view(trace, spans, tree=tree, arrivals=arrivals)
         return None
     span = getattr(args, "span", None)
     if getattr(args, "expand", False):
@@ -453,6 +642,14 @@ def handle_show(client: api_client.ApiClient | None, args: Any) -> Any:
     else:
         _print_stored(pages, span)
     return None
+
+
+def _print_view(trace: dict[str, Any], spans: list[dict[str, Any]], *, tree: bool, arrivals: bool) -> None:
+    color = trace_render.use_color(sys.stdout)
+    if tree:
+        print(trace_render.render_tree(trace, spans, color=color, arrivals=arrivals))
+    else:
+        print(trace_render.render_timeline(trace, spans, color=color, arrivals=arrivals))
 
 
 def _span_metadata(pages: Iterable[_traces.TracePage]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -593,6 +790,16 @@ def handle_delete(client: api_client.ApiClient, args: Any) -> Any:
     trace_id = resolve_trace_id(client, args.id)
     client.delete(f"/api/v1/traces/{trace_id}")
     return {"deleted": trace_id}
+
+
+def handle_share(client: api_client.ApiClient, args: Any) -> Any:
+    """Publish a trace at its link, and return its share: ``url`` is the link."""
+    return shares.share(client, "trace", resolve_trace_id(client, args.id))
+
+
+def handle_unshare(client: api_client.ApiClient, args: Any) -> Any:
+    """Withdraw the organization's share of a trace."""
+    return shares.unshare(client, "trace", resolve_trace_id(client, args.id))
 
 
 def handle_follow(client: api_client.ApiClient, args: Any) -> Any:

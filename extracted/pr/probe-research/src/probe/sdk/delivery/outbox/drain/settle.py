@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
 from probe.sdk import errors
+from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
 from probe.sdk.secret_gate import CredentialBlocked
 
@@ -181,6 +182,17 @@ def _stamp_refused_status(op: dict, exc: Exception) -> None:
         op.pop(REFUSED_STATUS_KEY, None)
 
 
+def _unlink_landed(path: Path) -> bool:
+    """Remove a delivered op's file. False when it was already gone: what else takes queued files (a
+    discard, a sync's drop) took it meanwhile and counted it on its producer, so the drain does not
+    count it delivered too (G14)."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 class DrainSettleMixin:
     """Part of DrainPass: its methods run with `self` the DrainPass; fold_parts() copies them into DrainPass."""
 
@@ -223,12 +235,13 @@ class DrainSettleMixin:
             report.progressed_runs.add(lane)
             report.note_run_progress(op, delivered=True)
             return
-        path.unlink(missing_ok=True)
+        removed = _unlink_landed(path)
         # fsync so a post-delivery crash cannot resurrect the op file and replay a write
         # the server already committed (codex: replay is at-least-once; keep the window
         # as small as disk semantics allow).
         fsync_directory(self.journal.ops_dir)
-        self.count_delivered(op)
+        if removed:
+            self.count_delivered(op)
         report.delivered += 1
         report.progressed_runs.add(lane)
         report.note_run_progress(op, delivered=True)
@@ -294,12 +307,11 @@ class DrainSettleMixin:
         sent alone, and put the ops the batch never reached back in line for this pass."""
         journal = self.journal
         report = self.report
-        for landed_path, _ in landed:
-            landed_path.unlink(missing_ok=True)
+        removed = [item for item in landed if _unlink_landed(item[0])]
         if landed:
             # One fsync for the batch, as the single path does per op.
             fsync_directory(journal.ops_dir)
-            for producer_id, count in _count_producers(landed).items():
+            for producer_id, count in _count_producers(removed).items():
                 try:
                     journal.note_delivered(producer_id, count)
                 except Exception:  # noqa: BLE001 -- accounting never breaks the drain
@@ -337,16 +349,17 @@ class DrainSettleMixin:
             except Exception:  # noqa: BLE001 -- settled by the serial pass, as before
                 left[landed_path] = result
                 continue
-            landed_path.unlink(missing_ok=True)
+            removed = _unlink_landed(landed_path)
             self.consumed.add(landed_path)
-            gone.append(landed_path)
+            gone.append((landed_path, removed))
         if not gone:
             return left
         fsync_directory(journal.ops_dir)
-        for landed_path in gone:
+        for landed_path, removed in gone:
             landed_op = ops_of[landed_path]
             journal._scan_forget(landed_path.name)
-            self.count_delivered(landed_op)
+            if removed:
+                self.count_delivered(landed_op)
             report.delivered += 1
             report.progressed_runs.add(_lane_of(landed_op))
             report.note_run_progress(landed_op, delivered=True)
@@ -363,6 +376,8 @@ class DrainSettleMixin:
         single path and a coalesced batch (plan 1.2) both come here, so a merged op fails
         as it would alone."""
         report = self.report
+        if isinstance(exc, UploadReplaced):
+            return self._settle_replaced(path, op, exc, lane)
         if isinstance(exc, errors.OfflineRunNotCreated):
             # A `local:` run's op ahead of its run: its create was refused, waits behind a transient stop, or is
             # another node's (T9.8). Not this op's fault: no attempt charged, it keeps its place. Only its run
@@ -389,6 +404,11 @@ class DrainSettleMixin:
             return "continue"
         if self.options.on_error is not None:
             self.options.on_error(exc)
+        if is_repeated_close(op, exc):
+            # A past attempt's close of the status the run already ended with: nothing is lost (T3), so it leaves as
+            # delivered, with no stall report (no "writes lost" email) and no loss on an open handle.
+            self.report.repeated_closes += 1
+            return self._settle_already_there(path, op, exc, lane)
         if errors.names_stale_write_epoch(exc) and not _is_multipart(op):
             from ..... import analytics as _telemetry
 
@@ -411,6 +431,9 @@ class DrainSettleMixin:
             return self._settle_already_there(path, op, exc, lane)
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        # Sent: a rename's mark left on it (`outbox_rename._move_into_queue`) must never make a later refusal of it read
+        # as a stopped rename's letter.
+        op.pop(RENAME_PENDING_KEY, None)
         stamp_first_sent(op, exc)
         if verdict == "transient" and is_auto_retry(op):
             # An automatic retry is one attempt: back to failed/, never parked; a server down for
@@ -460,18 +483,48 @@ class DrainSettleMixin:
         outbox reads its close from failed/ (`_stamp_trash_refusal`)."""
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        op.pop(RENAME_PENDING_KEY, None)  # sent: no stopped rename owns it, whatever refused it
+        self.journal.mark_settled(op)  # with the op, before its credit: a restore takes it back
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
         target = self.journal._discard_dir()
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.replace(path, target / path.name)
         fsync_directory(target)
         fsync_directory(path.parent)
+        self.journal.count_settled_undelivered([op])
         self.report.set_aside.setdefault(reason, DiscardCounts()).add(op)
         if isinstance(op.get("run_ref"), str):
             self.report.set_aside_refs.add(op["run_ref"])
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=False)
         self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
+        return "continue"
+
+    def _settle_replaced(self, path: Path, op: dict, exc: UploadReplaced, lane: Any) -> str:
+        """An older version of a big file, skipped for the newer one queued behind it (D1): kept in discarded/ with
+        why, then its server upload aborted and staged link dropped (a crash between leaves a link `gc_staging`
+        drops). Never a DELETE through an adopting login: the server sweeps that idle upload in 24 h (E6). No
+        pointer row, no dead letter; counted in status.json's ``replaced``, not the "refused for good" banner (E7)."""
+        mark_replaced(op, exc.newer_op_id)
+        self.journal.mark_settled(op)
+        write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+        target = self.journal._discard_dir()
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.replace(path, target / path.name)
+        fsync_directory(target)
+        fsync_directory(path.parent)
+        self.journal.count_settled_undelivered([op])
+        state = op.get("multipart") or {}
+        fingerprint = _stamp_fingerprint(op)
+        if fingerprint and self.is_adopted(fingerprint):
+            state = {**state, "upload_id": None}
+        try:
+            multipart_storage("multipart").on_dead_letter(self.journal, self.choose_client, {**op, "multipart": state})
+        except Exception:  # noqa: BLE001 -- cleanup never breaks the drain
+            pass
+        self.report.replaced += 1
+        self.report.progressed_runs.add(lane)
+        self.report.note_run_progress(op, delivered=False)
         return "continue"
 
     def _settle_already_there(self, path: Path, op: dict, exc: Exception, lane: Any) -> str:
@@ -489,9 +542,10 @@ class DrainSettleMixin:
             from probe.sdk.delivery.ops.awaited import record_landing
 
             record_landing(self.journal, None, op, {"id": str(exc.existing_id)})
-        path.unlink(missing_ok=True)
+        removed = _unlink_landed(path)
         fsync_directory(self.journal.ops_dir)
-        self.count_delivered(op)
+        if removed:
+            self.count_delivered(op)
         self.report.delivered += 1
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=True)
@@ -597,6 +651,9 @@ class DrainSettleMixin:
             # An adopted credential's refused upload: nothing may write for it with the
             # adopting login, a fallback row included.
             and not isinstance(exc, (CredentialBlocked, AdoptedRouteRefused))
+            # A name Probe refuses can never be stored, a reference under it neither: no second request, no
+            # second letter (T2). Only the name: a valid one refused for another field keeps its reference.
+            and get_name_refusal(get_artifact_name(op)) is None
         ):
             self._record_fallback_row(op)
         if _is_multipart(op) and _is_refused_for_good(exc) and not is_waiting_upload:
@@ -612,7 +669,13 @@ class DrainSettleMixin:
             # A first-attempt 409 naming `existing_id`: kept on the letter, which a later failure's
             # `last_error` does not overwrite (`_is_conflict_letter`).
             op[CONFLICT_KEY] = True
-        stamp_dead_letter(op, time.time())  # its automatic retry's backoff starts now
+        now = time.time()
+        stamp_dead_letter(op, now)  # its automatic retry's backoff starts now
+        # Refused for data not landed yet (T19): counted once its retries give up, not now (`defer_data_loss`).
+        is_deferred = not retried and defer_data_loss(op, exc, now)
+        if op.get(PAGE_REFUSAL_KEY) or op.get(SHAPE_REFUSAL_KEY):
+            # Refused for how it is written, after a data refusal deferred it: never counted as lost (T21).
+            op.pop(COUNT_AT_GIVE_UP_KEY, None)
         # Update in place, then MOVE atomically: writing a failed/ copy before unlinking
         # the original leaves the op in both queues across a crash (codex).
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -628,9 +691,9 @@ class DrainSettleMixin:
         report.note_run_progress(op, delivered=False)
         report.errors.append(op["last_error"])
         record = make_dead_letter(op, error=str(op["last_error"]), reason=get_refusal_reason(exc), exc=exc)
-        if retried:
+        if retried or is_deferred:
             # Its loss was counted when it first failed (telemetry, the stall report, a training
-            # process's warning): kept for `probe outbox status`, never counted again.
+            # process's warning), or waits for its retries to give up: kept for `probe outbox status`.
             record[RETRIED_KEY] = True
             report.retried_letter_records.append(record)
         else:
@@ -773,6 +836,7 @@ from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E4
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpInProgress  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import UploadReplaced, mark_replaced  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _attempts  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -780,7 +844,7 @@ from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- p
 from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _PERMANENT_STATUSES, _TRANSIENT_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _failing_for_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import _is_multipart  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import _is_multipart, is_repeated_close  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _meta_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _upload_fallback_request  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -809,7 +873,8 @@ from probe.sdk.delivery.journal.failures.dead_letters import (  # noqa: E402 -- 
     get_refusal_reason,
     make_dead_letter,
 )
-from probe.sdk.delivery.journal.failures.auto_retries import RETRIED_KEY, is_auto_retry, stamp_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.auto_retries import COUNT_AT_GIVE_UP_KEY, RETRIED_KEY, defer_data_loss, is_auto_retry, stamp_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import ORDER_ONLY_KINDS, REFUSED_STATUS_KEY, REGISTRATIONS_PATH  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, CREATES_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, CREATES_KEY, PAGE_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import RENAME_PENDING_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -7013,6 +7013,7 @@ class SQLiteSessionStore(
         previous: CostAccountingSnapshot | None = None,
         fork_lineage_owner: str | None = None,
         without_reservation_for: str | None = None,
+        reserved_for: str | None = None,
     ) -> CostAccountingSnapshot:
         return await session_queries.read_cost_accounting(
             self._run_read,
@@ -7027,6 +7028,7 @@ class SQLiteSessionStore(
             cost_authority=self._cost_accounting_authority,
             fork_lineage_owner=fork_lineage_owner,
             without_reservation_for=without_reservation_for,
+            reserved_for=reserved_for,
         )
 
     async def event_exists(self, query: EventQuery) -> bool:
@@ -7995,6 +7997,10 @@ class SQLiteSessionStore(
         if query.environment_name is not None:
             filters.append("cayu_sessions.environment_name = ?")
             params.append(query.environment_name)
+        if query.exclude_controller_forks:
+            from cayu.storage._pending_action_counts_sql import not_controller_fork_sql
+
+            filters.append(not_controller_fork_sql("sqlite"))
         if query.kind == PendingActionKind.TOOL_APPROVAL:
             filters.append("(cayu_checkpoints.pending_action_flags & 1) <> 0")
         elif query.kind == PendingActionKind.USER_INPUT:

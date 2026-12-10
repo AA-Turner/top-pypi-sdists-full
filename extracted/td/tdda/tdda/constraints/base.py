@@ -11,7 +11,6 @@ import os
 import re
 import socket
 import sys
-import tomli_w
 import yaml
 
 
@@ -38,13 +37,15 @@ from tdda.utils import (
     rednz,
     redblack,
     coloured_tick_cross,
+    md_code,
+    md_text,
     print_stderr,
     TDDAError,
     globlike_match,
     plural,
 )
 from tdda.version import writable_version
-from tdda.xmlgen import XML
+from tdda.xmlgen import XML, xml_entitize
 
 from rich import print as rprint
 
@@ -80,6 +81,20 @@ CONSTRAINT_COLS = dict(
         ('no_duplicates', 'Duplicates Allowed'),
         ('allowed_values', 'Values Allowed'),
         ('rex', 'Regular Expressions'),
+    )
+)
+
+# Column titles for the detection summary table, in order
+DETECT_TABLE_TITLES = dict(
+    (
+        ('type', 'Type'),
+        ('min', 'Minimum'),
+        ('max', 'Maximum'),
+        ('sign', 'Sign'),
+        ('max_nulls', 'Max Nulls'),
+        ('no_duplicates', 'Duplicates'),
+        ('allowed_values', 'Values'),
+        ('rex', 'Rex'),
     )
 )
 
@@ -129,6 +144,16 @@ METADATA_KEYS = (
     'n_records',
     'n_selected',
     'tddafile',
+)
+
+# Metadata keys refreshed by DatasetConstraints.stamp_metadata
+# (tddafile is set separately, only if a path is given).
+STAMP_METADATA_KEYS = (
+    'local_time',
+    'utc_time',
+    'creator',
+    'host',
+    'user',
 )
 
 
@@ -222,9 +247,11 @@ class DatasetConstraints(object):
         n_records: Number of records in the source dataset.
         n_selected: Number of records selected (if filtering was applied).
         source: Source path or description.
+        history: List of dicts recording earlier metadata values,
+            oldest first (see ``stamp_metadata``).
 
-    The key method for saving discovered constraints is ``to_json()``,
-    which serializes the constraints to a ``.tdda`` JSON string.
+    The key method for saving constraints is ``write(path)``;
+    ``to_json()`` serializes the constraints to a ``.tdda`` JSON string.
     """
 
     def __init__(
@@ -246,6 +273,8 @@ class DatasetConstraints(object):
         self.dataset = None
         self.n_records = None
         self.n_selected = None
+        self.rdbms = None
+        self.history = []
         self.allowed_fields = None
         self.required_fields = None
         self.no_md = no_md
@@ -348,6 +377,9 @@ class DatasetConstraints(object):
                 self.__dict__[k] = v
                 if k == 'tddafile':
                     self.loadpath = v  # I think...
+        history = metadata.get('history')
+        if isinstance(history, list):
+            self.history = [dict(h) for h in history if isinstance(h, dict)]
 
         try:
             self.postloadhook(in_constraints)
@@ -355,9 +387,12 @@ class DatasetConstraints(object):
             pass
 
     def set_dates_user_host_creator(self, as_at=None):
+        self.as_at = as_at
+        self.set_times_user_host_creator()
+
+    def set_times_user_host_creator(self):
         now = datetime.datetime.now()
         utcnow = datetime.datetime.now(datetime.timezone.utc)
-        self.as_at = as_at
         self.local_time = now.isoformat(timespec='seconds')
         self.utc_time = utcnow.isoformat(timespec='seconds')
         self.host = socket.gethostname()
@@ -368,6 +403,48 @@ class DatasetConstraints(object):
             self.user = ''
         self.set_creator()
 
+    def stamp_metadata(self, tddafile=None, refresh=True, **overrides):
+        """Update the metadata, recording the old values in history.
+
+        Args:
+            tddafile (str): Path the constraints are being written to.
+                Stored as ``tddafile`` unless ``None`` or ``'-'``.
+            refresh (bool): If ``True``, set the times, creator, host
+                and user to current values. Other metadata (source,
+                dataset, n_records, n_selected, rdbms, as_at) is never
+                changed except by overrides.
+            **overrides: Values for any metadata keys (see
+                ``METADATA_KEYS``), applied last.
+
+        Side-effects:
+            If the object already had a ``tddafile`` (it was loaded
+            or written before), appends to ``history`` a dict of the
+            old values of any keys that changed (unset ones omitted).
+
+        Raises:
+            ValueError: If an override is not a metadata key.
+        """
+        bad = [k for k in overrides if k not in METADATA_KEYS]
+        if bad:
+            raise ValueError(
+                'Unknown metadata key(s): %s' % ', '.join(sorted(bad))
+            )
+        old = {k: getattr(self, k, None) for k in METADATA_KEYS}
+        if refresh:
+            self.set_times_user_host_creator()
+        if tddafile and tddafile != '-':
+            self.tddafile = tddafile
+        for k, v in overrides.items():
+            setattr(self, k, v)
+        if old['tddafile'] is not None:
+            changed = outdict(
+                (k, old[k])
+                for k in METADATA_KEYS
+                if old[k] is not None and old[k] != getattr(self, k)
+            )
+            if changed:
+                self.history.append(changed)
+
     def get_metadata(self, tddafile=None):
         d = outdict(
             (k, getattr(self, k, None))
@@ -376,20 +453,51 @@ class DatasetConstraints(object):
         )
         if tddafile:
             d['tddafile'] = tddafile
+        if self.history:
+            d['history'] = self.history
         return d
 
     def clear_metadata(self):
-        self.metadata = None
+        """Clear all metadata, including history."""
+        for k in METADATA_KEYS:
+            setattr(self, k, None)
+        self.history = []
 
-    def to_dict(self, tddafile=None):
+    def to_dict(
+        self,
+        tddafile=None,
+        update_metadata=False,
+        no_metadata=False,
+        **overrides,
+    ):
         """
         Converts the constraints in this object to a dictionary.
+
+        Args:
+            tddafile (str): Path to record as ``tddafile`` in the
+                metadata. Without ``update_metadata``, this affects
+                only the output, not the object.
+            update_metadata (bool): If ``True``, update the object's
+                metadata first (see ``stamp_metadata``).
+            no_metadata (bool): If ``True``, omit the metadata section.
+                (It is also omitted if the object's ``no_md`` is set.)
+            **overrides: Values for metadata keys, stored on the
+                object (with history) before conversion.
+
+        Returns:
+            dict: The constraints, as in a ``.tdda`` file.
         """
+        if update_metadata or overrides:
+            self.stamp_metadata(
+                tddafile if update_metadata else None,
+                refresh=update_metadata,
+                **overrides,
+            )
         constraints = outdict(
             ((f, v.to_dict_value()) for f, v in self.fields.items())
         )
         metadata = self.get_metadata(tddafile=tddafile)
-        if self.no_md:
+        if self.no_md or no_metadata:
             metadata = None
         d = outdict()
         if metadata:
@@ -409,12 +517,64 @@ class DatasetConstraints(object):
 
         return d
 
-    def to_json(self, tddafile=None):
+    def to_json(
+        self,
+        tddafile=None,
+        update_metadata=False,
+        no_metadata=False,
+        **overrides,
+    ):
         """
         Converts the constraints in this object to JSON.
         The resulting JSON is returned.
+
+        Arguments are as for ``to_dict``.
         """
-        return dict_to_json(self.to_dict(tddafile=tddafile))
+        return dict_to_json(
+            self.to_dict(
+                tddafile=tddafile,
+                update_metadata=update_metadata,
+                no_metadata=no_metadata,
+                **overrides,
+            )
+        )
+
+    def write(
+        self,
+        path,
+        update_metadata=True,
+        no_metadata=False,
+        **overrides,
+    ):
+        """
+        Writes the constraints to a ``.tdda`` (JSON) file.
+
+        Args:
+            path (str): Path to write to, or ``'-'`` for stdout.
+            update_metadata (bool): If ``True`` (the default), set
+                the times, creator, host and user to current values
+                and ``tddafile`` to ``path``, recording old values in
+                ``history`` (see ``stamp_metadata``).
+            no_metadata (bool): If ``True``, write no metadata. (None
+                is written if the object's ``no_md`` is set either.)
+            **overrides: Values for metadata keys (e.g. ``source``,
+                ``n_records``), applied after the updates.
+
+        Returns:
+            str: The JSON written.
+        """
+        out_json = self.to_json(
+            tddafile=None if path == '-' else path,
+            update_metadata=update_metadata,
+            no_metadata=no_metadata,
+            **overrides,
+        )
+        if path == '-':
+            print(out_json)
+        else:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(out_json)
+        return out_json
 
     def sort_fields(self, fields=None):
         """
@@ -464,13 +624,7 @@ class DatasetConstraints(object):
         )
 
     def to_toml_report(self, outpath=None):
-        return write_or_return(
-            self.to_dict(),
-            tomli_w.dump,
-            tomli_w.dumps,
-            path=outpath,
-            binary=True,
-        )
+        return dict_to_toml(self.to_dict(), outpath)
 
     def to_text_report(self, outpath=None):
         return write_or_return(
@@ -486,11 +640,7 @@ class DatasetConstraints(object):
         )
 
     def to_html_report(self, outpath=None):
-        xml = XML(
-            html=True,
-            headerAttr={'title': 'TDDA Discover Report'},
-            css=tdda_css(),
-        )
+        xml = XML(html=5, title='TDDA Discover Report', css=tdda_css())
         xml.WriteElement('h1', 'TDDA Discover Report')
         xml.AddBalancedXML(self.table.toHTML())
         xml.CloseXML()
@@ -1290,26 +1440,25 @@ class Verification(object):
             fails: dictionary keyed on fieldname for fields with any failures.
             constraints: original constraints
         """
+        constraint_fields = constraints['fields']
+        kinds = [  # only constraint kinds that some field has
+            k
+            for k in DETECT_TABLE_TITLES
+            if any(
+                k in fc or (k in ('min', 'max') and f'{k}_length' in fc)
+                for fc in constraint_fields.values()
+            )
+        ]
         headers = ['Values', 'Constraints'] + [
             'Allowed',
             'Actual',
             Marks.tick,
-        ] * 8
-        structured_header = [
-            [1, 2, 'Name'],
-            [2, 1, 'Failures'],
-            [3, 1, 'Type'],
-            [3, 1, 'Minimum'],
-            [3, 1, 'Maximum'],
-            [3, 1, 'Sign'],
-            [3, 1, 'Max Nulls'],
-            [3, 1, 'Duplicates'],
-            [3, 1, 'Values'],
-            [3, 1, 'Rex'],
+        ] * len(kinds)
+        structured_header = [[1, 2, 'Name'], [2, 1, 'Failures']] + [
+            [3, 1, DETECT_TABLE_TITLES[k]] for k in kinds
         ]
         rows = []
         htmlrows = []
-        constraint_fields = constraints['fields']
         for field, fc in constraint_fields.items():
             fail_details = fails['_field_stats'].get(field)
             cfail_details = fails['_constraint_stats'].get(field)
@@ -1326,14 +1475,14 @@ class Verification(object):
                     f'{n_failing_constraints}',
                 ]
                 htmlrow = [
-                    field,
+                    xml_entitize(field),
                     rednz(n_failing_values),
                     rednz(n_failing_constraints),
                 ]
             else:
                 row = [field, '0', '0']
-                htmlrow = ['field', '0', '0']
-            for k in CONSTRAINT_COLS:
+                htmlrow = [xml_entitize(field), '0', '0']
+            for k in kinds:
                 kind = k
                 c = fc.get(kind, None)
                 if c is None and kind in ('min', 'max'):
@@ -1915,9 +2064,9 @@ def write_markdown_detect_report(d, outpath, config):
         f.write('# TDDA FAILURES REPORT:\n')
         f.write('## FIELDS:\n')
         for field, constraints in d['fields'].items():
-            f.write(f'\n### Field: {field}\n')
+            f.write(f'\n### Field: {md_text(field)}\n')
             for ic, (constraint, results) in enumerate(constraints.items()):
-                label = f'**Constraint:** `{constraint}`: '
+                label = f'**Constraint:** {md_code(constraint)}: '
                 value = results['constraint_value']
                 is_rex = constraint == 'rex'
                 fval = config.format_constraint_value(
@@ -1926,13 +2075,13 @@ def write_markdown_detect_report(d, outpath, config):
                 if fval.startswith('\n'):
                     label = label[:-1]
                 nl = '\n' if ic > 0 else ''
-                f.write(f'{nl} * {label}`{fval}`\n')
+                f.write(f'{nl} * {label}{md_code(fval)}\n')
                 nf = results['n_failures']
                 n = nf + results['n_passes']
                 pc = results['failure_rate']
                 f.write(f'   * **Failures:** {nf:,} / {n:,} ({pc})\n')
                 for failure in results['failures']:
-                    f.write(f'      * `{ffv(failure)}`\n')
+                    f.write(f'      * {md_code(ffv(failure))}\n')
 
 
 def write_html_detect_report(d, outpath, config, table=None):
@@ -1940,14 +2089,10 @@ def write_html_detect_report(d, outpath, config, table=None):
     Writes a human-readable textual report on detection failures
     """
     ffv = config.format_failure_values
-    xml = XML(
-        html=True,
-        headerAttr={'title': 'TDDA Failure Report'},
-        css=tdda_css(),
-    )
+    xml = XML(html=5, title='TDDA Failure Report', css=tdda_css())
 
     xml.WriteElement('h1', 'TDDA FAILURE REPORT')
-    xml.OpenElement('div', attributes=(('id', 'tdda-discover'),))
+    xml.OpenElement('div', attributes=(('id', 'tdda-detect'),))
 
     if table:
         xml.WriteElement('h2', 'Summary:')
@@ -1962,18 +2107,17 @@ def write_html_detect_report(d, outpath, config, table=None):
             xml.OpenElement('li')
             xml.WriteElement('b', 'Constraint: ')
             xml.WriteElement('code', constraint)
+            xml.WriteContent(': ')
             value = results['constraint_value']
-            xml.WriteContent(':')
-            xml.WriteElement('code', value)
+            values = value if isinstance(value, (list, tuple)) else [value]
+            is_rex = constraint == 'rex'
+            for iv, v in enumerate(values):
+                if iv > 0:
+                    xml.WriteContent(', ')
+                xml.WriteElement(
+                    'code', v if is_rex else config.format_value(v)
+                )
             xml.CloseElement('li')
-
-            # TODO: Can probably go. Confirm HTML is correct,
-            # including for rex constraints
-            # is_rex = constraint == 'rex'
-            # label = f'Constraint: {constraint}: '
-            # fval = config.format_constraint_value(
-            #     value, len(label), 4, rex=is_rex
-            # )
 
             nf = results['n_failures']
             n = nf + results['n_passes']
@@ -1981,14 +2125,13 @@ def write_html_detect_report(d, outpath, config, table=None):
             xml.OpenElement('li')
             xml.WriteElement('b', 'Failures: ')
             xml.WriteContent(f'{nf:,} / {n:,} ({pc})')
-            xml.CloseElement('li')
-
             xml.OpenElement('ul')
             for failure in results['failures']:
                 xml.OpenElement('li')
                 xml.WriteElement('code', f'{ffv(failure)}')
                 xml.CloseElement('li')
             xml.CloseElement('ul')
+            xml.CloseElement('li')
             xml.CloseElement('ul')
     xml.CloseElement('div')
 

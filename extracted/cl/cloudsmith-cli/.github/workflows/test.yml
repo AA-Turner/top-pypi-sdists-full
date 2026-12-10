@@ -1,0 +1,136 @@
+name: Test
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - "**"
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: Unit tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix:
+        python-version: ['3.11.18', '3.12.16', '3.13.18', '3.14.10']
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python and uv
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: python uv
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev --managed-python --python ${{ matrix.python-version }}
+
+      - name: Run pytest
+        id: pytest
+        env:
+          COVERAGE_ARGS: ${{ matrix.python-version == '3.12.16' && '--cov=cloudsmith_cli' || '' }}
+        run: uv run pytest -m "not integration" ${COVERAGE_ARGS} --junitxml=./reports/pytest.xml
+
+      - name: Upload test results
+        if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.python-version }}
+          path: ./reports/pytest.xml
+          retention-days: 30
+          if-no-files-found: error
+
+  pytest-windows:
+    name: Windows unit tests (Python 3.14)
+    runs-on: windows-2025
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python and uv
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: python uv
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run pytest
+        run: uv run pytest cloudsmith_cli -m "windows and not integration"
+
+  integration-gate:
+    name: Check integration credentials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      available: ${{ steps.credentials.outputs.available }}
+    steps:
+      - name: Check integration credentials
+        id: credentials
+        env:
+          API_KEY: ${{ secrets.PYTEST_CLOUDSMITH_API_KEY }}
+          API_HOST: ${{ vars.PYTEST_CLOUDSMITH_API_HOST }}
+          ORGANIZATION: ${{ vars.PYTEST_CLOUDSMITH_ORGANIZATION }}
+        run: |
+          if [ -n "${API_KEY}" ] && [ -n "${API_HOST}" ] && [ -n "${ORGANIZATION}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping live integration tests because credentials are unavailable."
+          fi
+
+  integration:
+    name: Live integration tests (Python 3.14.10)
+    needs: integration-gate
+    if: needs.integration-gate.outputs.available == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python and uv
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: python uv
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run live integration tests
+        id: pytest
+        env:
+          PYTEST_CLOUDSMITH_API_KEY: ${{ secrets.PYTEST_CLOUDSMITH_API_KEY }}
+          PYTEST_CLOUDSMITH_API_HOST: ${{ vars.PYTEST_CLOUDSMITH_API_HOST }}
+          PYTEST_CLOUDSMITH_ORGANIZATION: ${{ vars.PYTEST_CLOUDSMITH_ORGANIZATION }}
+          PYTEST_CLOUDSMITH_USERNAME: ${{ secrets.PYTEST_CLOUDSMITH_USERNAME }}
+          PYTEST_CLOUDSMITH_PASSWORD: ${{ secrets.PYTEST_CLOUDSMITH_PASSWORD }}
+          PYTEST_GITHUB_TOKEN: ${{ secrets.PYTEST_GITHUB_TOKEN }}
+        run: uv run pytest -m integration --junitxml=./reports/pytest.xml
+
+      - name: Upload test results
+        if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-integration-3.12
+          path: ./reports/pytest.xml
+          retention-days: 30
+          if-no-files-found: error

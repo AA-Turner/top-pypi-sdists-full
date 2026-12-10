@@ -21,12 +21,19 @@ from datetime import timezone
 import logging
 import re
 from typing import TYPE_CHECKING
+from typing import Optional
 
 from google.cloud.alloydbconnector.connection_info import ConnectionInfo
 from google.cloud.alloydbconnector.exceptions import RefreshError
 from google.cloud.alloydbconnector.rate_limiter import AsyncRateLimiter
 from google.cloud.alloydbconnector.refresh_utils import _is_valid
 from google.cloud.alloydbconnector.refresh_utils import _seconds_until_refresh
+from google.cloud.alloydbconnector.telemetry import REFRESH_AHEAD_TYPE
+from google.cloud.alloydbconnector.telemetry import REFRESH_FAILURE
+from google.cloud.alloydbconnector.telemetry import REFRESH_SUCCESS
+from google.cloud.alloydbconnector.telemetry import MetricRecorderType
+from google.cloud.alloydbconnector.telemetry import NullMetricRecorder
+from google.cloud.alloydbconnector.telemetry import TelemetryAttributes
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -36,24 +43,24 @@ if TYPE_CHECKING:
 logger = logging.getLogger(name=__name__)
 
 INSTANCE_URI_REGEX = re.compile(
-    "projects/([^:]+(:[^:]+)?)/locations/([^:]+)/clusters/([^:]+)/instances/([^:]+)"
+    r"^projects/((?:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*:)?[a-zA-Z0-9_-]+)/locations/([a-zA-Z0-9_-]+)/clusters/([a-zA-Z0-9_-]+)/instances/([a-zA-Z0-9_-]+)\Z"
 )
 
 
 def _parse_instance_uri(instance_uri: str) -> tuple[str, str, str, str]:
     # should take form "projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>"
-    if INSTANCE_URI_REGEX.fullmatch(instance_uri) is None:
+    match = INSTANCE_URI_REGEX.fullmatch(instance_uri)
+    if match is None:
         raise ValueError(
             "Arg `instance_uri` must have "
             "format: projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>, projects/<DOMAIN>:<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>"
             f"got {instance_uri}."
         )
-    instance_uri_split = INSTANCE_URI_REGEX.split(instance_uri)
     return (
-        instance_uri_split[1],
-        instance_uri_split[3],
-        instance_uri_split[4],
-        instance_uri_split[5],
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4),
     )
 
 
@@ -77,6 +84,7 @@ class RefreshAheadCache:
         instance_uri: str,
         client: AlloyDBClient,
         keys: asyncio.Future[tuple[rsa.RSAPrivateKey, str]],
+        metric_recorder: Optional[MetricRecorderType] = None,
     ) -> None:
         # validate and parse instance_uri
         self._project, self._region, self._cluster, self._name = _parse_instance_uri(
@@ -86,6 +94,7 @@ class RefreshAheadCache:
         self._instance_uri = instance_uri
         self._client = client
         self._keys = keys
+        self._metric_recorder = metric_recorder or NullMetricRecorder()
         self._refresh_rate_limiter = AsyncRateLimiter(
             max_capacity=2,
             rate=1 / 30,
@@ -127,11 +136,23 @@ class RefreshAheadCache:
                 f"['{self._instance_uri}']: Current certificate expiration = "
                 f"{connection_info.expiration.isoformat()}"
             )
+            self._metric_recorder.record_refresh_count(
+                TelemetryAttributes(
+                    refresh_status=REFRESH_SUCCESS,
+                    refresh_type=REFRESH_AHEAD_TYPE,
+                )
+            )
 
         except Exception as e:
             logger.debug(
                 f"['{self._instance_uri}']: Connection info refresh operation"
                 f" failed: {str(e)}"
+            )
+            self._metric_recorder.record_refresh_count(
+                TelemetryAttributes(
+                    refresh_status=REFRESH_FAILURE,
+                    refresh_type=REFRESH_AHEAD_TYPE,
+                )
             )
             raise
 

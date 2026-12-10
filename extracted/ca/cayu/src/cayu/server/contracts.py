@@ -127,7 +127,11 @@ from cayu.evals.suite_authoring import (
 )
 from cayu.evals.trial_policy import EvalSuiteRunExposureV1
 from cayu.events import EVENT_ID_MAX_CHARS
-from cayu.knowledge.records import MAX_KNOWLEDGE_REVISION
+from cayu.knowledge.records import (
+    MAX_KNOWLEDGE_BASIS_ITEMS,
+    MAX_KNOWLEDGE_REVISION,
+    _require_not_future,
+)
 from cayu.observability.timing import RuntimePhaseTiming
 from cayu.releases import RELEASE_ID_MAX_CHARS
 from cayu.runtime.build_provenance import RuntimeBuildProvenance
@@ -3858,12 +3862,36 @@ class ApiKnowledgeListItem(ApiKnowledgeEntryBase):
             "text is redacted whole before it is cut."
         )
     )
+    text: str | None = Field(
+        default=None,
+        description=(
+            "With `text=true`: the entry's whole text, redacted, as its detail route "
+            "returns it; null without it, or when `text_omitted`."
+        ),
+    )
+    text_omitted: StrictBool = Field(
+        default=False,
+        description=(
+            "With `text=true`: the entry's text alone exceeds the page's byte bound, so it "
+            "is left out; read it from the entry's detail route."
+        ),
+    )
+    expires_at: str | None = Field(default=None, description="With `text=true`.")
+    basis: list[ApiKnowledgeBasisItem] | None = Field(
+        default=None,
+        description=("With `text=true`: what the revision rests on, as the detail route gives it."),
+    )
+    valid_until: str | None = Field(default=None, description="With `text=true`.")
+    last_confirmed_at: str | None = Field(default=None, description="With `text=true`.")
 
 
 class ApiReviewedKnowledgeEntry(ApiKnowledgeEntryBase):
     text_preview: str
     #: The reason the keep or drop recorded, redacted; null when none was recorded.
     reason: str | None = None
+    #: Keeping a correction a knowledge check proposed: the proposal's id. The entry is
+    #: then the one it corrected, at the revision the correction became.
+    kept_correction: str | None = None
 
 
 class ApiKeptKnowledgeItem(ApiKnowledgeListItem):
@@ -3880,6 +3908,10 @@ class ApiKeptKnowledgeItem(ApiKnowledgeListItem):
 class KeptKnowledgeListResponse(ApiBaseModel):
     entries: list[ApiKeptKnowledgeItem]
     next_cursor: str | None
+    text_included: StrictBool = Field(
+        default=False,
+        description="Whether the rows carry their whole text (`text=true`).",
+    )
     total_count: None = None
     usage_through_sequence: StrictInt | None
     usage_unavailable_reason: Literal["access_limited", "unsupported", "source_incomplete"] | None
@@ -3903,6 +3935,10 @@ class ApiArchivedKnowledgeItem(ApiKnowledgeListItem):
 class ArchivedKnowledgeListResponse(ApiBaseModel):
     entries: list[ApiArchivedKnowledgeItem]
     next_cursor: str | None
+    text_included: StrictBool = Field(
+        default=False,
+        description="Whether the rows carry their whole text (`text=true`).",
+    )
 
 
 #: The longest reason a knowledge review decision (keep, drop or retire) records.
@@ -3957,6 +3993,37 @@ class PruneExpiredKnowledgeResponse(ApiBaseModel):
 ADD_KNOWLEDGE_TEXT_MAX_BYTES = 512 * 1024
 
 
+class ApiKnowledgeBasisItem(ApiBaseModel):
+    """One thing a knowledge entry rests on, as it was when observed."""
+
+    kind: StrictStr = Field(
+        description="The application's word for the source, such as file, symbol or reference_row."
+    )
+    reference: StrictStr = Field(description="Which one: a path, name, key or URL.")
+    fingerprint: StrictStr | None = Field(
+        default=None,
+        description=(
+            "The version observed (a commit, content hash, ETag or updated-at value); null "
+            "when the source has none."
+        ),
+    )
+    observed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When it was observed, not in the future; on an added entry, defaults to when "
+            "it is added."
+        ),
+    )
+
+    @field_validator("observed_at")
+    @classmethod
+    def validate_observed_at(cls, value: datetime | None) -> datetime | None:
+        # A future time would outrank every real recheck of the source until it passed.
+        if value is not None and value.tzinfo is not None:
+            _require_not_future(value, "observed_at")
+        return value
+
+
 class AddKnowledgeRequest(ApiBaseModel):
     """One knowledge entry an operator adds (`POST /api/knowledge`).
 
@@ -3974,6 +4041,18 @@ class AddKnowledgeRequest(ApiBaseModel):
     labels: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     source_uri: StrictStr | None = None
     status: Literal["active", "pending"] = "active"
+    basis: list[ApiKnowledgeBasisItem] = Field(
+        default_factory=list,
+        max_length=MAX_KNOWLEDGE_BASIS_ITEMS,
+        description="What the entry rests on, so it can be rechecked when those change.",
+    )
+    valid_until: datetime | None = Field(
+        default=None,
+        description=(
+            "Until when the entry is expected to hold. Unlike an expiry it isn't hidden "
+            "after it; it is only rechecked."
+        ),
+    )
 
     @field_validator("text")
     @classmethod
@@ -3995,6 +4074,10 @@ class AddKnowledgeResponse(ApiKnowledgeEntryBase):
 class PendingKnowledgeListResponse(ApiBaseModel):
     entries: list[ApiKnowledgeListItem]
     next_cursor: str | None
+    text_included: StrictBool = Field(
+        default=False,
+        description="Whether the rows carry their whole text (`text=true`).",
+    )
     truncated: StrictBool
     limit: StrictInt = Field(ge=1)
     max_bytes: StrictInt = Field(ge=1)
@@ -4042,11 +4125,51 @@ class ApiKnowledgeChunk(ApiBaseModel):
     metadata: dict[str, Any]
 
 
+class ApiKnowledgeConfirmer(ApiBaseModel):
+    """Who or what confirmed a knowledge revision still holds."""
+
+    type: Literal["app", "user", "model", "system"] = Field(
+        description=(
+            "user for a person, system for the registered knowledge checks, model when an "
+            "agent's recheck was one of them, app for the application's own code."
+        )
+    )
+    identity: StrictStr = Field(
+        description=(
+            "The person's identity as recorded for them, knowledge-checks for the "
+            "registered checks, or whatever name the application gave."
+        )
+    )
+    checks: list[StrictStr] = Field(
+        default_factory=list,
+        description="The ids of the checks that ran and found the revision still correct.",
+    )
+
+
 class PendingKnowledgeDetailResponse(ApiKnowledgeEntryBase):
     content_redacted: Literal[True]
     text: str
     metadata: dict[str, Any]
     expires_at: str | None
+    basis: list[ApiKnowledgeBasisItem] = Field(
+        default_factory=list,
+        description=(
+            "What the revision rests on, with the fingerprints its latest confirmation "
+            "refreshed; empty when it doesn't say."
+        ),
+    )
+    valid_until: str | None = None
+    last_confirmed_at: str | None = Field(
+        default=None,
+        description="When the revision was last confirmed to hold, written or since.",
+    )
+    last_confirmed_by: ApiKnowledgeConfirmer | None = Field(
+        default=None,
+        description=(
+            "Who or what made the confirmation last_confirmed_at comes from; null when that "
+            "time was written with the revision or the confirmation names no one."
+        ),
+    )
     chunks: list[ApiKnowledgeChunk]
     chunk_limit: StrictInt = Field(ge=1)
     chunk_max_bytes: StrictInt = Field(ge=1)

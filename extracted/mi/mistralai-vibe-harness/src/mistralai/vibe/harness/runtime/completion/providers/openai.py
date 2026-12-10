@@ -8,17 +8,22 @@ import json
 import os
 from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
+from functools import partial
 from typing import Annotated, Any, ClassVar, Literal
 
 import httpx
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
+from ....core import protocol as core_protocol
+from ....session_values import EXPERIMENTAL
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
+from ..credentials import ProviderCredentialProvider, ProviderCredentialSnapshot
 from ..model_facts import ModelFactSettings
 from ..models import (
     CompletionAssistantMessage,
+    CompletionReasoningPart,
     CompletionRequest,
     CompletionRequestDescription,
     CompletionSamplingParams,
@@ -37,6 +42,7 @@ from ..profile import finish_reason as map_finish_reason
 from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig
 from . import utils
+from .host_credential import HostCredential, credential_headers, stream_http_status
 from .stream_normalization import (
     OPENAI_CALL_ID_META_KEY,
     ProviderCompletionChunk,
@@ -48,6 +54,10 @@ from .stream_normalization import (
 
 logger = get_logger(__name__)
 _DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+# The fields a Chat Completions message already has, which cannot carry its reasoning.
+_MESSAGE_FIELDS = frozenset(
+    {"role", "content", "name", "tool_calls", "tool_call_id", "function_call", "refusal", "audio"}
+)
 
 
 class OpenAICompletionConfig(RuntimeModel, ModelFactSettings):
@@ -78,12 +88,31 @@ class OpenAICompletionConfig(RuntimeModel, ModelFactSettings):
     )
     timeout: Annotated[float, Field(gt=0)] = 60.0
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
+    top_p: Annotated[float | None, Field(ge=0, le=1)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     response_format: dict[str, object] | None = None
     retry: RetryConfig = Field(default_factory=RetryConfig)
     # Whether the endpoint takes images in a tool message. The Chat Completions spec allows only
     # text there, so this is off: a tool result sends `[Image]` in place of each image. An endpoint
     # that takes them sets it to True.
     tool_result_images: bool = False
+    # The field of a streamed delta and of an assistant message that carries the model's
+    # reasoning, such as `reasoning_content` or `reasoning`. When set, the reasoning is read from
+    # it and an earlier reply's reasoning text is sent back in it. Unset, reasoning is read from
+    # `reasoning_content` and never sent back. Omitted when unset so Workflow workers that predate
+    # the field still accept the config.
+    # Experimental.
+    reasoning_field: Annotated[str, StringConstraints(pattern=r"^\w+$")] | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
+
+    @field_validator("reasoning_field")
+    @classmethod
+    def _not_a_message_field(cls, value: str | None) -> str | None:
+        if value in _MESSAGE_FIELDS:
+            raise ValueError(f"reasoning_field cannot be the message field {value!r}")
+        return value
 
     def configured_reasoning(self) -> str | None:
         return self.reasoning_effort
@@ -107,7 +136,7 @@ class OpenAIAPIError(utils.StreamHTTPError):
 
 
 def _completion_messages_to_openai_messages(
-    request: CompletionRequest, *, tool_result_images: bool
+    request: CompletionRequest, *, tool_result_images: bool, reasoning_field: str | None = None
 ) -> list[dict[str, Any]]:
     converted: list[dict[str, Any]] = []
     call_ids = utils.provider_call_ids(request.messages, OPENAI_CALL_ID_META_KEY)
@@ -132,6 +161,8 @@ def _completion_messages_to_openai_messages(
             message,
         )
         assistant: dict[str, Any] = {"role": "assistant"}
+        if reasoning_field is not None and (reasoning := _reasoning_text(message)):
+            assistant[reasoning_field] = reasoning
         if content is not None:
             assistant["content"] = (
                 [part.model_dump() for part in content] if isinstance(content, list) else content
@@ -147,6 +178,17 @@ def _completion_messages_to_openai_messages(
             ]
         converted.append(assistant)
     return converted
+
+
+def _reasoning_text(message: CompletionAssistantMessage) -> str:
+    """The reasoning text of an assistant message, its parts joined in order."""
+    return "".join(
+        item.text
+        for part in message.content
+        if isinstance(part, CompletionReasoningPart)
+        for item in part.content
+        if isinstance(item, core_protocol.ReasoningTextContent)
+    )
 
 
 _ACTIVE_POOLED_CLIENT: ContextVar[HttpRequestClient | None] = ContextVar(
@@ -165,6 +207,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         base_url: str = _DEFAULT_OPENAI_BASE_URL,
         timeout: float = 60.0,
         temperature: float | None = None,
+        top_p: float | None = None,
         max_tokens: int | None = None,
         client: httpx.AsyncClient | None = None,
         prompt_cache_key: str | None = None,
@@ -173,11 +216,14 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         retry: RetryConfig | None = None,
         tool_result_images: bool = False,
         http_transport_pool: HttpTransportPool | None = None,
+        reasoning_field: str | None = None,
+        credentials: ProviderCredentialProvider | None = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._temperature = temperature
+        self._top_p = top_p
         self._max_tokens = max_tokens
         self._client = client
         self._owns_client = client is None
@@ -187,7 +233,12 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         self._reasoning: ReasoningSetting | None = reasoning
         self._reasoning_support = reasoning_support
         self._retry = retry or RetryConfig()
+        # The host's credential replaces the key, and sends none when it holds none.
+        self._credentials = (
+            None if credentials is None else HostCredential(credentials, provider="openai")
+        )
         self._tool_result_images = tool_result_images
+        self._reasoning_field = reasoning_field
 
     @property
     def model(self) -> str:
@@ -201,6 +252,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             sampling=CompletionSamplingParams(
                 max_tokens=self._max_tokens,
                 temperature=self._temperature,
+                top_p=self._top_p,
                 reasoning_level=effort if isinstance(effort, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
@@ -214,7 +266,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                 base_url=self._base_url,
                 timeout=httpx.Timeout(self._timeout),
                 headers={
-                    "Authorization": f"Bearer {self._api_key}",
+                    **self._key_header(),
                     "Content-Type": "application/json",
                 },
             )
@@ -225,7 +277,20 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         """Construct from OPENAI_API_KEY."""
         return cls(api_key=os.environ["OPENAI_API_KEY"], model=model)
 
+    def _key_header(self) -> dict[str, str]:
+        """The key's header on every request; none when the host's credential replaces it."""
+        return {} if self._credentials is not None else {"Authorization": f"Bearer {self._api_key}"}
+
     async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        """Open the streaming response, with the host's credential when it passes one."""
+        attempts = partial(self._open_stream_attempts, payload)
+        if self._credentials is None:
+            return await attempts(None)
+        return await self._credentials.open_with_replay(attempts, stream_http_status)
+
+    async def _open_stream_attempts(
+        self, payload: dict[str, Any], credential: ProviderCredentialSnapshot | None
+    ) -> httpx.Response:
         """Open the OpenAI streaming response with bounded retry."""
         active_client = _ACTIVE_POOLED_CLIENT.get() or self.client
         async for attempt in utils.build_stream_open_retrying(
@@ -236,6 +301,9 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                     "POST",
                     "/chat/completions",
                     json=payload,
+                    headers=credential_headers(
+                        credential, lambda token: {"Authorization": f"Bearer {token}"}
+                    ),
                     timeout=utils.stream_http_timeout(self._timeout),
                 )
                 response = await active_client.send(request, stream=True)
@@ -256,7 +324,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         if not isinstance(content_delta, str):
             content_delta = None
 
-        thinking_delta = delta.get("reasoning_content")
+        thinking_delta = delta.get(self._reasoning_field or "reasoning_content")
         if not isinstance(thinking_delta, str):
             thinking_delta = None
 
@@ -340,7 +408,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                     base_url=self._base_url,
                     timeout=httpx.Timeout(self._timeout),
                     headers={
-                        "Authorization": f"Bearer {self._api_key}",
+                        **self._key_header(),
                         "Content-Type": "application/json",
                     },
                 ) as pooled_client,
@@ -396,7 +464,9 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": _completion_messages_to_openai_messages(
-                request, tool_result_images=self._tool_result_images
+                request,
+                tool_result_images=self._tool_result_images,
+                reasoning_field=self._reasoning_field,
             ),
             "stream": True,
             "stream_options": {"include_usage": True},
@@ -412,6 +482,8 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             payload["max_completion_tokens"] = self._max_tokens
         if self._temperature is not None:
             payload["temperature"] = self._temperature
+        if self._top_p is not None:
+            payload["top_p"] = self._top_p
         if request.response_format is not None:
             payload["response_format"] = request.response_format
         if self._prompt_cache_key is not None:

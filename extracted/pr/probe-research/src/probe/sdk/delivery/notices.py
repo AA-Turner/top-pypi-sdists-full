@@ -122,6 +122,16 @@ def get_drop_cause(error: BaseException) -> DropCause:
     return DropCause.OTHER
 
 
+#: Writes dropped before the outbox on each thread, any client's (`get_thread_drop_count`).
+_thread_drops = threading.local()
+
+
+def get_thread_drop_count() -> int:
+    """How many writes this thread has dropped before the outbox so far. A caller diffs it across its own write:
+    `dropped_writes` also counts other threads' drops (review of #6875 fix round 2, L3)."""
+    return getattr(_thread_drops, "count", 0)
+
+
 def _get_run_id(run_ref: object) -> str | None:
     """A run ref as a run id, or None: only an id goes on the summary, never a name."""
     try:
@@ -266,7 +276,8 @@ class DeliveryNoticesMixin:
         self._count_lost_run(entry.get("run_ref"))
 
     def _count_drop_cause(self, cause: DropCause, run_ref: object) -> None:
-        """One write dropped before the outbox, by cause and run (alerts 12-07 T3)."""
+        """One write dropped before the outbox, by cause and run (alerts 12-07 T3), and on this thread's count."""
+        _thread_drops.count = get_thread_drop_count() + 1
         self.__dict__.setdefault("_dropped_by_cause", Counter())[str(cause)] += 1
         self._count_lost_run(run_ref, "_dropped_by_run")
 
@@ -295,6 +306,7 @@ class DeliveryNoticesMixin:
     def _record_refused_write(self, op: dict, exc: BaseException) -> None:
         """A write the journal refused for good before queueing it (`errors.ForeignRunWrite`): lost
         as a dead letter is, so counted and said as one, never as a full outbox's drop."""
+        self.refused_writes = getattr(self, "refused_writes", 0) + 1
         try:
             entry = make_dead_letter(op, error=str(exc), reason=get_refusal_reason(exc), exc=exc)
             self._count_dead_letter(entry)

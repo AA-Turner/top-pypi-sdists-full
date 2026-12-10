@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 import gc
+import sys
 import unittest
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+)
 from typing import Any, ClassVar
+from unittest import mock
 from uuid import UUID as Uuid  # noqa: N811
 
+import pg
 import pgdb
+from pgdb.typecode import TypeCode
 
 from . import dbapi20
 from .config import dbhost, dbname, dbpasswd, dbport, dbuser
@@ -58,23 +70,52 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         self.assertIn('.', v)
         self.assertEqual(pgdb.__version__, v)
 
+    def _check_application_name(self, application_name: str) -> None:
+        kwargs = {**self.connect_kw_args,
+                  'application_name': application_name}
+        con = pgdb.connect(**kwargs)
+        try:
+            cur = con.cursor()
+            cur.execute("select current_setting('application_name')")
+            self.assertEqual(cur.fetchone(), (application_name,))
+        finally:
+            con.close()
+
     def test_connect_kwargs(self):
-        application_name = 'PyGreSQL DB API 2.0 Test'
-        self.connect_kw_args['application_name'] = application_name
-        con = self._connect()
-        cur = con.cursor()
-        cur.execute("select application_name from pg_stat_activity"
-                    " where application_name = %s", (application_name,))
-        self.assertEqual(cur.fetchone(), (application_name,))
+        self._check_application_name('PyGreSQL DB API 2.0 Test')
 
     def test_connect_kwargs_with_special_chars(self):
-        special_name = 'Single \' and double " quote and \\ backslash!'
-        self.connect_kw_args['application_name'] = special_name
-        con = self._connect()
-        cur = con.cursor()
-        cur.execute("select application_name from pg_stat_activity"
-                    " where application_name = %s", (special_name,))
-        self.assertEqual(cur.fetchone(), (special_name,))
+        self._check_application_name(
+            'Single \' and double " quote and \\ backslash!')
+
+    def test_connect_kwargs_with_special_chars_without_space(self):
+        self._check_application_name("it's")
+        self._check_application_name('back\\slash')
+        self._check_application_name("'")
+        self._check_application_name('\\')
+        self._check_application_name('a=b')
+
+    def test_connect_kwargs_with_empty_value(self):
+        self._check_application_name('')
+
+    def test_connect_kwargs_with_special_dbname(self):
+        special_dbname = 'funny"db\'with\\quotes'
+        kwargs = {**self.connect_kw_args,
+                  'database': special_dbname, 'application_name': 'test'}
+        with self.assertRaises(pgdb.Error) as cm:
+            pgdb.connect(**kwargs)
+        # the name must arrive unchanged at the server
+        self.assertIn(f'"{special_dbname}"', str(cm.exception))
+
+    def test_connect_error(self):
+        # failed connections raise an OperationalError as in DB-API 2,
+        # which is also an InternalError for backward compatibility
+        kwargs = {**self.connect_kw_args, 'database': 'test_no_such_db'}
+        with self.assertRaises(pgdb.ConnectError) as cm:
+            pgdb.connect(**kwargs)
+        self.assertIsInstance(cm.exception, pgdb.OperationalError)
+        self.assertIsInstance(cm.exception, pgdb.InternalError)
+        self.assertIs(pgdb.ConnectError, pg.ConnectError)
 
     def test_percent_sign(self):
         con = self._connect()
@@ -134,6 +175,185 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         res = cur.fetchone()[0]
         self.assertEqual(res, 2)
 
+    def test_callproc_qualified_name(self):
+        con = self._connect()
+        cur = con.cursor()
+        params = ('ABC',)
+        res = cur.callproc('pg_catalog.lower', params)
+        self.assertIs(res, params)
+        self.assertEqual(cur.fetchone(), ('abc',))
+        # parts of the name are taken literally, also with special chars
+        cur.execute('create function pg_temp."My.%s\'""Func"(a int)'
+                    ' returns int language sql as $$ select a + 1 $$')
+        res = cur.callproc('pg_temp."My.%s\'""Func"', (1,))
+        self.assertEqual(res, (1,))
+        self.assertEqual(cur.fetchone(), (2,))
+        self.assertRaises(
+            pgdb.ProgrammingError, cur.callproc, 'pg_catalog.LOWER', params)
+        con.rollback()
+        self.assertRaises(TypeError, cur.callproc, b'lower', params)
+        self.assertRaises(ValueError, cur.callproc, 'pg_catalog..lower')
+        self.assertRaises(ValueError, cur.callproc, '"lower')
+
+    def test_callproc_procedure(self):
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_add(a int, inout b int)'
+                    ' language plpgsql as $$ begin b := a + b; end $$')
+        cur.execute('create procedure pg_temp.test_nop(a int)'
+                    ' language plpgsql as $$ begin end $$')
+        # the input/output parameter is replaced in a copy
+        params = (1, 2)
+        res = cur.callproc('pg_temp.test_add', params)
+        self.assertEqual(res, (1, 3))
+        self.assertEqual(params, (1, 2))
+        self.assertEqual(cur.description[0].name, 'b')
+        self.assertEqual(cur.rowcount, 1)
+        # the returned row can still be fetched
+        self.assertEqual(cur.fetchall(), [(3,)])
+        list_params = [1, 2]
+        res = cur.callproc('pg_temp.test_add', list_params)
+        self.assertEqual(res, [1, 3])
+        self.assertIsNot(res, list_params)
+        self.assertEqual(list_params, [1, 2])
+        # without output parameters, the procedure returns nothing
+        res = cur.callproc('pg_temp.test_nop', (1,))
+        self.assertEqual(res, (1,))
+        self.assertIsNone(cur.description)
+        # NULL values are returned as None
+        res = cur.callproc('pg_temp.test_add', (1, None))
+        self.assertEqual(res, (1, None))
+
+    def test_callproc_procedure_with_out_params(self):
+        con = self._connect()
+        cnx = con._cnx
+        assert cnx is not None
+        if cnx.server_version < 140000:
+            self.skipTest("OUT parameters of procedures need PostgreSQL 14")
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_out(a int, out b int,'
+                    ' inout c date, out d text)'
+                    ' language plpgsql as $$ begin'
+                    " b := a * 2; c := c + a; d := 'done'; end $$")
+        res = cur.callproc('pg_temp.test_out',
+                           (3, None, date(2026, 11, 20), None))
+        # the values are cast to the proper Python types
+        self.assertEqual(res, (3, 6, date(2026, 11, 23), 'done'))
+        self.assertEqual(cur.fetchone(), (6, date(2026, 11, 23), 'done'))
+
+    def test_callproc_procedure_with_defaults(self):
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_add(a int,'
+                    ' inout b int default 5)'
+                    ' language plpgsql as $$ begin b := a + b; end $$')
+        res = cur.callproc('pg_temp.test_add', (1, 2))
+        self.assertEqual(res, (1, 3))
+        # the value of an omitted parameter can only be fetched
+        res = cur.callproc('pg_temp.test_add', (1,))
+        self.assertEqual(res, (1,))
+        self.assertEqual(cur.fetchone(), (6,))
+
+    def test_callproc_overloaded_names(self):
+        con = self._connect()
+        cur = con.cursor()
+        # a function and a procedure with the same name
+        cur.execute('create function pg_temp.test_mix(a int) returns int'
+                    ' language sql as $$ select a * 2 $$')
+        cur.execute('create procedure pg_temp.test_mix(a int, inout b int)'
+                    ' language plpgsql as $$ begin b := a + b; end $$')
+        params = (2,)
+        self.assertIs(cur.callproc('pg_temp.test_mix', params), params)
+        self.assertEqual(cur.fetchone(), (4,))
+        self.assertEqual(cur.callproc('pg_temp.test_mix', (2, 3)), (2, 5))
+        # procedures with different output parameters
+        cur.execute('create procedure pg_temp.test_ovl(inout a int, b int)'
+                    ' language plpgsql as $$ begin a := a + b; end $$')
+        cur.execute('create procedure pg_temp.test_ovl(a text, inout b text)'
+                    ' language plpgsql as $$ begin b := a || b; end $$')
+        self.assertRaises(pgdb.ProgrammingError,
+                          cur.callproc, 'pg_temp.test_ovl', (1, 2))
+
+    def test_callproc_unqualified_procedure(self):
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create schema test_callproc_schema')
+        cur.execute('set local search_path to test_callproc_schema, public')
+        cur.execute('create procedure "Test %s Proc"(inout a int)'
+                    ' language plpgsql as $$ begin a := a + 1; end $$')
+        self.assertEqual(cur.callproc('Test %s Proc', (1,)), (2,))
+        con.rollback()
+
+    def test_callproc_variadic_routines(self):
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_va(inout a int)'
+                    ' language plpgsql as $$ begin a := 0; end $$')
+        cur.execute('create function pg_temp.test_va(variadic a int[])'
+                    ' returns int language sql'
+                    ' as $$ select array_length(a, 1) $$')
+        # only the variadic function can be called with two parameters
+        params = (5, 6)
+        self.assertIs(cur.callproc('pg_temp.test_va', params), params)
+        self.assertEqual(cur.fetchone(), (2,))
+        # a variadic argument without default needs at least one value
+        cur.execute('create procedure pg_temp.test_vb()'
+                    ' language plpgsql as $$ begin end $$')
+        cur.execute('create function pg_temp.test_vb(variadic a int[])'
+                    ' returns int language sql'
+                    ' as $$ select array_length(a, 1) $$')
+        self.assertEqual(cur.callproc('pg_temp.test_vb', ()), ())
+        self.assertIsNone(cur.description)
+
+    def test_callproc_independent_of_global_options(self):
+        from pg import get_bool, set_bool
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_ovl(inout a int)'
+                    ' language plpgsql as $$ begin a := 0; end $$')
+        cur.execute('create procedure pg_temp.test_ovl('
+                    'a int, inout b int, c int)'
+                    ' language plpgsql as $$ begin b := a + b + c; end $$')
+        use_bool = get_bool()
+        try:
+            for value in (False, True):
+                set_bool(value)
+                self.assertEqual(
+                    cur.callproc('pg_temp.test_ovl', (1, 2, 3)), (1, 6, 3))
+        finally:
+            set_bool(use_bool)
+
+    def test_callproc_errors(self):
+        con = self._connect()
+        cur = con.cursor()
+        self.assertRaises(pgdb.DataError, cur.callproc, 'low\0er', ('A',))
+        # a name that cannot be encoded in the client encoding
+        cnx = con._cnx
+        assert cnx is not None
+        error = (pgdb.ProgrammingError if cnx.encoding == 'utf-8'
+                 else pgdb.DataError)  # function not found or not encodable
+        self.assertRaises(error, cur.callproc, 'l中wer', ('A',))
+
+    def test_callproc_with_closed_connection(self):
+        con = self._connect()
+        cur = con.cursor()
+        con.close()
+        self.assertRaises(pgdb.OperationalError,
+                          cur.callproc, 'lower', ('A',))
+
+    def test_callproc_procedure_with_transaction_control(self):
+        con = self._connect()
+        cur = con.cursor()
+        cur.execute('create procedure pg_temp.test_commit(inout a int)'
+                    ' language plpgsql as $$ begin commit; a := a + 1; end $$')
+        con.commit()
+        # procedures with transaction control need autocommit
+        self.assertRaises(pgdb.InternalError,
+                          cur.callproc, 'pg_temp.test_commit', (1,))
+        con.rollback()
+        con.autocommit = True
+        self.assertEqual(cur.callproc('pg_temp.test_commit', (1,)), (2,))
+
     def test_cursor_type(self):
 
         class TestCursor(pgdb.Cursor):
@@ -165,7 +385,7 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                 description = self.description
                 assert isinstance(description, list)
                 return {f'column {desc[0]}': value
-                        for desc, value in zip(description, row)}
+                        for desc, value in zip(description, row, strict=True)}
 
         con = self._connect()
         con.cursor_type = TestCursor
@@ -195,7 +415,7 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                 assert isinstance(description, list)
                 keys = [desc[0] for desc in description]
                 return lambda row: {
-                    key: value for key, value in zip(keys, row)}
+                    key: value for key, value in zip(keys, row, strict=True)}
 
         con = self._connect()
         con.cursor_type = TestCursor
@@ -324,6 +544,27 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                 self.assertIsNone(d.scale)
             self.assertIsNone(d.null_ok)
 
+    def test_description_size_from_type_cache(self):
+        # if no size is reported, it is taken from the type cache
+        # (this raised an AttributeError before)
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            d = cur._make_description((0, 'col', 20, 0, -1))
+            self.assertEqual(d.type_code, 'int8')
+            self.assertEqual(d.internal_size, 8)
+        finally:
+            con.close()
+
+    def test_type_cache_class_is_exported(self):
+        # this was only available in pgdb.cast before
+        self.assertIn('TypeCache', pgdb.__all__)
+        con = self._connect()
+        try:
+            self.assertIsInstance(con.type_cache, pgdb.TypeCache)
+        finally:
+            con.close()
+
     def test_type_cache_info(self):
         con = self._connect()
         try:
@@ -374,6 +615,672 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
             self.assertIn('pg_type', type_cache)
             self.assertIsNone(type_cache.get(
                 self.table_prefix + '_surely_does_not_exist'))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_lookup(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute('create domain pg_temp."Test $2 Type" as int')
+            type_cache = con.type_cache
+            int4 = type_cache[23]
+            self.assertEqual(int4, 'int4')
+            for name in ('int4', '"int4"', 'pg_catalog.int4',
+                         'pg_catalog."int4"'):
+                self.assertIs(type_cache[name], int4, name)
+            typ = type_cache['Test $2 Type']
+            self.assertEqual(typ, 'Test $2 Type')
+            self.assertIs(type_cache['"Test $2 Type"'], typ)
+            self.assertIs(type_cache['pg_temp."Test $2 Type"'], typ)
+            self.assertIs(type_cache['pg_temp.Test $2 Type'], typ)
+            # names can also be passed as raw bytes
+            self.assertIs(type_cache[b'Test $2 Type'], typ)
+            self.assertIs(type_cache[b'pg_catalog.int4'], int4)
+            # names are taken literally, they are not SQL type names
+            for name in ('INT4', 'integer', 'int[]', 'pg_catalog.INT4',
+                         'PG_CATALOG.int4', 'pg_catalog.int4[]',
+                         'public.int4'):
+                self.assertIsNone(type_cache.get(name), name)
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_fields_and_typecasts_of_other_types(self):
+        con = self._connect()
+        try:
+            type_cache = con.type_cache
+            self.assertIsNone(type_cache.get_fields('no_such_type'))
+            self.assertIsNone(type_cache.get_fields('int4'))  # not composite
+            self.assertIsNone(type_cache.get_typecast(999_999_999))
+            cur = con.cursor()
+            cur.execute("create type pg_temp.test_empty as ()")
+            self.assertEqual(type_cache.get_fields('pg_temp.test_empty'), [])
+            # a composite type without fields is returned as string
+            cur.execute("select '()'::pg_temp.test_empty")
+            self.assertEqual(cur.fetchone(), ('()',))
+        finally:
+            con.close()
+
+    def test_type_cache_failing_lookup_in_transaction(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            type_cache = con.type_cache
+            # failing lookups must not abort the current transaction
+            for name in ('pg_temp.int4', 'test_no_such_type',
+                         'no_such_schema.int4', 'a.b.c', 'int[', '"int4', '',
+                         "it's", "a'$1", b"a'$1", b'a.b.c', 0, 999999999,
+                         -1, 2 ** 32, 2 ** 64):
+                self.assertIsNone(type_cache.get(name), name)
+            for key in None, True, 1.5:
+                self.assertRaises(TypeError, type_cache.get, key)
+            cur.execute('select 1')
+            self.assertEqual(cur.fetchone()[0], 1)
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_internal_names_are_literal(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            # the names of the element types of arrays, which are used to
+            # look up typecasts, must be taken literally
+            cur.execute('create domain pg_temp."pg_catalog.bool" as int')
+            cur.execute('select array[2]::pg_temp."pg_catalog.bool"[]')
+            self.assertEqual(cur.fetchone()[0], [2])
+            typ = con.type_cache['"pg_catalog.bool"']
+            self.assertEqual(typ.base, 'int4')
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_outside_search_path(self):
+        # typecasts for composite types, domains and arrays must be created
+        # from the OIDs of the types, not from their names, since the types
+        # may not be in the search path or their names may be ambiguous
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            execute = cur.execute
+
+            def get(what):
+                execute(f'select {what}')
+                return cur.fetchone()
+
+            execute('create schema test_types_schema')
+            execute('create type test_types_schema.t as (a int, b text)')
+            execute('create domain test_types_schema.d as int')
+            execute('create type test_types_schema.o'
+                    ' as (n test_types_schema.d, t test_types_schema.t)')
+            execute('create table test_types_schema.r'
+                    ' (i int, t test_types_schema.t,'
+                    ' ts test_types_schema.t[])')
+            execute("insert into test_types_schema.r values"
+                    " (1, (2, 'b'), array[(3, 'c')]::test_types_schema.t[])")
+            r = get("(1, 'a')::test_types_schema.t")[0]
+            self.assertEqual(r, (1, 'a'))
+            self.assertEqual(r._fields, ('a', 'b'))
+            r = get("(4, (1, 'a'))::test_types_schema.o")[0]
+            self.assertEqual(r, (4, (1, 'a')))
+            self.assertEqual(r.t.b, 'a')
+            self.assertEqual(get('* from test_types_schema.r'),
+                             (1, (2, 'b'), [(3, 'c')]))
+            self.assertEqual(get('r from test_types_schema.r r')[0],
+                             (1, (2, 'b'), [(3, 'c')]))
+            self.assertEqual(
+                get("array[(1, 'a')]::test_types_schema.t[]")[0], [(1, 'a')])
+            self.assertEqual(get('array[3]::test_types_schema.d[]')[0], [3])
+            # a different type with the same name in the search path
+            execute('create type pg_temp.t as (x text)')
+            self.assertEqual(get("row('z')::pg_temp.t")[0], ('z',))
+            self.assertEqual(get("(1, 'a')::test_types_schema.t")[0], (1, 'a'))
+            self.assertEqual(get("row('z')::pg_temp.t")[0]._fields, ('x',))
+            self.assertEqual(get(
+                "array[(1, 'a')]::test_types_schema.t[],"
+                " array[row('z')]::pg_temp.t[]"), ([(1, 'a')], [('z',)]))
+            # also when fetching many rows with a row caster
+            execute("select array[(1, 'a')]::test_types_schema.t[],"
+                    " array[row('z')]::pg_temp.t[]"
+                    " from generate_series(1, 6)")
+            self.assertEqual(cur.fetchall()[5], ([(1, 'a')], [('z',)]))
+            # typecasts set for the name of a type are used for all types
+            # with that name and for fields and elements of that type
+            type_cache = con.type_cache
+            type_cache.set_typecast('t', lambda v: f'T{v}')
+            try:
+                self.assertEqual(
+                    get("(4, (1, 'a'))::test_types_schema.o")[0],
+                    (4, 'T(1,a)'))
+                self.assertEqual(get("row('z')::pg_temp.t")[0], 'T(z)')
+            finally:
+                type_cache.reset_typecast('t')
+            self.assertEqual(
+                get("(4, (1, 'a'))::test_types_schema.o")[0], (4, (1, 'a')))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_with_names_of_builtin_types(self):
+        # the built-in default typecasts are only used for base types, not
+        # for other types with the same name in another schema, but the
+        # typecasts set for a type name are used for all types with that name
+        s = 'test_types_schema'
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            execute = cur.execute
+
+            def get(what):
+                execute(f'select {what}')
+                return cur.fetchone()
+
+            execute(f'create schema {s}')
+            execute(f'create type {s}.date as (a int, b text)')
+            execute(f'create type {s}.json as (a int)')
+            execute(f'create type {s}.bool as (a int)')
+            execute(f'create type {s}.text as (a int)')
+            execute(f'create type {s}.record as (a int, d date)')
+            execute(f"create type {s}.time as enum ('morning')")
+            execute(f'create type {s}.money as range (subtype = int4)')
+            execute(f'create domain {s}.interval as int')
+            execute(f'create domain {s}.timestamp as date')
+            execute(f'create domain {s}.float8 as {s}.date')
+            execute(f'create type {s}.o as'
+                    f' (d {s}.date, i {s}.interval, t {s}.time)')
+            r = get(f"'2020-01-02'::date, (1, 'x')::{s}.date")
+            self.assertEqual(r, (date(2020, 1, 2), (1, 'x')))
+            self.assertEqual(r[1]._fields, ('a', 'b'))
+            self.assertEqual(
+                get(f"'[1]'::json, row(1)::{s}.json"), ([1], (1,)))
+            self.assertEqual(get(f'row(1)::{s}.bool')[0], (1,))
+            self.assertEqual(get(f'row(1)::{s}.text')[0], (1,))
+            self.assertEqual(get(f"(1, '2020-01-02')::{s}.record")[0],
+                             (1, date(2020, 1, 2)))
+            self.assertEqual(get(f"'morning'::{s}.time, '10:00'::time"),
+                             ('morning', time(10)))
+            self.assertEqual(get(f"'[1,5)'::{s}.money")[0], '[1,5)')
+            self.assertEqual(get(f'5::{s}.interval')[0], 5)
+            self.assertEqual(get(f"(1, 'x')::{s}.float8")[0], (1, 'x'))
+            self.assertEqual(get(
+                f"array[(1, 'x')]::{s}.date[], array['morning']::{s}.time[],"
+                f" array[5]::{s}.interval[],"
+                f" array['2020-01-02']::{s}.timestamp[]"),
+                ([(1, 'x')], ['morning'], [5], [date(2020, 1, 2)]))
+            self.assertEqual(get(f"((1, 'x'), 5, 'morning')::{s}.o")[0],
+                             ((1, 'x'), 5, 'morning'))
+            type_cache = con.type_cache
+            self.assertEqual(
+                type_cache.typecast('(1,x)', f'{s}.date'), (1, 'x'))
+            self.assertEqual(type_cache.typecast('2020-01-02', 'date'),
+                             date(2020, 1, 2))
+            # typecasts set for the name apply to all types with that name
+            type_cache.set_typecast('date', lambda v: f'D{v}')
+            try:
+                self.assertEqual(get(
+                    f"'2020-01-02'::date, (1, 'x')::{s}.date,"
+                    f" array[(1, 'x')]::{s}.date[]"),
+                    ('D2020-01-02', 'D(1,x)', ['D(1,x)']))
+            finally:
+                type_cache.reset_typecast('date')
+            self.assertEqual(get(f"'2020-01-02'::date, (1, 'x')::{s}.date"),
+                             (date(2020, 1, 2), (1, 'x')))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_objects_with_names_of_builtin_types(self):
+        # type codes of types that have the names of built-in types in
+        # another schema must not be considered equal to their type objects
+        s = 'test_types_schema'
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            execute = cur.execute
+            execute(f'create schema {s}')
+            execute(f'create type {s}.date as (a int)')
+            execute(f"create type {s}.json as enum ('x')")
+            execute(f'create type {s}._q as (a int)')
+            execute(f'create type {s}.int4 as range (subtype = float8)')
+            execute(f'create domain {s}.int8 as text')
+            execute(f'create domain {s}.d as date')
+            execute(f"select row(1)::{s}.date, 'x'::{s}.json,"
+                    f" array[row(1)]::{s}.date[], array['x']::{s}.json[],"
+                    f" row(1)::{s}._q, '2020-01-02'::date, '{{1}}'::int[],"
+                    f" '[1,2)'::{s}.int4, array['x']::{s}.int8[],"
+                    f" array['2020-01-02']::{s}.d[]")
+            date_, json, dates, jsons, q, d, ia, r, i8s, ds = (
+                desc.type_code for desc in cur.description)
+            cur.close()
+            self.assertEqual(date_, 'date')
+            self.assertEqual(date_, pgdb.RECORD)
+            self.assertNotEqual(date_, pgdb.DATE)
+            self.assertNotEqual(date_, pgdb.DATETIME)
+            self.assertNotEqual(date_, pgdb.ARRAY)
+            self.assertNotEqual(json, pgdb.JSON)
+            self.assertNotEqual(json, pgdb.RECORD)
+            self.assertEqual(dates, pgdb.ARRAY)
+            self.assertNotEqual(dates, pgdb.DATE)
+            self.assertNotEqual(dates, pgdb.RECORD)
+            self.assertEqual(jsons, pgdb.ARRAY)
+            self.assertNotEqual(jsons, pgdb.JSON)
+            self.assertEqual(q, pgdb.RECORD)
+            self.assertNotEqual(q, pgdb.ARRAY)
+            self.assertNotEqual(r, pgdb.INTEGER)
+            self.assertNotEqual(r, pgdb.NUMBER)
+            self.assertEqual(i8s, pgdb.ARRAY)
+            self.assertNotEqual(i8s, pgdb.LONG)
+            self.assertEqual(ds, pgdb.ARRAY)
+            self.assertNotEqual(ds, pgdb.DATE)  # like before
+            # reversed operands (the type object is the first operand)
+            self.assertNotEqual(pgdb.DATE, date_)
+            self.assertEqual(pgdb.RECORD, date_)
+            self.assertNotEqual(pgdb.ARRAY, q)
+            self.assertNotEqual(pgdb.JSON, jsons)
+            # built-in types and their arrays are compared as before
+            self.assertEqual(d, pgdb.DATE)
+            self.assertEqual(d, pgdb.DATETIME)
+            self.assertNotEqual(d, pgdb.ARRAY)
+            self.assertNotEqual(d, pgdb.RECORD)
+            self.assertEqual(ia, pgdb.ARRAY)
+            self.assertEqual(ia, pgdb.INTEGER)
+            self.assertNotEqual(ia, pgdb.DATE)
+            # domains are not compared like their base types (as before)
+            self.assertNotEqual(con.type_cache[f'{s}.d'], pgdb.DATE)
+            # strings without type information are compared by name
+            self.assertEqual('date', pgdb.DATE)
+            self.assertEqual('_date', pgdb.DATE)
+            self.assertEqual('_date', pgdb.ARRAY)
+            self.assertEqual('record', pgdb.RECORD)
+            self.assertEqual(TypeCode('date'), pgdb.DATE)
+            self.assertNotEqual(TypeCode('date'), pgdb.RECORD)
+            # type codes created without the element type, as before 6.3
+            ia = TypeCode.create(1007, '_int4', -1, 'b', 'A', ',', 0)
+            self.assertEqual(ia, pgdb.ARRAY)
+            self.assertEqual(ia, pgdb.INTEGER)
+            ia = TypeCode.create(1007, '_int4', -1, 'b', 'A', ',', 0, None, 23)
+            self.assertEqual(ia, pgdb.ARRAY)
+            self.assertEqual(ia, pgdb.INTEGER)
+        finally:
+            con.close()
+
+    def test_type_object_for_anonymous_records(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select row(1, 'a'), array[row(1, 'a')]")
+            r, ra = (desc.type_code for desc in cur.description)
+            self.assertEqual(r, 'record')
+            # this was not equal before, like a string without type info
+            self.assertEqual(r, pgdb.RECORD)
+            self.assertEqual(pgdb.RECORD, r)
+            self.assertNotEqual(r, pgdb.ARRAY)
+            # arrays of records are arrays, like arrays of composite types
+            self.assertEqual(ra, '_record')
+            self.assertEqual(ra, pgdb.ARRAY)
+            self.assertNotEqual(ra, pgdb.RECORD)
+            self.assertEqual(cur.fetchone(), (('1', 'a'), [('1', 'a')]))
+        finally:
+            con.close()
+
+    def test_type_cache_global_typecast_for_names_of_builtin_types(self):
+        # a global typecast set for the name of a built-in type is used
+        # for all types with that name, like in previous versions
+        pgdb.set_typecast('uuid', lambda v: f'U{v}')
+        try:
+            con = self._connect()
+            try:
+                cur = con.cursor()
+                cur.execute('create type pg_temp.uuid as (a int)')
+                cur.execute(
+                    "select '12345678-1234-5678-1234-567812345678'"
+                    "::pg_catalog.uuid, row(1)::pg_temp.uuid")
+                self.assertEqual(
+                    cur.fetchone(),
+                    ('U12345678-1234-5678-1234-567812345678', 'U(1)'))
+                cur.close()
+            finally:
+                con.close()
+        finally:
+            pgdb.reset_typecast('uuid')
+
+    def test_type_cache_global_typecast_for_type_without_typecast(self):
+        # a global typecast set for a type without a typecast must be used
+        # by the connection even after values of that type have been cast
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("create type pg_temp.test_mood as enum ('happy')")
+            sql = ("select 'happy'::pg_temp.test_mood,"
+                   " array['happy']::pg_temp.test_mood[]")
+            cur.execute(sql)
+            self.assertEqual(cur.fetchone(), ('happy', ['happy']))
+            pgdb.set_typecast('test_mood', str.upper)
+            try:
+                cur.execute(sql)
+                self.assertEqual(cur.fetchone(), ('HAPPY', ['HAPPY']))
+            finally:
+                pgdb.reset_typecast('test_mood')
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_records_with_invalid_python_names(self):
+        # composite types with names that cannot be used for named tuples
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute('create type pg_temp.test_keywords'
+                        ' as ("class" int, "_x" int)')
+            cur.execute('create type pg_temp."test type" as (a int)')
+            cur.execute('select (1, 2)::pg_temp.test_keywords,'
+                        ' row(1)::pg_temp."test type"')
+            r, s = cur.fetchone()
+            self.assertEqual(r, (1, 2))
+            self.assertEqual(type(r).__name__, 'test_keywords')
+            self.assertEqual(r._fields, ('_0', '_1'))
+            self.assertEqual(s, (1,))
+            self.assertEqual(type(s).__name__, 'Record')
+            self.assertEqual(s.a, 1)
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_typecast_with_type_code_without_oid(self):
+        # type codes without OID are looked up by name
+        con = self._connect()
+        try:
+            from pgdb.typecode import TypeCode
+            typ = TypeCode('int4')
+            self.assertIs(con.type_cache.get_typecast(typ), int)
+            self.assertEqual(con.type_cache.typecast('42', typ), 42)
+        finally:
+            con.close()
+
+    def test_type_cache_array_of_records(self):
+        # the element type of arrays of anonymous records is a pseudo type
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select array[(1, 'a'), (2, 'b')]")
+            self.assertEqual(cur.fetchone()[0], [('1', 'a'), ('2', 'b')])
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_global_typecast_for_array_name(self):
+        # a global typecast set for the name of an array type is used,
+        # like in the pg module
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("create type pg_temp.test_mood as enum ('happy')")
+            pgdb.set_typecast('_test_mood', str.upper)
+            try:
+                cur.execute("select array['happy']::pg_temp.test_mood[]")
+                self.assertEqual(cur.fetchone()[0], '{HAPPY}')
+            finally:
+                pgdb.reset_typecast('_test_mood')
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_reset_all_typecasts(self):
+        # typecasts that need the connection must still work after
+        # resetting all typecasts of the connection
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select '2020-01-02'::date")
+            self.assertEqual(cur.fetchone()[0], date(2020, 1, 2))
+            con.type_cache.reset_typecast()
+            cur.execute("select '2020-01-02'::date")
+            self.assertEqual(cur.fetchone()[0], date(2020, 1, 2))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_reset_array_typecast(self):
+        # resetting the typecast for an array type must not store an array
+        # cast derived from its name, which ignores the delimiter
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            con.type_cache.reset_typecast('_box')
+            cur.execute("select array['(1,1),(0,0)'::box,"
+                        " '(2,2),(1,1)'::box]")
+            self.assertEqual(cur.fetchone()[0],
+                             ['(1,1),(0,0)', '(2,2),(1,1)'])
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_array_with_other_delimiter(self):
+        # the elements of box arrays are separated by semicolons
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select array['(1,1),(0,0)'::box,"
+                        " '(2,2),(1,1)'::box]")
+            self.assertEqual(cur.fetchone()[0],
+                             ['(1,1),(0,0)', '(2,2),(1,1)'])
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_after_altering_composite_type(self):
+        # typecasts for composite types must use the current fields
+        # after resetting the typecasts
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute('create type pg_temp.test_alter as (a int)')
+            cur.execute('select row(1)::pg_temp.test_alter')
+            self.assertEqual(cur.fetchone()[0], (1,))
+            cur.execute('alter type pg_temp.test_alter add attribute b int')
+            con.type_cache.reset_typecast()
+            cur.execute('select row(1, 2)::pg_temp.test_alter')
+            r = cur.fetchone()[0]
+            self.assertEqual(r, (1, 2))
+            self.assertEqual(r._fields, ('a', 'b'))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_typecast_with_connection(self):
+        # like in pg, the connection is passed to a typecast function
+        # with a parameter named 'connection' (also with the name 'cnx')
+        def cast_connection(value, connection):
+            return value, connection
+
+        def cast_cnx(value, cnx):
+            return value, cnx
+
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cnx = con._cnx
+            self.assertIsInstance(cnx, pg.Connection)
+            con.type_cache.set_typecast('int4', cast_connection)
+            con.type_cache.set_typecast('int8', cast_cnx)
+            cur.execute('select 1::int4, 2::int8')
+            self.assertEqual(cur.fetchone(), (('1', cnx), ('2', cnx)))
+            con.type_cache.reset_typecast()
+            pgdb.set_typecast('int2', cast_connection)
+            try:
+                cur.execute('select 3::int2')
+                self.assertEqual(cur.fetchone(), (('3', cnx),))
+            finally:
+                pgdb.reset_typecast('int2')
+                con.type_cache.reset_typecast('int2')
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_reset_does_not_derive_casts_from_names(self):
+        # resetting a typecast must not store an array cast derived from
+        # the name, which would be used for other types with that name
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            con.type_cache.reset_typecast('int4')
+            cur.execute('create type pg_temp."_int4" as (a int)')
+            cur.execute('select row(1)::pg_temp."_int4", array[2, 3]')
+            self.assertEqual(cur.fetchone(), ((1,), [2, 3]))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_typecast_with_qualified_names(self):
+        # names are taken like the parts of table names
+        con = self._connect()
+        try:
+            type_cache = con.type_cache
+            self.assertIs(type_cache.get_typecast('pg_catalog.int4'), int)
+            self.assertIs(type_cache.get_typecast('pg_catalog."int4"'), int)
+            self.assertEqual(type_cache.typecast('42', 'pg_catalog.int4'), 42)
+            cur = con.cursor()
+            cur.execute('create domain pg_temp."pg_catalog.bool" as int')
+            cast = type_cache.get_typecast('"pg_catalog.bool"')
+            self.assertIs(cast, int)
+            self.assertEqual(
+                type_cache.typecast('42', '"pg_catalog.bool"'), 42)
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_with_underscore_names(self):
+        # only array types are cast as arrays, not types whose names only
+        # start with an underscore, and the element types of arrays are
+        # not derived from the names of the array types
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            execute = cur.execute
+            execute('create type pg_temp._q as (u int)')
+            execute('create type pg_temp.q as (v int)')  # array type is _q_1
+            execute('select row(1)::pg_temp._q')
+            self.assertEqual(cur.fetchone()[0], (1,))
+            execute('select array[row(2)]::pg_temp.q[],'
+                    ' array[row(3)]::pg_temp._q[]')
+            r = cur.fetchone()
+            self.assertEqual(r, ([(2,)], [(3,)]))
+            self.assertEqual(r[0][0]._fields, ('v',))
+            # these types have element types, but are not cast like arrays
+            execute("select '1 2'::oidvector, 'ab'::name, '(1,2)'::point")
+            self.assertEqual(cur.fetchone(), ('1 2', 'ab', '(1,2)'))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_typecasts_for_underscore_names(self):
+        # setting or resetting a typecast for a name does not affect the
+        # typecast for the name with an underscore, which can be the name
+        # of an unrelated type, while arrays use the typecast for elements
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            type_cache = con.type_cache
+
+            def get():
+                cur.execute('select row(1)::pg_temp._q,'
+                            ' array[row(2)]::pg_temp.q[]')
+                return tuple(cur.fetchone())
+
+            def cast_q(v):
+                return f'q:{v}'
+
+            def cast_uq(v):
+                return f'_q:{v}'
+
+            cur.execute('create type pg_temp._q as (u int)')
+            cur.execute('create type pg_temp.q as (v int)')  # array is _q_1
+            type_cache.set_typecast('_q', cast_uq)
+            type_cache.set_typecast('q', cast_q)
+            self.assertEqual(get(), ('_q:(1)', ['q:(2)']))
+            type_cache.reset_typecast('q')
+            self.assertEqual(get(), ('_q:(1)', [(2,)]))
+            type_cache.reset_typecast('_q')
+            self.assertEqual(get(), ((1,), [(2,)]))
+            # connections keep their cached copies of global typecasts,
+            # so the local typecasts are reset after the global changes
+            pgdb.set_typecast('_q', cast_uq)
+            try:
+                pgdb.set_typecast('q', cast_q)
+                try:
+                    type_cache.reset_typecast()
+                    self.assertEqual(get(), ('_q:(1)', ['q:(2)']))
+                finally:
+                    pgdb.reset_typecast('q')
+                type_cache.reset_typecast()
+                self.assertEqual(get(), ('_q:(1)', [(2,)]))
+            finally:
+                pgdb.reset_typecast('_q')
+            type_cache.reset_typecast()
+            self.assertEqual(get(), ((1,), [(2,)]))
+            cur.close()
+        finally:
+            con.close()
+
+    def test_type_cache_with_domains(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute('create domain pg_temp.test_dint as int')
+            cur.execute('create domain pg_temp.test_dbytea as bytea')
+            cur.execute('create domain pg_temp.test_ddbytea'
+                        ' as pg_temp.test_dbytea')
+            cur.execute('create domain pg_temp.test_dints as int[]')
+            cur.execute('create type pg_temp.test_rtype as'
+                        ' (i pg_temp.test_dint, b pg_temp.test_ddbytea,'
+                        ' a pg_temp.test_dints)')
+            type_cache = con.type_cache
+            dint = type_cache['test_dint']
+            self.assertEqual(dint, 'test_dint')
+            self.assertEqual(dint.type, 'd')  # domain
+            self.assertEqual(dint.category, 'N')  # numeric
+            self.assertIs(dint.base, type_cache['int4'])
+            self.assertIs(type_cache['test_ddbytea'].base,
+                          type_cache['bytea'])  # fully resolved
+            self.assertIsNone(type_cache['int4'].base)
+            fields = type_cache.get_fields('test_rtype')
+            self.assertEqual(fields, [('i', 'test_dint'),
+                                      ('b', 'test_ddbytea'),
+                                      ('a', 'test_dints')])
+            # domains are cast like their base types
+            self.assertIs(type_cache.get_typecast('test_dint'), int)
+            self.assertEqual(type_cache.typecast('42', 'test_dint'), 42)
+            cmd = ("select 42::pg_temp.test_dint,"
+                   " row(42, 'A\\101\\000'::bytea, '{1,2}')"
+                   "::pg_temp.test_rtype, '{1,2}'::pg_temp.test_dint[],"
+                   " array['\\x00ff'::pg_temp.test_dbytea]")
+            cur.execute(cmd)
+            # the description reports the base type for domain values
+            self.assertEqual(cur.description[0].type_code, 'int4')
+            self.assertEqual(cur.description[1].type_code, 'test_rtype')
+            self.assertEqual(cur.description[2].type_code, '_test_dint')
+            row = cur.fetchone()
+            self.assertEqual(row[0], 42)
+            self.assertEqual(row[1], (42, b'AA\x00', [1, 2]))
+            self.assertIsInstance(row[1].b, bytes)
+            self.assertEqual(row[2], [1, 2])
+            self.assertEqual(row[3], [b'\x00\xff'])
+            # unless a typecast has been set for the domain, which is used
+            # for elements of arrays and fields of records
+            type_cache.set_typecast('test_dint', lambda v: f'<{v}>')
+            self.assertEqual(type_cache.typecast('42', 'test_dint'), '<42>')
+            cur.execute(cmd)
+            row = cur.fetchone()
+            self.assertEqual(row[0], 42)
+            self.assertEqual(row[1].i, '<42>')
+            self.assertEqual(row[2], ['<1>', '<2>'])
+            type_cache.reset_typecast('test_dint')
+            cur.execute(cmd)
+            row = cur.fetchone()
+            self.assertEqual(row[1].i, 42)
+            self.assertEqual(row[2], [1, 2])
             cur.close()
         finally:
             con.close()
@@ -498,6 +1405,38 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         finally:
             con.close()
 
+    def test_insert_bytes(self):
+        values = [b'', b'Hello, World!', b'{a,b,c}', b'"Hi!"',
+                  b"It's all \\ kinds \x00 of\r nasty \xff stuff!\n"]
+        table = self.table_prefix + 'booze'
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute(f"create table {table} (n smallint, b bytea)")
+            # plain bytes are passed as bytea, like pgdb.Binary
+            cur.executemany(f"insert into {table} values (%d, %s)",
+                            enumerate(values))
+            cur.execute(f"select b from {table} order by n")
+            rows = [row[0] for row in cur.fetchall()]
+            cur.execute(f"select n from {table} where b = %s",
+                        (values[-1],))
+            n = cur.fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(rows, values)
+        self.assertEqual(n, len(values) - 1)
+
+    def test_select_bytea_array(self):
+        values = ([b'a', b'', None, b'\x00\xff\\'],)
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select %s::bytea[]", values)
+            row = cur.fetchone()
+        finally:
+            con.close()
+        self.assertEqual(row, values)
+
     def test_integrity_error(self):
         table = self.table_prefix + 'booze'
         con = self._connect()
@@ -565,20 +1504,20 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
             con.close()
         self.assertEqual(len(rows), len(values))
         rows = [row[0] for row in rows]
-        for inval, outval in zip(values, rows):
+        for inval, outval in zip(values, rows, strict=True):
             if inval in ('inf', 'Infinity'):
                 inval = inf
             elif inval in ('-inf', '-Infinity'):
                 inval = -inf
             elif inval in ('nan', 'NaN'):
                 inval = nan
-            if isinf(inval):  # type: ignore
+            if isinf(inval):  # type: ignore[arg-type]
                 self.assertTrue(isinf(outval))
-                if inval < 0:  # type: ignore
+                if inval < 0:  # type: ignore[operator]
                     self.assertLess(outval, 0)
                 else:
                     self.assertGreater(outval, 0)
-            elif isnan(inval):  # type: ignore
+            elif isnan(inval):  # type: ignore[arg-type]
                 self.assertTrue(isnan(outval))
             else:
                 self.assertEqual(inval, outval)
@@ -599,7 +1538,7 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
             # input as objects
             values,
             # input as text
-            [v.isoformat() for v in values],  # type: ignore
+            [v.isoformat() for v in values],  # type: ignore[attr-defined]
             # # input using type helpers
             [pgdb.Date(*da), pgdb.Time(*ti),
              pgdb.Timestamp(*(da + ti)), pgdb.Time(*(ti + tz)),
@@ -679,6 +1618,146 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         finally:
             con.close()
 
+    def test_infinite_interval(self):
+        con = self._connect()
+        try:
+            cnx = con._cnx
+            assert cnx is not None
+            if cnx.server_version < 170000:
+                self.skipTest("infinite intervals need PostgreSQL 17")
+            cur = con.cursor()
+            cur.execute(
+                "select 'infinity'::interval, '-infinity'::interval,"
+                " array['infinity', '-infinity', '1 day']::interval[]")
+            row = cur.fetchone()
+            self.assertEqual(row, (
+                timedelta.max, timedelta.min,
+                [timedelta.max, timedelta.min, timedelta(1)]))
+            # the extreme values are passed as finite intervals
+            for d in timedelta.max, timedelta.min:
+                cur.execute(
+                    "select %s::interval, isfinite(%s::interval)", (d, d))
+                self.assertEqual(cur.fetchone(), (d, True))
+        finally:
+            con.close()
+
+    def test_oid8(self):
+        con = self._connect()
+        try:
+            cnx = con._cnx
+            assert cnx is not None
+            if cnx.server_version < 190000:
+                self.skipTest("the oid8 type needs PostgreSQL 19")
+            cur = con.cursor()
+            big = 2**64 - 1  # oid8 is unsigned
+            # integers are passed as literals, and PostgreSQL has no cast
+            # from numeric to oid8, so the big value is passed as a string
+            cur.execute(
+                "select %s::oid8, array[%s::oid8, 0::oid8],"
+                " array[[1, 2], [3, 4]]::oid8[], %s::oid8",
+                (str(big), str(big), 2**63 - 1))
+            self.assertEqual(cur.fetchone(), (
+                big, [big, 0], [[1, 2], [3, 4]], 2**63 - 1))
+            self.assertEqual(
+                [d.type_code for d in cur.description],
+                ['oid8', '_oid8', '_oid8', 'oid8'])
+            cur.execute('create type pg_temp.test_rtype'
+                        ' as (o oid8, a oid8[])')
+            cur.execute(
+                "select row(%s::oid8, array[1, %s::oid8])::pg_temp.test_rtype",
+                (str(big), str(big)))
+            r = cur.fetchone()[0]
+            self.assertEqual(r, (big, [1, big]))
+            self.assertIsInstance(r.o, int)
+        finally:
+            con.close()
+
+    def test_bytes_params_are_typed_as_bytea(self):
+        # bytes must also be bytea where the type cannot be inferred
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute('select %s, pg_typeof(%s)::text, %s',
+                        (b'a\0b', b'', [[b'c', None]]))
+            self.assertEqual(
+                cur.fetchone(), (b'a\0b', 'bytea', [[b'c', None]]))
+        finally:
+            con.close()
+
+    def test_error_message_when_adapting_parameters(self):
+        # the message must name the operation, not the previous command
+        operation = 'select %s'
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            for params in ([[object()]], [[1], [object()]]):
+                with self.assertRaises(pgdb.InterfaceError) as cm:
+                    cur.executemany(operation, params)
+                msg = str(cm.exception)
+                self.assertTrue(msg.startswith(f"Error in '{operation}':"),
+                                msg)
+                self.assertIn('Do not know how to adapt', msg)
+                con.rollback()
+        finally:
+            con.close()
+
+    def test_bytes_operation_with_params(self):
+        # this raised an OperationalError before
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute(b'select %s::text, %s', ('a', 1))
+            self.assertEqual(tuple(cur.fetchone()), ('a', 1))
+            cur.execute(b'select %(x)s::text, %(y)s',
+                        {'x': 'a', 'y': b'raw', 'z': object()})
+            self.assertEqual(tuple(cur.fetchone()), ('a', b'raw'))
+            cur.execute(b'select %(x)s::text', {b'x': 'a'})
+            self.assertEqual(cur.fetchone()[0], 'a')
+            cur.executemany(b'select %(x)s', [{'x': 1}, {'x': 2}])
+            self.assertEqual(cur.fetchone()[0], 2)
+            with self.assertRaises(pgdb.OperationalError) as cm:
+                cur.execute(b'select %(x)s', {'y': 1})
+            self.assertIn("error in 'select %(x)s'", str(cm.exception))
+        finally:
+            con.close()
+
+    def test_plain_dict_params(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            value = {'one': 1}
+            for params in ((value,), ([value],), ((1, value),)):
+                with self.assertRaises(pgdb.InterfaceError) as cm:
+                    cur.execute('select %s', params)
+                msg = str(cm.exception)
+                self.assertIn("type <class 'dict'>", msg)
+                self.assertIn('wrap dicts with Json() or Hstore()', msg)
+            cur.execute('select %s::json', (pgdb.Json(value),))
+            self.assertEqual(cur.fetchone()[0], value)
+        finally:
+            con.close()
+
+    def test_bytearray_and_memoryview_params(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            for value in (bytearray(b'ab'), bytearray(), memoryview(b'ab')):
+                for params in ((value,), ([value],), ((1, value),),
+                               (pgdb.Hstore(k=value),)):
+                    self.assertRaisesRegex(
+                        pgdb.InterfaceError, 'Do not know how to adapt',
+                        cur.execute, 'select %s', params)
+                self.assertRaises(pgdb.InterfaceError, cur.execute,
+                                  'select %(v)s', {'v': value})
+            self.assertRaises(pgdb.InterfaceError, str,
+                              pgdb.Hstore({memoryview(b'k'): 'v'}))
+            # wrapped with Binary, they are passed as binary data
+            cur.execute('select %s::bytea, %s::bytea', (
+                pgdb.Binary(bytearray(b'a\0')), pgdb.Binary(memoryview(b'b'))))
+            self.assertEqual(cur.fetchone(), (b'a\0', b'b'))
+        finally:
+            con.close()
+
     def test_hstore(self):
         con = self._connect()
         cur = con.cursor()
@@ -691,10 +1770,13 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                 self.skipTest("hstore extension not enabled")
         finally:
             con.close()
-        d = {'k': 'v', 'foo': 'bar', 'baz': 'whatever', 'back\\': '\\slash',
+        d = {'k': 'v', 'foo': 'bar', 'baz': 'whatever',
              '1a': 'anything at all', '2=b': 'value = 2', '3>c': 'value > 3',
              '4"c': 'value " 4', "5'c": "value ' 5", 'hello, world': '"hi!"',
-             'None': None, 'NULL': 'NULL', 'empty': ''}
+             'None': None, 'NULL': 'NULL', 'empty': '',
+             'back\\': '\\slash', '\\': '\\\\',
+             'tab\tkey': 'line\nbreak', ' pad ': '\r\f\v',
+             'v\vtab': 'null'}
         con = self._connect()
         try:
             cur = con.cursor()
@@ -704,6 +1786,49 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
             con.close()
         self.assertIsInstance(result, dict)
         self.assertEqual(result, d)
+
+    def test_hstore_str(self):
+        self.assertEqual(str(pgdb.Hstore({'k': 'v'})), 'k=>v')
+        hstore = pgdb.Hstore({'k': 'v', 'n': 1, 'e': '', 'b': b'\xe4'})
+        # other values are converted, raw bytes are shown with escapes
+        self.assertEqual(str(hstore), 'k=>v,n=>1,e=>"",b=>\\xe4')
+        self.assertEqual(str(pgdb.Hstore({b'': b'x'})), '""=>x')
+
+    def test_hstore_with_undecodable_text(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            try:
+                cur.execute("select 'k=>v'::hstore")
+            except pgdb.DatabaseError:
+                self.skipTest("hstore extension not enabled")
+            # with SQL_ASCII, the server sends text without conversion
+            cur.execute('set client_encoding=sql_ascii')
+            # chr(228) is non-ASCII in all server encodings
+            cur.execute("select chr(228), hstore('k' || chr(228),"
+                        " 'v' || chr(228)) || 'x=>\"it''s\"'")
+            raw, h = cur.fetchone()
+            self.assertIsInstance(raw, bytes)
+            self.assertEqual(h, {b'k' + raw: b'v' + raw, 'x': "it's"})
+            # the raw text can be written back (this wrote the
+            # representation of the bytes objects before)
+            h = pgdb.Hstore(h)
+            cur.execute('select %s::hstore', (h,))
+            self.assertEqual(cur.fetchone()[0], h)
+            cur.execute('select %(h)s::hstore, %(x)s', {'h': h, 'x': 1})
+            self.assertEqual(cur.fetchone(), (h, 1))
+            cur.execute("select %s = (hstore('k' || chr(228),"
+                        " 'v' || chr(228)) || 'x=>\"it''s\"', 'x')",
+                        ((h, 'x'),))
+            self.assertIs(cur.fetchone()[0], True)
+            cur.execute('select %s::hstore[]', ([h, None],))
+            self.assertEqual(cur.fetchone()[0], [h, None])
+            cur.execute(
+                "select %s::hstore = hstore('k' || chr(228), 'v' || chr(228))",
+                (pgdb.Hstore({b'k' + raw: b'v' + raw}),))
+            self.assertIs(cur.fetchone()[0], True)
+        finally:
+            con.close()
 
     def test_uuid(self):
         self.assertIs(Uuid, pgdb.Uuid)
@@ -717,6 +1842,91 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
             con.close()
         self.assertIsInstance(result, Uuid)
         self.assertEqual(result, d)
+
+    def test_network_types(self):
+        values: list[tuple[Any, str]] = [
+            (IPv4Address('192.168.0.1'), 'inet'),
+            (IPv6Address('2001:db8::1'), 'inet'),
+            (IPv4Interface('192.168.0.1/24'), 'inet'),
+            (IPv6Interface('2001:db8::1/64'), 'inet'),
+            (IPv4Network('192.168.0.0/24'), 'cidr'),
+            (IPv6Network('2001:db8::/32'), 'cidr')]
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            for value, typ in values:
+                with self.subTest(value=value):
+                    cur.execute(
+                        "select %s, pg_typeof(%s)::text", (value, value))
+                    self.assertEqual(cur.fetchone(), (str(value), typ))
+            a = IPv4Address('192.168.0.1')
+            i = IPv6Interface('2001:db8::1/64')
+            n = IPv4Network('192.168.0.0/24')
+            cur.execute(
+                "select %s, pg_typeof(%s)::text, %s::text",
+                ([a, i, n, None], [[n, None]], (a, n)))
+            self.assertEqual(cur.fetchone(), (
+                ['192.168.0.1', '2001:db8::1/64', '192.168.0.0/24', None],
+                'cidr[]', '(192.168.0.1,192.168.0.0/24)'))
+            # the scope id of an IPv6 address may contain quotes
+            self.assertRaises(
+                pgdb.DataError, cur.execute,
+                "select %s", (IPv6Address("fe80::1%it's"),))
+        finally:
+            con.close()
+
+    def test_insert_network_types(self):
+        table = self.table_prefix + 'booze'
+        a = IPv4Address('192.168.0.1')
+        i = IPv6Interface('2001:db8::1/64')
+        n = IPv6Network('2001:db8::/32')
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute(f"create table {table}"
+                        " (i inet, c cidr, ia inet[], ca cidr[])")
+            cur.execute(f"insert into {table} values (%s, %s, %s, %s)",
+                        (i, n, [a, i, None], [n]))
+            cur.execute(f"select * from {table} where i = %s", (i,))
+            self.assertEqual(cur.fetchone(), (
+                '2001:db8::1/64', '2001:db8::/32',
+                ['192.168.0.1', '2001:db8::1/64', None], ['2001:db8::/32']))
+        finally:
+            con.close()
+
+    def test_network_types_as_ipaddress(self):
+        from pgdb.cast import cast_cidr, cast_inet
+        q = ("select '192.168.0.1'::inet, '2001:db8::1/64'::inet,"
+             " '192.168.0.0/24'::cidr,"
+             " array['10.0.0.1'::inet, null], array['2001:db8::/32'::cidr]")
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute(q)
+            r = cur.fetchone()
+            self.assertEqual(tuple(r[:3]), (
+                '192.168.0.1', '2001:db8::1/64', '192.168.0.0/24'))
+            con.type_cache.set_typecast('inet', cast_inet)
+            con.type_cache.set_typecast('cidr', cast_cidr)
+            cur.execute(q)
+            r = cur.fetchone()
+            self.assertEqual(tuple(r), (
+                IPv4Address('192.168.0.1'), IPv6Interface('2001:db8::1/64'),
+                IPv4Network('192.168.0.0/24'),
+                [IPv4Address('10.0.0.1'), None],
+                [IPv6Network('2001:db8::/32')]))
+            # round trip, also as fields of a composite type
+            table = self.table_prefix + 'booze'
+            i = IPv4Interface('192.168.0.1/24')
+            n = IPv4Network('192.168.0.0/24')
+            cur.execute(f"create table {table} (i inet, c cidr)")
+            cur.execute(f"insert into {table} values (%s, %s)", (i, n))
+            cur.execute(f"select *, {table} from {table}")
+            r = cur.fetchone()
+            self.assertEqual(tuple(r[:2]), (i, n))
+            self.assertEqual(tuple(r[2]), (i, n))
+        finally:
+            con.close()
 
     def test_insert_array(self):
         values: list[tuple[Any, Any]] = [
@@ -761,6 +1971,33 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         finally:
             con.close()
         self.assertEqual(row, values)
+
+    def test_select_undecodable_text(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            # with SQL_ASCII, the server sends text without conversion
+            cur.execute("set client_encoding=sql_ascii")
+            cur.execute("create temp table test_person"
+                        " (name text, age int, amount numeric, day date)")
+            # chr(228) is non-ASCII in all server encodings
+            cur.execute("select chr(228)")
+            raw = cur.fetchone()[0]
+            self.assertIsInstance(raw, bytes)
+            cur.execute(
+                "select 'w' || chr(228) || 'r', array['abc', 'w' || chr(228)],"
+                " row('w' || chr(228), 61, 1.5, '2026-11-21')::test_person")
+            row = cur.fetchone()
+        finally:
+            con.close()
+        # undecodable text is returned as bytes, also inside arrays and
+        # records (this raised SystemError before), but the other elements
+        # are still decoded and cast
+        self.assertEqual(row[0], b'w' + raw + b'r')
+        self.assertEqual(row[1], ['abc', b'w' + raw])
+        self.assertEqual(row[2], (b'w' + raw, 61, Decimal('1.5'),
+                                  date(2026, 11, 21)))
+        self.assertEqual(row[2].name, b'w' + raw)
 
     def test_unicode_list_and_tuple(self):
         value = ('Käse', 'Würstchen')
@@ -833,7 +2070,7 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
 
     def test_custom_type(self):
         values = [3, 5, 65]
-        values = list(map(PgBitString, values))  # type: ignore
+        values = list(map(PgBitString, values))  # type: ignore[arg-type]
         table = self.table_prefix + 'booze'
         con = self._connect()
         try:
@@ -1220,6 +2457,65 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         self.assertEqual(con.DataError, pgdb.DataError)
         self.assertEqual(con.NotSupportedError, pgdb.NotSupportedError)
 
+    def test_nul_characters(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            # these were silently truncated before
+            for params in (['a\0b'], [['a', 'b\0c']], [pgdb.Json('a\0b')]):
+                with self.assertRaises(pgdb.DataError) as cm:
+                    cur.execute("select %s", params)
+                self.assertIn('NUL', str(cm.exception))
+            self.assertRaises(
+                pgdb.DataError, cur.execute, "select %(x)s", {'x': 'a\0b'})
+            # this raised an OperationalError ("Internal error") before
+            self.assertRaises(pgdb.DataError, cur.execute, "select 'a\0b'")
+            # bytes are passed as bytea, so they can contain NUL bytes
+            cur.execute("select %s::bytea", [b'a\0b'])
+            self.assertEqual(cur.fetchone()[0], b'a\0b')
+        finally:
+            con.close()
+
+    def test_unencodable_characters(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            try:
+                cur.execute("set client_encoding=latin1")
+            except pgdb.DatabaseError:
+                self.skipTest("database does not support latin1")
+            # these raised an OperationalError ("Internal error") before
+            with self.assertRaises(pgdb.DataError) as cm:
+                cur.execute("select %s", ['мир'])
+            self.assertIsInstance(cm.exception.__cause__, UnicodeEncodeError)
+            self.assertRaises(pgdb.DataError, cur.execute, "select 'мир'")
+            # a malformed operation is still an internal error
+            self.assertRaises(
+                pgdb.OperationalError, cur.execute, "select %x", ['a'])
+        finally:
+            con.close()
+
+    def test_lost_connection(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select pg_backend_pid()")
+            pid = cur.fetchone()[0]
+            con.rollback()
+            other = self._connect()
+            try:
+                other.cursor().execute(f"select pg_terminate_backend({pid})")
+            finally:
+                other.close()
+            # this raised a ProgrammingError before
+            self.assertRaises(pgdb.OperationalError, cur.execute, "select 1")
+            # this raised an OperationalError for a LookupError before
+            with self.assertRaises(pgdb.Error) as cm:
+                cur.execute("select 1")
+            self.assertEqual(str(cm.exception), "Connection has been lost")
+        finally:
+            con.close()
+
     def test_transaction(self):
         table = self.table_prefix + 'booze'
         con1 = self._connect()
@@ -1238,6 +2534,76 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         self.assertEqual(cur2.fetchone(), ('Schlafly',))
         con2.close()
         con1.close()
+
+    def test_commit_and_rollback_busy_connection(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("create temp table test_busy (n int)")
+            con.commit()
+            cur.execute("insert into test_busy values (1)")
+            errors: list[Exception] = []
+
+            def receiver(_notice):
+                for func in (con.commit, con.rollback):
+                    try:
+                        func()
+                    except Exception as e:
+                        errors.append(e)
+
+            cnx = con._cnx
+            assert cnx is not None
+            cnx.query('set client_min_messages=notice')
+            cnx.set_notice_receiver(receiver)
+            cur.execute("do $$ begin raise notice 'busy'; end $$")
+            cnx.set_notice_receiver(None)
+            self.assertEqual(len(errors), 2)
+            for error in errors:
+                self.assertIsInstance(error, pgdb.OperationalError)
+                self.assertIsInstance(error.__cause__, pgdb.InterfaceError)
+            # the transaction has not been marked as ended
+            con.rollback()
+            cur.execute("select count(*) from test_busy")
+            self.assertEqual(cur.fetchone(), (0,))
+        finally:
+            con.close()
+
+    def test_executemany_and_callproc_with_busy_connection(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("create temp table test_busy (n int)")
+            con.commit()
+            errors: list[Exception] = []
+
+            def receiver(_notice):
+                for func in (lambda: cur.executemany(
+                        "insert into test_busy values (%s)", [(1,)]),
+                        lambda: cur.callproc('now')):
+                    try:
+                        func()
+                    except Exception as e:
+                        errors.append(e)
+
+            cnx = con._cnx
+            assert cnx is not None
+            cnx.query('set client_min_messages=notice')
+            cnx.set_notice_receiver(receiver)
+            # the notice is sent outside of the pgdb transaction
+            cnx.query("do $$ begin raise notice 'busy'; end $$")
+            cnx.set_notice_receiver(None)
+            self.assertEqual(len(errors), 2)
+            error = errors[0]
+            self.assertIsInstance(error, pgdb.OperationalError)
+            self.assertEqual(str(error), "Can't start transaction")
+            self.assertIsInstance(error.__cause__, pgdb.InterfaceError)
+            self.assertFalse(con._tnx)
+            # the lookup of the routine could not be executed
+            error = errors[1]
+            self.assertIsInstance(error, pgdb.InterfaceError)
+            self.assertIn('The connection is busy', str(error))
+        finally:
+            con.close()
 
     def test_autocommit(self):
         table = self.table_prefix + 'booze'
@@ -1295,6 +2661,138 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                 con.close()
             self.assertEqual(rows, [1, 2, 5, 6, 9])
 
+    def test_connect_parameters(self):
+        # the module is shadowed by the function in the package
+        connect_module = sys.modules['pgdb.connect']
+        for args, kwargs, expected in (
+                (('h:d:u:p:o',), {}, ('d', 'h', -1, 'o', 'u', 'p')),
+                (('h:d',), {}, ('d', 'h', -1, '', None, '')),
+                ((':d::p',), {}, ('d', None, -1, '', None, 'p')),
+                (('h:d:u:p:o',), {
+                    'user': 'v', 'password': 'q', 'database': 'e',
+                    'host': 'i:42'}, ('e', 'i', 42, 'o', 'v', 'q')),
+                ((), {'host': 'i'}, ('', 'i', -1, '', None, '')),
+                ((), {'host': 'i:x'}, ('', 'i', -1, '', None, '')),
+                ((), {'user': '', 'password': '', 'database': ''},
+                 ('', None, -1, '', None, '')),
+                ((), {'database': 'host=h dbname=d', 'application_name': 'a'},
+                 ("host=h dbname=d application_name='a'",
+                  None, -1, '', None, '')),
+                ((), {'database': 'd', 'application_name': "it's"},
+                 ("dbname='d' application_name='it\\'s'",
+                  None, -1, '', None, ''))):
+            with self.subTest(args=args, kwargs=kwargs):
+                with mock.patch.object(connect_module, 'get_cnx') as get_cnx:
+                    con = pgdb.connect(*args, **kwargs)
+                get_cnx.assert_called_once_with(*expected)
+                self.assertIsInstance(con, pgdb.Connection)
+
+    def test_connection_with_invalid_cnx(self):
+        cnx = pg.connect(dbname, dbhost or None, dbport or -1,
+                         None, dbuser, dbpasswd)
+        cnx.close()
+        # this raised a TypeError from the type cache before
+        with self.assertRaises(pgdb.OperationalError) as cm:
+            pgdb.Connection(cnx)
+        self.assertEqual(str(cm.exception), 'Invalid connection')
+        self.assertIsInstance(cm.exception.__cause__, TypeError)
+
+    def test_connection_with_closed_cnx(self):
+        con = self._connect()
+        cnx = con._cnx
+        assert cnx is not None
+        cur = con.cursor()
+        cur.execute("select 1")  # starts a transaction
+        cnx.close()  # close the underlying connection
+        # the status of the closed connection raised a TypeError
+        self.assertTrue(con.closed)
+        for method in con.commit, con.rollback:
+            with self.subTest(method=method.__name__):
+                with self.assertRaises(pgdb.OperationalError) as cm:
+                    method()
+                self.assertIsInstance(cm.exception.__cause__, TypeError)
+        con.autocommit = True
+        with self.assertRaises(pgdb.OperationalError) as cm, con:
+            pass
+        self.assertEqual(str(cm.exception), "Can't start transaction")
+        con._cnx = None
+        for method in con.commit, con.rollback, con.cursor:
+            with self.subTest(method=method.__name__):
+                with self.assertRaises(pgdb.OperationalError) as cm:
+                    method()
+                self.assertEqual(str(cm.exception),
+                                 'Connection has been closed')
+        with self.assertRaises(pgdb.OperationalError) as cm, con:
+            pass
+        self.assertEqual(str(cm.exception), 'Connection has been closed')
+
+    def test_commit_failing_with_deferred_constraint(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("create temp table test_deferred (n int unique"
+                        " deferrable initially deferred) on commit drop")
+            cur.execute("insert into test_deferred values (1), (1)")
+            self.assertRaises(pgdb.IntegrityError, con.commit)
+            # the transaction has ended anyway
+            self.assertFalse(con._tnx)
+            con.rollback()  # nothing to roll back
+        finally:
+            con.close()
+
+    def test_rollback_and_begin_of_lost_connection(self):
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select 1")  # starts a transaction
+            other = self._connect()
+            try:
+                other.cursor().execute(
+                    f"select pg_terminate_backend({con._cnx.backend_pid})")
+            finally:
+                other.close()
+            self.assertRaises(pgdb.OperationalError, con.rollback)
+            # the transaction has ended anyway
+            self.assertFalse(con._tnx)
+            con.autocommit = True
+            with self.assertRaises(pgdb.OperationalError), con:
+                pass
+        finally:
+            con.close()
+
+    def test_cursor_type_raising_error(self):
+        con = self._connect()
+        try:
+            def cursor_type(_con):
+                raise ZeroDivisionError
+            con.cursor_type = cursor_type
+            with self.assertRaises(pgdb.OperationalError) as cm:
+                con.cursor()
+            self.assertEqual(str(cm.exception), 'Invalid connection')
+            self.assertIsInstance(cm.exception.__cause__, ZeroDivisionError)
+        finally:
+            con.close()
+
+    def test_cursor_of_closed_connection(self):
+        con = self._connect()
+        con.close()
+        with self.assertRaises(pgdb.OperationalError) as cm:
+            pgdb.Cursor(con)
+        self.assertEqual(str(cm.exception), 'Connection has been closed')
+
+    def test_parameter_with_pg_repr_returning_tuple(self):
+        class Pair:
+            def __pg_repr__(self) -> tuple:
+                return 1, 'a'
+
+        con = self._connect()
+        try:
+            cur = con.cursor()
+            cur.execute("select %s", [Pair()])
+            self.assertEqual(cur.fetchone(), (('1', 'a'),))
+        finally:
+            con.close()
+
     def test_cursor_connection(self):
         con = self._connect()
         cur = con.cursor()
@@ -1305,6 +2803,12 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
         con = self._connect()
         with con.cursor() as cur:
             self.assertEqual(cur.connection, con)
+
+    def test_pgdb_type_from_iterable(self):
+        typ = pgdb.DbType(['int2', 'int4'])
+        self.assertEqual(typ, pgdb.DbType('int2 int4'))
+        self.assertEqual('int4', typ)
+        self.assertNotEqual('int8', typ)
 
     def test_pgdb_type(self):
         self.assertEqual(pgdb.STRING, pgdb.STRING)
@@ -1376,17 +2880,19 @@ class TestPgDb(dbapi20.DatabaseAPI20Test):
                              0 if maxsize is not None and maxsize < 2 else 4)
 
     def test_memory_leaks(self):
-        ids: set = set()
-        objs: list = []
-        add_ids = ids.update
+        # warm up first, so that objects created only on the first call
+        # (e.g. by a coverage tracer) are not counted as leaks
+        self.test_no_close()
+        ids: set[int] = set()  # must exist before the snapshot
         gc.collect()
-        objs[:] = gc.get_objects()
-        add_ids(id(obj) for obj in objs)
+        # use no Python function here that runs for the first time
+        ids.update(map(id, gc.get_objects()))
         self.test_no_close()
         gc.collect()
-        objs[:] = gc.get_objects()
-        objs[:] = [obj for obj in objs if id(obj) not in ids]
-        self.assertEqual(len(objs), 0)
+        # take the snapshot before the comprehension creates its closure
+        objs = gc.get_objects()
+        objs = [obj for obj in objs if id(obj) not in ids]
+        self.assertEqual(objs, [])
 
     def test_cve_2018_1058(self):
         # internal queries should use qualified table and operator names,

@@ -255,10 +255,10 @@ class WorkloadConfig(ModelBase):
     priority: Optional[int] = field(
         default=None,
         metadata={
-            "docstring": "Scheduling priority for the Global Resource Scheduler. An integer in "
+            "docstring": "Scheduling priority for the Anyscale scheduler. An integer in "
             f"the range [{SCHEDULING_PRIORITY_MIN}, {SCHEDULING_PRIORITY_MAX}] inclusive; leave "
             "unset (None) for no priority. Distinct from a job queue's per-job 'priority' "
-            "(`job_queue_config.priority`)."
+            "(`job_queue_config.priority`). Services ignore this field."
         },
     )
 

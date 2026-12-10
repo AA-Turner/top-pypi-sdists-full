@@ -7,8 +7,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::{Bound, Py, PyAny, PyAnyMethods, PyResult, Python};
 use pyo3::types::{PyCFunction, PyDict, PyDictMethods, PyTuple};
 use pyo3::{IntoPyObjectExt, pyfunction};
+use sqlbuild_analysis::resource_diagnostics::main::limits_comment_length::limits_comment_length;
 use sqlbuild_attachments::audits::constants::BUILTIN_AUDITS;
 use sqlbuild_host::entries::models::{ExecutorHost, FacadeHost, UserCodeHost};
+use sqlbuild_python_front::contracts::main::resolve_effective_adapter_name::resolve_effective_adapter_name;
 use sqlbuild_rules::lint_text::constants::{DEFAULT_LINE_WIDTH, DEFAULT_MAX_DESCRIPTION_LINES};
 use sqlbuild_rules::lint_text::main::resolve_format_settings::resolve_format_settings;
 use sqlbuild_rules::lint_text::models::FormatSettings;
@@ -37,6 +39,7 @@ use sqlbuild_python_project::compiled_project::models::ScenarioRow;
 use sqlbuild_python_project::compiled_project::models::TestBlockRow;
 use sqlbuild_python_project::compiled_project::models::TestFileRow;
 use sqlbuild_python_project::compiled_project::types::LoaderRow;
+use sqlbuild_python_project::compiled_project::types::RunContext;
 use sqlbuild_python_project::compiled_project::types::SourceRow;
 use sqlbuild_python_project::compiled_project::types::TestCaseRow;
 use sqlbuild_python_project::sql_test_glue::constants::SQL_TEST_CTE_SCAN_ALGORITHM;
@@ -161,6 +164,7 @@ pub(crate) fn attach_resources<'py>(
                 "discovered_inputs",
                 "native_project",
                 "settings",
+                "run",
                 "no_sql_validation",
                 "python_functions_inherit_default_namespace",
             ],
@@ -175,6 +179,7 @@ pub(crate) fn attach_resources<'py>(
         Bound<'py, PyAny>,
         String,
     ) = arguments.value("settings")?.extract()?;
+    let run: RunContext = arguments.value("run")?.extract()?;
     let no_sql_validation: bool = arguments.flag("no_sql_validation")?;
     let python_functions_inherit_default_namespace: bool =
         arguments.flag("python_functions_inherit_default_namespace")?;
@@ -209,6 +214,7 @@ pub(crate) fn attach_resources<'py>(
                 either(&defaults, ("function_schema", "schema"))?,
             ),
             target: target_namespace(&target_config)?,
+            run,
             inherit: python_functions_inherit_default_namespace,
             kind: function_kind.unbind(),
             dataframe: native_field(&defaults, "function_dataframe")?.extract()?,
@@ -579,6 +585,7 @@ pub(crate) fn diagnostic_settings<'py>(
     settings.set_item("sql_hooks", hooks)?;
     settings.set_item("loaders", loader_rows(discovered)?)?;
     settings.set_item("description_limit", description_limit(discovered)?)?;
+    settings.set_item("comment_adapter", comment_adapter(discovered)?)?;
     settings.set_item(
         "python_resources",
         call_with(
@@ -590,6 +597,30 @@ pub(crate) fn diagnostic_settings<'py>(
         )?,
     )?;
     Ok(settings)
+}
+
+/// The project's adapter when builds write descriptions as warehouse comments it limits in length, else `None`.
+fn comment_adapter<'py>(discovered: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let project_config: Bound<'py, PyAny> = native_field(discovered, "project_config")?;
+    let writes: bool = native_field(
+        &native_field(&project_config, "settings")?,
+        "warehouse_comments",
+    )?
+    .is_truthy()?;
+    if !writes {
+        return Ok(discovered.py().None().into_bound(discovered.py()));
+    }
+    let adapter: Bound<'py, PyAny> = resolve_effective_adapter_name(
+        &project_config,
+        &native_field(discovered, "local_config")?,
+    )?;
+    if adapter
+        .extract::<Option<String>>()?
+        .is_some_and(|name| limits_comment_length(&name))
+    {
+        return Ok(adapter);
+    }
+    Ok(discovered.py().None().into_bound(discovered.py()))
 }
 
 /// The project's `max_description_lines` and `line_width` as `sqb format` resolves them, else the defaults.

@@ -189,6 +189,13 @@ class PluginContextDefinition(ProtocolModel):
     capabilities: HarnessCapabilitySet = Field(default_factory=HarnessCapabilitySet)
 
 
+def catalog_skills(
+    skills: list[SkillDefinition], plugins: list[PluginContextDefinition]
+) -> list[SkillDefinition]:
+    """Every skill Core gets and the fingerprint covers: the agent's, then each plugin's."""
+    return [*skills, *(skill for plugin in plugins for skill in plugin.capabilities.skills)]
+
+
 class DisabledRuntimeToolFeature(ProtocolModel):
     mode: Literal["disabled"] = "disabled"
 
@@ -632,7 +639,7 @@ class HarnessConfig(ProtocolModel):
         tool_groups = [
             group for capabilities in capability_sets for group in capabilities.tool_groups
         ]
-        skills = [skill for capabilities in capability_sets for skill in capabilities.skills]
+        skills = catalog_skills(self.capabilities.skills, self.plugins)
         _reject_duplicates("tool group name", [group.name for group in tool_groups])
         direct_names = [
             tool.direct_name or tool.name
@@ -2184,6 +2191,11 @@ class ToolSucceededEvent(ProtocolModel):
     action_id: str
     call_id: str
     result: ToolSuccessResult
+    # How long the tool ran, measured where it ran. When absent, Core uses its own step time.
+    # Core reads it as a u64.
+    duration_ms: Annotated[int, Field(ge=0, le=2**64 - 1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ToolFailedEvent(ProtocolModel):
@@ -2191,6 +2203,11 @@ class ToolFailedEvent(ProtocolModel):
     action_id: str
     call_id: str
     result: ToolFailureResult
+    # How long the tool ran, measured where it ran. When absent, Core uses its own step time.
+    # Core reads it as a u64.
+    duration_ms: Annotated[int, Field(ge=0, le=2**64 - 1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class FilesystemWriteResult(ProtocolModel):

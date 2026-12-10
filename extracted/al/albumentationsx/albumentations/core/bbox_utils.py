@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from albumentations.augmentations.utils import handle_empty_array
 from albumentations.core.type_definitions import MONO_CHANNEL_DIMENSIONS, NUM_BBOXES_COLUMNS_IN_ALBUMENTATIONS
 
-from .utils import DataProcessor, Params
+from .utils import DataProcessor, Params, name_renamed_parameter
 
 __all__ = [
     "BboxParams",
@@ -28,12 +28,16 @@ __all__ = [
     "denormalize_bboxes",
     "filter_bboxes",
     "normalize_bboxes",
+    "obb_corner_extents",
+    "obb_polygons_reach_image",
     "obb_to_polygons",
     "polygons_to_obb",
     "union_of_bboxes",
 ]
 
 BBOX_OBB_MIN_COLUMNS = 5
+# Normalized overshoot that float32 coordinates and trigonometry can add to a corner lying exactly on the image edge.
+_OBB_EDGE_TOLERANCE = 1e-6
 
 
 class BboxParams(Params):
@@ -61,7 +65,16 @@ class BboxParams(Params):
             this value will be removed. Default: 0.0.
 
         min_visibility (float): Minimum fraction of area for a bounding box to remain this box in the result.
-            Should be in [0.0, 1.0] range. Default: 0.0.
+            Should be in [0.0, 1.0] range. Default: 0.0. The fraction is the clipped area divided by the area of the box
+            as it entered the current filtering step, so it can drop below 1 only with `clip_after_transform=True`.
+            With clipping and `check_each_transform=True`, each step measures against the box already clipped by
+            earlier steps, so across several cropping or affine transforms the fractions multiply and the visible part
+            of the original box can end below `min_visibility`. `check_each_transform=False` filters once at the end
+            against the transformed, unclipped box, which for chained crops is the visible fraction of the original
+            box. Without clipping the box passes this test, though `min_area`, `min_width`, `min_height` and transforms
+            that filter boxes themselves, such as `MaskDropout`, can still remove it. The fraction is the visible share
+            only for horizontal boxes: a clipped oriented box is measured by its axis-aligned wrapper, so its ratio can
+            differ from the visible share of the polygon and even exceed 1.
 
         min_width (float): Minimum width of a bounding box in pixels or normalized units. Bounding boxes with width
             less than this value will be removed. Default: 0.0.
@@ -173,6 +186,7 @@ class BboxParams(Params):
         # Other
         check_each_transform: bool
 
+    @name_renamed_parameter({"format": "coord_format"})
     def __init__(
         self,
         coord_format: Literal["coco", "pascal_voc", "albumentations", "yolo", "cxcywh"],
@@ -497,10 +511,15 @@ class BboxProcessor(DataProcessor[BboxParams]):
                 )
 
             if self.params.clip_bboxes_on_input and converted_data.size > 0:
-                # Canonical input is caller-owned. Clipping is the first operation that
-                # writes coordinates, so take one working copy only for this opt-in path.
-                converted_data = converted_data.copy()
-                np.clip(converted_data[:, :4], 0, 1, out=converted_data[:, :4])
+                if self.params.bbox_type == "obb":
+                    # The stored coordinates of an OBB describe it before rotation; clip its rotated corners.
+                    # This returns a new array only when a corner is outside.
+                    converted_data = clip_bboxes_geometry(converted_data, shape_2d, "obb")
+                else:
+                    # Canonical input is caller-owned. Clipping is the first operation that
+                    # writes coordinates, so take one working copy only for this opt-in path.
+                    converted_data = converted_data.copy()
+                    np.clip(converted_data[:, :4], 0, 1, out=converted_data[:, :4])
 
             # Then filter invalid boxes if requested
             if self.params.filter_invalid_bboxes:
@@ -539,7 +558,7 @@ class BboxProcessor(DataProcessor[BboxParams]):
         """
         # Skip validation if clip_after_transform=False (boxes may be outside [0, 1])
         if self.params.clip_after_transform:
-            check_bboxes(data)
+            check_bboxes(data, shape[:2], self.params.bbox_type)
 
     def convert_from_albumentations(
         self,
@@ -603,7 +622,7 @@ class BboxProcessor(DataProcessor[BboxParams]):
                 min_height=0,
                 clip_after_transform=True,
             )
-            check_bboxes(data_np)
+            check_bboxes(data_np, shape_2d, self.params.bbox_type)
             return data_np
 
         return convert_bboxes_to_albumentations(
@@ -850,7 +869,8 @@ def convert_bboxes_to_albumentations(
         converted_bboxes[:, 2] = bboxes[:, 0] + bboxes[:, 2]  # x_max
         converted_bboxes[:, 3] = bboxes[:, 1] + bboxes[:, 3]  # y_max
     elif source_format == "yolo":
-        if check_validity and np.any((bboxes[:, :4] <= 0) | (bboxes[:, :4] > 1)):
+        # The unrotated width or height of an OBB inside the image can exceed the image side.
+        if check_validity and bbox_type == "hbb" and np.any((bboxes[:, :4] <= 0) | (bboxes[:, :4] > 1)):
             raise ValueError(f"In YOLO format all coordinates must be float and in range (0, 1], got {bboxes}")
         w_half, h_half = bboxes[:, 2] / 2, bboxes[:, 3] / 2
         converted_bboxes[:, 0] = bboxes[:, 0] - w_half
@@ -892,7 +912,7 @@ def convert_bboxes_to_albumentations(
         converted_bboxes[:, :4] = normalize_bboxes(converted_bboxes[:, :4], shape)
 
     if check_validity:
-        check_bboxes(converted_bboxes)
+        check_bboxes(converted_bboxes, shape, bbox_type)
 
     return converted_bboxes
 
@@ -929,7 +949,7 @@ def convert_bboxes_from_albumentations(
         )
 
     if check_validity:
-        check_bboxes(bboxes)
+        check_bboxes(bboxes, shape, bbox_type)
 
     converted_bboxes = np.zeros_like(bboxes)
     converted_bboxes[:, 4:] = bboxes[:, 4:]  # Preserve additional columns
@@ -958,13 +978,66 @@ def convert_bboxes_from_albumentations(
     return converted_bboxes
 
 
+def obb_corner_extents(bboxes: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Return normalized (x_min, y_min, x_max, y_max) of the rotated corners of normalized OBBs. Rotation does not
+    commute with the unequal x and y normalization, so the extents are taken in pixels.
+    """
+    height, width = shape[:2]
+    scale = (width, height, width, height)
+    pixels = bboxes[:, :4] * np.array(scale, dtype=float)
+    centers = (pixels[:, 2:] + pixels[:, :2]) * 0.5
+    halves = np.abs(pixels[:, 2:] - pixels[:, :2]) * 0.5
+    angles = np.deg2rad(bboxes[:, 4:5], dtype=float)
+    # Half extents of the four rotated corners, without materializing them.
+    radii = np.abs(np.cos(angles)) * halves + np.abs(np.sin(angles)) * halves[:, ::-1]
+    return np.concatenate((centers - radii, centers + radii), axis=1) / scale
+
+
+def obb_polygons_reach_image(bboxes: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Return which normalized OBBs have a rotated polygon that overlaps the image.
+
+    The corner extents of a rotated box can overlap the image although the polygon lies outside it, so the extent test
+    is refined with the separating axes of the box; the extents give the separating axes of the image.
+    """
+    height, width = shape[:2]
+    pixels = bboxes[:, :4].astype(np.float64) * np.array((width, height, width, height))
+    center_x, center_y = (pixels[:, 0] + pixels[:, 2]) * 0.5, (pixels[:, 1] + pixels[:, 3]) * 0.5
+    half_width, half_height = np.abs(pixels[:, 2] - pixels[:, 0]) * 0.5, np.abs(pixels[:, 3] - pixels[:, 1]) * 0.5
+    angles = np.deg2rad(-bboxes[:, 4].astype(np.float64))  # same convention as obb_to_polygons
+    cos_a, sin_a = np.cos(angles), np.sin(angles)
+    radius_x = np.abs(cos_a) * half_width + np.abs(sin_a) * half_height
+    radius_y = np.abs(sin_a) * half_width + np.abs(cos_a) * half_height
+    reaches = (
+        (center_x + radius_x > 0)
+        & (center_x - radius_x < width)
+        & (center_y + radius_y > 0)
+        & (center_y - radius_y < height)
+    )
+    # The image projected on a box axis (axis_x, axis_y) spans [low, high]; the box spans center +- half.
+    for axis_x, axis_y, half_extent in ((cos_a, -sin_a, half_width), (sin_a, cos_a, half_height)):
+        box_center = center_x * axis_x + center_y * axis_y
+        image_low = np.minimum(0, width * axis_x) + np.minimum(0, height * axis_y)
+        image_high = np.maximum(0, width * axis_x) + np.maximum(0, height * axis_y)
+        reaches &= (box_center + half_extent > image_low) & (box_center - half_extent < image_high)
+    return np.asarray(reaches)
+
+
 @handle_empty_array("bboxes")
-def check_bboxes(bboxes: np.ndarray) -> None:
+def check_bboxes(
+    bboxes: np.ndarray,
+    shape: tuple[int, int] | None = None,
+    bbox_type: Literal["hbb", "obb"] = "hbb",
+) -> None:
     """Validate normalized bboxes: coords in [0,1], x_max > x_min, y_max > y_min.
     Raises ValueError on first invalid; use when clip_after_transform is True.
 
+    The stored coordinates of an OBB describe it before rotation, so they may leave [0,1] while the box stays inside
+    the image. Such an OBB is valid when all of its rotated corners are inside.
+
     Args:
         bboxes (np.ndarray): A numpy array of bounding boxes with shape (num_bboxes, 4+).
+        shape (tuple[int, int] | None): Image shape (height, width), needed to rotate OBB corners. Default: None.
+        bbox_type (Literal['hbb', 'obb']): Bounding box type. Default: "hbb".
 
     Raises:
         ValueError: If any bounding box is invalid.
@@ -974,6 +1047,10 @@ def check_bboxes(bboxes: np.ndarray) -> None:
     valid_range = (coordinates >= 0) & (coordinates <= 1)
     if not np.all(valid_range):
         valid_range |= np.isclose(coordinates, 0) | np.isclose(coordinates, 1)
+        if bbox_type == "obb" and shape is not None and bboxes.shape[1] >= BBOX_OBB_MIN_COLUMNS:
+            extents = obb_corner_extents(bboxes, shape)
+            inside = np.maximum(-extents, extents - 1).max(axis=1) <= _OBB_EDGE_TOLERANCE
+            valid_range |= inside[:, None]
         if not np.all(valid_range):
             row, column = np.unravel_index(valid_range.argmin(), valid_range.shape)
             invalid_bbox = bboxes[row]
@@ -1015,12 +1092,15 @@ def clip_bboxes(bboxes: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
 
 @handle_empty_array("bboxes")
 def clip_bboxes_geometry(bboxes: np.ndarray, shape: tuple[int, int], bbox_type: Literal["hbb", "obb"]) -> np.ndarray:
-    """Clip bboxes to image bounds: HBB by coords, OBB by clipping corners and returning
-    axis-aligned wrap (angle=0). shape (H, W).
+    """Clip bboxes to image bounds: HBB by coords; an OBB crossing the edge becomes the axis-aligned
+    wrap (angle=0) of its clipped pixel corners. shape (H, W).
 
     This function provides geometry-aware clipping that works correctly for both HBB and OBB:
     - For HBB: clips (x_min, y_min, x_max, y_max) coordinates to [0, 1] (fast path)
-    - For OBB: clips all 4 rotated corners and returns axis-aligned wrapping box with angle=0
+    - For OBB: if any rotated corner is outside the image, clips the corners in pixel coordinates and returns
+      the axis-aligned wrapping box with angle=0. A box whose corners are all inside is returned unchanged.
+    - For OBB: a box whose rotated polygon misses the image, although its corner extents overlap a corner of it,
+      collapses to zero size, like an HBB beyond the edge, so that filtering removes it.
 
     Args:
         bboxes (np.ndarray): Array of bounding boxes in albumentations format (normalized).
@@ -1029,12 +1109,11 @@ def clip_bboxes_geometry(bboxes: np.ndarray, shape: tuple[int, int], bbox_type: 
         bbox_type (Literal['hbb', 'obb']): Either "hbb" or "obb".
 
     Returns:
-        np.ndarray: Clipped bounding boxes. For OBB, returns (N, 5+) with angle set to 0.
+        np.ndarray: Clipped bounding boxes. For OBB, returns (N, 5+); angle is 0 only for boxes that were clipped.
 
     Note:
         For HBB, this is equivalent to clip_bboxes() (fast coordinate clipping).
-        For OBB, clips the 4 rotated corners and returns the axis-aligned bounding box
-        that wraps them, with angle set to 0 since the result is axis-aligned.
+        For OBB, a corner touching the edge counts as inside despite floating-point rounding.
         cv2.minAreaRect is NOT used for clipping - only for actual rotations.
 
     Examples:
@@ -1043,7 +1122,7 @@ def clip_bboxes_geometry(bboxes: np.ndarray, shape: tuple[int, int], bbox_type: 
         >>> clipped = clip_bboxes_geometry(hbb, (100, 100), "hbb")
         >>> # Result: [[0.2, 0.3, 1.0, 0.8]]
 
-        >>> # OBB - clips corners and returns wrapping HBB with angle=0
+        >>> # OBB crossing the edge - clips corners and returns wrapping HBB with angle=0
         >>> obb = np.array([[0.2, 0.3, 1.2, 0.8, 45.0]])  # rotated 45 degrees
         >>> clipped = clip_bboxes_geometry(obb, (100, 100), "obb")
         >>> # Result: [[x_min, y_min, x_max, y_max, 0.0]] - angle reset to 0
@@ -1053,34 +1132,27 @@ def clip_bboxes_geometry(bboxes: np.ndarray, shape: tuple[int, int], bbox_type: 
         # HBB fast path - just clip coordinates (current behavior)
         return clip_bboxes(bboxes, shape)
 
-    # OBB path - clip corners and return wrapping HBB with angle=0
-    polygons = obb_to_polygons(bboxes)  # Shape: (N, 4, 2) in normalized coords
+    extents = obb_corner_extents(bboxes, shape)
+    # The extents use absolute side lengths, so a row with a reversed or empty side would turn into a valid box.
+    # Such a row is left for the filter or the bounds check to reject.
+    positive_size = (bboxes[:, 2] > bboxes[:, 0]) & (bboxes[:, 3] > bboxes[:, 1])
+    outside = (np.maximum(-extents, extents - 1).max(axis=1) > _OBB_EDGE_TOLERANCE) & positive_size
 
-    needs_clipping = (polygons < 0) | (polygons > 1)
-    needs_clipping_per_bbox = needs_clipping.any(axis=(1, 2))  # Shape: (N,)
-
-    # If no bboxes need clipping, return original
-    if not needs_clipping_per_bbox.any():
+    if not outside.any():
         return bboxes
 
-    # Clip corners
-    polygons_clipped = np.clip(polygons, 0, 1)
-
-    # Build result array
     result = bboxes.copy()
-
-    # Only process bboxes that needed clipping
-    for i in np.where(needs_clipping_per_bbox)[0]:
-        # Find axis-aligned bounding box for clipped polygon
-        x_min = polygons_clipped[i, :, 0].min()
-        y_min = polygons_clipped[i, :, 1].min()
-        x_max = polygons_clipped[i, :, 0].max()
-        y_max = polygons_clipped[i, :, 1].max()
-
-        # Update with angle=0 (now axis-aligned after clipping)
-        result[i, :4] = [x_min, y_min, x_max, y_max]
-        result[i, 4] = 0.0
-
+    result[outside, :4] = extents[outside].clip(0, 1)
+    result[outside, 4] = 0.0
+    # A polygon that misses the image has nothing to clip to; like an HBB beyond the edge it collapses to zero size.
+    # Only a box whose extents cross an x edge and a y edge can miss the image there: the polygon touches every side of
+    # its extents, so with one axis inside the image it always reaches it.
+    x_min, y_min, x_max, y_max = extents.T
+    corner = outside & ((x_min < 0) | (x_max > 1)) & ((y_min < 0) | (y_max > 1))
+    if corner.any():
+        misses = corner.copy()
+        misses[corner] = ~obb_polygons_reach_image(bboxes[corner], shape)
+        result[misses, 2:4] = result[misses, :2]
     return result
 
 

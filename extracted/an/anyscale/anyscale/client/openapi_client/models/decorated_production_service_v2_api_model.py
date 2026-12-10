@@ -57,7 +57,8 @@ class DecoratedProductionServiceV2APIModel(object):
         'creator': 'MiniUser',
         'is_multi_version': 'bool',
         'error_message': 'str',
-        'kuberay_source': 'WorkloadSource'
+        'kuberay_source': 'WorkloadSource',
+        'has_verified_submitter': 'bool'
     }
 
     attribute_map = {
@@ -85,10 +86,11 @@ class DecoratedProductionServiceV2APIModel(object):
         'creator': 'creator',
         'is_multi_version': 'is_multi_version',
         'error_message': 'error_message',
-        'kuberay_source': 'kuberay_source'
+        'kuberay_source': 'kuberay_source',
+        'has_verified_submitter': 'has_verified_submitter'
     }
 
-    def __init__(self, id=None, name=None, description=None, project_id=None, cloud_id=None, creator_id=None, created_at=None, hostname=None, current_state=None, goal_state=None, auth_token=None, secondary_auth_token=None, auto_rollout_enabled=None, versions=None, primary_version=None, canary_version=None, service_observability_urls=None, base_url=None, ended_at=None, service_status_checklist=None, traffic_distribution=None, creator=None, is_multi_version=None, error_message=None, kuberay_source=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, id=None, name=None, description=None, project_id=None, cloud_id=None, creator_id=None, created_at=None, hostname=None, current_state=None, goal_state=None, auth_token=None, secondary_auth_token=None, auto_rollout_enabled=None, versions=None, primary_version=None, canary_version=None, service_observability_urls=None, base_url=None, ended_at=None, service_status_checklist=None, traffic_distribution=None, creator=None, is_multi_version=None, error_message=None, kuberay_source=None, has_verified_submitter=False, local_vars_configuration=None):  # noqa: E501
         """DecoratedProductionServiceV2APIModel - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -119,6 +121,7 @@ class DecoratedProductionServiceV2APIModel(object):
         self._is_multi_version = None
         self._error_message = None
         self._kuberay_source = None
+        self._has_verified_submitter = None
         self.discriminator = None
 
         self.id = id
@@ -155,6 +158,8 @@ class DecoratedProductionServiceV2APIModel(object):
             self.error_message = error_message
         if kuberay_source is not None:
             self.kuberay_source = kuberay_source
+        if has_verified_submitter is not None:
+            self.has_verified_submitter = has_verified_submitter
 
     @property
     def id(self):
@@ -762,6 +767,29 @@ class DecoratedProductionServiceV2APIModel(object):
         """
 
         self._kuberay_source = kuberay_source
+
+    @property
+    def has_verified_submitter(self):
+        """Gets the has_verified_submitter of this DecoratedProductionServiceV2APIModel.  # noqa: E501
+
+        Whether this imported service's creator is the Anyscale user its RayService named as the submitter. Always false for a service deployed through Anyscale.  # noqa: E501
+
+        :return: The has_verified_submitter of this DecoratedProductionServiceV2APIModel.  # noqa: E501
+        :rtype: bool
+        """
+        return self._has_verified_submitter
+
+    @has_verified_submitter.setter
+    def has_verified_submitter(self, has_verified_submitter):
+        """Sets the has_verified_submitter of this DecoratedProductionServiceV2APIModel.
+
+        Whether this imported service's creator is the Anyscale user its RayService named as the submitter. Always false for a service deployed through Anyscale.  # noqa: E501
+
+        :param has_verified_submitter: The has_verified_submitter of this DecoratedProductionServiceV2APIModel.  # noqa: E501
+        :type: bool
+        """
+
+        self._has_verified_submitter = has_verified_submitter
 
     def to_dict(self):
         """Returns the model properties as a dict"""

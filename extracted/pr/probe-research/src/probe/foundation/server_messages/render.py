@@ -9,14 +9,15 @@ from dataclasses import dataclass
 from probe.foundation.request_identity.surface import Surface
 
 from .server_messages import Action, ServerMessage
+from probe.foundation.agent_command import AGENT_COMMAND
 
 #: How a script's own environment updates the SDK.
 UPGRADE_COMMAND = "pip install -U probe-research"
 #: How the CLI and its MCP server update, from the chat (`probe.sdk.session_marker.UPDATE_HINT`; a test
 #: pins the two).
-UPDATE_HINT = "run `npx -y probe-research update --json`"
+UPDATE_HINT = f"run `{AGENT_COMMAND} update --json`"
 #: How a broken install is put back, from the chat (already-set-up.md's Reinstall or repair).
-REPAIR_COMMAND = "npx -y probe-research repair --json"
+REPAIR_COMMAND = f"{AGENT_COMMAND} repair --json"
 #: Where a person writes to Probe.
 SUPPORT_ADDRESS = "support@prbe.ai"
 

@@ -8,6 +8,7 @@ from pathlib import PurePath
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from spawnllm import LabelAnswer
 
 from captain_hook import Allow, Block, Warn
 from captain_hook.bindings import Resolved
@@ -73,6 +74,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
     own_lane,
     owner_lift,
     pid_verdict,
+    prints_uid,
     probe,
     process_class,
     programs,
@@ -83,6 +85,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
     shell_scripts,
     spell,
     still_settled,
+    substituted_into,
     tool_outputs,
     unresolvable,
     worktree_terminals,
@@ -90,6 +93,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
 from captain_hook.command_schemas import KILL, LAUNCHCTL, ORCA, PMSET, RENICE, SOFTWAREUPDATE, TMUX
 from captain_hook.guard_literal import QUOTING_CHARS
 from captain_hook.tickets import Deny, Proposal, Reach, Ticket
+from captain_hook.tickets.context import said_evidence
 from captain_hook.util.proc import ProcessRow
 
 if TYPE_CHECKING:
@@ -273,6 +277,7 @@ LAUNCHD_ALONE = "Run it alone on its line, piped at most, for an owner lift to a
 LAUNCHD_ORDER = "Inspect it with `launchctl print`, or name it in a cc-notes answer quoting the owner verbatim."
 GUI_DOMAIN = f"gui/{os.getuid()}"
 LAUNCHD_LITERAL_LABEL = re.compile(r"[\w.-]+")
+LAUNCHD_UID_DOMAINS = frozenset({"gui/$(id -u)", "gui/$UID", "gui/${UID}"})
 LAUNCHD_BOOTOUT_FORM = (
     f"Only `launchctl bootout {GUI_DOMAIN}/<label>`, alone on its line, of a job that hosts no session can be lifted."
 )
@@ -290,7 +295,14 @@ ORCA_ORDER = (
 ORCA_PROMPT = f"It seems things aren’t really merging what’s up with that? {ORCA_ORDER}"
 ORCA_RULING_BODY = 'Terminal 5:02 PM Nov 6: "{order}". The Orca app server is launch agent com.yasyf.orca-serve.'
 ORCA_RULING = inline_ruling(ORCA_RULING_BODY.format(order=ORCA_ORDER), written=ORDER_SAID + timedelta(minutes=2))
-ORCA_ALLOWS = {"allow": True, "relied_on": [ORCA_ORDER]}
+
+
+def jev_allows(item: str) -> dict[str, LabelAnswer]:
+    return {"permits": LabelAnswer(item, {item: 0.95}, 0.9)}
+
+
+JEV_REFUSES = {"permits": LabelAnswer("none", {"none": 0.95}, 0.9)}
+ORCA_ALLOWS = jev_allows(f"order:0207568:{said_evidence(ORCA_PROMPT, ORDER_SAID, 'prompt').id.partition(':')[2]}")
 DESK_LR = "/Users/dev/.claude/long-running/current/bin/lr"
 BK_DESK = "com.long-running.durable-agents-rebuild.bk"
 SUPERVISOR_DESK = "com.long-running.durable-agents-rebuild.supervisor"
@@ -360,7 +372,7 @@ LAUNCHD_JOBS = {
     f"ccn answer search {PORT_GAP}": inline_ruling(STOP_RULING),
     f"ccn answer search {ORCA_SERVE}": inline_ruling(RESTART_RULING),
 }
-RULING_ALLOWS = {"allow": True, "relied_on": ["ccn:0207568"]}
+RULING_ALLOWS = jev_allows("ccn:0207568")
 DESK_RULING = "Owner: end this drive's own desk-runner.py for a version restart."
 DESK_COMMANDS = {
     **INLINE_COMMANDS,
@@ -380,13 +392,13 @@ CODEX_COMMANDS = {
     "ccn answer search codex": inline_ruling(CODEX_RULING, tags=KILL_RULING_TAGS),
     "ccn answer search claude": inline_ruling(CODEX_RULING, tags=KILL_RULING_TAGS),
 }
-CODEX_ALLOW = {"allow": True, "relied_on": ["ccn:0207568"]}
+CODEX_ALLOW = jev_allows("ccn:0207568")
 BOTH_PIDS = "Two old dashboard servers (pids 18300, 18301) poll GitHub for nothing."
 ONE_PID = "The old dashboard server (pid 18300) polls GitHub for nothing."
-OWNER_KILL = {"allow": True, "relied_on": ["ask:toolu_askuserquestion#0"]}
+OWNER_KILL = jev_allows("ask:toolu_askuserquestion#0")
 AGENT_CLOSE = "orca terminal close --terminal term_agent --json"
 SETTLED_COMMANDS = {**INLINE_COMMANDS, **inline_class_rulings(), **inline_run("term_root")}
-CLASS_ALLOW = {"allow": True, "relied_on": ["ccn:c9b27c1"]}
+CLASS_ALLOW = jev_allows("ccn:c9b27c1")
 settling = partial(guarded, env={"ORCA_TERMINAL_HANDLE": "term_root"})
 ORCA_GC = "orca-reclaim.py"
 STOPPED = "ctx_a0f447e7e42c"
@@ -418,7 +430,7 @@ ordered = partial(
     guarded,
     transcript=order_transcript(ORCA_PROMPT),
     commands={**INLINE_COMMANDS, "ccn answer search com.yasyf.orca-serve": ORCA_RULING},
-    llm=ORCA_ALLOWS,
+    decide=ORCA_ALLOWS,
 )
 
 
@@ -633,30 +645,30 @@ def kill_verdict(call: Call, facts: Facts, evt: ToolRewriteEvent) -> str | Ungra
         ): Block(pattern="an agent session"),
         guarded(command="kill 18300 18301", session_id=INLINE_SESSION): Block(pattern="ownership of pid 18300"),
         guarded(
-            command="kill 18300 18301", session_id=INLINE_SESSION, transcript=inline_ask(BOTH_PIDS), llm=OWNER_KILL
+            command="kill 18300 18301", session_id=INLINE_SESSION, transcript=inline_ask(BOTH_PIDS), decide=OWNER_KILL
         ): Allow(),
         guarded(
-            command="kill 18300 18301", session_id=INLINE_SESSION, transcript=inline_ask(ONE_PID), llm=OWNER_KILL
+            command="kill 18300 18301", session_id=INLINE_SESSION, transcript=inline_ask(ONE_PID), decide=OWNER_KILL
         ): Block(pattern="ownership of pid 18301"),
         guarded(
             command="kill 18300",
             session_id=INLINE_SESSION,
             transcript=inline_ask(BOTH_PIDS, pick="Leave them"),
-            llm={"allow": False, "refusal": "The owner picked Leave them."},
+            decide=JEV_REFUSES,
         ): Block(pattern="ownership of pid 18300"),
-        guarded(command="kill 20000", commands=CODEX_COMMANDS, llm=CODEX_ALLOW): Allow(),
+        guarded(command="kill 20000", commands=CODEX_COMMANDS, decide=CODEX_ALLOW): Allow(),
         guarded(
             command="kill 20000",
             commands=CODEX_COMMANDS,
-            llm={"allow": False, "refusal": "The ruling names other pids."},
+            decide=JEV_REFUSES,
         ): Block(pattern="pid 20000 .* is an agent session"),
         guarded(command="kill 20000", commands={**INLINE_COMMANDS, "ps -A -ww -o": CODEX_TABLE}): Block(
             pattern="pid 20000 .* is an agent session"
         ),
-        guarded(command="kill 21000", commands=CODEX_COMMANDS, llm=CODEX_ALLOW): Block(
+        guarded(command="kill 21000", commands=CODEX_COMMANDS, decide=CODEX_ALLOW): Block(
             pattern="pid 21000 .* is an agent session"
         ),
-        guarded(command="kill 21001", commands=CODEX_COMMANDS, llm=CODEX_ALLOW): Block(
+        guarded(command="kill 21001", commands=CODEX_COMMANDS, decide=CODEX_ALLOW): Block(
             pattern="pid 21001 .* is an agent session"
         ),
         guarded(command="kill -0 14575"): Allow(),
@@ -1278,7 +1290,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
         settling(
             command=AGENT_CLOSE,
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Allow(),
         settling(
             command=AGENT_CLOSE,
@@ -1286,7 +1298,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
                 **SETTLED_COMMANDS,
                 "orca orchestration worker-list": inline_worker("term_agent", "failed", "agent_readiness"),
             },
-            llm={"allow": True, "relied_on": ["ccn:6190a4a"]},
+            decide=jev_allows("ccn:6190a4a"),
         ): Allow(),
         settling(
             command=AGENT_CLOSE,
@@ -1294,7 +1306,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
                 **SETTLED_COMMANDS,
                 "orca orchestration worker-list": inline_worker("term_agent", "dispatched", "input_accepted"),
             },
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="where pid 16002"),
         settling(
             command=AGENT_CLOSE,
@@ -1303,7 +1315,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
                 "orca orchestration worker-list": inline_worker("term_agent", "completed"),
                 "orca terminal read": INLINE_BUSY,
             },
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="where pid 16002"),
         settling(
             command=AGENT_CLOSE,
@@ -1312,33 +1324,34 @@ def orca_vm_run_flag(call: Call) -> str | None:
                 **inline_class_rulings(written=INLINE_STARTED + timedelta(hours=1)),
                 "orca orchestration worker-list": inline_worker("term_agent", "completed"),
             },
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="under a standing owner decision"),
         settling(
             command=AGENT_CLOSE,
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
+            decide=JEV_REFUSES,
         ): Block(pattern="under a standing owner decision"),
         settling(
             command="for t in term_agent; do orca terminal close --terminal $t; done",
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="leave ending them to the owner"),
         settling(
             command=AGENT_CLOSE,
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
             env={"ORCA_TERMINAL_HANDLE": "term_lane"},
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="where pid 16002"),
         settling(
             command=AGENT_CLOSE,
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
             agent_id="sibling-lane",
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="where pid 16002"),
         guarded(
             command=AGENT_CLOSE,
             commands={**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker("term_agent", "completed")},
-            llm=CLASS_ALLOW,
+            decide=CLASS_ALLOW,
         ): Block(pattern="where pid 16002"),
         settling(
             command=f"orca orchestration worker-stop --dispatch {STOPPED} --json",
@@ -1431,13 +1444,13 @@ def orca_vm_run_flag(call: Call) -> str | None:
             command="orca worktree rm --worktree id:wt_busy --json",
             commands={**INLINE_COMMANDS, **inline_listing("id:wt_busy", "term_agent")},
             transcript=inline_ask("Remove worktree id:wt_busy and its finished Codex lane."),
-            llm=OWNER_KILL,
+            decide=OWNER_KILL,
         ): Allow(),
         guarded(
             command="orca worktree rm --worktree id:wt_busy --json",
             commands={**INLINE_COMMANDS, **inline_listing("id:wt_busy", "term_agent")},
             transcript=inline_ask("Remove worktree id:wt_other and its finished Codex lane."),
-            llm=OWNER_KILL,
+            decide=OWNER_KILL,
         ): Block(pattern="the 1 terminal Orca lists in it"),
         guarded(
             command="orca worktree rm --pairing-code x --worktree id:wt_empty",
@@ -1810,6 +1823,29 @@ def launchd_label(target: str) -> str | None:
             return None
 
 
+def uid_target(call: Call, arguments: Arguments, scan: Scan) -> str | None:
+    """The target `gui/$(id -u)/<label>`, `gui/$UID/<label>` or `gui/${UID}/<label>` names, in this user's domain.
+
+    ``None`` unless that is the call's one target and its only run-time part: every other word is literal and every
+    command substituted into the call is ``id -u``.
+    """
+    match arguments.words.get("targets", ()):
+        case (word,):
+            domain, _, label = word.raw.rpartition("/")
+        case _:
+            return None
+    if domain not in LAUNCHD_UID_DOMAINS or LAUNCHD_LITERAL_LABEL.fullmatch(label) is None:
+        return None
+    if (
+        call.wrappers
+        or any(other is call for other in scan.respelled)
+        or any(each.value is None or each.expandable for each in call.command.words if each.raw != word.raw)
+        or any(substituted_into(other, call) and not prints_uid(other, call) for other in scan.calls)
+    ):
+        return None
+    return f"{GUI_DOMAIN}/{label}"
+
+
 def literal_service(call: Call, arguments: Arguments, scan: Scan) -> tuple[str, str] | None:
     words = arguments.words.get("targets", ())
     targets = arguments.values.get("targets", ())
@@ -1818,6 +1854,8 @@ def literal_service(call: Call, arguments: Arguments, scan: Scan) -> tuple[str, 
             pass
         case _:
             return None
+    if verb != "kill" and (resolved := uid_target(call, arguments, scan)) is not None:
+        return verb, resolved
     if (
         call.substituted
         or call.wrappers
@@ -1960,38 +1998,50 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
         guarded(
             command="launchctl kickstart -k system/com.example.orca-serve",
             commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
-            llm=RULING_ALLOWS,
+            decide=RULING_ALLOWS,
+        ): Allow(),
+        guarded(
+            command="launchctl kickstart -k gui/$UID/com.example.orca-serve",
+            commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
+            decide=RULING_ALLOWS,
         ): Allow(),
         guarded(
             command="launchctl kickstart -k system/com.example.orca-serve",
             commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
-            llm={"allow": False, "refusal": "The ruling asks for no restart."},
+            decide=JEV_REFUSES,
         ): Block(pattern="name it in a cc-notes answer quoting the owner verbatim"),
         guarded(
-            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS
+            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
         ): Allow(),
         guarded(
-            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING} | tail -1", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS
+            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING} | tail -1",
+            commands=LAUNCHD_JOBS,
+            decide=RULING_ALLOWS,
         ): Allow(),
         guarded(
             command=f"launchctl bootout {GUI_DOMAIN}/{PORT_GAP}",
             commands=LAUNCHD_JOBS,
-            llm={"allow": False, "refusal": "The ruling keeps port-gap loaded on purpose."},
+            decide=JEV_REFUSES,
         ): Block(pattern=f"`{PORT_GAP}`, which may host sessions. Inspect it with `launchctl print`, or name it"),
         guarded(
-            command=f"launchctl bootout {GUI_DOMAIN}/{ORCA_SERVE}", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS
+            command=f"launchctl bootout {GUI_DOMAIN}/{ORCA_SERVE}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
         ): Block(pattern="shows a session host or no job, so only the owner may unload it"),
         guarded(
-            command=f"launchctl kickstart -k {GUI_DOMAIN}/{ORCA_SERVE}", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS
+            command=f"launchctl kickstart -k {GUI_DOMAIN}/{ORCA_SERVE}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
         ): Allow(),
-        guarded(command=f"launchctl bootout gui/$(id -u)/{PORT_MOVING}", commands=LAUNCHD_JOBS): Block(
+        guarded(
+            command=f"launchctl bootout gui/$(id -u)/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
+        ): Allow(),
+        guarded(command=f"launchctl bootout gui/$(whoami)/{PORT_MOVING}", commands=LAUNCHD_JOBS): Block(
             pattern=re.escape(f"Spell it `launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}`, alone on its line")
         ),
-        guarded(command=f"launchctl bootout user/501/{PORT_MOVING}", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS): Block(
-            pattern=re.escape(f"Only `launchctl bootout {GUI_DOMAIN}/<label>`")
-        ),
         guarded(
-            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}; echo done", commands=LAUNCHD_JOBS, llm=RULING_ALLOWS
+            command=f"launchctl bootout user/501/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
+        ): Block(pattern=re.escape(f"Only `launchctl bootout {GUI_DOMAIN}/<label>`")),
+        guarded(
+            command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}; echo done",
+            commands=LAUNCHD_JOBS,
+            decide=RULING_ALLOWS,
         ): Block(pattern="alone on its line"),
         guarded(
             command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}",
@@ -2001,7 +2051,7 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
                     UNLOAD_RULING, written=INLINE_STARTED + timedelta(minutes=5)
                 ),
             },
-            llm=RULING_ALLOWS,
+            decide=RULING_ALLOWS,
         ): Block(pattern="name it in a cc-notes answer quoting the owner verbatim"),
         ordered(command="launchctl kickstart -k gui/501/com.yasyf.orca-serve"): Allow(),
         ordered(
@@ -2045,12 +2095,12 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
         guarded(
             command="launchctl kill SIGTERM gui/501/com.example.orca-serve",
             commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
-            llm=RULING_ALLOWS,
+            decide=RULING_ALLOWS,
         ): Allow(),
         guarded(
             command="launchctl kickstart -k system/com.example.orca-serve 2>&1 | tail -3",
             commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
-            llm=RULING_ALLOWS,
+            decide=RULING_ALLOWS,
         ): Allow(),
         guarded(
             command="for i in 1 2; do launchctl kickstart -k system/com.example.orca-serve; done",

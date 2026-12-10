@@ -214,6 +214,8 @@ class Channel(InterceptorChannel):
         # Channels to the same gateway with the same token share caches keyed on this.
         self.cache_key = hashlib.sha256(f"{addr}\n{token or ''}".encode()).hexdigest()
         self.shared = False
+        # Caller-supplied credentials may not be encrypted.
+        self.uses_tls = credentials is None and addr.endswith(":443")
         _channels.add(self)
 
     def close(self) -> None:

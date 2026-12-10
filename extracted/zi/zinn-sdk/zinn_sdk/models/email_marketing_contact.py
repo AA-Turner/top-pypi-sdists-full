@@ -9,9 +9,11 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.email_marketing_contact_status import EmailMarketingContactStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.email_marketing_contact_attributes import EmailMarketingContactAttributes
+    from ..models.email_marketing_tag_ref import EmailMarketingTagRef
 
 
 T = TypeVar("T", bound="EmailMarketingContact")
@@ -28,6 +30,7 @@ class EmailMarketingContact:
         status (EmailMarketingContactStatus):
         attributes (EmailMarketingContactAttributes):
         created_at (datetime.datetime):
+        tags (list[EmailMarketingTagRef] | Unset): The tags on this contact (P5-007), by name.
     """
 
     id: UUID
@@ -37,6 +40,7 @@ class EmailMarketingContact:
     status: EmailMarketingContactStatus
     attributes: EmailMarketingContactAttributes
     created_at: datetime.datetime
+    tags: list[EmailMarketingTagRef] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +58,13 @@ class EmailMarketingContact:
 
         created_at = self.created_at.isoformat()
 
+        tags: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = []
+            for tags_item_data in self.tags:
+                tags_item = tags_item_data.to_dict()
+                tags.append(tags_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,12 +78,15 @@ class EmailMarketingContact:
                 "created_at": created_at,
             }
         )
+        if tags is not UNSET:
+            field_dict["tags"] = tags
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.email_marketing_contact_attributes import EmailMarketingContactAttributes  # noqa: PLC0415
+        from ..models.email_marketing_tag_ref import EmailMarketingTagRef  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -89,6 +103,15 @@ class EmailMarketingContact:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        _tags = d.pop("tags", UNSET)
+        tags: list[EmailMarketingTagRef] | Unset = UNSET
+        if _tags is not UNSET:
+            tags = []
+            for tags_item_data in _tags:
+                tags_item = EmailMarketingTagRef.from_dict(tags_item_data)
+
+                tags.append(tags_item)
+
         email_marketing_contact = cls(
             id=id,
             email=email,
@@ -97,6 +120,7 @@ class EmailMarketingContact:
             status=status,
             attributes=attributes,
             created_at=created_at,
+            tags=tags,
         )
 
         email_marketing_contact.additional_properties = d

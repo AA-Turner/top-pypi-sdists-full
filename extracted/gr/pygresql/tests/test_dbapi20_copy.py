@@ -209,9 +209,12 @@ class TestCopyFrom(TestCopy):
         self.assertRaises(TypeError, call, None, None)
         self.assertRaises(TypeError, call, '0\t')
         self.assertRaises(TypeError, call, '0\t', None)
-        self.assertRaises(TypeError, call, '0\t', 42)
+        self.assertRaisesRegex(
+            TypeError, '^Need a table to copy to$', call, '0\t', 42)
         self.assertRaises(TypeError, call, '0\t', ['copytest'])
-        self.assertRaises(TypeError, call, '0\t', 'copytest', format=42)
+        self.assertRaisesRegex(
+            TypeError, '^The format option must be a string$',
+            call, '0\t', 'copytest', format=42)
         self.assertRaises(ValueError, call, '0\t', 'copytest', format='bad')
         self.assertRaises(TypeError, call, '0\t', 'copytest', sep=42)
         self.assertRaises(ValueError, call, '0\t', 'copytest', sep='bad')
@@ -230,6 +233,25 @@ class TestCopyFrom(TestCopy):
     def test_input_string_with_schema_name(self):
         self.cursor.copy_from('42\tHello, world!', 'public.copytest')
         self.assertEqual(self.table_data, [(42, 'Hello, world!')])
+
+    def test_input_string_with_quoted_table_name(self):
+        self.cursor.execute(
+            'create temporary table "Copy.Test" (n int, t text)')
+        for name in 'Copy.Test', 'pg_temp.Copy.Test':
+            self.assertRaises(
+                pgdb.DatabaseError, self.cursor.copy_from, '1\tx', name)
+            self.con.rollback()
+        self.cursor.execute(
+            'create temporary table "Copy.Test" (n int, t text)')
+        self.cursor.copy_from('1\tx', '"Copy.Test"')
+        self.cursor.copy_from('2\ty', 'pg_temp."Copy.Test"')
+        self.cursor.execute('select * from "Copy.Test" order by n')
+        self.assertEqual(self.cursor.fetchall(), [(1, 'x'), (2, 'y')])
+
+    def test_input_string_with_malformed_table_name(self):
+        for name in 'public.', '"copytest', 'public."copytest"x':
+            self.assertRaises(
+                ValueError, self.cursor.copy_from, '1\tx', name)
 
     def test_input_string_with_newline(self):
         self.copy_from('42\tHello, world!\n')
@@ -255,7 +277,11 @@ class TestCopyFrom(TestCopy):
         self.check_rowcount()
 
     def test_input_iterable_invalid(self):
-        self.assertRaises(IOError, self.copy_from, [None])
+        with self.assertRaises(IOError) as cm:
+            self.copy_from([None])
+        # the error message must be passed through unchanged
+        self.assertEqual(
+            str(cm.exception), 'Input stream must consist of strings')
 
     def test_input_iterable_with_newlines(self):
         self.copy_from(f'{row}\n' for row in self.data_text.splitlines())
@@ -263,6 +289,11 @@ class TestCopyFrom(TestCopy):
 
     def test_input_iterable_bytes(self):
         self.copy_from(row.encode()
+                       for row in self.data_text.splitlines())
+        self.check_table()
+
+    def test_input_iterable_bytes_with_newlines(self):
+        self.copy_from(f'{row}\n'.encode()
                        for row in self.data_text.splitlines())
         self.check_table()
 
@@ -390,10 +421,14 @@ class TestCopyTo(TestCopy):
              format='text', sep='\t', null='', columns=['id', 'name'])
         self.assertRaises(TypeError, call)
         self.assertRaises(TypeError, call, None)
-        self.assertRaises(TypeError, call, None, 42)
+        self.assertRaisesRegex(
+            TypeError, '^Need a table or query to copy from$',
+            call, None, 42)
         self.assertRaises(TypeError, call, None, ['copytest'])
         self.assertRaises(TypeError, call, 'bad', 'copytest')
-        self.assertRaises(TypeError, call, None, 'copytest', format=42)
+        self.assertRaisesRegex(
+            TypeError, '^The format option must be a string$',
+            call, None, 'copytest', format=42)
         self.assertRaises(ValueError, call, None, 'copytest', format='bad')
         self.assertRaises(TypeError, call, None, 'copytest', sep=42)
         self.assertRaises(ValueError, call, None, 'copytest', sep='bad')
@@ -414,6 +449,13 @@ class TestCopyTo(TestCopy):
     def test_generator_with_schema_name(self):
         ret = self.cursor.copy_to(None, 'public.copytest')
         self.assertEqual(''.join(ret), self.data_text)
+
+    def test_generator_with_quoted_table_name(self):
+        self.cursor.execute(
+            'create temporary table "Copy.Test" as select * from copytest')
+        for name in '"Copy.Test"', 'pg_temp."Copy.Test"':
+            ret = self.cursor.copy_to(None, name)
+            self.assertEqual(''.join(ret), self.data_text)
 
     def test_generator_bytes(self):
         ret = self.copy_to(decode=False)

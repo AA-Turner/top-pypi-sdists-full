@@ -50,6 +50,44 @@ class BackgroundNotificationPolicy:
 DEFAULT_BACKGROUND_NOTIFICATION_POLICY = BackgroundNotificationPolicy()
 
 
+@dataclass(frozen=True, slots=True)
+class ProcessWatcherPolicy:
+    """Operator-owned backoff of the process watcher after a failed wait (ADR 0044).
+
+    Fixed per Runtime instance. An internal Harness setting for now: the Agents SDK does
+    not export it, and the Session API does not carry it.
+
+    A wait on the process server that fails in a way a quick retry does not fix, such as a
+    bug in the process host, waits `retry_delay_seconds` before the next wait, and twice as
+    long after each later such failure, up to `retry_delay_cap_seconds`, unless a state commit
+    comes first. An idle Session so still learns of a process exit. With the defaults, the
+    delays go 1 s, 2 s, 4 s and so on up to 256 s, then stay at 5 minutes: about 20 waits in
+    the first hour of failures, then at most 12 an hour.
+    """
+
+    retry_delay_seconds: float = 1.0
+    """The wait after the first failure in a row. 1 second by default."""
+
+    retry_delay_cap_seconds: float = 300.0
+    """The longest wait between two waits. 5 minutes by default."""
+
+    def __post_init__(self) -> None:
+        if self.retry_delay_seconds <= 0:
+            raise ValueError("The process watcher's retry delay must be positive")
+        if self.retry_delay_cap_seconds < self.retry_delay_seconds:
+            raise ValueError("The process watcher's retry delay cap must not be below its delay")
+
+    def retry_delay(self, failed_waits: int) -> float:
+        """The wait before the next wait, after this many failed waits in a row."""
+
+        # Bounded, as a power past the cap can grow too large for a float.
+        doublings = min(failed_waits - 1, 64)
+        return min(self.retry_delay_seconds * 2**doublings, self.retry_delay_cap_seconds)
+
+
+DEFAULT_PROCESS_WATCHER_POLICY = ProcessWatcherPolicy()
+
+
 class BackgroundProcessSupervisor:
     """Observe one Session process server and derive durable Runtime updates."""
 

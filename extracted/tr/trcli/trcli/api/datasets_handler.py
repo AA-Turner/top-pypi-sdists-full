@@ -140,6 +140,19 @@ class DatasetsHandler:
             payload["variables"] = {}
 
         response = self.client.send_post(f"update_dataset/{dataset_id}", payload)
+
+        if response.error_message and name is None:
+            # Some TestRail versions reject an update that does not carry the dataset name. Retry once with the
+            # current name so that "variables only" updates keep working. The original error is reported if this fails.
+            current, get_error = self.get_dataset(dataset_id)
+            current_name = current.get("name") if not get_error else None
+            if current_name:
+                retry_response = self.client.send_post(
+                    f"update_dataset/{dataset_id}", {"name": current_name, "variables": payload["variables"]}
+                )
+                if not retry_response.error_message:
+                    return retry_response.response_text, ""
+
         if response.error_message:
             return {}, response.error_message
 

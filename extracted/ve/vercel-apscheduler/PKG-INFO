@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: vercel-apscheduler
-Version: 0.4.2
+Version: 0.4.3
 Summary: APScheduler integration for Vercel Queues
 License-Expression: MIT
 License-File: LICENSE

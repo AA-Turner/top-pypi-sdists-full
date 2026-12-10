@@ -3,6 +3,8 @@ Picked once by scan depth; moves to sdk/redaction/ with redaction.py (a sync sou
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import Protocol
 
 from ....foundation.compat.compat import StrEnum
@@ -36,3 +38,8 @@ _SCANNERS: dict[ScanDepth, SecretScanner] = {
 def get_scanner(depth: ScanDepth) -> SecretScanner:
     """The one scanner for `depth`."""
     return _SCANNERS[depth]
+
+
+def get_rules_folder() -> Path:
+    """The shared rules' source folder: what a scan verdict depends on (`scanners.verdicts`)."""
+    return Path(sys.modules[Finding.__module__].__file__).parent

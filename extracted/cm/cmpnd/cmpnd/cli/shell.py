@@ -89,9 +89,8 @@ def _c(s: str, color: str) -> str:
 def _logged_out_banner(endpoint: str) -> str:
     return (
         f"{_c('cmpnd shell', 'bold')} — not signed in ({endpoint}).\n"
-        f"  Set {_c('CMPND_API_KEY', 'bold')} (and optionally "
+        f"  Run {_c('cmpnd login', 'bold')}, or set {_c('CMPND_API_KEY', 'bold')} (and optionally "
         f"{_c('CMPND_ENDPOINT', 'bold')}), then restart.\n"
-        f"  Browser-based {_c('cmpnd login', 'bold')} is on the way.\n"
     )
 
 

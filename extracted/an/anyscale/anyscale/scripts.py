@@ -174,7 +174,7 @@ def cli(ctx: Any, version_flag: bool, show_json: bool) -> None:
         CommandExample(
             description="Display the anyscale CLI version.",
             command="anyscale version",
-            output_instance={"version": "0.26.100"},
+            output_instance=lambda: {"version": anyscale.__version__},
         ),
     ],
 )

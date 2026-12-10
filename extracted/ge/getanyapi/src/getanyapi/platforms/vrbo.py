@@ -489,7 +489,7 @@ class VrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-08", checkOut="2027-01-11", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-09", checkOut="2027-01-12", propertyId="69764328")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
@@ -509,7 +509,7 @@ class VrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-08", checkOut="2027-01-11", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-09", checkOut="2027-01-12", location="Lake Tahoe")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options
@@ -540,7 +540,7 @@ class AsyncVrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-08", checkOut="2027-01-11", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-09", checkOut="2027-01-12", propertyId="69764328")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
@@ -560,7 +560,7 @@ class AsyncVrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-08", checkOut="2027-01-11", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-09", checkOut="2027-01-12", location="Lake Tahoe")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options

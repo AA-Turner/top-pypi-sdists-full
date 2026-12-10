@@ -658,6 +658,86 @@ def test_the_above_remainder_fills_only_the_nodes_it_reads(tmp_path):
     assert lazy == ref
 
 
+# --- the above masters' layout in the store key (momwire#2298) ----------------
+
+
+def _fnv1a(b: bytes) -> int:
+    h = 1469598103934665603
+    for c in b:
+        h = ((h ^ c) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def _resealed(body: bytes) -> bytes:
+    return body + _fnv1a(body).to_bytes(8, "little")
+
+
+def test_an_above_master_of_another_layout_is_not_read(tmp_path):
+    """The executable's above masters carry the grid layout (momwire#2298:
+    the soil-keyed grazing band is layout 2) after the build's tag, in a
+    MWSOMMGRID3 file whose name hashes it too. A file of the same name that
+    says layout 1, or the pre-#2298 MWSOMMGRID2 shape with no layout field,
+    is a miss: the run fills its nodes again (MOMWIRE_TIMES counts a build),
+    writes its own file back, and prints the launcher's bytes."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import times_check as tc
+
+    store = tmp_path / "store"
+    env = dict(os.environ, MOMWIRE_SOMM_CACHE_DIR=str(store), MOMWIRE_SOMM_CACHE="1")
+    ref = subprocess.run(
+        [_launcher(), str(LAZY_ABOVE), str(tmp_path / "ref.out")],
+        cwd=tmp_path,
+        env=dict(env, MOMWIRE_SOMM_CACHE_DIR=str(tmp_path / "ref-store")),
+        capture_output=True,
+        check=False,
+    )
+    assert ref.returncode == 0, ref.stderr
+    want = (tmp_path / "ref.out").read_bytes()
+
+    def exe_run(name):
+        r = subprocess.run(
+            [EXE, str(LAZY_ABOVE), str(tmp_path / f"{name}.out")],
+            cwd=tmp_path,
+            env=dict(env, MOMWIRE_TIMES="1"),
+            capture_output=True,
+            check=False,
+        )
+        assert r.returncode == 0, r.stderr
+        got = (tmp_path / f"{name}.out").read_bytes().decode("latin-1")
+        assert tc.zero_timing(got).encode("latin-1") == want, name
+        (line,) = tc.times_lines(r.stderr)
+        return line
+
+    cold = exe_run("cold")
+    masters = sorted((store / "exe").glob("*/master-*.grid"))
+    assert masters and cold["ground_built"] > 0, cold
+    stamps = [m.read_bytes() for m in masters]
+    magic = b"MWSOMMGRID3\n"
+    at = []
+    for b in stamps:
+        assert b.startswith(magic), b[:16]
+        tl = int.from_bytes(b[len(magic) : len(magic) + 8], "little")
+        k = len(magic) + 8 + tl
+        assert int.from_bytes(b[k : k + 8], "little") == 2  # GRID_LAYOUT
+        at.append(k)
+    assert exe_run("warm")["ground_built"] == 0
+
+    old_shapes = {
+        "layout 1": lambda b, k: _resealed(
+            b[:k] + (1).to_bytes(8, "little") + b[k + 8 : -8]
+        ),
+        "MWSOMMGRID2": lambda b, k: _resealed(
+            b"MWSOMMGRID2\n" + b[len(magic) : k] + b[k + 8 : -8]
+        ),
+    }
+    for name, shape in old_shapes.items():
+        for m, b, k in zip(masters, stamps, at, strict=True):
+            m.write_bytes(shape(b, k))
+        again = exe_run(name.replace(" ", "_"))
+        assert again["ground_built"] > 0, (name, again)
+        assert [m.read_bytes() for m in masters] == stamps, name
+
+
 # --- the near-interface sheets' store (the perf-1028 study) -------------------
 
 NEAR_BURIED = FIXTURES / "near_buried_1653" / "d1_buried_dipole.nec5.nec"
@@ -807,11 +887,12 @@ _LEVERS_1860 = (
 def test_the_1860_levers_answer_as_the_launcher(on, tmp_path):
     """The synthetic EFHW of momwire#1860 (a buried rod under a vertical, a
     counterpoise at 1 cm: every lever fires on it) with the levers off ("0"),
-    on, and unset (L1 and L2 on by default, L5 and B1 off): the executable's
-    printout is the launcher's, line 2 naming on both sides only the levers
-    on whose default is off (crossing_table, crossing_above_rule) and that
-    the formulation honours: razor2p accepts crossing_above_rule and never
-    read it, so neither side names it there (momwire#1980)."""
+    on, and unset (L1, L2 and B1 on by default, B1 since momwire#2298; L5
+    off): the executable's printout is the launcher's, line 2 naming on both
+    sides only the lever on whose default is off (crossing_table). B1 is
+    named on neither: on, it is a default; off, the printout is the one
+    before its promotion. razor2p accepts crossing_above_rule and never
+    reads it (momwire#1980)."""
     from momwire import _features
 
     sys.path.insert(0, str(ROOT / "tests"))
@@ -832,9 +913,8 @@ def test_the_1860_levers_answer_as_the_launcher(on, tmp_path):
     line2 = (de / "efhw_lo.out").read_bytes().split(b"\n")[1]
     assert b"+factored_columns" not in line2, line2
     assert (b"+crossing_table" in line2) == bool(on), line2
-    basis = line2.split()[2].decode("latin-1")
-    honoured = _features.honours("crossing_above_rule", _features.basis_solver(basis))
-    assert (b"+crossing_above_rule" in line2) == (bool(on) and honoured), line2
+    assert _features.FEATURES["crossing_above_rule"].default
+    assert b"+crossing_above_rule" not in line2, line2
 
 
 # --- momwire#1956's crossing_sheet_retune (reach 8: the nec5 executables) -------

@@ -428,7 +428,7 @@ def test_explicit_table_loading() -> None:
 
 def test_all_particles_are_loaded() -> None:
     Particle.load_table(data.basepath / "particle2026.csv")
-    assert len(Particle.all()) == 669
+    assert len(Particle.all()) == 670
     Particle.load_table(data.basepath / "particle2025.csv")
     assert len(Particle.all()) == 626
 
@@ -520,6 +520,8 @@ checklist_html_name = (
     (-3322, "&#x039e;&#773;<SUP>0</SUP>"),  # Xi0_bar
     (4312, "&#x039e;<SUB>c</SUB><SUP>&#8242; 0</SUP>"),  # Xi_c'0
     (-5122, "&#x039b;&#773;<SUB>b</SUB><SUP>0</SUP>"),  # Lb0_bar
+    (2101, "(ud)<SUB>0</SUB>"),  # (ud)(0)
+    (-5403, "(b&#773;c&#773;)<SUB>1</SUB>"),  # (bc)(1)~
 )
 
 
@@ -545,6 +547,8 @@ checklist_is_self_conjugate = (
     (-3322, False),  # Xi0_bar
     (-511, False),  # B0_bar
     (5122, False),  # Lb0
+    (2101, False),  # (ud)(0)
+    (-5403, False),  # (bc)(1)~
 )
 
 
@@ -555,7 +559,7 @@ def test_is_self_conjugate(pid: int, is_self_conjugate: bool) -> None:
     assert particle.is_self_conjugate == is_self_conjugate
 
 
-def test_self_conjugation_consistenty() -> None:
+def test_self_conjugation_consistency() -> None:
     """
     The logic implemented in ``Particle.invert()`` and ``Particle.is_self_conjugate``
     should be consistent. In other words, the inverse of
@@ -566,6 +570,17 @@ def test_self_conjugation_consistenty() -> None:
         (p.anti_flag == Inv.ChargeInv and p.three_charge == Charge.o)
         and not p.is_self_conjugate
         for p in Particle.all()
+    )
+
+    assert n_inconsistencies == 0
+
+
+def test_charged_particle_conjugation_consistency() -> None:
+    """No charged particle can be its antiparticle."""
+    n_inconsistencies = sum(
+        Particle.from_pdgid(p.pdgid).is_self_conjugate
+        for p in Particle.all()
+        if p.charge != 0
     )
 
     assert n_inconsistencies == 0
@@ -589,6 +604,8 @@ checklist_is_name_barred = (
     (-3322, True),  # Xi0_bar
     (-511, True),  # B0_bar
     (-5122, True),  # Lb0_bar
+    (2101, False),  # (ud)(0)
+    (-5403, True),  # (bc)(1)~
 )
 
 
@@ -666,6 +683,9 @@ spin_type_classification = (
     (329, SpinType.Unknown),  # K*_4(2045)+
     # Baryons aren't assigned a SpinType
     (2212, SpinType.NonDefined),  # proton
+    # Diquarks
+    (2101, SpinType.Unknown),  # (ud)(0)
+    (-5403, SpinType.Unknown),  # (bc)(1)~
 )
 
 
@@ -818,6 +838,8 @@ decfile_style_names = (
     ("anti-Sigma_b*-", -5224),
     # ("anti-Sigma_b*0", -5214),
     ("anti-Sigma_b*+", -5114),
+    ("anti-ud_0", -2101),
+    ("sd_0", 3101),
 )
 
 
@@ -924,6 +946,9 @@ def test_particle_hash(sign: int) -> None:
         (1000001, 0),  # ~d(L)
         (1000021, 0),  # ~g
         (1000022, 0),  # ~chi(1)0
+        # Diquarks
+        (-2101, 0),  # anti-ud_0
+        (3101, 0),  # sd_0
     ],
 )
 def test_lepton_number(name: str | int, lepton_number: int) -> None:
@@ -985,6 +1010,11 @@ def test_lepton_number_all_sm_leptons() -> None:
         (1000011, 0),  # ~e(L)-
         (1000021, 0),  # ~g
         (1000024, 0),  # ~chi(1)+
+        # Diquarks
+        ("(ud)(0)", Fraction(2, 3)),
+        ("(ud)(0)~", Fraction(-2, 3)),
+        ("(sd)(0)", Fraction(2, 3)),
+        ("(bb)(1)~", Fraction(-2, 3)),
     ],
 )
 def test_baryon_number(name: str | int, baryon_number: int | Fraction) -> None:
@@ -1074,6 +1104,11 @@ def test_r_parity_all_sm_particles() -> None:
         (1000001, 0),  # ~d(L)
         (1000011, 0),  # ~e(L)-
         (1000021, 0),  # ~g
+        # Diquarks
+        ("(ud)(0)", 0),
+        ("(ud)(0)~", 0),
+        ("(sd)(0)", -1),
+        ("(bc)(0)", 0),
     ],
 )
 def test_strangeness(name: str | int, strangeness: int) -> None:
@@ -1105,9 +1140,14 @@ def test_strangeness(name: str | int, strangeness: int) -> None:
         (-1000004, -1),  # ~c(L)~
         (1000003, 0),  # ~s(L)
         (1000022, 0),  # ~chi(1)0
+        # Diquarks
+        ("(ud)(0)", 0),
+        ("(ud)(0)~", 0),
+        ("(sd)(0)", 0),
+        ("(bc)(0)", 1),
     ],
 )
-def test_charm(name: str | int, charmness: int) -> None:
+def test_charmness(name: str | int, charmness: int) -> None:
     assert _particle(name).charmness == charmness
 
 
@@ -1134,6 +1174,11 @@ def test_charm(name: str | int, charmness: int) -> None:
         (1000005, -1),  # ~b(1)
         (-2000005, 1),  # ~b(2)~
         (1000021, 0),  # ~g
+        # Diquarks
+        ("(ud)(0)", 0),
+        ("(ud)(0)~", 0),
+        ("(sd)(0)", 0),
+        ("(bc)(0)", -1),
     ],
 )
 def test_bottomness(name: str | int, bottomness: int) -> None:
@@ -1159,6 +1204,11 @@ def test_bottomness(name: str | int, bottomness: int) -> None:
         (2000006, 1),  # ~t(2)
         (-1000006, -1),  # ~t(1)~
         (1000024, 0),  # ~chi(1)+
+        # Diquarks
+        ("(ud)(0)", 0),
+        ("(ud)(0)~", 0),
+        ("(sd)(0)", 0),
+        ("(bc)(0)", 0),
     ],
 )
 def test_topness(name: str | int, topness: int) -> None:
@@ -1188,6 +1238,11 @@ def test_topness(name: str | int, topness: int) -> None:
         ("n", 1),
         ("Lambda", 0),
         ("Sigma+", 0),
+        # Diquarks
+        ("(ud)(0)", Fraction(2, 3)),
+        ("(ud)(0)~", Fraction(-2, 3)),
+        ("(sd)(0)", Fraction(-1, 3)),
+        ("(bc)(0)", Fraction(2, 3)),
     ],
 )
 def test_hypercharge(name: str, hypercharge: int | Fraction) -> None:

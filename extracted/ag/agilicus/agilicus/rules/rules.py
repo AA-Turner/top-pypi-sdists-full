@@ -19,6 +19,8 @@ from ..output.table import (
 )
 
 from agilicus import create_or_update, find_guid
+from ..create import create_or_patch
+from ..model_helpers.patch import NO_CHANGE, diff_model
 from ..tag_helpers import (  # noqa: F401
     apply_tag_updates,
     extract_tags_list,
@@ -110,12 +112,13 @@ def add_hostprefix_rule(
     if standalone_rule_policy_id is not None:
         spec.standalone_rule_policy_id = standalone_rule_policy_id
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -155,12 +158,13 @@ def add_mfa_proof_rule(
     if standalone_rule_policy_id is not None:
         spec.standalone_rule_policy_id = standalone_rule_policy_id
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -196,8 +200,10 @@ class RuleAddInfo(AddInfo):
     def __init__(self, apiclient):
         super().__init__()
         self.create_fn = lambda obj: apiclient.rules_api.create_standalone_rule(obj)
-        self.replace_fn = lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        self.patch_fn = (
+            lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+                guid, org_id, patch
+            )
         )
         self.name_getter = lambda obj: obj.spec.rule.name
 
@@ -206,10 +212,8 @@ class RuleTreeAddInfo(AddInfo):
     def __init__(self, apiclient):
         super().__init__()
         self.create_fn = lambda obj: apiclient.rules_api.create_standalone_rule_tree(obj)
-        self.replace_fn = (
-            lambda guid, obj: apiclient.rules_api.replace_standalone_rule_tree(
-                guid, standalone_rule_tree=obj
-            )
+        self.patch_fn = lambda guid, org_id, patch: (
+            apiclient.rules_api.patch_standalone_rule_tree_merge(guid, org_id, patch)
         )
 
 
@@ -217,10 +221,8 @@ class RulesetAddInfo(AddInfo):
     def __init__(self, apiclient):
         super().__init__()
         self.create_fn = lambda obj: apiclient.rules_api.create_standalone_ruleset(obj)
-        self.replace_fn = (
-            lambda guid, obj: apiclient.rules_api.replace_standalone_ruleset(
-                guid, standalone_ruleset=obj
-            )
+        self.patch_fn = lambda guid, org_id, patch: (
+            apiclient.rules_api.patch_standalone_ruleset_merge(guid, org_id, patch)
         )
 
 
@@ -235,10 +237,11 @@ def add_list_resources_sdk(ctx, objs, add_info, handle_failure=True):
     results = []
     for obj in objs:
         try:
-            result, _ = create_or_update(
+            result, _ = create_or_patch(
                 obj,
                 add_info.create_fn,
-                add_info.replace_fn,
+                add_info.patch_fn,
+                org_id=obj.spec.org_id,
                 to_dict=False,
                 guid_finder=add_info.guid_finder,
             )
@@ -292,6 +295,7 @@ def replace_hostprefix_rule(
     apiclient = context.get_apiclient(ctx, token)
     org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     base = apiclient.rules_api.get_standalone_rule(rule_id=rule_id, org_id=org_id)
+    before = base.to_dict()
     spec = base.spec
     rule = spec.rule
 
@@ -329,8 +333,11 @@ def replace_hostprefix_rule(
         )
         spec.tags = to_tags_model(updated)
 
-    return apiclient.rules_api.replace_standalone_rule(
-        base.metadata.id, standalone_rule=base
+    patch = diff_model(before, base.to_dict())
+    if patch is NO_CHANGE:
+        return base
+    return apiclient.rules_api.patch_standalone_rule_merge(
+        base.metadata.id, org_id, patch
     )
 
 
@@ -349,6 +356,7 @@ def replace_standalone_rule(
     apiclient = context.get_apiclient(ctx, token)
     org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     base = apiclient.rules_api.get_standalone_rule(rule_id=rule_id, org_id=org_id)
+    before = base.to_dict()
     spec = base.spec
     rule = spec.rule
 
@@ -374,8 +382,11 @@ def replace_standalone_rule(
         )
         spec.tags = to_tags_model(updated)
 
-    return apiclient.rules_api.replace_standalone_rule(
-        base.metadata.id, standalone_rule=base
+    patch = diff_model(before, base.to_dict())
+    if patch is NO_CHANGE:
+        return base
+    return apiclient.rules_api.patch_standalone_rule_merge(
+        base.metadata.id, org_id, patch
     )
 
 
@@ -479,12 +490,13 @@ def add_rule_tree(
         spec.tags = to_tags_model(tags)
 
     req = agilicus.StandaloneRuleTree(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule_tree(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule_tree(
-            guid, standalone_rule_tree=obj
+        lambda guid, org_id, patch: (
+            apiclient.rules_api.patch_standalone_rule_tree_merge(guid, org_id, patch)
         ),
+        org_id=org_id,
     )
     return result
 
@@ -550,12 +562,13 @@ def replace_rule_tree(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    org_id = get_org_from_input_or_ctx(ctx, org_id=org_id, **kwargs)
     if rule_tree_id is None:
         rule_tree_id = kwargs.get("rule_tree_id")
     base = apiclient.rules_api.get_standalone_rule_tree(
         standalone_rule_tree_id=rule_tree_id, org_id=org_id
     )
+    before = base.to_dict()
     spec = base.spec
     if rules is not None and len(rules) > 0:
         spec.tree.rules = _rules_list_from_rules(rules)
@@ -590,8 +603,11 @@ def replace_rule_tree(
         )
         spec.tags = to_tags_model(updated)
 
-    return apiclient.rules_api.replace_standalone_rule_tree(
-        base.metadata.id, standalone_rule_tree=base
+    patch = diff_model(before, base.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    return apiclient.rules_api.patch_standalone_rule_tree_merge(
+        base.metadata.id, org_id, patch
     ).to_dict()
 
 
@@ -655,12 +671,13 @@ def add_ruleset(
     _add_object_conditions(spec, scopes)
 
     req = agilicus.StandaloneRuleset(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_ruleset(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_ruleset(
-            guid, standalone_ruleset=obj
+        lambda guid, org_id, patch: (
+            apiclient.rules_api.patch_standalone_ruleset_merge(guid, org_id, patch)
         ),
+        org_id=org_id,
     )
     return result
 
@@ -729,10 +746,11 @@ def replace_ruleset(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    org_id = get_org_from_input_or_ctx(ctx, org_id=org_id, **kwargs)
     base = apiclient.rules_api.get_standalone_ruleset(
         standalone_ruleset_id=ruleset_id, org_id=org_id
     )
+    before = base.to_dict()
     spec = base.spec
     if trees is not None and len(trees) > 0:
         spec.rule_trees = _rule_tree_ref_list(trees)
@@ -755,8 +773,11 @@ def replace_ruleset(
 
     _add_object_conditions(spec, scopes)
 
-    return apiclient.rules_api.replace_standalone_ruleset(
-        base.metadata.id, standalone_ruleset=base
+    patch = diff_model(before, base.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    return apiclient.rules_api.patch_standalone_ruleset_merge(
+        base.metadata.id, org_id, patch
     ).to_dict()
 
 
@@ -838,12 +859,15 @@ def add_bundle(ctx, name, label=None, label_org_id=None, exclude=None, **kwargs)
         spec.labels = []
         spec.labels.append(bundle_label)
     req = agilicus.StandaloneRulesetBundle(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_ruleset_bundle(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_ruleset_bundle(
-            guid, standalone_ruleset_bundle=obj
+        lambda guid, org_id, patch: (
+            apiclient.rules_api.patch_standalone_ruleset_bundle_merge(
+                guid, org_id, patch
+            )
         ),
+        org_id=org_id,
     )
     return result
 
@@ -860,6 +884,7 @@ def add_bundle_label(
         label_org_id = org_id
 
     bundle = get_bundle(ctx, bundle_id, **kwargs)
+    before = bundle.to_dict()
     bundle_label = None
     label_name = agilicus.StandaloneRulesetLabelName(label)
     label_spec = agilicus.StandaloneRulesetLabelSpec(
@@ -876,8 +901,11 @@ def add_bundle_label(
         bundle.spec.labels = []
 
     bundle.spec.labels.append(bundle_label)
-    return apiclient.rules_api.replace_standalone_ruleset_bundle(
-        bundle_id, standalone_ruleset_bundle=bundle
+    patch = diff_model(before, bundle.to_dict())
+    if patch is NO_CHANGE:
+        return bundle
+    return apiclient.rules_api.patch_standalone_ruleset_bundle_merge(
+        bundle_id, org_id, patch
     )
 
 
@@ -891,6 +919,7 @@ def delete_bundle_label(ctx, bundle_id, label, label_org_id=None, **kwargs):
         label_org_id = org_id
 
     bundle = get_bundle(ctx, bundle_id, **kwargs)
+    before = bundle.to_dict()
 
     labels = []
     for _label in bundle.spec.labels or []:
@@ -899,8 +928,11 @@ def delete_bundle_label(ctx, bundle_id, label, label_org_id=None, **kwargs):
         labels.append(_label)
 
     bundle.spec.labels = labels
-    return apiclient.rules_api.replace_standalone_ruleset_bundle(
-        bundle_id, standalone_ruleset_bundle=bundle
+    patch = diff_model(before, bundle.to_dict())
+    if patch is NO_CHANGE:
+        return bundle
+    return apiclient.rules_api.patch_standalone_ruleset_bundle_merge(
+        bundle_id, org_id, patch
     )
 
 
@@ -991,19 +1023,22 @@ def replace_rule_policy(
 ):
     token = context.get_token(ctx)
     apiclient = context.get_apiclient(ctx, token)
-    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    org_id = get_org_from_input_or_ctx(ctx, org_id=org_id, **kwargs)
     policy = apiclient.rules_api.get_standalone_rule_policy(
         standalone_rule_policy_id=policy_id, org_id=org_id
     )
+    before = policy.to_dict()
     policy.spec = build_updated_model_validate(
         agilicus.StandaloneRulePolicySpec,
         policy.spec,
         kwargs,
         True,
     )
-    return apiclient.rules_api.replace_standalone_rule_policy(
-        standalone_rule_policy_id=policy.metadata.id,
-        standalone_rule_policy=policy,
+    patch = diff_model(before, policy.to_dict())
+    if patch is NO_CHANGE:
+        return policy
+    return apiclient.rules_api.patch_standalone_rule_policy_merge(
+        policy.metadata.id, org_id, patch
     )
 
 
@@ -1081,12 +1116,13 @@ def add_scope_condition_rule(
         spec.standalone_rule_policy_id = standalone_rule_policy_id
 
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -1254,12 +1290,13 @@ def add_rule(
         spec.standalone_rule_policy_id = standalone_rule_policy_id
 
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -1349,12 +1386,13 @@ def add_timeframe_condition_rule(
         spec.standalone_rule_policy_id = standalone_rule_policy_id
 
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -1397,12 +1435,13 @@ def add_always_match_condition_rule(
         spec.standalone_rule_policy_id = standalone_rule_policy_id
 
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result
 
@@ -1473,11 +1512,12 @@ def add_timeperiod_condition_rule(
         spec.standalone_rule_policy_id = standalone_rule_policy_id
 
     req = agilicus.StandaloneRule(spec=spec)
-    result, _ = create_or_update(
+    result, _ = create_or_patch(
         req,
         lambda obj: apiclient.rules_api.create_standalone_rule(obj),
-        lambda guid, obj: apiclient.rules_api.replace_standalone_rule(
-            guid, standalone_rule=obj
+        lambda guid, org_id, patch: apiclient.rules_api.patch_standalone_rule_merge(
+            guid, org_id, patch
         ),
+        org_id=org_id,
     )
     return result

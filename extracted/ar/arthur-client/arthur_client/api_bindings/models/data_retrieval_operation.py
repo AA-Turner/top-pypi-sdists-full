@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.data_retrieval_data import DataRetrievalData
 from arthur_client.api_bindings.models.data_retrieval_status import DataRetrievalStatus
+from arthur_client.api_bindings.models.trace_view_level import TraceViewLevel
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -31,8 +32,9 @@ class DataRetrievalOperation(BaseModel):
     id: StrictStr = Field(description="Operation ID used for tracking the state of the operation.")
     job_id: StrictStr = Field(description="Job ID executing the data retrieval.")
     status: DataRetrievalStatus = Field(description="Current status of the retrieval operation.")
+    level: Optional[TraceViewLevel] = Field(default=None, description="Which rows the operation retrieves.")
     data: Optional[DataRetrievalData] = None
-    __properties: ClassVar[List[str]] = ["id", "job_id", "status", "data"]
+    __properties: ClassVar[List[str]] = ["id", "job_id", "status", "level", "data"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -96,6 +98,7 @@ class DataRetrievalOperation(BaseModel):
             "id": obj.get("id"),
             "job_id": obj.get("job_id"),
             "status": obj.get("status"),
+            "level": obj.get("level"),
             "data": DataRetrievalData.from_dict(obj["data"]) if obj.get("data") is not None else None
         })
         return _obj

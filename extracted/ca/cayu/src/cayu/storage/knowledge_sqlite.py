@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -58,11 +58,13 @@ from cayu.knowledge._access_rules import (
 )
 from cayu.knowledge._activation_rules import (
     _activation_receipt_matches,
+    _approval_with_validity,
     _prepare_review_approval_receipts,
     _replay_review_approval_from_receipts,
     _validate_review_approval_authority,
     _validate_review_approval_scope,
 )
+from cayu.knowledge._confirmation_rules import _confirmation_arguments, _knowledge_confirmation
 from cayu.knowledge._maintenance_rules import (
     _knowledge_maintenance_successors,
     _require_knowledge_maintenance_current_entries,
@@ -101,7 +103,7 @@ from cayu.knowledge.activation_contracts import (
     copy_knowledge_activation_authority,
     copy_knowledge_activation_receipt,
 )
-from cayu.knowledge.base import KnowledgeStore
+from cayu.knowledge.base import KnowledgeStore, _entry_existence_hidden
 from cayu.knowledge.changes import (
     KnowledgeChange,
     KnowledgeChangeBatch,
@@ -168,8 +170,12 @@ from cayu.knowledge.records import (
     DEFAULT_KNOWLEDGE_LIMIT,
     DEFAULT_KNOWLEDGE_MAX_BYTES,
     KnowledgeActorType,
+    KnowledgeBasisItem,
+    KnowledgeBasisRequirement,
     KnowledgeChunk,
     KnowledgeChunkConflict,
+    KnowledgeConfirmation,
+    KnowledgeConfirmer,
     KnowledgeEntry,
     KnowledgeEntryReadLimitExceeded,
     KnowledgeEvidence,
@@ -186,11 +192,13 @@ from cayu.knowledge.records import (
     _knowledge_publication_operation_id,
     _knowledge_semantic_watch_identity,
     _next_knowledge_revision,
+    _require_entry_validity_not_future,
     _validate_knowledge_revision,
     copy_knowledge_chunk,
     copy_knowledge_entry,
     copy_knowledge_revision_refs,
     knowledge_entry_payload_bytes,
+    knowledge_entry_without_validity,
 )
 from cayu.knowledge.relations import (
     KnowledgeLineageCurrentness,
@@ -243,7 +251,7 @@ from cayu.storage._knowledge_closure import (
     KnowledgeClosureQuery,
     copy_knowledge_closure_query,
 )
-from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
+from cayu.storage._knowledge_validity_schema import KNOWLEDGE_CONFIRMER_REVISION
 from cayu.storage._phase_timing import TimedStoreLock
 from cayu.storage.targets import require_sqlite_store_allowed
 
@@ -261,7 +269,9 @@ _MAINTENANCE_REJECTED_REPLACEMENT_RETIREMENT_TRANSITIONS = frozenset(
     }
 )
 # Lists drive from cayu_knowledge_entry_order.
-_SQLITE_MIN_REQUIRED_REVISION = KNOWLEDGE_LOOKUP_TOTALS_REVISION
+# What revisions rest on, and their confirmations, live in revision-166 tables.
+# Who made a confirmation is a revision-167 column.
+_SQLITE_MIN_REQUIRED_REVISION = KNOWLEDGE_CONFIRMER_REVISION
 
 
 class SQLiteKnowledgeStore(KnowledgeStore):
@@ -277,12 +287,15 @@ class SQLiteKnowledgeStore(KnowledgeStore):
         access_scope: KnowledgeAccessScope | None = None,
         clock: Callable[[], datetime] | None = None,
         read_only: bool = False,
+        basis_requirement: KnowledgeBasisRequirement | None = None,
     ) -> None:
         """Open the knowledge store at ``path``.
 
         ``read_only=True`` opens an existing database for inspection (as ``cayu
         knowledge`` does): listing, loading entries and reading chunks work, writes and
         exact-revision search don't, and it requires ``schema_mode=SchemaMode.VALIDATE``.
+        ``basis_requirement`` refuses entries that don't say what they rest on
+        (``KnowledgeBasisRequirement``).
         """
 
         require_sqlite_store_allowed("SQLiteKnowledgeStore")
@@ -299,6 +312,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
         if read_only and schema_mode is not schema.SchemaMode.VALIDATE:
             raise ValueError("read_only SQLite stores require schema_mode=validate.")
         self.path = db_path
+        self._set_basis_requirement(basis_requirement)
         self._default_access_scope = (
             None if access_scope is None else copy_knowledge_access_scope(access_scope)
         )
@@ -868,6 +882,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
                         operation="publish_entry_revision",
                     )
                     _validate_revision_successor(existing_entry, copied_entry)
+                    self._require_basis(copied_entry, existing_entry)
                     if copied_authority is None and self._has_activation_receipts_unlocked(
                         copied_entry.id
                     ):
@@ -1115,6 +1130,10 @@ class SQLiteKnowledgeStore(KnowledgeStore):
                     )
                     if approval is None:
                         raise KnowledgeActivationConflict("operation_mismatch")
+                    approval = _approval_with_validity(
+                        approval,
+                        self._load_validity_unlocked(approval.entry.id, approval.entry.revision),
+                    )
                     _validate_review_approval_scope(
                         approval.entry,
                         expected_namespace=expected_namespace,
@@ -1141,7 +1160,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
                         expected_revision=request.expected_revision,
                         actual_revision=current.revision,
                     )
-                if current != request.candidate_entry:
+                if knowledge_entry_without_validity(current) != request.candidate_entry:
                     raise KnowledgeActivationConflict("candidate_material_mismatch")
                 if current.status is not KnowledgeStatus.PENDING:
                     raise ValueError("Reviewed approval requires a pending entry.")
@@ -2590,6 +2609,95 @@ class SQLiteKnowledgeStore(KnowledgeStore):
             total_evidence_known=total_evidence_known,
         )
 
+    @runtime_knowledge_operation("modify")
+    async def confirm_entry(
+        self,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        confirmed_at: datetime | None = None,
+        basis: Sequence[KnowledgeBasisItem] | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+        confirmed_by: KnowledgeConfirmer | None = None,
+    ) -> KnowledgeConfirmation:
+        scope = self._operation_access_scope(access_scope)
+        clean_id, confirmed_at, refreshed = _confirmation_arguments(
+            entry_id,
+            expected_revision=expected_revision,
+            confirmed_at=confirmed_at,
+            basis=basis,
+            confirmed_by=confirmed_by,
+        )
+        async with self._lock:
+            with sqlite_connection._transaction(self._connection):
+                current = self._load_entry_unlocked(clean_id)
+                previous = (
+                    None
+                    if current is None
+                    else self._load_confirmation_unlocked(clean_id, current.revision)
+                )
+                confirmation = _knowledge_confirmation(
+                    scope,
+                    clean_id,
+                    current,
+                    expected_revision=expected_revision,
+                    confirmed_at=confirmed_at or self._clock(),
+                    basis=refreshed,
+                    previous=previous,
+                    confirmed_by=confirmed_by,
+                )
+                self._connection.execute(
+                    """
+                    INSERT INTO cayu_knowledge_confirmations (
+                        entry_id, entry_revision, confirmed_at, basis_json,
+                        confirmed_by_json
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (entry_id, entry_revision) DO UPDATE SET
+                        confirmed_at = excluded.confirmed_at,
+                        basis_json = excluded.basis_json,
+                        confirmed_by_json = excluded.confirmed_by_json
+                    """,
+                    (
+                        confirmation.entry_id,
+                        confirmation.entry_revision,
+                        sqlite_records.format_datetime(confirmation.confirmed_at),
+                        _basis_json(confirmation.basis),
+                        _confirmer_json(confirmation.confirmed_by),
+                    ),
+                )
+        return confirmation
+
+    async def _entry_exists_for_maintenance(self, entry_id: str) -> bool | None:
+        if _entry_existence_hidden():
+            return None
+        clean_id = _knowledge_entry_id(entry_id)
+        async with self._lock:
+            with sqlite_connection._transaction(self._connection, begin_immediate=False):
+                row = self._connection.execute(
+                    "SELECT 1 FROM cayu_knowledge_entries WHERE id = ? LIMIT 1", (clean_id,)
+                ).fetchone()
+        return row is not None
+
+    @runtime_knowledge_operation("read")
+    async def read_confirmation(
+        self,
+        entry_id: str,
+        *,
+        revision: int | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeConfirmation | None:
+        scope = self._review_read_access_scope(access_scope)
+        entry_id = _knowledge_entry_id(entry_id)
+        if revision is not None:
+            _validate_knowledge_revision(revision, "revision")
+        async with self._lock:
+            with sqlite_connection._transaction(self._connection, begin_immediate=False):
+                entry = self._load_entry_in_scope_unlocked(entry_id, scope, revision=revision)
+                if entry is None:
+                    return None
+                return self._load_confirmation_unlocked(entry.id, entry.revision)
+
     @runtime_knowledge_operation("read")
     async def read_changes(
         self,
@@ -3816,6 +3924,8 @@ class SQLiteKnowledgeStore(KnowledgeStore):
         return facets, len(rows) > query.limit
 
     def _insert_entry_unlocked(self, entry: KnowledgeEntry) -> None:
+        # Every new entry is inserted here: a revision 1 must meet the basis requirement.
+        self._require_basis(entry)
         self._connection.execute(
             """
             INSERT INTO cayu_knowledge_entries (
@@ -3897,6 +4007,23 @@ class SQLiteKnowledgeStore(KnowledgeStore):
                 """,
                 [(entry.id, entry.revision, target) for target in entry.impact_targets],
             )
+        if entry.basis or entry.valid_until is not None or entry.last_confirmed_at is not None:
+            _require_entry_validity_not_future(entry)
+            self._connection.execute(
+                """
+                INSERT INTO cayu_knowledge_revision_validity (
+                    entry_id, entry_revision, basis_json, valid_until, last_confirmed_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.id,
+                    entry.revision,
+                    _basis_json(entry.basis),
+                    sqlite_records.format_optional_datetime(entry.valid_until),
+                    sqlite_records.format_optional_datetime(entry.last_confirmed_at),
+                ),
+            )
 
     def _advance_current_revision_unlocked(
         self,
@@ -3965,6 +4092,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
                 operation=operation,
             )
         _validate_revision_successor(current, entry)
+        self._require_basis(entry, current)
         _require_knowledge_successor_access(access_scope, entry, operation=operation)
         if self._has_activation_receipts_unlocked(entry.id):
             _require_knowledge_activation_retirement_capacity(entry)
@@ -5561,6 +5689,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
             labels=self._load_labels_unlocked(entry_id, selected_revision),
             aspects=self._load_aspects_unlocked(entry_id, selected_revision),
             impact_targets=self._load_impact_targets_unlocked(entry_id, selected_revision),
+            validity=self._load_validity_unlocked(entry_id, selected_revision),
         )
 
     def _load_entry_at_change_sequence_unlocked(
@@ -5678,6 +5807,7 @@ class SQLiteKnowledgeStore(KnowledgeStore):
             labels=self._load_labels_unlocked(entry_id, selected_revision),
             aspects=self._load_aspects_unlocked(entry_id, selected_revision),
             impact_targets=self._load_impact_targets_unlocked(entry_id, selected_revision),
+            validity=self._load_validity_unlocked(entry_id, selected_revision),
         )
 
     def _load_entry_payload_bytes_in_scope_unlocked(
@@ -5846,12 +5976,14 @@ class SQLiteKnowledgeStore(KnowledgeStore):
         labels = self._load_labels_for_entries_unlocked(loaded_ids)
         aspects = self._load_aspects_for_entries_unlocked(loaded_ids)
         impact_targets = self._load_impact_targets_for_entries_unlocked(loaded_ids)
+        validity = self._load_validity_for_entries_unlocked(loaded_ids)
         return {
             row["id"]: _entry_from_row(
                 row,
                 labels=labels.get(row["id"], {}),
                 aspects=aspects.get(row["id"], []),
                 impact_targets=impact_targets.get(row["id"], []),
+                validity=validity.get(row["id"]),
             )
             for row in rows
         }
@@ -5982,6 +6114,62 @@ class SQLiteKnowledgeStore(KnowledgeStore):
         ).fetchall()
         return [row["aspect"] for row in rows]
 
+    def _load_validity_unlocked(self, entry_id: str, revision: int) -> dict[str, Any] | None:
+        row = self._connection.execute(
+            """
+            SELECT basis_json, valid_until, last_confirmed_at
+            FROM cayu_knowledge_revision_validity
+            WHERE entry_id = ? AND entry_revision = ?
+            """,
+            (entry_id, revision),
+        ).fetchone()
+        return None if row is None else _validity_from_row(row)
+
+    def _load_validity_for_entries_unlocked(
+        self,
+        entry_ids: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        if not entry_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in entry_ids)
+        rows = self._connection.execute(
+            f"""
+            SELECT validity.entry_id, validity.basis_json, validity.valid_until,
+                   validity.last_confirmed_at
+            FROM cayu_knowledge_revision_validity AS validity
+            JOIN cayu_knowledge_entries AS logical
+              ON logical.id = validity.entry_id
+             AND logical.current_revision = validity.entry_revision
+            WHERE validity.entry_id IN ({placeholders})
+            """,
+            entry_ids,
+        ).fetchall()
+        return {str(row["entry_id"]): _validity_from_row(row) for row in rows}
+
+    def _load_confirmation_unlocked(
+        self, entry_id: str, revision: int
+    ) -> KnowledgeConfirmation | None:
+        row = self._connection.execute(
+            """
+            SELECT confirmed_at, basis_json, confirmed_by_json
+            FROM cayu_knowledge_confirmations
+            WHERE entry_id = ? AND entry_revision = ?
+            """,
+            (entry_id, revision),
+        ).fetchone()
+        if row is None:
+            return None
+        confirmer = row["confirmed_by_json"]
+        return KnowledgeConfirmation(
+            entry_id=entry_id,
+            entry_revision=revision,
+            confirmed_at=sqlite_records.parse_datetime(row["confirmed_at"]),
+            basis=json.loads(row["basis_json"]),
+            confirmed_by=(
+                None if confirmer is None else KnowledgeConfirmer.model_validate_json(confirmer)
+            ),
+        )
+
     def _load_impact_targets_unlocked(self, entry_id: str, revision: int) -> list[str]:
         rows = self._connection.execute(
             """
@@ -6025,6 +6213,20 @@ def _knowledge_list_filter_sql(query: KnowledgeListQuery) -> tuple[str, list[obj
         source_id=query.source_id,
         include_expired=query.include_expired,
     )
+    if query.basis_kind is not None:
+        # One revision's basis is at most MAX_KNOWLEDGE_BASIS_ITEMS items, read by its key.
+        where_sql += """
+            AND EXISTS (
+                SELECT 1
+                FROM cayu_knowledge_revision_validity AS validity,
+                     json_each(validity.basis_json) AS basis_item
+                WHERE validity.entry_id = e.id
+                  AND validity.entry_revision = e.revision
+                  AND json_extract(basis_item.value, '$.kind') = ?
+                  AND json_extract(basis_item.value, '$.reference') = ?
+            )
+        """
+        params.extend([query.basis_kind, query.basis_reference])
     if query.cursor is not None:
         importance, updated_at, entry_id = decode_knowledge_list_cursor(query.cursor)
         timestamp = sqlite_records.format_datetime(updated_at)
@@ -6477,6 +6679,7 @@ def _entry_from_row(
     labels: dict[str, str],
     aspects: list[str],
     impact_targets: list[str],
+    validity: dict[str, Any] | None = None,
 ) -> KnowledgeEntry:
     return KnowledgeEntry(
         id=row["id"],
@@ -6504,7 +6707,26 @@ def _entry_from_row(
         aspects=aspects,
         impact_targets=impact_targets,
         metadata=json.loads(row["metadata_json"]),
+        **(validity or {}),
     )
+
+
+def _basis_json(basis: list[KnowledgeBasisItem]) -> str:
+    return sqlite_records.json_dumps([item.model_dump(mode="json") for item in basis])
+
+
+def _confirmer_json(confirmer: KnowledgeConfirmer | None) -> str | None:
+    return (
+        None if confirmer is None else sqlite_records.json_dumps(confirmer.model_dump(mode="json"))
+    )
+
+
+def _validity_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "basis": json.loads(row["basis_json"]),
+        "valid_until": sqlite_records.parse_optional_datetime(row["valid_until"]),
+        "last_confirmed_at": sqlite_records.parse_optional_datetime(row["last_confirmed_at"]),
+    }
 
 
 def _chunk_row_values(chunk: KnowledgeChunk) -> tuple[object, ...]:

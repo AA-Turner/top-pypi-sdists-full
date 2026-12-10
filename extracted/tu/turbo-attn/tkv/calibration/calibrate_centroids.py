@@ -93,8 +93,9 @@ def get_kv_cache_layers(config) -> list[tuple[int, str]]:
     text_cfg = config.to_dict().get("text_config", config.to_dict())
     layer_types = _layer_types_from_config(text_cfg)
     if not layer_types:
-        n = text_cfg.get("num_hidden_layers", 0)
-        layer_types = ["full_attention"] * n
+        n = int(text_cfg.get("num_hidden_layers", 0))
+        num_loops = max(1, int(text_cfg.get("num_loops") or 1))
+        layer_types = ["full_attention"] * (n * num_loops)
     # Gemma-4 E2B-style KV sharing: the last num_kv_shared_layers reuse an
     # earlier owner layer's cache, own no KV of their own, and must not be
     # calibrated (they produce no captures and no runtime cache either).
@@ -318,22 +319,32 @@ def run_calibration(
                 return out
 
             attn_mods = _find_self_attn_modules()
+            n_phys = len(attn_mods)
+            k_calls: dict[int, int] = {}
+            v_calls: dict[int, int] = {}
 
-            def _mk_hook(store, idx):
+            def _mk_hook(store, calls, phys_idx, stride):
                 def _hook(module, inp, out):
                     out.requires_grad_(True)
                     out.retain_grad()
-                    store[idx] = out
+                    loop_idx = calls.get(phys_idx, 0)
+                    calls[phys_idx] = loop_idx + 1
+                    store[loop_idx * stride + phys_idx] = out
                     return out
 
                 return _hook
 
-            for idx, _ in kv_layers:
-                mod = attn_mods.get(idx)
-                if mod is None:
-                    continue
-                hook_handles.append(mod.k_proj.register_forward_hook(_mk_hook(hook_k_outs, idx)))
-                hook_handles.append(mod.v_proj.register_forward_hook(_mk_hook(hook_v_outs, idx)))
+            for phys_idx, mod in sorted(attn_mods.items()):
+                hook_handles.append(
+                    mod.k_proj.register_forward_hook(
+                        _mk_hook(hook_k_outs, k_calls, phys_idx, n_phys)
+                    )
+                )
+                hook_handles.append(
+                    mod.v_proj.register_forward_hook(
+                        _mk_hook(hook_v_outs, v_calls, phys_idx, n_phys)
+                    )
+                )
             # Need gradient path for Fisher — labels trigger HF CE loss.
             fwd_kwargs["labels"] = input_ids
 

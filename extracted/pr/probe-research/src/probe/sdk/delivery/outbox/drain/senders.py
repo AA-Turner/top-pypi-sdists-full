@@ -122,6 +122,9 @@ class DrainSendersMixin:
         # (#2041 re-review). Filled from the queue below.
         self.accounts: dict[str, tuple[str, str]] = {}
         self.learned: set[str] = set()
+        # Credentials resolve from this process's environment, or (`should_use_kept_keys`) one holding the key this
+        # credential queue keeps (D6.2): a foreground drain sends it without touching `os.environ`.
+        self.kept_env = get_kept_env(self.journal) if self.options.should_use_kept_keys else None
 
     # -- senders --------------------------------------------------------------------------------
     def is_adopted(self, fingerprint: str) -> bool:
@@ -239,7 +242,7 @@ class DrainSendersMixin:
                         f"{login_refused}; it waits for a new sign-in ({SIGN_IN_HINT})"
                     )
             account = self.accounts.get((stamp or {}).get("fingerprint") or "")
-            settings = _settings_for_op(context, ingest=ingest, account=account)
+            settings = _settings_for_op(context, ingest=ingest, account=account, env=self.kept_env)
         except CredentialNotHere as absent:
             self.clients[key] = absent  # asked once per pass, not once per op
             raise
@@ -435,6 +438,7 @@ from probe.sdk.delivery.outbox.drain.credentials import _identity_of  # noqa: E4
 from probe.sdk.delivery.outbox.drain.credentials import _login_base_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.upload_windows import _prefetch_uploads  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _redact  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.kept_key import get_kept_env  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _settings_for_op  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _stamp_fingerprint  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _stored_login_fingerprint  # noqa: E402 -- pieces need each other; the front door loads this one first

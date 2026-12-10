@@ -29,9 +29,17 @@ from probe.mcp.tools.corpora.team import (
     _interleave,
     _section,
     _semantic_result,
+    get_collapse_key,
 )
 from probe.mcp.tools.corpus import NON_BACKEND_CORPORA, _map_search_in
-from probe.mcp.tools.shaping.cursors import _join_cursor, _split_cursor
+from probe.mcp.tools.shaping.cursors import (
+    SearchCursor,
+    get_delivered_cursor,
+    get_hit_fingerprints,
+    is_deliverable,
+    join_search_cursor,
+    split_search_cursor,
+)
 from probe.mcp.tools.shaping.people import get_owner_echo
 from probe.mcp.tools.shaping.shaping import _fit_whole_results
 from probe.mcp.tools.view import _supported_views
@@ -222,8 +230,11 @@ class SearchMixin:
         if docs_asked:
             search_in = [v for v in search_in if v not in NON_BACKEND_CORPORA]
         corpus, unsupported = _map_search_in(search_in)
-        exact_cursor, semantic_cursor = _split_cursor(cursor)
-        if lookup and semantic_cursor is not None:
+        # After a cut the cursor also names the hits not yet shown (`rest`): this page re-reads the same channels
+        # and shows exactly those, in their order, so a re-ranked index cannot skip or repeat one.
+        page = split_search_cursor(cursor)
+        exact_cursor, semantic_cursor = page.exact, page.semantic
+        if lookup and (semantic_cursor is not None or page.then_semantic is not None):
             # A cursor from an agentic search: a direct or keyword lookup cannot resume it. Said in this tool's
             # words; the backend's refusal names `semantic_cursor`, which the caller never saw.
             raise errors.ValidationError(
@@ -232,15 +243,17 @@ class SearchMixin:
                 status=422,
             )
         # The lookup returns no cursor, so a later page would repeat page one's hits as new. A direct or
-        # keyword continuation pages the exact channel alone.
-        lookup_page = lookup and cursor is None
+        # keyword continuation pages the exact channel alone; a `rest` page re-runs the lookup it came from.
+        lookup_page = lookup and exact_cursor is None and semantic_cursor is None
         # `top_k` is a TOTAL, so each channel is asked for all of it. Splitting per channel made
         # `top_k=8` fetch 4 semantic + 4 exact rows, and exact is empty on most searches: a default
-        # search showed four results and called it eight. Cost: rows can be left over after the
-        # merge, which per-channel cursors (advancing by what was FETCHED) cannot describe. So a
-        # response with leftovers returns no cursor and says `results_beyond_budget`: a cursor that
-        # skips unseen rows is worse than an honest "there is more".
+        # search showed four results and called it eight. Rows left over after the merge or the
+        # budget ride the cursor as `rest` (per-channel cursors advance by what was FETCHED).
         per_channel = max(1, min(top_k, _BACKEND_CHANNEL_CAP))
+        # A `rest` page reads the model-free channels as deep as the backend allows, so a hit that new better
+        # hits pushed down is still found; an agentic read keeps its window (a deeper one costs model time),
+        # and a hit pushed out of it shows as `results_gone_since_last_page`.
+        deep = _BACKEND_CHANNEL_CAP if page.rest is not None else per_channel
         # NO keyword fallback. It served backends predating POST /v1/search, which the MCP never
         # reaches (hosted only, see source.capabilities()). Keeping it forced a scoped 404 to be
         # blamed on the scope without asking the server, which made the fallback unreachable for
@@ -267,8 +280,8 @@ class SearchMixin:
                 corpus=corpus,
                 workspace_id=workspace_id,
                 project_id=project_id,
-                top_k=per_channel,
-                exact_limit=per_channel,
+                top_k=deep if lookup else per_channel,
+                exact_limit=deep,
                 exact_cursor=exact_cursor,
                 semantic_cursor=semantic_cursor,
                 exclude_agent_session=exclude_agent_session,
@@ -317,6 +330,25 @@ class SearchMixin:
         results = [hit for hit, _ in merged]
         if collapse == EntityType.EXPERIMENT:
             results = _collapse_experiments(results)
+        merged_by = get_collapse_key if collapse == EntityType.EXPERIMENT else None
+        keyed = list(zip(get_hit_fingerprints(results, merged_by), results))
+        backend_ok = isinstance(response, dict) and response.get("state") == BackendSearchState.OK
+        gone = 0
+        held: tuple[str, ...] = ()
+        if page.rest is not None:
+            found = dict(keyed)
+            keyed = [(mark, found[mark]) for mark in page.rest if mark in found]
+            unfound = tuple(mark for mark in page.rest if mark not in found)
+            if backend_ok and not exact.get("error") and not semantic.get("error"):
+                gone = len(unfound)
+            else:
+                # A channel that failed this time may still hold them: they stay on the cursor, not gone.
+                held = unfound
+            results = [hit for _, hit in keyed]
+        # What follows every hit fetched here: the channel cursors of the page that fetched them.
+        then = (
+            (page.then_exact, page.then_semantic) if page.rest is not None else (exact["cursor"], semantic["cursor"])
+        )
         # `top_k` is a TOTAL, so the merge applies it; both channels were asked for all of it.
         fetched = len(results)
         results = results[:top_k]
@@ -326,7 +358,9 @@ class SearchMixin:
             retrieval_ran=retrieval_ran, raw_semantic=raw_semantic, response=response, results=results,
             semantic=semantic, unsupported=unsupported,
         )
-        backend_ok = isinstance(response, dict) and response.get("state") == BackendSearchState.OK
+        if gone:
+            # Hits the cursor named that this re-read no longer returns (deleted, or no longer matching).
+            missing.append(MissingMarker.RESULTS_GONE_SINCE_LAST_PAGE)
         # CLAMPED, not validated: the tool surface constrains this (ge=512, le=8000) but Python callers
         # get no validation, and the graceful answer to "600000" is the biggest legal budget, not a traceback.
         budget = Budget(max(_MIN_TOKEN_BUDGET, min(int(token_budget), _MAX_TOKEN_BUDGET)))
@@ -343,7 +377,7 @@ class SearchMixin:
             if docs_left_out:
                 missing.append(MissingMarker.RESULTS_BEYOND_BUDGET)
 
-        def _payload(rows: list[dict], budget_note: dict | None) -> dict:
+        def _payload(rows: list[dict], budget_note: dict | None, *, is_wire: bool = False) -> dict:
             data: dict[str, Any] = {
                 "query": query,
                 # Who `owner` matched, so a wrong match is seen (D4).
@@ -411,6 +445,15 @@ class SearchMixin:
             note_missing = list(missing)
             if budget_note and budget_note.get("results_available", 0) > len(rows):
                 note_missing.append(MissingMarker.RESULTS_BEYOND_BUDGET)
+            # Every fetched hit not shown rides the cursor by fingerprint; with none left, the channel cursors.
+            # None when not even one card fits: the refusal names the budget to repeat this call with.
+            left = tuple(mark for mark, _ in keyed[len(rows):]) + held or None
+            next_cursor = (
+                None if keyed and not rows else join_search_cursor(SearchCursor(exact_cursor, semantic_cursor, left, *then))
+            )
+            if left and not is_deliverable(next_cursor):
+                # Too big to deliver (long bound filters): no cursor; `fits_all_at_token_budget` names the budget.
+                next_cursor = None
             return self._envelope(
                 data,
                 state=(
@@ -419,19 +462,17 @@ class SearchMixin:
                     else EnvelopeState.PARTIAL
                 ),
                 missing=sorted(set(note_missing)),
-                # A cursor ONLY when every fetched row shipped: per-channel cursors advance by what was
-                # fetched, so one after dropping rows for budget would skip the rows paged for.
-                next_cursor=(
-                    _join_cursor(exact["cursor"], semantic["cursor"])
-                    if len(rows) == fetched
-                    else None
-                ),
+                # Measured as delivery sends it (a bound `prb2_` cursor), returned native for delivery to wrap.
+                next_cursor=get_delivered_cursor(next_cursor) if is_wire else next_cursor,
                 verbose=verbose,
             )
 
         # Mixed, the team's budget hints (`fits_all_at_token_budget`, `min_token_budget`) are measured
         # with the docs list as packed at THIS budget's half share, not the budget they name.
-        return _fit_whole_results(results, _payload, budget, available=fetched)
+        return _fit_whole_results(
+            results, _payload, budget, available=fetched,
+            measure=lambda rows, note: _payload(rows, note, is_wire=True),
+        )
 
 
     def _collect_search_gaps(
@@ -477,9 +518,9 @@ class SearchMixin:
         if lookup_page and not retrieval_ran:
             # Asked for direct or keyword and the backend did not say it ran it: it answered with the full search.
             missing.append(_UNECHOED_RETRIEVAL[retrieval])
-        keyword_ran = retrieval_ran and retrieval is BackendRetrieval.KEYWORD
-        if keyword_ran and isinstance(raw_semantic, dict) and raw_semantic.get("more_candidates"):
-            # The bounded keyword lookup matched more than it returned: an absent document is not evidence of absence.
+        if retrieval_ran and isinstance(raw_semantic, dict) and raw_semantic.get("more_candidates"):
+            # The bounded lookup (direct or keyword) matched more than it returned (50 at most): an absent
+            # document is not evidence of absence, and no cursor reaches what was never fetched.
             missing.append(MissingMarker.KEYWORD_MATCHES_BEYOND_BACKEND_LIMIT)
         if unsupported:
             missing.append(MissingMarker.KB_VALUES)

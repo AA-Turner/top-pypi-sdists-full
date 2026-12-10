@@ -108,7 +108,7 @@ def indexbinaryop_get_int32(op, field):
 
 def indexbinaryop_set_int32(op, field, value):
     """Set an operator option from an int32."""
-    check_status(op, lib.GxB_IndexBinaryOp_set_INT32(op[0], ffi.cast("int32_t", value), field))
+    check_status(op, lib.GxB_IndexBinaryOp_set_INT32(op[0], value, field))
 
 
 def indexbinaryop_get_size(op, field):
@@ -120,7 +120,10 @@ def indexbinaryop_get_size(op, field):
 
 def indexbinaryop_get_string(op, field):
     """Get an operator option as a string."""
-    val = ffi.new("char[256]")
+    # GraphBLAS copies the whole string, so make room for all of it
+    size = ffi.new("size_t*")
+    check_status(op, lib.GxB_IndexBinaryOp_get_SIZE(op[0], size, field))
+    val = ffi.new("char[]", size[0])
     check_status(op, lib.GxB_IndexBinaryOp_get_String(op[0], val, field))
     return ffi.string(val).decode()
 

@@ -1,5 +1,6 @@
-"""A pending create, sent before its slug is looked up live (review of #6849 R5): only a create still to be sent, or
-failed and waiting for its automatic retry, holds its slug. `probe.init` and training code send it first."""
+"""A pending create, sent before its slug is looked up live (review of #6849 R5): only a create still to be sent,
+failed and waiting for its automatic retry, or failing for 7 days and waiting for a person (D8), holds its slug.
+`probe.init` and training code send it first."""
 
 from __future__ import annotations
 
@@ -44,8 +45,8 @@ class SentCreate:
 
 
 def send_held_create(client: Any, journal: Journal, slug: str, kinds: tuple[str, ...]) -> SentCreate | None:
-    """Send the pending create of ``slug`` now, or None when none holds it. A letter waiting for its automatic retry
-    goes back in line first, as `probe outbox retry` does (R5-2). Sent through the outbox's own drain (its lock: never
+    """Send the pending create of ``slug`` now, or None when none holds it. A dead letter goes back in line first, as
+    `probe outbox retry` does (R5-2), but keeping its 7 days: refused again, one past them still waits for a person. Sent through the outbox's own drain (its lock: never
     twice), this op only, no upload scan (R5-7), within what is left of init's budget, quick retries only."""
     from ..outbox.drain.drain import drain
 
@@ -56,8 +57,9 @@ def send_held_create(client: Any, journal: Journal, slug: str, kinds: tuple[str,
     remaining = deadline_remaining(SEND_SECONDS)
     is_unreachable = False
     try:
-        if standing is CreateStanding.WAITING:
-            journal.retry_failed(op_id)  # inside the `try`: a full disk never escapes `probe.init` (R6-7)
+        if standing in (CreateStanding.WAITING, CreateStanding.CAPPED):
+            # Inside the `try`: a full disk never escapes `probe.init` (R6-7). A lookup is no person: its 7 days stay.
+            journal.retry_failed(op_id, should_restart_clock=False)
         with skip_held_slug_checks(), without_patience(), deadline_scope(time.monotonic() + remaining):
             report = drain(journal, only_ops=frozenset({op_id}), client_factory=client._outbox_client_factory(),
                            lock_timeout=remaining, promote_timeout=0)

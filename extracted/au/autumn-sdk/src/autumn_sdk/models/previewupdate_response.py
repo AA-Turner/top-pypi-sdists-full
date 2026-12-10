@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from .plan import Plan, PlanTypedDict
-from .previewupdate_remove_license import (
+from .previewupdate_upsert_license_feature_override import (
     PreviewUpdateAddItemPlanItem,
     PreviewUpdateAddItemPlanItemTypedDict,
     PreviewUpdateBasePrice,
@@ -21,10 +21,22 @@ from .previewupdate_remove_license import (
     PreviewUpdateItemPlanItemTypedDict,
     PreviewUpdatePlanItemFilter,
     PreviewUpdatePlanItemFilterTypedDict,
-    PreviewUpdateRemoveLicense,
-    PreviewUpdateRemoveLicenseTypedDict,
-    PreviewUpdateUpsertLicense,
-    PreviewUpdateUpsertLicenseTypedDict,
+    PreviewUpdateUpsertLicenseBasePrice,
+    PreviewUpdateUpsertLicenseBasePriceTypedDict,
+    PreviewUpdateUpsertLicenseExpiry,
+    PreviewUpdateUpsertLicenseExpiryTypedDict,
+    PreviewUpdateUpsertLicenseFeatureOverride,
+    PreviewUpdateUpsertLicenseFeatureOverrideTypedDict,
+    PreviewUpdateUpsertLicensePrice,
+    PreviewUpdateUpsertLicensePriceTypedDict,
+    PreviewUpdateUpsertLicenseProration,
+    PreviewUpdateUpsertLicenseProrationTypedDict,
+    PreviewUpdateUpsertLicenseReset,
+    PreviewUpdateUpsertLicenseResetTypedDict,
+    PreviewUpdateUpsertLicenseRollover,
+    PreviewUpdateUpsertLicenseRolloverTypedDict,
+    PreviewUpdateUpsertLicenseThresholdBilling,
+    PreviewUpdateUpsertLicenseThresholdBillingTypedDict,
 )
 from autumn_sdk.types import (
     BaseModel,
@@ -38,6 +50,311 @@ import pydantic
 from pydantic import model_serializer
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class PreviewUpdateUpsertLicensePlanItemTypedDict(TypedDict):
+    r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
+
+    feature_id: str
+    r"""The ID of the feature to configure."""
+    threshold_billing: NotRequired[
+        Nullable[PreviewUpdateUpsertLicenseThresholdBillingTypedDict]
+    ]
+    r"""Bills this many feature units when outstanding overage reaches it."""
+    included: NotRequired[float]
+    r"""Number of free units included. Balance resets to this each interval for consumable features."""
+    unlimited: NotRequired[bool]
+    r"""If true, customer has unlimited access to this feature."""
+    pooled: NotRequired[bool]
+    r"""Whether entity-level grants contribute to a shared customer balance."""
+    reset: NotRequired[PreviewUpdateUpsertLicenseResetTypedDict]
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+    price: NotRequired[PreviewUpdateUpsertLicensePriceTypedDict]
+    r"""Pricing for usage beyond included units. Omit for free features."""
+    proration: NotRequired[PreviewUpdateUpsertLicenseProrationTypedDict]
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+    rollover: NotRequired[PreviewUpdateUpsertLicenseRolloverTypedDict]
+    r"""Rollover config for unused units. If set, unused included units carry over."""
+    expiry: NotRequired[PreviewUpdateUpsertLicenseExpiryTypedDict]
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+    feature_override: NotRequired[PreviewUpdateUpsertLicenseFeatureOverrideTypedDict]
+    r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
+
+
+class PreviewUpdateUpsertLicensePlanItem(BaseModel):
+    r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
+
+    feature_id: str
+    r"""The ID of the feature to configure."""
+
+    threshold_billing: OptionalNullable[PreviewUpdateUpsertLicenseThresholdBilling] = (
+        UNSET
+    )
+    r"""Bills this many feature units when outstanding overage reaches it."""
+
+    included: Optional[float] = None
+    r"""Number of free units included. Balance resets to this each interval for consumable features."""
+
+    unlimited: Optional[bool] = None
+    r"""If true, customer has unlimited access to this feature."""
+
+    pooled: Optional[bool] = False
+    r"""Whether entity-level grants contribute to a shared customer balance."""
+
+    reset: Optional[PreviewUpdateUpsertLicenseReset] = None
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+
+    price: Optional[PreviewUpdateUpsertLicensePrice] = None
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    proration: Optional[PreviewUpdateUpsertLicenseProration] = None
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+
+    rollover: Optional[PreviewUpdateUpsertLicenseRollover] = None
+    r"""Rollover config for unused units. If set, unused included units carry over."""
+
+    expiry: Optional[PreviewUpdateUpsertLicenseExpiry] = None
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+
+    feature_override: Optional[PreviewUpdateUpsertLicenseFeatureOverride] = None
+    r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "threshold_billing",
+                "included",
+                "unlimited",
+                "pooled",
+                "reset",
+                "price",
+                "proration",
+                "rollover",
+                "expiry",
+                "feature_override",
+            ]
+        )
+        nullable_fields = set(["threshold_billing"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+PreviewUpdateUpsertLicenseRemoveItemBillingMethod = Literal[
+    "prepaid",
+    "usage_based",
+]
+r"""Match items with this billing method (prepaid or usage_based)."""
+
+
+PreviewUpdateIntervalUpsertLicenseRemoveItemEnum2 = Literal[
+    "one_off",
+    "minute",
+    "hour",
+    "day",
+    "week",
+    "month",
+    "quarter",
+    "semi_annual",
+    "year",
+]
+
+
+PreviewUpdateIntervalUpsertLicenseRemoveItemEnum1 = Literal[
+    "one_off",
+    "week",
+    "month",
+    "quarter",
+    "semi_annual",
+    "year",
+]
+
+
+PreviewUpdateUpsertLicenseIntervalUnionTypedDict = TypeAliasType(
+    "PreviewUpdateUpsertLicenseIntervalUnionTypedDict",
+    Union[
+        PreviewUpdateIntervalUpsertLicenseRemoveItemEnum1,
+        PreviewUpdateIntervalUpsertLicenseRemoveItemEnum2,
+    ],
+)
+r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+
+PreviewUpdateUpsertLicenseIntervalUnion = TypeAliasType(
+    "PreviewUpdateUpsertLicenseIntervalUnion",
+    Union[
+        PreviewUpdateIntervalUpsertLicenseRemoveItemEnum1,
+        PreviewUpdateIntervalUpsertLicenseRemoveItemEnum2,
+    ],
+)
+r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+
+class PreviewUpdateUpsertLicensePlanItemFilterTypedDict(TypedDict):
+    r"""Filter for matching plan items. All provided fields must match (AND)."""
+
+    feature_id: NotRequired[str]
+    r"""Match items linked to this feature."""
+    billing_method: NotRequired[PreviewUpdateUpsertLicenseRemoveItemBillingMethod]
+    r"""Match items with this billing method (prepaid or usage_based)."""
+    interval: NotRequired[PreviewUpdateUpsertLicenseIntervalUnionTypedDict]
+    r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+    interval_count: NotRequired[int]
+    r"""Match items with this interval_count. Disambiguates between items that share an interval but differ in count."""
+    included: NotRequired[float]
+    r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
+
+
+class PreviewUpdateUpsertLicensePlanItemFilter(BaseModel):
+    r"""Filter for matching plan items. All provided fields must match (AND)."""
+
+    feature_id: Optional[str] = None
+    r"""Match items linked to this feature."""
+
+    billing_method: Optional[PreviewUpdateUpsertLicenseRemoveItemBillingMethod] = None
+    r"""Match items with this billing method (prepaid or usage_based)."""
+
+    interval: Optional[PreviewUpdateUpsertLicenseIntervalUnion] = None
+    r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+    interval_count: Optional[int] = None
+    r"""Match items with this interval_count. Disambiguates between items that share an interval but differ in count."""
+
+    included: Optional[float] = None
+    r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["feature_id", "billing_method", "interval", "interval_count", "included"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class PreviewUpdateUpsertLicenseCustomizeTypedDict(TypedDict):
+    price: NotRequired[Nullable[PreviewUpdateUpsertLicenseBasePriceTypedDict]]
+    add_items: NotRequired[List[PreviewUpdateUpsertLicensePlanItemTypedDict]]
+    remove_items: NotRequired[List[PreviewUpdateUpsertLicensePlanItemFilterTypedDict]]
+
+
+class PreviewUpdateUpsertLicenseCustomize(BaseModel):
+    price: OptionalNullable[PreviewUpdateUpsertLicenseBasePrice] = UNSET
+
+    add_items: Optional[List[PreviewUpdateUpsertLicensePlanItem]] = None
+
+    remove_items: Optional[List[PreviewUpdateUpsertLicensePlanItemFilter]] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["price", "add_items", "remove_items"])
+        nullable_fields = set(["price"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class PreviewUpdateUpsertLicenseTypedDict(TypedDict):
+    license_plan_id: str
+    version_slug: NotRequired[str]
+    included: NotRequired[int]
+    prepaid_only: NotRequired[bool]
+    customize: NotRequired[Nullable[PreviewUpdateUpsertLicenseCustomizeTypedDict]]
+    metadata: NotRequired[Dict[str, Any]]
+
+
+class PreviewUpdateUpsertLicense(BaseModel):
+    license_plan_id: str
+
+    version_slug: Optional[str] = None
+
+    included: Optional[int] = None
+
+    prepaid_only: Optional[bool] = None
+
+    customize: OptionalNullable[PreviewUpdateUpsertLicenseCustomize] = UNSET
+
+    metadata: Optional[Dict[str, Any]] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+        )
+        nullable_fields = set(["customize"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class PreviewUpdateRemoveLicenseTypedDict(TypedDict):
+    license_plan_id: str
+
+
+class PreviewUpdateRemoveLicense(BaseModel):
+    license_plan_id: str
 
 
 class PreviewUpdateCustomizeTypedDict(TypedDict):
@@ -881,6 +1198,8 @@ class PreviewUpdateParamsTypedDict(TypedDict):
     r"""Controls whether balances should be recalculated during the subscription update."""
     carry_over_usages: NotRequired[PreviewUpdateCarryOverUsagesTypedDict]
     r"""Whether to carry over usages from the previous plan."""
+    charge_unbilled_usage: NotRequired[bool]
+    r"""If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages."""
     prorate_balances: NotRequired[PreviewUpdateProrateBalancesTypedDict]
     r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
     license_quantities: NotRequired[List[PreviewUpdateLicenseQuantityTypedDict]]
@@ -963,6 +1282,9 @@ class PreviewUpdateParams(BaseModel):
     carry_over_usages: Optional[PreviewUpdateCarryOverUsages] = None
     r"""Whether to carry over usages from the previous plan."""
 
+    charge_unbilled_usage: Optional[bool] = None
+    r"""If true, invoices the plan's usage this period that has not been billed yet, now. On its own it changes nothing else: the included usage is not refreshed, and the period-end invoice bills only the usage after this charge. With cancel_action 'cancel_immediately', the usage is billed on the cancellation invoice instead of being forgiven. Cannot be combined with carry_over_usages."""
+
     prorate_balances: Optional[PreviewUpdateProrateBalances] = None
     r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
 
@@ -997,6 +1319,7 @@ class PreviewUpdateParams(BaseModel):
                 "subscription_params",
                 "recalculate_balances",
                 "carry_over_usages",
+                "charge_unbilled_usage",
                 "prorate_balances",
                 "license_quantities",
             ]

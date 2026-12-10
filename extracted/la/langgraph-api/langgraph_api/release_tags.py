@@ -74,7 +74,6 @@ def compute_python_publish_tags(
     ver_minor: str,
     release_channel: str,
     test_mode: bool,
-    gcr_projects: Iterable[str],
     ar_project: str,
     ecr_prefix: str,
     img_api_dh: str,
@@ -97,10 +96,6 @@ def compute_python_publish_tags(
     img_svr_dh = _require_non_empty("img_svr_dh", img_svr_dh)
     base_image_projects = _normalize_projects(base_image_ar_projects)
     channel = _release_channel_alias(release_channel)
-
-    projects = _normalize_projects(gcr_projects)
-    if not projects:
-        raise ValueError("gcr_projects must include at least one project")
 
     suf = _python_suffix(distro)
     if fips:
@@ -125,12 +120,10 @@ def compute_python_publish_tags(
     )
 
     if licensed:
-        gcr_name_suffix = "langgraph-api"
         gar_name = f"{ar_project}/langgraph-api"
         # Only publish to ECR for unlicensed images
         ecr_name = None
     else:
-        gcr_name_suffix = "langgraph-api-unlicensed"
         gar_name = f"{ar_project}/langgraph-api-unlicensed"
         ecr_name = f"{ecr_prefix}/langgraph-api-unlicensed"
 
@@ -138,8 +131,6 @@ def compute_python_publish_tags(
     floating: list[str] = []
     if test_mode:
         test_tag = f"test-{pyfrag}{suf}"
-        for project in projects:
-            tags.append(f"{project}/{gcr_name_suffix}:{test_tag}")
         tags.append(f"{gar_name}:{test_tag}")
         if not licensed:
             for project in base_image_projects:
@@ -155,11 +146,6 @@ def compute_python_publish_tags(
         tags.append(f"{img_api_dh}:{secondary_tag}")
         floating.append(f"{img_api_dh}:{runtime_alias}")
 
-    for project in projects:
-        tags.append(f"{project}/{gcr_name_suffix}:{sha_tag}")
-        tags.append(f"{project}/{gcr_name_suffix}:{secondary_tag}")
-        floating.append(f"{project}/{gcr_name_suffix}:{runtime_alias}")
-
     tags.append(f"{gar_name}:{secondary_tag}")
     floating.append(f"{gar_name}:{runtime_alias}")
     if not licensed:
@@ -174,13 +160,8 @@ def compute_python_publish_tags(
 
     if licensed and is_stable_channel:
         tags.append(f"{img_svr_dh}:{ver_patch}-{pyfrag}{suf}")
-        for project in projects:
-            tags.append(f"{project}/langgraph-server:{ver_patch}-{pyfrag}{suf}")
         floating.append(f"{img_svr_dh}:{ver_major}-{pyfrag}{suf}")
         floating.append(f"{img_svr_dh}:{ver_minor}-{pyfrag}{suf}")
-        for project in projects:
-            floating.append(f"{project}/langgraph-server:{ver_major}-{pyfrag}{suf}")
-            floating.append(f"{project}/langgraph-server:{ver_minor}-{pyfrag}{suf}")
 
     return PublishTags(_sorted_unique(tags), _sorted_unique(floating))
 
@@ -194,7 +175,6 @@ def compute_js_publish_tags(
     ver_patch: str,
     release_channel: str,
     test_mode: bool,
-    gcr_projects: Iterable[str],
     ar_project: str,
     ecr_prefix: str,
     img_js_dh: str,
@@ -212,10 +192,6 @@ def compute_js_publish_tags(
     img_js_dh = _require_non_empty("img_js_dh", img_js_dh)
     base_image_projects = _normalize_projects(base_image_ar_projects)
     channel = _release_channel_alias(release_channel)
-
-    projects = _normalize_projects(gcr_projects)
-    if not projects:
-        raise ValueError("gcr_projects must include at least one project")
 
     suffix = f"-{tag_suffix}" if tag_suffix else ""
     if fips:
@@ -247,8 +223,6 @@ def compute_js_publish_tags(
     floating: list[str] = []
     if test_mode:
         test_tag = f"test-node{node_version}{suffix}"
-        for project in projects:
-            tags.append(f"{project}/{repo_base}:{test_tag}")
         tags.append(f"{ar_project}/{repo_base}:{test_tag}")
         if not licensed:
             for project in base_image_projects:
@@ -260,11 +234,6 @@ def compute_js_publish_tags(
         tags.append(f"{img_js_dh}:{sha_tag}")
         tags.append(f"{img_js_dh}:{secondary_tag}")
         floating.append(f"{img_js_dh}:{runtime_alias}")
-
-    for project in projects:
-        tags.append(f"{project}/{repo_base}:{sha_tag}")
-        tags.append(f"{project}/{repo_base}:{secondary_tag}")
-        floating.append(f"{project}/{repo_base}:{runtime_alias}")
 
     gar_name = f"{ar_project}/{repo_base}"
     tags.append(f"{gar_name}:{secondary_tag}")

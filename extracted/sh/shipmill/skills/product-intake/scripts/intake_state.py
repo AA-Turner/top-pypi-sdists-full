@@ -177,8 +177,9 @@ Spec 027's report is `retro.py gather <repo> --goals --checkout <the current dir
 reaches the stalled and no-work triggers; a gather that fails (a checkout without
 origin/HEAD among its causes), a report without the direction, a goal it leaves out, or one
 it lists malformed exits 2, never read as not stalled (#1764).
-With --stale-report FILE (the gate's sweep, #2021, D-125, which passes
-<git rev-parse --git-common-dir>/shipmill/goal-report.json, beside its sweep.json), each report
+With --stale-report FILE (#2021; the gate's sweep passed
+<git rev-parse --git-common-dir>/shipmill/goal-report.json until D-165 took the goal report
+out of the gate, and no shipmill read passes it now), each report
 that reads well is kept in FILE, and a gather that fails reads the kept report instead,
 printing one stderr line `goal report stale:
 retro.py gather --goals failed with exit N (<its last line>); read the report kept at <time>`;
@@ -1391,6 +1392,7 @@ def run_uvx(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 PRODUCT_SHOW = ("product", "show", "--json", "--local")  # the direction's read, after the CLI's command
 DIRECTION_TREE = ("docs/product.md", "docs/product")  # the direction and its moved sections' files
 DIRECTION_CONFIG = ".github/shipmill.toml"  # a component's [product] home, which its serves lines need (spec 071)
+GIT_SYMLINK = "120000"  # the git mode of a symbolic link, whose blob is the link's target
 
 
 def product_show(at: Path | None) -> list[str]:
@@ -1405,7 +1407,10 @@ def run_git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def direction_at_origin(
-    checkout: Path, folder: Path, git: Callable[..., subprocess.CompletedProcess[str]] = run_git
+    checkout: Path,
+    folder: Path,
+    git: Callable[..., subprocess.CompletedProcess[str]] = run_git,
+    config: Path | None = None,
 ) -> Path | None:
     """#2270: the direction as the default branch has it: docs/product.md and docs/product/**
     at the checkout's origin/HEAD, copied into folder for `product show --repo` to read, so a
@@ -1414,27 +1419,67 @@ def direction_at_origin(
     missing goal made a plan of it read PLAN_MALFORMED. None, and the working tree's direction
     read as before, where origin/HEAD names no commit (outside a git checkout, or a clone that
     never set it) or its commit has no docs/product.md. The commit's .github/shipmill.toml comes
-    along, so a component's serves lines read beside the [product] home they need (spec 071).
-    A git failure past that exits 2"""
+    along, so a component's serves lines read beside the [product] home they need (spec 071);
+    with config, --config's file (the config shipmill gate's tick read once, #2502), that file
+    comes along instead, and git reads no config. A git failure past that exits 2, as does an
+    entry the copy can't write inside folder"""
     head = git(checkout, "rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}")
     commit = head.stdout.strip()
     if head.returncode != 0 or re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit) is None:
         return None
-    paths = (*DIRECTION_TREE, DIRECTION_CONFIG)
-    listed = git(checkout, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, "--", *paths)
+    paths = DIRECTION_TREE if config is not None else (*DIRECTION_TREE, DIRECTION_CONFIG)
+    listed = git(checkout, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths)
     if listed.returncode != 0:
         fail(f"git ls-tree in {checkout}: {listed.stderr.strip()}")
-    names = [n for n in listed.stdout.split("\0") if n.endswith(".md") or n == DIRECTION_CONFIG]
-    if DIRECTION_TREE[0] not in names:
+    modes: dict[str, str] = {}  # each entry's "<mode> <type> <object>\t<name>", by name
+    for entry in filter(None, listed.stdout.split("\0")):
+        meta, _, name = entry.partition("\t")
+        if name.endswith(".md") or name == DIRECTION_CONFIG:
+            modes[name] = meta.split(" ", 1)[0]
+    if DIRECTION_TREE[0] not in modes:
         return None
-    for name in names:
+    for name, mode in modes.items():
         shown = git(checkout, "show", f"{commit}:{name}")
         if shown.returncode != 0:
             fail(f"git show {commit}:{name} in {checkout}: {shown.stderr.strip()}")
-        path = folder / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(shown.stdout, encoding="utf-8")
+        path = copy_target(folder, name, commit)
+        try:
+            if mode == GIT_SYMLINK:  # a link stays a link, which product show follows as in the checkout (spec 034)
+                path.symlink_to(shown.stdout)
+            else:
+                path.write_text(shown.stdout, encoding="utf-8")
+        except OSError as error:  # a name clash, or a platform that makes no links
+            fail(f"can't copy {name} at {commit} into {folder}: {error}")
+    if config is not None:  # #2502: the gate's read, never git's again
+        try:
+            copy_target(folder, DIRECTION_CONFIG, commit).write_text(
+                config.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        except (OSError, UnicodeDecodeError) as error:
+            fail(f"can't copy --config {config} into {folder}: {error}")
     return folder
+
+
+def copy_target(folder: Path, name: str, commit: str) -> Path:
+    """folder / name, its parent folders made, for direction_at_origin's copy of the entry
+    name: exits 2 where a folder on its way or the path itself is a link (one the copy made
+    for an earlier entry), or its parent resolves outside folder (a tree entry named ..), so a
+    link at origin/HEAD never takes a write outside the copy"""
+    path = folder / name
+    escape = f"{name} at {commit} reaches outside {folder}"
+    *parents, _ = Path(name).parts
+    for depth in range(1, len(parents) + 1):
+        if folder.joinpath(*parents[:depth]).is_symlink():
+            fail(f"{escape}: {'/'.join(parents[:depth])} is a link")
+    if path.is_symlink():
+        fail(f"{escape}: it is a link already")
+    if not path.parent.resolve().is_relative_to(folder.resolve()):  # before mkdir makes a folder there
+        fail(escape)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:  # a folder's name a file holds
+        fail(f"can't copy {name} at {commit} into {folder}: {error}")
+    return path
 
 
 def served(
@@ -4145,7 +4190,7 @@ query($owner: String!, $name: String!, $label: String!, $cursor: String) {
 }
 """
 )
-OLDER_LABELS = (
+OLDER_LABEL_EVENTS = (
     """
 query($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
   repository(owner: $owner, name: $name) {
@@ -4200,7 +4245,7 @@ def accepted_at(
             fail(f"GitHub reported more label events on #{number}, but the page cursor did not advance")
         seen.add(cursor)
         variables: Variables = {"owner": owner, "name": name, "number": number, "cursor": cursor}
-        page = (repository(run, OLDER_LABELS, variables).get("issue") or {}).get("timelineItems")
+        page = (repository(run, OLDER_LABEL_EVENTS, variables).get("issue") or {}).get("timelineItems")
         if page is None:
             fail(f"issue #{number} vanished while paging its label events")
         window = page
@@ -4610,7 +4655,7 @@ def main() -> int:
         type=Path,
         metavar="FILE",
         help="with --plans: keep each good goal report in FILE and read the kept one, stale, when a gather "
-        "fails (the gate's sweep passes <git-common-dir>/shipmill/goal-report.json, #2021)",
+        "fails (#2021; the gate's sweep passed it until D-165)",
     )
     parser.add_argument(
         "--bot-login", help="the login shipmill's sessions write as (<slug>[bot]); its triage comments count (D-16)"
@@ -4661,7 +4706,8 @@ def main() -> int:
     now = dt.datetime.now(UTC)  # the heads' read starts ahead, so their `now` is the run's start
     # #2270: the direction at origin/HEAD, copied into a folder removed when the run ends, a failed one's too
     copied = tempfile.TemporaryDirectory(prefix="shipmill-intake-")
-    at = direction_at_origin(Path.cwd().resolve(), Path(copied.name))
+    # #2502: with --config (shipmill gate's tick's read, through watch_state.py), git reads no config
+    at = direction_at_origin(Path.cwd().resolve(), Path(copied.name), config=args.config)
     # #1979: the reads that take no other's result start now; the pool's workers are joined at
     # exit, a failed run's too, as concurrent.futures joins them
     reads, execute = start_reads(args, now, concurrent.futures.ThreadPoolExecutor(max_workers=AHEAD_READS), at)

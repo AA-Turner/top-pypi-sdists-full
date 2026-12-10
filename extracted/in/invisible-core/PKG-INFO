@@ -1,14 +1,15 @@
 Metadata-Version: 2.5
 Name: invisible_core
-Version: 72.86.0
+Version: 73.87.0
 Summary: Pure config for a stealth Firefox profile: seed -> fingerprint -> prefs, engine download, proxy, geo, and the Juggler client the wrappers drive it with. Zero Playwright.
 Project-URL: Homepage, https://github.com/oss-invisible/core
 Project-URL: Repository, https://github.com/oss-invisible/core
 Project-URL: Issues, https://github.com/oss-invisible/core/issues
 Author-email: feder-cr <85809106+feder-cr@users.noreply.github.com>
-License-Expression: MIT AND Apache-2.0
+License-Expression: LicenseRef-PolyForm-Noncommercial-1.0.0 AND MIT AND Apache-2.0
 License-File: LICENSE
 License-File: LICENSE-APACHE
+License-File: LICENSE-MIT
 Keywords: anti-detect,automation,browser,fingerprint,firefox,privacy,stealth
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
@@ -134,6 +135,10 @@ package generates:
   slightly between Linux and Windows hosts; the PNG itself is not rewritten.
 - [Playwright timezone does not match the proxy IP](https://github.com/oss-invisible/playwright/blob/main/docs/timezone-proxy-mismatch.md) -
   the surfaces this package's geo/timezone resolution has to keep in agreement.
+
+## License
+
+PolyForm Noncommercial 1.0.0 - see [LICENSE](LICENSE). Personal use, research and other noncommercial use are free. For a commercial use, write first to the contact address in SECURITY.md (https://github.com/oss-invisible/playwright/blob/main/SECURITY.md): if no terms are asked within 30 days, that message is a free license for the use it describes (the section "Additional permission: commercial use" of LICENSE). Releases up to 72.86.0 keep the MIT License ([LICENSE-MIT](LICENSE-MIT)). The files taken from Playwright keep the Apache-2.0 License ([LICENSE-APACHE](LICENSE-APACHE), [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ---
 

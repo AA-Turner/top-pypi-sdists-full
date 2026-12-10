@@ -165,7 +165,7 @@ class IntervalDict(MutableMapping):
         :param default: optional default value.
         :return: an IntervalDict, or a single value if key is not an Interval.
         """
-        if default is ...:
+        if default is Ellipsis:
             value = self[key]
             del self[key]
             return value

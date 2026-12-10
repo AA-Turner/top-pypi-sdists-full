@@ -76,6 +76,7 @@ from .state import (
     CompletionHistoryPrefix,
     CompletionHistoryRef,
     CompletionHistoryRequest,
+    CompletionToolCatalogAction,
     ModelInputCache,
 )
 
@@ -171,9 +172,20 @@ def advance_completion_history_digest(base_digest: str | None, messages: Sequenc
     return digest
 
 
+def completion_tool_catalog_digest(tools: Sequence[CompletionToolDefinition]) -> str:
+    """Return the SHA-256 hex digest of a rendered completion tool catalog."""
+    hasher = hashlib.sha256()
+    for tool in tools:
+        hasher.update(tool.model_dump_json(by_alias=True).encode())
+        hasher.update(b"\n")
+    return hasher.hexdigest()
+
+
 def completion_history_head_after(
     plan: CompletionHistoryRequest,
     ref: CompletionHistoryRef,
+    *,
+    tools: Sequence[CompletionToolDefinition],
 ) -> CompletionHistoryHead:
     """Build the next `CompletionHistoryHead` after appending `plan` to produce `ref`."""
     if plan.base is None:
@@ -188,10 +200,17 @@ def completion_history_head_after(
         )
     else:
         prefix = None
+    if plan.tool_catalog == "store" and tools:
+        tool_catalog_sha256: str | None = completion_tool_catalog_digest(tools)
+    elif plan.tool_catalog == "read" and plan.base is not None:
+        tool_catalog_sha256 = plan.base.tool_catalog_sha256
+    else:
+        tool_catalog_sha256 = None
     return CompletionHistoryHead(
         ref=ref,
         revision=plan.revision,
         prefix=prefix,
+        tool_catalog_sha256=tool_catalog_sha256,
     )
 
 
@@ -229,6 +248,7 @@ def plan_completion_history(
     sequence_key: str,
     append: bool,
     reconcile_head: bool = False,
+    tools: Sequence[CompletionToolDefinition] | None = None,
 ) -> CompletionHistoryRequest:
     """Build the completion history plan for a materialized model call."""
     if cache.message_revision is None:
@@ -253,6 +273,16 @@ def plan_completion_history(
     else:
         base = None
         messages = list(cache.messages)
+    tool_catalog: CompletionToolCatalogAction | None = None
+    if tools:
+        if (
+            base is not None
+            and base.tool_catalog_sha256 is not None
+            and completion_tool_catalog_digest(tools) == base.tool_catalog_sha256
+        ):
+            tool_catalog = "read"
+        elif append:
+            tool_catalog = "store"
     return CompletionHistoryRequest(
         base=base,
         messages=messages,
@@ -260,6 +290,7 @@ def plan_completion_history(
         connectors=dict(connectors),
         sequence_key=sequence_key,
         append=append,
+        tool_catalog=tool_catalog,
     )
 
 
@@ -526,6 +557,7 @@ def _build_completion_embedded_resource_part(
 __all__ = [
     "advance_completion_history_digest",
     "completion_history_head_after",
+    "completion_tool_catalog_digest",
     "materialize_completion_request",
     "plan_completion_history",
     "render_completion_messages",

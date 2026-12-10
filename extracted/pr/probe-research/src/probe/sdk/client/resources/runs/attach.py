@@ -323,12 +323,14 @@ class RunAttachMixin:
             else ' --kind general --name "..."'
         )
         sdk_hint = ", question=..., project_id=PROJECT_ID" if kind == "experiment" else ""
-        raise errors.ValidationError(
+        raise errors.NearMissSlug(
             f"refusing to create {kind} {slug!r}: it is a near-miss of "
             f"{', '.join(repr(n) for n in near)}. If you meant the existing one, "
             f"use that slug. If this really is new, create it explicitly — "
             f"`client.create_{kind}({slug!r}{sdk_hint})` or "
-            f"`probe {kind} create {shlex.quote(slug)}{cli_hint}`."
+            f"`probe {kind} create {shlex.quote(slug)}{cli_hint}`.",
+            kind,
+            near,
         )
 
     @staticmethod
@@ -348,7 +350,8 @@ class RunAttachMixin:
             ' --name "..." --question "..." --project PROJECT_SLUG' if kind == "experiment"
             else ' --kind general --name "..."'
         )
-        return errors.NotFoundError(
+        missing = errors.ProjectNotFound if kind == "project" else errors.NotFoundError
+        return missing(
             f"no {kind} with slug {slug!r}.{hint} "
             f"Create it with `probe {kind} create {shlex.quote(slug)}{extra}` "
             "if it is genuinely new."

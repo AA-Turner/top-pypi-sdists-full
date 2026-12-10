@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: headroom-ai
-Version: 0.45.0
+Version: 0.46.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
@@ -17,7 +17,7 @@ Requires-Dist: pydantic>=2.0.0
 Requires-Dist: litellm>=1.96.2,<2.0
 Requires-Dist: click>=8.5.0
 Requires-Dist: rich>=13.0.0
-Requires-Dist: opentelemetry-api>=1.45.2
+Requires-Dist: opentelemetry-api>=1.45.2,<1.46
 Requires-Dist: ast-grep-cli>=0.30.0,!=0.44.1
 Requires-Dist: pyyaml>=6.0
 Requires-Dist: tomlkit>=0.15.2,<1.0
@@ -35,6 +35,7 @@ Requires-Dist: tree-sitter>=0.26.0,<0.27 ; extra == 'code'
 Requires-Dist: pytest>=7.0.0 ; extra == 'dev'
 Requires-Dist: pytest-cov>=4.0.0 ; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.21.0 ; extra == 'dev'
+Requires-Dist: jsonschema>=4.23.0,<5.0 ; extra == 'dev'
 Requires-Dist: ruff==0.17.4 ; extra == 'dev'
 Requires-Dist: mypy>=1.0.0 ; extra == 'dev'
 Requires-Dist: pre-commit>=3.0.0 ; extra == 'dev'

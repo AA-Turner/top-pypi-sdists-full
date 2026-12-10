@@ -1,15 +1,34 @@
 import logging
 import threading
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk import _logs as otel_sdk_logs
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+
+try:
+    from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+    from opentelemetry.logs import set_logger_provider
+    from opentelemetry.sdk import logs as otel_sdk_logs
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+except ImportError:
+    from opentelemetry._logs import set_logger_provider
+    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+    from opentelemetry.sdk import _logs as otel_sdk_logs
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+
 from opentelemetry.sdk.resources import Resource
 from rapidata import __version__
 from .logging_config import LoggingConfig, register_config_handler
 from ._telemetry import OTEL_SERVICE_NAME
+
+
+def _resolve_logging_handler() -> Callable[..., logging.Handler] | None:
+    try:
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
+
+        return LoggingHandler
+    except ImportError:
+        return getattr(otel_sdk_logs, "LoggingHandler", None)
 
 
 @runtime_checkable
@@ -49,6 +68,7 @@ class RapidataLogger:
         self._otlp_enabled = True  # Default to enabled
         self._otlp_attached = False
         self._environment = "rapidata.ai"
+        self._own_handlers: list[logging.Handler] = []
 
         # Register this logger to receive configuration updates
         register_config_handler(self._handle_config_update)
@@ -66,9 +86,7 @@ class RapidataLogger:
             if self._otlp_initialized:
                 return
 
-            # opentelemetry-sdk 1.46 removed LoggingHandler. Imported by name it breaks
-            # `import rapidata` there; looked up here, logs are just not exported.
-            handler_class = getattr(otel_sdk_logs, "LoggingHandler", None)
+            handler_class = _resolve_logging_handler()
             if handler_class is None:
                 self._otlp_initialized = True
                 return
@@ -126,12 +144,14 @@ class RapidataLogger:
         # Configure the logger
         self._logger.setLevel(logging.DEBUG)  # Logger must allow DEBUG for OTLP
 
-        # Remove any existing handlers
-        for handler in self._logger.handlers[:]:
+        # Replace only the handlers this class added: the application's own stay attached.
+        for handler in self._own_handlers:
             self._logger.removeHandler(handler)
+            handler.close()
+        if self._otlp_handler is not None:
+            self._logger.removeHandler(self._otlp_handler)
 
-        # Add console handler
-        self._logger.addHandler(console_handler)
+        self._own_handlers = [console_handler]
 
         # Add file handler if log_file is provided
         if config.log_file:
@@ -139,7 +159,10 @@ class RapidataLogger:
             file_handler.setLevel(console_level)  # Use same level as console
             file_formatter = logging.Formatter(config.format)
             file_handler.setFormatter(file_formatter)
-            self._logger.addHandler(file_handler)
+            self._own_handlers.append(file_handler)
+
+        for handler in self._own_handlers:
+            self._logger.addHandler(handler)
 
     def _maybe_attach_otlp(self) -> None:
         """Attach OTLP handler to the logger if enabled and not yet attached."""

@@ -1,6 +1,9 @@
 """The staying-Python entry points native code calls, resolved lazily by name."""
 
 from sqlbuild.adapter.contract.classes.base_adapter import BaseAdapter as BaseAdapter
+from sqlbuild.adapter.contract.classes.lost_run_statements import (
+    LostRunStatements as LostRunStatements,
+)
 from sqlbuild.adapter.contract.exceptions import AdapterUserError as AdapterUserError
 from sqlbuild.adapter.contract.models import ColumnInfo as ColumnInfo
 from sqlbuild.adapter.contract.models import (
@@ -603,6 +606,9 @@ from sqlbuild.runtime.output_capture.models import CommandOutputRecord as Comman
 from sqlbuild.runtime.output_capture.models import OutputCaptureContext as OutputCaptureContext
 from sqlbuild.runtime.output_capture.types import CommandOutputStream as CommandOutputStream
 from sqlbuild.runtime.output_capture.types import OutputRecordPriority as OutputRecordPriority
+from sqlbuild.runtime.query_tags.main.invocation_tags_scope import (
+    invocation_tags_scope as invocation_tags_scope,
+)
 from sqlbuild.sql_values.exceptions import SqlValueRenderingError as SqlValueRenderingError
 
 package_file: str

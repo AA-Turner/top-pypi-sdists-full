@@ -24,6 +24,7 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
         title (str | Unset):
         country (str | Unset):
         language (str | Unset):
+        incorporated_on (str | Unset): Companies House incorporation date (YYYY-MM-DD), empty when unknown
         company_type (str | Unset):
         size_band (str | Unset):
         legal_form (str | Unset):
@@ -48,6 +49,7 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
     title: str | Unset = UNSET
     country: str | Unset = UNSET
     language: str | Unset = UNSET
+    incorporated_on: str | Unset = UNSET
     company_type: str | Unset = UNSET
     size_band: str | Unset = UNSET
     legal_form: str | Unset = UNSET
@@ -81,6 +83,8 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
         country = self.country
 
         language = self.language
+
+        incorporated_on = self.incorporated_on
 
         company_type = self.company_type
 
@@ -137,6 +141,8 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
             field_dict["country"] = country
         if language is not UNSET:
             field_dict["language"] = language
+        if incorporated_on is not UNSET:
+            field_dict["incorporated_on"] = incorporated_on
         if company_type is not UNSET:
             field_dict["company_type"] = company_type
         if size_band is not UNSET:
@@ -187,6 +193,8 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
 
         language = d.pop("language", UNSET)
 
+        incorporated_on = d.pop("incorporated_on", UNSET)
+
         company_type = d.pop("company_type", UNSET)
 
         size_band = d.pop("size_band", UNSET)
@@ -223,6 +231,7 @@ class GetLeadStoreShareFeedResponse200RecordsItem:
             title=title,
             country=country,
             language=language,
+            incorporated_on=incorporated_on,
             company_type=company_type,
             size_band=size_band,
             legal_form=legal_form,

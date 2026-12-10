@@ -24,6 +24,7 @@ from ....foundation.request_identity.request_identity import (
     client_version_headers,
     current_client_headers)
 from ....foundation.request_identity.surface import ATTRIBUTION_HEADER, SURFACE_HEADER, TOOL_HEADER, Surface, current_tool
+from ....foundation.http_logs import setup_query_redaction
 from ....foundation.safe_warn import safe_warn
 from ....foundation.tls.tls import ssl_context
 from ...agent_session import AGENT_SESSION_HEADER
@@ -194,6 +195,8 @@ class Transport(_TransportParts):
         #: Whether ``_client`` is ours to rebuild in a forked child (an injected one never is).
         self._has_own_client = client is None
         self._client_pid = os.getpid()
+        setup_query_redaction()  # httpx's INFO line would print a presigned URL's signature (#15)
+        # Process-wide, and only here: every process whose raw httpx carries a signed URL builds a Transport first.
         self._http_client = client if client is not None else self._build_http_client()
         # Sessions whose tracking signal this transport already settled, keyed per SESSION:
         # the hosted MCP memoizes one transport per token for many callers, so one boolean

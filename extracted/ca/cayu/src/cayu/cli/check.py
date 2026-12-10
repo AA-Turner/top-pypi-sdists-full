@@ -6,17 +6,6 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from cayu.cli._check_keys import (
-    lent_memory_evidence_key,
-    lent_memory_key_diagnostic,
-    review_without_keyring_diagnostic,
-    review_without_purpose_diagnostic,
-    uses_tool_argument_review,
-)
-from cayu.cli._dashboard_parts import dashboard_parts_findings
-from cayu.cli._dashboard_upgrade import dashboard_source_findings
-from cayu.cli._local_alias_keys import keyring_required_diagnostic
-from cayu.cli._membership_copies import membership_copy_findings
 from cayu.cli._output import add_output_options, output_destination
 from cayu.cli.project import (
     CayuProject,
@@ -26,34 +15,21 @@ from cayu.cli.project import (
     project_context,
     resolve_project,
 )
-from cayu.cli.project_control_plane import (
-    build_project_control_plane_context,
-    close_project_control_plane_context,
-)
-from cayu.cli.scaffold_check import (
-    application_load_failed_diagnostic,
-    application_not_imported_diagnostic,
-    check_declared_scaffold,
-    check_declared_scaffold_source,
-    filter_findings,
-    import_blocking_findings,
-)
-from cayu.runtime.checks import (
-    AVAILABLE_CHECK_TAGS,
-    DiagnosticSeverity,
-    ProjectCheckReport,
-    ProjectControlPlaneCheckEvidence,
-    ProjectDiagnostic,
-    ServiceCheckEvidence,
-    check_manifest,
-    severity_at_least,
-)
-from cayu.runtime.manifest import AppManifest
-from cayu.runtime.public_authority import _AliasStoreKeyringRequired
-from cayu.runtime.service_manifest import PublicServiceManifest
 
 if TYPE_CHECKING:
     from cayu.applications import CayuApp
+    from cayu.runtime.checks import (
+        ProjectCheckReport,
+        ProjectControlPlaneCheckEvidence,
+        ProjectDiagnostic,
+    )
+    from cayu.runtime.manifest import AppManifest
+    from cayu.runtime.service_manifest import PublicServiceManifest
+
+
+# `DiagnosticSeverity` values, lowest first, written out so building the parser does not
+# import the runtime's checks; a test keeps them equal.
+SEVERITY_CHOICES = ("info", "warning", "error")
 
 
 def add_check_parser(subparsers: Any) -> None:
@@ -84,8 +60,8 @@ def add_check_parser(subparsers: Any) -> None:
     )
     parser.add_argument(
         "--fail-on",
-        choices=tuple(item.value for item in DiagnosticSeverity),
-        default=DiagnosticSeverity.ERROR.value,
+        choices=SEVERITY_CHOICES,
+        default="error",
         help="Lowest severity that exits 1 (default: error).",
     )
 
@@ -100,6 +76,12 @@ def run_check(args: argparse.Namespace) -> int:
 
 
 def _run_check(args: argparse.Namespace) -> int:
+    from cayu.cli._dashboard_parts import dashboard_parts_findings
+    from cayu.cli._dashboard_upgrade import dashboard_source_findings
+    from cayu.cli._membership_copies import membership_copy_findings
+    from cayu.cli.scaffold_check import filter_findings, import_blocking_findings
+    from cayu.runtime.checks import AVAILABLE_CHECK_TAGS
+
     requested_tags = frozenset(args.tag)
     unknown = requested_tags - AVAILABLE_CHECK_TAGS
     if unknown:
@@ -158,6 +140,7 @@ def serve_ui_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
 
     from cayu._web_app_files import RESERVED_PREFIXES, WebAppError, check_web_app_directory
     from cayu.cli.project import discover_cayu_project_configuration
+    from cayu.runtime.checks import DiagnosticSeverity, ProjectDiagnostic
 
     discovered = discover_cayu_project_configuration(discovery_keys=("factory",), start=root)
     serve = None if discovered is None else discovered.config.get("serve")
@@ -212,6 +195,7 @@ def serve_identity_proxy_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
 
     from cayu._development_people import parse_identity_proxy_table
     from cayu.cli.project import discover_cayu_project_configuration
+    from cayu.runtime.checks import DiagnosticSeverity, ProjectDiagnostic
 
     discovered = discover_cayu_project_configuration(discovery_keys=("factory",), start=root)
     serve = None if discovered is None else discovered.config.get("serve")
@@ -246,6 +230,7 @@ def serve_inbox_access_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
 
     from cayu.cli._targets import TargetResolutionError, load_target
     from cayu.cli.project import discover_cayu_project_configuration, project_context
+    from cayu.runtime.checks import DiagnosticSeverity, ProjectDiagnostic
 
     discovered = discover_cayu_project_configuration(discovery_keys=("factory",), start=root)
     serve = None if discovered is None else discovered.config.get("serve")
@@ -293,18 +278,19 @@ def serve_inbox_access_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
 
 
 def _cloud_manifest_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
-    """Check the same local web command and upload inputs as Cloud init/deploy, and
-    that the `[worker]` command starts as many processes as its worker accepts.
+    """Check the same local web command and upload inputs as Cloud init/deploy, that
+    `uv.lock` matches `pyproject.toml`, that the `[worker]` command starts as many
+    processes as its worker accepts, and whether Cloud can start it only when work is due.
 
     Keep this at the CLI entrance: Cloud's service check itself calls
     ``check_project``, and Doctor/non-deploy checks do not check a Cloud manifest.
     """
 
     from cayu.cli._cloud_api import CloudApiError
-    from cayu.cli._cloud_deploy_check import check_serve_can_start
+    from cayu.cli._cloud_deploy_check import check_serve_can_start, lock_out_of_date_findings
     from cayu.cli._cloud_project import CloudProjectManifest
     from cayu.cli._serve_readiness import is_cayu_serve_command
-    from cayu.cli._worker_process_check import worker_command_findings
+    from cayu.cli._worker_process_check import worker_command_findings, worker_wake_findings
 
     path = root / "cayu-cloud.toml"
     if not path.exists() and not path.is_symlink():
@@ -313,11 +299,13 @@ def _cloud_manifest_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
         manifest = CloudProjectManifest.load(path)
     except CloudApiError as exc:
         raise ProjectError(str(exc)) from exc
-    findings: tuple[ProjectDiagnostic, ...] = ()
+    # Cayu Cloud builds every Agent from uv.lock, whatever its processes are.
+    findings: tuple[ProjectDiagnostic, ...] = lock_out_of_date_findings(root)
     if manifest.worker is not None:
         findings += worker_command_findings(
             root, manifest.worker.command, manifest.runtime_environment or {}
         )
+        findings += worker_wake_findings(root, manifest.worker.command)
     if manifest.web is None or not is_cayu_serve_command(manifest.web.command):
         return findings
     serve_findings, reason = check_serve_can_start(
@@ -335,6 +323,22 @@ def check_project(
     deploy_only: bool = False,
 ) -> ProjectCheckReport:
     """Check a production project, retaining source-only reports when it cannot load."""
+
+    from cayu.cli._check_keys import lent_memory_evidence_key
+    from cayu.cli._local_alias_keys import keyring_required_diagnostic
+    from cayu.cli.project_control_plane import (
+        build_project_control_plane_context,
+        close_project_control_plane_context,
+    )
+    from cayu.cli.scaffold_check import (
+        application_load_failed_diagnostic,
+        application_not_imported_diagnostic,
+        check_declared_scaffold_source,
+        filter_findings,
+        import_blocking_findings,
+    )
+    from cayu.runtime.checks import DiagnosticSeverity, ProjectControlPlaneCheckEvidence
+    from cayu.runtime.public_authority import _AliasStoreKeyringRequired
 
     source_errors = False
     try:
@@ -448,6 +452,13 @@ def _key_findings(
     """Keys this run lacks: a lent memory evidence key, a review without a keyring or
     without a purpose apps can request it with."""
 
+    from cayu.cli._check_keys import (
+        lent_memory_key_diagnostic,
+        review_without_keyring_diagnostic,
+        review_without_purpose_diagnostic,
+        uses_tool_argument_review,
+    )
+
     findings: list[ProjectDiagnostic] = []
     if lent_memory_key:
         findings.append(lent_memory_key_diagnostic(deploy=deploy))
@@ -477,6 +488,9 @@ def build_project_check_report(
     *entry_targets* are the factory targets that were loaded, so the source
     findings cover the same modules as the check that ran before the import.
     """
+
+    from cayu.cli.scaffold_check import check_declared_scaffold
+    from cayu.runtime.checks import check_manifest
 
     report = check_manifest(
         manifest,
@@ -517,6 +531,8 @@ def _source_only_report(
 ) -> ProjectCheckReport:
     """Return stable findings without claiming that a project manifest was loaded."""
 
+    from cayu.runtime.checks import ProjectCheckReport, ServiceCheckEvidence
+
     return ProjectCheckReport(
         manifest_fingerprint="unavailable",
         diagnostics=tuple(
@@ -534,6 +550,8 @@ def _source_only_report(
 
 
 def _render_report(args: argparse.Namespace, report: ProjectCheckReport) -> int:
+    from cayu.runtime.checks import DiagnosticSeverity, severity_at_least
+
     if args.output_format == "json":
         print(report.model_dump_json(indent=2))
     else:

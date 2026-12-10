@@ -314,7 +314,7 @@ class Evaluator(BaseModel, EvaluatorFormatting):
     num_scores: Annotated[int, Field(ge=1, le=100)] = 1
     goal: GoalSpec | None = None
     aggregate_goal: GoalSpec | None = None
-    # The complete, ordered list of user-facing run-level statistics (OBS-2321). Two modes:
+    # The complete, ordered list of user-facing run-level statistics. Two modes:
     #   * omitted (``None``): preserve historical behavior — Studio computes the default statistics
     #     for the detected score type (numeric: avg, min, max, std, count).
     #   * explicit (a list, possibly empty): authoritative. Compute and expose exactly these, with no

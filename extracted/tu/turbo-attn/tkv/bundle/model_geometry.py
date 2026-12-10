@@ -76,15 +76,16 @@ def geometry_from_hf_config(cfg: Any) -> ModelGeometry:
     t = _as_dict(text) if text is not None else top
     heads = int(t["num_attention_heads"])
     kv = int(t.get("num_key_value_heads") or heads)
-    head_dim = t.get("head_dim") or int(t["hidden_size"]) // heads
+    head_dim = t.get("head_dim") or t.get("kv_channels") or int(t["hidden_size"]) // heads
     dims = {int(head_dim)} | {int(t[k]) for k in _EXTRA_HEAD_DIM_KEYS if t.get(k)}
     full = sliding = None
     kinds = t.get("layer_types")
     if isinstance(kinds, list) and kinds:
         full = frozenset(i for i, k in enumerate(kinds) if k == "full_attention")
         sliding = frozenset(i for i, k in enumerate(kinds) if k == "sliding_attention")
+    num_loops = max(1, int(t.get("num_loops") or 1))
     return ModelGeometry(
-        num_layers=int(t["num_hidden_layers"]),
+        num_layers=int(t["num_hidden_layers"]) * num_loops,
         num_kv_heads=kv,
         head_dims=frozenset(dims),
         full_attention_layers=full,
@@ -112,7 +113,7 @@ def attention_variants(cfg: Any) -> list[tuple[int, int]]:
 
     heads = int(field("num_attention_heads"))
     kv = int(field("num_key_value_heads") or heads)
-    head_dim = int(field("head_dim") or int(field("hidden_size")) // heads)
+    head_dim = int(field("head_dim") or field("kv_channels") or int(field("hidden_size")) // heads)
     pairs = {(head_dim, kv)}
     for key, kv_key in _PLANNED_EXTRA_WIDTHS.items():
         extra = field(key)

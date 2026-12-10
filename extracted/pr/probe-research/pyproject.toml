@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 # plugin, the `probe-research-mcp` binaries, and mcp.prbe.ai. The import
 # name (`probe`) and the CLI binary (`probe`) are unchanged.
 name = "probe-research"
-version = "0.828.0"
+version = "0.849.0"
 description = "Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -164,7 +164,7 @@ mcp-http = ["uvicorn>=0.30"]
 # cli/imports/transcripts/archive.py, D82); imported lazily, never by core.
 # pillow: `probe workspace create|icon --image` crops a local image to the 64x64 PNG icon
 # (cli/commands/account/workspace_icon.py); imported lazily, never by core.
-cli = ["probe-research-cli==0.828.0", 
+cli = ["probe-research-cli==0.849.0", 
     "typer>=0.12,<0.29", "questionary>=2.0,<3", "tomlkit>=0.12", "cryptography>=3.4", "zstandard>=0.23",
     "pillow>=10.3",
 ]
@@ -181,7 +181,7 @@ huggingface = ["transformers[torch]>=4.46"]
 # exactly (R3.4). Installed by the wizard when the researcher turns daemon mode
 # on, into the CLI's own uv tool environment; without
 # it capture keeps running and daemon mode reports itself unavailable.
-daemon = ["probe-research-cli==0.828.0", 
+daemon = ["probe-research-cli==0.849.0", 
     "pydantic-ai-slim[openai,mcp]==2.59.0",
     "pydantic-ai-harness[skills]==0.59.0",
     "pydantic-ai-skills==2.0.0",
@@ -199,7 +199,7 @@ daemon = ["probe-research-cli==0.828.0",
 # abi3 wheels, so only a platform without one builds the sdist (rustc>=1.86).
 # semver floor: Harbor's own semver range still allows 3.1.0 (Dependabot alert 376),
 # so an in-place upgrade would keep it without this.
-harbor = ["probe-research-cli==0.828.0", 
+harbor = ["probe-research-cli==0.849.0", 
     "harbor>=0.20,<0.28; python_version >= '3.12'",
     "semver>=3.1.3; python_version >= '3.12'",
 ]

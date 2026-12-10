@@ -502,12 +502,29 @@ class LinkedinProfileInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "authors",
+                "category",
+                "companyLogo",
+                "contributors",
+                "createdUtc",
+                "creatorHashtags",
                 "endorsements",
                 "industry",
+                "interests",
+                "items",
                 "memberSince",
                 "positions",
+                "primaryLanguage",
+                "recipientHeadline",
+                "recipientName",
+                "recipientUrl",
+                "recommendationsGiven",
                 "schoolId",
+                "schoolLogo",
+                "similarProfiles",
+                "text",
                 "topSkills",
+                "url",
                 "websites",
                 "workplaceType",
             ]
@@ -630,6 +647,7 @@ class LinkedinProfileThinInput(TypedDict, total=False):
                 "companyLinkedinUrl",
                 "companyName",
                 "connections",
+                "countryCode",
                 "createdUtc",
                 "current",
                 "currentPosition",
@@ -1788,7 +1806,23 @@ class LinkedinSearchPostsInput(TypedDict, total=False):
     query: Required[str]
     """The post search query."""
     requireCursor: NotRequired[bool]
-    """Deprecated. Every source for this search returns a nextCursor, so this changes nothing about the price or which source serves you; it stays accepted so callers that already send it keep working."""
+    """Deprecated. Every source for this search returns a nextCursor, so this changes nothing about the price or which source serves you; it stays accepted so callers that already send it keep working. Name output fields in requireFields instead."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorFollowers",
+                "images",
+                "pollOptions",
+                "pollQuestion",
+                "pollTotalVotes",
+                "topComments",
+                "transcript",
+                "videoUrl",
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `transcript` or `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -4191,6 +4225,11 @@ class LinkedinProfileData(BaseModel):
     creator: bool | None = Field(
         default=None, description="Whether the member is in LinkedIn creator mode."
     )
+    creator_hashtags: list[str] | None = Field(
+        default=None,
+        alias="creatorHashtags",
+        description='Hashtags the member lists as the topics they post about in creator mode, for example "#ai". Null when the serving source does not report them.',
+    )
     current_position: list[LinkedinProfileCurrentPosition] | None = Field(
         default=None,
         alias="currentPosition",
@@ -4226,6 +4265,10 @@ class LinkedinProfileData(BaseModel):
     influencer: bool | None = Field(
         default=None, description="Whether LinkedIn marks the member as an influencer."
     )
+    interests: list[LinkedinProfileInterest] | None = Field(
+        default=None,
+        description="What the member follows on LinkedIn, grouped by kind as the profile shows it (for example Top Voices, Companies or Groups). Null when the serving source does not report it.",
+    )
     languages: list[Any] | None = Field(
         default=None, description="Languages, as returned by LinkedIn when present."
     )
@@ -4249,7 +4292,12 @@ class LinkedinProfileData(BaseModel):
     premium: bool | None = Field(
         default=None, description="Whether the member has LinkedIn Premium."
     )
-    projects: list[Any] | None = Field(
+    primary_language: str | None = Field(
+        default=None,
+        alias="primaryLanguage",
+        description='Language code of the profile\'s primary language, for example "en". Null when the serving source does not report it.',
+    )
+    projects: list[LinkedinProfileProject] | None = Field(
         default=None, description="Projects, as returned by LinkedIn when present."
     )
     public_identifier: str | None = Field(
@@ -4259,6 +4307,16 @@ class LinkedinProfileData(BaseModel):
     )
     publications: list[LinkedinProfilePublication] | None = Field(
         default=None, description="Publications."
+    )
+    recommendations_given: list[LinkedinProfileRecommendationsGiven] | None = Field(
+        default=None,
+        alias="recommendationsGiven",
+        description="Recommendations the member has written for other people. Null when the serving source does not report them.",
+    )
+    similar_profiles: list[LinkedinProfileSimilarProfile] | None = Field(
+        default=None,
+        alias="similarProfiles",
+        description="Profiles LinkedIn shows beside this one as similar (people also viewed). Null when the serving source does not report them.",
     )
     skills: list[LinkedinProfileSkill] | None = Field(
         default=None,
@@ -4331,6 +4389,11 @@ class LinkedinProfileEducation(BaseModel):
         alias="schoolId",
         description="LinkedIn's numeric school id, as a string.",
     )
+    school_logo: str | None = Field(
+        default=None,
+        alias="schoolLogo",
+        description="School logo URL. The query string is a signed token, so keep the URL intact. Null when the school has no logo or the serving source does not report it.",
+    )
     school_url: str | None = Field(
         default=None, alias="schoolUrl", description="School LinkedIn URL."
     )
@@ -4349,6 +4412,11 @@ class LinkedinProfileExperience(BaseModel):
     )
     company_linkedin_url: str | None = Field(
         default=None, alias="companyLinkedinUrl", description="Company LinkedIn URL."
+    )
+    company_logo: str | None = Field(
+        default=None,
+        alias="companyLogo",
+        description="Company logo URL. The query string is a signed token, so keep the URL intact. Null when the company has no logo or the serving source does not report it.",
     )
     company_name: str | None = Field(
         default=None, alias="companyName", description="Company name."
@@ -4395,6 +4463,40 @@ class LinkedinProfileHonorsAndAward(BaseModel):
     title: str | None = Field(default=None, description="Award title.")
 
 
+class LinkedinProfileInterest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    category: str | None = Field(
+        default=None, description='Kind of interest, for example "Top Voices".'
+    )
+    items: list[LinkedinProfileItem] | None = Field(
+        default=None,
+        description="The people, companies or groups followed in this category.",
+    )
+
+
+class LinkedinProfileItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    caption: str | None = Field(
+        default=None,
+        description='Caption LinkedIn shows, for example "10,364,506 followers".',
+    )
+    image: str | None = Field(
+        default=None,
+        description="Image URL. The query string is a signed token, so keep the URL intact.",
+    )
+    name: str | None = Field(
+        default=None, description="Name of the person, company or group."
+    )
+    subtitle: str | None = Field(
+        default=None, description="Headline or description shown under the name."
+    )
+    url: str | None = Field(
+        default=None, description="LinkedIn URL of the person, company or group."
+    )
+
+
 class LinkedinProfileMemberSince(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -4407,9 +4509,44 @@ class LinkedinProfileMemberSince(BaseModel):
     )
 
 
+class LinkedinProfileProject(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    contributors: list[LinkedinProfileContributor] | None = Field(
+        default=None,
+        description="People listed as working on the project. Null when the serving source does not report them.",
+    )
+    url: str | None = Field(
+        default=None,
+        description="Link the member attached to the project. Null when there is none or the serving source does not report it.",
+    )
+
+
+class LinkedinProfileContributor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    headline: str | None = Field(
+        default=None, description="Profile headline, or null when LinkedIn shows none."
+    )
+    name: str | None = Field(default=None, description="Full name.")
+    public_identifier: str | None = Field(
+        default=None,
+        alias="publicIdentifier",
+        description="LinkedIn public identifier (the /in/ handle), or null when LinkedIn shows none.",
+    )
+    url: str | None = Field(
+        default=None,
+        description="LinkedIn profile URL, or null when LinkedIn links none.",
+    )
+
+
 class LinkedinProfilePublication(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    authors: list[LinkedinProfileAuthor] | None = Field(
+        default=None,
+        description="Co-authors listed on the publication, the member included. Null when the serving source does not report them.",
+    )
     description: str | None = Field(
         default=None, description="Publication description."
     )
@@ -4419,6 +4556,75 @@ class LinkedinProfilePublication(BaseModel):
         description="Publisher and/or date text as shown on LinkedIn.",
     )
     title: str | None = Field(default=None, description="Publication title.")
+    url: str | None = Field(
+        default=None,
+        description="Link to the publication. Null when there is none or the serving source does not report it.",
+    )
+
+
+class LinkedinProfileAuthor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    headline: str | None = Field(
+        default=None, description="Profile headline, or null when LinkedIn shows none."
+    )
+    name: str | None = Field(default=None, description="Full name.")
+    public_identifier: str | None = Field(
+        default=None,
+        alias="publicIdentifier",
+        description="LinkedIn public identifier (the /in/ handle), or null when LinkedIn shows none.",
+    )
+    url: str | None = Field(
+        default=None,
+        description="LinkedIn profile URL, or null when LinkedIn links none.",
+    )
+
+
+class LinkedinProfileRecommendationsGiven(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Some sources give only the day, so the time of day is then midnight UTC.",
+    )
+    recipient_headline: str | None = Field(
+        default=None,
+        alias="recipientHeadline",
+        description="Headline of the person recommended.",
+    )
+    recipient_name: str | None = Field(
+        default=None,
+        alias="recipientName",
+        description="Full name of the person recommended.",
+    )
+    recipient_url: str | None = Field(
+        default=None,
+        alias="recipientUrl",
+        description="LinkedIn profile URL of the person recommended.",
+    )
+    text: str | None = Field(default=None, description="Text of the recommendation.")
+
+
+class LinkedinProfileSimilarProfile(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    first_name: str | None = Field(
+        default=None, alias="firstName", description="First name."
+    )
+    headline: str | None = Field(
+        default=None,
+        description='Headline or current role, for example "CTO at Anthropic".',
+    )
+    last_name: str | None = Field(
+        default=None, alias="lastName", description="Last name."
+    )
+    public_identifier: str | None = Field(
+        default=None,
+        alias="publicIdentifier",
+        description="LinkedIn public identifier (the /in/ handle).",
+    )
+    url: str | None = Field(default=None, description="LinkedIn profile URL.")
 
 
 class LinkedinProfileSkill(BaseModel):
@@ -5398,6 +5604,11 @@ class LinkedinProfileThinData(BaseModel):
         default=None,
         description='Connections count as LinkedIn\'s public label shows it, capped at "500+" (for example "8" or "500+"). Null when the serving source does not publish it.',
     )
+    country_code: str | None = Field(
+        default=None,
+        alias="countryCode",
+        description='Two-letter country code of the profile owner\'s location, for example "US". Null when the serving source does not report it.',
+    )
     current_position: list[LinkedinProfileThinCurrentPosition] | None = Field(
         default=None,
         alias="currentPosition",
@@ -5784,6 +5995,11 @@ class LinkedinSearchPostsData(BaseModel):
 class LinkedinSearchPostsPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_followers: int | None = Field(
+        default=None,
+        alias="authorFollowers",
+        description="Follower count of the post's author at capture time. Null when the serving source does not report it.",
+    )
     author_name: str | None = Field(
         default=None,
         alias="authorName",
@@ -5811,6 +6027,25 @@ class LinkedinSearchPostsPost(BaseModel):
     id: str = Field(
         description="The post's LinkedIn activity ID, as a string. Populated whenever the provider has data for the entity."
     )
+    images: list[LinkedinSearchPostsImage] | None = Field(
+        default=None,
+        description="Images attached to the post, a document post's page images included. Null when the serving source does not report them.",
+    )
+    poll_options: list[LinkedinSearchPostsPollOption] | None = Field(
+        default=None,
+        alias="pollOptions",
+        description="Options and public vote counts for an attached poll, empty when the post has no poll. Null when the serving source does not report polls.",
+    )
+    poll_question: str | None = Field(
+        default=None,
+        alias="pollQuestion",
+        description="Question asked by an attached LinkedIn poll. Null when the post has no poll or the serving source does not report it.",
+    )
+    poll_total_votes: int | None = Field(
+        default=None,
+        alias="pollTotalVotes",
+        description="Total votes recorded by the attached poll. Null when the post has no poll or the serving source does not report it. Minimum: 0.",
+    )
     reaction_count: int | None = Field(
         default=None,
         alias="reactionCount",
@@ -5819,9 +6054,52 @@ class LinkedinSearchPostsPost(BaseModel):
     text: str = Field(
         description="Text content of the post. Populated whenever the provider has data for the entity."
     )
+    top_comments: list[LinkedinSearchPostsTopComment] | None = Field(
+        default=None,
+        alias="topComments",
+        description="A few of the post's top comments as the serving source returns them, not every comment. Null when the serving source does not report them.",
+    )
+    transcript: str | None = Field(
+        default=None,
+        description="Transcript of the post's video. Null when the post has no video, no transcript is available, or the serving source does not report it.",
+    )
     url: str = Field(
         description="Canonical URL of the post. Populated whenever the provider has data for the entity."
     )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="URL of the attached video file, when the post has one. The query string is a signed token, so keep the URL intact. Null when the post has no video or the serving source does not report it.",
+    )
+
+
+class LinkedinSearchPostsImage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    url: str = Field(
+        description="URL of an attached image. The query string is a signed token, so keep the URL intact."
+    )
+
+
+class LinkedinSearchPostsPollOption(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    text: str = Field(description="Poll option text.")
+    votes: int = Field(description="Votes recorded for this option. Minimum: 0.")
+
+
+class LinkedinSearchPostsTopComment(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_name: str | None = Field(
+        default=None, alias="authorName", description="Display name of the commenter."
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="LinkedIn profile URL of the commenter.",
+    )
+    text: str | None = Field(default=None, description="Text of the comment.")
 
 
 class LinkedinSearchPostsFullData(BaseModel):

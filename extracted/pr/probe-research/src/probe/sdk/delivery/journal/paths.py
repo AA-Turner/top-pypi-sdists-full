@@ -12,6 +12,20 @@ import time
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable.durable import file_lock
 from ....foundation.process_rank import OPENMPI, SLURM, TORCH, read_env_text, read_rank_text
+from ....foundation.outbox_root.outbox_root import (
+    _get_uid,
+    ensure_private_fallback_root,
+    get_fallback_root,
+    get_outbox_root,
+    is_trusted_dir,
+)
+
+#: The outbox root's names before it moved to `probe.foundation.outbox_root` (the service's hand-off reads it too).
+default_root = get_outbox_root
+fallback_root = get_fallback_root
+private_fallback_root = ensure_private_fallback_root
+trusted_dir = is_trusted_dir
+_uid = _get_uid
 
 
 #: Launchers whose rank names the queue, in THIS order (any one is enough; order only breaks ties),
@@ -38,24 +52,6 @@ def _rank_suffix(environ=None) -> str | None:
     return None
 
 
-def default_root(environ=None) -> Path:
-    """The machine's outbox root, without the per-rank component: every process of this user
-    queues in it or in one of its ``rank-*`` children. ``environ``: another process's
-    variables (the Probe service reads the login shell's) instead of this one's."""
-    env = os.environ if environ is None else environ
-    configured = env.get("PROBE_OUTBOX_DIR")
-    try:
-        if configured:
-            return Path(configured).expanduser()
-        base = env.get("XDG_STATE_HOME")
-        root = Path(base) if base else Path.home() / ".local" / "state"
-    except (RuntimeError, KeyError, OSError):
-        # No HOME and no passwd entry (a container running an arbitrary uid):
-        # `Path.home()` raises, and it used to crash `Client()` (plan 1.5).
-        return private_fallback_root()
-    return root / "probe" / "outbox"
-
-
 def default_dir(environ=None) -> Path:
     """This process's queue: the root, or its ``rank-*`` child in a distributed job.
     ``environ``: another process's variables, as `default_root` takes them.
@@ -69,65 +65,6 @@ def default_dir(environ=None) -> Path:
     return root / suffix if suffix else root
 
 
-def _uid() -> int | str:
-    return os.getuid() if hasattr(os, "getuid") else "user"
-
-
-def fallback_root() -> Path:
-    """The NAME of the fallback outbox (plan 1.5): ``$TMPDIR/probe-outbox-<uid>``. NOT durable
-    across a pod or machine restart, as the warning that selects it says. Anyone can create
-    that name in a shared ``/tmp``: use `private_fallback_root`, which only returns a
-    directory this user owns and nobody else can write to."""
-    import tempfile
-
-    return Path(tempfile.gettempdir()) / f"probe-outbox-{_uid()}"
-
-
-def trusted_dir(path: str | Path) -> bool:
-    """A queue directory this process may use and deliver from: a real directory (never a
-    symlink), owned by this user, with no group or other permission bits. Anything else in a
-    shared ``$TMPDIR`` may have been made by someone else to get their ops sent with this
-    user's credential, or to read this user's queue (review of #2054, P1)."""
-    import stat
-
-    try:
-        info = os.lstat(path)
-    except OSError:
-        return False
-    return (
-        stat.S_ISDIR(info.st_mode)
-        and (not hasattr(os, "getuid") or info.st_uid == os.getuid())
-        and not info.st_mode & 0o077
-    )
-
-
-_private_fallback: Path | None = None
-
-
-def private_fallback_root() -> Path:
-    """The fallback outbox root, guaranteed private: `fallback_root` when it is (or can be
-    created as) a `trusted_dir`, else a fresh ``probe-outbox-<uid>-XXXX`` from
-    `tempfile.mkdtemp` (0700, atomic). Chosen once per process."""
-    global _private_fallback
-    # Windows: `trusted_dir` never passes there (no permission bits), so this
-    # is always this process's own `mkdtemp` -- kept, not re-minted per call.
-    if _private_fallback is not None and (os.name == "nt" or trusted_dir(_private_fallback)):
-        return _private_fallback
-    import tempfile
-
-    root = fallback_root()
-    try:
-        os.mkdir(root, 0o700)
-    except FileExistsError:
-        pass
-    except OSError:
-        pass
-    if not trusted_dir(root):
-        root = Path(tempfile.mkdtemp(prefix=f"probe-outbox-{_uid()}-"))
-    _private_fallback = root
-    return root
-
-
 def fallback_dir() -> Path:
     suffix = _rank_suffix()
     root = private_fallback_root()
@@ -135,7 +72,7 @@ def fallback_dir() -> Path:
 
 
 def _fallback_roots(environ=None) -> list[Path]:
-    """Every fallback root of this user in ``$TMPDIR`` that is a `trusted_dir` (the fixed name,
+    """Every fallback root of this user in ``$TMPDIR`` that is an `is_trusted_dir` one (the fixed name,
     and any `mkdtemp` one a process had to take). ``environ``: another process's variables,
     whose ``TMPDIR`` names the folder (this process's `tempfile` keeps its first answer)."""
     import tempfile
@@ -153,7 +90,7 @@ def _fallback_roots(environ=None) -> list[Path]:
         return roots
     for name in names:
         path = base / name
-        if trusted_dir(path):
+        if is_trusted_dir(path):
             roots.append(path)
     return roots
 
@@ -336,7 +273,7 @@ class QueueDiscoveryMixin:
             for candidate in candidates:
                 if candidate in found:
                     continue
-                if untrusted_place and not trusted_dir(candidate):
+                if untrusted_place and not is_trusted_dir(candidate):
                     continue
                 if os.path.islink(candidate):
                     continue

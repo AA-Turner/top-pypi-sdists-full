@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
 import weakref
 from collections.abc import Callable, Mapping
@@ -18,9 +19,9 @@ from typing import Any
 from probe.generated.enums import ExitStatus
 from probe.generated.records import CommandKind, RunType
 from probe.sdk import errors
+from probe.sdk.guard import Guard
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk.agent_session import ComposedName
-from probe.sdk.run.losses import HeldLosses, LossKind
 from probe.sdk.client import LOCAL_RUN_PREFIX
 from probe.sdk.settings.settings import LAUNCH_ID_ENV
 from probe.sdk.settings.settings import env_run_id as _env_run_id
@@ -39,52 +40,8 @@ _LAUNCHER_DROPPED = ("project", "experiment", "slug", "name", "question", "hypot
 SECRET_WORDS = ("TOKEN", "SECRET", "PASSWORD", "KEY")
 
 
-class HookGuard:
-    """Fail open: a hook body that raises warns once per hook, is counted on the run's `run.losses` (kind
-    `recordings`, detail "the <adapter> adapter could not record <what>"; held until `bind`), and never reaches
-    training."""
-
-    def __init__(self, adapter: str, *, what_continues: str = "training") -> None:
-        self.adapter = adapter
-        #: What a warning promises keeps running: training, or a Harbor eval job.
-        self.what_continues = what_continues
-        self.failures = 0
-        self.losses = HeldLosses()
-        self._warned: set[str] = set()
-
-    def bind(self, run: Any) -> None:
-        """Count this guard's failures, earlier ones included, on ``run``'s losses (its close reads them)."""
-        self.losses.bind(run)
-
-    def call(self, what: str, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        try:
-            return function(*args, **kwargs)
-        except errors.ProjectRequired:
-            raise  # a setup mistake, not an outage: stop before the GPU hours
-        except Exception as exc:  # noqa: BLE001 -- fail open: a Probe error never stops training
-            self.record_failure(what, exc)
-            return None
-
-    async def call_async(self, what: str, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        try:
-            return await function(*args, **kwargs)
-        except errors.ProjectRequired:
-            raise
-        except Exception as exc:  # noqa: BLE001 -- fail open
-            self.record_failure(what, exc)
-            return None
-
-    def record_failure(self, what: str, exc: BaseException) -> None:
-        self.failures += 1
-        self.losses.add(LossKind.RECORDINGS, 1, f"the {self.adapter} adapter could not record {what}")
-        if what in self._warned:
-            return
-        self._warned.add(what)
-        _diagnostics.warn(
-            f"probe: the {self.adapter} adapter could not record {what} ({type(exc).__name__}: {exc}); "
-            f"{self.what_continues} continues, and the run's capture will answer 'no'. Later failures here are "
-            "counted, not shown."
-        )
+#: The SDK's one guard, under its old name for one release (D30): fail open, counted on `run.losses`.
+HookGuard = Guard
 
 
 def open_run(
@@ -466,7 +423,7 @@ def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: 
         # run's token from Ray's KV once the driver mints it (E9).
         start_token_publish(run, env[LAUNCH_ID_ENV], worker_token_env)
         return env
-    token = token or _mint_run_token(client, str(run_id), worker_token_env)
+    token = token or _mint_run_token(client, run, worker_token_env)
     if token:
         env["PROBE_TOKEN"] = token
     return env
@@ -482,23 +439,122 @@ def _get_run_scoped_token(environ: Mapping[str, str]) -> str | None:
     return token if token.startswith(RUN_TOKEN_PREFIX) else None
 
 
-def _mint_run_token(client: Any, run_id: str, worker_token_env: str) -> str | None:
+def _mint_run_token(client: Any, run: Any, worker_token_env: str) -> str | None:
     """A `probe_run_` token for this run (`POST /v1/runs/{id}/tokens`), a 5xx or lost reply retried inside init's
     patience (A18; never queued, D9); None, warned, when the server or the credential cannot mint one (a
-    project-bound token cannot: set ``worker_token_env``)."""
+    project-bound token cannot: set ``worker_token_env``). It lives a day, renewed while the run is open
+    (`_extend_run_token`), as a deferred run's does: Ray's runtime env outlives a driver killed by SIGTERM or OOM."""
+    from probe.sdk.delivery.offline.worker_token import MINT_REFUSED, WORKER_TOKEN_TTL_SECONDS
     from probe.sdk.delivery.transport.deadlines import patience
     from probe.sdk.settings.settings import init_timeout_seconds
 
     try:
         with patience(init_timeout_seconds()):
-            minted = client.mint_run_token(run_id)
+            minted = client.mint_run_token(str(run.id), ttl_seconds=WORKER_TOKEN_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 -- fail closed: workers get no credential, never ours
-        from probe.sdk.delivery.offline.worker_token import MINT_REFUSED
-
         logger.warning(MINT_REFUSED, type(exc).__name__, exc, worker_token_env)
         return None
     token = minted.get("token") if isinstance(minted, dict) else None
-    return token if isinstance(token, str) and token else None
+    if not (isinstance(token, str) and token):
+        return None
+    _keep_renewing(run, minted.get("expires_at"))
+    return token
+
+
+#: Runs whose workers' token this process renews, by id: a weak reference to the latest handle that minted (a resume
+#: in this process replaces it), which the run's one renewal thread reads again at each wake.
+_RENEWING: dict[str, weakref.ref] = {}
+_RENEWING_LOCK = threading.Lock()
+
+
+def _keep_renewing(run: Any, expires_at: Any) -> None:
+    """Have ``run``'s id renewed while its latest handle is open: one thread per run id, started on the first mint."""
+    run_id = str(run.id)
+    try:
+        latest = weakref.ref(run)
+    except TypeError:  # a handle that takes no weak reference (a test double) is not renewed
+        return
+    with _RENEWING_LOCK:
+        is_renewing = run_id in _RENEWING
+        _RENEWING[run_id] = latest
+    if is_renewing:
+        return
+    try:
+        threading.Thread(target=_extend_run_token, args=(run_id, expires_at),
+                         name="probe-worker-token-renew", daemon=True).start()
+    except Exception:  # noqa: BLE001 -- no thread: the next mint of this run tries again
+        with _RENEWING_LOCK:
+            _RENEWING.pop(run_id, None)
+
+
+def _get_renewing_client(run_id: str) -> Any:
+    """The client of ``run_id``'s latest handle while it is open; else None, and the run leaves `_RENEWING` under the
+    same lock, so a later handle's mint starts a new thread."""
+    from probe.sdk.run.launch import open_runs
+
+    with _RENEWING_LOCK:
+        latest = _RENEWING.get(run_id)
+        run = latest() if latest is not None else None
+        if run is None or not open_runs.is_open(run):
+            _RENEWING.pop(run_id, None)
+            return None
+        return run._client
+
+
+def _extend_run_token(run_id: str, expires_at: Any) -> None:
+    """Mint again every `RENEW_SECONDS` while the run's latest handle is open, which moves the run's one expiry (the
+    server keeps the later one, so it never shortens one). A 401 is tried again every minute or so, as the deferred
+    path's (`worker_token._Minter`): the client reads this machine's login again, and a `probe login` before the
+    expiry keeps the workers writing (warned once per run of 401s). Stops once the run closes or Probe refuses
+    (warned)."""
+    from probe.sdk.delivery.offline import worker_token
+
+    pause, is_signed_out, is_left = worker_token.RENEW_SECONDS, False, False
+    try:
+        while not _STOP_RENEWING.wait(pause):
+            client = _get_renewing_client(run_id)
+            if client is None:
+                is_left = True
+                return
+            pause, is_signed_out, expires_at = _mint_renewal(client, run_id, is_signed_out, expires_at)
+            del client  # never held across the wait: a closed run's client is collected
+            if pause is None:
+                return
+    finally:
+        if not is_left:
+            with _RENEWING_LOCK:
+                _RENEWING.pop(run_id, None)
+
+
+def _mint_renewal(client: Any, run_id: str, is_signed_out: bool, expires_at: Any) -> tuple[float | None, bool, Any]:
+    """One renewal: (the wait before the next one, None to stop; whether it was a 401; the token's expiry now)."""
+    from probe.sdk.delivery.offline import worker_token
+    from probe.sdk.delivery.sender.resend_rule import is_queueable
+
+    try:
+        minted = client.mint_run_token(run_id, ttl_seconds=worker_token.WORKER_TOKEN_TTL_SECONDS)
+    except Exception as exc:  # noqa: BLE001 -- a 401 waits for a login, a refusal ends it, no answer waits
+        ends_at = expires_at or "its expiry"
+        if isinstance(exc, errors.AuthError) and not isinstance(exc, errors.UnroutableEndpointError):
+            if not is_signed_out:
+                status = getattr(exc, "status", None) or type(exc).__name__
+                env = worker_token._get_env_credential(getattr(client, "settings", None))
+                if env:
+                    logger.warning(worker_token.RENEW_ENV_REFUSED, env, status, run_id, ends_at)
+                else:
+                    logger.warning(worker_token.RENEW_SIGNED_OUT, status, run_id, ends_at)
+            return worker_token._get_pause(worker_token.MINT_BACKOFF_MAX_SECONDS), True, expires_at
+        if not is_queueable(exc):
+            logger.warning(worker_token.RENEW_REFUSED, run_id, type(exc).__name__, exc, ends_at)
+            return None, False, expires_at
+        logger.debug("probe: the Ray workers' run token of run %s was not renewed (%s)", run_id, type(exc).__name__)
+        return worker_token.RENEW_SECONDS, is_signed_out, expires_at
+    renewed = minted.get("expires_at") if isinstance(minted, dict) else None
+    return worker_token.RENEW_SECONDS, False, renewed or expires_at
+
+
+#: What the renewals wait on: never set in a job (an Event, not `time.sleep`, which tests stub).
+_STOP_RENEWING = threading.Event()
 
 
 # -- the attempt that wrote a checkpoint, stamped inside it -------------------------------------------------------------

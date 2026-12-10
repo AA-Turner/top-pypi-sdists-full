@@ -30,6 +30,7 @@ STABILITY: dict[str, str] = {
     "TKV_PREFILL_INT8_PDOWN": "experimental",
     "TKV_PREFILL_INT8_JBOUND": "experimental",
     "TKV_PREFILL_INT8_FRESH_S8": "experimental",
+    "TKV_PREFILL_INT8_RELBIAS_MMA": "experimental",
     "TKV_PREFILL_INT8_WINDOW_BUILD": "experimental",
     "TKV_PREFILL_INT8_SPLIT_FIDELITY": "experimental",
     "TKV_PREFILL_SPLITD_PIPEV": "experimental",

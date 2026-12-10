@@ -1,6 +1,6 @@
 """The ``papyrus references`` commands."""
 from ._text import tolerant
-from ..command_registry import CLI_ANY, OPERATOR_WRITE, Former, Group, Positional, Verb, ID, QUERY, REV_FLAGS, PAGE_HELP, STALE
+from ..command_registry import CLI_ANY, OPERATOR_WRITE, Group, Positional, Verb, ID, REV_FLAGS, STALE
 from ._wrapped import TAKES_ITS_FLAGS, wrapped
 
 GROUP = Group("references", "Daily & Discovery", "Sources the newsroom has collected, to accept or reject.", ("Discover", "Curate", "Links", "Intake", "Text & metadata", "Classify & prove", "Maintain"), cli_migrated=True)
@@ -8,7 +8,7 @@ GROUP = Group("references", "Daily & Discovery", "Sources the newsroom has colle
 VERBS: tuple[Verb, ...] = (
     Verb("references:show", "references", "show", "Discover", "Read one Reference with its version-id and revision.",
          "Read a current Reference: its title, source address, star rating, curation status, section, the Cyclotron's prediction and the progress of its intake (capture and prediction). The version-id and revision it prints are what approve, reject, set-rating, clear-rating and set-section must quote.",
-         ("papyrus references show ref-123",), positionals=(ID,)),
+         ("papyrus references show ref-123",), positionals=(ID,), card=True),
     # --- references curation (PPY-617c64) ---
     Verb("references:read-text", "references", "read-text", "Discover", "Read a slice of a Reference's captured text.",
          "Read the text the newsroom captured for a Reference, a slice at a time. --offset is where to start (default 0) and --length how many characters to return (1 to 50000, default 20000). "
@@ -22,14 +22,16 @@ VERBS: tuple[Verb, ...] = (
          positionals=(Positional("url", "url"),)),
     Verb("references:approve", "references", "approve", "Curate", "Accept a Reference into the newsroom's sources.",
          f"Accept the Reference. {STALE} --note records why.",
-         ('papyrus references approve ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z --note "Primary source"',), positionals=(ID,), flags=REV_FLAGS, fixed={"decision": "accept"}),
+         ('papyrus references approve ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z --note "Primary source"',), positionals=(ID,), flags=REV_FLAGS, fixed={"decision": "accept"}, card=True),
     Verb("references:reject", "references", "reject", "Curate", "Reject a Reference, with a reason.",
-         f"Reject the Reference. {STALE} --note is the reason and is required; --reason-code files it under one of the standard reasons (its allowed values are in the usage line).",
+         f"Reject the Reference. {STALE} --note is the reason and is required; --reason-code files it under one of the standard reasons (its allowed values are in the usage line). "
+         "A person's rejection wins over an agent's star: a star from an agent on the hosted tools is saved but leaves the Reference rejected, while a person's own star accepts it again (rating a Reference approves it).",
          ('papyrus references reject ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z --note "Off topic" --reason-code out_of_scope',), positionals=(ID,), flags=REV_FLAGS,
-         fixed={"decision": "reject"}, required=("note",)),
+         fixed={"decision": "reject"}, required=("note",), card=True),
     Verb("references:set-rating", "references", "set-rating", "Curate", "Rate a Reference from 1 to 5 stars.",
-         f"Set a Reference's star rating. {STALE}",
-         ("papyrus references set-rating ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z --stars 4",), positionals=(ID,), flags=REV_FLAGS),
+         f"Set a Reference's star rating. Rating a Reference approves it: a star on a pending, rejected or archived Reference accepts it as the person who rated, a star on an acceptance the router or an agent made confirms it as that person's and keeps its section, and a person's own acceptance is left as it was. "
+         f"A star from an agent on the hosted tools accepts a pending or archived Reference or one a machine rejected, leaves any acceptance as it was, and never overrides a rejection a person made: the rating is saved and the Reference stays rejected. {STALE}",
+         ("papyrus references set-rating ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z --stars 4",), positionals=(ID,), flags=REV_FLAGS, card=True),
     Verb("references:clear-rating", "references", "clear-rating", "Curate", "Remove a Reference's star rating.",
          f"Clear a Reference's star rating, leaving it unrated. Its approval is not changed. {STALE}",
          ("papyrus references clear-rating ref-123 --version-id v-9 --revision 2026-12-07T10:00:00Z",), positionals=(ID,), flags=REV_FLAGS),
@@ -144,35 +146,6 @@ VERBS += _rows((
     ("backfill-word-index", "Maintain", _COMMANDS + "references_backfill_word_index", "Rebuild the word index of each Reference.", False, True),
 ))
 # --- end references operator commands ---
-
-FORMER = (
-    Former("references text", ("references read-text",)),
-    Former("references decide", ("references approve", "references reject")),
-    Former("references set-stars", ("references set-rating",)),
-    Former("references concept-search", ("knowledge concepts search",)),
-    Former("references concept-get", ("knowledge concepts show",)),
-    # --- references operator commands (legacy-routes slice) ---
-    Former("references register", ("references add-to-local-pod",)),
-    Former("references link", ("references link-reference", "references link-concept", "references create-concept")),
-    Former("references check-links", ("references list-link-problems",)), Former("references auto-accept", ("references accept-automatically",)),
-    Former("references auto-section", ("references assign-sections-automatically",)), Former("references promote", ("references promote-to-article",)),
-    Former("references duplicates", ("references list-duplicates",)), Former("references audit", ("references audit-relevance",)),
-    Former("references label", ("references add-label",)), Former("references unlabel", ("references remove-label",)), Former("references labels", ("references list-labels",)),
-    Former("references summaries", ("references show-summary",)), Former("references summarize", ("references refresh-summary",)),
-    Former("references summarize-batch", ("references summarize-corpus",)), Former("references summary-cleanup-legacy", ("references delete-legacy-summaries",)),
-    Former("references quality", ("references curate-quality",)), Former("references title-subtitle", ("references resolve-subtitles",)),
-    Former("references find-fetch-url-text", ("references fetch-source-documents",)), Former("references find-fetch-pdf-queue", ("references fetch-queued-pdf-sources",)),
-    Former("references find-discover-citation-led", ("references discover-cited-sources",)), Former("references find-resolve-citation-stubs", ("references resolve-citation-stubs",)),
-    Former("references process-fetch-url-text", ("references extract-text",)), Former("references process-fetch-pdf-queue", ("references extract-queued-pdf-text",)),
-    Former("references process-extract-text-now", ("references extract-text-now",)), Former("references process-attach-extracted-text", ("references attach-extracted-text",)),
-    Former("references process-filter-text", ("references filter-extracted-text",)), Former("references process-generate-metadata", ("references generate-metadata-from-text",)),
-    Former("references process-recount-citation-counts", ("references recount-citations",)), Former("references process-dedupe-identifiers", ("references merge-duplicate-identifiers",)),
-    Former("references process-status", ("references show-process-status",)), Former("references process-create-accession-assignments", ("references create-accession-assignments",)),
-    Former("references process-accession-now", ("references run-accession-now",)), Former("references doi-backfill-now", ("references backfill-doi-now",)),
-    Former("references identifier-backfill-now", ("references backfill-identifiers-now",)),
-    Former("references request-delegation", (), "was retired with the delegated curation relay."),
-    # --- end references operator commands ---
-)
 
 
 @tolerant

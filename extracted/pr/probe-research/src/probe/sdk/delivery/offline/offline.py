@@ -3,12 +3,14 @@ write as ``local:<key>`` with no network; `probe sync` delivers them later (DESI
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import time
 import uuid
 from pathlib import Path
+from collections.abc import Iterator
 from typing import Any, Callable
 
 from ... import errors
@@ -27,7 +29,7 @@ from ...settings.settings import resolve as resolve_settings
 from ....foundation.durable.durable import file_lock, now_iso, write_text_atomic
 from ..journal.journal import Journal
 from ..journal.paths import default_root
-from ...run.run import Run
+from ...run.run import Run, guard_run
 from ...run.metrics.values import _now
 from ...run.summary import _one_summary, _summary_wire
 from ...run.handle import _UNSET
@@ -95,6 +97,20 @@ def local_ref(key: str) -> str:
     return f"{LOCAL_PREFIX}{key}"
 
 
+@contextlib.contextmanager
+def refuse_unwritable_queue(directory: str | os.PathLike) -> Iterator[None]:
+    """A run's first write to its own queue that the disk refuses: nowhere to save it (`errors.ProbeCannotRecord`, on
+    `CRITICAL`). Only here: any other OSError (a print's broken pipe) is no full disk."""
+    try:
+        yield
+    except OSError as exc:
+        raise errors.ProbeCannotRecord(
+            f"the offline queue at {directory} could not be written ({exc}): nowhere to keep it. Free disk space, or "
+            "point PROBE_OUTBOX_DIR at a writable folder."
+        ) from exc
+
+
+@guard_run
 class OfflineRun(Run):
     """A run recorded with no network. Writes journal; ``finish`` queues the
     close behind them and never waits for a server."""
@@ -359,14 +375,14 @@ def open_offline_run(
     kw: dict,
     *,
     sent: dict | None = None,
-    fallback: bool = False,
+    fallback: bool | str = False,
     settings: Settings | None = None,
     base: str | os.PathLike | None = None,
 ) -> OfflineRun:
     """Mint an offline run from ``probe.init()``'s keywords. No network.
 
-    ``fallback``: ``PROBE_INIT_FALLBACK=offline`` taking over an online init, not a run the
-    caller asked to record offline. ``sent`` (fallback too) is the last create that init
+    ``fallback``: an online init this records for, not a run the caller asked to record offline:
+    True for ``PROBE_INIT_FALLBACK=offline``, else why (`probe.init()`'s ladder, a refusal below the bar). ``sent`` (fallback too) is the last create that init
     SENT and got no run back for, ``{"path", "body"}``: the offline create reuses its key,
     resolved home and body (plus the offline marks); the request is kept for
     `deliver_create` to replay verbatim if its key turns out to have landed."""
@@ -392,15 +408,18 @@ def open_offline_run(
         key, body, create, home, skipped = _create_from_init(kw, on_conflict, make_body, run_home)
     ref = local_ref(key)
     directory = offline_root(base) / key
-    journal = _start_offline_queue(directory, settings, identity, key, ref, started_at, body, home, fallback)
-    op = journal._base_op(CREATE_KIND, ref)
-    op["create"] = create
-    journal._append(op, admitted=True)
+    with refuse_unwritable_queue(directory):
+        journal = _start_offline_queue(directory, settings, identity, key, ref, started_at, body, home, bool(fallback))
+        op = journal._base_op(CREATE_KIND, ref)
+        op["create"] = create
+        journal._append(op, admitted=True)
     run = _open_offline_handle(settings, journal, ref, key, body, started_at)
     from probe.sdk.diagnostics import mark_run_opened_during
 
     mark_run_opened_during(run)  # opened maybe inside an `except`: that error is not its death
-    why = "the API could not be reached (PROBE_INIT_FALLBACK=offline)" if fallback else "PROBE_MODE=offline"
+    why = fallback if isinstance(fallback, str) else (
+        "the API could not be reached (PROBE_INIT_FALLBACK=offline)" if fallback else "PROBE_MODE=offline"
+    )
     print(
         f"probe: recording OFFLINE ({why}) -- run {ref} queues in {directory}; "
         "deliver it later with `probe sync`",
@@ -434,7 +453,7 @@ def attach_offline_run(
         if deferred is not None:
             return deferred
     if manifest is None or manifest.get("run_ref") != ref:
-        raise errors.ValidationError(
+        raise errors.CannotJoinRun(
             f"PROBE_RUN_ID={ref} names an offline run, but there is no offline queue for it in "
             f"{offline_root(base)}: an offline run can be joined only on the machine (and outbox) "
             "that recorded it. Unset PROBE_RUN_ID to record a new run."
@@ -461,9 +480,16 @@ def _read_create(journal: Journal) -> dict | None:
     return op.get("create") if isinstance(op, dict) and op.get("kind") in CREATE_KINDS else None
 
 
-def _check_offline_conflict(kw: dict, sent: dict | None, fallback: bool) -> tuple[str | None, dict]:
+def _check_offline_conflict(kw: dict, sent: dict | None, fallback: bool | str) -> tuple[str | None, dict]:
     """Pop ``on_conflict`` from ``kw`` and refuse one an offline run cannot honour; returns it with
-    the sent create's body ({} when nothing was sent)."""
+    the sent create's body ({} when nothing was sent). The fallback first settles a resume as a linked retry."""
+    if fallback:
+        # Online, the default ("auto") RESUMES a crashed run of this external_id (a SLURM requeue's point).
+        # Offline nothing can resume, so this attempt opens as a retry of it, linked, as deferred does (D33).
+        from .deferred import _settle_as_retry
+
+        why = fallback if isinstance(fallback, str) else "the API could not be reached (PROBE_INIT_FALLBACK=offline)"
+        _settle_as_retry(kw, sent, why=why, until="`probe sync` delivers it")
     on_conflict = kw.pop("on_conflict", None)
     if on_conflict is not None and on_conflict not in _OFFLINE_CONFLICT:
         raise errors.ValidationError(
@@ -472,18 +498,6 @@ def _check_offline_conflict(kw: dict, sent: dict | None, fallback: bool) -> tupl
             "'supersede' (a colliding external_id opens as <id>-rN at sync)."
         )
     sent_body = (sent or {}).get("body") or {}
-    external_id = kw.get("external_id") or sent_body.get("external_id")
-    if fallback and on_conflict is None and external_id is not None:
-        # Online, the default ("auto") RESUMES a crashed run of this external_id (a SLURM
-        # requeue's point). Offline nothing can resume (plan 2.12: `error` or `supersede`
-        # only), and silently turning the default into `error` stranded the run behind a 409
-        # at sync. The caller chooses, or init raises as it would have.
-        raise errors.ValidationError(
-            f"external_id={external_id!r} with the default on_conflict ('auto') would "
-            "resume a crashed run of that id online, which only the server can decide. "
-            "Pass on_conflict='supersede' (a colliding id opens as <id>-rN at sync) or "
-            "'error' to let the fallback record it offline"
-        )
     return on_conflict, sent_body
 
 
@@ -526,11 +540,11 @@ def _create_from_init(
             f"probe.init(mode='offline') does not take {', '.join(sorted(kw))}"
         )
     if home["question"] is not None and not (home["experiment"] and home["project"]):
-        raise errors.ValidationError(
-            "question= creates an experiment, so it needs experiment= and project="
-        )
+        raise errors.BadArgument("question= creates an experiment, so it needs experiment= and project=",
+                                 argument="question")
     if home["experiment_name"] is not None and home["question"] is None:
-        raise errors.ValidationError("experiment_name only titles an experiment question= creates")
+        raise errors.BadArgument("experiment_name only titles an experiment question= creates",
+                                 argument="experiment_name")
     if not home["experiment"] and not home["project"] and home_of_run is None:
         home["project"], home["experiment"] = run_home.project, run_home.experiment
     if not home["experiment"] and not home["project"] and home_of_run is None:
@@ -538,7 +552,8 @@ def _create_from_init(
         raise build_missing_home_error(is_from_env=run_home.is_from_env)
     # After the home, as online: a session home is only a project, so a group needs the run to name its experiment.
     if create_kw.get("group_id") is not None and not home["experiment"]:
-        raise errors.ValidationError("a group needs an experiment: name the experiment or drop the group")
+        raise errors.BadArgument("a group needs an experiment: name the experiment or drop the group",
+                                 argument="group_id")
     key = uuid.uuid4().hex
     mark_home_source(run_home, create_kw)
     metadata = dict(create_kw.pop("metadata", None) or {})

@@ -87,6 +87,7 @@ class MemoComponentDefinition(MemoDefinition):
     root_ref_prop: str | None
     wrapper: Var | None
     is_instance_boundary: bool
+    scoped_client_state_names: tuple[str, ...]
     auto_memo_wrapper: bool
     display_name: str | None
 

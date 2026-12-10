@@ -27,6 +27,7 @@ __lazy_modules__ = [
 
 import logging
 import stat
+import sys
 import time
 from contextlib import suppress
 from dataclasses import replace
@@ -96,6 +97,7 @@ from pipx.util import (
     PipxError,
     full_package_description,
     get_venv_paths,
+    mkdir_managed,
     owner_only_file_lock,
     read_pth_file,
     which_on_path,
@@ -192,7 +194,7 @@ class VenvContainer:
         :param venv_dir: the directory of the environment.
         :returns: the lock, which is not yet held.
         """
-        self._root.mkdir(parents=True, exist_ok=True)
+        mkdir_managed(self._root)
         return owner_only_file_lock(self._root / f".{canonicalize_name(venv_dir.name)}.lock")
 
 
@@ -260,6 +262,7 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
                         `pipx reinstall {root.name} --backend {cli_backend}` to flip the venv.
                         """,
                         subsequent_indent=" " * 4,
+                        stream=sys.stderr,
                     )
                 )
             cli_backend = None
@@ -370,6 +373,7 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
                     was not created in this session
                     """,
                     subsequent_indent=" " * 4,
+                    stream=sys.stderr,
                 )
             )
 

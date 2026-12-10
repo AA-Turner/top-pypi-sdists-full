@@ -175,7 +175,7 @@ class FM(object):
         if isinstance(formula, WCNFPlus) and formula.atms:
             self.atm1 = copy.deepcopy(formula.atms)
         else:
-            self.atm1 = None
+            self.atm1 = []
 
         # initialize SAT oracle with hard clauses only
         self.init(with_soft=False)
@@ -208,15 +208,15 @@ class FM(object):
 
         self.oracle = Solver(name=self.solver, bootstrap_with=self.hard, use_timer=True)
 
-        if self.atm1:  # this check is needed at the beggining (before iteration 1)
+        if self.atm1:  # this check is needed at the beginning (before iteration 1)
             # we are using CaDiCaL195 and it can use external linear engine
             if self.solver in SolverNames.cadical195:
                 self.oracle.activate_atmost()
 
             assert self.oracle.supports_atmost(), \
-                    '{0} does not support native cardinality constraints. Make sure you use the right type of formula.'.format(solver_name)
+                    '{0} does not support native cardinality constraints. Make sure you use the right type of formula.'.format(self.solver)
 
-            # self.atm1 is not empty only in case of minicard
+            # self.atm1 is not empty only with native AtMost constraints
             for am in self.atm1:
                 self.oracle.add_atmost(*am)
 

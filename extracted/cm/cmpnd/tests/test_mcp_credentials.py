@@ -116,7 +116,7 @@ def dialled(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     return recorder
 
 
-#: The table serve's `web.CredentialVariable` holds too, so the variable a download's
+#: The table serve's `credentials.Variable` holds too, so the variable a download's
 #: `.env.example` names is the one this SDK reads.
 _CREDENTIAL_VARIABLES = json.loads(
     (Path(__file__).resolve().parents[2] / "docs" / "schemas" / "credential-variable-fixture.json").read_text()

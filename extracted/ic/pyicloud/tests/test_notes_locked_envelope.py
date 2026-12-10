@@ -13,13 +13,158 @@ from cryptography.hazmat.primitives.keywrap import aes_key_wrap
 import pytest
 
 from pyicloud.common.cloudkit import CKLookupResponse
+from pyicloud.common.cloudkit.client import CloudKitContainerClient
 from pyicloud.services.notes import NotesService
 from pyicloud.services.notes._locked_note import (
+    MAX_LOCKED_ASSET_BYTES,
+    decrypt_locked_note_asset,
     decrypt_locked_note_body,
     parse_locked_note_envelope,
+    rewrite_locked_note_body,
 )
-from pyicloud.services.notes.encoding import encode_new_note
-from pyicloud.services.notes.exceptions import NoteLockedError
+from pyicloud.services.notes.encoding import (
+    TAG_UTI,
+    InlineObject,
+    append_inline_note_object,
+    encode_new_note,
+)
+from pyicloud.services.notes.exceptions import (
+    NoteLockedError,
+    NoteRevisionConflict,
+    NotesError,
+    NotesWriteUncertain,
+)
+from pyicloud.services.notes.protobuf import notes_pb2
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "jpeg",
+        "png",
+        "unlinked",
+        "wrong-owner",
+        "wrong-media",
+        "bad-image",
+        "bad-archive",
+        "missing-reference",
+        "wrong-reference-zone",
+        "unknown-record",
+        "missing-record",
+        "duplicate-record",
+        "ambiguous-alias",
+        "wrong-alias",
+        "record-name-alias",
+        "wrong-uti",
+    ],
+)
+def test_download_locked_attachment(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only download a verified note-owned asset and authenticate its contents."""
+    uti = "public.png" if case == "png" else "public.jpeg"
+    image = b"\x89PNG\r\n\x1a\n" if case == "png" else b"\xff\xd8\xff"
+    raw = base64.b64decode(encode_new_note("Test", "Image").body)
+    doc = notes_pb2.NoteStoreProto.FromString(zlib.decompress(raw))
+    ref = doc.document.note.attribute_run.add(length=1).attachment_info
+    ref.attachment_identifier = "image"
+    ref.type_uti = uti
+    doc.document.note.note_text += "\ufffc"
+    archive = _plist(_encrypted_archive(zlib.compress(doc.SerializeToString())))
+    asset = _plist(
+        _encrypted_archive(image if case != "bad-image" else b"not an image")
+    )
+    image_name = (
+        "image" if case in {"jpeg", "record-name-alias"} else "Attachment/IMAGE"
+    )
+    payloads: list[dict[str, Any]] = [
+        {
+            "recordName": "note",
+            "recordType": "PasswordProtectedNote",
+            "fields": {
+                "Attachments": {
+                    "type": "REFERENCE_LIST",
+                    "value": [{"recordName": image_name}],
+                },
+                "TextDataEncrypted": {
+                    "type": "ENCRYPTED_BYTES",
+                    "value": base64.b64encode(archive).decode(),
+                },
+            },
+        },
+        {
+            "recordName": image_name,
+            "recordType": "Attachment",
+            "parent": {
+                "recordName": "other" if case == "wrong-owner" else "note",
+            },
+            "fields": {
+                "UTI" if case == "jpeg" else "AttachmentUTI": {
+                    "type": "STRING",
+                    "value": "public.data" if case == "wrong-uti" else uti,
+                },
+                "Note": {"type": "REFERENCE", "value": {"recordName": "note"}},
+                "Media": {"type": "REFERENCE", "value": {"recordName": "media"}},
+            },
+        },
+        {
+            "recordName": "media",
+            "recordType": "Media",
+            "parent": {
+                "recordName": "other" if case == "wrong-media" else "note",
+            },
+            "fields": {
+                "Asset": {"type": "ASSETID", "value": {"size": len(asset)}},
+            },
+        },
+    ]
+    refs = payloads[0]["fields"]["Attachments"]["value"]
+    if image_name != "image" or case == "record-name-alias":
+        payloads[1]["fields"]["AttachmentIdentifier"] = {
+            "type": "STRING",
+            "value": "other"
+            if case in {"wrong-alias", "record-name-alias"}
+            else "image",
+        }
+    if case == "missing-reference":
+        refs.clear()
+    if case == "wrong-reference-zone":
+        refs[0]["zoneID"] = {"zoneName": "Other"}
+    if case == "unknown-record":
+        payloads[1]["recordName"] = "unexpected"
+    attachment_records = [payloads[1]]
+    if case == "missing-record":
+        attachment_records.clear()
+    if case == "duplicate-record":
+        attachment_records.append(payloads[1])
+    if case == "ambiguous-alias":
+        refs.append({"recordName": "Attachment/SECOND"})
+        attachment_records.append({**payloads[1], "recordName": "Attachment/SECOND"})
+
+    service = NotesService("https://example.test", MagicMock(), {})
+    lookup = MagicMock(
+        side_effect=[
+            CKLookupResponse.model_validate({"records": records})
+            for records in ([payloads[0]], attachment_records, [payloads[2]])
+        ]
+    )
+    download = MagicMock(return_value=b"invalid" if case == "bad-archive" else asset)
+    monkeypatch.setattr(service.raw, "lookup", lookup)
+    monkeypatch.setattr(
+        "pyicloud.services.notes.service.download_locked_asset", download
+    )
+    args = ("note", "unlinked" if case == "unlinked" else "image")
+    if case in {"jpeg", "png", "record-name-alias"}:
+        assert (
+            service.download_locked_attachment(*args, password="synthetic passphrase")
+            == image
+        )
+    else:
+        with pytest.raises(NotesError, match="locked Notes attachment"):
+            service.download_locked_attachment(*args, password="synthetic passphrase")
+    if case not in {"unlinked", "missing-reference", "wrong-reference-zone"}:
+        assert lookup.call_args_list[1].args == ([ref["recordName"] for ref in refs],)
+    assert download.call_count == int(
+        case in {"jpeg", "png", "record-name-alias", "bad-image", "bad-archive"}
+    )
 
 
 def _plist(value: dict[str, Any] | list[Any]) -> bytes:
@@ -143,6 +288,34 @@ def _encrypted_archive(plaintext: bytes = b"synthetic note body") -> dict[str, A
     return archive
 
 
+def test_locked_asset_has_separate_size_budget() -> None:
+    """Allow an asset larger than a note body without raising the body limit."""
+    image = b"synthetic image bytes" * 60000
+    archive = _plist(_encrypted_archive(image))
+    with pytest.raises(ValueError, match="Unsupported custom-password"):
+        parse_locked_note_envelope(archive)
+    assert decrypt_locked_note_asset(archive, "synthetic passphrase") == image
+
+
+@pytest.mark.parametrize("case", ["oversized", "wrong-password", "tampered"])
+def test_locked_asset_rejects_invalid_input(case: str) -> None:
+    """Never release image bytes when the archive cannot be authenticated."""
+    archive = _encrypted_archive(b"synthetic image bytes")
+    if case == "tampered":
+        framed = archive["$objects"][5]
+        archive["$objects"][5] = framed[:-1] + bytes([framed[-1] ^ 1])
+    data = (
+        b"bplist00" + bytes(MAX_LOCKED_ASSET_BYTES)
+        if case == "oversized"
+        else _plist(archive)
+    )
+    password = "wrong password" if case == "wrong-password" else "synthetic passphrase"
+    with pytest.raises(
+        ValueError, match="Unsupported custom-password|Could not authenticate"
+    ):
+        decrypt_locked_note_asset(data, password)
+
+
 def test_decrypt_locked_note_body() -> None:
     """Use the inner metadata verbatim and split the browser's nonce and tag."""
     assert (
@@ -193,7 +366,10 @@ def test_locked_note_authentication_failure(part: str) -> None:
         "other-zone",
     ],
 )
-def test_read_locked_note(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("operation", ["get", "render"])
+def test_read_locked_note(
+    case: str, operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Open only supported, authenticated documents and never send the password."""
     plaintext = base64.b64decode(
         encode_new_note("Synthetic title", "Synthetic text").body
@@ -238,6 +414,16 @@ def test_read_locked_note(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     password = {"missing-password": None, "wrong-password": "incorrect"}.get(
         case, "synthetic passphrase"
     )
+    if operation == "render":
+        if case in {"zlib", "gzip", "raw", "attachments"}:
+            html = service.render_note("locked-note", password=password)
+            assert "<" in html
+            assert "Synthetic text" in html
+        else:
+            with pytest.raises(NoteLockedError):
+                service.render_note("locked-note", password=password)
+        lookup.assert_called_once_with(record_names=["locked-note"], desired_keys=None)
+        return
     if case in {"zlib", "gzip", "raw"}:
         note = service.get("locked-note", password=password)
         assert note.is_locked
@@ -255,3 +441,198 @@ def test_read_locked_note(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     lookup.assert_called_once()
     assert lookup.call_args.kwargs["record_names"] == ["locked-note"]
     assert "password" not in lookup.call_args.kwargs
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "saved",
+        "stale",
+        "wrong-password",
+        "missing-field",
+        "extra-field",
+        "missing-date",
+        "missing-integer",
+        "missing-zone",
+        "trash",
+        "linked",
+        "wrong-ack",
+        "multiline",
+    ],
+)
+def test_locked_note_edit(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send a guarded encrypted update without plaintext or an unprotected record."""
+    encoded = encode_new_note("Synthetic title", "Old body")
+    body = encoded.body
+    if case == "linked":
+        body = append_inline_note_object(
+            base64.b64decode(body), InlineObject("tag", TAG_UTI)
+        )
+    archive = _encrypted_archive(base64.b64decode(body))
+    zone = {
+        "zoneName": "Notes",
+        "zoneType": "REGULAR_CUSTOM_ZONE",
+        "ownerRecordName": "synthetic-owner",
+    }
+    folder_id = "TrashFolder-CloudKit" if case == "trash" else "folder"
+    folder: dict[str, Any] = {
+        "recordName": folder_id,
+        "zoneID": zone,
+        "action": "VALIDATE",
+    }
+    if case == "missing-zone":
+        del folder["zoneID"]
+    fields: dict[str, Any] = {
+        name: {"type": "BYTES", "value": base64.b64encode(b"synthetic").decode()}
+        for name in (
+            "TitleEncrypted",
+            "PasswordHint",
+            "CryptoInitializationVector",
+            "CryptoSalt",
+            "CryptoTag",
+            "CryptoWrappedKey",
+            "ReplicaIDToNotesVersionDataEncrypted",
+            "ReplicaIDToUserIDEncrypted",
+        )
+    }
+    for name in (
+        "TitleEncrypted",
+        "PasswordHint",
+        "ReplicaIDToNotesVersionDataEncrypted",
+        "ReplicaIDToUserIDEncrypted",
+    ):
+        fields[name]["type"] = "ENCRYPTED_BYTES"
+    for name in ("CreationDate", "FoldersModificationDate", "ModificationDate"):
+        fields[name] = {"type": "TIMESTAMP", "value": 1700000000000}
+    for name in (
+        "AttachmentViewType",
+        "CryptoIterationCount",
+        "Deleted",
+        "MinimumSupportedNotesVersion",
+        "PaperStyleType",
+    ):
+        fields[name] = {"type": "INT64", "value": 0}
+    fields.update(
+        Folder={"type": "REFERENCE", "value": folder},
+        Folders={"type": "REFERENCE_LIST", "value": [folder]},
+        TextDataEncrypted={
+            "type": "ENCRYPTED_BYTES",
+            "value": base64.b64encode(_plist(archive)).decode(),
+        },
+    )
+    if case == "missing-field":
+        del fields["CryptoSalt"]
+    if case == "missing-date":
+        del fields["CreationDate"]
+    if case == "missing-integer":
+        del fields["CryptoIterationCount"]
+    if case == "extra-field":
+        fields["SnippetEncrypted"] = fields["TitleEncrypted"]
+    response = CKLookupResponse.model_validate({
+        "records": [
+            {
+                "recordName": "locked-note",
+                "recordType": "PasswordProtectedNote",
+                "recordChangeTag": "revision",
+                "fields": fields,
+                "zoneID": zone,
+                "parent": {"recordName": folder_id},
+            }
+        ]
+    })
+    service = NotesService("https://example.test", MagicMock(), {})
+    lookup = MagicMock(return_value=response)
+    monkeypatch.setattr(service.raw, "lookup", lookup)
+    check_folder = MagicMock()
+    monkeypatch.setattr(service, "_verify_note_source_folder", check_folder)
+
+    def acknowledge(
+        _path: str, payload: dict[str, Any], **options: Any
+    ) -> dict[str, Any]:
+        assert options == {"allow_redirects": False, "require_no_retry": True}
+        sent = payload["operations"][0]["record"]
+        result = response.records[0].model_dump(mode="python", exclude_none=True)
+        result["recordChangeTag"] = "new-revision"
+        result["fields"] = {
+            name: {**fields[name], "value": wrapper["value"]}
+            for name, wrapper in sent["fields"].items()
+        }
+        if case == "wrong-ack":
+            result["recordType"] = "Note"
+        return {"records": [result]}
+
+    submit = MagicMock(side_effect=acknowledge)
+    monkeypatch.setattr(CloudKitContainerClient, "raw_post", submit)
+    kwargs = {
+        "old": "Old",
+        "new": "New\nline" if case == "multiline" else "New",
+        "password": "wrong" if case == "wrong-password" else "synthetic passphrase",
+        "expected_change_tag": "stale" if case == "stale" else "revision",
+    }
+    if case not in {"saved", "wrong-ack"}:
+        error = {
+            "multiline": ValueError,
+            "stale": NoteRevisionConflict,
+            "wrong-password": NoteLockedError,
+            "missing-field": NoteLockedError,
+            "extra-field": NotesError,
+            "missing-date": NoteLockedError,
+            "missing-integer": NoteLockedError,
+            "missing-zone": NoteLockedError,
+            "trash": NotesError,
+            "linked": NoteLockedError,
+        }[case]
+        with pytest.raises(error):
+            service.replace_locked_note_text("locked-note", **kwargs)
+        if case == "multiline":
+            lookup.assert_not_called()
+        submit.assert_not_called()
+        return
+    if case == "wrong-ack":
+        with pytest.raises(NotesWriteUncertain):
+            service.replace_locked_note_text("locked-note", **kwargs)
+    else:
+        result = service.replace_locked_note_text("locked-note", **kwargs)
+        assert result.record_change_tag == "new-revision"
+    check_folder.assert_called_once_with("folder")
+    submit.assert_called_once()
+    path, payload = submit.call_args.args
+    assert path == "/records/modify"
+    (sent,) = payload["operations"]
+    assert sent["operationType"] == "update"
+    assert sent["record"]["recordType"] == "PasswordProtectedNote"
+    assert sent["record"]["recordChangeTag"] == "revision"
+    assert sent["record"]["createShortGUID"] is True
+    sent_fields = sent["record"]["fields"]
+    assert set(sent_fields) == set(fields)
+    assert sent_fields["Folder"]["value"] == folder
+    rewritten = base64.b64decode(sent_fields["TextDataEncrypted"]["value"])
+    assert b"New body" not in rewritten
+    parsed = parse_locked_note_envelope(rewritten)
+    original = parse_locked_note_envelope(_plist(archive))
+    assert parsed.metadata == original.metadata
+    assert parsed.wrapped_key == original.wrapped_key
+    assert parsed.encrypted_data[-48:-16] != original.encrypted_data[-48:-16]
+    decrypted = decrypt_locked_note_body(rewritten, "synthetic passphrase")
+    assert b"New body" in zlib.decompress(decrypted)
+
+
+@pytest.mark.parametrize("case", ["nonce-reuse", "oversized"])
+def test_rewrite_locked_note_rejects_unsafe_result(
+    case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse nonce reuse and archives that would exceed the reader's limit."""
+    archive = _plist(_encrypted_archive())
+    if case == "nonce-reuse":
+        monkeypatch.setattr(
+            "pyicloud.services.notes._locked_note.urandom",
+            lambda size: bytes(range(32, 32 + size)),
+        )
+    with pytest.raises(
+        ValueError, match="fresh Notes nonce|Unsupported custom-password"
+    ):
+        rewrite_locked_note_body(
+            archive,
+            "synthetic passphrase",
+            lambda body: bytes(1024 * 1024) if case == "oversized" else body,
+        )

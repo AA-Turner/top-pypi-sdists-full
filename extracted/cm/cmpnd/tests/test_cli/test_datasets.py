@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from unittest import mock
 
+import httpx
+import pytest
+
+from cmpnd.cli.api_client import ApiClient, CliError
 from cmpnd.cli.commands import datasets
 from cmpnd.cli.commands.datasets import (
     handle_create,
@@ -115,3 +120,86 @@ class TestDatasetAppendWaitsForVersioning:
             "`cmpnd datasets examples create` was added. Appending invalidates the "
             "dataset's hash without bumping its version — settle that before reversing this."
         )
+
+
+def _parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers()
+    datasets.register(sub)
+    return parser.parse_args(argv)
+
+
+class TestDatasetSuggestions:
+    """An agent reviews and settles merge suggestions without a browser."""
+
+    def test_the_bare_group_lists_the_pending_suggestions(self, mock_client):
+        mock_client.get.return_value = {"suggestions": []}
+        args = _parse(["datasets", "suggestions"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/datasets/suggestions")
+
+    def test_list_lists_the_pending_suggestions(self, mock_client):
+        mock_client.get.return_value = {"suggestions": []}
+        args = _parse(["datasets", "suggestions", "list"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/datasets/suggestions")
+
+    def test_accept_posts_to_the_suggestions_accept_route(self, mock_client):
+        mock_client.post.return_value = {"suggestion_id": "dls_1", "status": "accepted", "target_dataset_id": "ds_2"}
+        args = _parse(["datasets", "suggestions", "accept", "dls_1"])
+        assert args.func(mock_client, args)["target_dataset_id"] == "ds_2"
+        mock_client.post.assert_called_once_with("/api/v1/datasets/suggestions/dls_1/accept")
+
+    def test_dismiss_posts_to_the_suggestions_dismiss_route(self, mock_client):
+        mock_client.post.return_value = {"suggestion_id": "dls_1", "status": "dismissed"}
+        args = _parse(["datasets", "suggestions", "dismiss", "dls_1"])
+        args.func(mock_client, args)
+        mock_client.post.assert_called_once_with("/api/v1/datasets/suggestions/dls_1/dismiss")
+
+
+class TestDatasetSuggestionsOnTheWire:
+    """What `accept` sends, and how a refusal reaches the agent, over a real client."""
+
+    def _over_the_wire(self, answer: httpx.Response):
+        sent: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return answer
+
+        real = httpx.Client
+        return sent, mock.patch(
+            "httpx.Client",
+            lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle)),
+        )
+
+    def test_accept_sends_a_bodyless_post(self):
+        client = ApiClient(api_key="test-key", endpoint="http://localhost:3000")
+        sent, transport = self._over_the_wire(
+            httpx.Response(200, json={"suggestion_id": "dls_1", "status": "accepted", "target_dataset_id": "ds_2"})
+        )
+        args = _parse(["datasets", "suggestions", "accept", "dls_1"])
+        with transport:
+            outcome = args.func(client, args)
+        assert outcome == {"suggestion_id": "dls_1", "status": "accepted", "target_dataset_id": "ds_2"}
+        assert sent[0].method == "POST"
+        assert sent[0].url.path == "/api/v1/datasets/suggestions/dls_1/accept"
+        assert sent[0].content == b""
+
+    def test_an_unknown_suggestion_names_the_list_command(self):
+        client = ApiClient(api_key="test-key", endpoint="http://localhost:3000")
+        _, transport = self._over_the_wire(
+            httpx.Response(
+                404,
+                json={
+                    "error": "No pending dataset suggestion dls_gone. It may be settled already; "
+                    "list the pending ones with `cmpnd datasets suggestions`.",
+                    "error_code": "dataset_suggestion_not_found",
+                    "suggestion_id": "dls_gone",
+                    "remedy": {"steps": [{"kind": "command", "command": "cmpnd datasets suggestions"}]},
+                },
+            )
+        )
+        args = _parse(["datasets", "suggestions", "dismiss", "dls_gone"])
+        with transport, pytest.raises(CliError, match="cmpnd datasets suggestions"):
+            args.func(client, args)

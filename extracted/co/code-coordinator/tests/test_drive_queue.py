@@ -58,6 +58,7 @@ from coord.drive_queue import (
     conventional_branch_patterns,
     describe_unreachable_wait,
     detect_unreachable_waits,
+    diagnose_blocked_after,
     is_benign_queue_alert_command,
     is_unreachable_wait_shape,
     compute_leg_counts,
@@ -1963,6 +1964,31 @@ def test_leg_counts_local_excludes_a_never_started_launch(coord_db):
     assert by_type[INFRA_FAILED_LAUNCH_KEY] == 2
 
 
+def test_leg_counts_local_excludes_a_pre_spawn_setup_failure_with_text(coord_db):
+    """coord#3654/#4018: `coord.reconcile` now falls back to
+    `AgentAssignment.error` (the agent's own "worktree setup failed: ..."
+    text) when stamping `failure_reason` for a pre-spawn failure, so the
+    row's `failure_reason` is no longer empty the way the plain #3998
+    exclusion assumed. A leg whose ONLY non-empty signal is that
+    agent-authored setup-failure text must still exclude as a never-
+    started launch — never-started two dispatchers racing the same
+    branch's worktree (#3654) must not burn a real `fix_rounds` unit just
+    because the resulting failure now carries a diagnostic string."""
+    from coord.state import _leg_counts_local
+
+    _insert_assignment_leg(
+        coord_db, assignment_id="setup-failed-with-text", status="failed",
+        claude_session_id=None,
+        failure_reason="worktree setup failed: branch already checked out",
+    )
+    _insert_assignment_leg(coord_db, assignment_id="fbc1554e1abd", status="done")
+
+    counts = _leg_counts_local()
+    by_type = counts[entry_key(REPO, 1650)]
+    assert by_type["work"] == 1
+    assert by_type[INFRA_FAILED_LAUNCH_KEY] == 1
+
+
 def test_leg_counts_local_counts_a_failed_leg_with_a_session_as_real(coord_db):
     """A `failed` leg that DID capture a session id (the worker started,
     then crashed) is a real attempt and must count as a normal `work` leg,
@@ -2031,15 +2057,36 @@ def test_work_leg_count_for_issue_local_excludes_infra_failed_launches(coord_db)
     assert _work_leg_count_for_issue_local(conn, REPO, 1650) == 1
 
 
+def test_work_leg_count_for_issue_local_excludes_a_pre_spawn_setup_failure_with_text(
+    coord_db,
+):
+    """Same #3654/#4018 shape as `test_leg_counts_local_excludes_a_pre_
+    spawn_setup_failure_with_text`, pinned against the `legs_at_enqueue`
+    baseline path instead — a freshly re-added row must not start its
+    budget already down one unit for a leg that never spawned a worker."""
+    from coord.db import get_connection
+    from coord.state import _work_leg_count_for_issue_local
+
+    _insert_assignment_leg(
+        coord_db, assignment_id="setup-failed-with-text", status="failed",
+        claude_session_id=None,
+        failure_reason="worktree setup failed: branch already checked out",
+    )
+    _insert_assignment_leg(coord_db, assignment_id="fbc1554e1abd", status="done")
+
+    conn = get_connection()
+    assert _work_leg_count_for_issue_local(conn, REPO, 1650) == 1
+
+
 def test_work_leg_count_for_issue_local_counts_a_failed_leg_with_run_evidence(
     coord_db,
 ):
     """Same inverse shape as `test_leg_counts_local_counts_a_failed_leg_
-    with_run_evidence_as_real`, pinned against the SQL-predicate path
-    (`_NOT_INFRA_FAILED_LAUNCH_SQL`) rather than the Python mirror
-    (`_is_infra_failed_launch`) — a `failed` leg with no `claude_session_id`
-    but a nonzero `unreachable_count` (the stale-host reconcile sweep)
-    still counts toward the budget baseline."""
+    with_run_evidence_as_real`, pinned against `_work_leg_count_for_issue_
+    local` directly (#3654: it now shares `_is_infra_failed_launch` with
+    `_leg_counts_local` rather than its own SQL predicate) — a `failed` leg
+    with no `claude_session_id` but a nonzero `unreachable_count` (the
+    stale-host reconcile sweep) still counts toward the budget baseline."""
     from coord.db import get_connection
     from coord.state import _work_leg_count_for_issue_local
 
@@ -2825,6 +2872,250 @@ def test_a_merged_prereq_satisfies_and_so_does_a_closed_issue():
     )
     assert merged_dep.launch is not None
     assert closed_dep.launch is not None
+
+
+class TestReleaseGatedUpstreamGap:
+    """#4346: an `after=` edge auto-filed from a `BLOCKED_ON_UPSTREAM`
+    marker must not read a closed/merged dep as satisfying it — the
+    quadrafiles#149 incident, where quadraui#3295 closed the moment its PR
+    merged to `develop`, 9 commits ahead of quadraui's last PyPI release,
+    and the generic `facts.landed` auto-resume (#2362) re-dispatched the
+    dependent anyway."""
+
+    def test_a_release_gated_dep_blocks_even_when_closed(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        plan = plan_tick(
+            [entry(1654, after=(entry_key(REPO, 1650),))], board(closed=(1650,)), capacity=1,
+        )
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == [entry_key(REPO, 1654)]
+        assert "BLOCKED_ON_UPSTREAM" in plan.blocked[0].reason
+        assert "release" in plan.blocked[0].reason
+
+    def test_a_release_gated_dep_blocks_even_when_its_own_queue_row_reads_done(
+        self, monkeypatch,
+    ) -> None:
+        """Same gate, reached via the #2715 `dep_state in STATE_DONE_LIKE`
+        branch instead of the `facts.landed` one — the dep's OWN row landed
+        through this SAME coordinator's merge queue (quadraui is a managed
+        repo), which is exactly as much a close/merge witness as the board
+        cache, never a release one."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        dep_key = entry_key(REPO, 1650)
+        entries = [
+            entry(1650, position=0, state=STATE_DONE),
+            entry(1654, position=1, after=(dep_key,), state=STATE_WAITING),
+        ]
+        plan = plan_tick(entries, board(), capacity=2)
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == [entry_key(REPO, 1654)]
+
+    def test_a_release_gated_dep_blocks_even_via_a_live_terminal_recheck(
+        self, monkeypatch,
+    ) -> None:
+        """Same gate, reached via #2602's `live_prereq_terminal` recovery
+        signal instead of the cached board — the exact race this gate must
+        survive: the dep has JUST closed/merged and the board cache has not
+        caught up, which is precisely when an un-gated live recheck would
+        otherwise resume the dependent before an operator ever sees the
+        release question."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        dep_key = entry_key(REPO, 1650)
+        entries = [entry(1654, after=(dep_key,))]
+        plan = plan_tick(
+            entries, board(), capacity=1, live_prereq_terminal={dep_key: True},
+        )
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == [entry_key(REPO, 1654)]
+        assert "BLOCKED_ON_UPSTREAM" in plan.blocked[0].reason
+
+    def test_a_release_gated_dep_blocks_even_with_a_mark_done_live_truth(
+        self, monkeypatch,
+    ) -> None:
+        """Same gate, reached via a `MARK_DONE` live `EntryTruth` — a richer
+        live read than `facts.landed`/`STATE_DONE_LIKE`, but still only a
+        close/merge witness for a release-gated dep, never a release one."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        dep_key = entry_key(REPO, 1650)
+        entries = [entry(1654, after=(dep_key,))]
+        plan = plan_tick(
+            entries, board(), capacity=1,
+            prereq_truth={
+                dep_key: EntryTruth(
+                    repo_name=REPO,
+                    issue_number=1650,
+                    next_action=NEXT_ACTION_MARK_DONE,
+                ),
+            },
+        )
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == [entry_key(REPO, 1654)]
+        assert "BLOCKED_ON_UPSTREAM" in plan.blocked[0].reason
+
+    def test_a_non_gated_dep_is_unaffected(self, monkeypatch) -> None:
+        """The overwhelming common case — a plain operator/epic `after=`
+        edge — must launch exactly as before: the gate is a no-op unless
+        `is_release_gated_upstream_gap` says otherwise."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: False,
+        )
+        plan = plan_tick(
+            [entry(1654, after=(entry_key(REPO, 1650),))], board(closed=(1650,)), capacity=1,
+        )
+        assert plan.launch is not None and plan.launch.issue == 1654
+
+    def test_diagnose_blocked_after_keeps_a_release_gated_dep_unsatisfied(
+        self, monkeypatch,
+    ) -> None:
+        """#2183 rendering must agree with the live verdict: a release-gated
+        dep that merely closed stays in `unsatisfied`, it does not silently
+        drop out just because `facts.landed` reads true."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        dep_key = entry_key(REPO, 1650)
+        diagnosis = diagnose_blocked_after(
+            entry(1654, after=(dep_key,)), board(closed=(1650,)), {}, {},
+        )
+        assert dep_key in diagnosis.unsatisfied
+        assert diagnosis.unsatisfiable is True
+
+    def test_diagnose_blocked_after_keeps_a_release_gated_dep_unsatisfied_via_live_terminal(
+        self, monkeypatch,
+    ) -> None:
+        """Same #2183 rendering agreement, but via the `live_prereq_terminal`
+        signal instead of `facts.landed` — `_dep_landed` must gate on every
+        signal that would otherwise read the dep as satisfied, not just the
+        board-cache ones."""
+        monkeypatch.setattr(
+            "coord.drive_queue.is_release_gated_upstream_gap",
+            lambda entry_repo, entry_issue, dep: True,
+        )
+        dep_key = entry_key(REPO, 1650)
+        diagnosis = diagnose_blocked_after(
+            entry(1654, after=(dep_key,)), board(), {}, {},
+            live_prereq_terminal={dep_key: True},
+        )
+        assert dep_key in diagnosis.unsatisfied
+        assert diagnosis.unsatisfiable is True
+
+
+# Captured at collection time, before conftest's autouse
+# `_no_real_release_dependencies` stubs the module attribute out per test.
+from coord.drive_queue import _release_dependencies as _real_release_dependencies  # noqa: E402
+
+_RELEASE_DEPS_CONFIG = """\
+repos:
+  - name: quadrafiles
+    github: acme/quadrafiles
+    release_dependencies: [quadraui]
+  - name: quadraui
+    github: acme/quadraui
+  - name: vimcode
+    github: acme/vimcode
+    depends_on: [quadraui]
+
+machines:
+  - name: laptop
+    host: laptop.tailnet
+    capabilities: [python]
+    repos: [quadrafiles, quadraui, vimcode]
+"""
+
+
+class TestConfiguredReleaseDependencies:
+    """#4346: a repo's configured `release_dependencies` gates EVERY
+    `after=` edge into those repos, however the edge was added — the
+    incident's own quadrafiles#149 after=quadraui#3295 edge was chained by
+    hand, so the auto-filed-gap ledger check alone never saw it. Runs the
+    real config path end to end: nothing in this class stubs
+    `is_release_gated_upstream_gap`."""
+
+    @pytest.fixture(autouse=True)
+    def _real_config(self, monkeypatch, tmp_path):
+        import coord.drive_queue as dq  # noqa: PLC0415
+
+        path = tmp_path / "coordinator.yml"
+        path.write_text(_RELEASE_DEPS_CONFIG)
+        monkeypatch.setenv("COORD_CONFIG", str(path))
+        monkeypatch.setattr(dq, "_release_dependencies", _real_release_dependencies)
+        monkeypatch.setattr(dq, "_RELEASE_DEPS_CACHE", {})
+        # No auto-filed gap anywhere: only the config relationship can gate.
+        monkeypatch.setattr(
+            "coord.upstream_gaps.is_upstream_gap_prereq", lambda *a, **k: False,
+        )
+
+    @staticmethod
+    def _closed(key: str) -> BoardView:
+        return BoardView(issues={key: IssueFacts(known=True, issue_state="closed")})
+
+    def test_a_hand_chained_edge_into_a_release_dependency_blocks_on_close(self) -> None:
+        dep_key = "quadraui#3295"
+        plan = plan_tick(
+            [QueueEntry(repo="quadrafiles", issue=149, position=0, after=(dep_key,))],
+            self._closed(dep_key),
+            capacity=1,
+        )
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == ["quadrafiles#149"]
+        assert "release_dependencies" in plan.blocked[0].reason
+        assert dep_key in plan.blocked[0].reason
+
+    def test_a_live_terminal_recheck_into_a_release_dependency_still_blocks(self) -> None:
+        dep_key = "quadraui#3295"
+        plan = plan_tick(
+            [QueueEntry(repo="quadrafiles", issue=149, position=0, after=(dep_key,))],
+            BoardView(),
+            capacity=1,
+            live_prereq_terminal={dep_key: True},
+        )
+        assert plan.launch is None
+        assert [b.key for b in plan.blocked] == ["quadrafiles#149"]
+
+    def test_a_source_dependency_still_resumes_on_close(self) -> None:
+        """`depends_on` (a source/git-rev consumer, e.g. vimcode) is NOT a
+        release dependency: its edge resumes on close exactly as before."""
+        dep_key = "quadraui#3295"
+        plan = plan_tick(
+            [QueueEntry(repo="vimcode", issue=7, position=0, after=(dep_key,))],
+            self._closed(dep_key),
+            capacity=1,
+        )
+        assert plan.launch is not None and plan.launch.issue == 7
+
+    def test_a_same_repo_edge_is_never_release_gated(self) -> None:
+        dep_key = "quadrafiles#148"
+        plan = plan_tick(
+            [QueueEntry(repo="quadrafiles", issue=149, position=0, after=(dep_key,))],
+            self._closed(dep_key),
+            capacity=1,
+        )
+        assert plan.launch is not None and plan.launch.issue == 149
+
+    def test_seam_answers_from_config(self) -> None:
+        from coord.drive_queue import is_release_gated_upstream_gap  # noqa: PLC0415
+
+        assert is_release_gated_upstream_gap("quadrafiles", 149, "quadraui#3295") is True
+        assert is_release_gated_upstream_gap("vimcode", 7, "quadraui#3295") is False
+        assert is_release_gated_upstream_gap("quadrafiles", 149, "vimcode#1") is False
+
+    def test_an_unloadable_config_declares_nothing(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("COORD_CONFIG", str(tmp_path / "missing.yml"))
+        assert _real_release_dependencies("quadrafiles") == frozenset()
 
 
 def test_an_unknown_prereq_is_unsatisfiable_and_does_not_consume_an_attempt():
@@ -6283,6 +6574,127 @@ def test_a_throttle_skip_still_reconciles_to_done_if_it_lands_by_hand():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# #4353: a Work dispatch refused because every candidate machine is reserved
+# for a sole-capability Test leg (#4130) is transient and entirely self-
+# clearing — the reservation lifts the instant that Test leg finishes — so
+# it must not be charged like a real dispatch failure either. Before this,
+# the refusal reached here as an ordinary non-zero exit and fell through to
+# the generic `_dispatch_produced_nothing` accounting, spending an attempt;
+# two independent rows (quadraui#1943, quadraui#3253) each burned their
+# whole 2-attempt budget on it within minutes of each other and parked
+# `NEEDS OPERATOR` for a condition that had already cleared by the time
+# anyone looked.
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _test_reservation_refusal_reason(*, issue: int = 161) -> str:
+    """A realistic `own_reason` string for a `running` entry whose launch
+    died on `coord.dispatch.route_work_by_test_reservation`'s refusal — i.e.
+    what `coord/commands/drive_queue.py`'s `_fetch_exit_reasons` would read
+    back from the `drive_exited` audit row once `coord.drive.Driver._spawn`
+    folds the child's stderr (`coord/commands/dispatch_workers.py`'s
+    `click.echo(f"  dispatch failed: {e}", err=True)` for the plain
+    `ValueError` `dispatch()` raises) into the summary — mirrors
+    `_throttle_skip_reason`'s shape above for the #2977 park it tests.
+    """
+    detail = (
+        "macmini (reserved for a sole-capability Test leg (#4130)); "
+        "dell64 (reserved for a sole-capability Test leg (#4130))"
+    )
+    refusal = (
+        f"no machine can take this {REPO!r} dispatch right now — every "
+        f"candidate is reserved for a sole-capability Test leg: {detail} — "
+        "nothing dispatched (#4130)"
+    )
+    return (
+        f"drive exited for {REPO}#{issue} (exit_code=1): coord assign "
+        f"macmini {REPO} {issue} --driven-by drive:{REPO}#{issue} exited 1\n"
+        f"   output: dispatch failed: {refusal}"
+    )
+
+
+def test_a_test_reservation_refusal_parks_without_spending_an_attempt():
+    reason = _test_reservation_refusal_reason()
+    entries = [entry(161, position=3, state=STATE_RUNNING, attempts=0)]
+    plan = plan_tick(
+        entries, board(), capacity=1, now=NOW,
+        exit_reasons={entry_key(REPO, 161): reason},
+    )
+    reconcile = plan.reconciles[0]
+    assert reconcile.outcome == "parked"
+    assert reconcile.updates["state"] == STATE_PARKED
+    assert "attempts" not in reconcile.updates
+    assert plan.blocked == ()  # NOT terminal `blocked`
+    assert plan.launch is None
+
+
+def test_a_test_reservation_refusal_deep_into_the_attempt_budget_still_spends_none():
+    reason = _test_reservation_refusal_reason()
+    entries = [entry(161, state=STATE_RUNNING, attempts=DEFAULT_MAX_ATTEMPTS - 1)]
+    plan = plan_tick(
+        entries, board(), capacity=1, now=NOW,
+        exit_reasons={entry_key(REPO, 161): reason},
+    )
+    assert plan.reconciles[0].outcome == "parked"  # not "exhausted"
+    assert plan.blocked == ()
+
+
+def test_a_parked_test_reservation_stays_parked_before_the_backoff_clears():
+    reason = _test_reservation_refusal_reason()
+    entries = [
+        entry(161, position=3, state="parked", attempts=0,
+              last_reason=reason, reason_at=NOW)
+    ]
+    plan = plan_tick(
+        entries, board(), capacity=1,
+        now=NOW + DISPATCH_FAILURE_MIN_BACKOFF_SECONDS - 1.0,
+    )
+    assert plan.reconciles == ()  # still parked — backoff has not cleared yet
+    assert plan.launch is None
+
+
+def test_a_parked_test_reservation_resumes_once_the_backoff_passes():
+    """The acceptance criterion (#4353): no operator action, no `remove` +
+    `add` — the row requeues itself once the reservation has had real time
+    to clear, with its attempt budget intact."""
+    reason = _test_reservation_refusal_reason()
+    entries = [
+        entry(161, position=3, state="parked", attempts=1,
+              last_reason=reason, reason_at=NOW)
+    ]
+    plan = plan_tick(
+        entries, board(), capacity=1,
+        now=NOW + DISPATCH_FAILURE_MIN_BACKOFF_SECONDS + 1.0,
+    )
+    reconcile = plan.reconciles[0]
+    assert reconcile.outcome == "resumed"
+    assert reconcile.updates["state"] == STATE_WAITING
+    assert reconcile.updates["attempts"] == 0
+
+
+def test_a_parked_test_reservation_with_no_clock_never_resumes():
+    """`now=None` (a pure-logic caller) must never guess a resume — same
+    fail-closed posture #1794's grace window and the #2977 throttle-skip
+    park use for the same input."""
+    reason = _test_reservation_refusal_reason()
+    entries = [
+        entry(161, position=3, state="parked", attempts=0, last_reason=reason)
+    ]
+    plan = plan_tick(entries, board(), capacity=1)
+    assert plan.reconciles == ()
+
+
+def test_a_test_reservation_refusal_still_reconciles_to_done_if_it_lands_by_hand():
+    reason = _test_reservation_refusal_reason()
+    entries = [entry(161, position=3, state="parked", attempts=0,
+                      last_reason=reason)]
+    plan = plan_tick(entries, board(merged=(161,)), capacity=1)
+    reconcile = plan.reconciles[0]
+    assert reconcile.outcome == "done"
+    assert reconcile.updates["state"] == STATE_DONE
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # #2850: a drive that exits 0 having MERGED must reconcile straight to
 # `done`, never `retry` — before this fix, `own_reason` carried the drive's
 # own "✓ MERGED — … has landed" text but `_reconcile_running` never read it
@@ -8042,6 +8454,24 @@ def test_summarize_drive_queue_eligible_count_follows_live_truth_not_dep_state()
         },
     )
     assert with_truth.eligible == 1
+
+
+def test_summarize_drive_queue_eligible_count_respects_the_release_gate(monkeypatch):
+    """#4346: `_after_satisfied` (and therefore `DriveQueueSummary.eligible`)
+    must agree with `_resolve_prereqs`'s own verdict on a release-gated dep
+    — a `done` pre-req must not count as eligible here while the next tick
+    still blocks the dependent on it (#2096, one question one answer)."""
+    monkeypatch.setattr(
+        "coord.drive_queue.is_release_gated_upstream_gap",
+        lambda entry_repo, entry_issue, dep: True,
+    )
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(1654, position=1, after=(dep_key,), state=STATE_WAITING),
+    ]
+    summary = summarize_drive_queue(entries)
+    assert summary.eligible == 0
 
 
 def test_summarize_drive_queue_ride_along_deferral_is_not_a_stall():

@@ -39,6 +39,7 @@ __lazy_modules__ = [
 
 import argparse
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -109,12 +110,13 @@ from pipx.paths import (
     DEFAULT_PIPX_GLOBAL_HOME,
     DEFAULT_PIPX_GLOBAL_MAN_DIR,
     DEFAULT_PIPX_MAN_DIR,
+    global_sudo_hint,
 )
 from pipx.redact import redact_url_credentials
 from pipx.result import OperationError, OperationResult, OutputFormat, error_envelope, render_result
 from pipx.shared_libs import shared_pip_cooldown, skip_shared_libs_maintenance
 from pipx.subprocess_runner import stream_subprocess_stdout_to_stderr
-from pipx.util import PipxError, mkdir, open_owner_only, reject_empty_index
+from pipx.util import PipxError, mkdir, mkdir_managed, open_owner_only, reject_empty_index
 from pipx.venv import VenvContainer
 from pipx.version import version as __version__
 from pipx.wrap import pipx_wrap
@@ -155,6 +157,12 @@ _LOG_NAME: Final[re.Pattern[str]] = re.compile(
     """,
     re.VERBOSE,
 )
+_BACKSLASHES_BEFORE_QUOTE: Final[re.Pattern[str]] = re.compile(r'(\\*)"')
+_SINGLE_QUOTED: Final[re.Pattern[str]] = re.compile(r"'([^']*)'")
+# an option value starts after a lone =, not after a comparison, so -c print(1=='1') keeps its quotes
+_OPTION_VALUE_QUOTE: Final[re.Pattern[str]] = re.compile(r"(?<![=!<>])='")
+# only these separate arguments, so C:\my\u3000dir stays one argument
+_WINDOWS_WORD_SEPARATORS: Final[str] = " \t\r\n"
 
 _VenvCompleter = Callable[[str], list[str]]
 
@@ -193,11 +201,17 @@ def cli() -> ExitCode:
 
 
 def _dispatch(argv: list[str]) -> ExitCode:
+    actions_home_error: PipxError | None = None
+    try:
+        CTX.select_actions_home()
+    except PipxError as error:
+        # The parser needs the local paths for help and completion, but --global can bypass a local path error.
+        actions_home_error = error
     parser: Final[argparse.ArgumentParser] = get_command_parser()
     argcomplete.autocomplete(parser, always_complete_options=False)
     parsed_pipx_args: Final[argparse.Namespace] = parse_pipx_args(parser, argv)
     try:
-        _setup(parsed_pipx_args)
+        _setup(parsed_pipx_args, actions_home_error=actions_home_error)
         check_args(parsed_pipx_args)
         if not parsed_pipx_args.command:
             parser.print_help()
@@ -300,6 +314,7 @@ def get_command_parser(*, prog: str | None = None) -> argparse.ArgumentParser:
             "  PIPX_USE_EMOJI         Overrides emoji behavior. Default value varies based on platform.",
             subsequent_indent=" " * 24,  # match the indent of argparse options
             keep_newlines=True,
+            stream=sys.stdout,
         ),
     )
 
@@ -1671,10 +1686,60 @@ def _add_run(subparsers: argparse._SubParsersAction, shared_parser: argparse.Arg
 
 def _split_python_args(python_args: str) -> list[str]:
     try:
-        return shlex.split(python_args, posix=not WINDOWS)
+        return _split_shell_words(python_args)
     except ValueError as exc:
         msg = f"invalid Python arguments: {exc}"
         raise argparse.ArgumentTypeError(msg) from exc
+
+
+def _split_shell_words(value: str) -> list[str]:
+    return _split_windows_words(value) if WINDOWS else shlex.split(value)
+
+
+def _split_windows_words(value: str) -> list[str]:
+    words: Final[list[str]] = []
+    index = 0
+    while (index := len(value) - len(value[index:].lstrip(_WINDOWS_WORD_SEPARATORS))) < len(value):
+        word, index = _read_windows_word(value, index)
+        words.append(word)
+    return words
+
+
+def _read_windows_word(value: str, start: int) -> tuple[str, int]:
+    # a single quote opens a quote only where a word or option value starts, so C:\Users\O'Brien keeps its apostrophe
+    parts: Final[list[str]] = []
+    index = start
+    in_quote = False
+    while index < len(value) and (in_quote or value[index] not in _WINDOWS_WORD_SEPARATORS):
+        if backslash_quote := _BACKSLASHES_BEFORE_QUOTE.match(value, index):
+            index = backslash_quote.end()
+            text, in_quote = _windows_quote(
+                len(backslash_quote[1]),
+                in_quote=in_quote,
+                closes_word=in_quote and not value[index : index + 1].strip(_WINDOWS_WORD_SEPARATORS),
+            )
+            parts.append(text)
+        elif not in_quote and value[index] == "'" and (index == start or _OPTION_VALUE_QUOTE.match(value, index - 1)):
+            if not (single_quoted := _SINGLE_QUOTED.match(value, index)):
+                msg = "No closing quotation"
+                raise ValueError(msg)
+            parts.append(single_quoted[1])
+            index = single_quoted.end()
+        else:
+            parts.append(value[index])
+            index += 1
+    if in_quote:
+        msg = "No closing quotation"
+        raise ValueError(msg)
+    return "".join(parts), index
+
+
+def _windows_quote(backslashes: int, *, in_quote: bool, closes_word: bool) -> tuple[str, bool]:
+    if closes_word:
+        # a quote that ends the word closes it, so "C:\My Dir\" keeps its trailing backslash
+        return "\\" * backslashes, False
+    # elsewhere each pair of backslashes is one backslash, and an odd one left over makes the quote literal
+    return "\\" * (backslashes // 2) + ('"' if backslashes % 2 else ""), in_quote ^ (not backslashes % 2)
 
 
 def _cmd_run(args: argparse.Namespace, ctx: _DispatchContext) -> NoReturn:
@@ -1765,12 +1830,20 @@ def _cmd_runpip(args: argparse.Namespace, ctx: _DispatchContext) -> ExitCode:
         from pipx.commands.run_pip import run_pip
 
         pip_args: Final[list[str]] = (
-            shlex.split(args.pipargs[0], posix=not WINDOWS) or args.pipargs
+            _split_runpip_args(args.pipargs[0]) or args.pipargs
             # a lone argument holding whitespace is a quoted command line, as in pipx runpip black "install black"
             if len(args.pipargs) == 1 and any(char.isspace() for char in args.pipargs[0])
             else args.pipargs
         )
         return run_pip(args.package, venv_dir, pip_args, verbose=ctx.verbose)
+
+
+def _split_runpip_args(value: str) -> list[str]:
+    try:
+        return _split_shell_words(value)
+    except ValueError as exc:
+        msg = f"invalid pip arguments: {exc}"
+        raise PipxError(msg) from exc
 
 
 def _add_ensurepath(subparsers: argparse._SubParsersAction, shared_parser: argparse.ArgumentParser) -> None:
@@ -1948,7 +2021,7 @@ def parse_pipx_args(parser: argparse.ArgumentParser, args: list[str]) -> argpars
     return parser.parse_args(args)
 
 
-def _setup(args: argparse.Namespace) -> None:
+def _setup(args: argparse.Namespace, *, actions_home_error: PipxError | None) -> None:
     _validate_environment_variables()
     if "version" in args and args.version:
         print(__version__)  # ruff:ignore[print]  # user-facing CLI output
@@ -1956,6 +2029,8 @@ def _setup(args: argparse.Namespace) -> None:
 
     if is_global := not constants.WINDOWS and getattr(args, "is_global", False):
         CTX.make_global()
+    elif actions_home_error is not None:
+        raise actions_home_error
 
     verbose: Final[int] = (
         -2 if _output_format(args) is OutputFormat.JSON else getattr(args, "verbose", 0) - getattr(args, "quiet", 0)
@@ -1977,14 +2052,11 @@ def _setup(args: argparse.Namespace) -> None:
             mkdir(CTX.man_dir)
             mkdir(CTX.venv_cache)
             mkdir(CTX.standalone_python_cachedir)
-        except PermissionError as error:
-            fix: Final[str] = (
-                "run pipx with sudo, or point PIPX_GLOBAL_HOME, PIPX_GLOBAL_BIN_DIR and PIPX_GLOBAL_MAN_DIR at writable"
-                " directories"
-                if is_global
-                else "point PIPX_HOME, PIPX_BIN_DIR and PIPX_MAN_DIR at writable directories"
-            )
-            msg = f"Cannot create {error.filename}: permission denied; {fix}."
+        except (FileExistsError, NotADirectoryError, PermissionError) as error:
+            fix = _unwritable_home_fix(error, is_global=is_global)
+            if isinstance(error, (FileExistsError, NotADirectoryError)):
+                fix = f"move the file blocking the directory, or {fix}"
+            msg = f"Cannot create {error.filename}: {error.strerror or error}; {fix}."
             # wrapping would split a long path across lines
             raise PipxError(msg, wrap_message=False) from error
 
@@ -2015,8 +2087,19 @@ def _setup(args: argparse.Namespace) -> None:
                 (https://github.com/pypa/pipx/issues/82).
                 """,
                 subsequent_indent=" " * 4,
+                stream=sys.stderr,
             )
         )
+
+
+def _unwritable_home_fix(error: OSError, *, is_global: bool) -> str:
+    if not is_global:
+        return "point PIPX_HOME, PIPX_BIN_DIR and PIPX_MAN_DIR at writable directories"
+    folders: Final[str] = "point PIPX_GLOBAL_HOME, PIPX_GLOBAL_BIN_DIR and PIPX_GLOBAL_MAN_DIR at writable directories"
+    # root can fix a refused access, but not a folder the system forbids changing (EPERM), such as an immutable one
+    if error.errno != errno.EACCES:
+        return folders
+    return f"run pipx with {global_sudo_hint()}, or {folders}"
 
 
 def _validate_environment_variables() -> None:
@@ -2044,8 +2127,17 @@ def _setup_logging(verbose: int) -> None:
     pipx_str: Final[str] = BOLD(GREEN("pipx >")) if sys.stdout and sys.stdout.isatty() else "pipx >"
     try:
         log_stream: TextIOWrapper = _open_log_file(CTX.logs)
-    except PermissionError:
-        log_stream = _open_log_file(platformdirs.user_log_path("pipx"))
+    except (FileExistsError, NotADirectoryError, PermissionError) as error:
+        if CTX.using_actions_home:
+            msg = f"Cannot open the pipx log at {error.filename}: {error.strerror}. Set PIPX_HOME explicitly."
+            raise PipxError(msg, wrap_message=False) from error
+        try:
+            log_stream = _open_log_file(platformdirs.user_log_path("pipx"))
+        except (FileExistsError, NotADirectoryError) as error:
+            msg = (
+                f"Cannot open the pipx log at {error.filename}: {error.strerror}; move the file blocking the directory."
+            )
+            raise PipxError(msg, wrap_message=False) from error
     CTX.log_file = Path(log_stream.name)
 
     # configured by hand because importing logging.config pulls socket and pickle into every startup
@@ -2070,8 +2162,7 @@ def _setup_logging(verbose: int) -> None:
 
 
 def _open_log_file(pipx_log_dir: Path) -> TextIOWrapper:
-    # util.mkdir would log, and logging is not set up yet
-    pipx_log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mkdir_managed(pipx_log_dir, mode=0o700)
     # a directory created by an older pipx kept the umask mode; one owned by another account keeps whatever it has
     with contextlib.suppress(OSError):
         pipx_log_dir.chmod(0o700)
@@ -2190,7 +2281,7 @@ def _run_pipx_command(args: argparse.Namespace) -> ExitCode:
             if output is OutputFormat.JSON:
                 raise
             print(  # ruff:ignore[print]  # user-facing CLI output
-                pipx_wrap(f"{HAZARD} {error}", subsequent_indent=" " * 4)
+                pipx_wrap(f"{HAZARD} {error.raw_message}", subsequent_indent=" " * 4, stream=sys.stdout)
             )
             return EXIT_CODE_SPECIFIED_PYTHON_EXECUTABLE_NOT_FOUND
 

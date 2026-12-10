@@ -30,7 +30,6 @@ import logging
 import os
 import time
 from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, is_dataclass
 from inspect import signature
 from threading import Lock
@@ -44,7 +43,6 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
-    Tuple,
     Union,
     cast,
 )
@@ -82,7 +80,7 @@ try:  # pragma: no cover - imported lazily in production environments
     from azure.monitor.opentelemetry import configure_azure_monitor
     from opentelemetry import metrics as otel_metrics
     from opentelemetry import trace as otel_trace
-    from opentelemetry.context import attach, detach
+    from opentelemetry.context import attach, detach, get_current
     from opentelemetry.propagate import extract
     from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
         GEN_AI_AGENT_DESCRIPTION,
@@ -127,7 +125,6 @@ try:  # pragma: no cover - imported lazily in production environments
         SpanKind,
         Status,
         StatusCode,
-        get_current_span,
         set_span_in_context,
     )
 except ImportError as exc:  # pragma: no cover
@@ -145,17 +142,6 @@ if _DEBUG_THREAD_STACK:
 _LANGGRAPH_GENERIC_NAME = "LangGraph"
 _LANGGRAPH_START_NODE = "__start__"
 _LANGGRAPH_MIDDLEWARE_PREFIX = "Middleware."
-
-# ContextVar that carries the parent agent span context across asyncio
-# task boundaries.  When ``asyncio.create_task()`` copies contextvars the
-# worker task inherits the planner's span context automatically, allowing
-# the tracer to parent orphaned ``invoke_agent`` spans under the
-# dispatching agent without requiring explicit ``traceparent`` headers.
-# The value is a (run_key, SpanContext) tuple so that the link survives
-# even after the parent span record has been cleaned from ``_spans``.
-_inherited_agent_context: ContextVar[Optional[Tuple[str, Any]]] = ContextVar(
-    "_inherited_agent_context", default=None
-)
 
 
 class Attrs:
@@ -1262,6 +1248,17 @@ def _is_model_operation(operation: str) -> bool:
     return operation in _MODEL_OPERATIONS
 
 
+def _span_existing_attributes(span: Any) -> Mapping[str, Any]:
+    existing = getattr(span, "attributes", None)
+    return existing if isinstance(existing, Mapping) else {}
+
+
+def _is_conversation_id_suppressed(metadata: Mapping[str, Any]) -> bool:
+    return Attrs.CONVERSATION_ID in metadata and metadata.get(
+        Attrs.CONVERSATION_ID
+    ) in (None, "")
+
+
 def _build_gen_ai_metric_attributes(
     attributes: Mapping[str, Any],
 ) -> Optional[dict[str, Any]]:
@@ -1302,7 +1299,16 @@ class _SpanRecord:
 
 
 class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
-    """LangChain callback handler that emits OpenTelemetry GenAI spans."""
+    """LangChain callback handler that emits OpenTelemetry GenAI spans.
+
+    When ``enable_content_recording`` is ``False``, error callbacks still mark
+    spans with ``StatusCode.ERROR`` and ``error.type`` while omitting exception
+    messages from span status descriptions.
+
+    Span parenting uses live LangChain run ancestry or OpenTelemetry context,
+    not ``thread_id``. For detached work, pass W3C ``traceparent`` and optional
+    ``tracestate`` fields in the worker's runnable metadata.
+    """
 
     _azure_monitor_configured: bool = False
     _configure_lock: Lock = Lock()
@@ -1459,9 +1465,23 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         )  # Used for selected critical sections touching tracer state.
         self._ignored_runs: set[str] = set()
         self._run_parent_override: Dict[str, Optional[str]] = {}
-        self._langgraph_root_by_thread: Dict[str, str] = {}
-        self._agent_stack_by_thread: Dict[str, List[str]] = {}
-        self._goto_parent_by_thread: Dict[str, List[str]] = {}
+        self._suppressed_conversation_runs: set[str] = set()
+
+    @contextmanager
+    def _track_conversation_suppression(
+        self, run_id: UUID, metadata: Mapping[str, Any]
+    ) -> Iterator[None]:
+        if not _is_conversation_id_suppressed(metadata):
+            yield
+            return
+        run_key = str(run_id)
+        with self._lock:
+            self._suppressed_conversation_runs.add(run_key)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._suppressed_conversation_runs.discard(run_key)
 
     @contextmanager
     def use_propagated_context(
@@ -1478,7 +1498,7 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             yield
             return
         try:
-            ctx = extract(headers)
+            ctx = extract(headers, context=get_current())
         except Exception:  # pragma: no cover - defensive
             LOGGER.debug(
                 "Failed to extract OpenTelemetry context from headers; "
@@ -1567,48 +1587,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             return candidate
         return None
 
-    def _nearest_invoke_agent_parent(self, record: _SpanRecord) -> Optional[str]:
-        if record.operation == "invoke_agent":
-            return record.run_id
-        parent_key = record.parent_run_id or self._run_parent_override.get(
-            record.run_id
-        )
-        visited: set[str] = set()
-        while parent_key:
-            if parent_key in visited:
-                break
-            visited.add(parent_key)
-            parent_record = self._spans.get(parent_key)
-            if not parent_record:
-                break
-            if parent_record.operation == "invoke_agent":
-                return parent_record.run_id
-            parent_key = parent_record.parent_run_id or self._run_parent_override.get(
-                parent_record.run_id
-            )
-        return record.parent_run_id or record.run_id
-
-    def _push_goto_parent(
-        self,
-        thread_key: Optional[str],
-        parent_run_id: Optional[str],
-    ) -> None:
-        if not thread_key or not parent_run_id:
-            return
-        stack = self._goto_parent_by_thread.setdefault(str(thread_key), [])
-        stack.append(parent_run_id)
-
-    def _pop_goto_parent(self, thread_key: Optional[str]) -> Optional[str]:
-        if not thread_key:
-            return None
-        stack = self._goto_parent_by_thread.get(str(thread_key))
-        if not stack:
-            return None
-        parent_run_id = stack.pop()
-        if not stack:
-            self._goto_parent_by_thread.pop(str(thread_key), None)
-        return parent_run_id
-
     def _update_parent_attribute(
         self,
         parent_key: Optional[str],
@@ -1633,14 +1611,23 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         if input_tokens is None and output_tokens is None and total_tokens is None:
             return
 
-        thread_key = record.stash.get("thread_id")
+        with self._lock:
+            self._accumulate_usage_to_agent_spans_locked(
+                record, input_tokens, output_tokens, total_tokens
+            )
+
+    def _accumulate_usage_to_agent_spans_locked(
+        self,
+        record: _SpanRecord,
+        input_tokens: Optional[int],
+        output_tokens: Optional[int],
+        total_tokens: Optional[int],
+    ) -> None:
+        # Caller holds self._lock so ancestor totals, child_usage_propagated,
+        # and span.set_attribute updates stay ordered across sibling threads.
         parent_key = record.parent_run_id or self._run_parent_override.get(
             record.run_id
         )
-        if not parent_key and thread_key:
-            potential_parent = self._langgraph_root_by_thread.get(str(thread_key))
-            if potential_parent and potential_parent != record.run_id:
-                parent_key = potential_parent
         visited: set[str] = set()
         while parent_key:
             if parent_key in visited:
@@ -1730,23 +1717,17 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             parent_key = parent_record.parent_run_id or self._run_parent_override.get(
                 parent_record.run_id
             )
-            if not parent_key and thread_key:
-                potential_parent = self._langgraph_root_by_thread.get(str(thread_key))
-                if potential_parent and potential_parent not in visited:
-                    parent_key = potential_parent
 
     def _propagate_agent_usage_totals(self, record: _SpanRecord) -> None:
         if record.operation != "invoke_agent":
             return
+        with self._lock:
+            self._propagate_agent_usage_totals_locked(record)
+
+    def _propagate_agent_usage_totals_locked(self, record: _SpanRecord) -> None:
         parent_key = record.parent_run_id or self._run_parent_override.get(
             record.run_id
         )
-        if not parent_key:
-            thread_key = record.stash.get("thread_id")
-            if thread_key:
-                potential_parent = self._langgraph_root_by_thread.get(str(thread_key))
-                if potential_parent and potential_parent != record.run_id:
-                    parent_key = potential_parent
         if not parent_key:
             return
         total_input = _coerce_int(record.attributes.get(Attrs.USAGE_INPUT_TOKENS))
@@ -1785,7 +1766,7 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         if delta_input is None and delta_output is None and delta_total is None:
             return
 
-        self._accumulate_usage_to_agent_spans(
+        self._accumulate_usage_to_agent_spans_locked(
             record, delta_input, delta_output, delta_total
         )
 
@@ -1835,7 +1816,11 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             tags: Optional tags attached to this run.
             metadata: LangGraph/LangChain metadata dict.  Key fields include
                 ``langgraph_node``, ``agent_name``, ``agent_id``,
-                ``thread_id``, ``otel_trace``, and ``otel_agent_span``.
+                ``thread_id``, ``gen_ai.conversation.id`` (overrides
+                ``thread_id`` when non-empty; pass ``None`` or ``""`` to omit
+                ``gen_ai.conversation.id`` instead of falling back to
+                ``thread_id`` while preserving any value stamped by a
+                ``SpanProcessor``), ``otel_trace``, and ``otel_agent_span``.
             **kwargs: Additional LangChain callback keyword arguments
                 (e.g. ``name``).
         """
@@ -1880,8 +1865,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             metadata.get("conversation_id"),
         )
         thread_key = str(thread_identifier) if thread_identifier else None
-        if thread_key:
-            attributes[Attrs.CONVERSATION_ID] = thread_key
         path = metadata.get("langgraph_path")
         if path:
             attributes["metadata.langgraph_path"] = _as_json_attribute(path)
@@ -1896,6 +1879,10 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
                 attributes[key] = value
         for meta_key, meta_value in metadata.items():
             if meta_key.startswith("gen_ai."):
+                if meta_key == Attrs.CONVERSATION_ID and (
+                    meta_value is None or meta_value == ""
+                ):
+                    continue
                 attributes[meta_key] = meta_value
         if Attrs.PROVIDER_NAME not in attributes and self._default_provider_name:
             attributes[Attrs.PROVIDER_NAME] = self._default_provider_name
@@ -1925,65 +1912,24 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             if state_json:
                 attributes[Attrs.AGENT_STATE] = state_json
 
+        resolved_parent = self._resolve_parent_id(parent_run_id)
         trace_headers = (
             _extract_trace_headers(metadata)
             or _extract_trace_headers(inputs)
             or _extract_trace_headers(kwargs)
         )
-        is_explicit_agent_span = bool(metadata.get("otel_agent_span"))
-        is_agent_span = is_explicit_agent_span or self._trace_all_langgraph_nodes
-        resolved_parent = self._resolve_parent_id(parent_run_id)
-        parent_record = self._spans.get(resolved_parent) if resolved_parent else None
-        if is_agent_span and trace_headers is None:
-            should_override = resolved_parent is None
-            if (
-                parent_record
-                and parent_record.operation == "invoke_agent"
-                and parent_record.parent_run_id is None
-            ):
-                should_override = True
-            if should_override:
-                goto_parent = self._pop_goto_parent(thread_key)
-                if goto_parent:
-                    try:
-                        parent_run_id = UUID(goto_parent)
-                    except (ValueError, TypeError):
-                        parent_run_id = None
-                    resolved_parent = self._resolve_parent_id(parent_run_id)
-                    parent_record = (
-                        self._spans.get(resolved_parent) if resolved_parent else None
-                    )
-        effective_parent_run_id = parent_run_id
-        original_resolved_parent = resolved_parent
-        if (
-            is_explicit_agent_span
-            and parent_record
-            and parent_record.operation == "invoke_agent"
-            and parent_record.parent_run_id is None
-        ):
-            parent_agent_name = parent_record.attributes.get(Attrs.AGENT_NAME)
-            if parent_agent_name != attributes.get(Attrs.AGENT_NAME):
-                parent_override_key = parent_record.parent_run_id
-                if parent_override_key:
-                    try:
-                        effective_parent_run_id = UUID(parent_override_key)
-                    except (ValueError, TypeError):
-                        effective_parent_run_id = None
-                else:
-                    effective_parent_run_id = None
-                resolved_parent = self._resolve_parent_id(effective_parent_run_id)
-                parent_record = (
-                    self._spans.get(resolved_parent) if resolved_parent else None
-                )
 
         span_name = f"invoke_agent {attributes[Attrs.AGENT_NAME]}"
-        with self.use_propagated_context(headers=trace_headers):
+        with (
+            self.use_propagated_context(headers=trace_headers),
+            self._track_conversation_suppression(run_id, metadata),
+        ):
             self._start_span(
                 run_id,
                 span_name,
                 operation="invoke_agent",
                 kind=SpanKind.CLIENT,
-                parent_run_id=effective_parent_run_id,
+                parent_run_id=parent_run_id,
                 attributes=attributes,
                 thread_key=thread_key,
             )
@@ -2000,12 +1946,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
                         "Ignoring non-iterable otel_agent_span_allowed metadata: %r",
                         allowed_sources,
                     )
-        if (
-            new_record
-            and original_resolved_parent
-            and (new_record.parent_run_id != original_resolved_parent)
-        ):
-            self._run_parent_override[run_key] = original_resolved_parent
         if formatted_messages:
             self._update_parent_attribute(
                 resolved_parent, Attrs.INPUT_MESSAGES, formatted_messages
@@ -2013,10 +1953,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         if system_instr:
             self._update_parent_attribute(
                 resolved_parent, Attrs.SYSTEM_INSTRUCTIONS, system_instr
-            )
-        if thread_key:
-            self._update_parent_attribute(
-                resolved_parent, Attrs.CONVERSATION_ID, thread_key
             )
 
     def on_chain_end(
@@ -2051,13 +1987,10 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         record = self._spans.get(run_key)
         if not record:
             return
-        thread_key = record.stash.get("thread_id")
         outputs_payload, goto = _unwrap_command_like(outputs)
         if goto:
             record.span.set_attribute("metadata.langgraph.goto", goto)
             record.attributes["metadata.langgraph.goto"] = goto
-            parent_for_goto = self._nearest_invoke_agent_parent(record)
-            self._push_goto_parent(thread_key, parent_for_goto)
         try:
             keys = self._message_keys
             paths = self._message_paths
@@ -2091,12 +2024,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
 
         record.span.set_status(Status(status_code=StatusCode.OK))
         self._propagate_agent_usage_totals(record)
-        if (
-            record.operation == "invoke_agent"
-            and thread_key
-            and self._langgraph_root_by_thread.get(str(thread_key)) == run_key
-        ):
-            self._langgraph_root_by_thread.pop(str(thread_key), None)
         self._end_span(run_id)
 
     def on_chain_error(
@@ -2109,9 +2036,9 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
     ) -> Any:
         """Handle errors raised during chain execution.
 
-        Records the error type and message on the span, sets
-        ``StatusCode.ERROR``, and propagates accumulated token usage before
-        closing the span.
+        Records the error type (and message when content recording is enabled)
+        on the span, sets ``StatusCode.ERROR``, and propagates accumulated
+        token usage before closing the span.
 
         Args:
             error: The exception that was raised.
@@ -2126,21 +2053,9 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
                 self._run_parent_override.pop(run_key, None)
             return
         record = self._spans.get(run_key)
-        thread_key = record.stash.get("thread_id") if record else None
         if record:
             self._propagate_agent_usage_totals(record)
-        self._end_span(
-            run_id,
-            status=Status(StatusCode.ERROR, str(error)),
-            error=error,
-        )
-        if (
-            record
-            and record.operation == "invoke_agent"
-            and thread_key
-            and self._langgraph_root_by_thread.get(str(thread_key)) == run_key
-        ):
-            self._langgraph_root_by_thread.pop(str(thread_key), None)
+        self._end_span(run_id, error=error)
 
     def on_chat_model_start(
         self,
@@ -2384,11 +2299,7 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             parent_run_id: Run ID of the parent chain, if any.
             **kwargs: Additional LangChain callback keyword arguments.
         """
-        self._end_span(
-            run_id,
-            status=Status(StatusCode.ERROR, str(error)),
-            error=error,
-        )
+        self._end_span(run_id, error=error)
 
     def on_llm_new_token(
         self,
@@ -2509,16 +2420,23 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             attributes[Attrs.PROVIDER_NAME] = parent_provider
         elif self._default_provider_name:
             attributes[Attrs.PROVIDER_NAME] = self._default_provider_name
+        explicit_conv_id = metadata.get(Attrs.CONVERSATION_ID)
+        if explicit_conv_id is not None and explicit_conv_id != "":
+            attributes[Attrs.CONVERSATION_ID] = explicit_conv_id
 
-        self._start_span(
-            run_id,
-            name=f"execute_tool {tool_name}" if tool_name else "execute_tool",
-            operation="execute_tool",
-            kind=SpanKind.INTERNAL,
-            parent_run_id=parent_run_id,
-            attributes=attributes,
-            thread_key=thread_key,
-        )
+        with (
+            self.use_propagated_context(headers=_extract_trace_headers(metadata)),
+            self._track_conversation_suppression(run_id, metadata),
+        ):
+            self._start_span(
+                run_id,
+                name=f"execute_tool {tool_name}" if tool_name else "execute_tool",
+                operation="execute_tool",
+                kind=SpanKind.INTERNAL,
+                parent_run_id=parent_run_id,
+                attributes=attributes,
+                thread_key=thread_key,
+            )
 
     def on_tool_end(
         self,
@@ -2551,8 +2469,6 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             if goto:
                 record.span.set_attribute("metadata.langgraph.goto", goto)
                 record.attributes["metadata.langgraph.goto"] = goto
-                parent_for_goto = self._nearest_invoke_agent_parent(record)
-                self._push_goto_parent(record.stash.get("thread_id"), parent_for_goto)
             record.span.set_attribute(
                 Attrs.TOOL_CALL_RESULT,
                 _serialise_tool_result(unwrapped, self._content_recording),
@@ -2581,11 +2497,7 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             parent_run_id: Run ID of the parent chain/agent.
             **kwargs: Additional LangChain callback keyword arguments.
         """
-        self._end_span(
-            run_id,
-            status=Status(StatusCode.ERROR, str(error)),
-            error=error,
-        )
+        self._end_span(run_id, error=error)
 
     def on_agent_action(
         self,
@@ -2703,15 +2615,22 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             )
         if parent_provider:
             attributes[Attrs.PROVIDER_NAME] = parent_provider
-        self._start_span(
-            run_id,
-            name=f"execute_tool {retriever_name}",
-            operation="execute_tool",
-            kind=SpanKind.INTERNAL,
-            parent_run_id=parent_run_id,
-            attributes=attributes,
-            thread_key=thread_key,
-        )
+        explicit_conv_id = metadata.get(Attrs.CONVERSATION_ID)
+        if explicit_conv_id is not None and explicit_conv_id != "":
+            attributes[Attrs.CONVERSATION_ID] = explicit_conv_id
+        with (
+            self.use_propagated_context(headers=_extract_trace_headers(metadata)),
+            self._track_conversation_suppression(run_id, metadata),
+        ):
+            self._start_span(
+                run_id,
+                name=f"execute_tool {retriever_name}",
+                operation="execute_tool",
+                kind=SpanKind.INTERNAL,
+                parent_run_id=parent_run_id,
+                attributes=attributes,
+                thread_key=thread_key,
+            )
 
     def on_retriever_end(
         self,
@@ -2759,11 +2678,7 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
             parent_run_id: Run ID of the parent chain, if any.
             **kwargs: Additional LangChain callback keyword arguments.
         """
-        self._end_span(
-            run_id,
-            status=Status(StatusCode.ERROR, str(error)),
-            error=error,
-        )
+        self._end_span(run_id, error=error)
 
     def on_interrupt(self, event: Any) -> Any:
         """Ignore LangGraph graph interrupt events.
@@ -2935,19 +2850,26 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         service_tier = invocation_params.get("service_tier")
         if service_tier:
             attributes[Attrs.OPENAI_REQUEST_SERVICE_TIER] = service_tier
+        explicit_conv_id = metadata.get(Attrs.CONVERSATION_ID)
+        if explicit_conv_id is not None and explicit_conv_id != "":
+            attributes[Attrs.CONVERSATION_ID] = explicit_conv_id
 
         operation_name = attributes[Attrs.OPERATION_NAME]
         span_name = f"{operation_name} {model_name}" if model_name else operation_name
         resolved_parent = self._resolve_parent_id(parent_run_id)
-        self._start_span(
-            run_id,
-            name=span_name,
-            operation=attributes[Attrs.OPERATION_NAME],
-            kind=SpanKind.CLIENT,
-            parent_run_id=parent_run_id,
-            attributes=attributes,
-            thread_key=thread_key,
-        )
+        with (
+            self.use_propagated_context(headers=_extract_trace_headers(metadata)),
+            self._track_conversation_suppression(run_id, metadata),
+        ):
+            self._start_span(
+                run_id,
+                name=span_name,
+                operation=attributes[Attrs.OPERATION_NAME],
+                kind=SpanKind.CLIENT,
+                parent_run_id=parent_run_id,
+                attributes=attributes,
+                thread_key=thread_key,
+            )
         span_record = self._spans.get(str(run_id))  # noqa: F841 - used for future span mutations
         if provider:
             self._update_parent_attribute(
@@ -2982,82 +2904,25 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
     ) -> None:
         run_key = str(run_id)
         resolved_parent_key = self._resolve_parent_id(parent_run_id)
-        parent_context = None
-        parent_record = None
-        thread_str = str(thread_key) if thread_key else None
-        stack = self._agent_stack_by_thread.get(thread_str) if thread_str else None
-        parent_source = "explicit"
-        if resolved_parent_key and resolved_parent_key in self._spans:
-            parent_record = self._spans[resolved_parent_key]
-            actual_parent_record = parent_record
-            if (
-                operation == "execute_tool"
-                and parent_record.operation == "invoke_agent"
-            ):
-                last_chat = parent_record.stash.get("last_chat_run")
-                if last_chat and last_chat in self._spans:
-                    actual_parent_record = self._spans[last_chat]
-                    resolved_parent_key = last_chat
-            parent_context = set_span_in_context(actual_parent_record.span)
-        if resolved_parent_key is None:
-            fallback_key = None
-            if thread_str:
-                if operation == "invoke_agent":
-                    if stack:
-                        fallback_key = stack[-1]
-                    else:
-                        fallback_key = self._langgraph_root_by_thread.get(thread_str)
-                else:
-                    if stack:
-                        fallback_key = stack[-1]
-            if fallback_key == run_key:
-                fallback_key = None
-            if fallback_key and fallback_key in self._spans:
-                parent_record = self._spans[fallback_key]
-                resolved_parent_key = fallback_key
-                parent_context = set_span_in_context(parent_record.span)
-                parent_source = "stack"
-            else:
-                # Try inherited context from asyncio.create_task() before
-                # falling through to the ambient OTel span.
-                inherited = _inherited_agent_context.get(None)
-                if inherited is not None and operation == "invoke_agent":
-                    inherited_run_key, inherited_span_ctx = inherited
-                    # If the parent span is still alive, use it directly.
-                    if inherited_run_key in self._spans:
-                        parent_record = self._spans[inherited_run_key]
-                        resolved_parent_key = inherited_run_key
-                        parent_context = set_span_in_context(parent_record.span)
-                        parent_source = "contextvar"
-                    elif inherited_span_ctx is not None:
-                        # Parent already ended — link via its SpanContext.
-                        from opentelemetry.trace import NonRecordingSpan
-
-                        parent_context = set_span_in_context(
-                            NonRecordingSpan(inherited_span_ctx)
-                        )
-                        parent_source = "contextvar_detached"
-
-                if parent_source not in ("contextvar", "contextvar_detached"):
-                    current_span = get_current_span()
-                    if current_span and current_span.get_span_context().is_valid:
-                        parent_context = set_span_in_context(current_span)
-                        parent_source = "current"
-                    else:
-                        parent_source = "none"
-        # Use the thread's latest agent only when the parent span isn't open.
-        # Agents in parallel nodes share the thread's stack.
+        parent_span_record = (
+            self._spans.get(resolved_parent_key) if resolved_parent_key else None
+        )
         if (
-            operation != "invoke_agent"
-            and stack
-            and stack[-1] != run_key
-            and stack[-1] in self._spans
-            and resolved_parent_key not in self._spans
+            operation == "execute_tool"
+            and parent_span_record is not None
+            and parent_span_record.operation == "invoke_agent"
         ):
-            resolved_parent_key = stack[-1]
-            parent_record = self._spans[resolved_parent_key]
-            parent_context = set_span_in_context(parent_record.span)
-            parent_source = "stack_override"
+            last_chat = parent_span_record.stash.get("last_chat_run")
+            chat_record = self._spans.get(last_chat) if last_chat else None
+            if chat_record is not None:
+                parent_span_record = chat_record
+        if parent_span_record is not None:
+            resolved_parent_key = parent_span_record.run_id
+            parent_context = set_span_in_context(parent_span_record.span)
+        else:
+            resolved_parent_key = None
+            parent_context = None  # OpenTelemetry uses the current context.
+        thread_str = str(thread_key) if thread_key else None
 
         # Pass attributes to start_span for sampler input, then re-apply
         # them via set_attribute.  Some TracerProvider samplers (e.g. the
@@ -3066,59 +2931,61 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         # ``SamplingResult.attributes`` are kept (OTel SDK behaviour).
         # Explicitly setting each attribute after creation guarantees they
         # survive regardless of the sampler implementation.
-        resolved_attrs = attributes or {}
+        resolved_attrs = dict(attributes) if attributes else {}
+        with self._lock:
+            suppress_conversation_id = run_key in self._suppressed_conversation_runs
+        if (
+            not suppress_conversation_id
+            and Attrs.CONVERSATION_ID not in resolved_attrs
+            and parent_span_record is not None
+            and parent_span_record.stash.get("suppress_conversation_id")
+        ):
+            suppress_conversation_id = True
+        if not suppress_conversation_id and Attrs.CONVERSATION_ID not in resolved_attrs:
+            parent_conv_id = (
+                parent_span_record.attributes.get(Attrs.CONVERSATION_ID)
+                if parent_span_record is not None
+                else None
+            )
+            if parent_conv_id:
+                resolved_attrs[Attrs.CONVERSATION_ID] = parent_conv_id
+            elif operation == "invoke_agent" and thread_str:
+                resolved_attrs[Attrs.CONVERSATION_ID] = thread_str
         span = self._tracer.start_span(
             name=name,
             context=parent_context,
             kind=kind,
             attributes=resolved_attrs,
         )
+        existing_attrs = _span_existing_attributes(span)
         for attr_key, attr_val in resolved_attrs.items():
-            span.set_attribute(attr_key, attr_val)
+            if attr_key not in existing_attrs:
+                span.set_attribute(attr_key, attr_val)
+        recorded_attrs = {**resolved_attrs, **existing_attrs}
         span_record = _SpanRecord(
             run_id=run_key,
             span=span,
             operation=operation,
             parent_run_id=resolved_parent_key,
-            attributes=attributes or {},
+            attributes=recorded_attrs,
         )
+        if suppress_conversation_id and not recorded_attrs.get(Attrs.CONVERSATION_ID):
+            span_record.stash["suppress_conversation_id"] = True
         if _is_model_operation(operation):
             span_record.stash["started_at"] = time.perf_counter()
-        self._spans[run_key] = span_record
         with self._lock:
+            self._spans[run_key] = span_record
             self._run_parent_override[run_key] = resolved_parent_key
-        # Publish the agent span context so asyncio.create_task() inherits
-        # it.  Workers that share this tracer instance will pick it up as a
-        # last-resort parent when all other resolution strategies fail.
-        if operation == "invoke_agent":
-            token = _inherited_agent_context.set((run_key, span.get_span_context()))
-            span_record.stash["_inherited_ctx_token"] = token
         if thread_key:
             span_record.stash["thread_id"] = thread_key
-            if (
-                resolved_parent_key is None
-                and str(thread_key) not in self._langgraph_root_by_thread
-            ):
-                self._langgraph_root_by_thread[str(thread_key)] = run_key
-            if operation == "invoke_agent":
-                stack = self._agent_stack_by_thread.setdefault(str(thread_key), [])
-                stack.append(run_key)
-        if resolved_parent_key and resolved_parent_key in self._spans:
-            conv_id = self._spans[resolved_parent_key].attributes.get(
-                Attrs.CONVERSATION_ID
-            )
-            if conv_id and Attrs.CONVERSATION_ID not in (attributes or {}):
-                span.set_attribute(Attrs.CONVERSATION_ID, conv_id)
-                self._spans[run_key].attributes[Attrs.CONVERSATION_ID] = conv_id
         if _DEBUG_THREAD_STACK:
             LOGGER.info(
-                "start span op=%s run=%s thread=%s parent=%s source=%s stack=%s",
+                "start span op=%s run=%s thread=%s parent=%s source=%s",
                 operation,
                 run_key,
                 thread_key,
                 resolved_parent_key,
-                parent_source,
-                list(stack or []),
+                "explicit" if parent_span_record is not None else "ambient",
             )
 
     def _end_span(
@@ -3128,14 +2995,17 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
         status: Optional[Status] = None,
         error: Optional[BaseException] = None,
     ) -> None:
-        record = self._spans.pop(str(run_id), None)
+        with self._lock:
+            record = self._spans.pop(str(run_id), None)
         if not record:
             return
-        if error:
+        if error is not None:
             record.span.set_attribute(Attrs.ERROR_TYPE, error.__class__.__name__)
             record.attributes[Attrs.ERROR_TYPE] = error.__class__.__name__
             if status is None:
-                status = Status(StatusCode.ERROR, str(error))
+                status = Status(
+                    StatusCode.ERROR, str(error) if self._content_recording else None
+                )
         if status:
             record.span.set_status(status)
         started_at = cast(Optional[float], record.stash.get("started_at"))
@@ -3146,44 +3016,14 @@ class AzureAIOpenTelemetryTracer(BaseCallbackHandler):
                 record,
                 include_error_type=error is not None,
             )
-        thread_key = record.stash.get("thread_id")
-        if record.operation == "invoke_agent" and thread_key:
-            stack = self._agent_stack_by_thread.get(str(thread_key))
-            if stack:
-                # Agents in parallel nodes don't end in reverse order.
-                if record.run_id in stack:
-                    stack.remove(record.run_id)
-                if not stack:
-                    self._agent_stack_by_thread.pop(str(thread_key), None)
-            if _DEBUG_THREAD_STACK:
-                LOGGER.info(
-                    "end span op=%s run=%s thread=%s stack_after=%s",
-                    record.operation,
-                    record.run_id,
-                    thread_key,
-                    list(self._agent_stack_by_thread.get(str(thread_key), []))
-                    if thread_key
-                    else [],
-                )
+        if _DEBUG_THREAD_STACK:
+            LOGGER.info(
+                "end span op=%s run=%s thread=%s",
+                record.operation,
+                record.run_id,
+                record.stash.get("thread_id"),
+            )
         record.span.end()
-        # Reset inherited agent context if this span set it, preventing
-        # leakage to subsequent unrelated root agents in the same task.
-        # The reset may fail with ValueError when on_chain_start and
-        # on_chain_end execute in different threads (common in LangGraph
-        # thread-pool dispatch) because ContextVar tokens are bound to
-        # the context that created them.  In that case we silently skip
-        # the reset — the next _inherited_agent_context.set() inside
-        # _start_span will overwrite anyway.
-        ctx_token = record.stash.get("_inherited_ctx_token")
-        if ctx_token is not None:
-            try:
-                _inherited_agent_context.reset(ctx_token)
-            except ValueError:
-                LOGGER.debug(
-                    "Skipping ContextVar reset for inherited agent "
-                    "context in different execution context: %s",
-                    run_id,
-                )
         with self._lock:
             self._run_parent_override.pop(str(run_id), None)
 

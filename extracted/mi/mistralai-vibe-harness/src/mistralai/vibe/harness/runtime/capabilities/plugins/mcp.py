@@ -959,6 +959,7 @@ def _mcp_tool_result_to_capability_result(
             metadata=result.metadata,
             annotations=result.annotations,
             mocked=result.mocked,
+            duration_ms=result.duration_ms,
         )
     else:
         assert isinstance(result, McpToolCallFailed)
@@ -981,6 +982,7 @@ def _mcp_tool_result_to_capability_result(
             content=result.content,
             annotations=result.annotations,
             mocked=result.mocked,
+            duration_ms=result.duration_ms,
         )
     # An unset structured content stays unset, so Core and the public event read the text.
     if "structured_content" in result.model_fields_set:

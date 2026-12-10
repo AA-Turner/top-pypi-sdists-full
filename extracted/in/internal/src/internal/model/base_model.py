@@ -5,6 +5,8 @@ from typing import List, Tuple, Union, Dict, Type, Optional, Any, Literal, Union
 from motor.motor_asyncio import AsyncIOMotorClientSession
 from typing_extensions import Self, TypeAlias, Unpack
 
+import logging
+
 import arrow
 import pymongo
 from beanie import Document
@@ -12,12 +14,15 @@ from fastapi import FastAPI
 from pydantic import Field, BaseModel
 
 from .operate import Operate
-from ..const import DEF_PAGE_SIZE, DEF_PAGE_NO
-from ..exception.internal_exception import NoChangeException
+from ..const import DEF_PAGE_SIZE, DEF_PAGE_NO, DEF_LIST_SIZE
+from ..exception.internal_exception import NoChangeException, PageSizeTooLargeException, TooManyResultsException, \
+    ParamValidationException
 from ..common_enum.order_type import OrderTypeEnum
-from ..utils import get_current_utc
+from ..utils import get_current_utc, config_limit
 
 IncEx: TypeAlias = Union[Set[int], Set[str], Mapping[int, Union['IncEx', bool]], Mapping[str, Union['IncEx', bool]]]
+
+_logger = logging.getLogger(__name__)
 
 
 class InternalBaseDocument(Document):
@@ -25,28 +30,34 @@ class InternalBaseDocument(Document):
     update_time: Optional[datetime] = None
 
     @classmethod
+    def _build_sort(cls, sort: List[Tuple] = None) -> list:
+        """排序條件轉成 pymongo 的格式，最後一律加 _id 讓順序固定；方向寫錯的欄位略過並記 warning。"""
+        final_sort = []
+        for field, order in sort or []:
+            if order == OrderTypeEnum.ASC:
+                final_sort.append((field, pymongo.ASCENDING))
+            elif order == OrderTypeEnum.DESC:
+                final_sort.append((field, pymongo.DESCENDING))
+            else:
+                _logger.warning(f"order_type_invalid model={cls.__name__} field={field} order={order}")
+        final_sort.append((cls.id, pymongo.ASCENDING))
+        return final_sort
+
+    @classmethod
     async def get_pagination_list(cls, app: FastAPI, query: list = None, sort: List[Tuple] = None,
                                   page_size: int = DEF_PAGE_SIZE, page_no: int = DEF_PAGE_NO,
                                   ignore_cache: bool = False, fetch_links: bool = False,
                                   session: Optional[AsyncIOMotorClientSession] = None):
+        max_page_size = config_limit(app, "MAX_PAGE_SIZE", 1000)
+        if page_size > max_page_size:
+            raise PageSizeTooLargeException(max_page_size)
+
         if not query:
             final_query = []
         else:
             final_query = query
 
-        if not sort:
-            final_sort = [(cls.id, pymongo.ASCENDING)]
-        else:
-            final_sort = []
-            for temp_sort in sort:
-                if temp_sort[1] == OrderTypeEnum.ASC:
-                    final_sort.append((temp_sort[0], pymongo.ASCENDING))
-                elif temp_sort[1] == OrderTypeEnum.DESC:
-                    final_sort.append((temp_sort[0], pymongo.DESCENDING))
-                else:
-                    print(f"order type value error: temp_sort:{temp_sort}")
-                    continue
-            final_sort.append((cls.id, pymongo.ASCENDING))
+        final_sort = cls._build_sort(sort)
 
         if session:
             total_num = await cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links,
@@ -74,7 +85,7 @@ class InternalBaseDocument(Document):
         return page_no, page_size, total_num, page_data
 
     async def update_wrap(self, schema: Union[Dict, BaseModel], session: Optional[AsyncIOMotorClientSession] = None) -> \
-    Tuple[Operate, 'InternalBaseDocument', 'InternalBaseDocument']:
+            Tuple[Operate, 'InternalBaseDocument', 'InternalBaseDocument']:
 
         if not issubclass(type(schema), dict) and not issubclass(type(schema), BaseModel):
             raise TypeError("Schema must be a subclass of BaseModel or dict")
@@ -103,34 +114,29 @@ class InternalBaseDocument(Document):
 
     @classmethod
     async def get_list(cls, app: FastAPI, query: list = None, sort: List[Tuple] = None, ignore_cache: bool = False,
-                       fetch_links: bool = False, session: Optional[AsyncIOMotorClientSession] = None):
-        if not query:
-            final_query = []
-        else:
-            final_query = query
-
-        if not sort:
-            final_sort = [(cls.id, pymongo.ASCENDING)]
-        else:
-            final_sort = []
-            for temp_sort in sort:
-                if temp_sort[1] == OrderTypeEnum.ASC:
-                    final_sort.append((temp_sort[0], pymongo.ASCENDING))
-                elif temp_sort[1] == OrderTypeEnum.DESC:
-                    final_sort.append((temp_sort[0], pymongo.DESCENDING))
-                else:
-                    print(f"order type value error: temp_sort:{temp_sort}")
-                    continue
-            final_sort.append((cls.id, pymongo.ASCENDING))
+                       fetch_links: bool = False, session: Optional[AsyncIOMotorClientSession] = None,
+                       unlimited: bool = False, page_size: Optional[int] = None):
+        final_query = query or []
+        final_sort = cls._build_sort(sort)
 
         if session:
-            data = await cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links,
-                                  session=session).sort(*final_sort).to_list()
+            cursor = cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links,
+                              session=session).sort(*final_sort)
         else:
-            data = await cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links).sort(
-                *final_sort).to_list()
+            cursor = cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links).sort(*final_sort)
 
-        return data
+        if unlimited:  # 批次、匯出真的要全部時才用；資料量大時改用 get_cursor
+            return await cursor.to_list()
+
+        max_list_size = config_limit(app, "MAX_LIST_SIZE", 500)
+        if page_size is None:  # 沒帶就用預設值，但不超過系統上限（SSM 可能調低）
+            page_size = min(DEF_LIST_SIZE, max_list_size)
+        elif page_size < 1:
+            raise ParamValidationException(message="page_size must be greater than 0")
+        elif page_size > max_list_size:
+            raise PageSizeTooLargeException(max_list_size)
+
+        return await cursor.limit(page_size).to_list()
 
     def model_dump(
             self,
@@ -158,19 +164,7 @@ class InternalBaseDocument(Document):
                    session: Optional[AsyncIOMotorClientSession] = None):
         final_query = query if query else []
 
-        if not sort:
-            final_sort = [(cls.id, pymongo.ASCENDING)]
-        else:
-            final_sort = []
-            for temp_sort in sort:
-                if temp_sort[1] == OrderTypeEnum.ASC:
-                    final_sort.append((temp_sort[0], pymongo.ASCENDING))
-                elif temp_sort[1] == OrderTypeEnum.DESC:
-                    final_sort.append((temp_sort[0], pymongo.DESCENDING))
-                else:
-                    print(f"order type value error: temp_sort:{temp_sort}")
-                    continue
-            final_sort.append((cls.id, pymongo.ASCENDING))
+        final_sort = cls._build_sort(sort)
 
         if session:
             return cls.find(*final_query, ignore_cache=ignore_cache, fetch_links=fetch_links,

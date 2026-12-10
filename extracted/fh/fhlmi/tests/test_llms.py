@@ -4,6 +4,7 @@ import pickle
 import re
 from collections.abc import AsyncIterator
 from functools import partial
+from importlib.metadata import version
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,14 +14,18 @@ import numpy as np
 import pytest
 from aviary.core import Message, Tool, ToolCall, ToolRequestMessage, ToolResponseMessage
 from aviary.utils import encode_image_to_base64
-from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
+from litellm.llms.openai.responses.transformation import OpenAIResponsesAPIConfig
+from litellm.llms.vertex_ai.vertex_llm_base import VertexBase
+from litellm.types.llms.openai import ErrorEvent, ResponseAPIUsage, ResponsesAPIResponse
 from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseOutputMessage,
+    ResponseOutputRefusal,
     ResponseOutputText,
 )
 from pydantic import BaseModel, Field, TypeAdapter, computed_field
 
+from lmi.config import LLMConfig, ModelSpec
 from lmi.exceptions import JSONSchemaValidationError
 from lmi.llms import (
     CommonLLMNames,
@@ -527,8 +532,9 @@ class TestLiteLLMModel:
         assert llm.config == rehydrated_llm.config
         assert llm.llm_config == rehydrated_llm.llm_config
 
+    @pytest.mark.parametrize("usage_only", [False, True])
     @pytest.mark.asyncio
-    async def test_acompletion_iter_logprobs_edge_cases(self) -> None:
+    async def test_acompletion_iter_logprobs_edge_cases(self, usage_only: bool) -> None:
         """Test that acompletion_iter handles various logprobs edge cases gracefully."""
         model = LiteLLMModel(name=CommonLLMNames.OPENAI_TEST.value)
         messages = [Message(content="Say hello")]
@@ -569,6 +575,9 @@ class TestLiteLLMModel:
                 finish_reason="stop",
             ),
         ]
+
+        if usage_only:
+            chunks.append(Mock(model="test-model", choices=[], usage=chunks[-1].usage))
 
         async def mock_stream() -> AsyncIterator[Any]:  # noqa: RUF029
             for chunk in chunks:
@@ -1230,21 +1239,53 @@ async def test_refusal_falls_back_to_next_model(caplog) -> None:
     assert "refused" in caplog.text.lower()
 
 
+@pytest.mark.parametrize("reasoning_effort", ["medium", "high"])
+def test_gemini_4_vertex_reasoning_without_unqualified_metadata(
+    reasoning_effort: str,
+) -> None:
+    # Vertex validates the unqualified name even when only the provider-prefixed
+    # model has metadata. This used to reject reasoning_effort before any API call.
+    metadata = {
+        name: info
+        for name, info in litellm.model_cost.items()
+        if name != "gemini-4-argon"
+    }
+    with patch.dict(litellm.model_cost, metadata, clear=True):
+        params = litellm.utils.get_optional_params(
+            model="gemini-4-argon",
+            custom_llm_provider="vertex_ai",
+            reasoning_effort=reasoning_effort,
+        )
+
+    assert params["thinkingConfig"]["thinkingLevel"] == reasoning_effort
+    assert "thinkingBudget" not in params["thinkingConfig"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("model_name", "expected_role"),
+    ("model_name", "legacy_role", "role_on_1_109"),
     [
-        ("vertex_ai/gemini-3-pro-preview", "user"),
-        ("gemini/gemini-3-pro-preview", "user"),
-        ("vertex_ai/gemini-4-argon", "user"),
-        ("gemini/gemini-4-argon", "user"),
-        ("vertex_ai/gemini-2.5-pro", "tool"),
-        (CommonLLMNames.GPT_4O.value, "tool"),
+        ("vertex_ai/gemini-3-pro-preview", "user", "user"),
+        ("gemini/gemini-3-pro-preview", "user", "user"),
+        ("vertex_ai/gemini-3.1-pro-preview", "user", "tool"),
+        ("gemini/gemini-3.1-pro-preview", "user", "tool"),
+        ("vertex_ai/gemini-3.5-flash", "user", "tool"),
+        ("gemini/gemini-3.5-flash", "user", "tool"),
+        ("vertex_ai/gemini-4-argon", "user", "tool"),
+        ("gemini/gemini-4-argon", "user", "tool"),
+        ("vertex_ai/gemini-4-neon", "user", "tool"),
+        ("gemini/gemini-4-neon", "user", "tool"),
+        ("vertex_ai/gemini-2.5-pro", "tool", "tool"),
+        (CommonLLMNames.GPT_4O.value, "tool", "tool"),
     ],
 )
 @pytest.mark.parametrize("with_image", [False, True])
 async def test_gemini_tool_responses(
-    model_name: str, expected_role: str, with_image: bool, png_image: bytes
+    model_name: str,
+    legacy_role: str,
+    role_on_1_109: str,
+    with_image: bool,
+    png_image: bytes,
 ) -> None:
     model = LiteLLMModel(name=model_name)
     content = (
@@ -1281,8 +1322,137 @@ async def test_gemini_tool_responses(
 
     sent = completion.call_args.kwargs["messages"]
     assert sent[:-1] == original[:-1]
+    expected_role = role_on_1_109 if version("litellm") == "1.109.0" else legacy_role
     assert sent[-1] == original[-1] | {"role": expected_role}
     assert [message.model_dump() for message in messages] == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["vertex_ai", "gemini"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gemini-3-pro-preview",
+        "gemini-3.1-pro-preview",
+        "gemini-3.5-flash",
+        "gemini-4-argon",
+        "gemini-4-neon",
+    ],
+)
+async def test_gemini_serialized_tool_results(
+    provider: str, name: str, png_image: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kwargs: dict[str, Any]
+    if provider == "vertex_ai":
+        monkeypatch.setattr(
+            VertexBase,
+            "_ensure_access_token_async",
+            AsyncMock(return_value=("offline", "test-project")),
+        )
+        spec = ModelSpec(name=name, extra_params={"custom_llm_provider": provider})
+        kwargs = {
+            "vertex_project": "test-project",
+            "vertex_location": "global",
+        }
+    else:
+        alias = "gemini/gemini-3-flash-preview"
+        monkeypatch.setitem(litellm.model_alias_map, alias, f"gemini/{name}")
+        spec = ModelSpec(name=alias)
+        kwargs = {"api_key": "offline"}  # pragma: allowlist secret
+    model = LiteLLMModel(name=spec.name, llm_config=LLMConfig(models=[spec]))
+
+    def read(slot: int) -> str:
+        """Read a slot.
+
+        Args:
+            slot: Slot number.
+        """
+        return str(slot)
+
+    def response(parts: list[dict[str, Any]]) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "usageMetadata": {
+                    "promptTokenCount": 1,
+                    "candidatesTokenCount": 1,
+                    "totalTokenCount": 2,
+                },
+                "candidates": [
+                    {
+                        "content": {"role": "model", "parts": parts},
+                        "finishReason": "STOP",
+                    }
+                ],
+            },
+            request=httpx.Request("POST", "https://example.test"),
+        )
+
+    signature = "c2lnbmVkLWhpc3Rvcnk="
+    image_id, text_id = "call_101", "call_202"
+    tool_turn = response([
+        {
+            "functionCall": {"name": "read", "args": {"slot": 1}, "id": image_id},
+            "thoughtSignature": signature,
+        },
+        {"functionCall": {"name": "read", "args": {"slot": 2}, "id": text_id}},
+    ])
+    prompt = Message(content="Read both slots.")
+    tools = [Tool.from_function(read)]
+    image_url = encode_image_to_base64(png_image)
+    with patch.object(
+        httpx.AsyncClient,
+        "send",
+        AsyncMock(side_effect=[tool_turn, response([{"text": "OK"}])]),
+    ) as send:
+        first = await model.call_single(
+            [prompt], tools=tools, tool_choice="auto", **kwargs
+        )
+        assert first.messages
+        (history,) = first.messages
+        assert isinstance(history, ToolRequestMessage)
+        image_call, text_call = history.tool_calls
+        await model.call_single(
+            [
+                prompt,
+                history,
+                ToolResponseMessage.from_call(text_call, "second"),
+                ToolResponseMessage(
+                    name="read",
+                    tool_call_id=image_call.id,
+                    content=[{"type": "image_url", "image_url": {"url": image_url}}],
+                ),
+            ],
+            tools=tools,
+            tool_choice="auto",
+            **kwargs,
+        )
+
+    assert send.await_count == 2
+    request = send.await_args_list[1].args[0]
+    assert request.url.path.endswith(f"/{name}:generateContent")
+    assert request.url.host == (
+        "aiplatform.googleapis.com"
+        if provider == "vertex_ai"
+        else "generativelanguage.googleapis.com"
+    )
+    _, calls, results = json.loads(request.content)["contents"]
+    assert [p["function_call"]["args"]["slot"] for p in calls["parts"]] == [1, 2]
+    image = {"inline_data": {"mime_type": "image/png", "data": image_url.split(",")[1]}}
+    assert calls["parts"][0]["thoughtSignature"] == signature
+    if version("litellm") == "1.109.0" and name != "gemini-3-pro-preview":
+        assert [p["function_call"]["id"] for p in calls["parts"]] == [
+            image_id,
+            text_id,
+        ]
+        responses = [part["function_response"] for part in results["parts"]]
+        assert len(responses) == 2
+        assert all(r["name"] == "read" for r in responses)
+        by_id = {r["id"]: r for r in responses}
+        assert by_id[text_id]["response"] == {"content": "second"}
+        assert by_id[image_id]["parts"] == [image]
+    else:
+        assert results == {"role": "user", "parts": [{"text": "second"}, image]}
 
 
 class TestResponsesAPI:
@@ -1573,6 +1743,139 @@ class TestResponsesAPI:
         assert messages[0].tool_calls[0].function.name == "get_weather"
         assert messages[0].tool_calls[0].id == "call_1"
 
+    def test_parse_responses_output_refusal_only(self) -> None:
+        output: list[ResponseOutputMessage | ResponseFunctionToolCall] = [
+            ResponseOutputMessage(
+                id="msg_1",
+                type="message",
+                role="assistant",
+                status="completed",
+                content=[
+                    ResponseOutputRefusal(type="refusal", refusal="I can't help.")
+                ],
+            )
+        ]
+        text, messages = _parse_responses_output(output)
+        assert text is None
+        assert len(messages) == 1
+        assert messages[0].content is None
+        assert messages[0].info == {"refusal": "I can't help."}
+
+    def test_parse_responses_output_partial_refusal(self) -> None:
+        output: list[ResponseOutputMessage | ResponseFunctionToolCall] = [
+            ResponseOutputMessage(
+                id="msg_1",
+                type="message",
+                role="assistant",
+                status="completed",
+                content=[
+                    ResponseOutputText(
+                        type="output_text", text="Here is part.", annotations=[]
+                    ),
+                    ResponseOutputRefusal(type="refusal", refusal="Not the rest."),
+                ],
+            )
+        ]
+        text, messages = _parse_responses_output(output)
+        assert text == "Here is part."
+        assert len(messages) == 1
+        assert messages[0].content == "Here is part."
+        assert messages[0].info == {"refusal": "Not the rest."}
+
+    @pytest.mark.asyncio
+    async def test_refusal_and_status_reach_message_info(self) -> None:
+        response = ResponsesAPIResponse(
+            id="resp_1",
+            created_at=0,
+            model="gpt-4o-mini-2024-07-18",
+            status="incomplete",
+            incomplete_details={"reason": "content_filter"},
+            output=[
+                ResponseOutputMessage(
+                    id="msg_1",
+                    type="message",
+                    role="assistant",
+                    status="incomplete",
+                    content=[
+                        ResponseOutputRefusal(type="refusal", refusal="I can't help.")
+                    ],
+                )
+            ],
+        )
+        model = LiteLLMModel(name="gpt-4o-mini-2024-07-18")
+
+        with (
+            patch("lmi.llms.litellm.aresponses", new=AsyncMock(return_value=response)),
+            patch("lmi.llms.completion_cost", return_value=0.0),
+        ):
+            non_streaming = (await model._aresponses([], None))[0]
+        streaming = model._build_result_from_response(response, [])
+
+        for result in (non_streaming, streaming):
+            assert result.text is None
+            assert result.messages
+            assert len(result.messages) == 1
+            assert result.messages[0].info == {
+                "refusal": "I can't help.",
+                "response_id": "resp_1",
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+            }
+
+    @pytest.mark.asyncio
+    async def test_empty_incomplete_response_keeps_status(self) -> None:
+        response = ResponsesAPIResponse(
+            id="resp_1",
+            created_at=0,
+            model="gpt-4o-mini-2024-07-18",
+            status="incomplete",
+            incomplete_details={"reason": "content_filter"},
+            output=[],
+        )
+        model = LiteLLMModel(name="gpt-4o-mini-2024-07-18")
+
+        with (
+            patch("lmi.llms.litellm.aresponses", new=AsyncMock(return_value=response)),
+            patch("lmi.llms.completion_cost", return_value=0.0),
+        ):
+            non_streaming = (await model._aresponses([], None))[0]
+        streaming = model._build_result_from_response(response, [])
+
+        for result in (non_streaming, streaming):
+            assert result.messages
+            assert len(result.messages) == 1
+            assert result.messages[0].content is None
+            assert result.messages[0].info == {
+                "response_id": "resp_1",
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+            }
+
+    def test_incomplete_response_with_list_instructions_keeps_details(self) -> None:
+        model = LiteLLMModel(name="gpt-4o-mini")
+        raw_response = httpx.Response(
+            200,
+            json={
+                "id": "resp_1",
+                "created_at": 1,
+                "model": model.name,
+                "instructions": [{"role": "developer", "content": "Answer briefly."}],
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+                "output": [],
+            },
+        )
+        response = OpenAIResponsesAPIConfig().transform_response_api_response(
+            model.name, raw_response, Mock()
+        )
+        result = model._build_result_from_response(response, [])
+        assert result.messages
+        assert result.messages[0].info == {
+            "response_id": "resp_1",
+            "status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+        }
+
     @pytest.mark.asyncio
     async def test_cache_usage_propagated(self) -> None:
         usage = ResponseAPIUsage(
@@ -1603,6 +1906,32 @@ class TestResponsesAPI:
             assert result.completion_count == 8
             assert result.cache_read_tokens == 3
             assert result.cache_creation_tokens == 4
+
+    @pytest.mark.parametrize("nested", [False, True])
+    @pytest.mark.asyncio
+    async def test_stream_error_message(self, nested: bool) -> None:
+        error = {
+            "message": "Request failed",
+            "code": "bad_request",
+            "type": "invalid_request_error",
+        }
+        event = ErrorEvent(
+            type="error",
+            sequence_number=0,
+            **({"error": error} if nested else {"message": error["message"]}),
+        )
+
+        async def stream() -> AsyncIterator[ErrorEvent]:  # noqa: RUF029
+            yield event
+
+        model = LiteLLMModel(name="gpt-4o-mini-2024-07-18")
+        with (
+            patch("litellm.aresponses", AsyncMock(return_value=stream())),
+            pytest.raises(
+                RuntimeError, match="Responses API streaming error: Request failed"
+            ),
+        ):
+            _ = [event async for event in await model._aresponses_iter([], None)]
 
 
 class TestResponsesAPIIntegration:

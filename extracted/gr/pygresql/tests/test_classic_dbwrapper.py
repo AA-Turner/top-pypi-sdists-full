@@ -17,13 +17,23 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import StringIO
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+)
 from operator import itemgetter
 from time import strftime
-from typing import Any, Callable, ClassVar
+from typing import Any, ClassVar, List  # noqa: UP035
+from unittest.mock import patch
 from uuid import UUID
 
 import pg  # the module under test
@@ -76,8 +86,21 @@ class TestDBClassInit(unittest.TestCase):
         query = db.send_query('select 1')
         del db
         gc.collect()
-        self.assertIsNone(query.getresult())
-        self.assertIsNone(query.getresult())
+        # the connection has been closed, so the results are lost
+        self.assertRaises(TypeError, query.getresult)
+        self.assertRaises(TypeError, query.getresult)
+
+    def test_async_query_with_type_lookup(self):
+        db = DB()  # new instance, so the date type is not yet cached
+        try:
+            query = db.send_query("select '2020-12-31'::date; select 2")
+            # the type lookup runs a query, which must not discard the
+            # pending second result of the asynchronous query
+            self.assertEqual(query.getresult(), [(date(2020, 12, 31),)])
+            self.assertEqual(query.getresult(), [(2,)])
+            self.assertIsNone(query.getresult())
+        finally:
+            db.close()
 
 
 class TestDBClassBasic(unittest.TestCase):
@@ -94,20 +117,21 @@ class TestDBClassBasic(unittest.TestCase):
         attributes = [
             'abort', 'adapter',
             'backend_pid', 'begin',
-            'cancel', 'clear', 'close', 'commit',
+            'cancel', 'change_password', 'clear', 'close', 'commit',
             'date_format', 'db', 'dbname', 'dbtypes',
             'debug', 'decode_json', 'delete',
             'delete_prepared', 'describe_prepared',
-            'encode_json', 'end', 'endcopy', 'error',
+            'encode_json', 'encoding', 'encrypt_password',
+            'end', 'endcopy', 'error',
             'escape_bytea', 'escape_identifier',
             'escape_literal', 'escape_string',
-            'fileno',
+            'fileno', 'full_protocol_version',
             'get', 'get_as_dict', 'get_as_list',
             'get_attnames', 'get_cast_hook', 'get_databases',
             'get_generated', 'get_notice_receiver',
             'get_parameter', 'get_relations', 'get_tables',
             'getline', 'getlo', 'getnotify',
-            'has_table_privilege', 'host',
+            'has_table_privilege', 'host', 'hostaddr',
             'insert', 'inserttable', 'is_non_blocking',
             'locreate', 'loimport',
             'notification_handler',
@@ -165,6 +189,17 @@ class TestDBClassBasic(unittest.TestCase):
         self.assertTrue(2 <= protocol_version < 4)
         self.assertEqual(protocol_version, self.db.db.protocol_version)
 
+    def test_attribute_full_protocol_version(self):
+        full_protocol_version = self.db.full_protocol_version
+        self.assertIsInstance(full_protocol_version, int)
+        self.assertEqual(
+            full_protocol_version, self.db.db.full_protocol_version)
+
+    def test_attribute_hostaddr(self):
+        hostaddr = self.db.hostaddr
+        self.assertIsInstance(hostaddr, str)
+        self.assertEqual(hostaddr, self.db.db.hostaddr)
+
     def test_attribute_server_version(self):
         server_version = self.db.server_version
         self.assertIsInstance(server_version, int)
@@ -185,15 +220,14 @@ class TestDBClassBasic(unittest.TestCase):
     def test_attribute_ssl_in_use(self):
         ssl_in_use = self.db.ssl_in_use
         self.assertIsInstance(ssl_in_use, bool)
-        self.assertFalse(ssl_in_use)
+        self.assertIs(ssl_in_use, self.db.query(
+            "select ssl from pg_stat_ssl"
+            " where pid operator(pg_catalog.=) pg_backend_pid()").single()[0])
 
     def test_attribute_ssl_attributes(self):
         ssl_attributes = self.db.ssl_attributes
         self.assertIsInstance(ssl_attributes, dict)
-        if ssl_attributes:
-            self.assertEqual(ssl_attributes, {
-                'cipher': None, 'compression': None, 'key_bits': None,
-                'library': None, 'protocol': None})
+        self.assertEqual(ssl_attributes, self.db.db.ssl_attributes)
 
     def test_attribute_status(self):
         status_ok = 1
@@ -277,6 +311,22 @@ class TestDBClassBasic(unittest.TestCase):
         self.db.close()
         self.assertRaises(pg.InternalError, self.db.reset)
 
+    def test_method_cancel(self):
+        r = self.db.cancel()
+        self.assertIsInstance(r, int)
+        self.assertEqual(r, 1)
+        self.db.query("select 1+1")
+        pid = self.db.backend_pid
+        other = DB()
+        try:
+            other.query(f"select pg_terminate_backend({pid})")
+        finally:
+            other.close()
+        self.assertRaises(pg.DatabaseError, self.db.query, "select 1")
+        self.assertRaises(pg.OperationalError, self.db.cancel)
+        self.db.close()
+        self.assertRaises(pg.InternalError, self.db.cancel)
+
     def test_method_reopen(self):
         con = self.db.db
         self.db.reopen()
@@ -288,6 +338,33 @@ class TestDBClassBasic(unittest.TestCase):
         self.assertIsNot(self.db.db, con)
         self.db.query("select 1+1")
         self.db.close()
+
+    def test_close_and_reopen_busy_connection(self):
+        db = self.db
+        con = db.db
+        assert con is not None
+        hook = con.get_cast_hook()
+        self.assertIsNotNone(hook)
+        db.query('create temp table test_busy (n int)')
+        errors: list[Exception] = []
+
+        def rows():
+            for func in (db.close, db.reopen):
+                try:
+                    func()
+                except Exception as e:
+                    errors.append(e)
+            yield 1,
+
+        self.assertEqual(db.inserttable('test_busy', rows()), 1)
+        self.assertEqual(len(errors), 2)
+        for error in errors:
+            self.assertIsInstance(error, pg.InterfaceError)
+        # the connection is still open and has kept its cast hook
+        self.assertIs(db.db, con)
+        self.assertIs(con.get_cast_hook(), hook)
+        self.assertEqual(db.query("select '2020-01-02'::date").getresult(),
+                         [(date(2020, 1, 2),)])
 
     def test_existing_connection(self):
         db = pg.DB(self.db.db)
@@ -307,6 +384,85 @@ class TestDBClassBasic(unittest.TestCase):
         db = pg.DB(db=self.db.db)
         self.assertEqual(self.db.db, db.db)
 
+    def test_connection_parameters_as_positional_arguments(self):
+        db = pg.DB(dbname, dbhost, dbport, None, dbuser, dbpasswd)
+        try:
+            self.assertEqual(db.query('select 1').singlescalar(), 1)
+        finally:
+            db.close()
+
+    def test_invalid_connection_arguments(self):
+        with self.assertRaises(TypeError) as cm:
+            pg.DB(self.db.db, db=self.db.db)  # type: ignore[call-overload]
+        self.assertEqual(
+            str(cm.exception), 'Conflicting connection parameters')
+        with self.assertRaises(TypeError) as cm:
+            pg.DB(db=self.db.db, dbname=dbname)  # type: ignore[call-overload]
+        self.assertEqual(
+            str(cm.exception), 'Conflicting connection parameters')
+        with self.assertRaises(TypeError) as cm:
+            pg.DB(db=object())  # type: ignore[call-overload]
+        self.assertIn('must be a valid database connection',
+                      str(cm.exception))
+        # objects whose initialization failed must be deletable
+        pg.DB.__new__(pg.DB).__del__()
+
+    def test_methods_delegated_to_connection(self):
+        db, con = self.db, self.db.db
+        assert con is not None
+        self.assertEqual(db.poll(), pg.POLLING_OK)
+        self.assertEqual(db.transaction(), con.transaction())
+        self.assertEqual(db.parameter('datestyle'),
+                         con.parameter('datestyle'))
+        self.assertEqual(db.date_format(), con.date_format())
+
+        def hook(value: Any, pgtype: int) -> Any:
+            return value
+
+        db.set_cast_hook(hook)
+        self.assertIs(db.get_cast_hook(), hook)
+        self.assertIs(con.get_cast_hook(), hook)
+        db.set_cast_hook(None)
+
+        def receiver(notice: Any) -> None:
+            pass
+
+        db.set_notice_receiver(receiver)
+        self.assertIs(db.get_notice_receiver(), receiver)
+        db.set_notice_receiver(None)
+        db.set_non_blocking(True)
+        self.assertIs(db.is_non_blocking(), True)
+        db.set_non_blocking(False)
+        self.assertIs(db.is_non_blocking(), False)
+        db.query('create temporary table test_delegated (n int)')
+        db.query('copy test_delegated from stdin')
+        db.putline('42\n')
+        db.endcopy()
+        db.query('copy test_delegated to stdout')
+        self.assertEqual(db.getline(), '42')
+        self.assertIsNone(db.getline())
+        db.begin()
+        try:
+            lo = db.locreate(pg.INV_READ | pg.INV_WRITE)
+            self.assertEqual(db.getlo(lo.oid).oid, lo.oid)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                path = os.path.join(tmpdir, 'test.txt')
+                with open(path, 'wb') as f:
+                    f.write(b'data')
+                lo = db.loimport(path)
+            lo.open(pg.INV_READ)
+            self.assertEqual(lo.read(10), b'data')
+            lo.close()
+        finally:
+            db.rollback()
+
+    def test_close_with_existing_connection_that_has_been_closed(self):
+        con = pg.connect(dbname, dbhost, dbport, user=dbuser, passwd=dbpasswd)
+        db = pg.DB(con)
+        con.close()
+        db.close()  # must not fail
+        self.assertIsNone(db.db)
+
     def test_existing_db_api2_connection(self):
 
         class FakeDbApi2Connection:
@@ -318,7 +474,7 @@ class TestDBClassBasic(unittest.TestCase):
                 self._cnx.close()
 
         db2 = FakeDbApi2Connection(self.db.db)
-        db = pg.DB(db2)  # type: ignore
+        db = pg.DB(db2)  # type: ignore[call-overload]
         self.assertEqual(self.db.db, db.db)
         db.close()
         self.assertIsNone(db.db)
@@ -338,12 +494,10 @@ class TestDBClass(unittest.TestCase):
     cls_set_up = False
 
     regtypes = None
-    supports_oids = False
 
     @classmethod
     def setUpClass(cls):
         db = DB()
-        cls.supports_oids = db.server_version < 120000
         db.query("drop table if exists test cascade")
         db.query("create table test ("
                  "i2 smallint, i4 integer, i8 bigint,"
@@ -379,7 +533,7 @@ class TestDBClass(unittest.TestCase):
         self.db.close()
 
     def create_table(self, table, definition,
-                    temporary=True, oids=None, values=None):
+                    temporary=True, values=None):
         query = self.db.query
         if '"' not in table or '.' in table:
             table = f'"{table}"'
@@ -391,14 +545,7 @@ class TestDBClass(unittest.TestCase):
         as_query = definition.startswith(('as ', 'AS '))
         if not as_query and not definition.startswith('('):
             definition = f'({definition})'
-        with_oids = 'with oids' if oids else (
-            'without oids' if self.supports_oids else '')
-        cmd_parts = ['create', temporary, table]
-        if as_query:
-            cmd_parts.extend([with_oids, definition])
-        else:
-            cmd_parts.extend([definition, with_oids])
-        cmd = ' '.join(cmd_parts)
+        cmd = ' '.join(['create', temporary, table, definition])
         query(cmd)
         if values:
             for params in values:
@@ -452,6 +599,21 @@ class TestDBClass(unittest.TestCase):
                          '"It\'s fine to have a \\ inside."')
         self.assertEqual(f('All "quotes" must be escaped.'),
                          '"All ""quotes"" must be escaped."')
+
+    def test_password_functions(self):
+        db = self.db
+        # these methods are delegated to the connection
+        encrypted = db.encrypt_password('secret', 'bob', 'md5')
+        self.assertEqual(encrypted, db.db.encrypt_password(
+            'secret', 'bob', 'md5'))
+        self.assertTrue(encrypted.startswith('md5'))
+        db.begin()
+        try:  # changing the own password needs no privileges
+            self.assertIsNone(db.change_password(db.user, 'other secret'))
+        finally:
+            db.rollback()
+        with self.assertRaises(pg.ProgrammingError):
+            db.change_password('test_nonexistent_role', 'secret')
 
     def test_escape_string(self):
         f = self.db.escape_string
@@ -606,76 +768,81 @@ class TestDBClass(unittest.TestCase):
         self.assertRaises(ValueError, f, {
             'invalid1': 'value1', 'invalid2': 'value2'}, 'value')
         self.assertRaises(pg.ProgrammingError, f, 'this_does_not_exist')
-        f('standard_conforming_strings', 'off')
-        self.assertEqual(g('standard_conforming_strings'), 'off')
+        f('enable_seqscan', 'off')
+        self.assertEqual(g('enable_seqscan'), 'off')
         f('datestyle', 'ISO, DMY')
         self.assertEqual(g('datestyle'), 'ISO, DMY')
-        f(['standard_conforming_strings', 'datestyle'], ['on', 'ISO, DMY'])
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        f(['enable_seqscan', 'datestyle'], ['on', 'ISO, DMY'])
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.assertEqual(g('datestyle'), 'ISO, DMY')
-        f(['escape_string_warning', 'standard_conforming_strings'], 'off')
-        self.assertEqual(g('escape_string_warning'), 'off')
-        self.assertEqual(g('standard_conforming_strings'), 'off')
-        f(('standard_conforming_strings', 'datestyle'), ('on', 'ISO, YMD'))
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        f(['enable_indexscan', 'enable_seqscan'], 'off')
+        self.assertEqual(g('enable_indexscan'), 'off')
+        self.assertEqual(g('enable_seqscan'), 'off')
+        f(('enable_seqscan', 'datestyle'), ('on', 'ISO, YMD'))
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.assertEqual(g('datestyle'), 'ISO, YMD')
-        f(('escape_string_warning', 'standard_conforming_strings'), 'off')
-        self.assertEqual(g('escape_string_warning'), 'off')
-        self.assertEqual(g('standard_conforming_strings'), 'off')
-        f({'escape_string_warning', 'standard_conforming_strings'}, 'on')
-        self.assertEqual(g('escape_string_warning'), 'on')
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        f(('enable_indexscan', 'enable_seqscan'), 'off')
+        self.assertEqual(g('enable_indexscan'), 'off')
+        self.assertEqual(g('enable_seqscan'), 'off')
+        f({'enable_indexscan', 'enable_seqscan'}, 'on')
+        self.assertEqual(g('enable_indexscan'), 'on')
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.assertRaises(
             ValueError, f,
-            {'escape_string_warning', 'standard_conforming_strings'},
+            {'enable_indexscan', 'enable_seqscan'},
             ['off', 'on'])
-        f({'escape_string_warning', 'standard_conforming_strings'},
+        f({'enable_indexscan', 'enable_seqscan'},
           ['off', 'off'])
-        self.assertEqual(g('escape_string_warning'), 'off')
-        self.assertEqual(g('standard_conforming_strings'), 'off')
-        f({'standard_conforming_strings': 'on', 'datestyle': 'ISO, YMD'})
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        self.assertEqual(g('enable_indexscan'), 'off')
+        self.assertEqual(g('enable_seqscan'), 'off')
+        f({'enable_seqscan': 'on', 'datestyle': 'ISO, YMD'})
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.assertEqual(g('datestyle'), 'ISO, YMD')
+        # numbers can be given as strings, they are not quoted
+        f('extra_float_digits', '2')
+        self.assertEqual(g('extra_float_digits'), '2')
+        f('extra_float_digits', 1)
+        self.assertEqual(g('extra_float_digits'), '1')
 
     def test_reset_parameter(self):
         db = DB()
         f = db.set_parameter
         g = db.get_parameter
-        r = g('escape_string_warning')
+        r = g('enable_indexscan')
         self.assertIn(r, ('on', 'off'))
-        esw, not_esw = r, 'off' if r == 'on' else 'on'
-        r = g('standard_conforming_strings')
+        eis, not_eis = r, 'off' if r == 'on' else 'on'
+        r = g('enable_seqscan')
         self.assertIn(r, ('on', 'off'))
-        scs, not_scs = r, 'off' if r == 'on' else 'on'
-        f('escape_string_warning', not_esw)
-        f('standard_conforming_strings', not_scs)
-        self.assertEqual(g('escape_string_warning'), not_esw)
-        self.assertEqual(g('standard_conforming_strings'), not_scs)
-        f('escape_string_warning')
-        f('standard_conforming_strings', None)
-        self.assertEqual(g('escape_string_warning'), esw)
-        self.assertEqual(g('standard_conforming_strings'), scs)
-        f('escape_string_warning', not_esw)
-        f('standard_conforming_strings', not_scs)
-        self.assertEqual(g('escape_string_warning'), not_esw)
-        self.assertEqual(g('standard_conforming_strings'), not_scs)
-        f(['escape_string_warning', 'standard_conforming_strings'], None)
-        self.assertEqual(g('escape_string_warning'), esw)
-        self.assertEqual(g('standard_conforming_strings'), scs)
-        f('escape_string_warning', not_esw)
-        f('standard_conforming_strings', not_scs)
-        self.assertEqual(g('escape_string_warning'), not_esw)
-        self.assertEqual(g('standard_conforming_strings'), not_scs)
-        f(('escape_string_warning', 'standard_conforming_strings'))
-        self.assertEqual(g('escape_string_warning'), esw)
-        self.assertEqual(g('standard_conforming_strings'), scs)
-        f('escape_string_warning', not_esw)
-        f('standard_conforming_strings', not_scs)
-        self.assertEqual(g('escape_string_warning'), not_esw)
-        self.assertEqual(g('standard_conforming_strings'), not_scs)
-        f({'escape_string_warning', 'standard_conforming_strings'})
-        self.assertEqual(g('escape_string_warning'), esw)
-        self.assertEqual(g('standard_conforming_strings'), scs)
+        ess, not_ess = r, 'off' if r == 'on' else 'on'
+        f('enable_indexscan', not_eis)
+        f('enable_seqscan', not_ess)
+        self.assertEqual(g('enable_indexscan'), not_eis)
+        self.assertEqual(g('enable_seqscan'), not_ess)
+        f('enable_indexscan')
+        f('enable_seqscan', None)
+        self.assertEqual(g('enable_indexscan'), eis)
+        self.assertEqual(g('enable_seqscan'), ess)
+        f('enable_indexscan', not_eis)
+        f('enable_seqscan', not_ess)
+        self.assertEqual(g('enable_indexscan'), not_eis)
+        self.assertEqual(g('enable_seqscan'), not_ess)
+        f(['enable_indexscan', 'enable_seqscan'], None)
+        self.assertEqual(g('enable_indexscan'), eis)
+        self.assertEqual(g('enable_seqscan'), ess)
+        f('enable_indexscan', not_eis)
+        f('enable_seqscan', not_ess)
+        self.assertEqual(g('enable_indexscan'), not_eis)
+        self.assertEqual(g('enable_seqscan'), not_ess)
+        f(('enable_indexscan', 'enable_seqscan'))
+        self.assertEqual(g('enable_indexscan'), eis)
+        self.assertEqual(g('enable_seqscan'), ess)
+        f('enable_indexscan', not_eis)
+        f('enable_seqscan', not_ess)
+        self.assertEqual(g('enable_indexscan'), not_eis)
+        self.assertEqual(g('enable_seqscan'), not_ess)
+        f({'enable_indexscan', 'enable_seqscan'})
+        self.assertEqual(g('enable_indexscan'), eis)
+        self.assertEqual(g('enable_seqscan'), ess)
         db.close()
 
     def test_reset_parameter_all(self):
@@ -684,40 +851,40 @@ class TestDBClass(unittest.TestCase):
         self.assertRaises(ValueError, f, 'all', 0)
         self.assertRaises(ValueError, f, 'all', 'off')
         g = db.get_parameter
-        r = g('escape_string_warning')
+        r = g('enable_indexscan')
         self.assertIn(r, ('on', 'off'))
-        dwi, not_dwi = r, 'off' if r == 'on' else 'on'
-        r = g('standard_conforming_strings')
+        eis, not_eis = r, 'off' if r == 'on' else 'on'
+        r = g('enable_seqscan')
         self.assertIn(r, ('on', 'off'))
-        scs, not_scs = r, 'off' if r == 'on' else 'on'
-        f('escape_string_warning', not_dwi)
-        f('standard_conforming_strings', not_scs)
-        self.assertEqual(g('escape_string_warning'), not_dwi)
-        self.assertEqual(g('standard_conforming_strings'), not_scs)
+        ess, not_ess = r, 'off' if r == 'on' else 'on'
+        f('enable_indexscan', not_eis)
+        f('enable_seqscan', not_ess)
+        self.assertEqual(g('enable_indexscan'), not_eis)
+        self.assertEqual(g('enable_seqscan'), not_ess)
         f('all')
-        self.assertEqual(g('escape_string_warning'), dwi)
-        self.assertEqual(g('standard_conforming_strings'), scs)
+        self.assertEqual(g('enable_indexscan'), eis)
+        self.assertEqual(g('enable_seqscan'), ess)
         db.close()
 
     def test_set_parameter_local(self):
         f = self.db.set_parameter
         g = self.db.get_parameter
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.db.begin()
-        f('standard_conforming_strings', 'off', local=True)
-        self.assertEqual(g('standard_conforming_strings'), 'off')
+        f('enable_seqscan', 'off', local=True)
+        self.assertEqual(g('enable_seqscan'), 'off')
         self.db.end()
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        self.assertEqual(g('enable_seqscan'), 'on')
 
     def test_set_parameter_session(self):
         f = self.db.set_parameter
         g = self.db.get_parameter
-        self.assertEqual(g('standard_conforming_strings'), 'on')
+        self.assertEqual(g('enable_seqscan'), 'on')
         self.db.begin()
-        f('standard_conforming_strings', 'off', local=False)
-        self.assertEqual(g('standard_conforming_strings'), 'off')
+        f('enable_seqscan', 'off', local=False)
+        self.assertEqual(g('enable_seqscan'), 'off')
         self.db.end()
-        self.assertEqual(g('standard_conforming_strings'), 'off')
+        self.assertEqual(g('enable_seqscan'), 'off')
 
     def test_reset(self):
         db = DB()
@@ -763,28 +930,15 @@ class TestDBClass(unittest.TestCase):
         table = 'test hello world'
         values = [(2, "World!"), (1, "Hello")]
         self.create_table(table, "n smallint, t varchar",
-                         temporary=True, oids=False, values=values)
+                         temporary=True, values=values)
         r = self.db.query(f'select t from "{table}" order by n').getresult()
         r = ', '.join(row[0] for row in r)
         self.assertEqual(r, "Hello, World!")
-
-    def test_create_table_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
-        table = 'test hello world'
-        values = [(2, "World!"), (1, "Hello")]
-        self.create_table(table, "n smallint, t varchar",
-                         temporary=True, oids=True, values=values)
-        r = self.db.query(f'select t from "{table}" order by n').getresult()
-        r = ', '.join(row[0] for row in r)
-        self.assertEqual(r, "Hello, World!")
-        r = self.db.query(f'select oid from "{table}" limit 1').getresult()
-        self.assertIsInstance(r[0][0], int)
 
     def test_query(self):
         query = self.db.query
         table = 'test_table'
-        self.create_table(table, "n integer", oids=False)
+        self.create_table(table, "n integer")
         q = "insert into test_table values (1)"
         r = query(q)
         self.assertIsInstance(r, str)
@@ -815,40 +969,6 @@ class TestDBClass(unittest.TestCase):
         self.assertIsInstance(r, str)
         self.assertEqual(r, '5')
 
-    def test_query_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
-        query = self.db.query
-        table = 'test_table'
-        self.create_table(table, "n integer", oids=True)
-        q = "insert into test_table values (1)"
-        r = query(q)
-        self.assertIsInstance(r, int)
-        q = "insert into test_table select 2"
-        r = query(q)
-        self.assertIsInstance(r, int)
-        oid = r
-        q = "select oid from test_table where n=2"
-        r = query(q).getresult()
-        self.assertEqual(len(r), 1)
-        r = r[0]
-        self.assertEqual(len(r), 1)
-        r = r[0]
-        self.assertEqual(r, oid)
-        q = "insert into test_table select 3 union select 4 union select 5"
-        r = query(q)
-        self.assertIsInstance(r, str)
-        self.assertEqual(r, '3')
-        q = "update test_table set n=4 where n<5"
-        r = query(q)
-        self.assertIsInstance(r, str)
-        self.assertEqual(r, '4')
-        # noinspection SqlWithoutWhere
-        q = "delete from test_table"
-        r = query(q)
-        self.assertIsInstance(r, str)
-        self.assertEqual(r, '5')
-
     def test_multiple_queries(self):
         self.assertEqual(self.db.query(
             "create temporary table test_multi (n integer);"
@@ -857,7 +977,7 @@ class TestDBClass(unittest.TestCase):
 
     def test_query_with_params(self):
         query = self.db.query
-        self.create_table('test_table', 'n1 integer, n2 integer', oids=False)
+        self.create_table('test_table', 'n1 integer, n2 integer')
         q = "insert into test_table values ($1, $2)"
         r = query(q, (1, 2))
         self.assertEqual(r, '1')
@@ -879,6 +999,22 @@ class TestDBClass(unittest.TestCase):
         q = "delete from test_table where n2!=$1"
         r = query(q, 4)
         self.assertEqual(r, '3')
+
+    def test_send_query_with_params(self):
+        send_query = self.db.send_query
+        q = "select $1::int + $2::int"
+        for args in ((1, 2), ((1, 2),), ([1, 2],)):
+            with self.subTest(args=args):
+                query = send_query(q, *args)
+                self.assertEqual(query.getresult(), [(3,)])
+                self.assertIsNone(query.getresult())
+        query = send_query(b"select $1::text", 'test')
+        self.assertEqual(query.getresult(), [('test',)])
+        self.assertIsNone(query.getresult())
+        query = send_query("select 1; select 2")
+        self.assertEqual(query.getresult(), [(1,)])
+        self.assertEqual(query.getresult(), [(2,)])
+        self.assertIsNone(query.getresult())
 
     def test_empty_query(self):
         self.assertRaises(ValueError, self.db.query, '')
@@ -953,6 +1089,83 @@ class TestDBClass(unittest.TestCase):
         p = self.db.prepare
         self.assertIsNone(p('', "select null"))
         self.assertIsNone(p(None, "select null"))
+
+    def test_prepare_with_types(self):
+        p, f = self.db.prepare, self.db.query_prepared
+        q = 'select pg_typeof($1)::text, pg_typeof($2)::text'
+        p('q1', q, [20, 25])
+        self.assertEqual(f('q1', 1, 2).getresult(), [('bigint', 'text')])
+        p('q2', q, ['int', 'text[]'])
+        self.assertEqual(
+            f('q2', 1, '{2}').getresult(), [('integer', 'text[]')])
+        p('q3', q, types=(b'int2', 'pg_catalog.varchar(10)'))
+        self.assertEqual(
+            f('q3', 1, 2).getresult(), [('smallint', 'character varying')])
+        p(None, q, ('int8', 'int'))
+        self.assertEqual(f(None, 1, 2).getresult(), [('bigint', 'integer')])
+        # types given as None or 0 or not given are inferred
+        q = 'select $1, $2'
+        p('q4', q, [None, 'numeric'])
+        self.assertEqual(f('q4', 1, 2).getresult(), [('1', Decimal(2))])
+        p('q5', q, [0, 'int2'])
+        self.assertEqual(f('q5', 1, '3').getresult(), [('1', 3)])
+        p('q6', q, ['date'])
+        self.assertEqual(
+            f('q6', '2026-11-22', 2).getresult(), [(date(2026, 11, 22), '2')])
+        p('q7', q, [])
+        self.assertEqual(f('q7', 1, 2).getresult(), [('1', '2')])
+        p('q8', q, None)
+        self.assertEqual(f('q8', 1, 2).getresult(), [('1', '2')])
+
+    def test_prepare_with_db_types(self):
+        p, f = self.db.prepare, self.db.query_prepared
+        # the exact OID of a DbType is used, not its name, which can be
+        # the simple type name 'int' or the registered name 'bigint'
+        typ = self.db.dbtypes['int8']
+        self.assertEqual(typ.simple, 'int')
+        p('q', 'select pg_typeof($1)::text, $1', [typ])
+        self.assertEqual(f('q', 2**40).getresult(), [('bigint', 2**40)])
+
+    def test_prepare_with_attnames(self):
+        table = 'test_prepare_attnames'
+        self.create_table(table, 'a int8, b text[], c date')
+        types = self.db.get_attnames(table)
+        q = 'select pg_typeof($1)::text, pg_typeof($2)::text, $3'
+        self.db.prepare('q', q, [types['a'], types['b'], types['c']])
+        self.assertEqual(
+            self.db.query_prepared('q', 1, '{x}', '2026-11-22').getresult(),
+            [('bigint', 'text[]', date(2026, 11, 22))])
+
+    def test_prepare_with_qualified_and_quoted_type_names(self):
+        q = 'select pg_typeof($1)::text, pg_typeof($2)::text'
+        self.db.prepare('q', q, ['pg_catalog.int4', '"char"'])
+        self.assertEqual(
+            self.db.query_prepared('q', 1, 'x').getresult(),
+            [('integer', '"char"')])
+
+    def test_prepare_with_many_type_names(self):
+        # the distinct type names are looked up only once
+        types = ['int', 'text'] * 1000
+        self.db.prepare('q', 'select $1, $2', types)
+        self.assertEqual(
+            self.db.query_prepared('q', *range(2000)).getresult(),
+            [(0, '1')])
+
+    def test_prepare_with_invalid_types(self):
+        p = self.db.prepare
+        self.assertRaises(TypeError, p, 'q', 'select $1', 'int')
+        self.assertRaises(TypeError, p, 'q', 'select $1', b'int')
+        self.assertRaises(TypeError, p, 'q', 'select $1', bytearray(b'i'))
+        self.assertRaises(TypeError, p, 'q', 'select $1', 23)
+        self.assertRaises(TypeError, p, 'q', 'select $1', {'int'})
+        self.assertRaises(TypeError, p, 'q', 'select $1', [1.0])
+        self.assertRaises(ValueError, p, 'q', 'select $1', [-1])
+        self.assertRaises(
+            pg.ProgrammingError, p, 'q', 'select $1', ['no_such_type'])
+        self.assertRaises(
+            pg.ProgrammingError, p, 'q', 'select $1', ['int', 'bad type'])
+        self.assertRaises(
+            pg.OperationalError, self.db.describe_prepared, 'q')
 
     def test_query_prepared_without_params(self):
         f = self.db.query_prepared
@@ -1041,6 +1254,30 @@ class TestDBClass(unittest.TestCase):
         f()
         self.assertRaises(e, f, 'q1')
         self.assertRaises(e, f, 'q2')
+
+    def test_delete_prepared_quotes_name(self):
+        f = self.db.delete_prepared
+        p = self.db.prepare
+        e = pg.OperationalError
+        names = ['MyQuery', 'my query', 'my "query"', "my 'query'",
+                 'all', 'q1; select 1']
+        for name in names:
+            p(name, "select 1")
+        p('myquery', "select 1")
+        p('q1', "select 1")
+        for name in names:
+            f(name)
+            self.assertRaises(e, f, name)
+        # the other statements have not been deleted
+        r = self.db.query(
+            'select name from pg_catalog.pg_prepared_statements'
+            ' order by name').getresult()
+        self.assertEqual(r, [('myquery',), ('q1',)])
+        p(b'MyBytes', "select 1")
+        f(b'MyBytes')
+        self.assertRaises(e, f, b'MyBytes')
+        self.assertRaises(ValueError, f, 'my\0query')
+        self.assertRaises(TypeError, f, 42)
 
     def test_pkey(self):
         query = self.db.query
@@ -1157,6 +1394,34 @@ class TestDBClass(unittest.TestCase):
         self.assertIn('pg_catalog.pg_class', result)
         self.assertNotIn('information_schema.tables', result)
 
+    def test_get_partitioned_tables(self):
+        query = self.db.query
+        query("drop table if exists test_parted cascade")
+        query("create table test_parted (n int) partition by range (n)")
+        self.addCleanup(query, "drop table test_parted cascade")
+        query("create table test_parted_1 partition of test_parted"
+              " for values from (0) to (10)")
+        query("create index test_parted_idx on test_parted (n)")
+        result = self.db.get_tables()
+        self.assertIn('public.test_parted', result)
+        self.assertIn('public.test_parted_1', result)
+        self.assertIn('public.test', result)
+        self.assertNotIn('public.test_view', result)
+        self.assertNotIn('public.test_parted_idx', result)
+        result = self.db.get_relations('p')
+        self.assertIn('public.test_parted', result)
+        self.assertNotIn('public.test_parted_1', result)
+        result = self.db.get_relations('r')
+        self.assertNotIn('public.test_parted', result)
+        self.assertIn('public.test_parted_1', result)
+        result = self.db.get_relations('I')
+        self.assertEqual(result, ['public.test_parted_idx'])
+        # partitioned tables can be used like ordinary tables
+        self.db.insert('test_parted', n=5)
+        self.assertEqual(list(self.db.get_attnames('test_parted')), ['n'])
+        self.assertEqual(
+            query("select n from test_parted_1").getresult(), [(5,)])
+
     def test_get_relations(self):
         get_relations = self.db.get_relations
         result = get_relations()
@@ -1174,6 +1439,20 @@ class TestDBClass(unittest.TestCase):
         result = get_relations('cisSt')
         self.assertNotIn('public.test', result)
         self.assertNotIn('public.test_view', result)
+        result = get_relations(['r', 'v'])
+        self.assertIn('public.test', result)
+        self.assertIn('public.test_view', result)
+
+    def test_get_relations_checks_kinds(self):
+        get_relations = self.db.get_relations
+        self.assertEqual(get_relations("'"), [])
+        self.assertEqual(get_relations("\\"), [])
+        self.assertRaises(ValueError, get_relations, ["r') or true or ('x"])
+        self.assertRaises(ValueError, get_relations, ["r' or 'x"])
+        self.assertRaises(ValueError, get_relations, ['rv'])
+        self.assertRaises(ValueError, get_relations, ['r', ''])
+        self.assertRaises(TypeError, get_relations, [1])
+        self.assertRaises(TypeError, get_relations, b'r')
 
     def test_get_system_relations(self):
         get_relations = self.db.get_relations
@@ -1295,6 +1574,39 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(r, dict(
             n='int', alpha='int', beta='bool',
             gamma='text', tau='text', v='text'))
+
+    def test_get_attnames_with_domains(self):
+        query = self.db.query
+        query('create domain pg_temp.test_dint as int')
+        query('create domain pg_temp.test_dbytea as bytea')
+        query('create domain pg_temp.test_ddbytea as pg_temp.test_dbytea')
+        query('create domain pg_temp.test_dints as int[]')
+        self.create_table(
+            'test_table', 'i pg_temp.test_dint, b pg_temp.test_dbytea,'
+            ' bb pg_temp.test_ddbytea, a pg_temp.test_dints')
+        use_regtypes = self.db.use_regtypes
+        regtypes = use_regtypes()
+        use_regtypes(False)
+        try:
+            r = self.db.get_attnames('test_table')
+            self.assertEqual(r, dict(i='int', b='bytea', bb='bytea',
+                                     a='int[]'))
+            use_regtypes(True)
+            r = self.db.get_attnames('test_table')
+            self.assertEqual(r, dict(i='test_dint', b='test_dbytea',
+                                     bb='test_ddbytea', a='test_dints'))
+        finally:
+            use_regtypes(regtypes)
+        self.assertEqual(r['i'].typtype, 'd')
+        self.assertEqual(r['i'].simple, 'int')
+        self.assertEqual(r['i'].base, 'integer')
+        self.assertEqual(r['i'].base.oid, 23)
+        self.assertEqual(r['b'].base.oid, 17)
+        self.assertIs(r['bb'].base, r['b'].base)  # fully resolved
+        self.assertEqual(r['a'].simple, 'int[]')
+        self.assertEqual(r['a'].elem, 23)
+        self.assertIsNone(r['a'].base.base)
+        self.assertIsNone(self.db.get_attnames('test')['i4'].base)
 
     def test_get_attnames_is_cached(self):
         get_attnames = self.db.get_attnames
@@ -1451,6 +1763,7 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(can('test', 'delete'), True)
         self.assertRaises(pg.DataError, can, 'test', 'foobar')
         self.assertRaises(pg.ProgrammingError, can, 'table_does_not_exist')
+        self.assertEqual(can('test', flush=True), True)
         r = self.db.query(
             'select rolsuper FROM pg_roles'
             ' where rolname=current_user').getresult()[0][0]
@@ -1516,71 +1829,18 @@ class TestDBClass(unittest.TestCase):
         s.pop('n')
         self.assertRaises(KeyError, get, table, s)
 
-    def test_get_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
+    def test_get_with_keyname(self):
         get = self.db.get
-        query = self.db.query
-        table = 'get_with_oid_test_table'
-        self.create_table(table, 'n integer, t text', oids=True,
-                         values=enumerate('xyz', start=1))
-        self.assertRaises(pg.ProgrammingError, get, table, 2)
-        self.assertRaises(KeyError, get, table, {}, 'oid')
-        r = get(table, 2, 'n')
-        qoid = f'oid({table})'
-        self.assertIn(qoid, r)
-        oid = r[qoid]
-        self.assertIsInstance(oid, int)
-        result = {'t': 'y', 'n': 2, qoid: oid}
-        self.assertEqual(r, result)
-        r = get(table, oid, 'oid')
-        self.assertEqual(r, result)
-        r = get(table, dict(oid=oid))
-        self.assertEqual(r, result)
-        r = get(table, dict(oid=oid), 'oid')
-        self.assertEqual(r, result)
-        r = get(table, {qoid: oid})
-        self.assertEqual(r, result)
-        r = get(table, {qoid: oid}, 'oid')
-        self.assertEqual(r, result)
-        self.assertEqual(get(table + '*', 2, 'n'), r)
-        self.assertEqual(get(table + ' *', 2, 'n'), r)
-        self.assertEqual(get(table, oid, 'oid')['t'], 'y')
-        self.assertEqual(get(table, 1, 'n')['t'], 'x')
-        self.assertEqual(get(table, 3, 'n')['t'], 'z')
-        self.assertEqual(get(table, 2, 'n')['t'], 'y')
-        self.assertRaises(pg.DatabaseError, get, table, 4, 'n')
-        r['n'] = 3
-        self.assertEqual(get(table, r, 'n')['t'], 'z')
-        self.assertEqual(get(table, 1, 'n')['t'], 'x')
-        self.assertEqual(get(table, r, 'oid')['t'], 'z')
-        query(f'alter table "{table}" alter n set not null')
-        query(f'alter table "{table}" add primary key (n)')
-        self.assertEqual(get(table, 3)['t'], 'z')
-        self.assertEqual(get(table, 1)['t'], 'x')
-        self.assertEqual(get(table, 2)['t'], 'y')
-        r['n'] = 1
-        self.assertEqual(get(table, r)['t'], 'x')
-        r['n'] = 3
-        self.assertEqual(get(table, r)['t'], 'z')
-        r['n'] = 2
-        self.assertEqual(get(table, r)['t'], 'y')
-        r = get(table, oid, 'oid')
-        self.assertEqual(r, result)
-        r = get(table, dict(oid=oid))
-        self.assertEqual(r, result)
-        r = get(table, dict(oid=oid), 'oid')
-        self.assertEqual(r, result)
-        r = get(table, {qoid: oid})
-        self.assertEqual(r, result)
-        r = get(table, {qoid: oid}, 'oid')
-        self.assertEqual(r, result)
-        r = get(table, dict(oid=oid, n=1))
-        self.assertEqual(r['n'], 1)
-        self.assertNotEqual(r[qoid], oid)
-        r = get(table, dict(oid=oid, t='z'), 't')
-        self.assertEqual(r['n'], 3)
-        self.assertNotEqual(r[qoid], oid)
+        table = 'get_keyname_test_table'
+        self.create_table(table, 'a int, b int, t text',
+                          values=[(1, 1, 'x'), (1, 2, 'y')])
+        self.assertRaises(pg.ProgrammingError, get, table, (1, 2))
+        self.assertEqual(get(table, (1, 2), ('a', 'b'))['t'], 'y')
+        self.assertEqual(get(table, [1, 2], ['a', 'b'])['t'], 'y')
+        self.assertEqual(get(table, dict(a=1, b=1), ['a', 'b'])['t'], 'x')
+        self.assertRaises(KeyError, get, table, dict(a=1), ('a', 'b'))
+        self.assertRaises(TypeError, get, table, 1, 1)
+        self.assertRaises(TypeError, get, table, (1, 2), (1, 2))
 
     def test_get_with_composite_key(self):
         get = self.db.get
@@ -1626,6 +1886,16 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(r['Prime!'], 17)
         self.assertEqual(r['much space'], 1001)
         self.assertEqual(r['Questions?'], 'No!')
+
+    def test_get_with_oid_column(self):
+        # the oid is a normal column since PostgreSQL 12
+        self.assertIn('oid', self.db.get_attnames('pg_namespace'))
+        r = self.db.get('pg_namespace', 'public', 'nspname')
+        self.assertEqual(r['nspname'], 'public')
+        self.assertIsInstance(r['oid'], int)
+        self.assertNotIn('oid(pg_namespace)', r)
+        self.assertEqual(
+            self.db.get('pg_namespace', r['oid'], 'oid')['nspname'], 'public')
 
     def test_get_from_view(self):
         self.db.query('delete from test where i4=14')
@@ -1675,7 +1945,7 @@ class TestDBClass(unittest.TestCase):
         insert = self.db.insert
         query = self.db.query
         bool_on = pg.get_bool()
-        decimal = pg.get_decimal()
+        decimal = pg.get_decimal() or float
         table = 'insert_test_table'
         self.create_table(
             table, 'i2 smallint, i4 integer, i8 bigint,'
@@ -1763,75 +2033,36 @@ class TestDBClass(unittest.TestCase):
             self.assertEqual(data, expect)
             query(f'truncate table "{table}"')
 
-    def test_insert_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
-        insert = self.db.insert
-        query = self.db.query
-        self.create_table('test_table', 'n int', oids=True)
-        self.assertRaises(pg.ProgrammingError, insert, 'test_table', m=1)
-        r = insert('test_table', n=1)
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 1)
-        self.assertNotIn('oid', r)
-        qoid = 'oid(test_table)'
-        self.assertIn(qoid, r)
-        oid = r[qoid]
-        self.assertEqual(sorted(r.keys()), ['n', qoid])
-        r = insert('test_table', n=2, oid=oid)
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 2)
-        self.assertIn(qoid, r)
-        self.assertNotEqual(r[qoid], oid)
-        self.assertNotIn('oid', r)
-        r = insert('test_table', None, n=3)
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 3)
-        s = r
-        r = insert('test_table', r)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 3)
-        r = insert('test_table *', r)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 3)
-        r = insert('test_table', r, n=4)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 4)
-        self.assertNotIn('oid', r)
-        self.assertIn(qoid, r)
-        oid = r[qoid]
-        r = insert('test_table', r, n=5, oid=oid)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 5)
-        self.assertIn(qoid, r)
-        self.assertNotEqual(r[qoid], oid)
-        self.assertNotIn('oid', r)
-        r['oid'] = oid = r[qoid]
-        r = insert('test_table', r, n=6)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 6)
-        self.assertIn(qoid, r)
-        self.assertNotEqual(r[qoid], oid)
-        self.assertNotIn('oid', r)
-        q = 'select n from test_table order by 1 limit 9'
-        r = ' '.join(str(row[0]) for row in query(q).getresult())
-        self.assertEqual(r, '1 2 3 3 3 4 5 6')
-        query("truncate table test_table")
-        query("alter table test_table add unique (n)")
-        r = insert('test_table', dict(n=7))
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 7)
-        self.assertRaises(pg.IntegrityError, insert, 'test_table', r)
-        r['n'] = 6
-        self.assertRaises(pg.IntegrityError, insert, 'test_table', r, n=7)
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 7)
-        r['n'] = 6
-        r = insert('test_table', r)
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 6)
-        r = ' '.join(str(row[0]) for row in query(q).getresult())
-        self.assertEqual(r, '6 7')
+    def test_methods_after_adding_columns(self):
+        # values for added columns were silently dropped before,
+        # since the column names of the table had been cached
+        db = self.db
+        table = 'test_added_columns'
+        self.create_table(table, 'id smallint primary key, a text')
+        query = db.query
+        r = db.insert(table, id=1, a='x', nocol='ignored')
+        self.assertEqual(r, {'id': 1, 'a': 'x', 'nocol': 'ignored'})
+        query(f'alter table {table} add column b text')
+        r = db.insert(table, id=2, a='y', b='new')
+        self.assertEqual(r, {'id': 2, 'a': 'y', 'b': 'new'})
+        r = db.update(table, id=1, b='changed')
+        self.assertEqual(r, {'id': 1, 'a': 'x', 'b': 'changed'})
+        query(f'alter table {table}'
+              ' add column c int generated always as (id * 10) stored')
+        r = db.upsert(table, {'id': 3, 'a': 'z', 'c': 5})
+        self.assertEqual(r, {'id': 3, 'a': 'z', 'b': None, 'c': 30})
+        query(f'alter table {table} add column k int unique')
+        query(f'update {table} set k = id')
+        r = db.get(table, 2, 'k')
+        self.assertEqual(r, {'id': 2, 'a': 'y', 'b': 'new', 'c': 20, 'k': 2})
+        self.assertEqual(db.delete(table, {'k': 3}, 'k'), 1)
+        r = query(f'select * from {table} order by id').getresult()
+        self.assertEqual(r, [(1, 'x', 'changed', 10, 1),
+                             (2, 'y', 'new', 20, 2)])
+        # unknown keys are still ignored
+        r = db.update(table, id=2, a='w', nocol='ignored')
+        self.assertEqual(r['a'], 'w')
+        self.assertEqual(r['nocol'], 'ignored')
 
     def test_insert_with_quoted_names(self):
         insert = self.db.insert
@@ -1878,6 +2109,14 @@ class TestDBClass(unittest.TestCase):
         r = query(q).getresult()
         self.assertEqual(r, [(1234, 'abcd'), (5678, 'efgh')])
 
+    def test_insert_without_insertable_columns(self):
+        table = 'insert_test_table_3'
+        self.create_table(table, 'n int')
+        with self.assertRaises(pg.ProgrammingError) as cm:
+            self.db.insert(table, {'m': 1})
+        self.assertEqual(
+            str(cm.exception), 'No column found that can be inserted')
+
     def test_insert_with_generated_columns(self):
         insert = self.db.insert
         get = self.db.get
@@ -1921,93 +2160,13 @@ class TestDBClass(unittest.TestCase):
         r = query(q).getresult()[0][0]
         self.assertEqual(r, 'u')
 
-    def test_update_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
-        update = self.db.update
-        get = self.db.get
-        query = self.db.query
-        self.create_table('test_table', 'n int', oids=True, values=[1])
-        s = get('test_table', 1, 'n')
-        self.assertIsInstance(s, dict)
-        self.assertEqual(s['n'], 1)
-        s['n'] = 2
-        r = update('test_table', s)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        qoid = 'oid(test_table)'
-        self.assertIn(qoid, r)
-        self.assertNotIn('oid', r)
-        self.assertEqual(sorted(r.keys()), ['n', qoid])
-        r['n'] = 3
-        oid = r.pop(qoid)
-        r = update('test_table', r, oid=oid)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 3)
-        r.pop(qoid)
-        self.assertRaises(pg.ProgrammingError, update, 'test_table', r)
-        s = get('test_table', 3, 'n')
-        self.assertIsInstance(s, dict)
-        self.assertEqual(s['n'], 3)
-        s.pop('n')
-        r = update('test_table', s)
-        oid = r.pop(qoid)
-        self.assertEqual(r, {})
-        q = "select n from test_table limit 2"
-        r = query(q).getresult()
-        self.assertEqual(r, [(3,)])
-        query("insert into test_table values (1)")
-        self.assertRaises(pg.ProgrammingError,
-                          update, 'test_table', dict(oid=oid, n=4))
-        r = update('test_table', dict(n=4), oid=oid)
-        self.assertEqual(r['n'], 4)
-        r = update('test_table *', dict(n=5), oid=oid)
-        self.assertEqual(r['n'], 5)
-        query("alter table test_table add column m int")
-        query("alter table test_table add primary key (n)")
-        self.assertIn('m', self.db.get_attnames('test_table', flush=True))
-        self.assertEqual('n', self.db.pkey('test_table', flush=True))
-        s = dict(n=1, m=4)
-        r = update('test_table', s)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 4)
-        s = dict(m=7)
-        r = update('test_table', s, n=5)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 5)
-        self.assertEqual(r['m'], 7)
-        q = "select n, m from test_table order by 1 limit 3"
-        r = query(q).getresult()
-        self.assertEqual(r, [(1, 4), (5, 7)])
-        s = dict(m=9, oid=oid)
-        self.assertRaises(KeyError, update, 'test_table', s)
-        r = update('test_table', s, oid=oid)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 5)
-        self.assertEqual(r['m'], 9)
-        s = dict(n=1, m=3, oid=oid)
-        r = update('test_table', s)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 3)
-        r = query(q).getresult()
-        self.assertEqual(r, [(1, 3), (5, 9)])
-        s.update(n=4, m=7)
-        r = update('test_table', s, oid=oid)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 4)
-        self.assertEqual(r['m'], 7)
-        r = query(q).getresult()
-        self.assertEqual(r, [(1, 3), (4, 7)])
-
-    def test_update_without_oid(self):
+    def test_update_without_primary_key(self):
         update = self.db.update
         query = self.db.query
         self.assertRaises(pg.ProgrammingError, update,
                           'test', i2=2, i4=4, i8=8)
         table = 'update_test_table'
-        self.create_table(table, 'n integer primary key, t text', oids=False,
+        self.create_table(table, 'n integer primary key, t text',
                          values=enumerate('xyz', start=1))
         r = self.db.get(table, 2)
         r['t'] = 'u'
@@ -2016,6 +2175,45 @@ class TestDBClass(unittest.TestCase):
         q = f'select t from "{table}" where n=2'
         r = query(q).getresult()[0][0]
         self.assertEqual(r, 'u')
+
+    def test_update_with_keyname(self):
+        update = self.db.update
+        query = self.db.query
+        table = 'update_keyname_test_table'
+        self.create_table(
+            table, 'id int primary key, email text unique, name text',
+            values=[(1, 'a@x', 'A'), (2, 'b@x', 'B')])
+        q = f'select * from "{table}" order by id'
+        r = update(table, dict(email='b@x', name='C'), 'email')
+        self.assertEqual(r, dict(id=2, email='b@x', name='C'))
+        # the primary key can be updated when using another key
+        r = update(table, dict(email='a@x', id=3), keyname='email')
+        self.assertEqual(r, dict(id=3, email='a@x', name='A'))
+        self.assertEqual(
+            query(q).getresult(), [(2, 'b@x', 'C'), (3, 'a@x', 'A')])
+        # the key columns are not updated
+        r = update(table, dict(id=2, email='c@x'), ['id', 'email'])
+        self.assertEqual(r, dict(id=2, email='c@x'))
+        self.assertEqual(
+            query(q).getresult(), [(2, 'b@x', 'C'), (3, 'a@x', 'A')])
+        # keyword arguments are merged into the row
+        r = update(table, None, 'email', email='b@x', name='D')
+        self.assertEqual(r, dict(id=2, email='b@x', name='D'))
+        self.assertRaises(KeyError, update, table, dict(id=2), 'email')
+        self.assertRaises(TypeError, update, table, dict(id=2), 2)
+
+    def test_update_with_keyname_without_primary_key(self):
+        update = self.db.update
+        table = 'update_keyname_test_table_2'
+        self.create_table(table, 'a int, b int, t text',
+                          values=[(1, 1, 'x'), (1, 2, 'y')])
+        self.assertRaises(
+            pg.ProgrammingError, update, table, dict(a=1, b=2, t='z'))
+        r = update(table, dict(a=1, b=2, t='z'), ('a', 'b'))
+        self.assertEqual(r, dict(a=1, b=2, t='z'))
+        self.assertEqual(self.db.query(
+            f'select t from "{table}" order by b').getresult(),
+            [('x',), ('z',)])
 
     def test_update_with_composite_key(self):
         update = self.db.update
@@ -2169,7 +2367,7 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(r['t'], 'x2')
         r = query(q).getresult()
         self.assertEqual(r, [(1, 'x2'), (2, 'y3')])
-        # not existing columns and oid parameter should be ignored
+        # not existing columns should be ignored
         s = dict(m=3, u='z')
         r = upsert(table, s, oid='invalid')
         self.assertIs(r, s)
@@ -2180,86 +2378,72 @@ class TestDBClass(unittest.TestCase):
         r = query(q).getresult()
         self.assertEqual(r, [(1, 'x2'), (2, 'y3')])
 
-    def test_upsert_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
+    def test_upsert_without_update(self):
         upsert = self.db.upsert
-        get = self.db.get
+        table = 'upsert_test_table'
+        self.create_table(table, 'n integer primary key, t text')
+        r = upsert(table, dict(n=1, t='x'), t=False)
+        self.assertEqual(r, dict(n=1, t='x'))
+        output: list[str] = []
+        self.db.debug = output.append
+        r = upsert(table, dict(n=1, t='y'), t=False)
+        self.assertEqual(r, dict(n=1, t='x'))
+        self.assertIn('INSERT INTO', output[0])
+        if self.db.server_version >= 190000:
+            # the existing row is returned by the same statement
+            self.assertIn(' DO select ', output[0])
+            self.assertEqual(len(output), 1)
+        else:
+            # the existing row must be fetched with a separate query
+            self.assertIn(' DO nothing ', output[0])
+            self.assertEqual(len(output), 2)
+            self.assertIn('SELECT', output[1])
+
+    def test_upsert_with_keyname(self):
+        upsert = self.db.upsert
         query = self.db.query
-        self.create_table('test_table', 'n int', oids=True, values=[1])
-        self.assertRaises(pg.ProgrammingError,
-                          upsert, 'test_table', dict(n=2))
-        r: Any = get('test_table', 1, 'n')
-        self.assertIsInstance(r, dict)
-        self.assertEqual(r['n'], 1)
-        qoid = 'oid(test_table)'
-        self.assertIn(qoid, r)
-        self.assertNotIn('oid', r)
-        oid = r[qoid]
-        self.assertRaises(pg.ProgrammingError,
-                          upsert, 'test_table', dict(n=2, oid=oid))
-        query("alter table test_table add column m int")
-        query("alter table test_table add primary key (n)")
-        self.assertIn('m', self.db.get_attnames('test_table', flush=True))
-        self.assertEqual('n', self.db.pkey('test_table', flush=True))
-        s = dict(n=2)
-        r = upsert('test_table', s)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertIsNone(r['m'])
-        q = query("select n, m from test_table order by n limit 3")
-        self.assertEqual(q.getresult(), [(1, None), (2, None)])
-        r['oid'] = oid
-        r = upsert('test_table', r)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertIsNone(r['m'])
-        self.assertIn(qoid, r)
-        self.assertNotIn('oid', r)
-        self.assertNotEqual(r[qoid], oid)
-        r['m'] = 7
-        r = upsert('test_table', r)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertEqual(r['m'], 7)
-        r.update(n=1, m=3)
-        r = upsert('test_table', r)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 3)
-        q = query("select n, m from test_table order by n limit 3")
-        self.assertEqual(q.getresult(), [(1, 3), (2, 7)])
-        r = upsert('test_table', r, oid='invalid')
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 3)
-        r['m'] = 5
-        r = upsert('test_table', r, m=False)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 3)
-        r['m'] = 5
-        r = upsert('test_table', r, m=True)
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 1)
-        self.assertEqual(r['m'], 5)
-        r.update(n=2, m=1)
-        r = upsert('test_table', r, m='included.m')
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertEqual(r['m'], 7)
-        r['m'] = 9
-        r = upsert('test_table', r, m='excluded.m')
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertEqual(r['m'], 9)
-        r['m'] = 8
-        r = upsert('test_table *', r, m='included.m + 1')
-        self.assertIs(r, s)
-        self.assertEqual(r['n'], 2)
-        self.assertEqual(r['m'], 10)
-        q = query("select n, m from test_table order by n limit 3")
-        self.assertEqual(q.getresult(), [(1, 5), (2, 10)])
+        table = 'upsert_keyname_test_table'
+        self.create_table(
+            table, 'id serial primary key, email text unique, name text')
+        q = f'select * from "{table}" order by id'
+        r = upsert(table, dict(email='a@x', name='A'), 'email')
+        self.assertEqual(r, dict(id=1, email='a@x', name='A'))
+        r = upsert(table, dict(email='a@x', name='B'), keyname='email')
+        self.assertEqual(r, dict(id=1, email='a@x', name='B'))
+        r = upsert(table, dict(email='b@x', name='C'), ['email'])
+        self.assertEqual(r, dict(id=3, email='b@x', name='C'))
+        self.assertEqual(
+            query(q).getresult(), [(1, 'a@x', 'B'), (3, 'b@x', 'C')])
+        # update rules are still given as keyword arguments
+        r = upsert(table, dict(email='a@x', name='D'), 'email',
+                   name="included.name || excluded.name")
+        self.assertEqual(r, dict(id=1, email='a@x', name='BD'))
+        # do nothing, the row is fetched with the keyname
+        r = upsert(table, dict(email='b@x', name='E'), 'email', name=False)
+        self.assertEqual(r, dict(id=3, email='b@x', name='C'))
+        self.assertEqual(
+            query(q).getresult(), [(1, 'a@x', 'BD'), (3, 'b@x', 'C')])
+        # no unique index matches the keyname
+        self.assertRaises(
+            pg.ProgrammingError, upsert, table, dict(name='A'), 'name')
+        self.assertRaises(TypeError, upsert, table, dict(name='A'), 1)
+
+    def test_upsert_with_keyname_without_primary_key(self):
+        upsert = self.db.upsert
+        query = self.db.query
+        table = 'upsert_keyname_test_table_2'
+        self.create_table(table, 'a int, b int, t text, unique (a, b)')
+        q = f'select * from "{table}" order by a, b'
+        self.assertRaises(
+            pg.ProgrammingError, upsert, table, dict(a=1, b=1, t='x'))
+        r = upsert(table, dict(a=1, b=1, t='x'), ('a', 'b'))
+        self.assertEqual(r, dict(a=1, b=1, t='x'))
+        r = upsert(table, dict(a=1, b=2, t='y'), ('a', 'b'))
+        self.assertEqual(r, dict(a=1, b=2, t='y'))
+        r = upsert(table, dict(a=1, b=1, t='z'), ('b', 'a'))
+        self.assertEqual(r, dict(a=1, b=1, t='z'))
+        self.assertEqual(
+            query(q).getresult(), [(1, 1, 'z'), (1, 2, 'y')])
 
     def test_upsert_with_composite_key(self):
         upsert = self.db.upsert
@@ -2418,7 +2602,7 @@ class TestDBClass(unittest.TestCase):
                           'test', dict(i2=2, i4=4, i8=8))
         table = 'delete_test_table'
         self.create_table(table, 'n integer primary key, t text',
-                         oids=False, values=enumerate('xyz', start=1))
+                          values=enumerate('xyz', start=1))
         self.assertRaises(pg.DatabaseError, self.db.get, table, 4)
         r: Any = self.db.get(table, 1)
         s: Any = delete(table, r)
@@ -2439,106 +2623,30 @@ class TestDBClass(unittest.TestCase):
         s = delete(table, r)
         self.assertEqual(s, 0)
         self.assertRaises(pg.DatabaseError, self.db.get, table, 2)
-        # not existing columns and oid parameter should be ignored
+        # not existing columns should be ignored
         r.update(m=3, u='z', oid='invalid')
         s = delete(table, r)
         self.assertEqual(s, 0)
 
-    def test_delete_with_oids(self):
-        if not self.supports_oids:
-            self.skipTest("database does not support tables with oids")
+    def test_delete_with_keyname(self):
         delete = self.db.delete
-        get = self.db.get
         query = self.db.query
-        self.create_table('test_table', 'n int', oids=True, values=range(1, 7))
-        r: Any = dict(n=3)
-        self.assertRaises(pg.ProgrammingError, delete, 'test_table', r)
-        s: Any = get('test_table', 1, 'n')
-        qoid = 'oid(test_table)'
-        self.assertIn(qoid, s)
-        r = delete('test_table', s)
-        self.assertEqual(r, 1)
-        r = delete('test_table', s)
-        self.assertEqual(r, 0)
-        q = "select min(n),count(n) from test_table"
-        self.assertEqual(query(q).getresult()[0], (2, 5))
-        oid = get('test_table', 2, 'n')[qoid]
-        s = dict(oid=oid, n=2)
-        self.assertRaises(pg.ProgrammingError, delete, 'test_table', s)
-        r = delete('test_table', None, oid=oid)
-        self.assertEqual(r, 1)
-        r = delete('test_table', None, oid=oid)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (3, 4))
-        s = dict(oid=oid, n=2)
-        oid = get('test_table', 3, 'n')[qoid]
-        self.assertRaises(pg.ProgrammingError, delete, 'test_table', s)
-        r = delete('test_table', s, oid=oid)
-        self.assertEqual(r, 1)
-        r = delete('test_table', s, oid=oid)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (4, 3))
-        s = get('test_table', 4, 'n')
-        r = delete('test_table *', s)
-        self.assertEqual(r, 1)
-        r = delete('test_table *', s)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (5, 2))
-        oid = get('test_table', 5, 'n')[qoid]
-        s = {qoid: oid, 'm': 4}
-        r = delete('test_table', s, m=6)
-        self.assertEqual(r, 1)
-        r = delete('test_table *', s)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (6, 1))
-        query("alter table test_table add column m int")
-        query("alter table test_table add primary key (n)")
-        self.assertIn('m', self.db.get_attnames('test_table', flush=True))
-        self.assertEqual('n', self.db.pkey('test_table', flush=True))
-        for i in range(5):
-            query(f"insert into test_table values ({i + 1}, {i + 2})")
-        s = dict(m=2)
-        self.assertRaises(KeyError, delete, 'test_table', s)
-        s = dict(m=2, oid=oid)
-        self.assertRaises(KeyError, delete, 'test_table', s)
-        r = delete('test_table', dict(m=2), oid=oid)
-        self.assertEqual(r, 0)
-        oid = get('test_table', 1, 'n')[qoid]
-        s = dict(oid=oid)
-        self.assertRaises(KeyError, delete, 'test_table', s)
-        r = delete('test_table', s, oid=oid)
-        self.assertEqual(r, 1)
-        r = delete('test_table', s, oid=oid)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (2, 5))
-        s = get('test_table', 2, 'n')
-        del s['n']
-        r = delete('test_table', s)
-        self.assertEqual(r, 1)
-        r = delete('test_table', s)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (3, 4))
-        r = delete('test_table', n=3)
-        self.assertEqual(r, 1)
-        r = delete('test_table', n=3)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (4, 3))
-        r = delete('test_table', None, n=4)
-        self.assertEqual(r, 1)
-        r = delete('test_table', None, n=4)
-        self.assertEqual(r, 0)
-        self.assertEqual(query(q).getresult()[0], (5, 2))
-        s = dict(n=6)
-        r = delete('test_table', s, n=5)
-        self.assertEqual(r, 1)
-        r = delete('test_table', s, n=5)
-        self.assertEqual(r, 0)
-        s = get('test_table', 6, 'n')
-        self.assertEqual(s['n'], 6)
-        s['n'] = 7
-        r = delete('test_table', s)
-        self.assertEqual(r, 1)
-        self.assertEqual(query(q).getresult()[0], (None, 0))
+        table = 'delete_keyname_test_table'
+        self.create_table(table, 'a int, b int, t text',
+                          values=[(1, 1, 'x'), (1, 2, 'y'), (2, 1, 'z')])
+        q = f'select t from "{table}" order by t'
+        self.assertRaises(pg.ProgrammingError, delete, table, dict(a=1, b=1))
+        self.assertRaises(KeyError, delete, table, dict(a=1), ('a', 'b'))
+        self.assertRaises(TypeError, delete, table, dict(a=1), 1)
+        self.assertEqual(delete(table, dict(a=1, b=2), ('a', 'b')), 1)
+        self.assertEqual(delete(table, dict(a=1, b=2), ('a', 'b')), 0)
+        self.assertEqual(query(q).getresult(), [('x',), ('z',)])
+        self.assertEqual(delete(table, None, 't', t='z'), 1)
+        self.assertEqual(query(q).getresult(), [('x',)])
+        # the keyname should identify a unique row
+        query(f'insert into "{table}" values (1, 3, \'y\')')
+        self.assertEqual(delete(table, dict(a=1), keyname='a'), 2)
+        self.assertEqual(query(q).getresult(), [])
 
     def test_delete_with_composite_key(self):
         query = self.db.query
@@ -2838,7 +2946,7 @@ class TestDBClass(unittest.TestCase):
         r = get_as_list(table)
         self.assertIsInstance(r, list)
         self.assertEqual(r, names)
-        for t, n in zip(r, names):
+        for t, n in zip(r, names, strict=True):
             self.assertIsInstance(t, tuple)
             self.assertEqual(t, n)
             if named:
@@ -2935,6 +3043,25 @@ class TestDBClass(unittest.TestCase):
             self.assertEqual(t, ('bart',))
 
     # noinspection PyUnresolvedReferences
+    def test_table_names_must_be_str(self):
+        table = 'test_str_names'
+        self.create_table(table, 'n smallint primary key')
+        db = self.db
+        name = table.encode()
+        # bytes names are only supported by the low-level methods
+        for method, args in (
+                (db.get, (name, 1)), (db.insert, (name, {'n': 1})),
+                (db.update, (name, {'n': 1})), (db.upsert, (name, {'n': 1})),
+                (db.delete, (name, {'n': 1})), (db.truncate, (name,)),
+                (db.truncate, ([name],)), (db.get_attnames, (name,)),
+                (db.pkey, (name,)), (db.pkeys, (name,))):
+            with self.assertRaises(TypeError) as cm:
+                method(*args)
+            self.assertRegex(
+                str(cm.exception), '^The table (name )?must be a string')
+        db.db.inserttable(name, [(1,)], [b'n'])
+        self.assertEqual(db.get(table, 1), {'n': 1})
+
     def test_get_as_dict(self):
         get_as_dict = self.db.get_as_dict
         self.assertRaises(TypeError, get_as_dict)
@@ -2951,9 +3078,10 @@ class TestDBClass(unittest.TestCase):
         self.create_table(
             table, 'id smallint primary key, rgb char(7), name varchar',
             values=colors)
-        # keyname must be string, list or tuple
-        self.assertRaises(KeyError, get_as_dict, table, 3)
-        self.assertRaises(KeyError, get_as_dict, table, dict(id=None))
+        # keyname must be a column name or a sequence of names
+        self.assertRaises(TypeError, get_as_dict, table, 3)
+        self.assertRaises(TypeError, get_as_dict, table, dict(id=None))
+        self.assertRaises(TypeError, get_as_dict, table, ['id', 3])
         # missing keyname in row
         self.assertRaises(KeyError, get_as_dict, table,
                           keyname='rgb', what='name')
@@ -3191,6 +3319,196 @@ class TestDBClass(unittest.TestCase):
             r = pg.unescape_bytea(r)
         self.assertIsInstance(r, bytes)
         self.assertEqual(r, s)
+
+    def test_query_formatted_bytea(self):
+        query_formatted = self.db.query_formatted
+        unescape = pg.unescape_bytea if pg.get_bytea_escaped() else None
+        self.create_table(
+            'bytea_test', 'n smallint primary key, data bytea')
+        s = b"It's all \\ kinds \x00 of\r nasty \xff stuff!\n"
+        b = pg.Bytea(s)
+        for n, inline in enumerate((False, True)):
+            query_formatted('insert into bytea_test values (%s, %s)',
+                            (n, b), inline=inline)
+            r = query_formatted(
+                'select data from bytea_test where data = %s',
+                (b,), inline=inline).getresult()
+            self.assertEqual(len(r), n + 1)
+            r = r[n][0]
+            if unescape:
+                r = unescape(r)
+            self.assertIsInstance(r, bytes)
+            self.assertEqual(r, s)
+
+    def test_query_formatted_bytea_is_binary(self):
+        if pg.get_bytea_escaped():
+            self.skipTest('bytea conversion is disabled')
+        query_formatted = self.db.query_formatted
+        data = bytes(range(256))  # including NUL and backslash
+        for value, types in ((pg.Bytea(data), None),
+                             (data, ('bytea', 'bytea'))):
+            self.assertEqual(query_formatted(
+                'select %s, pg_typeof(%s)::text', (value, value), types
+            ).getresult(), [(data, 'bytea')])
+        self.assertEqual(query_formatted(
+            'select %s', (b'\\x41',), ('bytea',)).getresult(), [(b'\\x41',)])
+
+    def test_query_formatted_bytea_non_standard_strings(self):
+        if pg.get_bytea_escaped():
+            self.skipTest('bytea conversion is disabled')
+        if self.db.server_version >= 190000:
+            self.skipTest('non-standard strings are not supported')
+        self.db.query('set standard_conforming_strings=off')
+        self.create_table('bytea_test', 'n smallint primary key, data bytea')
+        s = b"It's all \\ kinds \x00 of\r nasty \xff stuff!\n"
+        # binary data is not escaped, so it is independent of the setting
+        self.assertEqual(self.db.query_formatted(
+            'select %s', (pg.Bytea(s),)).getresult(), [(s,)])
+        self.assertEqual(self.db.query_formatted(
+            'select %s', (s,), ('bytea',)).getresult(), [(s,)])
+        r = self.db.insert('bytea_test', n=1, data=s)
+        self.assertEqual(r['data'], s)
+        self.assertEqual(self.db.get('bytea_test', 1)['data'], s)
+
+    def test_query_formatted_bytea_array(self):
+        if not pg.get_array() or pg.get_bytea_escaped():
+            self.skipTest('array or bytea conversion is disabled')
+        query_formatted = self.db.query_formatted
+        data = [b'Hello, World!', b'', None, b'{a,b,c}', b'"Hi!"',
+                b"It's all \\ kinds \x00 of\r nasty \xff stuff!\n"]
+        wrapped = [None if v is None else pg.Bytea(v) for v in data]
+        for inline in (False, True):
+            r = query_formatted(
+                'select %s::bytea[]', (wrapped,), inline=inline).getresult()
+            self.assertEqual(r, [(data,)])
+        r = query_formatted(
+            'select %s::bytea[]', (data,), ('bytea[]',)).getresult()
+        self.assertEqual(r, [(data,)])
+
+    def test_query_formatted_plain_bytes_as_text(self):
+        query_formatted = self.db.query_formatted
+        array = ['a', 'b'] if pg.get_array() else '{a,b}'
+        # plain bytes are raw text of unknown type like in query()
+        for inline in (False, True):
+            self.assertEqual(query_formatted(
+                'select ascii(%s), %s::text, %s || %s', (
+                    b'xyz', b'abc', 'x', b'yz'), inline=inline
+            ).getresult(), [(120, 'abc', 'xyz')])
+            self.assertEqual(query_formatted(
+                'select %s::text[]', ([b'a', b'b'],), inline=inline
+            ).getresult(), [(array,)])
+        self.assertEqual(self.db.query(
+            'select ascii($1)', (b'xyz',)).getresult(), [(120,)])
+        self.create_table('bytes_test', 'n smallint primary key, t text')
+        for n, inline in enumerate((False, True)):
+            query_formatted('insert into bytes_test values (%s, %s)',
+                            (n, b'abc'), inline=inline)
+            r = query_formatted(
+                'select n from bytes_test where t = %s', (b'abc',),
+                inline=inline).getresult()
+            self.assertEqual(len(r), n + 1)
+        self.assertEqual(self.db.query(
+            'select t from bytes_test').getresult(), [('abc',), ('abc',)])
+
+    def test_bytearray_and_memoryview_params(self):
+        query_formatted = self.db.query_formatted
+        values = (bytearray(b'ab'), bytearray(), memoryview(b'ab'))
+        # values for json are passed to the JSON encoder (see below)
+        types = ('bytea', 'text', 'int', 'bool', 'date', 'uuid',
+                 'hstore', 'bytea[]', 'text[]', 'int[]', 'bool[]')
+        for value in values:
+            msg = f'Cannot adapt {type(value).__name__}'
+            # passed directly to the connection
+            self.assertRaisesRegex(
+                TypeError, msg, self.db.query, 'select $1', value)
+            # adapted, with and without types
+            for params in ([value], [[value]], [[1, value]], [(1, value)],
+                           [pg.Hstore(k=value)], {'v': value}):
+                sql = ('select %(v)s' if isinstance(params, dict)
+                       else 'select %s')
+                self.assertRaisesRegex(
+                    TypeError, msg, query_formatted, sql, params)
+            for typ in types:
+                param: Any = [value] if typ.endswith('[]') else value
+                if typ == 'hstore':
+                    param = {'k': value}
+                self.assertRaisesRegex(
+                    TypeError, msg, query_formatted,
+                    'select %s', [param], [typ])
+            # put into the SQL
+            self.assertRaises(pg.InterfaceError, query_formatted,
+                              'select %s', [value], inline=True)
+        self.assertRaisesRegex(TypeError, 'memoryview', str,
+                               pg.Hstore({memoryview(b'k'): 'v'}))
+        self.assertRaisesRegex(
+            pg.InterfaceError, 'Cannot adapt memoryview', query_formatted,
+            'select %s', [pg.Hstore(k=memoryview(b'v'))], inline=True)
+        self.create_table('test_table', 'n int, b bytea, f bool')
+        for value in values:
+            msg = f'Cannot adapt {type(value).__name__}'
+            for column in 'nbf':
+                self.assertRaisesRegex(
+                    TypeError, msg, self.db.insert, 'test_table',
+                    **{column: value})
+        self.assertEqual(self.db.query(
+            'select count(*) from test_table').getresult(), [(0,)])
+
+    def test_bytearray_and_memoryview_with_hooks(self):
+        query_formatted = self.db.query_formatted
+
+        class MyByteArray(bytearray):
+            def __pg_str__(self, typ):
+                return self.decode('ascii')
+
+        # objects with a __pg_str__ hook are adapted by the hook
+        value = MyByteArray(b'abc')
+        for types in (None, ['text']):
+            self.assertEqual(query_formatted(
+                'select %s', [value], types).getresult(), [('abc',)])
+        # but not as elements of arrays, and their results are checked
+        python_msg = 'Cannot adapt {}, convert it to bytes or Bytea'
+        self.assertRaisesRegex(
+            TypeError, python_msg.format('MyByteArray'),
+            query_formatted, 'select %s', [[value]])
+
+        class Hook:
+            def __init__(self, value):
+                self.value = value
+
+            def __pg_str__(self, typ):
+                return self.value
+
+        for buffer in (bytearray(b'ab'), memoryview(b'ab')):
+            msg = python_msg.format(type(buffer).__name__)
+            for typ in ('uuid', 'text', 'int', 'bool', 'bytea'):
+                with self.assertRaises(TypeError) as cm:
+                    query_formatted('select %s', [Hook(buffer)], [typ])
+                self.assertEqual(str(cm.exception), msg)
+            # also for json arrays if the value is not a list
+            with self.assertRaises(TypeError) as cm:
+                query_formatted('select %s', [buffer], ['json[]'])
+            self.assertEqual(str(cm.exception), msg)
+            with self.assertRaises(pg.InterfaceError) as icm:
+                query_formatted(
+                    'select %s', [pg.Hstore(k=buffer)], inline=True)
+            self.assertEqual(str(icm.exception), msg)
+        # the JSON encoder may handle bytearray and memoryview objects
+        self.assertRaisesRegex(
+            TypeError, 'not JSON serializable', query_formatted,
+            'select %s', [bytearray(b'ab')], ['json'])
+
+        def encode_json(obj):
+            return json.dumps(obj, default=lambda o: bytes(o).hex())
+
+        self.db.encode_json = encode_json
+        try:
+            for buffer in (bytearray(b'ab'), memoryview(b'ab')):
+                r = query_formatted('select %s::text', [buffer], ['json'])
+                self.assertEqual(r.getresult(), [('"6162"',)])
+                r = query_formatted('select %s::text', [[buffer]], ['json[]'])
+                self.assertEqual(r.getresult(), [('{"\\"6162\\""}',)])
+        finally:
+            del self.db.encode_json
 
     def test_insert_update_get_bytea(self):
         query = self.db.query
@@ -3432,7 +3750,7 @@ class TestDBClass(unittest.TestCase):
                 id='int', i2='int[]', i4='int[]', i8='int[]',
                 d='num[]', f4='float[]', f8='float[]', m='money[]',
                 b='bool[]', v4='text[]', c4='text[]', t='text[]'))
-        decimal = pg.get_decimal()
+        decimal = pg.get_decimal() or float
         if decimal is Decimal:
             long_decimal = decimal('123456789.123456789')
             odd_money = decimal('1234567891234567.89')
@@ -3696,7 +4014,7 @@ class TestDBClass(unittest.TestCase):
         self.addCleanup(query, 'drop type test_person_type')
         self.create_table('test_person',
                          'id serial primary key, person test_person_type',
-                         oids=False, temporary=False)
+                         temporary=False)
         attnames = self.db.get_attnames('test_person')
         self.assertEqual(len(attnames), 2)
         self.assertIn('id', attnames)
@@ -3714,7 +4032,7 @@ class TestDBClass(unittest.TestCase):
             self.assertEqual(person_typ.attnames, dict(
                 name='text', age='int', married='bool',
                 weight='float', salary='money'))
-        decimal = pg.get_decimal()
+        decimal = pg.get_decimal() or float
         bool_class: type
         t: bool | str
         f: bool | str
@@ -3832,6 +4150,127 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(p.data, person[1])
         self.assertIsInstance(p.data, dict)
 
+    def test_insert_get_with_domains(self):
+        query = self.db.query
+        query('create domain pg_temp.test_dint as int')
+        query('create domain pg_temp.test_dbytea as bytea')
+        query('create domain pg_temp.test_ddbytea as pg_temp.test_dbytea')
+        query('create domain pg_temp.test_dints as int[]')
+        self.create_table(
+            'test_table', 'n int primary key, i pg_temp.test_dint,'
+            ' b pg_temp.test_dbytea, bb pg_temp.test_ddbytea,'
+            ' a pg_temp.test_dints')
+        # check the stored values as text, independent of the cast options
+        def stored():
+            return self.db.query(
+                "select i::text, encode(b, 'hex'), encode(bb, 'hex'),"
+                " array_to_string(a, ',') from test_table").getresult()
+        data = b'A\\101\x00\xff'
+        r = self.db.insert('test_table', n=1, i=42, b=data, bb=data,
+                           a=[1, 2])
+        self.assertEqual(r['i'], 42)
+        self.assertEqual(stored(), [
+            ('42', '415c31303100ff', '415c31303100ff', '1,2')])
+        r = self.db.update('test_table', n=1, b=b'\\x', bb=b'', a=[3])
+        self.assertEqual(stored(), [('42', '5c78', '', '3')])
+        if pg.get_array() and not pg.get_bytea_escaped():
+            r = self.db.get('test_table', 1)
+            self.assertEqual(r, dict(n=1, i=42, b=b'\\x', bb=b'', a=[3]))
+
+    def test_arrays_of_domains(self):
+        query = self.db.query
+        query('create domain pg_temp.test_dint as int')
+        query('create domain pg_temp.test_dbool as bool')
+        query('create domain pg_temp.test_dbytea as bytea')
+        query('create domain pg_temp.test_djson as jsonb')
+        self.create_table(
+            'test_table', 'n int primary key, ai pg_temp.test_dint[],'
+            ' ab pg_temp.test_dbool[], ay pg_temp.test_dbytea[],'
+            ' aj pg_temp.test_djson[]')
+        regtypes = self.db.use_regtypes()
+        self.db.use_regtypes(False)
+        self.addCleanup(self.db.use_regtypes, regtypes)
+        self.assertEqual(self.db.get_attnames('test_table'), dict(
+            n='int', ai='int[]', ab='bool[]', ay='bytea[]', aj='json[]'))
+
+        def stored():
+            return self.db.query(
+                "select array_to_string(ai, ','), array_to_string(ab, ','),"
+                " array_to_string(array(select encode(b, 'hex')"
+                " from unnest(ay) b), ','), array_to_string(aj, ';')"
+                " from test_table").getresult()[0]
+
+        value = dict(n=1, ai=[1, 2], ab=[True, False],
+                     ay=[b'A\\101\x00\xff', b''],
+                     aj=[{'a': 1}, pg.Json([1, 2])])
+        self.db.insert('test_table', value)
+        self.assertEqual(stored(), (
+            '1,2', 't,f', '415c31303100ff,', '{"a": 1};[1, 2]'))
+        if pg.get_array() and not pg.get_bytea_escaped() and pg.get_bool():
+            r = self.db.get('test_table', 1)
+            self.assertEqual(r['ai'], [1, 2])
+            self.assertEqual(r['ab'], [True, False])
+            self.assertEqual(r['ay'], [b'A\\101\x00\xff', b''])
+            if pg.get_jsondecode():
+                self.assertEqual(r['aj'], [{'a': 1}, [1, 2]])
+
+    def test_record_with_domains(self):
+        query = self.db.query
+        query('create domain pg_temp.test_dint as int')
+        query('create domain pg_temp.test_dbytea as bytea')
+        query('create domain pg_temp.test_dints as int[]')
+        query('create type pg_temp.test_rtype as (i pg_temp.test_dint,'
+              ' b pg_temp.test_dbytea, a pg_temp.test_dints)')
+        query('create domain pg_temp.test_drtype as pg_temp.test_rtype')
+        self.create_table(
+            'test_table', 'n int primary key, r pg_temp.test_rtype,'
+            ' dr pg_temp.test_drtype')
+        regtypes = self.db.use_regtypes()
+        self.db.use_regtypes(False)
+        self.addCleanup(self.db.use_regtypes, regtypes)
+        attnames = self.db.get_attnames('test_table')
+        self.assertEqual(attnames['r'].attnames,
+                         dict(i='int', b='bytea', a='int[]'))
+        self.assertEqual(attnames['dr'].simple, 'record')
+        self.assertEqual(attnames['dr'].attnames,
+                         dict(i='int', b='bytea', a='int[]'))
+        value = (42, b'A\\101\x00\xff', [1, 2])
+        r = self.db.insert('test_table', n=1, r=value, dr=value)
+        self.assertEqual(r['r'], value)
+        self.assertEqual(r['dr'], value)
+        r = query('select r, dr from test_table').getresult()[0]
+        self.assertEqual(r, (value, value))
+        self.assertIsInstance(r[0].i, int)
+        self.assertIsInstance(r[0].b, bytes)
+        self.assertIsInstance(r[0].a, list)
+
+    def test_oid8(self):
+        if self.db.server_version < 190000:
+            self.skipTest("the oid8 type needs PostgreSQL 19")
+        query = self.db.query
+        query('create type pg_temp.test_rtype as (o oid8, a oid8[])')
+        self.create_table(
+            'test_table', 'n oid8 primary key, a oid8[],'
+            ' r pg_temp.test_rtype')
+        regtypes = self.db.use_regtypes()
+        self.db.use_regtypes(False)
+        self.addCleanup(self.db.use_regtypes, regtypes)
+        attnames = self.db.get_attnames('test_table')
+        self.assertEqual(attnames['n'], 'int')
+        self.assertEqual(attnames['a'], 'int[]')
+        self.assertEqual(attnames['r'].attnames, dict(o='int', a='int[]'))
+        big = 2**64 - 1  # oid8 is unsigned
+        value = (big, [0, big])
+        a = [big, 1] if pg.get_array() else f'{{{big},1}}'
+        r = self.db.insert('test_table', n=big, a=[big, 1], r=value)
+        self.assertEqual(r, dict(n=big, a=a, r=value))
+        r = self.db.get('test_table', big)
+        self.assertEqual(r, dict(n=big, a=a, r=value))
+        # the fields of records are cast by the DB wrapper
+        r = query('select r from test_table').getresult()[0][0]
+        self.assertEqual(r, value)
+        self.assertIsInstance(r.o, int)
+
     # noinspection PyUnresolvedReferences
     def test_record_literal(self):
         query = self.db.query
@@ -3859,6 +4298,108 @@ class TestDBClass(unittest.TestCase):
         self.assertIsInstance(p.name, str)
         self.assertEqual(p.age, 61)
         self.assertIsInstance(p.age, int)
+
+    def test_record_with_special_characters(self):
+        query = self.db.query
+        query('create type test_pair_type as (a text, b text)')
+        self.addCleanup(query, 'drop type test_pair_type')
+        typ = self.db.dbtypes['test_pair_type']
+        q = 'select %s::test_pair_type'
+        for value in (('a)b', 'c'), ('(', ')'), (' x ', 'y,z'),
+                      ('"', '\\'), ('', None)):
+            r = self.db.query_formatted(q, (value,), (typ,)).singlescalar()
+            self.assertEqual(r, value)
+
+    def test_record_with_undecodable_text(self):
+        query = self.db.query
+        # with SQL_ASCII, the server sends text without conversion
+        query('set client_encoding=sql_ascii')
+        query('create temp table test_person'
+              ' (name text, tags varchar[], amount numeric, day date)')
+        # chr(228) is non-ASCII in all server encodings
+        raw = query('select chr(228)').singlescalar()
+        self.assertIsInstance(raw, bytes)
+        p = query("select row('w' || chr(228), array['x', chr(228)],"
+                  " 1.5, '2026-11-21')::test_person").singlescalar()
+        # undecodable text is returned as bytes, also inside records
+        # (this raised SystemError before), but the other fields of the
+        # record are still decoded and cast
+        self.assertEqual(p, (b'w' + raw, ['x', raw],
+                             Decimal('1.5'), date(2026, 11, 21)))
+        self.assertEqual(p.name, b'w' + raw)
+
+    def test_hstore_with_raw_bytes_as_text(self):
+        query = self.db.query
+        # with SQL_ASCII, the server sends text without conversion
+        query('set client_encoding=sql_ascii')
+        query('create type test_pair_type as (a text, b text)')
+        self.addCleanup(query, 'drop type test_pair_type')
+        typ = self.db.dbtypes['test_pair_type']
+        # chr(228) is non-ASCII in all server encodings
+        raw = query('select chr(228)').singlescalar()
+        self.assertIsInstance(raw, bytes)
+        h = pg.Hstore({b'k' + raw: b'v', 'x': 'y z'})
+        expected = b'k' + raw + b'=>v,x=>"y z"'
+        f = self.db.query_formatted
+        # the raw bytes were sent with backslash escapes before
+        self.assertEqual(f('select %s::text', (h,), ('text',)).singlescalar(),
+                         expected)
+        self.assertEqual(f('select (%s::text[])[1]', ([h],), ('text[]',)
+                           ).singlescalar(), expected)
+        self.assertEqual(f('select (%s::test_pair_type).a', ((h, 'z'),),
+                           (typ,)).singlescalar(), expected)
+
+    def test_write_back_undecodable_text(self):
+        self.require_hstore()
+        query = self.db.query
+        # with SQL_ASCII, the server sends text without conversion
+        query('set client_encoding=sql_ascii')
+        query('create type test_item_type as (name text, tags text[])')
+        self.addCleanup(query, 'drop type test_item_type')
+        self.create_table(
+            'test_items', 'n smallint primary key, h hstore, a text[],'
+            ' i test_item_type, ia test_item_type[]', temporary=False)
+        # chr(228) is non-ASCII in all server encodings
+        raw = query('select chr(228)').singlescalar()
+        self.assertIsInstance(raw, bytes)
+        query("insert into test_items values (1,"
+              " hstore('k' || chr(228), 'v' || chr(228)) || 'x=>y',"
+              " array['a' || chr(228), 'b c'],"
+              " row('w' || chr(228), array[chr(228), 'x']),"
+              " array[row(chr(228), null)::test_item_type])")
+        row = self.db.get('test_items', 1)
+        self.assertEqual(row['h'], {b'k' + raw: b'v' + raw, 'x': 'y'})
+        if pg.get_array():
+            self.assertEqual(row['a'], [b'a' + raw, 'b c'])
+            self.assertEqual(row['i'], (b'w' + raw, [raw, 'x']))
+            self.assertEqual(row['ia'], [(raw, None)])
+        # the raw text can be written back (this raised errors or
+        # wrote the representation of the bytes objects before)
+        row['n'] = 2
+        r = self.db.insert('test_items', row)
+        for key in 'h', 'a', 'i', 'ia':
+            self.assertEqual(r[key], row[key])
+        r['n'] = 3
+        self.db.insert('test_items', r)
+        r = self.db.get('test_items', 3)
+        for key in 'h', 'a', 'i', 'ia':
+            self.assertEqual(r[key], row[key])
+        r = query('select count(distinct (h, a, i, ia)) from test_items')
+        self.assertEqual(r.singlescalar(), 1)
+        q = 'select count(*) from test_items where h=%s'
+        h = pg.Hstore(row['h'])
+        for inline in (False, True):
+            r = self.db.query_formatted(q, (h,), inline=inline)
+            self.assertEqual(r.singlescalar(), 3)
+        r = self.db.query_formatted(q, (row['h'],), ('hstore',))
+        self.assertEqual(r.singlescalar(), 3)
+        q = 'select count(*) from test_items where a=%s'
+        r = self.db.query_formatted(q, (row['a'],), ('text[]',))
+        self.assertEqual(r.singlescalar(), 3)
+        q = 'select count(*) from test_items where i=%s::test_item_type'
+        r = self.db.query_formatted(
+            q, (row['i'],), (self.db.dbtypes['test_item_type'],))
+        self.assertEqual(r.singlescalar(), 3)
 
     def test_date(self):
         query = self.db.query
@@ -4008,6 +4549,26 @@ class TestDBClass(unittest.TestCase):
             self.assertIsInstance(r, timedelta)
             self.assertEqual(r, d)
 
+    def test_infinite_interval(self):
+        if self.db.server_version < 170000:
+            self.skipTest("infinite intervals need PostgreSQL 17")
+        query = self.db.query
+        for intervalstyle in (
+                'sql_standard', 'postgres', 'postgres_verbose', 'iso_8601'):
+            self.db.set_parameter('intervalstyle', intervalstyle)
+            q = ("select 'infinity'::interval, '-infinity'::interval,"
+                 " array['infinity', '-infinity', '1 day']::interval[]")
+            r = query(q).getresult()[0]
+            self.assertEqual(r[0], timedelta.max)
+            self.assertEqual(r[1], timedelta.min)
+            self.assertEqual(
+                r[2], [timedelta.max, timedelta.min, timedelta(1)])
+        # the extreme values are passed as finite intervals
+        q = "select $1::interval, isfinite($1::interval)::int"
+        for d in timedelta.max, timedelta.min:
+            r = query(q, (d,)).getresult()[0]
+            self.assertEqual(r, (d, 1))
+
     def test_date_and_time_arrays(self):
         dt = (date(2016, 3, 14), time(15, 9, 26))
         q = "select ARRAY[$1::date], ARRAY[$2::time]"
@@ -4017,7 +4578,7 @@ class TestDBClass(unittest.TestCase):
         self.assertIsInstance(r[1], list)
         self.assertEqual(r[1][0], dt[1])
 
-    def test_hstore(self):
+    def require_hstore(self):
         try:
             self.db.query("select 'k=>v'::hstore")
         except pg.DatabaseError:
@@ -4025,14 +4586,42 @@ class TestDBClass(unittest.TestCase):
                 self.db.query("create extension hstore")
             except pg.DatabaseError:
                 self.skipTest("hstore extension not enabled")
+
+    def test_hstore(self):
+        self.require_hstore()
         d = {'k': 'v', 'foo': 'bar', 'baz': 'whatever',
              '1a': 'anything at all', '2=b': 'value = 2', '3>c': 'value > 3',
              '4"c': 'value " 4', "5'c": "value ' 5", 'hello, world': '"hi!"',
-             'None': None, 'NULL': 'NULL', 'empty': ''}
+             'None': None, 'NULL': 'NULL', 'empty': '',
+             'back\\': '\\slash', '\\': '\\\\',
+             'tab\tkey': 'line\nbreak', ' pad ': '\r\f\v',
+             'v\vtab': 'null'}
         q = "select $1::hstore"
         r = self.db.query(q, (pg.Hstore(d),)).getresult()[0][0]
         self.assertIsInstance(r, dict)
         self.assertEqual(r, d)
+        q = "select %s::hstore"
+        r = self.db.query_formatted(
+            q, (pg.Hstore(d),), inline=True).getresult()[0][0]
+        self.assertIsInstance(r, dict)
+        self.assertEqual(r, d)
+
+    def test_insert_get_empty_hstore(self):
+        self.require_hstore()
+        self.create_table(
+            'hstore_test', "n smallint primary key,"
+            " data hstore not null default ''")
+        for n, data in enumerate(({}, pg.Hstore(), '')):
+            r = self.db.insert('hstore_test', n=n, data=data)
+            self.assertEqual(r['data'], {})
+            r = self.db.get('hstore_test', n)
+            self.assertEqual(r['data'], {})
+        r = self.db.update('hstore_test', n=0, data={'k': 'v'})
+        self.assertEqual(r['data'], {'k': 'v'})
+        r = self.db.update('hstore_test', n=0, data={})
+        self.assertEqual(r['data'], {})
+        self.assertRaises(
+            pg.IntegrityError, self.db.insert, 'hstore_test', n=3, data=None)
 
     def test_uuid(self):
         d = UUID('{12345678-1234-5678-1234-567812345678}')
@@ -4040,6 +4629,641 @@ class TestDBClass(unittest.TestCase):
         r = self.db.query(q, (d,)).getresult()[0][0]
         self.assertIsInstance(r, UUID)
         self.assertEqual(r, d)
+
+    def test_insert_get_hstore_array(self):
+        self.require_hstore()
+        self.create_table(
+            'hstore_array_test', 'n smallint primary key, data hstore[]')
+        query = self.db.query
+        q = 'select data::text from hstore_array_test where n=$1'
+        expected = r'{"\"k\"=>\"a b\"","\"x\"=>NULL","",NULL}'
+        data: list = [pg.Hstore({'k': 'a b'}), {'x': None}, {}, None]
+        self.db.insert('hstore_array_test', n=1, data=data)
+        self.assertEqual(query(q, (1,)).getresult()[0][0], expected)
+        r = self.db.get('hstore_array_test', 1)['data']
+        if pg.get_array():
+            self.assertEqual(r, [{'k': 'a b'}, {'x': None}, {}, None])
+        data = [pg.Hstore({'k': 'a b'}), pg.Hstore({'x': None})]
+        expected = r'{"\"k\"=>\"a b\"","\"x\"=>NULL"}'
+        for inline in (False, True):
+            r = self.db.query_formatted(
+                'select %s::hstore[]::text', (data,), inline=inline)
+            self.assertEqual(r.getresult()[0][0], expected)
+
+    def test_insert_get_json_array_with_wrappers(self):
+        self.create_table(
+            'json_array_test', 'n smallint primary key, data json[]')
+        query = self.db.query
+        q = 'select data::text from json_array_test where n=$1'
+        expected = r'{"{\"k\": \"v\"}","{}",0,false,NULL}'
+        data: list = [pg.Json({'k': 'v'}), {}, 0, False, None]
+        self.db.insert('json_array_test', n=1, data=data)
+        self.assertEqual(query(q, (1,)).getresult()[0][0], expected)
+        data = [pg.Json({'k': 'v'}), pg.Json({}), pg.Json(0)]
+        expected = r'{"{\"k\": \"v\"}","{}",0}'
+        for inline in (False, True):
+            r = self.db.query_formatted(
+                'select %s::json[]::text', (data,), inline=inline)
+            self.assertEqual(r.getresult()[0][0], expected)
+
+    def test_insert_get_uuid_array(self):
+        self.create_table(
+            'uuid_array_test', 'n smallint primary key, data uuid[]')
+        query = self.db.query
+        q = 'select data::text from uuid_array_test where n=$1'
+        u = UUID('{12345678-1234-5678-1234-567812345678}')
+        expected = '{12345678-1234-5678-1234-567812345678,NULL}'
+        self.db.insert('uuid_array_test', n=1, data=[u, None])
+        self.assertEqual(query(q, (1,)).getresult()[0][0], expected)
+        r = self.db.get('uuid_array_test', 1)['data']
+        if pg.get_array():
+            self.assertEqual(r, [u, None])
+        for inline in (False, True):
+            r = self.db.query_formatted(
+                'select %s::uuid[]::text', ([u, None],), inline=inline)
+            self.assertEqual(r.getresult()[0][0], expected)
+        r = self.db.query_formatted('select %s::text', (u,), inline=True)
+        self.assertEqual(r.getresult()[0][0], str(u))
+
+    def test_network_types(self):
+        values: list[tuple[Any, str]] = [
+            (IPv4Address('192.168.0.1'), 'inet'),
+            (IPv6Address('2001:db8::1'), 'inet'),
+            (IPv4Interface('192.168.0.1/24'), 'inet'),
+            (IPv6Interface('2001:db8::1/64'), 'inet'),
+            (IPv4Network('192.168.0.0/24'), 'cidr'),
+            (IPv6Network('2001:db8::/32'), 'cidr')]
+        query = self.db.query
+        query_formatted = self.db.query_formatted
+        for value, typ in values:
+            with self.subTest(value=value):
+                text = str(value)
+                r = query(f'select $1::{typ}', (value,)).getresult()[0][0]
+                self.assertEqual(r, text)
+                for inline in (False, True):
+                    r = query_formatted(
+                        f'select %s::{typ}', (value,), inline=inline)
+                    self.assertEqual(r.getresult()[0][0], text)
+                r = query_formatted(
+                    'select %s, pg_typeof(%s)::text', (value, value),
+                    inline=True)
+                self.assertEqual(r.getresult()[0], (text, typ))
+
+    def test_network_type_arrays(self):
+        a = IPv4Address('192.168.0.1')
+        i = IPv6Interface('2001:db8::1/64')
+        n = IPv4Network('192.168.0.0/24')
+        expected = '{192.168.0.1,2001:db8::1/64,192.168.0.0/24,NULL}'
+        for inline in (False, True):
+            r = self.db.query_formatted(
+                'select %s::inet[]::text', ([a, i, n, None],), inline=inline)
+            self.assertEqual(r.getresult()[0][0], expected)
+        r = self.db.query_formatted(
+            'select %s::text, pg_typeof(%s)::text',
+            ([a, i, n, None], [[n, None]]), inline=True)
+        self.assertEqual(r.getresult()[0], (expected, 'cidr[]'))
+        r = self.db.query_formatted(
+            'select %s::text', ((a, n),), inline=True)
+        self.assertEqual(r.getresult()[0][0], '(192.168.0.1,192.168.0.0/24)')
+
+    def test_insert_get_network_types(self):
+        self.create_table(
+            'network_test',
+            'n smallint primary key, i inet, c cidr, ia inet[], ca cidr[]')
+        a = IPv4Address('192.168.0.1')
+        i = IPv6Interface('2001:db8::1/64')
+        n = IPv6Network('2001:db8::/32')
+        r = self.db.insert(
+            'network_test', n=1, i=i, c=n, ia=[a, i, None], ca=[n, None])
+        self.assertEqual(r['i'], '2001:db8::1/64')
+        self.assertEqual(r['c'], '2001:db8::/32')
+        r = self.db.get('network_test', 1)
+        self.assertEqual(r['i'], '2001:db8::1/64')
+        self.assertEqual(r['c'], '2001:db8::/32')
+        if pg.get_array():
+            self.assertEqual(r['ia'], ['192.168.0.1', '2001:db8::1/64', None])
+            self.assertEqual(r['ca'], ['2001:db8::/32', None])
+        r = self.db.update('network_test', n=1, i=a, ia=[n])
+        self.assertEqual(r['i'], '192.168.0.1')
+        r = self.db.query(
+            'select ia::text from network_test where i=$1', (a,))
+        self.assertEqual(r.getresult(), [('{2001:db8::/32}',)])
+
+    def test_network_types_as_ipaddress(self):
+        from pg.cast import cast_cidr, cast_inet
+        query = self.db.query
+        q = ("select '192.168.0.1'::inet, '2001:db8::1/64'::inet,"
+             " '192.168.0.0/24'::cidr,"
+             " array['10.0.0.1'::inet, null], array['2001:db8::/32'::cidr]")
+        r = query(q).getresult()[0]
+        self.assertEqual(r[:3], ('192.168.0.1', '2001:db8::1/64',
+                                 '192.168.0.0/24'))
+        dbtypes = self.db.dbtypes
+        dbtypes.set_typecast('inet', cast_inet)
+        dbtypes.set_typecast('cidr', cast_cidr)
+        self.addCleanup(dbtypes.reset_typecast, ['inet', 'cidr'])
+        r = query(q).getresult()[0]
+        self.assertEqual(r[:3], (
+            IPv4Address('192.168.0.1'), IPv6Interface('2001:db8::1/64'),
+            IPv4Network('192.168.0.0/24')))
+        if pg.get_array():
+            self.assertEqual(r[3:], (
+                [IPv4Address('10.0.0.1'), None],
+                [IPv6Network('2001:db8::/32')]))
+        self.create_table('network_test', 'n smallint primary key,'
+                          ' i inet, c cidr, ia inet[]')
+        a = IPv4Address('192.168.0.1')
+        i = IPv4Interface('192.168.0.1/24')
+        n = IPv6Network('2001:db8::/32')
+        r = self.db.insert('network_test', n=1, i=i, c=n, ia=[a, i])
+        self.assertEqual(r['i'], i)
+        self.assertEqual(r['c'], n)
+        r = self.db.get('network_test', 1)
+        self.assertEqual(r['i'], i)
+        self.assertEqual(r['c'], n)
+        if pg.get_array():
+            self.assertEqual(r['ia'], [a, i])
+        r = query('select network_test from network_test').getresult()[0][0]
+        self.assertEqual(r.i, i)
+        self.assertEqual(r.c, n)
+
+    def test_insert_get_array_of_unknown_type(self):
+        query = self.db.query
+        query("create type test_mood as enum ('sad', 'ok', 'happy')")
+        self.addCleanup(query, 'drop type test_mood')
+        self.create_table('unknown_array_test',
+                          'n smallint primary key, m test_mood[], i inet[]',
+                          temporary=False)
+        r = self.db.get_attnames('unknown_array_test')
+        self.assertEqual(r['m'].simple, 'text[]')
+        self.assertEqual(r['i'].simple, 'text[]')
+        if self.regtypes:
+            self.assertEqual(
+                r, dict(n='smallint', m='test_mood[]', i='inet[]'))
+        else:
+            self.assertEqual(r, dict(n='int', m='text[]', i='text[]'))
+        self.db.insert('unknown_array_test', n=1, m=['sad', None, 'happy'],
+                       i=[IPv4Address('192.168.0.1'), '10.0.0.0/8'])
+        r = query('select m::text, i::text from unknown_array_test')
+        self.assertEqual(r.getresult(), [
+            ('{sad,NULL,happy}', '{192.168.0.1,10.0.0.0/8}')])
+        r = self.db.query_formatted(
+            'select %s::test_mood[]::text', (['ok', 'sad'],), ('_test_mood',))
+        self.assertEqual(r.getresult()[0][0], '{ok,sad}')
+
+    def test_insert_get_record_array(self):
+        query = self.db.query
+        query('create type test_item_type as (n int, s text, a int[])')
+        self.addCleanup(query, 'drop type test_item_type')
+        self.create_table('record_array_test',
+                          'n smallint primary key, data test_item_type[]',
+                          temporary=False)
+        attnames = self.db.get_attnames('record_array_test')
+        typ = attnames['data']
+        self.assertEqual(
+            typ, 'test_item_type[]' if self.regtypes else 'record[]')
+        self.assertEqual(typ.simple, 'record[]')
+        self.assertEqual(typ.category, 'A')
+        self.assertEqual(typ.elem, self.db.dbtypes['test_item_type'].oid)
+        q = 'select data::text from record_array_test where n=$1'
+        expected = r'{"(1,\"a, b\",\"{2,3}\")","(4,,)",NULL}'
+        data: list = [(1, 'a, b', [2, 3]), (4, None, None), None]
+        self.db.insert('record_array_test', n=1, data=data)
+        self.assertEqual(query(q, (1,)).getresult()[0][0], expected)
+        r = self.db.get('record_array_test', 1)['data']
+        if pg.get_array():
+            self.assertEqual(len(r), 3)
+            self.assertEqual(r[0].s, 'a, b')
+            self.assertEqual(r[1].n, 4)
+            self.assertIsNone(r[2])
+        self.assertRaises(TypeError, self.db.insert, 'record_array_test',
+                          n=2, data=[(1, 'a')])
+        for inline in (False, True):
+            r = self.db.query_formatted(
+                'select %s::test_item_type[]::text', (data[:2],),
+                inline=inline)
+            self.assertEqual(
+                r.getresult()[0][0], r'{"(1,\"a, b\",\"{2,3}\")","(4,,)"}')
+
+    def test_db_types_lookup(self):
+        query = self.db.query
+        query('create domain pg_temp."Test $2 Type" as int')
+        dbtypes = self.db.dbtypes
+        int4 = dbtypes[23]
+        self.assertEqual(int4.pgtype, 'int4')
+        for name in ('int4', '"int4"', 'pg_catalog.int4',
+                     'pg_catalog."int4"'):
+            self.assertIs(dbtypes[name], int4, name)
+        typ = dbtypes['Test $2 Type']
+        self.assertEqual(typ.pgtype, 'Test $2 Type')
+        self.assertIs(dbtypes['"Test $2 Type"'], typ)
+        self.assertIs(dbtypes['pg_temp."Test $2 Type"'], typ)
+        self.assertIs(dbtypes['pg_temp.Test $2 Type'], typ)
+        # names can also be passed as raw bytes
+        self.assertIs(dbtypes[b'Test $2 Type'], typ)
+        self.assertIs(dbtypes[b'pg_catalog.int4'], int4)
+        # names are taken literally, they are not SQL type names
+        for name in ('INT4', 'integer', 'int[]', 'pg_catalog.INT4',
+                     'PG_CATALOG.int4', 'pg_catalog.int4[]', 'public.int4'):
+            self.assertIsNone(dbtypes.get(name), name)
+
+    def test_db_types_unknown_types(self):
+        dbtypes = self.db.dbtypes
+        self.assertIsNone(dbtypes.get_attnames('no_such_type'))
+        self.assertIsNone(dbtypes.get_typecast(999_999_999))
+        # values of unknown types are not cast
+        self.assertEqual(dbtypes.typecast('1', 'no_such_type'), '1')
+        self.assertEqual(dbtypes.typecast('1', 999_999_999), '1')
+        self.assertIsNone(dbtypes.typecast(None, 'int4'))
+        self.assertIs(dbtypes.get_typecast(dbtypes['int4']), int)
+
+    def test_db_types_enums_and_ranges_are_text(self):
+        query = self.db.query
+        query("create type pg_temp.test_mood as enum ('sad', 'happy')")
+        dbtypes = self.db.dbtypes
+        self.assertEqual(dbtypes['test_mood'].simple, 'text')
+        self.assertEqual(dbtypes['int4range'].simple, 'text')
+        self.assertEqual(
+            query("select 'happy'::pg_temp.test_mood").singlescalar(),
+            'happy')
+
+    def test_db_types_base_type_named_like_array(self):
+        # creating such a type needs superuser rights, so only pass the
+        # values from the catalog for a base type that is not an array
+        typ = self.db.dbtypes.add(
+            999_999_999, '_test_base', '_test_base', -1, 'b', 'U', ',', 0)
+        self.assertEqual(typ.simple, 'text')
+
+    def test_db_types_composite_type_without_fields(self):
+        query = self.db.query
+        query("create type pg_temp.test_empty as ()")
+        dbtypes = self.db.dbtypes
+        self.assertEqual(dbtypes.get_attnames('test_empty'), {})
+        self.assertIsNone(dbtypes.get_typecast('test_empty'))
+        # a composite type without fields is returned as string
+        self.assertEqual(
+            query("select '()'::pg_temp.test_empty").singlescalar(), '()')
+
+    def test_db_types_failing_lookup_in_transaction(self):
+        query = self.db.query
+        dbtypes = self.db.dbtypes
+        # failing lookups must not abort the current transaction
+        self.db.begin()
+        try:
+            for name in ('pg_temp.int4', 'test_no_such_type',
+                         'pg_catalog.no_such_type', 'no_such_schema.int4',
+                         'a.b.c', 'int[', '"int4', '', "it's", 'a$1',
+                         b'a.b.c', b"it's", 0, 999999999, -1, 2 ** 32,
+                         2 ** 64):
+                self.assertIsNone(dbtypes.get(name), name)
+                self.assertRaises(KeyError, dbtypes.__getitem__, name)
+            for key in None, True, 1.5:
+                self.assertRaises(TypeError, dbtypes.get, key)
+            self.assertEqual(query('select 1').getresult(), [(1,)])
+        finally:
+            self.db.rollback()
+
+    def test_db_types_internal_names_are_literal(self):
+        # the names of the element types of arrays, which are used to look
+        # up typecasts, must be taken literally, not as qualified names
+        self.db.query('create domain pg_temp."pg_catalog.bool" as int')
+        r = self.db.query(
+            'select array[2]::pg_temp."pg_catalog.bool"[]').getresult()[0][0]
+        self.assertEqual(r, [2])  # always cast in Python
+        typ = self.db.dbtypes['"pg_catalog.bool"']
+        self.assertEqual(typ.base.oid, 23)
+        self.assertEqual(self.db.dbtypes.typecast('2', typ), 2)
+        self.assertEqual(self.db.dbtypes.typecast('2', typ.base), 2)
+
+    def test_db_types_outside_search_path(self):
+        # typecasts for composite types, domains and arrays must be created
+        # from the OIDs of the types, not from their names, since the types
+        # may not be in the search path or their names may be ambiguous
+        query = self.db.query
+        dbtypes = self.db.dbtypes
+
+        def get(what):
+            return query(f'select {what}').getresult()[0]
+
+        self.db.begin()
+        try:
+            query('create schema test_types_schema')
+            query('create type test_types_schema.t as (a int, b text)')
+            query('create domain test_types_schema.d as int')
+            query('create type test_types_schema.o'
+                  ' as (n test_types_schema.d, t test_types_schema.t)')
+            query('create table test_types_schema.r'
+                  ' (i int, t test_types_schema.t, ts test_types_schema.t[])')
+            query("insert into test_types_schema.r values"
+                  " (1, (2, 'b'), array[(3, 'c')]::test_types_schema.t[])")
+            r = get("(1, 'a')::test_types_schema.t")[0]
+            self.assertEqual(r, (1, 'a'))
+            self.assertEqual(r._fields, ('a', 'b'))
+            r = get("(4, (1, 'a'))::test_types_schema.o")[0]
+            self.assertEqual(r, (4, (1, 'a')))
+            self.assertEqual(r.t.b, 'a')
+            r = get('* from test_types_schema.r')
+            self.assertEqual(r[:2], (1, (2, 'b')))
+            r = get('r from test_types_schema.r r')[0]
+            self.assertEqual(r[:2], (1, (2, 'b')))
+            self.assertEqual(r.ts, [(3, 'c')])
+            self.assertEqual(
+                get("array[(1, 'a')]::test_types_schema.t[]")[0], [(1, 'a')])
+            self.assertEqual(get('array[3]::test_types_schema.d[]')[0], [3])
+            # a different type with the same name in the search path
+            query('create type pg_temp.t as (x text)')
+            self.assertEqual(get("row('z')::pg_temp.t")[0], ('z',))
+            self.assertEqual(get("(1, 'a')::test_types_schema.t")[0], (1, 'a'))
+            self.assertEqual(get("row('z')::pg_temp.t")[0]._fields, ('x',))
+            self.assertEqual(get(
+                "array[(1, 'a')]::test_types_schema.t[],"
+                " array[row('z')]::pg_temp.t[]"), ([(1, 'a')], [('z',)]))
+            # typecasts set for the name of a type are used for all types
+            # with that name and for fields and elements of that type
+            dbtypes.set_typecast('t', lambda v: f'T{v}')
+            try:
+                self.assertEqual(
+                    get("(4, (1, 'a'))::test_types_schema.o")[0],
+                    (4, 'T(1,a)'))
+                self.assertEqual(get("row('z')::pg_temp.t")[0], 'T(z)')
+            finally:
+                dbtypes.reset_typecast('t')
+            self.assertEqual(
+                get("(4, (1, 'a'))::test_types_schema.o")[0], (4, (1, 'a')))
+            # types without typecast must not be looked up again and again
+            query("create type test_types_schema.e as enum ('x', 'y')")
+            sql = ("select 'x'::test_types_schema.e,"
+                   " array['x', 'y']::test_types_schema.e[]"
+                   " from generate_series(1, 3)")
+            r = query(sql).getresult()
+            self.assertEqual(r[2], ('x', ['x', 'y']))
+            q = query(sql)
+            with patch.object(self.db, 'query', wraps=query) as mock_query:
+                self.assertEqual(q.getresult(), r)
+            mock_query.assert_not_called()
+        finally:
+            self.db.rollback()
+
+    def test_db_types_with_names_of_builtin_types(self):
+        # the built-in default typecasts are only used for base types, not
+        # for other types with the same name in another schema, but the
+        # typecasts set for a type name are used for all types with that name
+        query = self.db.query
+        dbtypes = self.db.dbtypes
+        s = 'test_types_schema'
+
+        def get(what):
+            return query(f'select {what}').getresult()[0]
+
+        self.db.begin()
+        try:
+            query(f'create schema {s}')
+            query(f'create type {s}.date as (a int, b text)')
+            query(f'create type {s}.json as (a int)')
+            query(f'create type {s}.bool as (a int)')
+            query(f'create type {s}.text as (a int)')
+            query(f'create type {s}.record as (a int, d date)')
+            query(f"create type {s}.time as enum ('morning')")
+            query(f'create type {s}.money as range (subtype = int4)')
+            query(f'create domain {s}.interval as int')
+            query(f'create domain {s}.timestamp as date')
+            query(f'create domain {s}.float8 as {s}.date')
+            query(f'create type {s}.o as'
+                  f' (d {s}.date, i {s}.interval, t {s}.time)')
+            r = get(f"'2020-01-02'::date, (1, 'x')::{s}.date")
+            self.assertEqual(r, (date(2020, 1, 2), (1, 'x')))
+            self.assertEqual(r[1]._fields, ('a', 'b'))
+            self.assertEqual(get(f'row(1)::{s}.json')[0], (1,))
+            self.assertEqual(get(f'row(1)::{s}.bool')[0], (1,))
+            self.assertEqual(get(f'row(1)::{s}.text')[0], (1,))
+            self.assertEqual(get(f"(1, '2020-01-02')::{s}.record")[0],
+                             (1, date(2020, 1, 2)))
+            self.assertEqual(get(f"'morning'::{s}.time, '10:00'::time"),
+                             ('morning', time(10)))
+            self.assertEqual(get(f"'[1,5)'::{s}.money")[0], '[1,5)')
+            self.assertEqual(get(f'5::{s}.interval')[0], 5)
+            self.assertEqual(get(f"(1, 'x')::{s}.float8")[0], (1, 'x'))
+            self.assertEqual(get(
+                f"array[(1, 'x')]::{s}.date[], array['morning']::{s}.time[],"
+                f" array[5]::{s}.interval[],"
+                f" array['2020-01-02']::{s}.timestamp[]"),
+                ([(1, 'x')], ['morning'], [5], [date(2020, 1, 2)]))
+            self.assertEqual(get(f"((1, 'x'), 5, 'morning')::{s}.o")[0],
+                             ((1, 'x'), 5, 'morning'))
+            self.assertEqual(dbtypes.typecast('(1,x)', f'{s}.date'), (1, 'x'))
+            self.assertEqual(dbtypes.typecast('2020-01-02', 'date'),
+                             date(2020, 1, 2))
+            # typecasts set for the name apply to all types with that name
+            dbtypes.set_typecast('date', lambda v: f'D{v}')
+            try:
+                self.assertEqual(get(
+                    f"'2020-01-02'::date, (1, 'x')::{s}.date,"
+                    f" array[(1, 'x')]::{s}.date[]"),
+                    ('D2020-01-02', 'D(1,x)', ['D(1,x)']))
+            finally:
+                dbtypes.reset_typecast('date')
+            self.assertEqual(get(f"'2020-01-02'::date, (1, 'x')::{s}.date"),
+                             (date(2020, 1, 2), (1, 'x')))
+            # parameters are adapted according to the type structure
+            query(f'create table {s}.tab (id int primary key, d {s}.date,'
+                  f' ds {s}.date[], t {s}.time, b {s}.json, i {s}.interval[])')
+            attnames = self.db.get_attnames(f'{s}.tab')
+            self.assertEqual({k: v.simple for k, v in attnames.items()}, dict(
+                id='int', d='record', ds='record[]', t='text', b='record',
+                i='int[]'))
+            r = self.db.insert(f'{s}.tab', id=1, d=(1, 'x'), ds=[(2, 'y')],
+                               t='morning', i=[5])
+            self.assertEqual(r, dict(id=1, d=(1, 'x'), ds=[(2, 'y')],
+                                     t='morning', b=None, i=[5]))
+            self.assertEqual(self.db.get(f'{s}.tab', 1), r)
+            self.assertEqual(self.db.get_as_dict(f'{s}.tab')[1][0], (1, 'x'))
+        finally:
+            self.db.rollback()
+
+    def test_db_types_global_typecast_for_names_of_builtin_types(self):
+        # a global typecast set for the name of a built-in type is used
+        # for all types with that name, like in previous versions
+        query = self.db.query
+        cast = pg.get_typecast('uuid')
+        pg.set_typecast('uuid', lambda v: f'U{v}')
+        try:
+            query('create type pg_temp.uuid as (a int)')
+            self.assertEqual(query(
+                "select '12345678-1234-5678-1234-567812345678'"
+                "::pg_catalog.uuid, row(1)::pg_temp.uuid").getresult()[0],
+                ('U12345678-1234-5678-1234-567812345678', 'U(1)'))
+        finally:
+            pg.set_typecast('uuid', cast)
+
+    def test_db_types_global_typecast_for_type_without_typecast(self):
+        # a global typecast set for a type without a typecast must be used
+        # by the connection even after values of that type have been cast
+        query = self.db.query
+        query("create type pg_temp.test_mood as enum ('happy')")
+        sql = ("select 'happy'::pg_temp.test_mood,"
+               " array['happy']::pg_temp.test_mood[]")
+        self.assertEqual(query(sql).getresult()[0], ('happy', ['happy']))
+        pg.set_typecast('test_mood', str.upper)
+        try:
+            self.assertEqual(query(sql).getresult()[0], ('HAPPY', ['HAPPY']))
+        finally:
+            pg.set_typecast('test_mood', None)
+
+    def test_db_types_records_with_invalid_python_names(self):
+        # composite types with names that cannot be used for named tuples
+        query = self.db.query
+        query('create type pg_temp.test_keywords as ("class" int, "_x" int)')
+        query('create type pg_temp."test type" as (a int)')
+        r = query('select (1, 2)::pg_temp.test_keywords').getresult()[0][0]
+        self.assertEqual(r, (1, 2))
+        self.assertEqual(type(r).__name__, 'test_keywords')
+        self.assertEqual(r._fields, ('_0', '_1'))
+        r = query('select row(1)::pg_temp."test type"').getresult()[0][0]
+        self.assertEqual(r, (1,))
+        self.assertEqual(type(r).__name__, 'Record')
+        self.assertEqual(r.a, 1)
+
+    def test_db_types_typecast_with_simple_type(self):
+        # type objects without OID are looked up by name
+        dbtypes = self.db.dbtypes
+        typ = self.db.adapter.simple_type('int4')
+        self.assertIs(dbtypes.get_typecast(typ), int)
+        self.assertEqual(dbtypes.typecast('42', typ), 42)
+
+    def test_db_types_array_of_records(self):
+        # the element type of arrays of anonymous records is a pseudo type
+        r = self.db.query("select array[(1, 'a'), (2, 'b')]").getresult()
+        self.assertEqual(r, [([('1', 'a'), ('2', 'b')],)])
+
+    def test_db_types_global_typecast_for_array_name(self):
+        # a global typecast set for the name of an array type is used
+        query = self.db.query
+        query("create type pg_temp.test_mood as enum ('happy')")
+        pg.set_typecast('_test_mood', str.upper)
+        try:
+            r = query("select array['happy']::pg_temp.test_mood[]")
+            self.assertEqual(r.getresult()[0][0], '{HAPPY}')
+        finally:
+            pg.set_typecast('_test_mood', None)
+
+    def test_db_types_after_reopen_with_existing_connection(self):
+        # the cast hook must be set again when reopening a DB object
+        # that wraps an existing connection after closing it
+        cnx = pg.connect(dbname, dbhost, dbport, user=dbuser, passwd=dbpasswd)
+        try:
+            db = pg.DB(cnx)
+            db.close()
+            db.reopen()
+            self.assertEqual(cnx.get_cast_hook(), db.dbtypes.typecast)
+            db.query('create type pg_temp.test_reopen as (a int)')
+            r = db.query('select row(1)::pg_temp.test_reopen').getresult()
+            self.assertEqual(r, [((1,),)])
+        finally:
+            cnx.close()
+
+    def test_db_types_array_with_other_delimiter(self):
+        # the elements of box arrays are separated by semicolons
+        r = self.db.query("select array['(1,1),(0,0)'::box,"
+                          " '(2,2),(1,1)'::box]").getresult()[0][0]
+        self.assertEqual(r, ['(1,1),(0,0)', '(2,2),(1,1)'])
+
+    def test_db_types_after_altering_composite_type(self):
+        # typecasts for composite types must use the current fields
+        # after flushing the attnames cache or resetting the typecasts
+        query = self.db.query
+        query('create type pg_temp.test_alter as (a int)')
+        sql = 'select row(1, 2)::pg_temp.test_alter'
+        query('alter type pg_temp.test_alter add attribute b int')
+        self.assertEqual(query(sql).getresult()[0][0], (1, 2))
+        query('alter type pg_temp.test_alter add attribute c int')
+        self.db.get_attnames('pg_temp.test_alter', flush=True)
+        sql = 'select row(1, 2, 3)::pg_temp.test_alter'
+        r = query(sql).getresult()[0][0]
+        self.assertEqual(r, (1, 2, 3))
+        self.assertEqual(r._fields, ('a', 'b', 'c'))
+
+    def test_db_types_after_reopen(self):
+        # typecasts bound to the connection must use the new connection
+        query = self.db.query
+        sql = "select row(date '2020-01-02')::pg_temp.test_reopen"
+        query('create type pg_temp.test_reopen as (d date)')
+        self.assertEqual(query(sql).getresult()[0][0], (date(2020, 1, 2),))
+        self.db.reopen()
+        query('create type pg_temp.test_reopen as (d date)')
+        self.assertEqual(query(sql).getresult()[0][0], (date(2020, 1, 2),))
+
+    def test_db_types_typecast_with_qualified_names(self):
+        # names are taken like the parts of table names
+        dbtypes = self.db.dbtypes
+        self.assertIs(dbtypes.get_typecast('pg_catalog.int4'), int)
+        self.assertIs(dbtypes.get_typecast('pg_catalog."int4"'), int)
+        self.assertEqual(dbtypes.typecast('42', 'pg_catalog.int4'), 42)
+        self.db.query('create domain pg_temp."pg_catalog.bool" as int')
+        cast = dbtypes.get_typecast('"pg_catalog.bool"')
+        self.assertIs(cast, int)
+        self.assertEqual(dbtypes.typecast('42', '"pg_catalog.bool"'), 42)
+
+    def test_db_types_with_underscore_names(self):
+        # only array types are cast as arrays, not types whose names only
+        # start with an underscore, and the element types of arrays are
+        # not derived from the names of the array types
+        query = self.db.query
+
+        def get(what):
+            return query(f'select {what}').getresult()[0]
+
+        query('create type pg_temp._q as (u int)')
+        query('create type pg_temp.q as (v int)')  # array type is _q_1
+        self.assertEqual(get('row(1)::pg_temp._q')[0], (1,))
+        r = get('array[row(2)]::pg_temp.q[], array[row(3)]::pg_temp._q[]')
+        self.assertEqual(r, ([(2,)], [(3,)]))
+        self.assertEqual(r[0][0]._fields, ('v',))
+        # these types have element types, but are not cast like arrays
+        self.assertEqual(get("'1 2'::oidvector, 'ab'::name, '(1,2)'::point"),
+                         ('1 2', 'ab', '(1,2)'))
+
+    def test_db_types_typecasts_for_underscore_names(self):
+        # setting or resetting a typecast for a name does not affect the
+        # typecast for the name with an underscore, which can be the name
+        # of an unrelated type, while arrays use the typecast for elements
+        query = self.db.query
+        dbtypes = self.db.dbtypes
+
+        def get(what):
+            return query(f'select {what}').getresult()[0]
+
+        def cast_q(v):
+            return f'q:{v}'
+
+        def cast_uq(v):
+            return f'_q:{v}'
+
+        query('create type pg_temp._q as (u int)')
+        query('create type pg_temp.q as (v int)')  # array type is _q_1
+        sql = 'row(1)::pg_temp._q, array[row(2)]::pg_temp.q[]'
+        dbtypes.set_typecast('_q', cast_uq)
+        dbtypes.set_typecast('q', cast_q)
+        self.assertEqual(get(sql), ('_q:(1)', ['q:(2)']))
+        dbtypes.reset_typecast('q')
+        self.assertEqual(get(sql), ('_q:(1)', [(2,)]))
+        dbtypes.reset_typecast('_q')
+        self.assertEqual(get(sql), ((1,), [(2,)]))
+        # connections keep their cached copies of global typecasts,
+        # so the local typecasts are reset after the global changes
+        pg.set_typecast('_q', cast_uq)
+        try:
+            pg.set_typecast('q', cast_q)
+            try:
+                dbtypes.reset_typecast()
+                self.assertEqual(get(sql), ('_q:(1)', ['q:(2)']))
+            finally:
+                pg.set_typecast('q', None)
+            dbtypes.reset_typecast()
+            self.assertEqual(get(sql), ('_q:(1)', [(2,)]))
+        finally:
+            pg.set_typecast('_q', None)
+        dbtypes.reset_typecast()
+        self.assertEqual(get(sql), ((1,), [(2,)]))
 
     def test_db_types_info(self):
         dbtypes = self.db.dbtypes
@@ -4057,7 +5281,12 @@ class TestDBClass(unittest.TestCase):
         self.assertEqual(typ.category, 'N')
         self.assertEqual(typ.delim, ',')
         self.assertEqual(typ.relid, 0)
+        self.assertEqual(typ.elem, 0)
         self.assertIs(dbtypes[1700], typ)
+        typ = dbtypes['_numeric']
+        self.assertEqual(typ, 'numeric[]' if self.regtypes else 'num[]')
+        self.assertEqual(typ.category, 'A')
+        self.assertEqual(typ.elem, 1700)
         self.assertNotIn('pg_type', dbtypes)
         typ = dbtypes['pg_type']
         self.assertIn('pg_type', dbtypes)
@@ -4094,6 +5323,8 @@ class TestDBClass(unittest.TestCase):
         self.assertIsInstance(dbtypes, dict)
         self.assertNotIn('int4', dbtypes)
         self.assertIs(dbtypes.get_typecast('int4'), int)
+        self.assertEqual(dbtypes.typecast('42', 'int4'), 42)
+        self.assertEqual(dbtypes.typecast('42', dbtypes['int4']), 42)
         dbtypes.set_typecast('int4', float)
         self.assertIs(dbtypes.get_typecast('int4'), float)
         dbtypes.reset_typecast('int4')
@@ -4108,13 +5339,77 @@ class TestDBClass(unittest.TestCase):
         dbtypes.set_typecast('circle', squared_circle)
         self.assertIs(dbtypes.get_typecast('circle'), squared_circle)
         r = self.db.query("select '0,0,1'::circle").getresult()[0][0]
-        self.assertIn('circle', dbtypes)
+        self.assertIn(718, dbtypes)
         self.assertEqual(r, 'Squared Circle: <(0,0),1>')
         self.assertEqual(
             dbtypes.typecast('Impossible', 'circle'),
             'Squared Circle: Impossible')
+        r = self.db.query(
+            "select array['<(0,0),1>'::circle]").getresult()[0][0]
+        if pg.get_array():
+            self.assertEqual(r, ['Squared Circle: <(0,0),1>'])
         dbtypes.reset_typecast('circle')
         self.assertIsNone(dbtypes.get_typecast('circle'))
+        r = self.db.query(
+            "select array['<(0,0),1>'::circle]").getresult()[0][0]
+        if pg.get_array():  # array cast must also be reset
+            self.assertEqual(r, ['<(0,0),1>'])
+
+    def test_db_types_typecast_for_record_fields(self):
+        query = self.db.query
+        query('create type pg_temp.test_rtype as (c circle)')
+        dbtypes = self.db.dbtypes
+        cmd = "select row('<(0,0),1>')::pg_temp.test_rtype"
+        self.assertEqual(query(cmd).getresult()[0][0], ('<(0,0),1>',))
+        # record casts must pick up changed casts for their fields
+        dbtypes.set_typecast('circle', lambda v: f'Circle: {v}')
+        self.assertEqual(query(cmd).getresult()[0][0], ('Circle: <(0,0),1>',))
+        dbtypes.reset_typecast('circle')
+        self.assertEqual(query(cmd).getresult()[0][0], ('<(0,0),1>',))
+        # a cast set for the composite type itself is kept
+        dbtypes.set_typecast('test_rtype', lambda v: f'Record: {v}')
+        dbtypes.set_typecast('circle', lambda v: f'Circle: {v}')
+        self.assertEqual(query(cmd).getresult()[0][0], 'Record: ("<(0,0),1>")')
+        dbtypes.reset_typecast()
+        self.assertEqual(query(cmd).getresult()[0][0], ('<(0,0),1>',))
+
+    def test_db_types_typecast_with_domains(self):
+        query = self.db.query
+        query('create domain pg_temp.test_dint as int')
+        query('create domain pg_temp.test_ddint as pg_temp.test_dint')
+        query('create type pg_temp.test_rtype as'
+              ' (i pg_temp.test_dint, a pg_temp.test_dint[])')
+        dbtypes = self.db.dbtypes
+        self.assertEqual(dbtypes['test_dint'].base.oid, 23)
+        # domains are cast like their base types
+        self.assertIs(dbtypes.get_typecast('test_dint'), int)
+        self.assertIs(dbtypes.get_typecast('test_ddint'), int)
+        self.assertEqual(dbtypes.typecast('42', 'test_dint'), 42)
+        cmd = ("select 1::pg_temp.test_dint, '{2}'::pg_temp.test_dint[],"
+               " row(3, '{4}')::pg_temp.test_rtype")
+        r = query(cmd).getresult()[0]
+        self.assertEqual(r[0], 1)
+        self.assertEqual(r[2], (3, [4]))
+        if pg.get_array():
+            self.assertEqual(r[1], [2])
+        # unless a typecast has been set for the domain, which is used
+        # for elements of arrays and fields of records, but not for
+        # values, since PostgreSQL returns them with the base type
+        dbtypes.set_typecast('test_dint', lambda v: f'<{v}>')
+        self.assertEqual(dbtypes.typecast('42', 'test_dint'), '<42>')
+        self.assertIs(dbtypes.get_typecast('test_ddint'), int)
+        r = query(cmd).getresult()[0]
+        self.assertEqual(r[0], 1)
+        self.assertEqual(r[2][0], '<3>')
+        if pg.get_array():
+            self.assertEqual(r[1], ['<2>'])
+            self.assertEqual(r[2][1], ['<4>'])
+        dbtypes.reset_typecast('test_dint')
+        self.assertIs(dbtypes.get_typecast('test_dint'), int)
+        r = query(cmd).getresult()[0]
+        self.assertEqual(r[2][0], 3)
+        if pg.get_array():
+            self.assertEqual(r[1], [2])
 
     def test_get_set_type_cast(self):
         get_typecast = pg.get_typecast
@@ -4136,7 +5431,8 @@ class TestDBClass(unittest.TestCase):
         self.assertNotIn('circle', dbtypes)
         self.assertIs(get_typecast('circle'), squared_circle)
         r = self.db.query("select '0,0,1'::circle").getresult()[0][0]
-        self.assertIn('circle', dbtypes)
+        self.assertIn(718, dbtypes)  # cached by OID, not by bare name
+        self.assertNotIn('circle', dbtypes)
         self.assertEqual(r, 'Squared Circle: <(0,0),1>')
         set_typecast('circle', cast_circle)
         self.assertIs(get_typecast('circle'), cast_circle)
@@ -4244,6 +5540,18 @@ class TestDBClass(unittest.TestCase):
         r = query("select * from test_table_freeze").getresult()
         self.assertEqual(r, values)
 
+    def test_inserttable_with_keywords(self):
+        values = [(i,) for i in range(1, 4)]
+        self.create_table('test_table_keywords', 'n integer')
+        inserttable = self.db.inserttable
+        self.assertEqual(inserttable(
+            table='test_table_keywords', values=values, columns=['n']), 3)
+        r = self.db.query("select * from test_table_keywords").getresult()
+        self.assertEqual(r, values)
+        # freeze is a keyword-only parameter like in the connection
+        self.assertRaises(TypeError, inserttable,
+                          'test_table_keywords', values, None, True)
+
     def test_inserttable_with_freeze_no_transaction(self):
         # use inserttable() with freeze and table created before transaction
         values = [(i,) for i in range(1, 4)]
@@ -4308,8 +5616,12 @@ class TestDBClassAdapter(unittest.TestCase):
     def test_guess_simple_type(self):
         f = self.adapter.guess_simple_type
         self.assertEqual(f(pg.Bytea(b'test')), 'bytea')
+        self.assertEqual(f(b'test'), 'text')  # raw text
         self.assertEqual(f('string'), 'text')
-        self.assertEqual(f(b'string'), 'text')
+        self.assertEqual(f([pg.Bytea(b'a'), pg.Bytea(b'b')]), 'bytea[]')
+        self.assertEqual(f([[[pg.Bytea(b'abc')]]]), 'bytea[]')
+        self.assertEqual(f([b'a', b'b']), 'text[]')
+        self.assertEqual(f([[[b'abc']]]), 'text[]')
         self.assertEqual(f(True), 'bool')
         self.assertEqual(f(3), 'int')
         self.assertEqual(f(2.75), 'float')
@@ -4321,10 +5633,134 @@ class TestDBClassAdapter(unittest.TestCase):
         self.assertEqual(f([[['abc']]]), 'text[]')
         self.assertEqual(f([False, True]), 'bool[]')
         self.assertEqual(f([[[False]]]), 'bool[]')
-        r = f(('string', True, 3, 2.75, [1], [False]))
+        self.assertEqual(f([pg.Json([1])]), 'json[]')
+        self.assertEqual(f([pg.Hstore({'k': 'v'})]), 'hstore[]')
+        self.assertEqual(f([UUID(int=1)]), 'uuid[]')
+        self.assertEqual(f([(1, 'a')]), 'record[]')
+        r = f(('string', True, 3, 2.75, [1], [False], b'raw',
+               pg.Bytea(b'bin')))
         self.assertEqual(r, 'record')
         self.assertEqual(list(r.attnames.values()), [
-            'text', 'bool', 'int', 'float', 'int[]', 'bool[]'])
+            'text', 'bool', 'int', 'float', 'int[]', 'bool[]', 'text',
+            'bytea'])
+
+    def test_guess_simple_type_of_bytes_subclass(self):
+        class MyBytes(bytes):
+            pass
+
+        class MyBytea(pg.Bytea):
+            pass
+
+        f = self.adapter.guess_simple_type
+        self.assertEqual(f(MyBytes(b'test')), 'text')
+        self.assertEqual(f(MyBytea(b'test')), 'bytea')
+
+    def test_simple_name_of_unknown_python_type(self):
+        class Unknown:
+            pass
+
+        self.assertEqual(self.adapter.get_simple_name(Unknown), 'text')
+
+    def test_guess_simple_type_of_other_subclasses(self):
+        class MyStr(str):
+            pass
+
+        class MyInt(int):
+            pass
+
+        class MyFloat(float):
+            pass
+
+        class MyDecimal(Decimal):
+            pass
+
+        class MyDate(date):
+            pass
+
+        class MyJson(pg.Json):
+            pass
+
+        class MyHstore(pg.Hstore):
+            pass
+
+        class MyUuid(UUID):
+            pass
+
+        f = self.adapter.guess_simple_type
+        for value, simple_type in (
+                (MyStr('test'), 'text'), (MyInt(1), 'int'),
+                (MyFloat(1.5), 'float'), (MyDecimal('1.5'), 'num'),
+                (MyDate(2016, 1, 30), 'date'), (MyJson([1]), 'json'),
+                (MyHstore({'k': 'v'}), 'hstore'),
+                (MyUuid(int=1), 'uuid')):
+            with self.subTest(value=value):
+                self.assertEqual(f(value), simple_type)
+
+    def test_adapt_query_with_invalid_types(self):
+        format_query = self.adapter.format_query
+        with self.assertRaises(ValueError) as cm:
+            format_query('select %s', [1], ['int'], inline=True)
+        self.assertEqual(
+            str(cm.exception), 'Typed parameters must be sent separately')
+        with self.assertRaises(TypeError) as cm_type:
+            format_query('select %(a)s', {'a': 1}, ['int'])
+        self.assertEqual(
+            str(cm_type.exception), 'The values and types do not match')
+        with self.assertRaises(TypeError) as cm_type:
+            format_query('select %s', [1], ['hstore'])
+        self.assertEqual(
+            str(cm_type.exception), 'Hstore parameter 1 has wrong type')
+
+    def test_adapt_query_typed_with_null_values(self):
+        format_query = self.adapter.format_query
+        for typ in 'json', 'hstore', 'uuid':
+            with self.subTest(type=typ):
+                self.assertEqual(
+                    format_query('select %s', [None], [typ]),
+                    ('select $1', [None]))
+
+    def test_adapt_query_typed_bool_array_with_strings(self):
+        self.assertEqual(self.adapter.format_query(
+            'select %s', [['', 'true', 'no']], ['bool[]']),
+            ('select $1', ['{null,t,f}']))
+
+    def test_adapt_query_inline_special_floats(self):
+        self.assertEqual(self.adapter.format_query(
+            'select %s, %s, %s',
+            [float('inf'), float('-inf'), float('nan')], inline=True),
+            ("select 'Infinity', '-Infinity', 'NaN'", []))
+
+    def test_adapt_query_inline_with_pg_repr_returning_tuple(self):
+        class Pair:
+            def __pg_repr__(self) -> tuple:
+                return 1, 'a'
+
+        self.assertEqual(self.adapter.format_query(
+            'select %s', [Pair()], inline=True), ("select (1,'a')", []))
+
+    def test_adapt_query_typed_record_with_empty_raw_bytes(self):
+        db = self.db
+        db.query('create type pg_temp.test_pair as (a text, b int)')
+        typ = db.dbtypes['test_pair']
+        self.assertEqual(db.adapter.format_query(
+            'select %s', [(b'', 1)], [typ]), ('select $1', [b'("",1)']))
+        # a string is passed as the literal of the record
+        self.assertEqual(db.adapter.format_query(
+            'select %s', ['(a,1)'], [typ]), ('select $1', ['(a,1)']))
+
+    def test_adapt_query_typed_uuid_with_empty_string(self):
+        self.assertEqual(self.adapter.format_query(
+            'select %s', [''], ['uuid']), ('select $1', [None]))
+
+    def test_adapt_query_inline_literal(self):
+        self.assertEqual(self.adapter.format_query(
+            'select %s', [pg.Literal('now()')], inline=True),
+            ('select now()', []))
+
+    def test_adapt_query_typed_hstore_with_empty_raw_bytes(self):
+        self.assertEqual(self.adapter.format_query(
+            'select %s', [pg.Hstore({b'': b''})], ['hstore']),
+            ('select $1', [b'""=>""']))
 
     def test_adapt_query_typed_list(self):
         format_query = self.adapter.format_query
@@ -4370,6 +5806,25 @@ class TestDBClassAdapter(unittest.TestCase):
         sql, params = format_query('select %s', values, types)
         self.assertEqual(sql, 'select $1')
         self.assertEqual(params, ['(0,-3.25,"",f,{0},"{\\"\\"}")'])
+
+    def test_adapt_query_typed_list_with_python_types(self):
+        format_query = self.adapter.format_query
+        values: tuple = (3, 7.5, 'hello', True)
+        types: list = [int, float, str, bool]
+        sql, params = format_query("select %s,%s,%s,%s", values, types)
+        self.assertEqual(sql, 'select $1,$2,$3,$4')
+        self.assertEqual(params, [3, 7.5, 'hello', 't'])
+        values = ([1, 2, 3], ['a', 'b', 'c'], [True, False])
+        # builtin generic types
+        types = [list[int], list[str], list[bool]]
+        sql, params = format_query("select %s,%s,%s", values, types)
+        self.assertEqual(sql, 'select $1,$2,$3')
+        self.assertEqual(params, ['{1,2,3}', '{a,b,c}', '{t,f}'])
+        # legacy generic types from the typing module
+        types = [List[int], List[str], List[bool]]  # noqa: UP006
+        sql, params = format_query("select %s,%s,%s", values, types)
+        self.assertEqual(sql, 'select $1,$2,$3')
+        self.assertEqual(params, ['{1,2,3}', '{a,b,c}', '{t,f}'])
 
     def test_adapt_query_typed_list_with_types_as_string(self):
         format_query = self.adapter.format_query
@@ -4431,6 +5886,14 @@ class TestDBClassAdapter(unittest.TestCase):
         self.assertEqual(sql, "select $1")
         self.assertEqual(params, ['one=>"it\'s fine\",two=>2'])
 
+    def test_adapt_query_typed_with_empty_hstore(self):
+        format_query = self.adapter.format_query
+        values: Any = [None, {}, pg.Hstore(), '']
+        types = ('hstore',) * 4
+        sql, params = format_query("select %s,%s,%s,%s", values, types)
+        self.assertEqual(sql, 'select $1,$2,$3,$4')
+        self.assertEqual(params, [None, '', '', ''])
+
     def test_adapt_query_typed_with_uuid(self):
         format_query = self.adapter.format_query
         value: Any = '12345678-1234-5678-1234-567812345678'
@@ -4445,6 +5908,63 @@ class TestDBClassAdapter(unittest.TestCase):
         sql, params = format_query("select %s", (value,))
         self.assertEqual(sql, "select $1")
         self.assertEqual(params, ['12345678-1234-5678-1234-567812345678'])
+
+    def test_adapt_query_untyped_with_network(self):
+        format_query = self.adapter.format_query
+        a = IPv4Address('192.168.0.1')
+        n = IPv6Network('2001:db8::/32')
+        sql, params = format_query("select %s, %s, %s", (a, n, [a, n, None]))
+        self.assertEqual(sql, "select $1, $2, $3")
+        self.assertEqual(params, [a, n, '{192.168.0.1,2001:db8::/32,null}'])
+
+    def test_adapt_query_typed_with_network(self):
+        format_query = self.adapter.format_query
+        a = IPv4Interface('192.168.0.1/24')
+        n = IPv4Network('192.168.0.0/24')
+        sql, params = format_query(
+            "select %s, %s, %s, %s", (a, n, [a, None], [[n]]),
+            ('inet', 'cidr', 'inet[]', '_cidr'))
+        self.assertEqual(sql, "select $1, $2, $3, $4")
+        self.assertEqual(params, [
+            a, n, '{192.168.0.1/24,null}', '{{192.168.0.0/24}}'])
+
+    def test_adapt_query_typed_with_array_type_names(self):
+        format_query = self.adapter.format_query
+        values: Any = [[[1, 2], [3, None]], ['a', 'b c'], [True, None]]
+        sql, params = format_query(
+            "select %s,%s,%s", values, ('int[]', 'text[]', 'bool[][]'))
+        self.assertEqual(sql, 'select $1,$2,$3')
+        self.assertEqual(params, ['{{1,2},{3,null}}', '{a,"b c"}', '{t,null}'])
+        sql, params = format_query(
+            "select %s", ([{'k': 'v'}],), ('hstore[]',))
+        self.assertEqual(params, ['{k=>v}'])
+        sql, params = format_query("select %s", ([(1, 'a')],), ('record[]',))
+        self.assertEqual(params, ['{"(1,a)"}'])
+
+    def test_adapt_query_typed_with_json_array(self):
+        format_query = self.adapter.format_query
+        value: Any = [pg.Json({'k': 'v'}), {}, 0, False, None, '']
+        sql, params = format_query("select %s", (value,), ('_json',))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, [
+            '{"{\\"k\\": \\"v\\"}","{}",0,false,null,null}'])
+
+    def test_adapt_query_typed_with_hstore_array(self):
+        format_query = self.adapter.format_query
+        value: Any = [pg.Hstore({'k': 'a b'}), {'x': None}, {}, None]
+        sql, params = format_query("select %s", (value,), ('_hstore',))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, ['{"k=>\\"a b\\"",x=>NULL,"",null}'])
+
+    def test_adapt_query_typed_with_uuid_array(self):
+        format_query = self.adapter.format_query
+        value: Any = [
+            UUID(int=1), None, '00000000-0000-0000-0000-000000000002']
+        sql, params = format_query("select %s", (value,), ('_uuid',))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, [
+            '{00000000-0000-0000-0000-000000000001,null,'
+            '00000000-0000-0000-0000-000000000002}'])
 
     def test_adapt_query_typed_dict(self):
         format_query = self.adapter.format_query
@@ -4495,6 +6015,41 @@ class TestDBClassAdapter(unittest.TestCase):
         self.assertEqual(sql, 'select $1')
         self.assertEqual(params, ['(0,-3.25,"",f,{0},"{\\"\\"}")'])
 
+    def test_adapt_query_typed_anonymous_record(self):
+        adapter = self.adapter
+        dbtypes = self.db.dbtypes
+        get_simple_name = adapter.get_simple_name
+        self.assertEqual(get_simple_name('record'), 'record')
+        self.assertEqual(get_simple_name('_record'), 'record[]')
+        self.assertEqual(get_simple_name('record[]'), 'record[]')
+        self.assertEqual(dbtypes['record'].simple, 'record')
+        self.assertEqual(dbtypes['_record'].simple, 'record[]')
+        format_query = adapter.format_query
+        value = (1, 'a b', None, [1, 2], True)
+        literal = '(1,a b,,"{1,2}",t)'
+        # the types of the fields are guessed like for untyped tuples
+        self.assertEqual(adapter.adapt(value), literal)
+        for typ in 'record', dbtypes['record']:
+            sql, params = format_query('select %s', (value,), (typ,))
+            self.assertEqual(sql, 'select $1')
+            self.assertEqual(params, [literal])
+        values = [(1, 'a b'), None, ('x',)]
+        literal = '{"(1,a b)",null,(x)}'
+        for typ in '_record', 'record[]', dbtypes['_record']:
+            sql, params = format_query('select %s', (values,), (typ,))
+            self.assertEqual(sql, 'select $1')
+            self.assertEqual(params, [literal])
+        query = self.db.query
+        query('create temporary table test_anonymous_record'
+              ' (i int, t text)')
+        q = self.db.query_formatted(
+            'select %s::test_anonymous_record,'
+            ' %s::test_anonymous_record[]',
+            ((1, 'a b'), [(2, 'c'), (3, None)]), 'record _record')
+        r = q.getresult()[0]
+        self.assertEqual(r[0], (1, 'a b'))
+        self.assertEqual(r[1], [(2, 'c'), (3, None)])
+
     def test_adapt_query_untyped_list(self):
         format_query = self.adapter.format_query
         values: list | tuple = (3, 7.5, 'hello', True)
@@ -4537,6 +6092,185 @@ class TestDBClassAdapter(unittest.TestCase):
         sql, params = format_query("select %s", (value,))
         self.assertEqual(sql, "select $1")
         self.assertEqual(params, ['one=>"it\'s fine\",two=>2'])
+
+    def test_adapt_query_with_bytes_command(self):
+        # this raised a TypeError or a KeyError before
+        format_query = self.adapter.format_query
+        sql, params = format_query(b'select %s, %s', (1, 'a'))
+        self.assertEqual(sql, b'select $1, $2')
+        self.assertEqual(params, [1, 'a'])
+        sql, params = format_query(b'select %s, %s', (1, 'a'), inline=True)
+        self.assertEqual(sql, b"select 1, 'a'")
+        self.assertEqual(params, [])
+        values = {'x': 'a', 'y': [1, 2], 'z': 'unused'}
+        sql, params = format_query(
+            b'select %(x)s, %(y)s', values, {'y': 'int[]'})
+        self.assertEqual(sql, b'select $1, $2')
+        self.assertEqual(params, ['a', '{1,2}'])
+        sql, params = format_query(b'select %(x)s', values, inline=True)
+        self.assertEqual(sql, b"select 'a'")
+        self.assertEqual(params, [])
+        # keys can also be given as bytes
+        sql, params = format_query(b'select %(x)s', {b'x': 'a'})
+        self.assertEqual(sql, b'select $1')
+        self.assertEqual(params, ['a'])
+        self.assertRaises(KeyError, format_query, b'select %(x)s', {'y': 1})
+        r = self.db.query_formatted(
+            b'select %(x)s::text, %(y)s::int[]', values).getresult()
+        self.assertEqual(r, [('a', [1, 2])])
+        r = self.db.query_formatted(
+            b'select %s::text, %s, %s', ('a', b'raw', pg.Bytea(b'bin')),
+            inline=True).getresult()
+        self.assertEqual(r, [('a', 'raw', b'bin')])
+
+    def test_adapt_query_untyped_with_plain_dict(self):
+        format_query = self.adapter.format_query
+        value = {'one': 1}
+        for inline in False, True:
+            for values in ((value,), ([value],), ((1, value),),
+                           ([(1, value)],)):
+                with self.assertRaises(pg.InterfaceError) as cm:
+                    format_query("select %s", values, inline=inline)
+                msg = str(cm.exception)
+                self.assertIn("type <class 'dict'>", msg)
+                self.assertIn('wrap dicts with Json() or Hstore()', msg)
+        self.assertRaises(
+            pg.InterfaceError, self.adapter.guess_simple_type, value)
+        self.assertRaises(pg.InterfaceError, self.adapter.adapt, value)
+        # with a type, plain dicts can be passed
+        sql, params = format_query("select %s", (value,), ('json',))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, ['{"one": 1}'])
+        sql, params = format_query("select %s", (value,), ('hstore',))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, ['one=>1'])
+
+    def test_adapt_query_untyped_with_pg_str_dict(self):
+        class MyDict(dict):
+            def __pg_str__(self, typ: Any) -> str:
+                return 'my dict'
+
+        format_query = self.adapter.format_query
+        sql, params = format_query("select %s", (MyDict(one=1),))
+        self.assertEqual(sql, 'select $1')
+        self.assertEqual(params, ['my dict'])
+
+    def test_adapt_query_untyped_with_arrays(self):
+        format_query = self.adapter.format_query
+        values: Any = [
+            [pg.Json({'k': 'v'}), None], [pg.Hstore({'k': 'v'}), None],
+            [UUID(int=1), None], [(1, 'a b', None), (2, '"', [3, 4])]]
+        sql, params = format_query("select %s,%s,%s,%s", values)
+        self.assertEqual(sql, 'select $1,$2,$3,$4')
+        self.assertEqual(params, [
+            '{"{\\"k\\": \\"v\\"}",null}', '{k=>v,null}',
+            '{00000000-0000-0000-0000-000000000001,null}',
+            '{"(1,a b,)","(2,\\"\\\\\\"\\",\\"{3,4}\\")"}'])
+
+    def test_adapt_query_typed_with_raw_bytes(self):
+        format_query = self.adapter.format_query
+        values: Any = [b'raw'] * 8
+        types = ('text', 'int', 'bool', 'date', 'json', 'hstore', 'uuid',
+                 'int[]')
+        sql, params = format_query(
+            ','.join(['%s'] * 8), values, types)
+        self.assertEqual(sql, ','.join(f'${n}' for n in range(1, 9)))
+        self.assertEqual(params, values)  # raw text is passed unchanged
+        self.assertFalse(any(isinstance(p, pg.Bytea) for p in params))
+        sql, params = format_query('%s', (b'raw',), ('bytea',))
+        self.assertEqual(params, [b'raw'])  # binary data is sent as binary
+        self.assertIsInstance(params[0], pg.Bytea)
+        sql, params = format_query('%s', ([b'raw', b'a b', b'', None, 'x'],),
+                                   ('text[]',))
+        self.assertEqual(params, [b'{raw,"a b","",null,x}'])
+        sql, params = format_query('%s', ([b'1', 2],), ('int[]',))
+        self.assertEqual(params, [b'{1,2}'])
+        sql, params = format_query('%s', ([[b'f', True]],), ('bool[]',))
+        self.assertEqual(params, [b'{{f,t}}'])
+        sql, params = format_query('%s', ([b'"\\', 'x'],), ('text[]',))
+        self.assertEqual(params, [b'{"\\"\\\\",x}'])
+        sql, params = format_query(
+            '%s', ({b'k': b'a b', 'x': None, b'n': b'"'},), ('hstore',))
+        self.assertEqual(params, [b'k=>"a b",x=>NULL,n=>\\"'])
+        sql, params = format_query(
+            '%s', ([{b'k': b'v'}, {'x': 'y'}],), ('hstore[]',))
+        self.assertEqual(params, [b'{k=>v,x=>y}'])
+        sql, params = format_query(
+            '%s', ([pg.Hstore({b'k': b'a,b'})],), ('hstore[]',))
+        self.assertEqual(params, [b'{"k=>\\"a,b\\""}'])
+
+    def test_adapt_query_with_bytea_params(self):
+        format_query = self.adapter.format_query
+        data = b'\0\\\xff'
+        # binary data for bytea parameters is passed as Bytea
+        sql, params = format_query('%s', (data,), ('bytea',))
+        self.assertEqual(sql, '$1')
+        self.assertEqual(params, [data])
+        self.assertIsInstance(params[0], pg.Bytea)
+        # plain bytes without a type are raw text passed unchanged
+        sql, params = format_query('%s', (data,))
+        self.assertEqual(sql, '$1')
+        self.assertIs(params[0], data)
+        value = pg.Bytea(data)
+        sql, params = format_query('%s', (value,))
+        self.assertIs(params[0], value)
+        # Bytea marks binary data also for other types
+        sql, params = format_query('%s', (value,), ('text',))
+        self.assertIs(params[0], value)
+        # text for bytea parameters is still escaped
+        sql, params = format_query('%s', ('ab',), ('bytea',))
+        self.assertEqual(params, ['\\x6162'])
+        # nested binary data is adapted as text
+        sql, params = format_query('%s', ((1, value),))
+        self.assertEqual(params, [b'(1,"\\\\x005cff")'])
+        self.assertNotIsInstance(params[0], pg.Bytea)
+        sql, params = format_query('%s', (value,), inline=True)
+        self.assertEqual(sql, "'\\x005cff'::bytea")
+        self.assertEqual(params, [])
+
+    def test_adapt_query_typed_hstore_with_raw_bytes_as_text(self):
+        format_query = self.adapter.format_query
+        h = pg.Hstore({b'k\xfc': b'v', 'x': 'y z'})
+        # text parameters are passed on and converted by the C extension
+        params = format_query('%s', (h,), ('text',))[1]
+        self.assertEqual(params, [h])
+        # the raw bytes were converted with backslash escapes before
+        params = format_query('%s', ([h, 'a'],), ('text[]',))[1]
+        self.assertEqual(params, [b'{"k\xfc=>v,x=>\\"y z\\"",a}'])
+        params = format_query('%s', ([h],), ('record[]',))[1]
+        self.assertEqual(params, [b'{"k\xfc=>v,x=>\\"y z\\""}'])
+
+    def test_adapt_query_inline_with_raw_bytes(self):
+        format_query = self.adapter.format_query
+        h = pg.Hstore({b'k': b'a b', 'x': "it's"})
+        sql, params = format_query('select %s, %s', (h, 1), inline=True)
+        self.assertEqual(
+            sql, b'select \'k=>"a b",x=>it\'\'s\'::hstore, 1')
+        self.assertEqual(params, [])
+        sql, params = format_query(
+            'select %(h)s, %(x)s', {'h': [h], 'x': 'y'}, inline=True)
+        self.assertEqual(
+            sql, b'select ARRAY[\'k=>"a b",x=>it\'\'s\'::hstore], \'y\'')
+        self.assertEqual(str(h), 'k=>"a b",x=>it\'s')
+        h = pg.Hstore({b'\xfc': b'\xfc'})
+        self.assertEqual(str(h), '\\xfc=>\\xfc')
+
+    def test_adapt_query_untyped_with_bytes(self):
+        format_query = self.adapter.format_query
+        value = b"it's \\ \xff"
+        sql, params = format_query("select %s, %s", (value, [b'a', b'']))
+        self.assertEqual(sql, "select $1, $2")
+        # plain bytes are raw text passed unchanged, also in arrays
+        self.assertEqual(params, [value, b'{a,""}'])
+        self.assertIs(params[0], value)
+        value = pg.Bytea(b"it's \\ \x00\xff")
+        sql, params = format_query(
+            "select %s, %s", (value, [pg.Bytea(b'a'), pg.Bytea(b'')]))
+        self.assertEqual(sql, "select $1, $2")
+        # binary data is sent as binary, arrays of it as escaped text
+        self.assertEqual(params, [value, b'{\\\\x61,\\\\x}'])
+        self.assertIs(params[0], value)
+        self.assertNotIsInstance(params[1], pg.Bytea)
 
     def test_adapt_query_untyped_dict(self):
         format_query = self.adapter.format_query
@@ -4618,6 +6352,66 @@ class TestDBClassAdapter(unittest.TestCase):
             sql, "select 'one=>\"it''s fine\",two=>2'::hstore")
         self.assertEqual(params, [])
 
+    def test_adapt_query_inline_list_with_uuid(self):
+        format_query = self.adapter.format_query
+        value = UUID(int=1)
+        sql, params = format_query(
+            "select %s, %s, %s", (value, [value], (value, 1)), inline=True)
+        u = "'00000000-0000-0000-0000-000000000001'::uuid"
+        self.assertEqual(sql, f"select {u}, ARRAY[{u}], ({u},1)")
+        self.assertEqual(params, [])
+
+    def test_adapt_query_inline_list_with_network(self):
+        format_query = self.adapter.format_query
+        values = (
+            IPv4Address('192.168.0.1'), IPv6Address('2001:db8::1'),
+            IPv4Interface('192.168.0.1/24'), IPv6Interface('2001:db8::1/64'),
+            IPv4Network('192.168.0.0/24'), IPv6Network('2001:db8::/32'))
+        sql, params = format_query(
+            "select %s, %s, %s, %s, %s, %s", values, inline=True)
+        self.assertEqual(
+            sql, "select '192.168.0.1'::inet, '2001:db8::1'::inet,"
+            " '192.168.0.1/24'::inet, '2001:db8::1/64'::inet,"
+            " '192.168.0.0/24'::cidr, '2001:db8::/32'::cidr")
+        self.assertEqual(params, [])
+        a, n = values[0], values[4]
+        sql, params = format_query(
+            "select %s, %s", ([[a, None], [n, a]], (a, 1)), inline=True)
+        self.assertEqual(
+            sql, "select ARRAY[['192.168.0.1'::inet,NULL],"
+            "['192.168.0.0/24'::cidr,'192.168.0.1'::inet]],"
+            " ('192.168.0.1'::inet,1)")
+        self.assertEqual(params, [])
+        # the scope id of an IPv6 address may contain quotes
+        sql, params = format_query(
+            "select %s", (IPv6Address("fe80::1%it's"),), inline=True)
+        self.assertEqual(sql, "select 'fe80::1%it''s'::inet")
+        self.assertEqual(params, [])
+
+    def test_adapt_query_inline_list_with_bytes(self):
+        format_query = self.adapter.format_query
+        value = pg.Bytea(b"it's \\ \x00\xff")
+        sql, params = format_query(
+            "select %s, %s", (value, [pg.Bytea(b'a'), pg.Bytea(b'')]),
+            inline=True)
+        self.assertEqual(
+            sql, "select '\\x69742773205c2000ff'::bytea,"
+            " ARRAY['\\x61'::bytea,'\\x'::bytea]")
+        self.assertEqual(params, [])
+        # the values are returned as bytes, also in untyped contexts
+        self.assertEqual(self.db.query(sql).getresult(),
+                         [(value, [b'a', b''])])
+        # plain bytes are raw text, put into the SQL as untyped literals
+        sql, params = format_query(
+            "select %s, %s", (b"it's", [b'a', b'']), inline=True)
+        self.assertEqual(sql, b"select 'it''s', ARRAY['a','']")
+        self.assertEqual(params, [])
+        self.assertEqual(self.db.query(sql).getresult(),
+                         [("it's", ['a', ''])])
+        # NUL bytes cannot be part of raw text
+        self.assertRaises(
+            ValueError, format_query, "select %s", (b'\x00',), inline=True)
+
     def test_adapt_query_inline_dict(self):
         format_query = self.adapter.format_query
         values: dict = dict(i=3, f=7.5, t='hello', b=True)
@@ -4675,12 +6469,10 @@ class TestSchemas(unittest.TestCase):
     """Test correct handling of schemas (namespaces)."""
 
     cls_set_up = False
-    with_oids = ""
 
     @classmethod
     def setUpClass(cls):
         db = DB()
-        cls.with_oids = "with oids" if db.server_version < 120000 else ""
         query = db.query
         for num_schema in range(5):
             if num_schema:
@@ -4697,9 +6489,9 @@ class TestSchemas(unittest.TestCase):
                 schema = "public"
                 query(f"drop table if exists {schema}.t")
                 query(f"drop table if exists {schema}.t{num_schema}")
-            query(f"create table {schema}.t {cls.with_oids}"
+            query(f"create table {schema}.t"
                   f" as select 1 as n, {num_schema} as d")
-            query(f"create table {schema}.t{num_schema} {cls.with_oids}"
+            query(f"create table {schema}.t{num_schema}"
                   f" as select 1 as n, {num_schema} as d")
         db.close()
         cls.cls_set_up = True
@@ -4738,18 +6530,14 @@ class TestSchemas(unittest.TestCase):
         get_attnames = self.db.get_attnames
         query = self.db.query
         result = {'d': 'int', 'n': 'int'}
-        if self.with_oids:
-            result['oid'] = 'int'
         r = get_attnames("t")
         self.assertEqual(r, result)
         r = get_attnames("s4.t4")
         self.assertEqual(r, result)
         query("drop table if exists s3.t3m")
         self.addCleanup(query, "drop table s3.t3m")
-        query(f"create table s3.t3m {self.with_oids} as select 1 as m")
+        query("create table s3.t3m as select 1 as m")
         result_m = {'m': 'int'}
-        if self.with_oids:
-            result_m['oid'] = 'int'
         r = get_attnames("s3.t3m")
         self.assertEqual(r, result_m)
         query("set search_path to s1,s3")
@@ -4782,26 +6570,78 @@ class TestSchemas(unittest.TestCase):
         self.assertEqual(get("t", 1, 'n')['d'], 1)
         self.assertEqual(get("s4.t4", 1, 'n')['d'], 4)
 
-    def test_munging(self):
+    def test_qualified_names_with_special_characters(self):
+        db = self.db
+        query = db.query
+        query('drop schema if exists "s.5" cascade')
+        query('create schema "s.5"')
+        self.addCleanup(query, 'drop schema "s.5" cascade')
+        tables = {  # table name as passed: as written in SQL
+            's1.User': 's1."User"',
+            's1."my.table"': 's1."my.table"',
+            '"s.5"."q""t"': '"s.5"."q""t"'}
+        for table in tables.values():
+            query(f'create table {table} (n int primary key, d int)')
+            if table.startswith('s1.'):
+                self.addCleanup(query, f'drop table {table}')
+        for name, table in tables.items():
+            with self.subTest(name=name):
+                self.assertEqual(db.pkey(name), 'n')
+                self.assertEqual(
+                    db.get_attnames(name), {'n': 'int', 'd': 'int'})
+                self.assertEqual(db.get_generated(name), set())
+                self.assertTrue(db.has_table_privilege(name, 'insert'))
+                db.insert(name, n=1, d=2)
+                self.assertEqual(db.get(name, 1)['d'], 2)
+                db.update(name, n=1, d=3)
+                db.upsert(name, {'n': 2, 'd': 4})
+                q = f'select n, d from {table} order by n'
+                self.assertEqual(query(q).getresult(), [(1, 3), (2, 4)])
+                self.assertEqual(db.delete(name, n=1), 1)
+                db.truncate(name)
+                self.assertEqual(query(q).getresult(), [])
+        # the names returned by get_tables() can be passed back
+        names = [t for t in db.get_tables() if t in tables.values()]
+        self.assertEqual(sorted(names), sorted(tables.values()))
+        for name in names:
+            self.assertEqual(db.pkey(name), 'n')
+
+    def test_qualified_names_are_not_folded(self):
         get = self.db.get
-        query = self.db.query
-        r = get("t", 1, 'n')
-        if self.with_oids:
-            self.assertIn('oid(t)', r)
-        else:
-            self.assertNotIn('oid(t)', r)
-        query("set search_path to s2")
-        r = get("t2", 1, 'n')
-        if self.with_oids:
-            self.assertIn('oid(t2)', r)
-        else:
-            self.assertNotIn('oid(t2)', r)
-        query("set search_path to s3")
-        r = get("t", 1, 'n')
-        if self.with_oids:
-            self.assertIn('oid(t)', r)
-        else:
-            self.assertNotIn('oid(t)', r)
+        self.assertEqual(get("public.t", 1, 'n')['d'], 0)
+        self.assertEqual(get('"public"."t"', 1, 'n')['d'], 0)
+        self.assertRaises(pg.ProgrammingError, get, "public.T", 1, 'n')
+        self.assertRaises(pg.ProgrammingError, get, "PUBLIC.t", 1, 'n')
+
+    def test_qualified_names_share_cache(self):
+        db = self.db
+        self.assertEqual(db.get_attnames("s1.t1", flush=True),
+                         {'n': 'int', 'd': 'int'})
+        attnames = db._attnames
+        self.assertEqual(len(attnames), 1)
+        for name in '"s1".t1', 's1."t1"', '"s1"."t1"':
+            self.assertIs(db.get_attnames(name), attnames['"s1"."t1"'])
+        self.assertEqual(len(attnames), 1)
+
+    def test_malformed_qualified_names(self):
+        db = self.db
+        for name in 's1.', '.t', 's1..t1', '"s1".""', '"s1', 's1."t1':
+            with self.subTest(name=name):
+                self.assertRaises(ValueError, db.pkey, name)
+                self.assertRaises(ValueError, db.get_attnames, name)
+                self.assertRaises(ValueError, db.get, name, 1)
+                self.assertRaises(ValueError, db.insert, name, n=1)
+                self.assertRaises(ValueError, db.truncate, name)
+        self.assertRaises(TypeError, db.pkey, None)
+        self.assertRaises(TypeError, db.get_attnames, None)
+
+    def test_relation_oid_as_table(self):
+        db = self.db
+        oid = db.query("select 's1.t1'::regclass::oid").singlescalar()
+        self.assertIsInstance(oid, int)
+        self.assertEqual(db.get_attnames(oid), {'n': 'int', 'd': 'int'})
+        self.assertEqual(db.get_generated(oid), set())
+        self.assertRaises(KeyError, db.pkey, oid)  # table has no pkey
 
     def test_query_information_schema(self):
         q = "column_name"
@@ -4816,11 +6656,11 @@ class TestSchemas(unittest.TestCase):
 
 class TestDebug(unittest.TestCase):
     """Test the debug attribute of the DB class."""
- 
+
     def setUp(self):
         self.db = DB()
         self.query = self.db.query
-        self.debug = self.db.debug  # type: ignore
+        self.debug = self.db.debug  # type: ignore[method-assign]
         self.output = StringIO()
         self.stdout, sys.stdout = sys.stdout, self.output
 
@@ -4877,6 +6717,13 @@ class TestDebug(unittest.TestCase):
         self.assertEqual(output, ["select 1", "select 2"])
         self.assertEqual(self.get_output(), "")
 
+    def test_debug_send_query(self):
+        output: list[str] = []
+        self.db.debug = output.append
+        self.db.send_query("select 1").getresult()
+        self.db.send_query("select $1::int", 2).getresult()
+        self.assertEqual(output, ["select 1", "select $1::int\n(2,)"])
+
     def test_debug_multiple_args(self):
         output: list[str] = []
         self.db.debug = output.append
@@ -4890,17 +6737,19 @@ class TestMemoryLeaks(unittest.TestCase):
     """Test that the DB class does not leak memory."""
 
     def get_leaks(self, fut: Callable):
-        ids: set = set()
-        objs: list = []
-        add_ids = ids.update
+        # warm up first, so that objects created only on the first call
+        # (e.g. by a coverage tracer) are not counted as leaks
+        fut()
+        ids: set[int] = set()  # must exist before the snapshot
         gc.collect()
-        objs[:] = gc.get_objects()
-        add_ids(id(obj) for obj in objs)
+        # use no Python function here that runs for the first time
+        ids.update(map(id, gc.get_objects()))
         fut()
         gc.collect()
-        objs[:] = gc.get_objects()
-        objs[:] = [obj for obj in objs if id(obj) not in ids]
-        self.assertEqual(len(objs), 0)
+        # take the snapshot before the comprehension creates its closure
+        objs = gc.get_objects()
+        objs = [obj for obj in objs if id(obj) not in ids]
+        self.assertEqual(objs, [])
 
     def test_leaks_with_close(self):
         def fut():

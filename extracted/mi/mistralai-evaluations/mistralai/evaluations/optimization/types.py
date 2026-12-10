@@ -90,7 +90,7 @@ class MutationRequest:
     objectives: list[dict[str, Any]] = field(default_factory=list)  # what each metric measures (+ target)
     history: list[dict[str, Any]] = field(default_factory=list)  # prior attempts (overrides + score)
     # Free-text user intent for the whole optimization ("the problem to fix"), steering the default
-    # reflective mutator's diagnosis. None when the user didn't state one. See OBS-2103.
+    # reflective mutator's diagnosis. None when the user didn't state one.
     steer: str | None = None
 
 
@@ -218,7 +218,7 @@ class OptimizeContext:
     _prepared_diffs: dict[str, TrialDiff] = field(default_factory=dict, init=False, repr=False)
     # The baseline-to-result patch from ``set_final_diff``; stored on the result's trial at the end.
     final_diff: TrialDiff | None = field(default=None, init=False, repr=False)
-    # Free-text user intent steering the default reflective mutator (see OBS-2103). The algorithm
+    # Free-text user intent steering the default reflective mutator. The algorithm
     # forwards it onto each MutationRequest; a custom mutator may read or ignore it.
     steer: str | None = None
 

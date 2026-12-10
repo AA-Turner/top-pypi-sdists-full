@@ -10,6 +10,8 @@
 #include "_crossing_table_core.h"  // momwire#1860 L5's table (`crossing_table`)
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -778,6 +780,8 @@ void twin_call(const Evaluator &ev, const std::vector<double> &rho_c, const std:
                          active_features().factored_columns);
 }
 
+#include "_crossing_cheb_inline.h"  // `crossing_cheb`'s table (namespace `xcheb`)
+
 // momwire#1860 L5 (`crossing_table`): `_twin_columns`' table, its constants
 // and its cache. The grid is fixed in free-space wavelengths, so its node
 // count does not depend on the deck; a fill takes it when one twin call's own
@@ -1035,6 +1039,15 @@ Features default_requested() {
     // never see it; the executables past its reach (nec42-sinusoidal,
     // nec2c-sinusoidal) withdraw it with the levers
     f.kcl_nullspace = true;
+    // momwire#1860 B1, on by default since 2026-12-08 (momwire#2298): read
+    // by bspline's crossing fill alone (`_bspline_fill_core`), so razor2p's
+    // and the sinusoidal routes never see it
+    f.crossing_above_rule = true;
+    // The crossing table, on by default since 2026-12-09 (Steve,
+    // momwire#1173) under its size scope (`crossing_cheb_in_scope`): read by
+    // the two crossing fills, razor2p's and bs2's; the executables past its
+    // reach (nec42-bs2 and deeper) withdraw it
+    f.crossing_cheb = true;
     return f;
 }
 
@@ -1051,6 +1064,7 @@ bool *feature_slot(Features &f, const std::string &name) {
     if (name == "kcl_nullspace") return &f.kcl_nullspace;
     if (name == "exact_kernel_series") return &f.exact_kernel_series;
     if (name == "crossing_anchors") return &f.crossing_anchors;
+    if (name == "crossing_cheb") return &f.crossing_cheb;
     if (name == "transmitted_anchors") return &f.transmitted_anchors;
     if (name == "pair_reuse") return &f.pair_reuse;
     return nullptr;
@@ -1058,7 +1072,10 @@ bool *feature_slot(Features &f, const std::string &name) {
 }  // namespace
 
 Features &requested_features() { return g_requested; }
-const Features &active_features() { return g_active; }
+// `ActiveFeatures`' set, this thread's alone; null outside one.
+thread_local const Features *t_active = nullptr;
+
+const Features &active_features() { return t_active != nullptr ? *t_active : g_active; }
 
 bool request_feature(const std::string &name, bool stamped) {
     bool *slot = feature_slot(g_requested, name);
@@ -1090,6 +1107,7 @@ std::string requested_stamp() {
     if (f.kcl_nullspace) s += "+kcl_nullspace";
     if (f.exact_kernel_series) s += "+exact_kernel_series";
     if (f.crossing_anchors) s += "+crossing_anchors";
+    if (f.crossing_cheb) s += "+crossing_cheb";
     if (!s.empty() && g_stamp_uncertified) s += " uncertified on this platform";
     return s;
 }
@@ -1139,6 +1157,37 @@ CrossingEndsFirst::CrossingEndsFirst(bool taken_before) : after_main_(g_crossing
 }
 
 CrossingEndsFirst::~CrossingEndsFirst() { g_crossing_taken = g_crossing_taken || after_main_; }
+
+ActiveFeatures::ActiveFeatures(const Features &f) : mine_(f), saved_(t_active) { t_active = &mine_; }
+
+ActiveFeatures::~ActiveFeatures() { t_active = saved_; }
+
+struct SheetScope::Held {
+    std::vector<decltype(g_sheets)::key_type> sheets;
+    std::vector<ConeKey> cones;
+};
+
+SheetScope::SheetScope() : held_(new Held) {
+    std::lock_guard<std::mutex> lock(g_sheet_mutex);
+    for (const auto &kv : g_sheets) held_->sheets.push_back(kv.first);
+    for (const auto &kv : g_cones) held_->cones.push_back(kv.first);
+}
+
+SheetScope::~SheetScope() {
+    std::lock_guard<std::mutex> lock(g_sheet_mutex);
+    for (auto it = g_sheets.begin(); it != g_sheets.end();) {
+        if (std::find(held_->sheets.begin(), held_->sheets.end(), it->first) == held_->sheets.end())
+            it = g_sheets.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = g_cones.begin(); it != g_cones.end();) {
+        if (std::find(held_->cones.begin(), held_->cones.end(), it->first) == held_->cones.end())
+            it = g_cones.erase(it);
+        else
+            ++it;
+    }
+}
 
 Memo::Memo() : cache(new ni_core::ColumnCache(16u << 20)) {}
 
@@ -1226,8 +1275,10 @@ void Memo::insert(const double *row, const Six &v) {
 }
 
 void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int64_t *labels,
-                    const SheetPlan *plan, ni_core::ColumnCache *cache, Six *out) {
+                    const SheetPlan *plan, ni_core::ColumnCache *cache, Six *out, FreshStats *stats) {
     if (m == 0) return;
+    FreshStats own;
+    FreshStats &st = stats != nullptr ? *stats : own;
     // `_sheet_take`: planes, then cones (`_cone_take`), then heights
     std::vector<char> take(m, 0), on_plane(m, 0);
     std::vector<int> cone(m, -1);
@@ -1276,6 +1327,7 @@ void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int
     }
     if (!any) {
         column_twin(ev, rows, m, labels, cache, out);
+        st.exact_rows += static_cast<int64_t>(m);
         return;
     }
     // `_evaluate_with_sheets`: the rest through the twin, alone.
@@ -1293,6 +1345,8 @@ void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int
         column_twin(ev, rest.data(), rest_i.size(), labels ? rest_lab.data() : nullptr, cache, got.data());
         for (size_t j = 0; j < rest_i.size(); j++) out[rest_i[j]] = got[j];
     }
+    st.exact_rows += static_cast<int64_t>(rest_i.size());
+    st.sheet_rows += static_cast<int64_t>(m - rest_i.size());
     // `_serve_from_sheets`: planes, then heights, each grown to this call's
     // farthest row on it.
     std::lock_guard<std::mutex> lock(g_sheet_mutex);
@@ -1320,6 +1374,8 @@ void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int
                     ext = std::max(ext, rows[3 * i + 1]);
             }
             if (idx.empty()) continue;
+            st.sheet_planes++;
+            if (height) st.height_rows += static_cast<int64_t>(idx.size());
             const double depth = height ? plan->depths[k] : -1.0;
             const double s_max = height ? v - ext : ext - v;
             PlaneSheet &sh = plane_sheet(ev.k_p, ev.k_m, v, height, depth);
@@ -1357,6 +1413,8 @@ void evaluate_fresh(const Evaluator &ev, const double *rows, size_t m, const int
                 u_max = std::max(u_max, uu);
             }
             if (idx.empty()) continue;
+            st.sheet_planes++;
+            st.cone_rows += static_cast<int64_t>(idx.size());
             std::vector<cd> vlo;
             ConeSheet &lo = cone_sheet(ev.k_p, ev.k_m, c, c.blo, a, CONE_P);
             lo.cover(u_max, ev.n_threads);
@@ -1596,8 +1654,11 @@ void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const do
     const size_t m = rows.size() / 3;
     if (m == 0) return;
     std::vector<Six> vals(m);
-    evaluate_fresh(ev, rows.data(), m, labels ? lab.data() : nullptr,
-                   memo.have_plan ? &memo.plan : nullptr, memo.cache.get(), vals.data());
+    if (memo.cheb != nullptr)
+        memo.cheb->serve(rows.data(), m, vals.data());
+    else
+        evaluate_fresh(ev, rows.data(), m, labels ? lab.data() : nullptr,
+                       memo.have_plan ? &memo.plan : nullptr, memo.cache.get(), vals.data());
     memo.append_values(vals.data(), m);
 }
 
@@ -1910,9 +1971,16 @@ struct Census {
     std::vector<std::pair<double, double>> heights;
 };
 
-// `_census(sides, height, k_p, k_m, a, skip, recal)`.
+// `_cancel.poll()` where the Python census polls (momwire#2289: the plan is
+// made here for a Python fill, which a cancel must be able to stop).
+void poll(uintptr_t cancel_flag) {
+    if (cancel_flag != 0 && *reinterpret_cast<const volatile int32_t *>(cancel_flag) != 0) throw ni_core::Aborted{};
+}
+
+// `_census(sides, height, k_p, k_m, a, skip, recal)`; `st` counts the rows
+// it guards and declines, as `_SHEET_STATS` does.
 void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, double a,
-            const std::vector<double> &skip, Census &out, bool recal = false) {
+            const std::vector<double> &skip, Census &out, bool recal, PlanStats &st, uintptr_t cancel_flag) {
     struct Per {
         Grouped g;
         std::vector<double> fx;  // (n, 3)
@@ -1923,6 +1991,7 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
     std::vector<Per> per;
     std::map<double, std::array<double, 4>> cand;  // n_rows, n_rho, rho_lb, s_lb
     for (const Side &sd : sides) {
+        poll(cancel_flag);
         std::vector<double> vary, fixed;
         if (height) {
             for (size_t i = 0; i < sd.below.size() / 3; i++)
@@ -2015,7 +2084,11 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
     for (const auto &kv : cand) {
         const double v = kv.first;
         const double n_rows = kv.second[0], n_rho = kv.second[1], rho_lb = kv.second[2], s_lb = kv.second[3];
-        if (std::fabs(v) < SHEET_MIN_DEPTH) continue;
+        poll(cancel_flag);
+        if (std::fabs(v) < SHEET_MIN_DEPTH) {
+            st.guarded_rows += static_cast<int64_t>(n_rows);
+            continue;
+        }
         const double d = std::fabs(v);
         const double n_r = 2 + std::max(0.0, std::ceil(std::log2(std::max(rho_lb, d) / d)));
         const double n_s = std::max(1.0, std::ceil(std::log2(std::max(s_lb, d) / d)));
@@ -2023,8 +2096,10 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
         const double best = recal ? (n_rows - n_rho) * w + n_rho * SHEET_HEIGHT_LONE_WORTH
                                   : n_rows * w + (height ? 0.0 : n_rho);
         if (best < n_r * (height ? 1.0 : n_s) * per_cell * weight ||
-            (!height && best < sheet_nodes_to(k_p, k_m, d, rho_lb, s_lb, -1) * weight))
+            (!height && best < sheet_nodes_to(k_p, k_m, d, rho_lb, s_lb, -1) * weight)) {
+            st.declined_rows += static_cast<int64_t>(n_rows);
             continue;
+        }
         std::vector<Fixed> fixed;
         for (const Per &P : per) {
             const size_t i = static_cast<size_t>(std::lower_bound(P.vals.begin(), P.vals.end(), v) - P.vals.begin());
@@ -2068,7 +2143,10 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
             parts.push_back(std::move(pt));
         }
         const double depth = height ? height_reach(deep) : -1.0;
-        if (!plane_pays(k_p, k_m, d, parts, depth, recal ? SHEET_HEIGHT_LONE_WORTH : -1.0)) continue;
+        if (!plane_pays(k_p, k_m, d, parts, depth, recal ? SHEET_HEIGHT_LONE_WORTH : -1.0)) {
+            st.declined_rows += static_cast<int64_t>(n_rows);
+            continue;
+        }
         if (height)
             out.heights.emplace_back(v, depth);
         else
@@ -2080,7 +2158,7 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
 // `_cone_candidates`, `_cone_fans` and `_ConeIndex` (momwire#2234), step for
 // step.
 std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m, double a,
-                              const std::vector<double> &planes) {
+                              const std::vector<double> &planes, PlanStats &st, uintptr_t cancel_flag) {
     std::vector<Cone> taken;
     if (!use_cone()) return taken;
     struct Per {
@@ -2259,6 +2337,7 @@ std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m
     // `claimed`: the pairs a taken fan holds.
     std::vector<char> claimed(pairs.size(), 0);
     for (const auto &fan : fans) {
+        poll(cancel_flag);
         const double zf = std::get<0>(fan), wlo = std::get<1>(fan), whi = std::get<2>(fan);
         const double d0 = cone_d(zf, a);
         double blo = std::numeric_limits<double>::infinity(), bhi = -blo, u_reach = 0.0;
@@ -2372,7 +2451,10 @@ std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m
             if (dd > 0.25 * u_reach) break;
         }
         d = best_d;
-        if (best_rows < SHEET_MIN_ROWS || best_net < 0.0 || fan_err > CONE_FAN_ERR) continue;
+        if (best_rows < SHEET_MIN_ROWS || best_net < 0.0 || fan_err > CONE_FAN_ERR) {
+            st.cone_declined_rows += static_cast<int64_t>(best_rows);
+            continue;
+        }
         for (size_t k : held) claimed[k] = 1;
         taken.push_back(Cone{zf, blo, bhi, d, zv, p_fan});
     }
@@ -2381,7 +2463,10 @@ std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m
 
 }  // namespace
 
-SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, double wire_radius) {
+SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, double wire_radius, PlanStats *stats,
+                     uintptr_t cancel_flag) {
+    PlanStats own;
+    PlanStats &st = stats != nullptr ? *stats : own;
     std::vector<Side> sides;
     for (const NodePair &np_ : specs) {
         Side sd;
@@ -2398,10 +2483,10 @@ SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, dou
         if (!sd.above.empty() && !sd.below.empty()) sides.push_back(std::move(sd));
     }
     Census planes, heights;
-    census(sides, false, k_p, k_m, wire_radius, {}, planes);
+    census(sides, false, k_p, k_m, wire_radius, {}, planes, false, st, cancel_flag);
     std::vector<double> skip = planes.planes;
     std::sort(skip.begin(), skip.end());
-    std::vector<Cone> cones = cone_census(sides, k_p, k_m, wire_radius, skip);
+    std::vector<Cone> cones = cone_census(sides, k_p, k_m, wire_radius, skip, st, cancel_flag);
     std::vector<double> rep_v, rep_lo, rep_hi;
     const bool recal = active_features().height_sheet_recal;
     if (recal) {
@@ -2415,9 +2500,9 @@ SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, dou
         size_t off = 0;
         for (Side &sd : h_sides)
             for (size_t i = 0; i < sd.above.size() / 3; i++) sd.above[3 * i + 2] = snapped[off++];
-        census(h_sides, true, k_p, k_m, wire_radius, skip, heights, true);
+        census(h_sides, true, k_p, k_m, wire_radius, skip, heights, true, st, cancel_flag);
     } else {
-        census(sides, true, k_p, k_m, wire_radius, skip, heights);
+        census(sides, true, k_p, k_m, wire_radius, skip, heights, false, st, cancel_flag);
     }
     SheetPlan plan;
     plan.planes = planes.planes;
@@ -2438,5 +2523,344 @@ SheetPlan sheet_plan(double k_p, cd k_m, const std::vector<NodePair> &specs, dou
     }
     return plan;
 }
+
+// --------------------------------------------------------------------------
+// `crossing_cheb`'s table (`_crossing_cheb_inline.h`, `CrossingCheb` in the
+// header).
+
+namespace {
+
+struct RowKey {
+    uint64_t a, b, c;
+    bool operator==(const RowKey &o) const { return a == o.a && b == o.b && c == o.c; }
+    bool operator<(const RowKey &o) const { return a != o.a ? a < o.a : b != o.b ? b < o.b : c < o.c; }
+};
+struct RowKeyHash {
+    size_t operator()(const RowKey &k) const {
+        const uint64_t h = (k.a * 0x9E3779B97F4A7C15ull) ^ ((k.b + 0x632BE59BD9B4E019ull) * 0xC2B2AE3D27D4EB4Full) ^
+                           ((k.c + 0x165667B19E3779F9ull) * 0xff51afd7ed558ccdull);
+        return static_cast<size_t>(h ^ (h >> 29));
+    }
+};
+// -0.0 and 0.0 one key, as the memo's.
+RowKey row_key(const double *r) { return RowKey{bits(r[0] + 0.0), bits(r[1] + 0.0), bits(r[2] + 0.0)}; }
+
+std::mutex g_cheb_count_mu;
+CrossingChebCounts g_cheb_counts;
+std::atomic<int> g_cheb_check_per_box{0};
+std::atomic<size_t> g_cheb_max_built{0};  // 0: `xcheb::MAX_BUILT`
+std::atomic<int64_t> g_cheb_min_node_pairs{0};  // 0: the scope (CROSSING_CHEB_MIN_*)
+
+}  // namespace
+
+struct CrossingCheb::Impl {
+    Evaluator ev;
+    xcheb::Table tab;
+    std::unordered_map<RowKey, Six, RowKeyHash> exact;  // the twin's rows
+    int64_t boxes = 0, nodes = 0;
+    bool declined = false;  // a prepare threw Declined: no fill of the table's
+    mutable std::atomic<int64_t> table_rows{0}, exact_rows{0};
+    Impl(const Evaluator &e, const double ext[3]) : ev(e), tab(e.k_p, e.k_m, ext) {}
+
+    // The boxes `need` (ascending, none built) in one twin call, or Declined
+    // past the table's limit.
+    void build(const std::vector<size_t> &need) {
+        const size_t cap = g_cheb_max_built.load() ? g_cheb_max_built.load() : xcheb::MAX_BUILT;
+        if (static_cast<size_t>(boxes) + need.size() > cap) {
+            declined = true;
+            throw Declined("crossing_cheb: the fill's rows need more boxes than a table holds");
+        }
+        if (need.empty()) return;
+        nodes += static_cast<int64_t>(tab.build(ev, need));
+        boxes += static_cast<int64_t>(need.size());
+    }
+
+    // The twin's rows among `cand` ((n, 3), repeats allowed) not yet held,
+    // evaluated and kept: distinct, sorted by their bits, so the column
+    // grouping (and so each value) is the same whatever order they came in.
+    void twin_rows(const std::vector<double> &cand) {
+        std::map<RowKey, size_t> todo;
+        for (size_t i = 0; i < cand.size() / 3; i++) {
+            const RowKey k = row_key(&cand[3 * i]);
+            if (!exact.count(k)) todo.emplace(k, i);
+        }
+        if (exact.size() + todo.size() > xcheb::MAX_TWIN_ROWS) {
+            declined = true;
+            throw Declined("crossing_cheb: the fill hands the column twin more rows than a table holds");
+        }
+        if (todo.empty()) return;
+        std::vector<double> sub;
+        sub.reserve(3 * todo.size());
+        for (const auto &kv : todo) sub.insert(sub.end(), &cand[3 * kv.second], &cand[3 * kv.second] + 3);
+        std::vector<Six> got(todo.size());
+        // `column_twin` without the momwire#1860 L5 table: an exact row.
+        const size_t m = todo.size();
+        std::map<uint64_t, size_t> col_of;
+        std::vector<double> rho_c;
+        std::vector<std::vector<size_t>> mem;
+        for (size_t i = 0; i < m; i++) {
+            auto it = col_of.find(bits(sub[3 * i] + 0.0));
+            if (it == col_of.end()) {
+                it = col_of.emplace(bits(sub[3 * i] + 0.0), rho_c.size()).first;
+                rho_c.push_back(sub[3 * i]);
+                mem.emplace_back();
+            }
+            mem[it->second].push_back(i);
+        }
+        std::vector<std::ptrdiff_t> off(1, 0);
+        std::vector<double> zs, zps;
+        std::vector<size_t> who;
+        for (size_t q = 0; q < rho_c.size(); q++) {
+            for (size_t i : mem[q]) {
+                zs.push_back(sub[3 * i + 1]);
+                zps.push_back(sub[3 * i + 2]);
+                who.push_back(i);
+            }
+            off.push_back(static_cast<std::ptrdiff_t>(zs.size()));
+        }
+        std::vector<cd> f(m * N_KEYS);
+        twin_call(ev, rho_c, off, zs, zps, nullptr, f.data());
+        for (size_t r = 0; r < m; r++)
+            for (int k = 0; k < N_KEYS; k++) got[who[r]][static_cast<size_t>(k)] = f[r * N_KEYS + k];
+        for (size_t i = 0; i < m; i++) exact.emplace(row_key(&sub[3 * i]), got[i]);
+    }
+};
+
+CrossingCheb::CrossingCheb(const Evaluator &ev, double rho_max, double z_max, double d_max) {
+    const double ext[3] = {rho_max, z_max, d_max};
+    p_.reset(new Impl(ev, ext));
+}
+
+CrossingCheb::~CrossingCheb() {
+    std::lock_guard<std::mutex> lock(g_cheb_count_mu);
+    CrossingChebCounts &c = g_cheb_counts;
+    if (!p_->tab.ok() || p_->declined) return;
+    c.fills++;
+    c.boxes += p_->boxes;
+    c.nodes += p_->nodes;
+    c.table_rows += p_->table_rows.load();
+    c.exact_rows += p_->exact_rows.load();
+}
+
+bool CrossingCheb::ok() const { return p_->tab.ok(); }
+
+CrossingCheb::Need CrossingCheb::need() const {
+    Need n;
+    n.box.assign(p_->tab.n_boxes(), 0);
+    return n;
+}
+
+void CrossingCheb::mark(const double *rows, size_t m, Need &n) const {
+    const xcheb::Table &T = p_->tab;
+    for (size_t i = 0; i < m; i++) {
+        const double *r = rows + 3 * i;
+        size_t b;
+        double t[3];
+        if (T.locate(r[0], r[1], -r[2], b, t)) {
+            if (!T.built(b)) n.box[b] = 1;
+        } else if (!p_->exact.count(row_key(r))) {
+            n.exact.insert(n.exact.end(), r, r + 3);
+        }
+    }
+}
+
+void CrossingCheb::merge(Need &into, Need &from) {
+    for (size_t b = 0; b < from.box.size(); b++) into.box[b] |= from.box[b];
+    into.exact.insert(into.exact.end(), from.exact.begin(), from.exact.end());
+    std::vector<double>().swap(from.exact);
+}
+
+void CrossingCheb::prepare(Need &n) {
+    xcheb::Table &T = p_->tab;
+    std::vector<size_t> boxes;
+    for (size_t b = 0; b < n.box.size(); b++)
+        if (n.box[b] && !T.built(b)) boxes.push_back(b);
+    p_->build(boxes);
+    std::fill(n.box.begin(), n.box.end(), 0);
+    p_->twin_rows(n.exact);
+    std::vector<double>().swap(n.exact);
+}
+
+void CrossingCheb::serve(const double *rows, size_t m, Six *out) {
+    if (m == 0) return;
+    const xcheb::Table &T = p_->tab;
+    // Per row its box, or the twin's (TWIN), or a non-finite row (RAW), which
+    // goes to `column_twin` as `evaluate_fresh` would send it, unkept.
+    constexpr size_t TWIN = ~size_t(0), RAW = TWIN - 1;
+    std::vector<size_t> box(m);
+    std::vector<double> tt(3 * m);
+    const std::ptrdiff_t mm = static_cast<std::ptrdiff_t>(m);
+#if defined(_OPENMP)
+    int nt = omp_get_max_threads();
+    if (p_->ev.n_threads > 0) nt = std::min(nt, p_->ev.n_threads);
+    if (m < 4096) nt = 1;
+    #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1)
+#endif
+    for (std::ptrdiff_t ip = 0; ip < mm; ip++) {
+        const size_t i = static_cast<size_t>(ip);
+        const double *r = rows + 3 * i;
+        size_t b = 0;
+        if (!(std::isfinite(r[0]) && std::isfinite(r[1]) && std::isfinite(r[2])))
+            box[i] = RAW;
+        else if (r[1] >= 0.0 && r[2] <= 0.0 && T.locate(r[0], r[1], -r[2], b, &tt[3 * i]))
+            box[i] = b;
+        else
+            box[i] = TWIN;
+    }
+    std::vector<size_t> fresh;
+    std::vector<double> twin, raw;
+    for (size_t i = 0; i < m; i++) {
+        const double *r = rows + 3 * i;
+        if (box[i] == RAW)
+            raw.insert(raw.end(), r, r + 3);
+        else if (box[i] == TWIN)
+            twin.insert(twin.end(), r, r + 3);
+        else if (!T.built(box[i]))
+            fresh.push_back(box[i]);
+    }
+    std::sort(fresh.begin(), fresh.end());
+    fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
+    p_->build(fresh);
+    p_->twin_rows(twin);
+    std::vector<Six> raw_out(raw.size() / 3);
+    if (!raw_out.empty()) column_twin(p_->ev, raw.data(), raw_out.size(), nullptr, nullptr, raw_out.data());
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1)
+#endif
+    for (std::ptrdiff_t ip = 0; ip < mm; ip++) {
+        const size_t i = static_cast<size_t>(ip);
+        const double *r = rows + 3 * i;
+        if (box[i] < RAW) T.lookup(box[i], &tt[3 * i], r[0], r[1], r[2], out[i]);
+    }
+    int64_t from_table = 0;
+    size_t q = 0;
+    for (size_t i = 0; i < m; i++) {
+        if (box[i] < RAW) {
+            from_table++;
+        } else if (box[i] == RAW) {
+            out[i] = raw_out[q++];
+        } else {
+            out[i] = p_->exact.at(row_key(rows + 3 * i));
+        }
+    }
+    p_->table_rows.fetch_add(from_table, std::memory_order_relaxed);
+    p_->exact_rows.fetch_add(static_cast<int64_t>(m) - from_table, std::memory_order_relaxed);
+}
+
+void CrossingCheb::rows(const double *rows, size_t m, Six *out) const {
+    const xcheb::Table &T = p_->tab;
+    int64_t from_table = 0;
+    for (size_t i = 0; i < m; i++) {
+        const double *r = rows + 3 * i;
+        size_t b;
+        double t[3];
+        if (T.locate(r[0], r[1], -r[2], b, t)) {
+            if (!T.built(b)) throw std::logic_error("crossing_cheb: a row read from a box no prepare built");
+            T.lookup(b, t, r[0], r[1], r[2], out[i]);
+            from_table++;
+            continue;
+        }
+        const auto it = p_->exact.find(row_key(r));
+        if (it == p_->exact.end()) throw std::logic_error("crossing_cheb: a twin row no prepare evaluated");
+        out[i] = it->second;
+    }
+    p_->table_rows.fetch_add(from_table, std::memory_order_relaxed);
+    p_->exact_rows.fetch_add(static_cast<int64_t>(m) - from_table, std::memory_order_relaxed);
+}
+
+CrossingCheb::Check CrossingCheb::check(int per_box) {
+    Check out;
+    const xcheb::Table &T = p_->tab;
+    // Fixed interior coordinates, none a Chebyshev-Lobatto node of either
+    // degree: an additive recurrence on the golden ratio's fractional part.
+    std::vector<size_t> built;
+    for (size_t b = 0; b < T.n_boxes(); b++)
+        if (T.built(b)) built.push_back(b);
+    std::vector<double> pts, ts;
+    std::vector<size_t> owner;
+    for (size_t b : built)
+        for (int j = 0; j < per_box; j++) {
+            const double t[3] = {std::fmod(0.1234 + 0.6180339887 * (j + 1), 1.0),
+                                 std::fmod(0.3456 + 0.7548776662 * (j + 1), 1.0),
+                                 std::fmod(0.5678 + 0.5698402910 * (j + 1), 1.0)};
+            double q[3];
+            T.point(b, t, q);
+            // a point the table hands the twin is not the box's to check
+            size_t bb;
+            double tt[3];
+            if (!T.locate(q[0], q[1], q[2], bb, tt) || bb != b) continue;
+            pts.insert(pts.end(), {q[0], q[1], -q[2]});
+            ts.insert(ts.end(), tt, tt + 3);
+            owner.push_back(b);
+        }
+    const size_t m = owner.size();
+    if (!m) return out;
+    std::vector<double> rho_c;
+    std::vector<std::ptrdiff_t> off(1, 0);
+    std::vector<double> zs, zps;
+    for (size_t i = 0; i < m; i++) {
+        rho_c.push_back(pts[3 * i]);
+        zs.push_back(pts[3 * i + 1]);
+        zps.push_back(pts[3 * i + 2]);
+        off.push_back(static_cast<std::ptrdiff_t>(i + 1));
+    }
+    std::vector<cd> f(m * N_KEYS);
+    twin_call(p_->ev, rho_c, off, zs, zps, nullptr, f.data());
+    for (size_t i = 0; i < m; i++) {
+        Six tv;
+        T.lookup(owner[i], &ts[3 * i], pts[3 * i], pts[3 * i + 1], pts[3 * i + 2], tv);
+        double emax = 0.0, dmax = 0.0;
+        for (int k = 0; k < N_KEYS; k++) {
+            emax = std::max(emax, std::abs(f[i * N_KEYS + k]));
+            dmax = std::max(dmax, std::abs(tv[static_cast<size_t>(k)] - f[i * N_KEYS + k]));
+        }
+        const double e = dmax / emax;
+        out.points++;
+        out.over_1e8 += e > 1e-8;
+        if (e > out.worst) {
+            out.worst = e;
+            for (int a = 0; a < 3; a++) out.at[a] = pts[3 * i + a];
+        }
+    }
+    return out;
+}
+
+void CrossingCheb::finish() {
+    const int per_box = g_cheb_check_per_box.load();
+    if (per_box <= 0 || !ok()) return;
+    const Check ch = check(per_box);
+    std::lock_guard<std::mutex> lock(g_cheb_count_mu);
+    g_cheb_counts.check_points += ch.points;
+    g_cheb_counts.check_over_1e8 += ch.over_1e8;
+    g_cheb_counts.check_worst = std::max(g_cheb_counts.check_worst, ch.worst);
+}
+
+int crossing_cheb_set_check(int per_box) { return g_cheb_check_per_box.exchange(per_box); }
+
+size_t crossing_cheb_set_max_built(size_t boxes) { return g_cheb_max_built.exchange(boxes); }
+
+CrossingChebCounts crossing_cheb_counts(bool reset) {
+    std::lock_guard<std::mutex> lock(g_cheb_count_mu);
+    const CrossingChebCounts c = g_cheb_counts;
+    if (reset) g_cheb_counts = CrossingChebCounts{};
+    return c;
+}
+
+void crossing_cheb_declined() {
+    std::lock_guard<std::mutex> lock(g_cheb_count_mu);
+    g_cheb_counts.declined++;
+}
+
+bool crossing_cheb_in_scope(const ChebSize &size) {
+    const int64_t hook = g_cheb_min_node_pairs.load();
+    if (size.node_pairs >= (hook ? hook : CROSSING_CHEB_MIN_NODE_PAIRS) ||
+        size.plane_pairs >= (hook ? hook : CROSSING_CHEB_MIN_PLANE_PAIRS))
+        return true;
+    std::lock_guard<std::mutex> lock(g_cheb_count_mu);
+    g_cheb_counts.small++;
+    return false;
+}
+
+int64_t crossing_cheb_set_min_node_pairs(int64_t pairs) { return g_cheb_min_node_pairs.exchange(pairs); }
 
 }  // namespace ni_eval

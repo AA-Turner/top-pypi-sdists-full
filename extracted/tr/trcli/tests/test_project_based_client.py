@@ -86,6 +86,46 @@ class TestProjectBasedClient:
         )
 
     @pytest.mark.project_based_client
+    @pytest.mark.parametrize(
+        "auto_creation_response, case_matcher, expect_check",
+        [
+            (True, MatchersParser.AUTO, True),
+            (None, MatchersParser.AUTO, True),
+            (False, MatchersParser.AUTO, True),
+            (None, MatchersParser.NAME, False),
+        ],
+        ids=["yes_flag_auto", "no_flag_auto", "no_flag_n_auto", "no_flag_name_matcher"],
+    )
+    def test_resolve_project_checks_automation_id_field(
+        self, auto_creation_response, case_matcher, expect_check, project_based_client_data_provider
+    ):
+        """The automation_id field must always be validated up front with the auto matcher, regardless of
+        auto_creation_response (-y, no flag, -n); it is not gated behind auto_creation_response (TR-22340)."""
+        environment, api_request_handler, project_based_client = project_based_client_data_provider
+        environment.auto_creation_response = auto_creation_response
+        environment.case_matcher = case_matcher
+
+        project_based_client.resolve_project()
+
+        assert api_request_handler.check_automation_id_field.called == expect_check
+
+    @pytest.mark.project_based_client
+    def test_resolve_project_exits_when_automation_id_field_missing_and_no_flag(
+        self, project_based_client_data_provider
+    ):
+        """Without -y/-n the automation_id field must still be validated, and the run must abort if missing."""
+        environment, api_request_handler, project_based_client = project_based_client_data_provider
+        environment.auto_creation_response = None
+        environment.case_matcher = MatchersParser.AUTO
+        api_request_handler.check_automation_id_field.return_value = FAULT_MAPPING["automation_id_unavailable"]
+
+        with pytest.raises(SystemExit) as exception:
+            project_based_client.resolve_project()
+
+        assert exception.value.code == 1
+        environment.elog.assert_called_with(FAULT_MAPPING["automation_id_unavailable"])
+
+    @pytest.mark.project_based_client
     def test_get_suite_id_returns_valid_id(self, project_based_client_data_provider):
         """The purpose of this test is to check that get_suite_id function will
         return suite_id if it exists in TestRail"""

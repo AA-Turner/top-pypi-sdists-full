@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 authors = [
     { name = "Geuthur", email = "devgeuthur@gmail.com" },
 ]
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.12,<3.15"
 classifiers = [
     "Environment :: Web Environment",
     "Framework :: Django",
@@ -22,8 +22,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -35,10 +33,17 @@ dynamic = [
 ]
 dependencies = [
     "aa-memberaudit",
-    "allianceauth>=5.2",
+    "allianceauth>=5.5",
     "allianceauth-app-utils>=1.33",
 ]
+optional-dependencies.tests-allianceauth-development = [
+    "aa-evesde-factory",
+    "allianceauth>=6.0.0a1,<7",
+    "coverage",
+    "factory-boy",
+]
 optional-dependencies.tests-allianceauth-latest = [
+    "aa-evesde-factory",
     "coverage",
     "factory-boy",
 ]

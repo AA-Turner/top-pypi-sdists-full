@@ -75,6 +75,13 @@ class TestSyncNotification(unittest.TestCase):
         self.db = None
         self.assertIs(handler.db, None)
 
+    def test_close_handler_twice(self):
+        handler = self.get_handler()
+        handler.close()
+        handler.close()  # does nothing
+        self.assertIsNone(handler.db)
+        self.db = None
+
     def test_delete_handler(self):
         handler = self.get_handler('test_del')
         self.assertIs(handler.db, self.db)
@@ -97,6 +104,25 @@ class TestSyncNotification(unittest.TestCase):
         handler.unlisten()
         self.db.close()
         self.db = None
+
+    def test_notify_without_listening_or_connection(self):
+        handler = self.get_handler()
+        self.assertIsNone(handler.notify(payload='baz'))  # not listening
+        handler.listen()
+        db = handler.db
+        handler.db = None
+        self.assertIsNone(handler.notify(payload='baz'))  # no connection
+        self.assertIsNone(handler())  # does nothing without connection
+        handler.db = db
+        handler.unlisten()
+
+    def test_notify_with_payload_that_is_not_a_string(self):
+        handler = self.get_handler()
+        handler.listen()
+        handler.notify(payload=42)
+        handler()
+        self.assertEqual(self.payloads, ['42'])
+        handler.unlisten()
 
     def test_notify_with_args_and_payload(self):
         arg_dict = {'foo': 'bar'}
@@ -126,6 +152,35 @@ class TestSyncNotification(unittest.TestCase):
         self.assertEqual(arg_dict['extra'], 'buz')
         self.assertFalse(handler.listening)
         handler.unlisten()
+
+    def test_notify_escapes_payload(self):
+        handler = self.get_handler()
+        handler.listen()
+        payloads = [
+            "it's", 'back\\slash', 'with "double" quotes',
+            "x'; notify test_async_notification, 'injected"]
+        for payload in payloads:
+            handler.notify(payload=payload)
+        handler.notify(payload=b"raw 'bytes'")  # raw text, passed unchanged
+        handler()
+        self.assertFalse(self.timeout)
+        self.assertEqual(self.payloads, [*payloads, "raw 'bytes'"])
+        handler.unlisten()
+
+    def test_notify_escapes_event_names(self):
+        for event in ('Mixed Case', 'with "quotes"', "it's", 'a; b'):
+            handler = self.get_handler(event)
+            self.assertEqual(handler.stop_event, f'stop_{event}')
+            handler.listen()
+            handler.notify(payload='foo')
+            handler()
+            self.assertEqual(self.payloads, ['foo'])
+            self.assertTrue(handler.listening)
+            handler.notify(stop=True, payload='bar')
+            handler()
+            self.assertEqual(self.payloads, ['foo', 'bar'])
+            self.assertFalse(handler.listening)
+            del self.payloads[:]
 
     def test_notify_wrong_event(self):
         handler = self.get_handler('good_event')
@@ -203,21 +258,24 @@ class TestAsyncNotification(unittest.TestCase):
         self.arg_dict = handler.arg_dict
         self.assertEqual(handler.timeout, timeout)
         self.assertFalse(handler.listening)
+        # initialize this before the handler can call the callback
+        self.timeout = False
+        self.received = []
+        self.sent = []
         thread = Thread(target=handler, name='test_notification_thread')
         self.thread = thread
         thread.start()
         self.stopped = timeout == 0
         self.addCleanup(self.stop_handler)
+        # with a short timeout, the handler may have listened and stopped
+        # listening again already, before we can see it listening
         for _n in range(500):
-            if handler.listening:
+            if handler.listening or self.timeout:
                 break
             sleep(0.01)
-        self.assertTrue(handler.listening)
-        if not self.stopped:
+        self.assertTrue(handler.listening or self.timeout)
+        if not self.stopped and not self.timeout:
             self.assertTrue(thread.is_alive())
-        self.timeout = False
-        self.received = []
-        self.sent = []
 
     def stop_handler(self):
         handler = self.handler
@@ -394,7 +452,9 @@ class TestAsyncNotification(unittest.TestCase):
     def test_notify_with_timeout(self):
         # noinspection PyTypeChecker
         self.start_handler(timeout=0.01)
-        sleep(0.02)
+        # the handler stops after the timeout, but may take longer
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
         self.assertTrue(self.timeout)
 
 

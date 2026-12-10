@@ -16,6 +16,8 @@ def _get_kwargs(
     org_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     list_id: UUID | Unset = UNSET,
+    tag: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> dict[str, Any]:
 
@@ -35,6 +37,13 @@ def _get_kwargs(
     if not isinstance(list_id, Unset):
         json_list_id = str(list_id)
     params["list_id"] = json_list_id
+
+    json_tag: str | Unset = UNSET
+    if not isinstance(tag, Unset):
+        json_tag = str(tag)
+    params["tag"] = json_tag
+
+    params["q"] = q
 
     params["limit"] = limit
 
@@ -90,6 +99,8 @@ def sync_detailed(
     org_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     list_id: UUID | Unset = UNSET,
+    tag: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EmailMarketingContactPage | Error]:
     """The organisation's contacts, one keyset page at a time.
@@ -104,6 +115,8 @@ def sync_detailed(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         list_id (UUID | Unset):
+        tag (UUID | Unset):
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -118,6 +131,8 @@ def sync_detailed(
         org_id=org_id,
         after=after,
         list_id=list_id,
+        tag=tag,
+        q=q,
         limit=limit,
     )
 
@@ -134,6 +149,8 @@ def sync(
     org_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     list_id: UUID | Unset = UNSET,
+    tag: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EmailMarketingContactPage | Error | None:
     """The organisation's contacts, one keyset page at a time.
@@ -148,6 +165,8 @@ def sync(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         list_id (UUID | Unset):
+        tag (UUID | Unset):
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -163,6 +182,8 @@ def sync(
         org_id=org_id,
         after=after,
         list_id=list_id,
+        tag=tag,
+        q=q,
         limit=limit,
     ).parsed
 
@@ -173,6 +194,8 @@ async def asyncio_detailed(
     org_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     list_id: UUID | Unset = UNSET,
+    tag: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EmailMarketingContactPage | Error]:
     """The organisation's contacts, one keyset page at a time.
@@ -187,6 +210,8 @@ async def asyncio_detailed(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         list_id (UUID | Unset):
+        tag (UUID | Unset):
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -201,6 +226,8 @@ async def asyncio_detailed(
         org_id=org_id,
         after=after,
         list_id=list_id,
+        tag=tag,
+        q=q,
         limit=limit,
     )
 
@@ -215,6 +242,8 @@ async def asyncio(
     org_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     list_id: UUID | Unset = UNSET,
+    tag: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EmailMarketingContactPage | Error | None:
     """The organisation's contacts, one keyset page at a time.
@@ -229,6 +258,8 @@ async def asyncio(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         list_id (UUID | Unset):
+        tag (UUID | Unset):
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -245,6 +276,8 @@ async def asyncio(
             org_id=org_id,
             after=after,
             list_id=list_id,
+            tag=tag,
+            q=q,
             limit=limit,
         )
     ).parsed

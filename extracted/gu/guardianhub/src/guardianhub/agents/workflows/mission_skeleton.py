@@ -678,10 +678,15 @@ class SpecialistMissionWorkflow:
             workflow.logger.warning(
                 f"🛑 [TACTICAL HALT] Mission Halted: {getattr(audit, 'justification', audit.get('justification', 'Unknown') if isinstance(audit, dict) else 'Unknown')}"
             )
+            audit_error = str(getattr(audit, 'error_message', None)
+                              or (audit.get('error_message') if isinstance(audit, dict) else '') or '')
+            # The audit fails closed when it cannot run (no model answer): still a halt, but not a finding about the
+            # plan, so it is not reported as a violation (10 Dec: three AIOps runs "violated" during a 429 burst)
             return {
                 "status": "HALTED",
                 "mission_id": request.session_id,
-                "reason": "Safety Audit Violation"
+                "reason": ("Safety audit could not run: " + audit_error[len("LLM_AUDIT_FAILURE: "):][:300]
+                           if audit_error.startswith("LLM_AUDIT_FAILURE") else "Safety Audit Violation")
             }
 
         if suggested_bypass:

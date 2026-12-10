@@ -45,6 +45,7 @@ from .big_fix_credential import BigFixCredential
 from .bitdefender_credential import BitdefenderCredential
 from .bmc_helix_credential import BmcHelixCredential
 from .channel_join_behavior import ChannelJoinBehavior
+from .cisco_asa_credential import CiscoAsaCredential
 from .cisco_fmc_credential import CiscoFmcCredential
 from .claroty_apiurl import ClarotyApiurl
 from .claroty_credential import ClarotyCredential
@@ -1024,6 +1025,7 @@ class ProviderConfig_EdrEsetConnect(UncheckedBaseModel):
     type: typing.Literal["edr_eset_connect"] = "edr_eset_connect"
     credential: EsetCredential
     region: ApiRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -1159,6 +1161,7 @@ class ProviderConfig_EmailsecurityDefenderForOffice(UncheckedBaseModel):
     credential: DefenderCredential
     region: typing.Optional[MicrosoftDefenderRegion] = None
     tenant_id: str
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -1719,6 +1722,21 @@ class ProviderConfig_NetworksecurityAzure(UncheckedBaseModel):
     subscription_id: str
     tenant_id: str
     traffic_log_configuration_ids: typing.Optional[typing.List[str]] = None
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
+class ProviderConfig_NetworksecurityCiscoAsa(UncheckedBaseModel):
+    type: typing.Literal["networksecurity_cisco_asa"] = "networksecurity_cisco_asa"
+    credential: CiscoAsaCredential
+    tls_verification: typing.Optional[TlsVerification] = None
+    url: str
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -3299,6 +3317,7 @@ ProviderConfig = typing_extensions.Annotated[
         ProviderConfig_IncidentresponsePagerduty,
         ProviderConfig_NetworksecurityAws,
         ProviderConfig_NetworksecurityAzure,
+        ProviderConfig_NetworksecurityCiscoAsa,
         ProviderConfig_NetworksecurityCiscoFmc,
         ProviderConfig_NetworksecurityGoogle,
         ProviderConfig_NotificationsJira,

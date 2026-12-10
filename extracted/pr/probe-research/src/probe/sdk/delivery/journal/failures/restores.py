@@ -44,6 +44,8 @@ RESTORED_KEY = "restored_at"
 RESTORE_DONE = ".restore-done"
 #: Files looked at per hold of the append lock: a writer's append waits for one batch at most.
 _RESTORE_BATCH = 500
+#: The suffix of a set-aside write's new copy while `_put_back` queues it (`_get_putting_back_path`).
+_PUTTING_BACK = ".putting-back"
 
 
 class KeptAside(StrEnum):
@@ -222,21 +224,97 @@ def _why_kept(root: "Journal", op: dict) -> KeptAside | None:
     return None
 
 
-def _put_back(root: "Journal", path: Path, op: dict) -> bool:
-    """Move the set-aside file into ``root``'s ``ops/`` under its own name (one rename: a crash
-    leaves it in one place, never two), then stamp it `RESTORED_KEY` and keep its mtime. The
-    transient budget's clock restarts, as `probe outbox retry` does: ten days old, one 503
-    would dead-letter it. A name ``ops/`` already holds is left alone."""
+def _put_back(root: "Journal", path: Path, op: dict, queues: dict) -> bool:
+    """Queue the set-aside file again in ``root``'s ``ops/`` under its own name, stamped `RESTORED_KEY`, its mtime
+    kept. The transient budget's clock restarts, as `probe outbox retry` does: ten days old, one 503 would
+    dead-letter it. So do its 7 days of automatic retries (`FIRST_REFUSED_KEY`). A name ``ops/`` already holds is
+    left alone. Queued again it is not settled, so first the credit its set-aside gave is taken back from the queue
+    its mark names (`SETTLED_KEY`; ``queues``: the outbox's by mark); then the write as it goes back is written beside
+    it (`_get_putting_back_path`), the set-aside file goes, and one move queues the new one: nothing is written in ``ops/``,
+    which the drain reads. Stamped where it lay instead, a crash before the move left it aside as restored before, so
+    never sent. A take-back that cannot be made leaves it aside (OSError); a failure before the set-aside file goes
+    gives the credit back; after, the next pass finishes the move (`_finish_put_backs`). Every crash under-counts."""
     target = root.ops_dir / path.name
     if target.exists():
         return False
-    st = path.stat()
-    os.replace(path, target)
-    op[RESTORED_KEY] = now_iso()
-    op.pop("first_failed_at", None)
-    write_text_atomic(target, json.dumps(op, indent=2) + "\n", mode=0o600, sync=SYNC_FILE)
-    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+    if not root._change_settled_locked(op, queues, -1):
+        raise OSError("its settled count could not be taken back")
+    staged = _get_putting_back_path(path)
+    try:
+        st = path.stat()
+        queued = {key: value for key, value in op.items() if key not in (SETTLED_KEY, "first_failed_at", FIRST_REFUSED_KEY)}
+        queued[RESTORED_KEY] = now_iso()
+        write_text_atomic(staged, json.dumps(queued, indent=2) + "\n", mode=0o600, sync=SYNC_FILE)
+        os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
+        fsync_directory(path.parent)  # on disk before the set-aside file goes: from here one of the two is the write
+        path.unlink()
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        root._change_settled_locked(op, queues, 1)
+        raise
+    try:
+        os.replace(staged, target)
+    except OSError:
+        _set_aside_again(root, path, staged, op, st, queues)
+        raise
     return True
+
+
+def _set_aside_again(root: "Journal", path: Path, staged: Path, op: dict, st: os.stat_result, queues: dict) -> None:
+    """A put-back whose move failed (an error, not a kill): the set-aside file as it was, its copy gone, then its credit
+    back. Stopped part-way, the copy stays for `_finish_put_backs`, its credit taken back: as one killed there."""
+    try:
+        write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600, sync=SYNC_FILE)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        staged.unlink()
+        fsync_directory(path.parent)
+    except OSError:
+        return
+    root._change_settled_locked(op, queues, 1)
+
+
+def _get_putting_back_path(path: Path) -> Path:
+    """Where `_put_back` writes the set-aside ``path`` as it goes back: beside it, a dot name nothing else lists."""
+    return path.with_name(f".{path.name}{_PUTTING_BACK}")
+
+
+def _is_put_back_copy(name: str) -> bool:
+    return name.startswith(".") and name.endswith(_PUTTING_BACK)
+
+
+def _finish_put_backs(root: "Journal", source: Path, counts: RestoreCounts) -> list[tuple[str, dict]]:
+    """Finish each put-back a crash stopped (`_put_back`): its new copy moved into ``ops/`` and its set-aside file,
+    if still there, removed (its credit was taken back before the copy was written). One whose name ``ops/`` holds
+    already is dropped when that is the same write. One that cannot be finished now counts in ``counts.unmoved``, so
+    the restore is not done. Under the append lock. Returns (file name, op) of each it queued."""
+    try:
+        names = sorted(n for n in os.listdir(source) if _is_put_back_copy(n))
+    except OSError:
+        counts.unmoved += 1
+        return []
+    queued: list[tuple[str, dict]] = []
+    for name in names:
+        staged = source / name
+        original = source / name[1 : -len(_PUTTING_BACK)]
+        target = root.ops_dir / original.name
+        try:
+            op = json.loads(staged.read_text())
+            if not isinstance(op, dict):
+                continue
+            if target.exists():
+                if json.loads(target.read_text()).get("op_id") == op.get("op_id"):
+                    staged.unlink()  # moved already; only the copy's old name survived
+                continue
+            original.unlink(missing_ok=True)
+            fsync_directory(source)
+            os.replace(staged, target)
+        except OSError:
+            counts.unmoved += 1  # the next pass looks again
+            continue
+        except (ValueError, AttributeError):
+            continue  # not a copy `_put_back` wrote whole: nothing to send
+        queued.append((original.name, op))
+    return queued
 
 
 def restore_set_aside(root: "Journal") -> RestoreCounts:
@@ -248,12 +326,13 @@ def restore_set_aside(root: "Journal") -> RestoreCounts:
     counts = RestoreCounts()
     source = root.dir / "discarded"
     try:
-        names = sorted(n for n in os.listdir(source) if n.endswith(".json"))
+        listed = os.listdir(source)
     except (FileNotFoundError, PermissionError):
         return counts
     except OSError:
         counts.unmoved += 1  # cannot look now (an I/O error): not done
         return counts
+    names = sorted(n for n in listed if n.endswith(".json"))
     # This incident's files, found outside every lock: on any other machine nothing is locked.
     found: list[tuple[str, dict]] = []
     for name in names:
@@ -264,13 +343,20 @@ def restore_set_aside(root: "Journal") -> RestoreCounts:
             continue
         if op is not None:
             found.append((name, op))
-    if not found:
+    if not found and not any(_is_put_back_copy(n) for n in listed):  # a stopped put-back is finished even when alone
         return counts
     # One write refused for scope keeps every write of the credential (`adoption_account`), so
     # with one among them, none goes back.
     scoped = any(op_refusal(op) == Refusal.SCOPE for _name, op in found)
     root._ensure()
     known: dict = {}
+    queues = {queue.get_settled_mark(): queue for queue in root.namespaces()}
+    producer_ids: set[str] = set()
+    with file_lock(root.append_lock):
+        for name, op in _finish_put_backs(root, source, counts):
+            counts.add(op)
+            known[name] = _meta_of(op)
+        fsync_directory(root.ops_dir)
     for start in range(0, len(found), _RESTORE_BATCH):
         moved = 0
         with file_lock(root.append_lock):
@@ -288,11 +374,13 @@ def restore_set_aside(root: "Journal") -> RestoreCounts:
                     counts.keep(op, why)
                     continue
                 try:
-                    if not _put_back(root, path, op):
-                        continue  # its name is queued already: that copy goes
+                    if not _put_back(root, path, op, queues):
+                        continue  # its name is queued already (that copy goes), or its credit is not taken back yet
                 except OSError:
-                    counts.unmoved += 1  # stays aside (or queued unstamped): the next pass looks again
+                    counts.unmoved += 1  # stays aside: the next pass looks again
                     continue
+                if isinstance(op.get("producer_id"), str):
+                    producer_ids.add(op["producer_id"])
                 counts.add(op)
                 known[name] = _meta_of(op)
                 moved += 1
@@ -302,6 +390,9 @@ def restore_set_aside(root: "Journal") -> RestoreCounts:
     if counts.writes:
         with file_lock(root.append_lock):
             root._write_status_locked(known=known)
+        for queue in queues.values():  # a credit given unmarked (CLI 0.832-0.838), or a lost mark, mended
+            with file_lock(queue.append_lock):
+                queue.clamp_settled_locked(producer_ids)
     return counts
 
 
@@ -347,29 +438,36 @@ def put_back_restored(root: "Journal", counts: RestoreCounts) -> int:
         if not _take_drain_lock(handle, wait_for_lock=True, timeout=30.0):
             return 0
         target = root.dir / "discarded"
-        moved = 0
+        moved: list[dict] = []
+        credited: list[dict] = []
         with file_lock(root.append_lock):
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
             for path, op in _restored_ops(root):
                 try:
-                    os.replace(path, target / path.name)
+                    marked = root._move_settled_locked(path, target / path.name)
                 except FileNotFoundError:
                     continue
                 root._scan_forget(path.name)
                 counts.refused += 1
                 counts.base_urls.add(op_base_url(op))
-                moved += 1
+                moved.append(op)
+                if marked is not None:
+                    credited.append(marked)
             if moved:
                 fsync_directory(target)
                 fsync_directory(root.ops_dir)
+            root._count_settled_undelivered_locked(credited)  # once the moves are on disk, before a status write fails
+            if moved:
                 root._write_status_locked()
-        return moved
+        return len(moved)
     finally:
         try:
             oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
         finally:
             handle.close()
 
+from probe.sdk.delivery.journal.producers import SETTLED_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.auto_retries import FIRST_REFUSED_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _is_multipart, _meta_of, op_base_url, op_day  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.adoption import Refusal, adopted_route_refuses, op_refusal, op_shows_dead_credential  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import CredentialSource, op_credential  # noqa: E402 -- pieces need each other; the front door loads this one first

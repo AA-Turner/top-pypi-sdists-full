@@ -37,12 +37,17 @@ from sqlbuild.executor.run._helpers.execution.results import (
     with_waiting_on_empty_inputs_warning as with_waiting_on_empty_inputs_warning,
 )
 from sqlbuild.executor.run._helpers.execution.schema import inspect_runtime_relation_schema
-from sqlbuild.executor.run._helpers.execution.staging import create_staging_relation
+from sqlbuild.executor.run._helpers.execution.staging import (
+    create_staging_relation,
+    finish_staging,
+)
 from sqlbuild.executor.run._helpers.execution.table_config import model_table_config
 from sqlbuild.executor.run._helpers.execution.table_targets import resolve_table_targets
+from sqlbuild.executor.run._helpers.materializations.comments import write_model_comments
 from sqlbuild.executor.run._helpers.materializations.custom import (
     execute_custom_entry as execute_custom_entry,
 )
+from sqlbuild.executor.run._helpers.materializations.declared_keys import apply_model_declared_keys
 from sqlbuild.executor.run._helpers.materializations.dynamic import (
     execute_dynamic_entry as execute_dynamic_entry,
 )
@@ -69,7 +74,6 @@ from sqlbuild.executor.run._helpers.validation.contracts import (
     declared_order_sql,
     validate_runtime_contract,
 )
-from sqlbuild.executor.run._helpers.validation.type_enforcement import enforce_types_staged
 from sqlbuild.executor.run.models import (
     FinalAuditRun,
     HookExecutionResult,
@@ -230,7 +234,6 @@ def _staged_lifecycle(
     warnings: list[str] = state.warnings
     audit_results: list[AuditExecutionResult] = state.audit_results
     statement_recorder: StatementRecorder = state.statement_recorder
-    hook_results: list[HookExecutionResult] = state.hook_results
     try:
         with diagnostics_context(
             sqlbuild_phase="materialize", sqlbuild_action_name="create_staging"
@@ -250,39 +253,14 @@ def _staged_lifecycle(
             warnings=warnings,
             audit_results=audit_results,
             statement_recorder=statement_recorder,
-            hook_results=hook_results,
+            hook_results=state.hook_results,
         )
 
-    if entry.type_enforcement and declared_columns:
-        try:
-            with diagnostics_context(
-                sqlbuild_phase="type_enforcement", sqlbuild_action_name="rebuild_staging"
-            ):
-                enforce_types_staged(
-                    adapter=adapter,
-                    connection=connection,
-                    staging_qualified=staging_qualified,
-                    staging_database=targets.target_database,
-                    staging_schema=targets.target_schema,
-                    staging_table=targets.staging_table,
-                    declared_columns=declared_columns,
-                    table_config={
-                        "table_type": entry.table_type,
-                        "physical_storage": entry.physical_storage,
-                        "change_tracking": bool(entry.dynamic_readers),
-                    },
-                    statement_recorder=statement_recorder,
-                )
-        except Exception as exc:
-            return build_failed_result(
-                entry=entry,
-                phase=ExecutionPhase.TYPE_ENFORCEMENT,
-                error=exc,
-                staging_relation=staging_qualified,
-                warnings=warnings,
-                audit_results=audit_results,
-                statement_recorder=statement_recorder,
-            )
+    staging_failure: ModelExecutionResult | None = finish_staging(
+        context=context, targets=targets, state=state, declared_columns=declared_columns
+    )
+    if staging_failure is not None:
+        return staging_failure
 
     try:
         with diagnostics_context(
@@ -314,7 +292,7 @@ def _staged_lifecycle(
             warnings=warnings,
             audit_results=audit_results,
             statement_recorder=statement_recorder,
-            hook_results=hook_results,
+            hook_results=state.hook_results,
         )
 
     if (
@@ -373,11 +351,19 @@ def _staged_lifecycle(
             statement_recorder=statement_recorder,
         )
 
+    warnings.extend(
+        apply_model_declared_keys(
+            context=context,
+            relation=target_qualified,
+            audited_before_visible=True,
+            statement_recorder=statement_recorder,
+        )
+    )
     post_hook_outcome: PostHookPhaseOutcome = run_post_hook_phase(
         context=context,
         warnings=warnings,
         audit_results=audit_results,
-        hook_results=hook_results,
+        hook_results=state.hook_results,
         statement_recorder=statement_recorder,
         promoted_relation=target_qualified,
     )
@@ -389,7 +375,7 @@ def _staged_lifecycle(
             warnings=warnings,
             audit_results=audit_results,
             statement_recorder=statement_recorder,
-            hook_results=hook_results,
+            hook_results=state.hook_results,
             promoted_relation=target_qualified,
         )
 
@@ -445,6 +431,13 @@ def _immediate_lifecycle(
                 config=model_table_config(entry),
                 statement_recorder=statement_recorder,
             )
+        write_model_comments(
+            context=context,
+            name=targets.target_table,
+            is_view=False,
+            created=True,
+            statement_recorder=statement_recorder,
+        )
     except Exception as exc:
         return build_failed_result(
             entry=entry,
@@ -490,6 +483,14 @@ def _immediate_lifecycle(
             hook_results=hook_results,
         )
 
+    warnings.extend(
+        apply_model_declared_keys(
+            context=context,
+            relation=target_qualified,
+            audited_before_visible=False,
+            statement_recorder=statement_recorder,
+        )
+    )
     post_hook_outcome: PostHookPhaseOutcome = run_post_hook_phase(
         context=context,
         warnings=warnings,

@@ -801,14 +801,14 @@ class CiConfiguration(
     @jsii.member(jsii_name="variables")
     def variables(
         self,
-    ) -> typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, "VariableConfig"]]:
+    ) -> typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str, "VariableConfig"]]:
         '''(experimental) Global variables that are passed to jobs.
 
         If the job already has that variable defined, the job-level variable takes precedence.
 
         :stability: experimental
         '''
-        return typing.cast(typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number, "VariableConfig"]], jsii.get(self, "variables"))
+        return typing.cast(typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str, "VariableConfig"]], jsii.get(self, "variables"))
 
     @builtins.property
     @jsii.member(jsii_name="defaultArtifacts")
@@ -2346,7 +2346,7 @@ class Job:
         coverage: typing.Optional[builtins.str] = None,
         dependencies: typing.Optional[typing.Sequence[builtins.str]] = None,
         environment: typing.Optional[typing.Union[builtins.str, typing.Union["Environment", typing.Dict[builtins.str, typing.Any]]]] = None,
-        except_: typing.Optional[typing.Union[typing.Sequence[builtins.str], typing.Union["Filter", typing.Dict[builtins.str, typing.Any]]]] = None,
+        except_: typing.Optional[typing.Union[typing.Union["Filter", typing.Dict[builtins.str, typing.Any]], typing.Sequence[builtins.str]]] = None,
         extends: typing.Optional[typing.Sequence[builtins.str]] = None,
         hooks: typing.Optional[typing.Union["DefaultHooks", typing.Dict[builtins.str, typing.Any]]] = None,
         id_tokens: typing.Optional[typing.Mapping[builtins.str, "IDToken"]] = None,
@@ -2354,7 +2354,7 @@ class Job:
         inherit: typing.Optional[typing.Union["Inherit", typing.Dict[builtins.str, typing.Any]]] = None,
         interruptible: typing.Optional[builtins.bool] = None,
         needs: typing.Optional[typing.Sequence[typing.Union[builtins.str, typing.Union["Need", typing.Dict[builtins.str, typing.Any]]]]] = None,
-        only: typing.Optional[typing.Union[typing.Sequence[builtins.str], typing.Union["Filter", typing.Dict[builtins.str, typing.Any]]]] = None,
+        only: typing.Optional[typing.Union[typing.Union["Filter", typing.Dict[builtins.str, typing.Any]], typing.Sequence[builtins.str]]] = None,
         parallel: typing.Optional[typing.Union[jsii.Number, typing.Union["Parallel", typing.Dict[builtins.str, typing.Any]]]] = None,
         release: typing.Optional[typing.Union["Release", typing.Dict[builtins.str, typing.Any]]] = None,
         resource_group: typing.Optional[builtins.str] = None,
@@ -2600,13 +2600,13 @@ class Job:
     @builtins.property
     def except_(
         self,
-    ) -> typing.Optional[typing.Union[typing.List[builtins.str], "Filter"]]:
+    ) -> typing.Optional[typing.Union["Filter", typing.List[builtins.str]]]:
         '''(experimental) Job will run *except* for when these filtering options match.
 
         :stability: experimental
         '''
         result = self._values.get("except_")
-        return typing.cast(typing.Optional[typing.Union[typing.List[builtins.str], "Filter"]], result)
+        return typing.cast(typing.Optional[typing.Union["Filter", typing.List[builtins.str]]], result)
 
     @builtins.property
     def extends(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -2673,13 +2673,13 @@ class Job:
     @builtins.property
     def only(
         self,
-    ) -> typing.Optional[typing.Union[typing.List[builtins.str], "Filter"]]:
+    ) -> typing.Optional[typing.Union["Filter", typing.List[builtins.str]]]:
         '''(experimental) Job will run *only* when these filtering options match.
 
         :stability: experimental
         '''
         result = self._values.get("only")
-        return typing.cast(typing.Optional[typing.Union[typing.List[builtins.str], "Filter"]], result)
+        return typing.cast(typing.Optional[typing.Union["Filter", typing.List[builtins.str]]], result)
 
     @builtins.property
     def parallel(self) -> typing.Optional[typing.Union[jsii.Number, "Parallel"]]:
@@ -4530,7 +4530,7 @@ class WorkflowRule:
         changes: typing.Optional[typing.Sequence[builtins.str]] = None,
         exists: typing.Optional[typing.Sequence[builtins.str]] = None,
         if_: typing.Optional[builtins.str] = None,
-        variables: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number]]] = None,
+        variables: typing.Optional[typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str]]] = None,
         when: typing.Optional["WorkflowWhen"] = None,
     ) -> None:
         '''(experimental) Used to control whether or not a whole pipeline is created.
@@ -4590,12 +4590,12 @@ class WorkflowRule:
     @builtins.property
     def variables(
         self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number]]]:
+    ) -> typing.Optional[typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str]]]:
         '''
         :stability: experimental
         '''
         result = self._values.get("variables")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number]]], result)
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str]]], result)
 
     @builtins.property
     def when(self) -> typing.Optional["WorkflowWhen"]:
@@ -4946,7 +4946,7 @@ def _typecheckingstub__485afb8ca4cf12bdaab3c3455c7b90f3ea9d549eb87ec6fd05eae046f
     coverage: typing.Optional[builtins.str] = None,
     dependencies: typing.Optional[typing.Sequence[builtins.str]] = None,
     environment: typing.Optional[typing.Union[builtins.str, typing.Union[Environment, typing.Dict[builtins.str, typing.Any]]]] = None,
-    except_: typing.Optional[typing.Union[typing.Sequence[builtins.str], typing.Union[Filter, typing.Dict[builtins.str, typing.Any]]]] = None,
+    except_: typing.Optional[typing.Union[typing.Union[Filter, typing.Dict[builtins.str, typing.Any]], typing.Sequence[builtins.str]]] = None,
     extends: typing.Optional[typing.Sequence[builtins.str]] = None,
     hooks: typing.Optional[typing.Union[DefaultHooks, typing.Dict[builtins.str, typing.Any]]] = None,
     id_tokens: typing.Optional[typing.Mapping[builtins.str, IDToken]] = None,
@@ -4954,7 +4954,7 @@ def _typecheckingstub__485afb8ca4cf12bdaab3c3455c7b90f3ea9d549eb87ec6fd05eae046f
     inherit: typing.Optional[typing.Union[Inherit, typing.Dict[builtins.str, typing.Any]]] = None,
     interruptible: typing.Optional[builtins.bool] = None,
     needs: typing.Optional[typing.Sequence[typing.Union[builtins.str, typing.Union[Need, typing.Dict[builtins.str, typing.Any]]]]] = None,
-    only: typing.Optional[typing.Union[typing.Sequence[builtins.str], typing.Union[Filter, typing.Dict[builtins.str, typing.Any]]]] = None,
+    only: typing.Optional[typing.Union[typing.Union[Filter, typing.Dict[builtins.str, typing.Any]], typing.Sequence[builtins.str]]] = None,
     parallel: typing.Optional[typing.Union[jsii.Number, typing.Union[Parallel, typing.Dict[builtins.str, typing.Any]]]] = None,
     release: typing.Optional[typing.Union[Release, typing.Dict[builtins.str, typing.Any]]] = None,
     resource_group: typing.Optional[builtins.str] = None,
@@ -5151,7 +5151,7 @@ def _typecheckingstub__01a2cf4c2a982a749d12511d9e43468f3b4a9cca16d6c56d9a2cfd115
     changes: typing.Optional[typing.Sequence[builtins.str]] = None,
     exists: typing.Optional[typing.Sequence[builtins.str]] = None,
     if_: typing.Optional[builtins.str] = None,
-    variables: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, jsii.Number]]] = None,
+    variables: typing.Optional[typing.Mapping[builtins.str, typing.Union[jsii.Number, builtins.str]]] = None,
     when: typing.Optional[WorkflowWhen] = None,
 ) -> None:
     """Type checking stubs"""

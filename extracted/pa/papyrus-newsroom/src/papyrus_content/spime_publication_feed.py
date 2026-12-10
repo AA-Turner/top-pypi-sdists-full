@@ -49,6 +49,8 @@ def public_fields(row):
     public_metadata = (view.title, view.deck, view.byline, view.section, view.tags, row.get("title"), row.get("dateline"),
                        row.get("slug"), row.get("shortSlug"), row.get("aliases"), row.get("language"), row.get("type"),
                        projected.get("pageTitle"), front_copy, categories, review.get("name"), review.get("at"))
+    if view.cover_credit or view.cover_approval:
+        public_metadata += (view.cover_credit, view.cover_approval)
     return content, public_metadata
 
 
@@ -127,6 +129,20 @@ def capture_publication_record(record, *, db, table, client, rollout_at, refresh
     refresh(row["sourceItemId"], new is None)
 
 
+PRIVATE_SOURCE_MODELS_ENV = "PAPYRUS_PRIVATE_SOURCE_MODELS"   # comma-separated Amplify Data model names whose streams feed private activity
+
+
+def private_source_models(environment) -> frozenset[str]:
+    """The models whose table streams this function reads for private Story activity. The environment names models, not tables: a table
+    name is derivable from its stream record, and a list of full names grew the function's environment past Lambda's 4 KB limit."""
+    return frozenset(name.strip() for name in (environment.get(PRIVATE_SOURCE_MODELS_ENV) or "").split(",") if name.strip())
+
+
+def source_model(table_name: str) -> str:
+    """The model an Amplify Data table holds: its name is `<Model>-<apiId>-<environment>`, and a model name has no hyphen."""
+    return table_name.partition("-")[0]
+
+
 def process_publication_stream(records, *, client_for, schedule, projects):
     import boto3
     import os
@@ -134,8 +150,7 @@ def process_publication_stream(records, *, client_for, schedule, projects):
     from .tenant_context import acting_for, build_invocation_tenant_context
 
     from .tenancy import is_shared_stack
-    import json
-    private_tables = {entry["name"]: entry["model"] for entry in json.loads(os.environ.get("PAPYRUS_PRIVATE_SOURCE_TABLES", "[]"))}
+    private_models = private_source_models(os.environ)
     db, table = boto3.client("dynamodb"), os.environ["PAPYRUS_STORY_ACTIVITY_TABLE"]
     for record in records:
         try:
@@ -147,7 +162,7 @@ def process_publication_stream(records, *, client_for, schedule, projects):
                 capture = capture_publication_record
             elif table_name == os.environ.get("PAPYRUS_STORY_RELATION_TABLE"):
                 capture = capture_relation
-            elif table_name in private_tables:
+            elif source_model(table_name) in private_models:
                 capture = None
             else:
                 raise ValueError("Unexpected publication stream.")
@@ -159,11 +174,11 @@ def process_publication_stream(records, *, client_for, schedule, projects):
                     continue  # Unowned or re-assigned rows do not prove a change for either tenant.
             with acting_for(build_invocation_tenant_context(tenant)):
                 client = client_for()
-                if table_name in private_tables:
+                if source_model(table_name) in private_models:
                     from .spime_editorial_sources import capture as capture_source, owns_story_lineage
                     from .spime_item_feed import capture_item_activity
                     from .localize.dispatch import decode_image
-                    model = private_tables[table_name]
+                    model = source_model(table_name)
                     if model == "Item":
                         capture_item_activity(record, decode_image(record["dynamodb"].get("OldImage")),
                                               decode_image(record["dynamodb"].get("NewImage")), tenant_id=client.tenant_id, table=table, db=db)

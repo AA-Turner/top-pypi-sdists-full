@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 import os
-import warnings
 from typing import TYPE_CHECKING, Any
 
 from ... import errors
@@ -89,7 +88,7 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     from ...client import FROM_ENV
     from ...delivery.offline.deferred import read_deferred_manifest
     from ...delivery.offline.offline import attach_offline_run
-    from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _nonzero_global_rank
+    from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _LABEL_KWARGS, _nonzero_global_rank, _should_join_launchers_run
 
     if kw.get("project") is FROM_ENV:
         kw = {k: v for k, v in kw.items() if k != "project"}
@@ -97,7 +96,11 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     rename = None
     if launcher is not None:
         kw, rename = _check_against_launcher(named, kw, launcher, _CHOOSING_KWARGS)
-    conflicting = sorted(k for k in _IDENTITY_KWARGS if kw.get(k) is not None)
+    # A script's `slug=` only labels the run: ignored with the warning below, never refused (D34).
+    conflicting = sorted(k for k in _IDENTITY_KWARGS if kw.get(k) is not None and k not in _LABEL_KWARGS)
+    if conflicting and _should_join_launchers_run(conflicting, named, stacklevel=5):
+        kw = {k: v for k, v in kw.items() if k not in conflicting}  # the launcher chose (Revision 5)
+        conflicting = []
     if conflicting:
         raise errors.ValidationError(
             f"probe.init() received {', '.join(conflicting)} while PROBE_RUN_ID={named} is set. "
@@ -108,7 +111,9 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     config = kw.pop("config", None)
     dropped = sorted(k for k, v in kw.items() if v is not None)
     if dropped:
-        warnings.warn(
+        from ....foundation.safe_warn import safe_warn  # may name a `slug=`, which never stops a run (D34)
+
+        safe_warn.warn(
             f"probe.init() ignored {', '.join(dropped)} while attaching to PROBE_RUN_ID={named}: "
             "an attach joins a run that already exists, so creation-time arguments have "
             "nothing to apply to.",
@@ -136,13 +141,23 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
 def _check_against_launcher(named: str, kw: dict, launcher: dict, choosing: tuple) -> tuple[dict, tuple | None]:
     """``kw`` without what agrees with the deferred run's launcher (D30, as online): a `project`/`experiment`/`slug`
     equal to the one it typed, and the script's name (returned as ``(name, authored_by)`` to queue when the
-    launcher's name is not kept). A kept name that differs, a `question` or `hypothesis`, is named as ignored. Raises
-    for a home that differs: the run is already chosen."""
+    launcher's name is not kept). A kept name that differs, a different `slug`, a `question` or `hypothesis`, is named
+    as ignored. Raises for a home that differs: the run is already chosen."""
+    from ..attach import _LABEL_KWARGS
+
     verdicts = {k: _check_launcher_ref(kw[k], launcher.get(k)) for k in choosing if kw.get(k) is not None}
-    conflicting = sorted(k for k, agrees in verdicts.items() if agrees is False)
+    relabels = sorted(k for k, agrees in verdicts.items() if agrees is False and k in _LABEL_KWARGS)
+    conflicting = sorted(k for k, agrees in verdicts.items() if agrees is False and k not in _LABEL_KWARGS)
     unchecked = sorted(k for k, agrees in verdicts.items() if agrees is None)
+    # Both warnings can name a `slug=`, which never stops a run (D34): never raised, even under `-W error`.
+    from ....foundation.safe_warn import safe_warn
+    from ..attach import _should_join_launchers_run
+
+    if conflicting and _should_join_launchers_run(conflicting, named, stacklevel=6):
+        kw = {k: v for k, v in kw.items() if k not in conflicting}  # the launcher chose (Revision 5)
+        conflicting = []
     if unchecked and not conflicting:
-        warnings.warn(
+        safe_warn.warn(
             f"probe.init() could not check {', '.join(unchecked)} against PROBE_RUN_ID={named}: its launcher named "
             "it another way or not at all, and Probe cannot be asked now. Joining that run.",
             stacklevel=5,
@@ -156,13 +171,14 @@ def _check_against_launcher(named: str, kw: dict, launcher: dict, choosing: tupl
     kw = {k: v for k, v in kw.items() if k not in choosing}
     name, rename = kw.pop("name", None), None
     dropped = sorted(k for k in ("question", "hypothesis") if kw.pop(k, None) is not None)
+    dropped += [f"{k} (its launcher opened it as {launcher.get(k)!r})" for k in relabels]
     if name is not None and name != launcher.get("name"):
         if launcher.get("is_name_kept"):
             dropped.append("name (the launcher's name is kept)")
         else:
             rename = (name, kw.pop("authored_by", None))
     if dropped:
-        warnings.warn(
+        safe_warn.warn(
             f"probe.init() ignored {', '.join(dropped)} while attaching to PROBE_RUN_ID={named}: the run's launcher "
             "opened it, so creation-time arguments have nothing to apply to.",
             stacklevel=5,

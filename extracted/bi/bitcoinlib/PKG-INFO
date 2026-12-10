@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bitcoinlib
-Version: 0.7.10
+Version: 0.7.11
 Summary: Bitcoin cryptocurrency Library
 Home-page: http://github.com/1200wd/bitcoinlib
 Author: 1200wd
@@ -18,26 +18,23 @@ Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Security :: Cryptography
 Classifier: Topic :: Office/Business :: Financial :: Accounting
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: requests>=2.25.0
-Requires-Dist: fastecdsa<4.0.0,>=2.3.2; platform_system != "Windows"
-Requires-Dist: ecdsa>=0.18; platform_system == "Windows"
+Requires-Dist: fastecdsa>=4.0.0
 Requires-Dist: pycryptodome>=3.20.0
 Requires-Dist: SQLAlchemy>=2.0.20
+Requires-Dist: Aiorpcx>=0.25.0
 Provides-Extra: dev
-Requires-Dist: sphinx>=7.1.0; python_version < "3.9" and extra == "dev"
-Requires-Dist: sphinx>=7.2.0; python_version >= "3.9" and extra == "dev"
+Requires-Dist: sphinx>=7.2.0; extra == "dev"
 Requires-Dist: psycopg>=3.1.16; extra == "dev"
 Requires-Dist: coveralls>=4.0.1; extra == "dev"
 Requires-Dist: mysql-connector-python>=8.4.0; extra == "dev"

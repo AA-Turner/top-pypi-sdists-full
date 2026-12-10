@@ -1,13 +1,16 @@
-"""One stderr line when the server says this client is no longer supported.
+"""One stderr line when the server says this client is older than it supports.
 
 Every server response to a client that reports its version carries
 ``X-Probe-Client-Status: ok|update|unsupported`` and ``X-Probe-Min-Version``
-(research-os plan (i)). Only ``unsupported`` -- below the manifest ``min`` -- is
-worth interrupting anyone for, and only once: a training loop makes thousands
-of requests, and a notice repeated on each is one people learn to filter.
+(research-os plan (i)). Only ``unsupported`` -- below ``min`` (the manifest's for
+the CLI; the highest version floor the server enforces for the SDK) -- is worth
+interrupting anyone for, and only once: a training loop makes thousands of
+requests, and a notice repeated on each is one people learn to filter.
 
 These headers are advice, not an error: the server answers the request either
-way. Its one refusal by version is separate and narrow -- from the light
+way. The line rides any response, a failed one included, so it says only what
+the header says -- the versions and that it is a notice -- and never whether
+this request landed. Its one refusal by version is separate and narrow -- from the light
 experiments' R4 refusal on (switched on by a usage gate), an older client that
 addresses an experiment through its project address gets 410
 `client_too_old`, raised as `ClientTooOldError` by the transport, never here.
@@ -56,11 +59,11 @@ def notice(
             _noticed = True
         version = sent_headers.get(CLIENT_VERSION_HEADER) or "this version"
         minimum = _printable(response_headers.get(MIN_VERSION_HEADER))
-        floor = f" (oldest supported: {minimum})" if minimum else ""
+        older_than = f"older than {minimum}, the oldest" if minimum else "older than the oldest release"
         upgrade = _UPGRADE_BY_SURFACE.get(surface, _CLI_UPGRADE)
         sys.stderr.write(
-            f"probe: probe-research {version} is no longer supported by this Probe "
-            f"server{floor}; {upgrade}.\n"
+            f"probe: probe-research {version} is {older_than} this Probe server supports. "
+            f"This is a notice, not an error; {upgrade}.\n"
         )
     except Exception:  # noqa: BLE001 -- advice may never become a failure
         pass

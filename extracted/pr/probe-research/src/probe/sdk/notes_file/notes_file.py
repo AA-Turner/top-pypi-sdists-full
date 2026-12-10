@@ -66,11 +66,17 @@ def read_text(path: Path) -> str | None:
 KEPT_META = ("refs", "note")
 
 
+#: The most bytes `read_plain` reads: Probe takes no write body over 32 MiB (`MAX_CONTENT_BYTES`), so no base, meta
+#: or landing written from its answers is near this, and a file a jailed child grew past it is never read whole
+#: (review of #6886 R4-4). As the fenced outbox caps an op a jailed writer left (`fenced_outbox.MAX_OP_BYTES`).
+MAX_PLAIN_BYTES = 64 * 1024 * 1024
+
+
 def read_plain(path: Path) -> bytes | None:
     """The bytes of `path` when it is a regular file, None when it does not exist. Opened never through a link and
     never waiting on a FIFO, and checked on the opened file, so a swap after any earlier check changes nothing: a
     jailed daemon child may write a checkout's folder, and the host's sender reads it (review of #6886 F2). Raises
-    `Unreadable` for a link or any other file."""
+    `Unreadable` for a link, any other file, or one over `MAX_PLAIN_BYTES`."""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
@@ -78,10 +84,14 @@ def read_plain(path: Path) -> bytes | None:
     except OSError as exc:
         raise Unreadable(f"{path}: {exc}") from exc
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise Unreadable(f"{path}: not a file")
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read()
+            raw = handle.read(MAX_PLAIN_BYTES + 1) if info.st_size <= MAX_PLAIN_BYTES else b""
+        if info.st_size > MAX_PLAIN_BYTES or len(raw) > MAX_PLAIN_BYTES:  # grown after the fstat too
+            raise Unreadable(f"{path}: over {MAX_PLAIN_BYTES} bytes, past any note Probe stores")
+        return raw
     except OSError as exc:
         raise Unreadable(f"{path}: {exc}") from exc
     finally:

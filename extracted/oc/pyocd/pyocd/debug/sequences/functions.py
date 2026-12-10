@@ -22,18 +22,19 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import sleep, monotonic
-from typing import (cast, Callable, Dict, Iterator, TYPE_CHECKING, Optional, Tuple, Union)
+from typing import (cast, Callable, Dict, Iterator, TYPE_CHECKING, Optional, Sequence, Tuple, Union)
 
 from ...core import exceptions
 from ...coresight.coresight_target import CoreSightTarget
 from ...coresight.ap import (APAddressBase, APv1Address, AccessPort, MEM_AP)
-from ...coresight.dap import ADIVersion
+from ...coresight.dap import (ADIVersion, APAccessMemoryInterface)
 from ...probe.debug_probe import DebugProbe
 from ...utility.conversion import u32_to_float32, u64_to_float64
 from .delegates import DebugSequenceFunctionsDelegate
@@ -105,6 +106,7 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         self._flash_filler: int = self._FILLER
         self._flash_algorithm_loader: Optional[Callable] = None
         self._placeholders_cache: Optional[Dict[str, str]] = None
+        self._python_interpreter_path: Optional[str] = None
         self._buffer_manager = _SequenceBufferManager(self._get_sequence_scope)
 
     @property
@@ -156,28 +158,48 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
 
         return access_size_bits // 8, increment
 
-    def _read_value(self, interface: "MemoryInterface", addr: int, size: int) -> int:
-        if size == 1:
-            return interface.read8(addr)
-        if size == 2:
-            return interface.read16(addr)
-        if size == 4:
-            return interface.read32(addr)
-        if size == 8:
-            return interface.read64(addr)
-        raise DebugSequenceRuntimeError(f"unsupported access size {size * 8}")
+    def _read_values(self, interface: "MemoryInterface", addr: int, size: int, count: int = 1,
+                     increment: bool = False) -> Sequence[int]:
+        """@brief Read a batch of values while preserving access width and address mode."""
+        if isinstance(interface, APAccessMemoryInterface):
+            if increment:
+                return interface.read_memory_block32(addr, count)
+            else:
+                return interface.dp.read_ap_multiple(addr, count)
+        else: # MEM_AP
+            if size == 4 and increment:
+                return interface.read_memory_block32(addr, count)
+            else:
+                read = {
+                    1: interface.read8,
+                    2: interface.read16,
+                    4: interface.read32,
+                    8: interface.read64,
+                }[size]
+                step = size if increment else 0
+                return [read(addr + i * step) for i in range(count)]
 
-    def _write_value(self, interface: "MemoryInterface", addr: int, size: int, value: int) -> None:
-        if size == 1:
-            interface.write8(addr, value)
-        elif size == 2:
-            interface.write16(addr, value)
-        elif size == 4:
-            interface.write32(addr, value)
-        elif size == 8:
-            interface.write64(addr, value)
-        else:
-            raise DebugSequenceRuntimeError(f"unsupported access size {size * 8}")
+    def _write_values(self, interface: "MemoryInterface", addr: int, size: int, values: Sequence[int],
+                      increment: bool = False) -> None:
+        """@brief Write a batch of values while preserving access width and address mode."""
+        if isinstance(interface, APAccessMemoryInterface):
+            if increment:
+                interface.write_memory_block32(addr, values)
+            else:
+                interface.dp.write_ap_multiple(addr, values)
+        else: # MEM_AP
+            if size == 4 and increment:
+                interface.write_memory_block32(addr, values)
+            else:
+                write = {
+                    1: interface.write8,
+                    2: interface.write16,
+                    4: interface.write32,
+                    8: interface.write64,
+                }[size]
+                step = size if increment else 0
+                for i, value in enumerate(values):
+                    write(addr + i * step, value)
 
     @staticmethod
     def _int_to_bytes(value: int, size: int) -> bytes:
@@ -510,7 +532,7 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
                 filler_bytes = self._flash_filler.to_bytes(8, "little")
                 data_bytes = bytes(data_bytes) + filler_bytes[len(data_bytes):access_size]
             value = int.from_bytes(data_bytes, "little")
-            self._write_value(ap, addr, access_size, value)
+            self._write_values(ap, addr, access_size, (value,))
             if increment:
                 addr += access_size
             offset += access_size
@@ -749,6 +771,7 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         @return: Always 0. Function causes fatal error if not successful.
         """
         APV2_ADDRESS_SPACE_MASK = 1 << 9
+        BUFFER_ACCESS_FORMAT = {1: 'B', 2: 'H', 4: 'I', 8: 'Q'}
 
         access_size, increment = self._decode_mode(mode)
         self._check_alignment(offset, access_size, "buffOffset")
@@ -770,13 +793,11 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         end = offset + length
         self._buffer_manager.ensure_capacity(buffer, end)
 
-        while length > 0:
-            value = self._read_value(interface, addr, access_size)
-            buffer.data[offset:offset + access_size] = self._int_to_bytes(value, access_size)
-            if increment:
-                addr += access_size
-            offset += access_size
-            length -= access_size
+        if length > 0:
+            format_char = BUFFER_ACCESS_FORMAT[access_size]
+            count = length // access_size
+            values = self._read_values(interface, addr, access_size, count, increment)
+            struct.pack_into(f"<{count}{format_char}", buffer.data, offset, *values)
 
         return 0
 
@@ -805,6 +826,7 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         @return: Number of actually written bytes.
         """
         APV2_ADDRESS_SPACE_MASK = 1 << 9
+        BUFFER_ACCESS_FORMAT = {1: 'B', 2: 'H', 4: 'I', 8: 'Q'}
 
         access_size, increment = self._decode_mode(mode)
         self._check_alignment(offset, access_size, "buffOffset")
@@ -833,14 +855,10 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         if write_len <= 0:
             return 0
 
-        remaining = write_len
-        while remaining > 0:
-            value = int.from_bytes(buffer.data[offset:offset + access_size], "little")
-            self._write_value(interface, addr, access_size, value)
-            if increment:
-                addr += access_size
-            offset += access_size
-            remaining -= access_size
+        format_char = BUFFER_ACCESS_FORMAT[access_size]
+        count = write_len // access_size
+        values = struct.unpack_from(f"<{count}{format_char}", buffer.data, offset)
+        self._write_values(interface, addr, access_size, values, increment)
 
         self.target.flush()
         return write_len
@@ -986,7 +1004,8 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
 
         try:
             result = subprocess.run(cmd, cwd=cwd, timeout=timeout_s, check=False, capture_output=True)
-            LOG.debug("Application stdout:\n%s", result.stdout.decode(errors='replace'))
+            if result.stdout:
+                LOG.debug("Application stdout:\n%s", result.stdout.decode(errors='replace'))
             return int(result.returncode)
         except FileNotFoundError as err:
             raise DebugSequenceRuntimeError(f"failed to run application '{app_path}': {err}") from err
@@ -1013,23 +1032,33 @@ class DebugSequenceCommonFunctions(DebugSequenceFunctionsDelegate):
         split_args = shlex.split(args.replace('\\"', '"'), posix=True) if args else []
         split_args = [self._expand_placeholders(arg) for arg in split_args]
 
-        interpreter_path = shutil.which("python3") or shutil.which("python")
-        if interpreter_path is None:
-            raise DebugSequenceRuntimeError("could not locate system Python interpreter;" \
-                                            "ensure 'python3'/'python' is available in PATH")
+        if self._python_interpreter_path is None:
+            # Search for 'python' on Windows and 'python3' on other platforms.
+            interpreter = "python" if os.name == "nt" else "python3"
+            interpreter_path = shutil.which(interpreter)
+            if interpreter_path is None:
+                raise DebugSequenceRuntimeError(f"could not locate '{interpreter}' in PATH")
+            try:
+                # Check if the interpreter is Python 3 by running a small inline script.
+                subprocess.run([interpreter_path, "-c", "import sys; sys.exit(sys.version_info.major != 3)"],
+                               timeout=5, check=True, capture_output=True)
+            except (OSError, subprocess.SubprocessError) as err:
+                raise DebugSequenceRuntimeError(f"'{interpreter_path}' is not a working external Python 3 interpreter") from err
+            self._python_interpreter_path = interpreter_path
 
-        cmd = [interpreter_path, str(script_path), *split_args]
+        cmd = [self._python_interpreter_path, str(script_path), *split_args]
 
         try:
             result = subprocess.run(cmd, cwd=cwd, timeout=timeout_s, check=False, capture_output=True)
-            LOG.debug("Python script stdout:\n%s", result.stdout.decode(errors='replace'))
+            if result.stdout:
+                LOG.debug("Python script stdout:\n%s", result.stdout.decode(errors='replace'))
+            if result.stderr:
+                LOG.debug("Python script stderr:\n%s", result.stderr.decode(errors='replace'))
             return int(result.returncode)
         except FileNotFoundError as err:
-            raise DebugSequenceRuntimeError(
-                f"failed to run python script '{script_path}': {err}") from err
+            raise DebugSequenceRuntimeError(f"failed to run python script '{script_path}': {err}") from err
         except subprocess.TimeoutExpired as err:
-            raise DebugSequenceRuntimeError(
-                f"python script '{script_path}' timed out after {timeout_s}s") from err
+            raise DebugSequenceRuntimeError(f"python script '{script_path}' timed out after {timeout_s}s") from err
 
     def filepathexists(self, path: str, timeout: int) -> int:
         """@brief Check for existence of a file path.

@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 
 use crate::authorization::main::people::bootstrap_user::bootstrap_user;
 use crate::credentials::models::{AuditContext, DefaultRole};
+use crate::lost_runs::models::StaleClaimTimeout;
 use crate::runs::_helpers::lifecycle::reads::list_runs_in;
 use crate::runs::main::{
     execution::advance_groups::advance_groups, execution::change_run::change_run,
@@ -148,6 +149,7 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
                     phase: None,
                     action: None,
                     warnings: Vec::new(),
+                    soft_skip: false,
                 },
                 RunChange::Finished {
                     outcome: RunOutcome::Success,
@@ -189,11 +191,15 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
             assert_eq!(second.request.snapshot_id, published.snapshot_id);
             assert_eq!(second.request.selection, ["orders".to_owned()].into());
             assert_eq!(second.request.write_set, second.request.selection);
-            let execution = run_execution(store, (second.request.run_id, second.claim_id))
-                .await
-                .expect("execution")
-                .expect("pinned");
-            assert!(execution.skipped_nodes.is_empty());
+            let execution = run_execution(
+                store,
+                (second.request.run_id, second.claim_id),
+                StaleClaimTimeout::default(),
+            )
+            .await
+            .expect("execution")
+            .expect("pinned");
+            assert!(execution.upstream_outcomes.is_empty());
             assert_eq!(
                 execution.claim.job_group_key.as_deref(),
                 Some("daily_orders")
@@ -229,6 +235,27 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
             )
             .await
             .expect("cancel parent");
+            let forced = change_run(
+                store,
+                RunAuthority::Operator(&context),
+                &RunChangeRequest {
+                    event_id: Uuid::now_v7(),
+                    run_id: request.run_id,
+                    claim_id: None,
+                    change: RunChange::ForceCancelRequested {
+                        actor: context.actor.clone(),
+                        reason: "Force the group".into(),
+                    },
+                },
+            )
+            .await
+            .expect_err("a group run has no worker to force");
+            assert_eq!(
+                forced.to_string(),
+                "invalid control-plane data: a job group run has no worker to force; force the cancel of a member instead",
+                "{}",
+                test_case.description
+            );
             advance_groups(store, &lease, (&limits, scope))
                 .await
                 .expect("propagate cancellation");
@@ -312,7 +339,7 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
                 (parent.status, parent.status_reason.as_deref()),
                 (
                     test_case.expected_status,
-                    Some("all group children have durable terminal outcomes")
+                    Some("the group was cancelled by test-operator: Cancel the group")
                 ),
                 "{}: a cancel of the group ends it, not the cancels it sent its members",
                 test_case.description

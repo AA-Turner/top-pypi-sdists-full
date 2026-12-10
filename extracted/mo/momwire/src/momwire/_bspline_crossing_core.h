@@ -7,6 +7,7 @@
 #pragma once
 
 #include "_bspline_fill_core.h"
+#include "_near_interface_eval.h"  // `ni_eval::ChebSize` (crossing_cheb's size scope)
 
 #include <complex>
 #include <cstdint>
@@ -38,6 +39,33 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
                     const nec5::NumpyLinalg &np, CrossingStages *stages = nullptr,
                     double a_above = 0.0, double a_below = 0.0,
                     const std::vector<double> *wire_radius = nullptr);
+
+// The opt-in feature `crossing_cheb` (`ni_eval::Features::crossing_cheb`):
+// `crossing_serve` whose memos take every fresh row from one crossing table
+// for the fill (`ni_eval::CrossingCheb`, `Memo::cheb`) instead of the column
+// twin and the sheets; the quadrature, the memo order and the contraction
+// are the shipped serve's. Into Z at element (r, c) = r * ds0 + c * ds1, so
+// a caller's matrix in either order is written in place. False, and Z
+// untouched, when the deck declines the table (its extents, or the rows it
+// asks, past a table's limits): the caller fills the shipped way.
+// `crossing_serve` takes this route itself when the active features have
+// it on. `cancel_flag` (an int32 the caller may set) aborts the table's twin
+// calls with `ni_core::Aborted`. A serve under the size scope
+// (`ni_eval::crossing_cheb_in_scope` over `cheb_size`) builds no table
+// and returns false too, with `*small` (when given) set.
+bool crossing_serve_cheb(cdouble *Z, int64_t ds0, int64_t ds1, const Geometry &g, const Basis &b, double a_wire,
+                         const BuriedMedium &bm, double ground_z, double omega, double mu, double eps,
+                         const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx,
+                         const nec5::NumpyLinalg &np, CrossingStages *stages, double a_above, double a_below,
+                         const std::vector<double> *wire_radius, uintptr_t cancel_flag, bool *small = nullptr);
+
+// `crossing_cheb`'s size measure for bs2's serve: the quadrature nodes
+// `axis_of` lays on the above segments and on the below segments
+// (`_crossing_fill.axis_data(ctx, a_idx)` and `(ctx, b_idx)` in Python),
+// and those of each on segments with an end on the plane, counted without
+// building either axis.
+ni_eval::ChebSize cheb_size(const Geometry &g, const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx,
+                            double ground_z, double a_wire);
 
 // momwire#2237 step 1b: the two-radius pairs whose above block took the
 // below block's main sandwich (one radius, every below wire at it), those

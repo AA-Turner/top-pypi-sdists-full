@@ -195,7 +195,8 @@ class LocalSessionLock(Protocol):
     """One process's exclusive right to write a saved Session.
 
     ``acquire`` returns ``False`` when another process holds the Session; ``release`` follows
-    each successful ``acquire``. Both run on the event loop and must not block. The lock should
+    each successful ``acquire``. Both run on the event loop and must not block; only the default
+    ``FileSessionLock`` takes its file in a worker thread. The lock should
     be freed when its process ends, so a crashed process does not keep the Session.
     """
 
@@ -418,7 +419,7 @@ class LocalSessionFiles:
         new Session starts beside it.
         """
         # The application's lock may need this thread; the file work runs in a worker thread.
-        if not self._session_lock.acquire():
+        if not await self._acquire():
             raise SessionControlPlaneError(
                 SESSION_IN_USE, f"Local Session {session_id!r} is open in another process"
             )
@@ -432,6 +433,23 @@ class LocalSessionFiles:
             await asyncio.gather(opening, return_exceptions=True)
             self.unlock()
             raise
+
+    async def _acquire(self) -> bool:
+        """Take the writer lock: the default lock's file in a worker thread, so opening it never
+        stalls the event loop's other Sessions.
+        """
+        if not isinstance(self._session_lock, FileSessionLock):
+            return self._session_lock.acquire()
+        acquiring = asyncio.create_task(asyncio.to_thread(self._session_lock.acquire))
+        acquired, cancellation = await wait_for_owned_task(
+            acquiring, failure_note="Taking the Session lock failed"
+        )
+        if cancellation is not None:
+            # A cancelled caller lets go of a lock the thread took after all.
+            if acquired:
+                self._session_lock.release()
+            raise cancellation
+        return acquired
 
     def _open_locked(self, session_id: str) -> LocalSessionSnapshot | None:
         refuse_saved_by_newer_build(self._journal_path, session_id)

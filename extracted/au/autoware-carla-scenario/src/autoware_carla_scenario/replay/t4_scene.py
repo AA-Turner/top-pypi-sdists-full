@@ -96,6 +96,14 @@ def recording_of_scene(scene: Any, source: str) -> Recording:
         sequence = scene.annotations
         available = _numeric(sequence.available, source, "annotations.available")
         batch_ns = _numeric(sequence.timestamps_ns, source, "annotations.timestamps_ns")
+        # One per row, as the box offsets are checked: numpy's IndexError
+        # otherwise (#3191).
+        for name, column in (("available", available), ("timestamps_ns", batch_ns)):
+            if column is not None and column.shape != (rows,):
+                raise ValueError(
+                    f"{source}: annotations.{name} must have {rows} entries, "
+                    f"not shape {column.shape}"
+                )
         values = sequence.values
         for group, offsets_field in (
             ("boxes", "box_offsets"),
@@ -168,6 +176,11 @@ def _read_group(
         raise ValueError(f"{source}: {name}.dimensions must be [{count}, 3]")
     if int(offsets[-1]) != count:
         raise ValueError(f"{source}: {name}'s offsets end at {int(offsets[-1])}")
+    # With the end at *count*, this bounds every index: a list takes a
+    # negative one, and a decreasing pair moves objects to another row (#3282).
+    # Compared, not subtracted: np.diff wraps around past int64.
+    if int(offsets[0]) != 0 or bool(np.any(offsets[1:] < offsets[:-1])):
+        raise ValueError(f"{source}: {name}'s offsets must start at 0 and not decrease")
     position_mask = np.ma.getmaskarray(positions).any(axis=1)
     centres = np.ma.getdata(positions).astype(np.float64) @ rotation.T + translation
     for row in range(len(grid_s)):

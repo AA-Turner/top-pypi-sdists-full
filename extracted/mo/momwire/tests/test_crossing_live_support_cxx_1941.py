@@ -4,14 +4,16 @@ crossing serve holds the cross block on its live support (`live_rows`, as
 (n_basis, n_basis) array.
 
 Pinned against `compute_Z_operator_buried` bit for bit through the stages
-hook: the whole buried Z, through the fold, at a one-radius node, at one
-whose far blocks go through the ACA (rho formed per sample), and at a
-two-radius node (two blocks on one support, `Z -= t_above; Z -= t_below.T`),
-which the older stages test leaves out. Skipping the subtractions off the
-support moves no bit only if the whole block was an exact +0 there; a live
-entry the support missed throws (`Held`), so a Z that matches carries both.
-The hook's block, rebuilt from the held one, has exact-zero rows and columns,
-so the skip ran.
+hook: the whole buried Z, through the fold, at a one-radius node, at the
+screen deck named for the ACA, and at a two-radius node (two blocks on one
+support, `Z -= t_above; Z -= t_below.T`), which the older stages test leaves
+out. Since momwire#1595's cost rule the "aca" deck's far blocks all go
+dense, so it no longer reaches the ACA (rho formed per sample);
+tests/test_aca_far_fixture_2289.py holds the serve's ACA on a deck that
+does. Skipping the subtractions off the support moves no bit only if the
+whole block was an exact +0 there; a live entry the support missed throws
+(`Held`), so a Z that matches carries both. The hook's block, rebuilt from
+the held one, has exact-zero rows and columns, so the skip ran.
 
 The block itself is not compared with a standalone `cross_complete_block_*`
 call: that call rounds a few entries differently from the one inside the
@@ -81,7 +83,9 @@ def _served(path):
     """(solver kwargs, the C++ stages) of the deck's one buried crossing run."""
     raw = path.read_bytes()
     entries = acc.bspline_front_geometry(raw)
-    stages = acc.bspline_buried_stages(raw, _blas(), True)
+    # the shipped crossing serve (`_shipped_crossing_route`): crossing_cheb
+    # withdrawn for the hook's call
+    stages = acc.bspline_buried_stages(raw, _blas(), True, ["-crossing_cheb"])
     got = [(e, st) for e, st in zip(entries, stages, strict=False) if st]
     assert len(got) == 1, (path, len(got))
     entry, st = got[0]
@@ -132,3 +136,14 @@ def test_the_held_block_folds_to_pythons_z(path, serve, monkeypatch):
     assert 0 < live_r < n and 0 < live_c < n, (live_r, live_c, n)
     Zc = np.asarray(st["Z"], dtype=np.complex128).reshape(n, n)
     assert np.array_equal(Zp.view(np.uint64), Zc.view(np.uint64)), path
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _shipped_crossing_route():
+    """This module's subject is the crossing fill's own route: crossing_cheb,
+    on by default since 2026-12-09 (momwire#1173) on a fill over its size
+    scope, is held off, so every deck here still takes that route. Module
+    scope, so the module's own module-scoped fills see it too."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("MOMWIRE_X_CROSSING_CHEB", "0")
+        yield

@@ -60,7 +60,7 @@ def cli(environment: Environment, context: click.Context, case_id: int, output: 
         environment.log("Connecting to TestRail...")
 
         # Create APIClient
-        uploader_metadata = APIClient.build_uploader_metadata(version=trcli.__version__)
+        uploader_metadata = APIClient.build_uploader_metadata(version=trcli.__version__, environment=environment)
         api_client = APIClient(
             host_name=environment.host,
             verify=not environment.insecure,

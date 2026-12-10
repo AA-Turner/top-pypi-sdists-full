@@ -120,13 +120,13 @@ class JobsClient:
             Python source of the script the job runs. Declare dependencies inline in a PEP 723 `# /// script` block.
 
         description : typing.Optional[str]
-            What the job does.
+            What the job does, then the files or tables it reads and the tables or files it writes. One or two sentences.
 
         tags : typing.Optional[typing.Sequence[str]]
             User-defined categories for grouping and filtering jobs. Stored in lowercase.
 
         category : typing.Optional[JobCategory]
-            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs can write only parser tables. No other caller can write those tables.
+            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs, including executions an off-platform script opens under it, can write only parser tables. No other caller can write those tables. A run keeps the category its job had when it started.
 
         trigger_enabled : typing.Optional[bool]
             True runs the job automatically when its trigger fires.
@@ -138,7 +138,7 @@ class JobsClient:
             Restricts a file_uploaded trigger to files from this instrument.
 
         trigger_conditions : typing.Optional[typing.Dict[str, typing.Any]]
-            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_id (required) and statuses (list drawn from completed and failed; defaults to completed). For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
+            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_ids (required list of job ids, with one item for a single job) and statuses (list drawn from completed and failed; defaults to completed). Each finished execution of a source job starts one run. source_job_id, a single job id, is deprecated but still accepted; use source_job_ids. For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
 
         parameter_definitions : typing.Optional[typing.Sequence[ParameterDefinitionSchema]]
             Inputs the script reads at run time. Each is rendered as a form control when the job is run on the platform.
@@ -268,7 +268,7 @@ class JobsClient:
             New name for the job.
 
         description : typing.Optional[str]
-            New description for the job. Pass an empty string to clear it.
+            What the job does, then the files or tables it reads and the tables or files it writes. One or two sentences. Pass an empty string to clear it.
 
         tags : typing.Optional[typing.Sequence[str]]
             New tags for the job, replacing its current tags. Pass an empty list to clear them.
@@ -292,7 +292,7 @@ class JobsClient:
             Restricts a file_uploaded trigger to files from this instrument.
 
         trigger_conditions : typing.Optional[typing.Dict[str, typing.Any]]
-            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_id (required) and statuses (list drawn from completed and failed; defaults to completed). For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
+            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_ids (required list of job ids, with one item for a single job) and statuses (list drawn from completed and failed; defaults to completed). Each finished execution of a source job starts one run. source_job_id, a single job id, is deprecated but still accepted; use source_job_ids. For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
 
         parameter_definitions : typing.Optional[typing.Sequence[ParameterDefinitionSchema]]
             Inputs the script reads at run time. Each is rendered as a form control when the job is run on the platform.
@@ -307,7 +307,7 @@ class JobsClient:
             standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
 
         category : typing.Optional[ToolsUpdateJobSchemaCategory]
-            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs can write only parser tables. No other caller can write those tables. Pass an empty string to clear it.
+            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs, including executions an off-platform script opens under it, can write only parser tables. No other caller can write those tables. A run keeps the category its job had when it started. Pass an empty string to clear it.
 
         publish_status : typing.Optional[PublishStatus]
             draft while the job is still being worked on; in_review once its author considers it ready for an admin to publish; published once it is ready for others to rely on. New jobs start as draft.
@@ -510,6 +510,10 @@ class JobsClient:
         fail it after that long if the script has not closed it, so a crashed
         script does not leave it running forever.
 
+        An execution opened under a parser job is a parser run, whatever the job's
+        category later becomes. Writes with a personal API key that name it in
+        job_execution_id can write only parser tables.
+
         Requires an API key with the `write` scope.
 
         Parameters
@@ -681,13 +685,13 @@ class AsyncJobsClient:
             Python source of the script the job runs. Declare dependencies inline in a PEP 723 `# /// script` block.
 
         description : typing.Optional[str]
-            What the job does.
+            What the job does, then the files or tables it reads and the tables or files it writes. One or two sentences.
 
         tags : typing.Optional[typing.Sequence[str]]
             User-defined categories for grouping and filtering jobs. Stored in lowercase.
 
         category : typing.Optional[JobCategory]
-            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs can write only parser tables. No other caller can write those tables.
+            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs, including executions an off-platform script opens under it, can write only parser tables. No other caller can write those tables. A run keeps the category its job had when it started.
 
         trigger_enabled : typing.Optional[bool]
             True runs the job automatically when its trigger fires.
@@ -699,7 +703,7 @@ class AsyncJobsClient:
             Restricts a file_uploaded trigger to files from this instrument.
 
         trigger_conditions : typing.Optional[typing.Dict[str, typing.Any]]
-            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_id (required) and statuses (list drawn from completed and failed; defaults to completed). For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
+            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_ids (required list of job ids, with one item for a single job) and statuses (list drawn from completed and failed; defaults to completed). Each finished execution of a source job starts one run. source_job_id, a single job id, is deprecated but still accepted; use source_job_ids. For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
 
         parameter_definitions : typing.Optional[typing.Sequence[ParameterDefinitionSchema]]
             Inputs the script reads at run time. Each is rendered as a form control when the job is run on the platform.
@@ -847,7 +851,7 @@ class AsyncJobsClient:
             New name for the job.
 
         description : typing.Optional[str]
-            New description for the job. Pass an empty string to clear it.
+            What the job does, then the files or tables it reads and the tables or files it writes. One or two sentences. Pass an empty string to clear it.
 
         tags : typing.Optional[typing.Sequence[str]]
             New tags for the job, replacing its current tags. Pass an empty list to clear them.
@@ -871,7 +875,7 @@ class AsyncJobsClient:
             Restricts a file_uploaded trigger to files from this instrument.
 
         trigger_conditions : typing.Optional[typing.Dict[str, typing.Any]]
-            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_id (required) and statuses (list drawn from completed and failed; defaults to completed). For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
+            Filters on the triggering event. For file_uploaded, any of file_name_pattern, file_extensions (list of strings starting with '.'; files with no extension always pass), source_type, min_size_kb, and max_size_kb (both inclusive). file_name_pattern is a case-sensitive glob in which * matches any characters, including folder separators, ? matches one character, and '/' and '\\' each match either separator. It must match the file's whole path or the part after any separator, so '*.csv' and 'run_*.csv' match files in any folder. For job_completed, source_job_ids (required list of job ids, with one item for a single job) and statuses (list drawn from completed and failed; defaults to completed). Each finished execution of a source job starts one run. source_job_id, a single job id, is deprecated but still accepted; use source_job_ids. For schedule, cron (required five-field expression: minute, hour, day of month, month, day of week) and timezone (required IANA timezone, e.g. America/Los_Angeles). Cron supports numbers, month and weekday names, *, ranges, lists, and steps.
 
         parameter_definitions : typing.Optional[typing.Sequence[ParameterDefinitionSchema]]
             Inputs the script reads at run time. Each is rendered as a form control when the job is run on the platform.
@@ -886,7 +890,7 @@ class AsyncJobsClient:
             standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
 
         category : typing.Optional[ToolsUpdateJobSchemaCategory]
-            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs can write only parser tables. No other caller can write those tables. Pass an empty string to clear it.
+            Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs, including executions an off-platform script opens under it, can write only parser tables. No other caller can write those tables. A run keeps the category its job had when it started. Pass an empty string to clear it.
 
         publish_status : typing.Optional[PublishStatus]
             draft while the job is still being worked on; in_review once its author considers it ready for an admin to publish; published once it is ready for others to rely on. New jobs start as draft.
@@ -1120,6 +1124,10 @@ class AsyncJobsClient:
         failed when the script finishes. Pass timeout_minutes to have the platform
         fail it after that long if the script has not closed it, so a crashed
         script does not leave it running forever.
+
+        An execution opened under a parser job is a parser run, whatever the job's
+        category later becomes. Writes with a personal API key that name it in
+        job_execution_id can write only parser tables.
 
         Requires an API key with the `write` scope.
 

@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_own_domain_progress_steps_item import SiteOwnDomainProgressStepsItem
+    from ..models.site_own_domain_progress_timeline_item import SiteOwnDomainProgressTimelineItem
 
 
 T = TypeVar("T", bound="SiteOwnDomainProgress")
@@ -31,6 +32,10 @@ class SiteOwnDomainProgress:
             next_check_at (datetime.datetime | None):
             watching (bool):
             live_since (datetime.datetime | None):
+            timeline (list[SiteOwnDomainProgressTimelineItem] | Unset): P4-030: the customer-facing add-a-domain timeline,
+                in order: name accepted, how it will be pointed, the DNS records, checking your DNS, the HTTPS certificate, the
+                site answering over HTTPS, and the mail records step only when the domain has a mail service. Empty while the
+                site is on its free address. Derived from the step; the ladder is unchanged.
             gave_up_at (datetime.datetime | None | Unset):
     """
 
@@ -40,6 +45,7 @@ class SiteOwnDomainProgress:
     next_check_at: datetime.datetime | None
     watching: bool
     live_since: datetime.datetime | None
+    timeline: list[SiteOwnDomainProgressTimelineItem] | Unset = UNSET
     gave_up_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -71,6 +77,13 @@ class SiteOwnDomainProgress:
         else:
             live_since = self.live_since
 
+        timeline: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.timeline, Unset):
+            timeline = []
+            for timeline_item_data in self.timeline:
+                timeline_item = timeline_item_data.to_dict()
+                timeline.append(timeline_item)
+
         gave_up_at: None | str | Unset
         if isinstance(self.gave_up_at, Unset):
             gave_up_at = UNSET
@@ -91,6 +104,8 @@ class SiteOwnDomainProgress:
                 "live_since": live_since,
             }
         )
+        if timeline is not UNSET:
+            field_dict["timeline"] = timeline
         if gave_up_at is not UNSET:
             field_dict["gave_up_at"] = gave_up_at
 
@@ -99,6 +114,7 @@ class SiteOwnDomainProgress:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_own_domain_progress_steps_item import SiteOwnDomainProgressStepsItem  # noqa: PLC0415
+        from ..models.site_own_domain_progress_timeline_item import SiteOwnDomainProgressTimelineItem  # noqa: PLC0415
 
         d = dict(src_dict)
         step = SiteOwnDomainProgressStep(d.pop("step"))
@@ -157,6 +173,15 @@ class SiteOwnDomainProgress:
 
         live_since = _parse_live_since(d.pop("live_since"))
 
+        _timeline = d.pop("timeline", UNSET)
+        timeline: list[SiteOwnDomainProgressTimelineItem] | Unset = UNSET
+        if _timeline is not UNSET:
+            timeline = []
+            for timeline_item_data in _timeline:
+                timeline_item = SiteOwnDomainProgressTimelineItem.from_dict(timeline_item_data)
+
+                timeline.append(timeline_item)
+
         def _parse_gave_up_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -181,6 +206,7 @@ class SiteOwnDomainProgress:
             next_check_at=next_check_at,
             watching=watching,
             live_since=live_since,
+            timeline=timeline,
             gave_up_at=gave_up_at,
         )
 

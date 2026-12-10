@@ -26,6 +26,7 @@ from rapidata.rapidata_client.config import (
 )
 from tqdm.auto import tqdm
 from rapidata.rapidata_client.validation.rapids.rapids import Rapid
+from rapidata.rapidata_client.exceptions.rapidata_error import RapidataError
 
 
 class ValidationSetManager:
@@ -105,15 +106,15 @@ class ValidationSetManager:
             if not all([isinstance(truth, (list, tuple)) for truth in truths]):
                 raise ValueError("Truths must be a list of lists or tuples")
 
-            if contexts and len(contexts) != len(datapoints):
+            if contexts is not None and len(contexts) != len(datapoints):
                 raise ValueError("The number of contexts and datapoints must be equal")
 
-            if media_contexts and len(media_contexts) != len(datapoints):
+            if media_contexts is not None and len(media_contexts) != len(datapoints):
                 raise ValueError(
                     "The number of media contexts and datapoints must be equal"
                 )
 
-            if explanations and len(explanations) != len(datapoints):
+            if explanations is not None and len(explanations) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -192,15 +193,15 @@ class ValidationSetManager:
             if not all([isinstance(truth, str) for truth in truths]):
                 raise ValueError("Truths must be a list of strings")
 
-            if contexts and len(contexts) != len(datapoints):
+            if contexts is not None and len(contexts) != len(datapoints):
                 raise ValueError("The number of contexts and datapoints must be equal")
 
-            if media_contexts and len(media_contexts) != len(datapoints):
+            if media_contexts is not None and len(media_contexts) != len(datapoints):
                 raise ValueError(
                     "The number of media contexts and datapoints must be equal"
                 )
 
-            if explanation and len(explanation) != len(datapoints):
+            if explanation is not None and len(explanation) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -277,7 +278,7 @@ class ValidationSetManager:
                     "The number of datapoints, truths, and sentences must be equal"
                 )
 
-            if explanation and len(explanation) != len(datapoints):
+            if explanation is not None and len(explanation) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -319,7 +320,7 @@ class ValidationSetManager:
             truths (list[list[Box]]): The truths for each datapoint. Outer list is for each datapoint, inner list is for each truth.\n
                 example:
                     datapoints: ["datapoint1", "datapoint2"]
-                    truths: [[Box(0, 0, 100, 100)], [Box(50, 50, 150, 150)]] -> first datapoint the object is in the top left corner, second datapoint the object is in the center
+                    truths: [[Box(x_min=0.0, y_min=0.0, x_max=0.5, y_max=0.5)], [Box(x_min=0.25, y_min=0.25, x_max=0.75, y_max=0.75)]] -> first datapoint the object is in the top left corner, second datapoint the object is in the center
             datapoints (list[str]): The datapoints that will be used for validation.
             contexts (list[str], optional): The contexts for each datapoint. Defaults to None.
             media_contexts (list[list[str]], optional): The list of image URLs / paths shown for the comparison (each inner list is the images shown for that datapoint). Defaults to None.\n
@@ -332,7 +333,7 @@ class ValidationSetManager:
         Example:
             ```python
             datapoints: ["datapoint1", "datapoint2"]
-            truths: [[Box(0, 0, 100, 100)], [Box(50, 50, 150, 150)]]
+            truths: [[Box(x_min=0.0, y_min=0.0, x_max=0.5, y_max=0.5)], [Box(x_min=0.25, y_min=0.25, x_max=0.75, y_max=0.75)]]
             ```
             This would mean: first datapoint the object is in the top left corner, second datapoint the object is in the center
         """
@@ -346,15 +347,15 @@ class ValidationSetManager:
             if not all([isinstance(truth, (list, tuple)) for truth in truths]):
                 raise ValueError("Truths must be a list of lists or tuples")
 
-            if contexts and len(contexts) != len(datapoints):
+            if contexts is not None and len(contexts) != len(datapoints):
                 raise ValueError("The number of contexts and datapoints must be equal")
 
-            if media_contexts and len(media_contexts) != len(datapoints):
+            if media_contexts is not None and len(media_contexts) != len(datapoints):
                 raise ValueError(
                     "The number of media contexts and datapoints must be equal"
                 )
 
-            if explanation and len(explanation) != len(datapoints):
+            if explanation is not None and len(explanation) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -397,7 +398,7 @@ class ValidationSetManager:
             truths (list[list[Box]]): The truths for each datapoint. Outer list is for each datapoint, inner list is for each truth.\n
                 example:
                     datapoints: ["datapoint1", "datapoint2"]
-                    truths: [[Box(0, 0, 100, 100)], [Box(50, 50, 150, 150)]] -> first datapoint the object is in the top left corner, second datapoint the object is in the center
+                    truths: [[Box(x_min=0.0, y_min=0.0, x_max=0.5, y_max=0.5)], [Box(x_min=0.25, y_min=0.25, x_max=0.75, y_max=0.75)]] -> first datapoint the object is in the top left corner, second datapoint the object is in the center
             datapoints (list[str]): The datapoints that will be used for validation.
             contexts (list[str], optional): The contexts for each datapoint. Defaults to None.
             media_contexts (list[list[str]], optional): The list of image URLs / paths shown for the comparison (each inner list is the images shown for that datapoint). Defaults to None.\n
@@ -410,7 +411,7 @@ class ValidationSetManager:
         Example:
             ```python
             datapoints: ["datapoint1", "datapoint2"]
-            truths: [[Box(0, 0, 100, 100)], [Box(50, 50, 150, 150)]]
+            truths: [[Box(x_min=0.0, y_min=0.0, x_max=0.5, y_max=0.5)], [Box(x_min=0.25, y_min=0.25, x_max=0.75, y_max=0.75)]]
             ```
             This would mean: first datapoint the object is in the top left corner, second datapoint the object is in the center
         """
@@ -424,15 +425,15 @@ class ValidationSetManager:
             if not all([isinstance(truth, (list, tuple)) for truth in truths]):
                 raise ValueError("Truths must be a list of lists or tuples")
 
-            if contexts and len(contexts) != len(datapoints):
+            if contexts is not None and len(contexts) != len(datapoints):
                 raise ValueError("The number of contexts and datapoints must be equal")
 
-            if media_contexts and len(media_contexts) != len(datapoints):
+            if media_contexts is not None and len(media_contexts) != len(datapoints):
                 raise ValueError(
                     "The number of media contexts and datapoints must be equal"
                 )
 
-            if explanation and len(explanation) != len(datapoints):
+            if explanation is not None and len(explanation) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -503,15 +504,15 @@ class ValidationSetManager:
             if not all([isinstance(truth, (list, tuple)) for truth in truths]):
                 raise ValueError("Truths must be a list of lists or tuples")
 
-            if contexts and len(contexts) != len(datapoints):
+            if contexts is not None and len(contexts) != len(datapoints):
                 raise ValueError("The number of contexts and datapoints must be equal")
 
-            if media_contexts and len(media_contexts) != len(datapoints):
+            if media_contexts is not None and len(media_contexts) != len(datapoints):
                 raise ValueError(
                     "The number of media contexts and datapoints must be equal"
                 )
 
-            if explanation and len(explanation) != len(datapoints):
+            if explanation is not None and len(explanation) != len(datapoints):
                 raise ValueError(
                     "The number of explanations and datapoints must be equal, the index must align, but can be padded with None"
                 )
@@ -553,6 +554,21 @@ class ValidationSetManager:
                 raise ValueError("Rapids cannot be empty")
 
             return self._submit(name=name, rapids=rapids, dimensions=dimensions or [])
+
+    def _discard_incomplete_set(self, validation_set_id: str) -> str:
+        """Delete a validation set that could not be filled, and say what became of it."""
+        try:
+            self._openapi_service.validation.validation_api.validation_set_validation_set_id_delete(
+                validation_set_id
+            )
+        except Exception:
+            logger.warning(
+                "Could not delete the incomplete validation set %s",
+                validation_set_id,
+                exc_info=True,
+            )
+            return f"The incomplete validation set {validation_set_id} still exists."
+        return "Nothing was created: the incomplete validation set was deleted."
 
     def _submit(
         self, name: str, rapids: list[Rapid], dimensions: list[str]
@@ -598,7 +614,7 @@ class ValidationSetManager:
 
         with tracer.start_as_current_span("Adding rapids to validation set"):
             logger.debug("Adding rapids to validation set")
-            failed_rapids = []
+            failed_rapids: list[tuple[object, str]] = []
 
             progress_bar = tqdm(
                 total=len(rapids),
@@ -616,18 +632,16 @@ class ValidationSetManager:
                         rapid.asset,
                         str(e),
                     )
-                    failed_rapids.append(rapid.asset)
+                    reason = e.get_reason() if isinstance(e, RapidataError) else str(e)
+                    failed_rapids.append((rapid.asset, reason))
 
             progress_bar.close()
 
             if failed_rapids:
-                logger.error(
-                    "Failed to add %s datapoints to validation set: %s",
-                    len(failed_rapids),
-                    failed_rapids,
-                )
                 raise RuntimeError(
-                    f"Failed to add {len(failed_rapids)} datapoints to validation set: {failed_rapids}"
+                    f"Failed to add {len(failed_rapids)} of {len(rapids)} datapoints to the "
+                    f"validation set. {self._discard_incomplete_set(validation_set_id)} Reasons: "
+                    + "; ".join(f"{asset}: {reason}" for asset, reason in failed_rapids)
                 )
 
         managed_print()
@@ -696,11 +710,15 @@ class ValidationSetManager:
 
             logger.debug("Validation sets found: %s", validation_page_result.items)
 
-            validation_sets = [
-                self.get_validation_set_by_id(validation_set.id)
+            return [
+                RapidataValidationSet(
+                    validation_set.id,
+                    validation_set.name,
+                    validation_set.dimensions or [],
+                    self._openapi_service,
+                )
                 for validation_set in validation_page_result.items
             ]
-            return validation_sets
 
     def __str__(self) -> str:
         return "ValidationSetManager"

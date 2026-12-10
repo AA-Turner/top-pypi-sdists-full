@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from .....foundation.safe_warn import safe_warn as _diagnostics
 from ....artifact.filetype import kind_to_send
+from ....delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ...losses import LossKind
 from .messages import build_turns
 from .uploads import UPLOAD_TIMEOUT_S, Attachment, get_upload_pool
@@ -328,6 +329,7 @@ class RolloutCapture:
         # Checked and the upload queued under ONE hold of the lock: an export between them would miss this file without
         # counting it. The span is SENT after the lock (a low-disk send does network I/O); the upload waits for it.
         should_send_span = False
+        problem = None
         try:
             with self._lock:
                 is_late = self._is_sealed
@@ -341,9 +343,13 @@ class RolloutCapture:
                     segment = _SAFE.sub("_", str(name))[:MAX_NAME_SEGMENT]
                     segment = "file" if segment in ("", ".", "..") else segment  # never an empty or dot path segment
                     published = f"{self._get_span_key()}/{segment}"
-                    attachment.queue = partial(self._queue_upload, attachment, path, published)
-                    attachment.future = get_upload_pool().submit(self._upload, attachment, path, published)
-                    self._attachments.append(attachment)
+                    problem = get_name_refusal(published)
+                    if problem is not None:
+                        self._failed += 1  # never queued: refused on every resend (T2); said by name below
+                    else:
+                        attachment.queue = partial(self._queue_upload, attachment, path, published)
+                        attachment.future = get_upload_pool().submit(self._upload, attachment, path, published)
+                        self._attachments.append(attachment)
         finally:
             if should_send_span:  # even when the submit failed: later uploads and the close wait for this write
                 self._send_span()
@@ -351,6 +357,9 @@ class RolloutCapture:
             warn_once(f"late:{self.attempt_key}", f"probe: {name!r} was attached to rollout {self.attempt_key!r} after "
                       "its sample was written, so the sample does not name it (counted as a failed attach).")  # fmt: skip
             raise _AttachRefused("attached after the rollout's sample was written")
+        if problem is not None:
+            warn_skipped_name(published, problem)
+            raise _AttachRefused(f"artifact {problem}")
         return attachment
 
     def _upload(self, attachment: Attachment, path: str, published: str) -> Any:
@@ -361,8 +370,11 @@ class RolloutCapture:
         try:
             # The file cites the span: its write must be queued first (`log_artifact` flushes queued spans, else 422).
             self._span_sent.wait(self.upload_timeout)
-            row = self._run.log_artifact(published, sync=True, path=path, kind="file", span_id=self.span_id,
-                                         strict=False, meta=self._get_file_meta(attachment))  # fmt: skip
+            from probe.sdk.guard import raise_to_caller
+
+            with raise_to_caller("a rollout's file"):  # a raise hands the file to the outbox (`_settle_upload`)
+                row = self._run.log_artifact(published, sync=True, path=path, kind="file", span_id=self.span_id,
+                                             strict=False, meta=self._get_file_meta(attachment))  # fmt: skip
             is_answered = True
             return row
         finally:

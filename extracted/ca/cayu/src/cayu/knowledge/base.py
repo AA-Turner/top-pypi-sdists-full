@@ -36,12 +36,17 @@ from cayu.knowledge.publication_contracts import KnowledgePublicationReceipt
 from cayu.knowledge.records import (
     DEFAULT_KNOWLEDGE_LIMIT,
     DEFAULT_KNOWLEDGE_MAX_BYTES,
+    KnowledgeBasisItem,
+    KnowledgeBasisRequirement,
     KnowledgeChunk,
+    KnowledgeConfirmation,
+    KnowledgeConfirmer,
     KnowledgeEntry,
     KnowledgeEvidence,
     KnowledgeEvidenceResult,
     KnowledgeRevisionRef,
     KnowledgeStatus,
+    require_knowledge_basis,
 )
 from cayu.knowledge.relations import (
     KnowledgeLineageQuery,
@@ -88,6 +93,14 @@ def _intersect_resource_knowledge_scope(scope):
     return intersect_scope(scope)
 
 
+def _entry_existence_hidden() -> bool:
+    """Whether ``entry_exists`` must not answer: inside a member's run."""
+
+    from cayu.resource_access import current_binding
+
+    return current_binding() is not None
+
+
 class KnowledgeStore(ABC):
     """Searchable knowledge contract."""
 
@@ -101,6 +114,27 @@ class KnowledgeStore(ABC):
         raise NotImplementedError("Knowledge store does not support closure source inventory.")
 
     _default_access_scope: KnowledgeAccessScope | None = None
+    _basis_requirement: KnowledgeBasisRequirement | None = None
+
+    @property
+    def basis_requirement(self) -> KnowledgeBasisRequirement | None:
+        """The application's rule that entries say what they rest on, if it set one."""
+
+        return self._basis_requirement
+
+    def _set_basis_requirement(self, requirement: KnowledgeBasisRequirement | None) -> None:
+        if requirement is not None and type(requirement) is not KnowledgeBasisRequirement:
+            raise TypeError("basis_requirement must be a KnowledgeBasisRequirement or None.")
+        self._basis_requirement = requirement
+
+    def _require_basis(self, entry: KnowledgeEntry, previous: KnowledgeEntry | None = None) -> None:
+        """Refuse writing ``entry`` over ``previous`` when the basis requirement says so.
+
+        Stores call it where a revision starts an entry and where one replaces another,
+        so every write path (the model's notes, the indexer, the server's routes, a
+        direct write) answers to the one rule."""
+
+        require_knowledge_basis(self._basis_requirement, entry, previous=previous)
 
     def bound_access_scope(self) -> KnowledgeAccessScope | None:
         """Return the explicitly bound single-principal scope, if configured."""
@@ -609,6 +643,57 @@ class KnowledgeStore(ABC):
         max_bytes: int = DEFAULT_KNOWLEDGE_MAX_BYTES,
     ) -> KnowledgeEvidenceResult | None:
         """Read evidence for the current or one exact authorized revision."""
+
+    async def confirm_entry(
+        self,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        confirmed_at: datetime | None = None,
+        basis: Sequence[KnowledgeBasisItem] | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+        confirmed_by: KnowledgeConfirmer | None = None,
+    ) -> KnowledgeConfirmation:
+        """Record that the current revision still holds, without writing a revision.
+
+        ``expected_revision`` must be the current revision (compare-and-swap), and the
+        entry active or pending. ``confirmed_at`` defaults to the store's clock. ``basis``
+        refreshes fingerprints and observed times of items the revision already rests
+        on, by ``kind`` and ``reference``; the rest keep their last confirmed values.
+        The confirmation replaces the revision's previous one.
+        ``confirmed_by`` records who or what confirmed it, with the time; a confirmation
+        older than the one it meets keeps that one's time and confirmer.
+        """
+
+        raise NotImplementedError("This KnowledgeStore does not record confirmations.")
+
+    async def _entry_exists_for_maintenance(self, entry_id: str) -> bool | None:
+        """For knowledge maintenance only: whether any entry has ``entry_id``, in any scope
+        and status; ``None`` when the store can't say, and always inside a member's run.
+
+        It ignores access scopes on purpose, so it is not part of the store's public
+        surface and no scoped handle offers it. A flag pass uses it to tell an entry that
+        is gone (erased, hard deleted or pruned) from one outside its scope, and resolves
+        flags only on the former. An id erased and then reused by a new entry exists
+        again, so flags on the erased entry's revisions stay until a person settles them.
+        """
+
+        return None
+
+    async def read_confirmation(
+        self,
+        entry_id: str,
+        *,
+        revision: int | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeConfirmation | None:
+        """The latest confirmation of the current or one exact authorized revision.
+
+        ``None`` when the revision was never confirmed, isn't visible, or the store
+        doesn't record confirmations.
+        """
+
+        return None
 
     @abstractmethod
     async def read_chunks(

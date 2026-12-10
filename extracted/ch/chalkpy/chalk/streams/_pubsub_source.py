@@ -1,13 +1,14 @@
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
 
 from chalk.integrations.named import create_integration_variable, load_integration_variable
-from chalk.streams.base import StreamSource
+from chalk.streams.base import StreamSource, WrittenOptionsEquality, written_options
+from chalk.utils.collections import FrozenOrderedSet
 from chalk.utils.duration import Duration
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, PrivateAttr
 else:
-    from chalk.utils.pydanticutil.sdk import BaseModel, Field
+    from chalk.utils.pydanticutil.sdk import BaseModel, Field, PrivateAttr
 
 _PUBSUB_PROJECT_ID_NAME = "PUBSUB_PROJECT_ID"
 _PUBSUB_SUBSCRIPTION_ID_NAME = "PUBSUB_SUBSCRIPTION_ID"
@@ -16,7 +17,7 @@ _PUBSUB_DEAD_LETTER_QUEUE_TOPIC_ID_NAME = "PUBSUB_DEAD_LETTER_QUEUE_TOPIC_ID"
 _PUBSUB_SERVICE_ACCOUNT_CREDENTIALS_B64_NAME = "PUBSUB_SERVICE_ACCOUNT_CREDENTIALS_B64"
 
 
-class PubSubSource(StreamSource, BaseModel, frozen=True):
+class PubSubSource(StreamSource, WrittenOptionsEquality, BaseModel, frozen=True):
     project_id: Optional[str] = None
     """The project id of your PubSub source"""
 
@@ -49,6 +50,8 @@ class PubSubSource(StreamSource, BaseModel, frozen=True):
     When set, these credentials are used instead of the default application credentials.
     """
 
+    _written: Optional[FrozenOrderedSet[str]] = PrivateAttr(default=None)
+
     def __init__(
         self,
         *,
@@ -60,6 +63,14 @@ class PubSubSource(StreamSource, BaseModel, frozen=True):
         service_account_credentials_base64: Optional[str] = None,
         integration_variable_override: Optional[Mapping[str, str]] = None,
     ):
+        written = written_options(
+            project_id=project_id,
+            subscription_id=subscription_id,
+            dead_letter_queue_topic_id=dead_letter_queue_topic_id,
+            service_account_credentials_base64=service_account_credentials_base64,
+            # A falsy deadline is filled from the integration, and "infinity" is the signature default.
+            late_arrival_deadline=bool(late_arrival_deadline) and late_arrival_deadline != "infinity",
+        )
         super(PubSubSource, self).__init__(
             name=name,
             project_id=project_id
@@ -92,7 +103,12 @@ class PubSubSource(StreamSource, BaseModel, frozen=True):
             )
             or PubSubSource.__fields__["service_account_credentials_base64"].default,
         )
+        # Pydantic assigns private attributes on frozen models; pyright types every attribute as frozen.
+        self._written = written  # pyright: ignore[reportAttributeAccessIssue]
         self.registry.append(self)
+
+    def _written_option_names(self) -> Optional[FrozenOrderedSet[str]]:
+        return self._written
 
     def config_to_json(self) -> Any:
         return self.json()

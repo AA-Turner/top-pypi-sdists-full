@@ -42,6 +42,10 @@ class DynamicCapabilityResult(RuntimeModel):
     """Result envelope returned by the stable dynamic router."""
 
     result: McpToolCallResult
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """How long the call to the server ran, in milliseconds. ``None`` when no call was made."""
 
 
 class DynamicCapabilityExecutionRequest(RuntimeModel):

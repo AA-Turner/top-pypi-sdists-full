@@ -195,6 +195,12 @@ class CompletionRequestPolicy(RuntimeModel):
 DEFAULT_COMPLETION_REQUEST_POLICY = CompletionRequestPolicy()
 
 
+def is_standalone_compaction(request: CompletionRequest) -> bool:
+    """Whether ``request`` is a standalone compaction request (drops tools, lowers reasoning)."""
+
+    return request.purpose == "compaction" and request.compaction_request == "standalone"
+
+
 def compaction_reasoning(request: CompletionRequest) -> Literal["lowest"] | None:
     """Return the reasoning Core asks ``request`` to run with.
 
@@ -203,7 +209,7 @@ def compaction_reasoning(request: CompletionRequest) -> Literal["lowest"] | None
     config's level.
     """
 
-    if request.purpose == "compaction" and request.compaction_request == "standalone":
+    if is_standalone_compaction(request):
         return REASONING_LOWEST
     return None
 
@@ -256,7 +262,7 @@ def compaction_reasoning_limit_tokens(
     runs with the least reasoning, and agent requests are never cut short.
     """
 
-    if request.purpose != "compaction" or request.compaction_request == "standalone":
+    if request.purpose != "compaction" or is_standalone_compaction(request):
         return None
     return policy.compaction_reasoning_limit_tokens
 
@@ -318,5 +324,6 @@ __all__ = [
     "compaction_reasoning",
     "compaction_reasoning_limit_tokens",
     "estimate_input_tokens",
+    "is_standalone_compaction",
     "shape_completion_request",
 ]

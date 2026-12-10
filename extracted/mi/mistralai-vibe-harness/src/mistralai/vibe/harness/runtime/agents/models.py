@@ -360,6 +360,13 @@ class UnconfirmedChild(RuntimeModel):
     type: Literal["unconfirmed"] = "unconfirmed"
     name: str
     session_id: UUID
+    # The first Turn the spawn asked the child to run, kept when the spawn failed because of
+    # its child (`_spawn_failed_because_of_child` in child_operations/state.py decides it): the
+    # child's end fails it as it fails a running child's Turn. Written only when set.
+    lost_turn_id: str | None = Field(default=None, exclude_if=lambda turn_id: turn_id is None)
+    # Set once this Session learned that the child Session ended; no later end fails a Turn.
+    # Written only when set.
+    session_end_error: str | None = Field(default=None, exclude_if=lambda error: error is None)
 
 
 class DeliveredAgentResult(RuntimeModel):

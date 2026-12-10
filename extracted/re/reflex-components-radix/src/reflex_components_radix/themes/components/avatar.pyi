@@ -91,6 +91,7 @@ class Avatar(RadixThemesComponent):
         | Var[Literal["full", "large", "medium", "none", "small"]]
         | None = None,
         src: Var[str] | str | None = None,
+        alt: Var[str] | str | None = None,
         fallback: Var[str] | str | None = None,
         style: Sequence[Mapping[str, Any]]
         | Mapping[str, Any]
@@ -133,6 +134,7 @@ class Avatar(RadixThemesComponent):
             high_contrast: Whether to render the avatar with higher contrast color against background
             radius: Override theme radius for avatar: "none" | "small" | "medium" | "large" | "full"
             src: The src of the avatar image
+            alt: Alternative text for the avatar image. Use "" for a decorative image whose name is already shown next to it.
             fallback: The rendered fallback text
             style: The style of the component.
             key: A unique key for the component.

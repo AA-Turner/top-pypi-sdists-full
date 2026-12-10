@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-config
-Version: 1.13.1
+Version: 1.13.2
 Summary: Airflow utilities for configuration of many DAGs and DAG environments
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-config
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-config

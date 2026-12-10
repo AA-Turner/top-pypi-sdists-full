@@ -29,7 +29,7 @@ from ...runtime.capabilities.models import PLUGIN_SERVER_IDLE_SECONDS
 from ...runtime.capabilities.plugin_mount import PluginCatalog, PluginMount
 from ...runtime.completion.budget import CompletionBudget
 from ...runtime.completion.config import CompletionConfig, build_completion_provider
-from ...runtime.completion.credentials import ProviderCredentialProvider
+from ...runtime.completion.credentials import PerProviderCredentials, ProviderCredentialProvider
 from ...runtime.completion.metadata import CompletionMetadata
 from ...runtime.completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...runtime.completion.provider import CompletionProvider
@@ -102,7 +102,9 @@ from ...runtime.session.manual_compaction import ContextCompactionFailed
 from ...runtime.session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
 from ...runtime.session.processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    DEFAULT_PROCESS_WATCHER_POLICY,
     BackgroundNotificationPolicy,
+    ProcessWatcherPolicy,
 )
 from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from ...runtime.session.rewind import RewindRefusedError, plan_rewind
@@ -289,7 +291,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         completion_provider_factory: Callable[
             [CompletionConfig], CompletionProvider
         ] = build_completion_provider,
-        provider_credentials: ProviderCredentialProvider | None = None,
+        provider_credentials: ProviderCredentialProvider | PerProviderCredentials | None = None,
         registrations: CapabilityRegistrationRegistry | None = None,
         runtime_builtin_tools: Mapping[
             core_protocol.RuntimeBuiltinToolName,
@@ -326,6 +328,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_metadata: CompletionMetadata | None = None,
         conversation: core_protocol.ConversationSeed | None = None,
@@ -407,6 +410,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             wait_policy=wait_policy,
             turn_policy=turn_policy,
             notification_policy=notification_policy,
+            process_watcher_policy=process_watcher_policy,
             completion_policy=completion_policy,
             catalogue_fetcher_factory=catalogue_fetcher_factory,
             completion_metadata=completion_metadata,

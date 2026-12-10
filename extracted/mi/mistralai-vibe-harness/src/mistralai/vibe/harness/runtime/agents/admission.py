@@ -58,7 +58,7 @@ from ..session.transaction import (
     IdleStartKind,
     SessionTransaction,
 )
-from .child_operations.state import running_child
+from .child_operations.state import FailedChildTurn, child_turn_an_end_fails
 from .control_plane import CountActiveRequest
 from .execution import AgentRuntimeBinding
 from .logs import log_agent_input_admitted
@@ -88,10 +88,10 @@ async def admit_agent_command(
     agent would start on its own until the parent's next message. Each input taken is logged
     as `harness.agent_input_admitted`.
     """
-    # Read before admission changes them, for the log line only: the child Turn a child's end
-    # fails (`_admit_session_end` reads the same record), and whether a parent's stop is a hold.
-    failed_child = (
-        running_child(transaction.committed_state, command.message.source.session_id)
+    # Read before admission changes the state: the child Turn a child's end fails, which
+    # `_admit` acts on and the log line names, and whether a parent's stop is a hold.
+    failed_child_turn = (
+        child_turn_an_end_fails(transaction.committed_state, command.message.source.session_id)
         if isinstance(command, AgentMessageCommand)
         and isinstance(command.message, AgentSessionEndedInput)
         else None
@@ -107,12 +107,13 @@ async def admit_agent_command(
         live_completions=live_completions,
         wakes_idle=wakes_idle,
         intake_closed=intake_closed,
+        failed_child_turn=failed_child_turn,
     )
     if not isinstance(result, SessionCommandRejected):
         log_agent_input_admitted(
             command,
             result,
-            failed_child_turn_id=None if failed_child is None else failed_child.turn_id,
+            failed_child_turn=failed_child_turn,
             child_hold=child_hold,
             agent_paths_logged=binding is None or not binding.seals_content,
         )
@@ -130,6 +131,7 @@ async def _admit(
     live_completions: Mapping[str, CompletionEventState],
     wakes_idle: bool,
     intake_closed: bool,
+    failed_child_turn: FailedChildTurn | None,
 ) -> tuple[SessionCommandResult, list[core_protocol.SessionTransition]]:
     if isinstance(command, InterruptTurnCommand):
         return await _admit_parent_interruption(
@@ -150,8 +152,7 @@ async def _admit(
     ended: AgentSessionEndedInput | None = None
     if isinstance(command.message, AgentSessionEndedInput):
         ended = command.message
-        running = running_child(transaction.committed_state, ended.source.session_id)
-        if running is None:
+        if failed_child_turn is None:
             return await _record_child_session_end(
                 ended,
                 transaction=transaction,
@@ -163,11 +164,13 @@ async def _admit(
             )
         # The host cannot know which child Turn was running; this Session can. Its model
         # and public history see an ordinary failed result for that Turn.
+        if not failed_child_turn.running:
+            wakes_idle = False
         message: AgentInput = AgentResultInput(
             message_id=ended.message_id,
             source=ended.source,
             recipient=ended.recipient,
-            source_turn_id=running.turn_id,
+            source_turn_id=failed_child_turn.turn_id,
             termination=FailedTermination(error=ended.error),
         )
     else:

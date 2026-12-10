@@ -33,12 +33,17 @@ def _hash_staged(state: dict) -> tuple[str, int]:
 def _hash_in_background(op_id: str, state: dict) -> tuple[str, int] | None:
     """The staged copy's (sha256, size), hashed on a daemon thread so the drain pass
     does not wait ~30 s per 10 GB. None while running (come back later); a process
-    dying mid-hash restarts it next visit. Raises what the hash raised."""
+    dying mid-hash restarts it next visit. Raises what the hash raised. Keyed by the identity it hashes too, so a
+    job started before a restart is never handed to the visit after it (E1)."""
+    identity = state.get("identity") or {}
+    key = f"{op_id}:{identity.get('ino')}:{identity.get('size')}:{identity.get('mtime_ns')}"
     with _HASHING_LOCK:
-        job = _HASHING.get(op_id)
+        job = _HASHING.get(key)
         if job is None:
+            for stale in [k for k in _HASHING if k.split(":", 1)[0] == op_id]:
+                del _HASHING[stale]
             job = {"done": threading.Event(), "result": None, "error": None}
-            _HASHING[op_id] = job
+            _HASHING[key] = job
 
             def run(job=job, state=dict(state)) -> None:
                 try:
@@ -52,7 +57,7 @@ def _hash_in_background(op_id: str, state: dict) -> tuple[str, int] | None:
             return None
         if not job["done"].is_set():
             return None
-        del _HASHING[op_id]
+        del _HASHING[key]
     if job["error"] is not None:
         raise job["error"]
     return job["result"]
@@ -72,7 +77,7 @@ def _send_parts(
     the next slice asks again): never an auth block. Exception: a store that keeps
     refusing the signed URLs (`UploadRefused`, #2075): `_MAX_REFUSED_SLICES`
     slices in a row that sent nothing make it permanent and the drain records the
-    reference row instead of retrying for the 7 days of staging."""
+    reference row instead of retrying for the 7 days after the first create."""
     part_size = int(state["part_size"])
     path = state["staged_path"]
     for start in range(0, len(numbers), _PART_URL_BATCH):
