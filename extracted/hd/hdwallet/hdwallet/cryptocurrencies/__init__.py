@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -32,6 +32,7 @@ from .bata import Bata
 from .beetlecoin import BeetleCoin
 from .belacoin import BelaCoin
 from .binance import Binance
+from .bismuth import Bismuth
 from .bitcloud import BitCloud
 from .bitcoin import Bitcoin
 from .bitcoinatom import BitcoinAtom
@@ -196,6 +197,7 @@ from .sui import Sui
 from .syscoin import Syscoin
 from .terra import Terra
 from .tezos import Tezos
+from .theopennetwork import TheOpenNetwork
 from .theta import Theta
 from .thoughtai import ThoughtAI
 from .toacoin import TOACoin
@@ -249,6 +251,7 @@ class CRYPTOCURRENCIES:
         BeetleCoin.NAME: BeetleCoin,
         BelaCoin.NAME: BelaCoin,
         Binance.NAME: Binance,
+        Bismuth.NAME: Bismuth,
         BitCloud.NAME: BitCloud,
         Bitcoin.NAME: Bitcoin,
         BitcoinAtom.NAME: BitcoinAtom,
@@ -413,6 +416,7 @@ class CRYPTOCURRENCIES:
         Syscoin.NAME: Syscoin,
         Terra.NAME: Terra,
         Tezos.NAME: Tezos,
+        TheOpenNetwork.NAME: TheOpenNetwork,
         Theta.NAME: Theta,
         ThoughtAI.NAME: ThoughtAI,
         TOACoin.NAME: TOACoin,

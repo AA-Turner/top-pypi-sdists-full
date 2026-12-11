@@ -8,13 +8,16 @@ __all__ = [
     "as_tuple",
     "gradient_end",
     "left_align_rephaser",
+    "make_wave",
     "present",
     "quiet_delay",
+    "segment_silence",
     "solve_delay",
     "solve_rephasing",
     "wave_channels",
 ]
 
+import copy
 from typing import Any
 
 import numpy as np
@@ -141,21 +144,28 @@ def gradient_end(grad: Any) -> float:
     return pp.calc_duration(grad)
 
 
+def segment_silence(system) -> float:
+    """Silence (s) a repetition ends on: ``segment_dead_time`` plus ``segment_ringdown_time``, zero where unset."""
+    return float(getattr(system, "segment_dead_time", 0.0)) + float(
+        getattr(system, "segment_ringdown_time", 0.0)
+    )
+
+
 def quiet_delay(seq: pp.Sequence, system: pp.Opts) -> float:
-    """Return the delay (s) after the blocks of ``seq`` that ends them on ``system.quiet_time`` of silence.
+    """Return the delay (s) after the blocks of ``seq`` that ends them on :func:`segment_silence` of silence.
 
     The silence counts from where the last gradient returns to zero for the
     last time (:func:`gradient_end`), the last RF pulse ends plus
-    ``system.rf_busy_time``, and the last readout's last sample ends plus
-    ``system.adc_busy_time``.
+    ``system.rf_ssp_clearance``, and the last readout's last sample ends plus
+    ``system.adc_ssp_clearance``.
 
     Parameters
     ----------
     seq : pypulseqpp.Sequence
         The blocks the delay follows.
     system : pypulseqpp.Opts
-        System limits, read for the quiet and busy times and the block
-        duration raster; a system without a quiet time asks for none.
+        System limits, read for the segment times, the SSP clearances and the block
+        duration raster; a system without them asks for none.
 
     Returns
     -------
@@ -163,11 +173,11 @@ def quiet_delay(seq: pp.Sequence, system: pp.Opts) -> float:
         Delay on the block duration raster (s); zero when the blocks already
         end on the silence.
     """
-    quiet = float(getattr(system, "quiet_time", 0.0))
+    quiet = segment_silence(system)
     if quiet <= 0.0:
         return 0.0
-    rf_busy = float(getattr(system, "rf_busy_time", 0.0))
-    adc_busy = float(getattr(system, "adc_busy_time", 0.0))
+    rf_clearance = float(getattr(system, "rf_ssp_clearance", 0.0))
+    adc_clearance = float(getattr(system, "adc_ssp_clearance", 0.0))
     durations = seq.block_durations
     end = start = float(seq.duration()[0])
     last = 0.0
@@ -180,11 +190,15 @@ def quiet_delay(seq: pp.Sequence, system: pp.Opts) -> float:
             gradient_end(g) for g in (block.gx, block.gy, block.gz) if g is not None
         ]
         if block.rf is not None:
-            ends.append(float(block.rf.delay) + float(block.rf.shape_dur) + rf_busy)
+            ends.append(
+                float(block.rf.delay) + float(block.rf.shape_dur) + rf_clearance
+            )
         if block.adc is not None:
             adc = block.adc
             ends.append(
-                float(adc.delay) + int(adc.num_samples) * float(adc.dwell) + adc_busy
+                float(adc.delay)
+                + int(adc.num_samples) * float(adc.dwell)
+                + adc_clearance
             )
         last = max([last, *(start + e for e in ends)])
     missing = quiet - (end - last)
@@ -292,6 +306,49 @@ WAVE_MODES = {
     "partition": (None, "z"),
     "both": ("y", "z"),
 }
+
+
+def make_wave(system, flat_time, cycles, amplitude, *, sine, cosine, delay):
+    """Wave-encoding gradients of :func:`pypulseqpp.make_wave_gradients`, held under the nerve target.
+
+    Under ``system.pns_model`` the wave is designed at the slew rate
+    :func:`pypulseqpp.safety.pns_limited_slew` finds for it, which lowers its
+    amplitude, ``amplitude`` being an upper bound; ``cycles`` is kept, and a
+    wave whose frequency lies in a forbidden band is left to the sequence's
+    resonance check.
+
+    Returns
+    -------
+    tuple
+        ``(sine event, cosine event, peak amplitude in T/m)``, an event
+        ``None`` where its channel is.
+    """
+    from pypulseqpp import safety
+
+    def designed(limits):
+        return pp.make_wave_gradients(
+            flat_time,
+            cycles,
+            amplitude,
+            sine_channel=sine,
+            cosine_channel=cosine,
+            delay=delay,
+            return_amplitude=True,
+            system=limits,
+        )
+
+    if getattr(system, "pns_model", None) is not None:
+
+        def played(slew):
+            limits = copy.copy(system)
+            limits.max_slew = slew
+            return [tuple(event for event in designed(limits)[:2] if event is not None)]
+
+        slew = safety.pns_limited_slew(played, system)
+        if slew < system.max_slew:
+            system = copy.copy(system)
+            system.max_slew = slew
+    return designed(system)
 
 
 def wave_channels(mode: str) -> tuple:

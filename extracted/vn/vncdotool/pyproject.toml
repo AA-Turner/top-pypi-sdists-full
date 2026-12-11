@@ -1,0 +1,99 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vncdotool"
+version = "2.0.0"
+description = "CLI and Python library to automate and test anything that runs a VNC server"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE.txt"]
+authors = [{ name = "Marc Sibson", email = "sibson+vncdotool@gmail.com" }]
+keywords = ["VNC", "RFB"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Framework :: Twisted",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: Viewers",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    # Twisted[tls] is what optionsForClientTLS needs to verify a wss://
+    # certificate.
+    "Twisted[tls]",
+    "Pillow",
+    "cryptography>=43",
+    "autobahn",
+]
+
+[project.optional-dependencies]
+docs = [
+    "mkdocs",
+    "mkdocs-material",
+    "mkdocstrings[python]",
+    "mkdocs-include-markdown-plugin",
+]
+
+[project.urls]
+Homepage = "http://github.com/sibson/vncdotool"
+
+[project.scripts]
+vncdo = "vncdotool.command:vncdo"
+vncdotool = "vncdotool.command:vncdo"
+vnclog = "vncdotool.command:vnclog"
+vncdo-replay = "vncdotool.command:vncdo_replay"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.10",
+    "flake8",
+    "mypy",
+    "mypy-zope",  # understands zope.interface, which Twisted is built on
+    "vncdotool[docs]",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["vncdotool"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/vncdotool",
+    "/tests",
+    "/docs",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/DEVELOP.md",
+    "/LICENSE.txt",
+    "/mkdocs.yml",
+    "/pyproject.toml",
+]
+
+[tool.mypy]
+plugins = ["mypy_zope:plugin"]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+patch = ["subprocess"]
+concurrency = ["thread"]
+source = ["vncdotool"]
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

@@ -1,17 +1,19 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: ipyvue
-Version: 3.2.1
+Version: 3.2.2
 Summary: Jupyter widgets base for Vue libraries
-Home-page: https://github.com/widgetti/ipyvue
-Author: Mario Buikhuizen, Maarten Breddels
-Author-email: mbuikhuizen@gmail.com, maartenbreddels@gmail.com
-License: MIT
+Project-URL: Homepage, https://github.com/widgetti/ipyvue
+Project-URL: Issues, https://github.com/widgetti/ipyvue/issues
+Author-email: Mario Buikhuizen <mbuikhuizen@gmail.com>, Maarten Breddels <maartenbreddels@gmail.com>
+License-Expression: MIT
+License-File: LICENSE
 Keywords: ipython,jupyter,widgets
 Classifier: Development Status :: 4 - Beta
 Classifier: Framework :: IPython
+Classifier: Framework :: Jupyter
+Classifier: Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
-Classifier: Topic :: Multimedia :: Graphics
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
@@ -20,24 +22,91 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Multimedia :: Graphics
 Requires-Python: >=3.8
-License-File: LICENSE
 Requires-Dist: ipywidgets>=7.0.0
-Provides-Extra: test
-Requires-Dist: solara[pytest]; extra == "test"
 Provides-Extra: dev
-Requires-Dist: pre-commit; extra == "dev"
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: home-page
-Dynamic: keywords
-Dynamic: license
-Dynamic: license-file
-Dynamic: provides-extra
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
+Requires-Dist: pre-commit; extra == 'dev'
+Provides-Extra: test
+Requires-Dist: solara[pytest]; extra == 'test'
+Description-Content-Type: text/markdown
 
-Jupyter widgets base for Vue libraries
+[![Version](https://img.shields.io/npm/v/jupyter-vue.svg)](https://www.npmjs.com/package/jupyter-vue)
+[![Version](https://img.shields.io/pypi/v/ipyvue.svg)](https://pypi.python.org/project/ipyvue)
+[![Conda Version](https://img.shields.io/conda/vn/conda-forge/ipyvue.svg)](https://anaconda.org/conda-forge/ipyvue)
+[![black badge](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+
+ipyvue
+======
+
+Jupyter widgets base for [Vue](https://vuejs.org/) libraries
+
+Installation
+------------
+
+To install use pip:
+
+    $ pip install ipyvue
+    $ jupyter nbextension enable --py --sys-prefix ipyvue
+
+
+For a development installation (requires npm),
+
+    $ git clone https://github.com/mariobuikhuizen/ipyvue.git
+    $ cd ipyvue
+    $ pip install -e ".[dev]"
+    $ pre-commit install
+    $ jupyter nbextension install --py --symlink --sys-prefix ipyvue
+    $ jupyter nbextension enable --py --sys-prefix ipyvue
+    $ jupyter labextension develop . --overwrite
+
+Scoped CSS Support
+------------------
+
+`<style scoped>` in `VueTemplate` templates is supported. Scoped CSS rules only apply
+to the component's own elements.
+
+```python
+from ipyvue import VueTemplate
+
+class MyComponent(VueTemplate):
+    template = """
+    <template>
+        <span class="styled">Hello</span>
+    </template>
+    <style scoped>
+        .styled { color: red; }
+    </style>
+    """
+
+widget = MyComponent()
+```
+
+Class Components
+----------------
+
+Widget classes as Vue components (passing a widget class as a value in `VueTemplate.components`, plus `objectRef` and `functionRef` props) are disabled by default.
+With this setting off, `VueTemplate` only accepts `vue_*` events from the frontend and drops other custom messages.
+In the browser, a class component stays a placeholder and shows no error.
+On the server, the `ipyvue` logger writes an error line that names `ipyvue.unsafe_class_components`.
+
+Only enable this feature when every user of the frontend may run code on the server, as in a local notebook.
+Do not enable it in any served app whose users may not run code on the server (such as a Solara or Voila app, even a public app with one user at a time).
+
+Enable via environment variable (`1`, `true`, `yes`, or `on`, case-insensitive):
+
+    $ IPYVUE_UNSAFE_CLASS_COMPONENTS=1 jupyter lab
+
+Or in Python (the setting is read for each message, so you can change it after widgets already exist):
+
+```python
+import ipyvue
+ipyvue.unsafe_class_components = True
+```
+
+Sponsors
+--------
+
+Project ipyvue receives direct funding from the following sources:
+
+[![MSD](resources/msd-logo.svg)](https://msd.com)

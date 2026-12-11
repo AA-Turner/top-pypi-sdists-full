@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Literal, cast
 
 from numpy.typing import NDArray
@@ -13,6 +14,7 @@ from ._functional_shared import (
     NUM_RGB_CHANNELS,
     add,
     add_weighted,
+    apply_cv2_filter,
     clip,
     convert_dtype,
     cv2,
@@ -176,11 +178,9 @@ def shot_noise(
         return convert_dtype(power(noisy_img, 1 / 2.2), dtype=input_dtype)
 
     # Apply inverse gamma correction to work in linear space
-    if img.shape[-1] == 1:
-        img_linear = np.empty_like(img)
-        cv2.pow(img, 2.2, dst=img_linear)
-    else:
-        img_linear = cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", cv2.pow(img, 2.2))
+    # The power is elementwise, so a one-channel view avoids OpenCV's channel limit.
+    img_linear = np.empty(img.shape, dtype=img.dtype)
+    cv2.pow(img.reshape(img.shape[0], -1), 2.2, dst=img_linear.reshape(img.shape[0], -1))
 
     # Scale image values and add small constant to avoid zero values
     scaled_img = (img_linear + scale * 1e-6) / scale
@@ -226,6 +226,17 @@ def get_safe_brightness_contrast_params(
     return safe_alpha, safe_beta
 
 
+def cycle_ranges(ranges: list[Any], num_channels: int) -> list[Any]:
+    """Return one noise range per channel, repeating `ranges` cyclically when there are fewer than channels."""
+    if 1 < len(ranges) < num_channels:
+        warnings.warn(
+            f"Noise has {len(ranges)} ranges for {num_channels} channels; they are repeated cyclically.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return [ranges[index % len(ranges)] for index in range(num_channels)]
+
+
 def generate_constant_noise_with_py_random(
     noise_type: Literal["uniform", "gaussian", "laplace", "beta"],
     shape: tuple[int, ...],
@@ -256,17 +267,11 @@ def generate_constant_noise_with_py_random(
     num_channels = shape[-1]
 
     if noise_type == "uniform":
-        ranges = params["ranges"]
-        if len(ranges) == 1:
-            ranges = ranges * num_channels
-        elif len(ranges) < num_channels:
-            raise ValueError(
-                f"Not enough ranges provided. Expected {num_channels}, got {len(ranges)}",
-            )
+        ranges = cycle_ranges(params["ranges"], num_channels)
         # Use py_random for constant mode (faster for small number of values)
         return (
             np.array(
-                [py_random.uniform(low, high) for low, high in ranges[:num_channels]],
+                [py_random.uniform(low, high) for low, high in ranges],
                 dtype=np.float32,
             )
             * max_value
@@ -696,7 +701,8 @@ def sharpen_gaussian(
     else:
         blurred = cast(
             "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]",
-            cv2.GaussianBlur(
+            apply_cv2_filter(
+                cv2.GaussianBlur,
                 img,
                 ksize=(kernel_size, kernel_size),
                 sigmaX=sigma,
@@ -850,6 +856,7 @@ __all__ = [
     "add_noise",
     "add_noise_by_patches",
     "apply_salt_and_pepper",
+    "cycle_ranges",
     "generate_constant_noise_with_py_random",
     "generate_enhance_matrix",
     "generate_patch_noise",

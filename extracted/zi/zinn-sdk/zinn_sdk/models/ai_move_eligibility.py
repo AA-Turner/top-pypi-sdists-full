@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.ai_move_eligibility_reason import AiMoveEligibilityReason
+
+if TYPE_CHECKING:
+    from ..models.ai_move_eligibility_plans_item import AiMoveEligibilityPlansItem
+
 
 T = TypeVar("T", bound="AiMoveEligibility")
 
@@ -21,6 +25,9 @@ class AiMoveEligibility:
         plan_name (str):
         terms_version (str): The consent line's version the intake records.
         own_cdn_connected (bool): The account has its own CDN connected (offered as the default edge).
+        plans (list[AiMoveEligibilityPlansItem]): P2b-092: the plans a NEW moved site can land on, one per site-hosting
+            line, in the order the engine picks when the customer does not choose (room first, then Managed hosting). Send
+            the chosen entry's product_line as the intake's product_line. Empty unless eligible.
     """
 
     offered: bool
@@ -29,6 +36,7 @@ class AiMoveEligibility:
     plan_name: str
     terms_version: str
     own_cdn_connected: bool
+    plans: list[AiMoveEligibilityPlansItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +52,11 @@ class AiMoveEligibility:
 
         own_cdn_connected = self.own_cdn_connected
 
+        plans = []
+        for plans_item_data in self.plans:
+            plans_item = plans_item_data.to_dict()
+            plans.append(plans_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +67,7 @@ class AiMoveEligibility:
                 "plan_name": plan_name,
                 "terms_version": terms_version,
                 "own_cdn_connected": own_cdn_connected,
+                "plans": plans,
             }
         )
 
@@ -61,6 +75,8 @@ class AiMoveEligibility:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.ai_move_eligibility_plans_item import AiMoveEligibilityPlansItem  # noqa: PLC0415
+
         d = dict(src_dict)
         offered = d.pop("offered")
 
@@ -74,6 +90,13 @@ class AiMoveEligibility:
 
         own_cdn_connected = d.pop("own_cdn_connected")
 
+        plans = []
+        _plans = d.pop("plans")
+        for plans_item_data in _plans:
+            plans_item = AiMoveEligibilityPlansItem.from_dict(plans_item_data)
+
+            plans.append(plans_item)
+
         ai_move_eligibility = cls(
             offered=offered,
             eligible=eligible,
@@ -81,6 +104,7 @@ class AiMoveEligibility:
             plan_name=plan_name,
             terms_version=terms_version,
             own_cdn_connected=own_cdn_connected,
+            plans=plans,
         )
 
         ai_move_eligibility.additional_properties = d

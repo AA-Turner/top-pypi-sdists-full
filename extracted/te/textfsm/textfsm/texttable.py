@@ -437,11 +437,13 @@ class TextTable(object):
       """Default key func is to create a list of all fields."""
       result = []
       for key in self.header:
-        # Try sorting as numerical value if possible.
+        # Try sorting as numerical value if possible. Numbers sort before
+        # other values so that mixed columns (e.g. '1500' and 'auto') and
+        # List values can still be compared.
         try:
-          result.append(float(value[key]))
-        except ValueError:
-          result.append(value[key])
+          result.append((0, float(value[key])))
+        except (TypeError, ValueError):
+          result.append((1, value[key]))
       return result
 
     key = key or _DefaultKey
@@ -905,7 +907,7 @@ class TextTable(object):
     Raises:
       TableError: If specified label is not a column header of the table.
     """
-    label_list = label_list or self._Header()[0]
+    label_list = label_list or [self._Header()[0]]
     # Ensure all labels are valid.
     for label in label_list:
       if label not in self._Header():

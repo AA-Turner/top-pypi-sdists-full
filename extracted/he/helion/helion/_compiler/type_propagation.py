@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import ast
 import builtins
+from collections import Counter
 import contextlib
 import dataclasses
 import functools
+import inspect
 import itertools
 import types
 from typing import TYPE_CHECKING
@@ -15,14 +17,17 @@ import sympy
 import torch
 from torch._dispatch.python import enable_python_dispatcher
 from torch._dynamo.convert_frame import compile_lock
+from torch.utils._pytree import tree_leaves
 
 from .. import exc
 from .. import language as language_module
 from ..language._decorators import get_device_func_replacement
 from ..language._decorators import is_api_func
 from ..runtime.kernel import Kernel
+from ..runtime.kernel import _endless_argument_error
 from .ast_extension import ExtendedAST
 from .ast_extension import LoopType
+from .ast_extension import checked_call_keyword
 from .ast_extension import create
 from .compile_environment import CompileEnvironment
 from .compile_environment import FixedBlockSizeSource
@@ -31,6 +36,10 @@ from .compile_environment import warning
 from .fragment_comparison import guard_fragment_comparison
 from .fragment_comparison import guard_fragment_sequence_equality
 from .fragment_membership import guard_fragment_membership
+from .host_range import materialize_range_reads
+from .host_range import observe_shape_only_arange
+from .host_range import range_scalar_needs_observation
+from .host_range import shape_only_range_calls
 from .output_header import library_imports
 from .source_location import current_location
 from .tensor_utils import patch_tensor_factories
@@ -50,6 +59,7 @@ from .type_info import StringType
 from .type_info import SymBoolType
 from .type_info import SymFloatType
 from .type_info import SymIntType
+from .type_info import TensorAttributeType
 from .type_info import TensorType
 from .type_info import TileIndexType
 from .type_info import TypeInfo
@@ -227,6 +237,13 @@ class TypePropagation(ast.NodeVisitor):
         self.scope = scope
         self.device_loop_depth = 0
         self.device_loop_count = 0
+        self.range_sites: dict[ast.AST, str] = {}
+        self.observed_range_sites: set[ast.AST] = set()
+        self.range_results: dict[int, TypeInfo] = {}
+        self.range_shapes: dict[int, SequenceType] = {}
+        self.range_symbols: set[sympy.Basic] = set()
+        self.range_reads: dict[ast.AST, str] = {}
+        self.range_names: set[str] = set()
         # Names bound inside device code; they never exist on the host.
         self.device_names: set[str] = set()
 
@@ -274,7 +291,44 @@ class TypePropagation(ast.NodeVisitor):
                 assert isinstance(type_info, TypeInfo), (
                     f"expected TypeInfo, got {type_info!r} from {visitor!r}"
                 )
-                return node.update_type_info(type_info)
+                result = node.update_type_info(type_info)
+                if (
+                    self.range_symbols
+                    and not self.device_loop_depth
+                    and isinstance(result, NumericType)
+                    and isinstance(
+                        node, (ast.BinOp, ast.UnaryOp, ast.Compare, ast.BoolOp)
+                    )
+                    and any(
+                        isinstance(child, ExtendedAST)
+                        and isinstance(child._type_info, NumericType)
+                        and self._contains_range_observation(child._type_info)
+                        for child in ast.iter_child_nodes(node)
+                    )
+                ):
+                    # Preserved Python arithmetic can acquire a fresh symbol.
+                    # Carry the operand's observation on the result object.
+                    self.range_results[id(result)] = result
+                if node in self.observed_range_sites:
+                    if isinstance(result, TensorType):
+                        self.range_results[id(result)] = result
+                    elif (
+                        isinstance(result, SymIntType)
+                        or isinstance(result, LiteralType)
+                        and type(result.value) is int
+                    ):
+                        assert isinstance(node, ast.expr)
+                        result = self._runtime_range_dimension(node, result, None)
+                        node._type_info = result
+                if (
+                    not self.device_loop_depth
+                    and isinstance(node, ast.Subscript)
+                    and isinstance(node.value, ExtendedAST)
+                    and id(node.value._type_info) in self.range_shapes
+                ):
+                    result = self._runtime_range_dimension(node, result, None)
+                    node._type_info = result
+                return result
             except exc.Base:
                 raise
             except Exception as e:
@@ -506,8 +560,12 @@ class TypePropagation(ast.NodeVisitor):
             # Python expression in order; the fresh symbol describes its value.
             env = CompileEnvironment.current()
             previous = value.value
+            observed = self._contains_range_observation(value)
             captured = env.resolve_fragment_global(previous)
             value = value.new_unbacked(value.origin)
+            if observed:
+                self.range_symbols.update(value.to_sympy().free_symbols)
+                self.range_results[id(value)] = value
             env.preserve_tunable_float_provenance(
                 value.value, operands if operands is not None else (previous,)
             )
@@ -517,6 +575,15 @@ class TypePropagation(ast.NodeVisitor):
 
     def _assign(self, lhs: ast.AST, rhs: TypeInfo) -> None:
         if isinstance(lhs, ast.Name):
+            if self.device_loop_depth:
+                binds_host_tensor = isinstance(rhs, TensorType) and (
+                    rhs.origin.is_host()
+                    or CompileEnvironment.current().host_holds_tensor(rhs.fake_value)
+                )
+                # The same AST node can be visited repeatedly during unrolling.
+                self.func.device_host_bindings[lhs] = (
+                    self.func.device_host_bindings.get(lhs, False) or binds_host_tensor
+                )
             # Check if we're trying to modify a host variable inside a device loop
             if (
                 (existing_type := self.scope.maybe_get(lhs.id)) is not None
@@ -919,6 +986,68 @@ class TypePropagation(ast.NodeVisitor):
                 ):
                     self.constrain_assert_equal(left_element, right_element)
 
+    def _contains_range_observation(self, value: TypeInfo | None) -> bool:
+        if id(value) in self.range_results or id(value) in self.range_shapes:
+            return True
+        if not self.range_symbols:
+            return False
+        if isinstance(value, NumericType):
+            return not self.range_symbols.isdisjoint(value.to_sympy().free_symbols)
+        if isinstance(value, TensorType):
+            tensor = value.fake_value
+            return (
+                tensor.layout == torch.strided
+                and not tensor.is_nested
+                and any(
+                    isinstance(word, torch.SymInt)
+                    and not self.range_symbols.isdisjoint(word._sympy_().free_symbols)
+                    for word in (*tensor.size(), *tensor.stride())
+                )
+            )
+        if isinstance(value, SequenceType):
+            return any(self._contains_range_observation(v) for v in value.element_types)
+        if isinstance(value, DictType):
+            return any(
+                self._contains_range_observation(v)
+                for v in value.element_types.values()
+            )
+        return False
+
+    def _runtime_range_dimension(
+        self, node: ast.expr, result: TypeInfo, element: int | None
+    ) -> TypeInfo:
+        if not (
+            isinstance(result, SymIntType)
+            or isinstance(result, LiteralType)
+            and type(result.value) is int
+        ):
+            return result
+        raw = result.proxy()
+        assert isinstance(raw, (int, torch.SymInt))
+        if node not in self.range_reads:
+            if not self.range_names:
+                code = self.func.fn.__code__
+                self.range_names.update(
+                    (
+                        *code.co_names,
+                        *code.co_varnames,
+                        *code.co_freevars,
+                        *code.co_cellvars,
+                    )
+                )
+            name = f"_helion_range_value_{len(self.range_reads)}"
+            while name in self.range_names:
+                name += "_"
+            self.range_names.add(name)
+            self.range_reads[node] = name
+        base = NameOrigin(self.range_reads[node])
+        origin = base if element is None else GetItemOrigin(base, element)
+        env = CompileEnvironment.current()
+        scalar = SymIntType(origin, env.create_unbacked_symint(env.size_hint(raw)))
+        scalar.populate_symbol_origins(origin)
+        self.range_symbols.update(scalar.value._sympy_().free_symbols)
+        return scalar
+
     def visit_Call(self, node: ast.Call) -> TypeInfo:
         func = self.visit(node.func)
 
@@ -927,15 +1056,31 @@ class TypePropagation(ast.NodeVisitor):
             raise exc.NestedKernelCallsNotSupported
 
         if (
-            isinstance(func, CallableType)
-            and self.origin().is_device()
-            and (replacement := get_device_func_replacement(func.value))
+            self.device_loop_depth == 0
+            and isinstance(func, CallableType)
+            and is_api_func(func.value)
+            and any(keyword.arg is None for keyword in node.keywords)
         ):
-            func = CallableType(func.origin, replacement)
+            # Host code generation binds an API call's keywords by name; device
+            # code (WalkDeviceAST.visit_Call) expands ``**`` itself.
+            raise exc.InvalidAPIUsage(
+                f"hl.{func.value.__name__}() does not accept ** keyword unpacking "
+                "in host code: pass its arguments directly in the call instead."
+            )
 
         unhandled = []
         args = []
-        kwargs = {}
+        kwargs: dict[int | str, TypeInfo] = {}
+        exact_keywords: set[str] = set()
+        signature = None
+        if (
+            self.device_loop_depth
+            and isinstance(func, CallableType)
+            and any(k.arg is None for k in node.keywords)
+        ):
+            target = get_device_func_replacement(func.value) or func.value
+            if is_api_func(target):
+                signature = target._signature
         approximate_expansion = False
         for arg in node.args:
             if isinstance(arg, ast.Starred):
@@ -947,21 +1092,103 @@ class TypePropagation(ast.NodeVisitor):
                     unhandled.append(arg_type)
             else:
                 args.append(self.visit(arg))
+        declared_keywords = None
+        occupied: set[str] = set()
+        if signature is not None:
+            params = signature.parameters.values()
+            positional = [
+                p
+                for p in params
+                if p.kind
+                in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+            ]
+            occupied = {
+                p.name
+                for p in positional[: len(args)]
+                if p.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+            }
+            if all(p.kind != inspect.Parameter.VAR_KEYWORD for p in params):
+                declared_keywords = {
+                    p.name
+                    for p in params
+                    if p.kind
+                    in (
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    )
+                }
         for kwarg in node.keywords:
             if kwarg.arg is None:
                 kwarg_type = self.visit(kwarg.value)
                 if isinstance(kwarg_type, DictType):
                     approximate_expansion |= kwarg_type.contains_approximate_contents()
-                    kwargs.update(kwarg_type.element_types)
+                    # A symbolic index in a static loop can select a different
+                    # dict on every iteration, even when its representative
+                    # DictType is marked exact. Only a literal here establishes
+                    # its keys. The device walk checks evaluated mappings.
+                    literal_keys = set()
+                    if self.device_loop_depth and isinstance(kwarg.value, ast.Dict):
+                        literal_keys = {
+                            key.value
+                            for key in kwarg.value.keys
+                            if isinstance(key, ast.Constant)
+                        }
+                        exact_keywords.update(
+                            checked_call_keyword(name, exact_keywords)
+                            for name in literal_keys
+                        )
+                    if self.device_loop_depth:
+                        # Other mappings may be represented by a different
+                        # static iteration. Python cannot pass a non-string
+                        # name during typing; the walk checks the actual keys.
+                        kwargs.update(
+                            (k, v)
+                            for k, v in kwarg_type.element_types.items()
+                            if isinstance(k, str)
+                            and (
+                                k in literal_keys
+                                or (
+                                    k not in exact_keywords
+                                    and k not in occupied
+                                    and (
+                                        declared_keywords is None
+                                        or k in declared_keywords
+                                    )
+                                )
+                            )
+                        )
+                    else:
+                        kwargs.update(kwarg_type.element_types)
                 else:
                     unhandled.append(kwarg_type)
             else:
                 kwargs[kwarg.arg] = self.visit(kwarg.value)
+                if self.device_loop_depth:
+                    exact_keywords.add(checked_call_keyword(kwarg.arg, exact_keywords))
         if unhandled:
             raise exc.TypeInferenceError(
                 "Failed to unpack */** args to function, got: "
                 + ", ".join(map(str, unhandled))
             )
+        if (
+            isinstance(func, CallableType)
+            and self.origin().is_device()
+            and (replacement := get_device_func_replacement(func.value))
+        ):
+            if func.value is print and "prefix" in kwargs:
+                raise exc.TypeInferenceError(
+                    "'prefix' is an invalid keyword argument for print()"
+                )
+            func = CallableType(func.origin, replacement)
+
+        if node in self.range_sites and any(
+            isinstance(item, LiteralType) and range_scalar_needs_observation(item.value)
+            for item in (*args, *kwargs.values())
+        ):
+            self.observed_range_sites.add(node)
         if isinstance(func, NestedFunctionType):
             result = self._call_nested_function(func, args, kwargs)  # pyrefly: ignore [bad-argument-type]
         else:
@@ -1000,6 +1227,46 @@ class TypePropagation(ast.NodeVisitor):
             # gives its fresh symbol a name. Read the existing host collection;
             # never rerun its comprehension or producing helper.
             result.populate_symbol_origins(CollectionLengthOrigin(collection_origin))
+        if (
+            self.range_shapes
+            and not self.device_loop_depth
+            and isinstance(result, TensorType)
+            and isinstance(func, CallableType)
+            and any(
+                func.value is fn
+                for fn in (torch.empty, torch.zeros, torch.ones, torch.full)
+            )
+            and any(id(arg) in self.range_shapes for arg in (*args, *kwargs.values()))
+        ):
+            # The allocation inherits the executed whole shape, including its rank.
+            self.range_results[id(result)] = result
+        if (
+            not self.device_loop_depth
+            and isinstance(result, TypeInfo)
+            and isinstance(func, TensorAttributeType)
+            and id(func.tensor) in self.range_results
+            and isinstance(node.func, ast.Attribute)
+        ):
+            if func.attr() == "numel" and not args and not kwargs:
+                result = self._runtime_range_dimension(node, result, None)
+            elif func.attr() == "size":
+                if not args and not kwargs and isinstance(result, SequenceType):
+                    result = SequenceType(
+                        result.origin,
+                        tuple(
+                            self._runtime_range_dimension(node, item, dim)
+                            for dim, item in enumerate(result.element_types)
+                        ),
+                    )
+                    self.range_shapes[id(result)] = result
+                elif (
+                    isinstance(
+                        dim := args[0] if len(args) == 1 else kwargs.get("dim"),
+                        LiteralType,
+                    )
+                    and type(dim.value) is int
+                ):
+                    result = self._runtime_range_dimension(node, result, None)
         return result  # pyrefly: ignore [bad-return]
 
     def _call_nested_function(
@@ -1057,7 +1324,22 @@ class TypePropagation(ast.NodeVisitor):
     def visit_Attribute(self, node: ast.Attribute) -> TypeInfo:
         value = self.visit(node.value)
         origin = AttributeOrigin(value.origin, node.attr)
-        return value.propagate_attribute(node.attr, origin)
+        result = value.propagate_attribute(node.attr, origin)
+        if (
+            not self.device_loop_depth
+            and node.attr == "shape"
+            and id(value) in self.range_results
+            and isinstance(result, SequenceType)
+        ):
+            result = SequenceType(
+                origin,
+                tuple(
+                    self._runtime_range_dimension(node, item, dim)
+                    for dim, item in enumerate(result.element_types)
+                ),
+            )
+            self.range_shapes[id(result)] = result
+        return result
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> TypeInfo:
         # x := y
@@ -1087,14 +1369,230 @@ class TypePropagation(ast.NodeVisitor):
                 return GetItemOrigin(base, key.value)
         return None
 
+    @functools.cached_property
+    def _host_index_bindings(self) -> tuple[set[str], dict[str, ast.expr]]:
+        # A traced representative of a branch, comparison or mutable list
+        # does not determine whether Python will index by an int, bool, tuple
+        # or sequence on the next call. Inspect immutable source bindings.
+        stores: Counter[str] = Counter()
+        pending: list[ast.AST] = list(self.func.body)
+        while pending:
+            node = pending.pop()
+            if (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is None
+            ):
+                # A local declaration, including one of a parameter, does
+                # not assign the name or evaluate its annotation.
+                continue
+            pending.extend(ast.iter_child_nodes(node))
+            if isinstance(node, ast.Name) and isinstance(
+                node.ctx, (ast.Store, ast.Del)
+            ):
+                stores[node.id] += 1
+            elif isinstance(node, ast.arg):
+                # An inlined nested function can shadow the outer name.
+                stores[node.arg] += 1
+            elif isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.ExceptHandler)):
+                if (bound_name := node.name) is not None:
+                    stores[bound_name] += 1
+            elif isinstance(node, ast.alias):
+                stores[node.asname or node.name.split(".", 1)[0]] += 1
+        parameters = {
+            node.arg for node in ast.walk(self.func.args) if isinstance(node, ast.arg)
+        }
+        definitions = {
+            target.id: stmt.value
+            for stmt in self.func.body
+            if isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(target := stmt.targets[0], ast.Name)
+            and stores[target.id] == 1
+            and target.id not in parameters
+        }
+        return parameters.difference(stores), definitions
+
+    @functools.cached_property
+    def _initial_tensor_index(self) -> ast.expr | None:
+        # A native squeeze can be a no-op on the trace and change rank on
+        # reuse. Only trust an input tensor at the first direct host lookup.
+        body = self.func.body
+        for i, stmt in enumerate(body):
+            if (
+                i == 0
+                and isinstance(stmt, ast.Expr)
+                and isinstance(stmt.value, ast.Constant)
+                and isinstance(stmt.value.value, str)
+            ):
+                continue
+            if (
+                isinstance(stmt, ast.Assign)
+                and all(isinstance(target, ast.Name) for target in stmt.targets)
+                or isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+            ):
+                value = stmt.value
+            else:
+                return None
+            if (
+                value is None
+                or isinstance(value, (ast.Constant, ast.Name))
+                or self._signed_index_literal(value) is not None
+            ):
+                continue
+            if not isinstance(value, ast.Subscript) or not isinstance(
+                value.value, ast.Name
+            ):
+                return None
+            # Static loop unrolling can reuse the same AST object before
+            # and after a call. Every occurrence must name this first use.
+            if any(
+                node is value.slice
+                for later in body[i + 1 :]
+                for node in ast.walk(later)
+            ):
+                return None
+            return value.slice
+        return None
+
+    @staticmethod
+    def _signed_index_literal(expr: ast.expr) -> int | None:
+        sign = 1
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.USub, ast.UAdd)):
+            sign = -1 if isinstance(expr.op, ast.USub) else 1
+            expr = expr.operand
+        return (
+            sign * expr.value
+            if isinstance(expr, ast.Constant) and type(expr.value) is int
+            else None
+        )
+
+    def _literal_integer_choice(self, index: ast.expr) -> bool:
+        definition = (
+            self._host_index_bindings[1].get(index.id)
+            if isinstance(index, ast.Name)
+            else None
+        )
+        return isinstance(definition, ast.IfExp) and all(
+            self._signed_index_literal(arm) is not None
+            for arm in (definition.body, definition.orelse)
+        )
+
+    def _basic_host_subscript(self, index: ast.expr) -> bool:
+        if isinstance(index, ast.Tuple):
+            # Written tuples already expand in place, validating the number
+            # of consumed axes and the position of ellipses on all backends.
+            return False
+
+        original_index = index
+
+        def argument(expr: ast.expr) -> TypeInfo | None:
+            if isinstance(expr, ast.Name) and expr.id in self._host_index_bindings[0]:
+                return self.scope.get(expr.id)
+            return None
+
+        def int_value(value: TypeInfo | None) -> bool:
+            return isinstance(value, SymIntType) or (
+                isinstance(value, LiteralType) and type(value.value) is int
+            )
+
+        def stable_tensor(value: TypeInfo | None) -> bool:
+            env = CompileEnvironment.current()
+            return (
+                original_index is self._initial_tensor_index
+                and isinstance(value, TensorType)
+                and not env.tensor_has_runtime_layout(value.fake_value)
+                and env.tensor_storage_provenance(value.fake_value) is not None
+            )
+
+        def integer(expr: ast.expr) -> bool:
+            if isinstance(expr, ast.Constant):
+                return type(expr.value) is int
+            if isinstance(expr, ast.Name):
+                return int_value(argument(expr))
+            if isinstance(expr, ast.UnaryOp) and isinstance(
+                expr.op, (ast.UAdd, ast.USub)
+            ):
+                return integer(expr.operand)
+            if isinstance(expr, ast.BinOp) and isinstance(
+                expr.op, (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)
+            ):
+                return integer(expr.left) and integer(expr.right)
+            if (
+                isinstance(expr, ast.Subscript)
+                and (position := self._signed_index_literal(expr.slice)) is not None
+            ):
+                if isinstance(expr.value, ast.Attribute) and expr.value.attr == "shape":
+                    tensor = argument(expr.value.value)
+                    return (
+                        isinstance(tensor, TensorType)
+                        and stable_tensor(tensor)
+                        and -tensor.fake_value.ndim <= position < tensor.fake_value.ndim
+                    )
+                sequence = argument(expr.value)
+                return (
+                    type(sequence) is SequenceType
+                    and sequence.python_type is tuple
+                    and sequence.contents_exact
+                    and sequence.length_projection_safe
+                    and -len(sequence.element_types)
+                    <= position
+                    < len(sequence.element_types)
+                    and int_value(sequence.element_types[position])
+                )
+            return False
+
+        def scalar(expr: ast.expr) -> bool:
+            return (
+                integer(expr)
+                or isinstance(expr, ast.Constant)
+                and (expr.value is None or expr.value is ...)
+            )
+
+        if isinstance(index, ast.Name):
+            # A local tuple of basic indices is immutable. A local list can
+            # change even without a second assignment to its name.
+            definition = self._host_index_bindings[1].get(index.id)
+            if definition is not None:
+                index = definition
+                if isinstance(index, ast.List):
+                    return False
+            else:
+                member = argument(index)
+                if isinstance(member, TensorType):
+                    return (
+                        stable_tensor(member)
+                        and member.fake_value.ndim > 0
+                        and member.fake_value.dtype in (torch.int32, torch.int64)
+                    )
+        if isinstance(index, ast.Tuple):
+            return all(scalar(part) for part in index.elts)
+        if isinstance(index, ast.List):
+            return all(integer(part) for part in index.elts)
+        return scalar(index)
+
     def visit_Subscript(self, node: ast.Subscript) -> TypeInfo:
         value_type = self.visit(node.value)
+        integer_choice = (
+            isinstance(value_type, TensorType)
+            and self.device_loop_depth == 0
+            and self._literal_integer_choice(node.slice)
+        )
         # ellipsis expansion not yet supported for StackTensorType.
-        if isinstance(value_type, TensorType):
+        if isinstance(value_type, TensorType) and (
+            self.device_loop_depth
+            or not (integer_choice or self._basic_host_subscript(node.slice))
+        ):
             self._expand_ellipsis_in_subscript(node, value_type.fake_value.ndim)
             self._pad_trailing_dims(node, value_type.fake_value.ndim)
         slice_type = self.visit(node.slice)
-        result = value_type.propagate_getitem(slice_type, self.origin())
+        if integer_choice and isinstance(value_type, TensorType):
+            result = value_type.propagate_getitem(
+                slice_type, self.origin(), sample_integer_row=True
+            )
+        else:
+            result = value_type.propagate_getitem(slice_type, self.origin())
         if (
             self.device_loop_depth == 0
             and isinstance(value_type, CollectionType)
@@ -1227,15 +1725,17 @@ class TypePropagation(ast.NodeVisitor):
             and self._contains_matmul(node.value)
         ):
             warning(exc.TiledKMatmulAccumulationWarning)
+        receiver = node.target.copy(ctx=ast.Load())
         try:
             type_info = self.visit(
-                create(
-                    ast.BinOp,
-                    left=node.target.copy(ctx=ast.Load()),
-                    op=node.op,
-                    right=node.value,
-                )
+                create(ast.BinOp, left=receiver, op=node.op, right=node.value)
             )
+            if self.device_loop_depth == 0 and isinstance(
+                receiver._type_info, TensorType
+            ):
+                CompileEnvironment.current().host_augmented_tensors.add(
+                    receiver._type_info.fake_value
+                )
         except exc.TorchOpTracingError as e:
             # Check if this is a shape mismatch when modifying a host variable in device loop
             if (
@@ -1294,7 +1794,22 @@ class TypePropagation(ast.NodeVisitor):
             has_truth_val = False
         if has_truth_val:
             # For constant conditions, only type propagate one branch
-            self.scope.merge(self._body(node.body if truth_val else node.orelse))
+            selected = self._body(node.body if truth_val else node.orelse)
+            if not self.device_loop_depth and (
+                self.range_results or self.range_symbols
+            ):
+                for name, value in selected.variables.items():
+                    if self._contains_range_observation(
+                        value
+                    ) or self._contains_range_observation(
+                        self.scope.variables.get(name)
+                    ):
+                        # Only one arm executed, so retain its actual tensor, shape or scalar.
+                        self.scope.set(name, value)
+                    else:
+                        self.scope.merge({name: value})
+            else:
+                self.scope.merge(selected)
         else:
             self.scope.merge_if_else(self._body(node.body), self._body(node.orelse))
         return NoType(origin=self.origin())
@@ -1351,6 +1866,8 @@ class TypePropagation(ast.NodeVisitor):
                 self.device_loop_count += 1
                 if len(ExtendedAST.current()) != 1:
                     raise exc.NestedGridLoop
+                assert isinstance(call_node, ast.Call)
+                self._check_root_tensor_bounds(call_node, fn.__name__)
 
         env = CompileEnvironment.current()
         outer_root_id = env.typing_root_id
@@ -1375,6 +1892,43 @@ class TypePropagation(ast.NodeVisitor):
         self.device_loop_depth -= device_loop
         env.typing_root_id = outer_root_id
         return NoType(origin=self.origin())
+
+    def _check_root_tensor_bounds(self, call: ast.Call, api_name: str) -> None:
+        """Refuse a tensor in a root loop's range that no host name holds.
+
+        The kernel loads a root loop's tensor bound (or ``hl.grid`` step) from
+        a kernel argument, which the launch passes by the host name that holds
+        the tensor: a kernel argument, a global, a host variable or an element
+        of one.  Call this once ``set_local_types`` has named the host
+        variables.  A tensor computed inside the loop call, as in
+        ``hl.tile(b[0])``, has no such name, and code generation would fail.
+        """
+        tensor_to_origin = self.func.tensor_to_origin
+        for arg in [*call.args, *(keyword.value for keyword in call.keywords)]:
+            if isinstance(arg, ast.Starred):
+                arg = arg.value
+            assert isinstance(arg, ExtendedAST) and arg._type_info is not None
+            for value in tree_leaves(arg._type_info.proxy()):
+                if not isinstance(value, torch.Tensor) or value in tensor_to_origin:
+                    continue
+                source = next(
+                    (
+                        node
+                        for node in ast.walk(arg)
+                        if isinstance(node, ExtendedAST)
+                        and isinstance(node._type_info, TensorType)
+                        and node._type_info.fake_value is value
+                    ),
+                    arg,
+                )
+                kind = "grid bound or step" if api_name == "grid" else "tile bound"
+                raise exc.InvalidAPIUsage(
+                    f"hl.{api_name} argument `{ast.unparse(source)}` is a tensor "
+                    f"computed in host code, inside the loop call. A {kind} must be "
+                    "an int, a SymInt or a 0-dim tensor argument (or a host "
+                    "variable that holds one): pass it to the kernel as a 0-dim "
+                    "tensor argument."
+                )
 
     def visit_While(self, node: ast.While) -> TypeInfo:
         self.visit(node.test)
@@ -1683,10 +2237,17 @@ def _create_type_propagation(func: HostFunction) -> TypePropagation:
     local_scope = LocalScope(parent=global_scope)
     for name, value in func.params.arguments.items():
         # TODO(jansel): handle specializations/constexpr
-        type_info = TypeInfo.from_example(
-            value,
-            ArgumentOrigin(name=name, function=func),
-        )
+        try:
+            type_info = TypeInfo.from_example(
+                value,
+                ArgumentOrigin(name=name, function=func),
+            )
+        except RecursionError as error:
+            # The typing reads an argument's items and fields level by
+            # level, as its key does.  An argument that has a key and holds
+            # itself gets here: a constexpr dataclass hashed by identity, or
+            # one that the bind of a capture does not hash.
+            raise _endless_argument_error(func.name, name) from error
         local_scope.set(name, type_info)
     assert not func.fn.__closure__
     return TypePropagation(func, local_scope)
@@ -1780,9 +2341,31 @@ def propagate_types(func: HostFunction) -> None:
     # Lock needed since patch.object(torch.SymInt.__index__, ...) is not thread safe
     with compile_lock, func, enable_python_dispatcher():
         prop = _create_type_propagation(func)
-        for stmt in func.body:
-            prop.visit(stmt)
         env = CompileEnvironment.current()
+        sites = shape_only_range_calls(func, prop.observed_range_sites)
+        prop.observed_range_sites.intersection_update(sites)
+        prop.range_sites = sites
+
+        def note_count(count: int) -> None:
+            active = ExtendedAST.current()
+            if active and isinstance(active[-1], ast.AST):
+                prop.observed_range_sites.add(active[-1])
+
+        with (
+            observe_shape_only_arange(
+                env.fake_mode,
+                lambda: (
+                    prop.device_loop_depth == 0
+                    and bool(ExtendedAST.current())
+                    and ExtendedAST.current()[-1] in sites
+                ),
+                note_count,
+            )
+            if sites
+            else contextlib.nullcontext()
+        ):
+            for stmt in func.body:
+                prop.visit(stmt)
         env.inline_config_symbols = frozenset(
             symbol
             for symbol in env.config_value_expressions
@@ -1798,3 +2381,5 @@ def propagate_types(func: HostFunction) -> None:
                 )
         _check_no_stmts_between_loops(func.body)
         _place_pdl_ops(func.body)
+        if prop.range_reads:
+            materialize_range_reads(func, prop.range_reads, prop.range_names)

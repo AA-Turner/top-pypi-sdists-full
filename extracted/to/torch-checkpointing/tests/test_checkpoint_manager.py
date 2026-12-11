@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import os
+from collections.abc import Mapping
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from unittest import mock
 
 import pytest
 import torch
+import torch.nn as nn
 from torch_checkpointing.checkpoint_base import CheckpointBase, CheckpointItem
 from torch_checkpointing.checkpoint_manager import CheckpointManager
 from torch_checkpointing.checkpoint_writer import CallbackArgs
@@ -20,15 +22,27 @@ from torch_checkpointing.config import (
     CheckpointLoaderConfig,
     SyncCheckpointSaverConfig,
 )
+from torch_checkpointing.default_load_plan_executor import DefaultLoadPlanExecutor
 from torch_checkpointing.default_resharder import DefaultResharder
+from torch_checkpointing.load_plan_executor import (
+    LoadExecutionContext,
+    LoadPlanExecutor,
+)
 from torch_checkpointing.metadata_serialization import (
     load_distributed_metadata,
     TorchDistributedMetadataFormat,
 )
+from torch_checkpointing.resharding import ReshardingInfo
 from torch_checkpointing.schema import ItemSpec
 from torch_checkpointing.staging import CheckpointStagerConfig
+from torch_checkpointing.state_transformations import (
+    optimizer_transform_post,
+    optimizer_transform_pre,
+)
 from torch_checkpointing.storage.filesystem import LocalFileSystemStorageConfig
-from torch_checkpointing.types import STATE_DICT
+from torch_checkpointing.types import RankInfo, STATE_DICT
+
+from .resharding_test_utils import fake_process_group
 
 
 def _payload() -> dict[str, Any]:
@@ -136,6 +150,7 @@ def test_config_has_default_load_config() -> None:
 
     assert isinstance(config.load, CheckpointLoaderConfig)
     assert config.load.use_mmap is True
+    assert config.load.load_plan_executor is None
 
 
 def test_sync_save_returns_none_and_writes_checkpoint(tmp_path: Path) -> None:
@@ -355,6 +370,127 @@ def test_load_subset_then_save_all_items_writes_metadata_for_all(
         manager.close()
     torch.testing.assert_close(loaded["model"]["w"], weights["w"])
     torch.testing.assert_close(loaded["optim"]["exp_avg"], optim["exp_avg"])
+
+
+def test_rank_info_from_config_saves_and_loads_under_fake_process_group(
+    tmp_path: Path,
+) -> None:
+    # A fake group has no peers, so the default rank info fails at the save
+    # barrier.
+    config = CheckpointManager.Config.with_sync_save()
+    config.items = {"model": ItemSpec(resharder=DefaultResharder())}
+    config.storage_config = LocalFileSystemStorageConfig(use_direct_io=False)
+    config.rank_info = RankInfo(
+        global_rank=0, global_world_size=1, role_rank=0, role_world_size=1
+    )
+    weights = {"w": torch.arange(4, dtype=torch.float32)}
+    path = os.path.join(tmp_path, "fake_pg")
+
+    with fake_process_group(rank=3, world_size=8):
+        manager = config.build()
+        try:
+            manager.save(path, {"model": weights})
+            metadata = load_distributed_metadata(
+                path,
+                LocalFileSystemStorageConfig(use_direct_io=False).create_storage(),
+                formats=(TorchDistributedMetadataFormat,),
+            )
+            assert metadata is not None
+            loaded = manager.load(path, into={"model": {"w": torch.zeros(4)}})
+        finally:
+            manager.close()
+
+    torch.testing.assert_close(loaded["model"]["w"], weights["w"])
+
+
+class _AlwaysReshardResharder(DefaultResharder):
+    """Reshards an unchanged layout too, so a one-process load reaches the executor."""
+
+    def should_reshard(self, source_metadata: Any, target_metadata: Any) -> bool:
+        return True
+
+
+class _RecordingExecutor(LoadPlanExecutor):
+    def __init__(self) -> None:
+        self.batches: list[list[str]] = []
+
+    def execute(
+        self, items: Mapping[str, ReshardingInfo], context: LoadExecutionContext
+    ) -> None:
+        self.batches.append(list(items))
+        DefaultLoadPlanExecutor().execute(items, context)
+
+
+def test_load_reads_resharded_items_with_the_configured_executor(
+    tmp_path: Path,
+) -> None:
+    executor = _RecordingExecutor()
+    config = CheckpointManager.Config.with_sync_save()
+    config.items = {"model": ItemSpec(resharder=_AlwaysReshardResharder())}
+    config.load = CheckpointLoaderConfig(load_plan_executor=executor)
+    config.storage_config = LocalFileSystemStorageConfig(use_direct_io=False)
+    path = str(tmp_path / "checkpoint")
+    weights = {"w": torch.arange(4, dtype=torch.float32)}
+    target = {"w": torch.zeros(4)}
+
+    manager = config.build()
+    try:
+        manager.save(path, {"model": weights})
+        manager.load(path, into={"model": target}, strict=True)
+    finally:
+        manager.close()
+
+    assert executor.batches == [["model"]]
+    torch.testing.assert_close(target["w"], weights["w"])
+
+
+def _module_with_params(names: tuple[str, ...]) -> nn.Module:
+    """Return a module whose parameters are created in the order of ``names``."""
+    module = nn.Module()
+    for name in names:
+        module.register_parameter(name, nn.Parameter(torch.zeros(2)))
+    return module
+
+
+def test_load_matches_optimizer_state_by_name_when_params_are_reordered(
+    tmp_path: Path,
+) -> None:
+    # The usual flow: save the transformed optimizer state, load it in place into
+    # the transformed state of a live optimizer, then transform it back. The
+    # live model creates its parameters in the opposite order.
+    config = CheckpointManager.Config.with_sync_save()
+    config.storage_config = LocalFileSystemStorageConfig(use_direct_io=False)
+    saved_model = _module_with_params(("wq", "wk"))
+    saved = torch.optim.Adam(saved_model.named_parameters())
+    for i, param in enumerate(saved_model.parameters()):
+        param.grad = torch.full_like(param, float(i + 1))
+    saved.step()
+
+    loaded_model = _module_with_params(("wk", "wq"))
+    loaded = torch.optim.Adam(loaded_model.named_parameters())
+    # Take a step to create the state that the load fills in place.
+    for param in loaded_model.parameters():
+        param.grad = torch.zeros_like(param)
+    loaded.step()
+
+    path = str(tmp_path / "checkpoint")
+    manager = CheckpointManager(config)
+    try:
+        manager.save(path, {"optimizer": optimizer_transform_pre(saved.state_dict())})
+        restored = manager.load(
+            path,
+            into={"optimizer": optimizer_transform_pre(loaded.state_dict())},
+            strict=True,
+        )
+    finally:
+        manager.close()
+    loaded.load_state_dict(optimizer_transform_post(restored["optimizer"], loaded))
+
+    for name in ("wq", "wk"):
+        torch.testing.assert_close(
+            loaded.state[loaded_model.get_parameter(name)]["exp_avg"],
+            saved.state[saved_model.get_parameter(name)]["exp_avg"],
+        )
 
 
 def test_save_strict_schema_rejects_unknown_key(tmp_path: Path) -> None:

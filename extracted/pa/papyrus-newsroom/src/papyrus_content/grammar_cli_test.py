@@ -68,7 +68,7 @@ def test_the_grammar_claims_help_guide_and_migrated_groups_only():
     assert all(grammar_cli.claims(line) for line in (["stories", "list"], ["stories", "search", "school", "board"], ["references", "list", "--json"], ["references", "search", "x"]))
     assert grammar_cli.claims(["stories", "export-files", "--story", "s1"])   # stories has moved whole
     # The remaining editorial groups (PPY-e509d3): a moved group and a verb of a group that has not moved.
-    assert all(grammar_cli.claims(line) for line in (["ideas", "write-digest"], ["readers", "list-proposals"], ["stories", "suggest-rating", "s"]))
+    assert all(grammar_cli.claims(line) for line in (["ideas", "write-digest"], ["readers", "list-proposals"], ["stories", "rating", "suggest", "s"]))
     assert grammar_cli.claims(["--json", "today"]) and grammar_cli.claims(["today", "--body-file", "x.md"])
 
 
@@ -105,20 +105,14 @@ def test_the_body_argument_is_worded_for_a_shell_on_the_cli_and_for_the_tool_on_
     assert "Changes the site. Lane: editorial." in grammar_help.render_help(verb.path, lambda v: True, surface="cli")
 
 
-def test_guide_lists_new_topics_and_older_tasks_and_prints_either():
+def test_guide_lists_the_workflow_guides_and_prints_one():
     status, out, _ = run("guide")
-    assert status == 0 and "Workflow guides" in out and "getting-started" in out and "Older task recipes" in out and "write-story" in out
+    assert status == 0 and "Workflow guides" in out and "getting-started" in out and "write-story" in out and "Older task recipes" not in out
     assert run("guide", "--list")[1] == out
     assert run("guide", "getting-started")[1].startswith("# ")
-    assert run("guide", "find")[1].startswith("## Find things")
+    assert run("guide", "find")[1].startswith("# Find things")
     status, _, err = run("guide", "no-such-task")
-    assert status == 2 and "No guide named 'no-such-task'" in err and "write-story" in err
-
-
-def test_guide_topic_names_do_not_collide():
-    from . import agent_guide
-
-    assert {topic["name"] for topic in grammar_help.guide_topics()}.isdisjoint(name for name, _, _ in agent_guide.sections())
+    assert status == 2 and "No guide named 'no-such-task'" in err
 
 
 def test_json_prints_the_same_envelope_as_the_papyrus_tool():

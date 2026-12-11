@@ -1,20 +1,15 @@
-from __future__ import absolute_import, print_function, division
-
-
 # standard library dependencies
-from itertools import islice, chain
+import logging
 from collections import deque
 from collections.abc import Iterator
-from itertools import count, zip_longest
-from petl.compat import next, string_types, text_type
+from itertools import chain, count, islice, zip_longest
 
+from petl.compat import string_types, text_type
 
 # internal dependencies
 from petl.errors import FieldSelectionError
-from petl.util.base import asindices, rowgetter, Record, Table
+from petl.util.base import Record, Table, asindices, rowgetter
 
-
-import logging
 logger = logging.getLogger(__name__)
 warning = logger.warning
 info = logger.info
@@ -274,7 +269,7 @@ def cat(*tables, **kwargs):
         ... table4 = [['foo', 'bar', 'baz'],
         ...           ['A', 1, 2],
         ...           ['B', '2', '3.4'],
-        ...           [u'B', u'3', u'7.8', True],
+        ...           ['B', '3', '7.8', True],
         ...           ['D', 'xyz', 9.0],
         ...           ['E', None]]
         >>> table5 = etl.cat(table4)
@@ -411,7 +406,7 @@ def itercat(sources, missing, header):
 
         # now construct and yield the data rows
         for row in it:
-            outrow = list()
+            outrow = []
             for idx in indices:
                 if idx is None or idx >= len(row):
                     # field not in table, or short row
@@ -449,7 +444,7 @@ def stack(*tables, **kwargs):
         ... table4 = [['foo', 'bar', 'baz'],
         ...           ['A', 1, 2],
         ...           ['B', '2', '3.4'],
-        ...           [u'B', u'3', u'7.8', True],
+        ...           ['B', '3', '7.8', True],
         ...           ['D', 'xyz', 9.0],
         ...           ['E', None]]
         >>> table5 = etl.stack(table4)
@@ -1063,7 +1058,7 @@ def iterannex(tables, missing):
     outhdr = tuple(chain(*hdrs))
     yield outhdr
     for rows in zip_longest(*its):
-        outrow = list()
+        outrow = []
         for i, row in enumerate(rows):
             lh = len(hdrs[i])
             if row is None:  # handle uneven length tables

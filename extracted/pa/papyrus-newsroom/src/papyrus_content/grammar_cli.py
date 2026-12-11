@@ -114,27 +114,12 @@ def _top_help() -> str:
 
 
 def _guide_text(topic: str | None, as_json: bool) -> tuple[Any, str]:
-    """The guide answer as (envelope result, text). Packaged workflow guides come first, then the older task recipes."""
-    from . import agent_guide
-
-    recipes = agent_guide.sections()
+    """The guide answer as (envelope result, text): the packaged workflow guides, the same ones the hosted tools serve."""
     if topic is None:
         topics = guide_topics()
-        text = ["Workflow guides (papyrus guide NAME):", *(f"  {item['name']}  {item['title']} — {item['summary']}" for item in topics),
-                "", "Older task recipes (papyrus guide NAME):", *(f"  {name.ljust(16)} {heading}" for name, heading, _ in recipes)]
-        return {"topics": topics, "recipes": [{"name": name, "title": heading} for name, heading, _ in recipes]}, "\n".join(text)
-    names = {item["name"] for item in guide_topics()}
-    if topic in names:
-        found = guide_topic(topic)
-        return found, found["text"]
-    for name, _heading, body in recipes:
-        if name == topic:
-            return {"topic": name, "title": _heading, "text": body}, body
-    import difflib
-
-    every = sorted(names | {name for name, _, _ in recipes})
-    close = difflib.get_close_matches(topic, every, n=1, cutoff=0.6)
-    raise CommandLineError("unknown_topic", f"No guide named '{topic}'." + (f" Did you mean '{close[0]}'?" if close else "") + f" Guides: {', '.join(every)}.", "papyrus guide")
+        return {"topics": topics}, "\n".join(["Workflow guides (papyrus guide NAME):", *(f"  {item['name']}  {item['title']} — {item['summary']}" for item in topics)])
+    found = guide_topic(topic)
+    return found, found["text"]
 
 
 def _site_for(verb: Verb, site: str | None):
@@ -185,7 +170,7 @@ def _principal(verb: Verb, choice, arguments: dict[str, Any]):
         subject = enrolled_person(choice.config.publication)
     # An editorial verb never takes an operator branch, so the CLI and the hosted tool give the same result; only the operator-only flags a verb lists
     # in cli_flags (checked against the operator schema) make the principal an operator's.
-    uses_operator_flags = bool(arguments) and any(name in arguments for name in verb.cli_flags)
+    uses_operator_flags = bool(arguments) and any(name in arguments for name in verb.cli_flags if name not in verb.local_inputs)
     return Principal("staff", subject or "cli", is_operator=(operator and verb.lane != EDITORIAL) or uses_operator_flags)
 
 
@@ -201,6 +186,8 @@ def _staff(client, verb: Verb):
     staff = StaffReads(client, single_publication=declared, decides_as_signed_in_person=signed_in)
     # --- PPY-9ee137, PPY-7f1d9e: whether the signed-in token puts the person in the site's admin group (guidelines are saved, and the system is read, by it) ---
     staff.site_admin = _signed_in_admin(client)
+    staff.skill_audiences = frozenset({"editor", "agent"})   # the command line lists the skills for procedure agents too; a connector lists editors' only
+    staff.through = "cli"
     # --- end PPY-9ee137, PPY-7f1d9e ---
     if verb.route == "sites:list":
         from .navigation_commands import cli_site_entries
@@ -253,12 +240,8 @@ def _list_from_operator_backend(arguments: dict[str, Any], noun: str = "assignme
 
 
 def _wrapped_help(verb: Verb) -> str:
-    """The help of a verb that wraps a command-line function: that command's own usage entry (every flag it takes, under the new words) where it has one (PPY-7f1d9e),
-    else the verb's help. It never runs the function."""
-    from papyrus.operator.command_usage import usage_for_path
-
-    entry = usage_for_path(list(verb.path))
-    return entry.render() if entry is not None else render_help(verb.path, cli_runnable, surface="cli")
+    """The help of a verb that wraps a command-line function: its usage line, lane and the flags the grammar declares for it. It never runs the function."""
+    return "Usage: " + render_help(verb.path, cli_runnable, surface="cli")
 
 
 def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_guard, client, as_json: bool, out: TextIO) -> int:
@@ -299,14 +282,27 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
     client = client or (None if verb.local else graphql_authoring.create_authoring_client()[0])   # a local verb runs with no site and no sign-in
     try:
         with editing_as(actor), request_meter.run(f"cli:{verb.words}", units=request_meter.cli_units(tokens), emit="stderr"):
-            result = run_command(principal, verb, parsed.arguments, staff=_staff(client, verb))
+            staff = _staff(client, verb)
+            staff.local_inputs = {name: parsed.arguments.pop(name) for name in verb.local_inputs if name in parsed.arguments}
+            result = run_command(principal, verb, parsed.arguments, staff=staff)
     except ToolForbidden as error:
         raise _failure("forbidden", str(error), verb) from None
     except ToolError as error:
-        raise _failure(error.code, error.message, verb) from None
+        failure = _failure(error.code, error.message, verb)
+        if hasattr(error, "finding"):   # the guidance tripwire's refusal carries the hint that names what to read (PPY-c2747f)
+            from .hints import Facts, select
+
+            failure.hints = select(Facts(verb.words, parsed.arguments, result=error.finding, error=error.code, surface="cli", is_agent=principal.is_agent))
+        raise failure from None
     except GraphQLRequestError as error:
         raise _failure("site_error", (str(error).splitlines() or ["The site could not complete the request."])[0], verb, exit_code=1) from None
-    _print_result(verb, result, parsed.arguments, as_json, out)
+    from .hints import Facts, select
+
+    try:
+        hints = select(Facts(verb.words, parsed.arguments, result=result, surface="cli", is_agent=principal.is_agent, staff=staff))
+    except Exception:   # noqa: BLE001 - a hint is advice; the result stands without it
+        hints = []
+    _print_result(verb, result, parsed.arguments, as_json, out, hints)
     return 1 if isinstance(result, dict) and result.get("ok") is False else 0   # a check that found problems (figures check, figures render) exits 1
 
 
@@ -314,21 +310,23 @@ class _Failure(Exception):
     def __init__(self, error: CommandLineError, exit_code: int):
         super().__init__(error.message)
         self.error, self.exit_code = error, exit_code
+        self.hints: list[dict] = []
 
 
 def _failure(code: str, message: str, verb: Verb, *, exit_code: int = 1) -> _Failure:
     return _Failure(CommandLineError(code, message, usage_line(verb, True)), exit_code)
 
 
-def _print_result(verb: Verb, result: dict, arguments: dict, as_json: bool, out: TextIO) -> None:
+def _print_result(verb: Verb, result: dict, arguments: dict, as_json: bool, out: TextIO, hints: list[dict] | None = None) -> None:
+    """The result, then one ``hint`` line a hint (in JSON, the envelope's ``hints`` beside ``result``; absent when there are none)."""
+    from .hints import text_lines
+
     if as_json:
-        print(json.dumps({"ok": True, "result": result}, indent=2, ensure_ascii=False, default=str), file=out)
+        print(json.dumps({"ok": True, "result": result, **({"hints": hints} if hints else {})}, indent=2, ensure_ascii=False, default=str), file=out)
         return
     render = TEXT_RENDERERS.get(verb.words)
-    if render is None:
-        print(json.dumps(result, indent=2, ensure_ascii=False, default=str), file=out)
-        return
-    for line in render(result, arguments):
+    lines = [json.dumps(result, indent=2, ensure_ascii=False, default=str)] if render is None else list(render(result, arguments))
+    for line in [*lines, *text_lines(hints or [])]:
         print(line, file=out)
 
 
@@ -362,12 +360,15 @@ def run(args: list[str], *, enforce_root_guard: Callable[[list[str]], None] | No
     except CommandLineError as error:
         return _report(error, 2, as_json, out, err)
     except _Failure as failure:
-        return _report(failure.error, failure.exit_code, as_json, out, err)
+        return _report(failure.error, failure.exit_code, as_json, out, err, failure.hints)
 
 
-def _report(error: CommandLineError, code: int, as_json: bool, out: TextIO, err: TextIO) -> int:
+def _report(error: CommandLineError, code: int, as_json: bool, out: TextIO, err: TextIO, hints: list[dict] | None = None) -> int:
+    """A refusal: the envelope (with its hints) on --json, else the message, the usage line and one hint line each, on standard error."""
+    from .hints import text_lines
+
     if as_json:
-        print(json.dumps(error.envelope(), indent=2, ensure_ascii=False), file=out)
+        print(json.dumps({**error.envelope(), **({"hints": hints} if hints else {})}, indent=2, ensure_ascii=False), file=out)
     else:
-        print(f"{error.message}\nUsage: {error.usage}", file=err)
+        print("\n".join([error.message, f"Usage: {error.usage}", *text_lines(hints or [])]), file=err)
     return code

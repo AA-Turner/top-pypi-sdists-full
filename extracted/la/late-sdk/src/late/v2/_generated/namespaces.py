@@ -7617,6 +7617,26 @@ class PostsNamespace:
             ),
         )
 
+    def hide_post(
+        self, *, post_id: str, **options: Unpack[CallOptions]
+    ) -> t.HidePostResponse:
+        return cast(
+            "t.HidePostResponse",
+            self._transport.send(
+                operation_id="hidePost", path={"postId": post_id}, options=options
+            ),
+        )
+
+    async def ahide_post(
+        self, *, post_id: str, **options: Unpack[CallOptions]
+    ) -> t.HidePostResponse:
+        return cast(
+            "t.HidePostResponse",
+            await self._transport.asend(
+                operation_id="hidePost", path={"postId": post_id}, options=options
+            ),
+        )
+
     def create_post_edit(
         self,
         *,
@@ -24560,6 +24580,98 @@ class BlogsNamespace:
             await self._transport.asend(
                 operation_id="deleteBlogArticle",
                 path={"blogId": blog_id, "articleId": article_id},
+                options=options,
+            ),
+        )
+
+    def list_blog_deliveries(
+        self,
+        *,
+        blog_id: str,
+        query: t.ListBlogDeliveriesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListBlogDeliveriesResponse:
+        return cast(
+            "t.ListBlogDeliveriesResponse",
+            self._transport.send(
+                operation_id="listBlogDeliveries",
+                path={"blogId": blog_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_blog_deliveries(
+        self,
+        *,
+        blog_id: str,
+        query: t.ListBlogDeliveriesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListBlogDeliveriesResponse:
+        return cast(
+            "t.ListBlogDeliveriesResponse",
+            await self._transport.asend(
+                operation_id="listBlogDeliveries",
+                path={"blogId": blog_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_blog_deliveries_all(
+        self,
+        *,
+        blog_id: str,
+        query: t.ListBlogDeliveriesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.ListBlogDeliveriesItem]:
+        return cast(
+            "Iterator[t.ListBlogDeliveriesItem]",
+            self._transport.paginate(
+                operation_id="listBlogDeliveries",
+                path={"blogId": blog_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def alist_blog_deliveries_all(
+        self,
+        *,
+        blog_id: str,
+        query: t.ListBlogDeliveriesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.ListBlogDeliveriesItem]:
+        return cast(
+            "AsyncIterator[t.ListBlogDeliveriesItem]",
+            self._transport.apaginate(
+                operation_id="listBlogDeliveries",
+                path={"blogId": blog_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def create_blog_test_delivery(
+        self, *, blog_id: str, **options: Unpack[CallOptions]
+    ) -> t.CreateBlogTestDeliveryResponse:
+        return cast(
+            "t.CreateBlogTestDeliveryResponse",
+            self._transport.send(
+                operation_id="createBlogTestDelivery",
+                path={"blogId": blog_id},
+                options=options,
+            ),
+        )
+
+    async def acreate_blog_test_delivery(
+        self, *, blog_id: str, **options: Unpack[CallOptions]
+    ) -> t.CreateBlogTestDeliveryResponse:
+        return cast(
+            "t.CreateBlogTestDeliveryResponse",
+            await self._transport.asend(
+                operation_id="createBlogTestDelivery",
+                path={"blogId": blog_id},
                 options=options,
             ),
         )

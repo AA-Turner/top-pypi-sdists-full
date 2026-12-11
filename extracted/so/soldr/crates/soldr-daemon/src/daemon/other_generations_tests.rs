@@ -1,0 +1,85 @@
+use super::*;
+use crate::daemon::backend_handle_adoption::BROKER_ROUTE_CLAIM_FILE;
+use kernal_api::fs::TemporaryDirectory as TempDir;
+
+fn write_claim(
+    dir: &std::path::Path,
+    daemon: &running_process::broker::backend_handle::DaemonProcess,
+) {
+    use prost::Message as _;
+    std::fs::create_dir_all(dir).expect("claim dir");
+    let mut encoded = Vec::new();
+    daemon
+        .to_proto()
+        .encode(&mut encoded)
+        .expect("encode claim");
+    std::fs::write(dir.join(BROKER_ROUTE_CLAIM_FILE), encoded).expect("write claim");
+}
+
+#[test]
+fn another_generations_claim_is_found_and_named() {
+    let temp = TempDir::new().expect("tempdir");
+    let paths = SoldrPaths::with_root(temp.path().join("root"));
+    let daemon = crate::daemon::backend_handle_adoption::current_daemon_process(&paths, Some(30))
+        .expect("daemon identity");
+    let daemon_dir = crate::cache_lib::soldr_daemon_dir(&paths);
+    write_claim(
+        &daemon_dir
+            .join("generations")
+            .join("soldr-daemon-0.9.25-abc"),
+        &daemon,
+    );
+
+    let owners = recorded_generation_owners(&paths);
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0].generation, "soldr-daemon-0.9.25-abc");
+    assert_eq!(owners[0].pid, daemon.pid);
+
+    let text = describe_unrecorded_owner(&paths, &owners, |_| true);
+    assert!(text.contains(&format!("PID {}", daemon.pid)), "{text}");
+    assert!(text.contains("soldr-daemon-0.9.25-abc"), "{text}");
+    assert!(text.contains("SOLDR_CACHE_DIR"), "{text}");
+    assert!(text.contains("soldr broker remove"), "{text}");
+    assert!(text.contains("one daemon owns a root at a time"), "{text}");
+    assert!(text.contains("root-owner.lock"), "{text}");
+}
+
+#[test]
+fn dead_or_absent_claims_fall_back_to_the_hedged_message() {
+    let temp = TempDir::new().expect("tempdir");
+    let paths = SoldrPaths::with_root(temp.path().join("root"));
+    assert!(recorded_generation_owners(&paths).is_empty());
+
+    let none = describe_unrecorded_owner(&paths, &[], |_| true);
+    assert!(none.contains("no daemon route claim"), "{none}");
+    for remedy in ["SOLDR_CACHE_DIR", "root-owner.lock", "soldr status"] {
+        assert!(none.contains(remedy), "{remedy}: {none}");
+    }
+
+    let dead = [GenerationOwner {
+        generation: "g".into(),
+        pid: 4_000_000,
+        exe: "/x".into(),
+    }];
+    let text = describe_unrecorded_owner(&paths, &dead, |_| false);
+    assert!(text.contains("no daemon route claim"), "{text}");
+}
+
+/// soldr#4204: when `root-owner.lock` has live OS lock holders, name them
+/// directly even when this route has no route claim yet.
+#[test]
+fn live_lock_holders_are_named_even_without_route_claim() {
+    let temp = TempDir::new().expect("tempdir");
+    let paths = SoldrPaths::with_root(temp.path().join("root"));
+    let holders = [crate::platform::process::inspect::ProcessHolder {
+        pid: 1380152,
+        exe: PathBuf::from("/home/u/.soldr/routes/soldr-daemon"),
+    }];
+    let text = describe_unrecorded_owner_with_holders(&paths, &[], &holders, |_| true);
+    assert!(text.contains("PID 1380152"), "{text}");
+    assert!(
+        text.contains("/home/u/.soldr/routes/soldr-daemon"),
+        "{text}"
+    );
+    assert!(!text.contains("no daemon route claim"), "{text}");
+}

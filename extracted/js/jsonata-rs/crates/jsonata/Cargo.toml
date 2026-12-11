@@ -8,7 +8,8 @@ description = "JSONata reference port to Rust (ported from jsonata-java)"
 [dependencies]
 indexmap = "2"
 regex = "1"
-fancy-regex = "0.18"
+fancy-regex = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
+pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }

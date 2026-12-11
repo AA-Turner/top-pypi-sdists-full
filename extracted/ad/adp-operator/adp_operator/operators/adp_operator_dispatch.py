@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -182,6 +183,7 @@ class AdpOperatorDispatch(
             "upload_operator",
             "http_operators",
             "operator_sources",
+            "describe_operator",
         }:
             send_event({
                 "type": "call_error",
@@ -232,6 +234,40 @@ class AdpOperatorDispatch(
                     module_file,
                 )
         return sources
+
+    def describe_operator(self, operator_name: str) -> dict[str, Any]:
+        if not isinstance(operator_name, str) or not operator_name.strip():
+            raise ValueError("算子名称必须是非空字符串")
+        source = self.operator_sources([operator_name]).get(operator_name)
+        if source is None:
+            raise ValueError(f"算子库中未找到 {operator_name} 的源码")
+        node = next((
+            entry for entry in ast.parse(source).body
+            if isinstance(entry, ast.ClassDef) and entry.name == operator_name
+        ), None)
+        if node is None:
+            raise ValueError(f"源码中未找到算子类 {operator_name}")
+        methods = {
+            entry.name: entry for entry in node.body
+            if isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        get_desc = methods.get("get_desc")
+        description = None
+        if get_desc is not None:
+            body = get_desc.body
+            if ast.get_docstring(get_desc):
+                body = body[1:]
+            if len(body) == 1 and isinstance(body[0], ast.Return):
+                value = body[0].value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    description = value.value
+        return {
+            "operator_name": operator_name,
+            "description": description,
+            "class_docstring": ast.get_docstring(node),
+            "run_docstring": ast.get_docstring(methods["run"]) if "run" in methods else None,
+            "run_signature": ast.unparse(methods["run"].args) if "run" in methods else None,
+        }
 
     def _request_node(self, peer_id: str, message: dict[str, Any]) -> dict[str, Any]:
         from adp_operator.c2c.protocol import send_json

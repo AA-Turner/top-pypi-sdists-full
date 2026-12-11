@@ -12,12 +12,15 @@ import numpy as np
 from numpy.typing import DTypeLike
 
 from . import _lcms2
+from ._cms_settings import alarm_codes
 from ._constants import ColorSpaceSignature, DeviceClass, Flag, Intent
+from ._device_range import from_unit, is_ink_signature, split_domain, to_unit, unpack_device_domain
 from ._formats import as_array, dtype_spec, format_info, format_name, is_format_name, parse_format
 from ._parallel import parallel_worthwhile, run_chunks
+from ._preserve_black import black_ink, put_black
 from ._profile import Profile
 
-__all__ = ["Transform", "get_alarm_codes", "set_adaptation_state", "set_alarm_codes"]
+__all__ = ["Transform"]
 
 _PRECISION = {"auto": Flag.NONE, "high": Flag.HIGHRESPRECALC, "low": Flag.LOWRESPRECALC}
 _FLOAT_SPACES = (ColorSpaceSignature.LAB, ColorSpaceSignature.XYZ)
@@ -39,24 +42,7 @@ def _device_domain(profile: Profile) -> tuple[np.ndarray, np.ndarray] | None:
     """``(lo, span)`` from a generated profile's ``crsD`` tag; such profiles take plain [0, 1] device values."""
     if not profile.has_tag("crsD"):
         return None
-    import struct
-
-    raw = profile.read_tag_raw("crsD")
-    n = struct.unpack_from(">I", raw, 0)[0]
-    lo, hi = np.array([struct.unpack_from(">ff", raw, 4 + 8 * i) for i in range(n)], dtype=np.float64).T
-    return lo, hi - lo
-
-
-def _scale_device(v: np.ndarray, lo: np.ndarray, span: np.ndarray, inverse: bool) -> np.ndarray:
-    """In place: [0, 1] -> device range, or back with ``inverse``; gray arrays may lack a channel axis."""
-    view = v[..., : lo.size] if lo.size > 1 else v
-    if inverse:
-        view -= lo
-        view /= span
-    else:
-        view *= span
-        view += lo
-    return v
+    return split_domain(unpack_device_domain(profile.read_tag_raw("crsD")))
 
 
 def _private(profile: Profile) -> Profile:
@@ -69,6 +55,29 @@ def _private(profile: Profile) -> Profile:
 def as_profile(obj: Any) -> Profile:
     """``obj`` itself if it is a Profile, else ``Profile(obj)`` (name, path, bytes, colour space)."""
     return obj if isinstance(obj, Profile) else Profile(obj)
+
+
+def is_ink(obj: Any) -> bool:
+    """True for ink profiles or colour spaces (CMY, CMYK, nCLR), whose float values are percentages."""
+    if isinstance(obj, Profile):
+        return is_ink_signature(str(obj.color_space))
+    return is_ink_signature(getattr(obj, "icc_colour_space_signature", None) or b"")
+
+
+def scale_ink_in(data: Any, ink: bool) -> Any:
+    """Float ink values in 0..1 as the 0..100 percentages Little CMS expects; other data unchanged."""
+    if ink and not isinstance(data, str):
+        arr = np.asarray(data)
+        if arr.dtype.kind == "f":
+            return arr * np.asarray(100.0, arr.dtype)
+    return data
+
+
+def scale_ink_out(result: np.ndarray, ink: bool) -> np.ndarray:
+    """In place: float ink percentages back to 0..1."""
+    if ink and result.dtype.kind == "f":
+        result /= 100.0
+    return result
 
 
 def _output_side_is_pcs(p: Profile) -> bool:
@@ -99,8 +108,10 @@ class Transform:
     proof_intent : Intent, str or int, optional
         Intent from the source to the proofing device (0-3). Defaults to relative colorimetric.
     gamut_check : bool, optional
-        Mark colours outside the ``proof`` gamut with the alarm colour (see :func:`set_alarm_codes`).
-        Defaults to False.
+        Mark colours outside the ``proof`` gamut with the ``alarm`` colour. Defaults to False.
+    alarm : sequence of float, optional
+        The gamut-check colour, one output device value in 0..1 per channel (e.g. ``(0, 1, 0)`` for
+        green RGB). Defaults to magenta for RGB, CMY and CMYK output, and LittleCMS's mid-grey otherwise.
     bpc : bool or one per profile, optional
         Black point compensation. Defaults to False.
     optimize : bool, optional
@@ -109,6 +120,15 @@ class Transform:
         Precalculation table size. Defaults to ``"auto"``.
     adaptation : sequence of float, optional
         Per-profile adaptation states (makes an extended transform). Defaults to None.
+    normalized : bool, optional
+        Take and return float ink (CMYK, CMY, nCLR) in 0..1 instead of the ICC convention of 0..100.
+        Defaults to False.
+    preserve_black : bool or {"black", "gray"}, optional
+        RGB or gray to CMYK only: print black input (all channels 0) in black ink alone,
+        ``0/0/0/100``, instead of a four-colour rich black (True or ``"black"``); ``"gray"``
+        also prints every neutral input (equal channels) in black ink alone, with the black
+        that matches its lightness between paper white and solid black. LittleCMS's
+        black-preserving intents work only from CMYK. Defaults to False.
 
     Raises
     ------
@@ -148,7 +168,11 @@ class Transform:
         optimize: bool = True,
         precision: str = "auto",
         adaptation: Sequence[float] | None = None,
+        normalized: bool = False,
+        alarm: Sequence[float] | None = None,
+        preserve_black: bool | str = False,
     ) -> None:
+        self.normalized = normalized
         self._formats: tuple[int, int] | None = None
         if len(args) >= 3 and is_format_name(args[0]):
             if len(args) > 5:
@@ -210,11 +234,14 @@ class Transform:
             if self.proof is None:
                 raise ValueError("gamut_check=True needs a proof= profile to check against")
             f |= Flag.GAMUTCHECK
+        elif alarm is not None:
+            raise ValueError("alarm= needs gamut_check=True")
         if self.proof is not None:
             if n != 2:
                 raise ValueError("proof= works with exactly two profiles (src, dst)")
             f |= Flag.SOFTPROOFING
         self._per_profile = per_profile
+        self._alarm = alarm_codes(alarm, self._out_space()) if gamut_check else None
         self.flags = f
         self._cache: dict[tuple[int, int], Any] = {}
         self._formats_for: dict[tuple[str, int | None, str | None], tuple[int, int, np.dtype]] = {}
@@ -245,9 +272,12 @@ class Transform:
                 from .icc import ICCSpace
 
                 space = ICCSpace(out_profile.to_bytes())
-            if space is not None:
+            if space is not None and not getattr(space, "has_rendering_intents", False):
                 to_xyz = Transform([*profiles[:-1], Profile.xyz()], intent=self.intent, flags=flags, bpc=bpc)
                 self._exact_out = (to_xyz, space)
+        self._black = None
+        if preserve_black:
+            self._black = black_ink(self.profiles, self.intent, preserve_black)
         if self._formats is not None:
             self._get(*self._formats)
 
@@ -270,10 +300,19 @@ class Transform:
                 in_fmt,
                 out_fmt,
                 flags,
+                self._alarm,
             )
         if self.proof is not None:
             return _lcms2.transform_create_proofing(
-                p[0], p[1], proof, in_fmt, out_fmt, int(self.intent), int(self.proof_intent), flags
+                p[0],
+                p[1],
+                proof,
+                in_fmt,
+                out_fmt,
+                int(self.intent),
+                int(self.proof_intent),
+                flags,
+                self._alarm,
             )
         if len(p) == 2:
             return _lcms2.transform_create(p[0], p[1], in_fmt, out_fmt, int(self.intent), flags)
@@ -382,6 +421,20 @@ class Transform:
         >>> t.apply([[0, 128, 255]])
         array([[  0, 128, 255]], dtype=uint8)
         """
+        if self._black is not None:
+            data = as_array(data, None)
+        if self.normalized:
+            data = scale_ink_in(data, is_ink(self.profiles[0]))
+        result = self._apply(data, out, out_dtype)
+        if self._black is not None:
+            put_black(data, result, *self._black)
+        if self.normalized:
+            scale_ink_out(result, is_ink_signature(str(self._out_space())))
+        return result
+
+    __call__ = apply
+
+    def _apply(self, data: Any, out: np.ndarray | None, out_dtype: DTypeLike | None) -> np.ndarray:
         if self._formats is not None:
             if out_dtype is not None:
                 raise ValueError(
@@ -412,8 +465,10 @@ class Transform:
                 if odt.kind == "f":
                     result = result.astype(odt, copy=False)
                 else:
-                    lo, hi = np.array(space.device_domain, dtype=np.float64).T
-                    scaled = np.clip((result - lo) / (hi - lo), 0.0, 1.0) * np.iinfo(odt).max
+                    scaled = (
+                        np.clip(to_unit(result, *split_domain(space.device_domain)), 0.0, 1.0)
+                        * np.iinfo(odt).max
+                    )
                     result = np.rint(scaled).astype(odt)
                 result = result.reshape(_out_shape(arr, in_info, format_info(out_fmt)))
                 if out is None:
@@ -421,7 +476,7 @@ class Transform:
                 out[...] = result
                 return out
             if self._in_domain is not None and arr.dtype.kind == "f":
-                arr = _scale_device(arr.astype(np.float64, copy=True), *self._in_domain, inverse=True)
+                arr = to_unit(arr.astype(np.float64, copy=True), *self._in_domain, inplace=True)
                 arr = arr.astype(in_info.dtype, copy=False)
         shape = _out_shape(arr, in_info, format_info(out_fmt))
         if out is None:
@@ -435,10 +490,8 @@ class Transform:
         if arr.size:
             _run(self._get(in_fmt, out_fmt), arr, out, in_info, format_info(out_fmt))
             if self._formats is None and self._out_domain is not None and out.dtype.kind == "f":
-                _scale_device(out, *self._out_domain, inverse=False)
+                from_unit(out, *self._out_domain, inplace=True)
         return out
-
-    __call__ = apply
 
     def to_device_link(self, version: float = 4.3, flags: Any = None) -> Profile:
         """A device link profile equivalent to this transform.
@@ -522,100 +575,3 @@ def _out_shape(arr: np.ndarray, fin: Any, fout: Any) -> tuple[int, ...]:
             raise ValueError(f"the last axis must hold {fin.channels} channels, got shape {arr.shape}")
         lead = arr.shape[:-1]
     return (*lead, fout.channels) if fout.channels > 1 or keep else tuple(lead)
-
-
-def supported_intents() -> dict[Intent | int, str]:
-    """Every rendering intent the LittleCMS engine implements, with its description.
-
-    Includes intents added by plugins; :attr:`Profile.supported_intents` lists the ones a
-    given profile supports.
-
-    Returns
-    -------
-    dict
-        Intent (an :class:`Intent`, or the plain number for plugin intents) to its description.
-
-    See Also
-    --------
-    Profile.supported_intents : Intents a given profile implements.
-
-    Examples
-    --------
-    >>> import lcms2
-    >>> lcms2.supported_intents()[lcms2.Intent.PERCEPTUAL]
-    'Perceptual'
-    """
-    out: dict[Intent | int, str] = {}
-    for code, desc in _lcms2.get_supported_intents():
-        try:
-            out[Intent(code)] = desc
-        except ValueError:
-            out[code] = desc
-    return out
-
-
-def get_alarm_codes() -> tuple[int, ...]:
-    """The 16 gamut-check alarm values (process-wide), in 16-bit output encoding.
-
-    Returns
-    -------
-    tuple of int
-        The alarm value of each of the 16 output channels.
-
-    See Also
-    --------
-    set_alarm_codes : Change the alarm values.
-
-    Examples
-    --------
-    >>> import lcms2
-    >>> len(lcms2.get_alarm_codes())
-    16
-    """
-    return _lcms2.get_alarm_codes()
-
-
-def set_alarm_codes(codes: Sequence[int]) -> None:
-    """Set the gamut-check alarm values (process-wide; affects transforms created afterwards).
-
-    Parameters
-    ----------
-    codes : sequence of int
-        The alarm value of each output channel, in 16-bit encoding.
-
-    See Also
-    --------
-    get_alarm_codes : Read the current alarm values.
-
-    Examples
-    --------
-    >>> import lcms2
-    >>> old = lcms2.get_alarm_codes()
-    >>> lcms2.set_alarm_codes(old)
-    >>> lcms2.get_alarm_codes() == old
-    True
-    """
-    _lcms2.set_alarm_codes(list(codes))
-
-
-def set_adaptation_state(state: float) -> float:
-    """Set the process-wide absolute-colorimetric adaptation state (0..1); returns the previous one.
-
-    Parameters
-    ----------
-    state : float
-        Adaptation state, from 0 (no adaptation) to 1 (full adaptation).
-
-    Returns
-    -------
-    float
-        The previous adaptation state.
-
-    Examples
-    --------
-    >>> import lcms2
-    >>> previous = lcms2.set_adaptation_state(1.0)
-    >>> lcms2.set_adaptation_state(previous)
-    1.0
-    """
-    return _lcms2.set_adaptation_state(float(state))

@@ -1,5 +1,6 @@
 import asyncio
 import collections
+import contextlib
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from typing import Any
@@ -387,43 +388,35 @@ async def _apply_record_metadata(
         run_record.metadata = {**run_record.metadata, **result}
 
 
-async def _generate_record(
-    run: EvaluationRun,
-    run_record: EvaluationRunRecord,
-    *,
-    pass_system: bool,
-) -> None:
-    """Produce the task outputs (generations) for a record, without scoring them."""
-    input_record = run_record.input_record
-    for j in range(run.num_generations):
-        # What the agent's mocked tools read, and the tool calls the guard counted (``_tool_guard``).
-        output: Any = None
-        error: Exception | None = None
-        with _tool_guard.task_call(input_record) as call:
-            try:
-                output = await _call_task(run, input_record, pass_system=pass_system, generation_index=j)
-            except Exception as e:
-                error = e
-        metadata = call.metadata()
-        if error is not None:
-            error_msg = _format_error(error)
-            if _is_auth_failure(error):
-                run._auth_failed_generations += 1
-                run._auth_failure = error_msg
-            run_record.generations.append(Generation(output=None, status="error", error=error_msg, metadata=metadata))
-            logger.warning(
-                f"Generation failed ({j + 1}/{run.num_generations})",
-                run_progress=_get_progress(run),
-                error=error_msg,
-            )
-            continue
-
-        run_record.generations.append(Generation(output=output, metadata=metadata))
-        logger.debug(
-            f"Generated output ({j + 1}/{run.num_generations})",
+async def _generate(run: EvaluationRun, input_record: InputRecord, index: int, *, pass_system: bool) -> Generation:
+    """Produce one generation (task output) of a record, without scoring it."""
+    # What the agent's mocked tools read, and the tool calls the guard counted (``_tool_guard``).
+    output: Any = None
+    error: Exception | None = None
+    with _tool_guard.task_call(input_record) as call:
+        try:
+            output = await _call_task(run, input_record, pass_system=pass_system, generation_index=index)
+        except Exception as e:
+            error = e
+    metadata = call.metadata()
+    if error is not None:
+        error_msg = _format_error(error)
+        if _is_auth_failure(error):
+            run._auth_failed_generations += 1
+            run._auth_failure = error_msg
+        logger.warning(
+            f"Generation failed ({index + 1}/{run.num_generations})",
             run_progress=_get_progress(run),
-            output=get_serializable_value_preview(output),
+            error=error_msg,
         )
+        return Generation(output=None, status="error", error=error_msg, metadata=metadata)
+
+    logger.debug(
+        f"Generated output ({index + 1}/{run.num_generations})",
+        run_progress=_get_progress(run),
+        output=get_serializable_value_preview(output),
+    )
+    return Generation(output=output, metadata=metadata)
 
 
 def _generation_index(run_record: EvaluationRunRecord, generation: Generation) -> int:
@@ -431,14 +424,18 @@ def _generation_index(run_record: EvaluationRunRecord, generation: Generation) -
     return next(i for i, candidate in enumerate(run_record.generations) if candidate is generation)
 
 
-def _scorer_context(run: EvaluationRun, run_record: EvaluationRunRecord, generation: Generation) -> ScorerContext:
+def _scorer_context(
+    run: EvaluationRun, run_record: EvaluationRunRecord, generation: Generation, generation_index: int | None
+) -> ScorerContext:
+    if generation_index is None:
+        generation_index = _generation_index(run_record, generation)
     scorer_kwargs: dict[str, Any] = {
         "input_record": dict(run_record.input_record),
         "output": generation.output,
         "metadata": dict(run.metadata),
         "record_metadata": dict(run_record.metadata),
         "generation_metadata": dict(generation.metadata),
-        "generation_index": _generation_index(run_record, generation),
+        "generation_index": generation_index,
     }
     if run.system is not None:
         scorer_kwargs["system"] = run.system
@@ -446,15 +443,23 @@ def _scorer_context(run: EvaluationRun, run_record: EvaluationRunRecord, generat
 
 
 async def _call_scorer(
-    scorer: Callable[..., Any], run: EvaluationRun, run_record: EvaluationRunRecord, generation: Generation
+    scorer: Callable[..., Any],
+    run: EvaluationRun,
+    run_record: EvaluationRunRecord,
+    generation: Generation,
+    generation_index: int | None,
 ) -> Any:
     if _uses_context_style(scorer, ScorerContext):
-        return await maybe_await(scorer(_scorer_context(run, run_record, generation)))
+        return await maybe_await(scorer(_scorer_context(run, run_record, generation, generation_index)))
     return await maybe_await(scorer(run_record.input_record, generation.output))
 
 
 async def _score_evaluator(
-    run: EvaluationRun, run_record: EvaluationRunRecord, generation: Generation, evaluator: Evaluator
+    run: EvaluationRun,
+    run_record: EvaluationRunRecord,
+    generation: Generation,
+    evaluator: Evaluator,
+    generation_index: int | None,
 ) -> None:
     generation.scores[evaluator.name] = []
     if evaluator.scorer is None:
@@ -464,7 +469,7 @@ async def _score_evaluator(
         return
     for k in range(evaluator.num_scores):
         try:
-            result = await _call_scorer(evaluator.scorer, run, run_record, generation)
+            result = await _call_scorer(evaluator.scorer, run, run_record, generation, generation_index)
             score_error = _record_metrics_error(evaluator.name, result) or _value_error(result)
             if score_error is not None:
                 raise ValueError(score_error)
@@ -528,12 +533,13 @@ async def _score_group(
     generation: Generation,
     group: EvaluatorGroup,
     warned_keys: set[tuple[str, str]],
+    generation_index: int | None,
 ) -> None:
     for evaluator in group.evaluators:
         generation.scores[evaluator.name] = []
     for k in range(group.num_scores):
         try:
-            result = await _call_scorer(group.scorer, run, run_record, generation)
+            result = await _call_scorer(group.scorer, run, run_record, generation, generation_index)
         except Exception as e:
             error_msg = _format_error(e)
             for evaluator in group.evaluators:
@@ -558,22 +564,25 @@ async def _score_generation(
     run: EvaluationRun,
     run_record: EvaluationRunRecord,
     generation: Generation,
+    generation_index: int | None = None,
 ) -> None:
     """Score a single existing generation with the run's generation evaluators, in place.
 
     Replaces the score list of every scored evaluator on the generation so re-scoring a hydrated
     generation produces a clean set (used by both ``run`` and ``rescore``). An ``EvaluatorGroup``'s
     scorer runs once per score for all of its evaluators, when the first of them comes up.
+    ``generation_index`` is the generation's index in its record; by default, its position in
+    ``run_record.generations`` (only complete once every generation of the record is produced).
     """
     group_by_evaluator = {member.name: group for group in run.evaluator_groups for member in group.evaluators}
     scored_groups: set[str] = set()
     for evaluator in run.evaluators:
         group = group_by_evaluator.get(evaluator.name)
         if group is None:
-            await _score_evaluator(run, run_record, generation, evaluator)
+            await _score_evaluator(run, run_record, generation, evaluator, generation_index)
         elif group.name not in scored_groups:
             scored_groups.add(group.name)
-            await _score_group(run, run_record, generation, group, run._warned_group_keys)
+            await _score_group(run, run_record, generation, group, run._warned_group_keys, generation_index)
 
         # Statistics are recomputed after each generation rather than once per record and once per
         # run. This enables real-time observation of partial results. Overhead is acceptable as
@@ -583,19 +592,77 @@ async def _score_generation(
         _update_run_statistics(run, evaluator)
 
 
-async def _score_record(run: EvaluationRun, run_record: EvaluationRunRecord) -> None:
-    """Score every successful generation of an existing record with the run's generation evaluators."""
-    for generation in run_record.generations:
-        if generation.status == "error":
-            continue
-        await _score_generation(run, run_record, generation)
-    # Failed generations are not scored, but their lost scores still count against coverage.
+def _finalize_record_statistics(run: EvaluationRun, run_record: EvaluationRunRecord) -> None:
+    """Recompute a record's statistics once all its generations are produced and scored.
+
+    Failed generations are not scored, but their lost scores still count against coverage. The
+    intermediate updates of concurrent generations may have seen only part of the record.
+    """
     for evaluator in run.evaluators:
         for generation in run_record.generations:
             if generation.status == "error":
                 _update_generation_statistics(generation, evaluator)
         _update_record_statistics(run_record, evaluator, num_generations=run.num_generations)
         _update_run_statistics(run, evaluator)
+
+
+type Slot = Callable[[], contextlib.AbstractAsyncContextManager[Any]]
+
+
+def _no_slot() -> contextlib.AbstractAsyncContextManager[Any]:
+    return contextlib.nullcontext()
+
+
+async def _for_each_index(count: int, step: Callable[[int], Coroutine[Any, Any, None]], *, concurrent: bool) -> None:
+    """Run ``step`` on every index below ``count``: one after the other, or all at once when ``concurrent``."""
+    if not concurrent:
+        for index in range(count):
+            await step(index)
+        return
+    await _run_concurrently(step(index) for index in range(count))
+
+
+async def _score_record(
+    run: EvaluationRun, run_record: EvaluationRunRecord, *, slot: Slot = _no_slot, concurrent: bool = False
+) -> None:
+    """Score every successful generation of an existing record with the run's generation evaluators.
+
+    Each generation is scored inside its own ``slot``, concurrently when ``concurrent``.
+    """
+    generations = list(run_record.generations)
+
+    async def score(index: int) -> None:
+        generation = generations[index]
+        if generation.status == "error":
+            return
+        async with slot():
+            await _score_generation(run, run_record, generation, index)
+
+    await _for_each_index(len(generations), score, concurrent=concurrent)
+    _finalize_record_statistics(run, run_record)
+
+
+async def _generate_and_score_record(
+    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+) -> None:
+    """Produce and score the generations of a record, each inside its own ``slot``.
+
+    A generation is scored as soon as it is produced. Generations finish in any order when
+    ``concurrent``, but ``run_record.generations`` keeps them in index order.
+    """
+    produced: list[Generation | None] = [None] * run.num_generations
+
+    async def generate_and_score(index: int) -> None:
+        async with slot():
+            generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
+            produced[index] = generation
+            position = sum(1 for earlier in produced[:index] if earlier is not None)
+            run_record.generations.insert(position, generation)
+            if generation.status != "error":
+                await _score_generation(run, run_record, generation, index)
+
+    await _for_each_index(run.num_generations, generate_and_score, concurrent=concurrent)
+    _finalize_record_statistics(run, run_record)
 
 
 async def _run_concurrently(coroutines: Iterable[Coroutine[Any, Any, None]]) -> None:
@@ -626,6 +693,9 @@ async def _process_record(
     pass_system: bool,
     on_record_complete: OnRecordComplete | None,
     record_metadata: RecordMetadataFunction | None = None,
+    generation_slot: Slot = _no_slot,
+    record_slot: Slot = _no_slot,
+    concurrent: bool = False,
 ) -> None:
     input_record = run_record.input_record
     logger.debug(
@@ -634,15 +704,22 @@ async def _process_record(
         record=get_serializable_value_preview(dict(input_record)),
     )
 
-    await _generate_record(run, run_record, pass_system=pass_system)
-    await _score_record(run, run_record)
+    await _generate_and_score_record(
+        run, run_record, pass_system=pass_system, slot=generation_slot, concurrent=concurrent
+    )
 
-    # Derive per-record metadata from task outputs + scores before the record is uploaded.
-    if record_metadata is not None:
-        await _apply_record_metadata(run, run_record, input_record, record_metadata)
+    async with record_slot():
+        # Derive per-record metadata from task outputs + scores before the record is uploaded.
+        if record_metadata is not None:
+            await _apply_record_metadata(run, run_record, input_record, record_metadata)
 
-    if on_record_complete is not None:
-        await on_record_complete(record_index, run_record)
+        if on_record_complete is not None:
+            await on_record_complete(record_index, run_record)
+
+
+def _semaphore_slot(max_concurrency: int) -> Slot:
+    semaphore = asyncio.Semaphore(max_concurrency)
+    return lambda: semaphore
 
 
 async def execute_evaluation_in_place(
@@ -651,6 +728,14 @@ async def execute_evaluation_in_place(
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
     record_metadata: RecordMetadataFunction | None = None,
 ) -> None:
+    """Produce, score and complete every record of ``run`` in place.
+
+    ``max_concurrency`` bounds the generations in progress across the whole run, each one a task
+    call and its scoring: the generations of one record run in parallel, and with
+    ``num_generations=3`` and ``max_concurrency=10`` at most 10 task calls run at once, not 30.
+    Completing a record (``record_metadata``, then ``on_record_complete``) has its own bound of
+    ``max_concurrency``, so a record never waits behind the queued generations of later records.
+    """
     if any(record.generations for record in run.output_records):
         logger.warning("Evaluation run already contains results; skipping re-execution")
         return
@@ -693,20 +778,24 @@ async def execute_evaluation_in_place(
                 record_metadata=record_metadata,
             )
     else:
-        semaphore = asyncio.Semaphore(max_concurrency)
-
-        async def _limited_process(index: int, record: EvaluationRunRecord) -> None:
-            async with semaphore:
-                await _process_record(
-                    run,
-                    record,
-                    index,
-                    pass_system=pass_system,
-                    on_record_complete=on_record_complete,
-                    record_metadata=record_metadata,
-                )
-
-        await _run_concurrently(_limited_process(i, run_record) for i, run_record in enumerate(run.output_records))
+        generation_slot = _semaphore_slot(max_concurrency)
+        record_slot = _semaphore_slot(max_concurrency)
+        # Records start in dataset order and queue their generations on one semaphore, so
+        # the first records finish first and the slots go to generations of any record.
+        await _run_concurrently(
+            _process_record(
+                run,
+                run_record,
+                i,
+                pass_system=pass_system,
+                on_record_complete=on_record_complete,
+                record_metadata=record_metadata,
+                generation_slot=generation_slot,
+                record_slot=record_slot,
+                concurrent=True,
+            )
+            for i, run_record in enumerate(run.output_records)
+        )
 
         # Recompute final run-level statistics to ensure correctness after
         # concurrent execution (intermediate updates may have seen partial data)
@@ -757,22 +846,25 @@ async def execute_scoring_in_place(
         max_concurrency=max_concurrency,
     )
 
-    async def _score_one(index: int, record: EvaluationRunRecord) -> None:
-        await _score_record(run, record)
-        if on_record_complete is not None:
-            await on_record_complete(index, record)
-
     if max_concurrency <= 1:
         for i, run_record in enumerate(run.output_records):
-            await _score_one(i, run_record)
+            await _score_record(run, run_record)
+            if on_record_complete is not None:
+                await on_record_complete(i, run_record)
     else:
-        semaphore = asyncio.Semaphore(max_concurrency)
+        # As in ``execute_evaluation_in_place``: ``max_concurrency`` bounds the generations being
+        # scored across the run, and completing a record has its own bound.
+        generation_slot = _semaphore_slot(max_concurrency)
+        record_slot = _semaphore_slot(max_concurrency)
 
-        async def _limited_score(index: int, record: EvaluationRunRecord) -> None:
-            async with semaphore:
-                await _score_one(index, record)
+        async def _score_one(index: int, record: EvaluationRunRecord) -> None:
+            await _score_record(run, record, slot=generation_slot, concurrent=True)
+            if on_record_complete is None:
+                return
+            async with record_slot():
+                await on_record_complete(index, record)
 
-        await _run_concurrently(_limited_score(i, run_record) for i, run_record in enumerate(run.output_records))
+        await _run_concurrently(_score_one(i, run_record) for i, run_record in enumerate(run.output_records))
 
         # Recompute final run-level statistics after concurrent scoring (intermediate updates
         # may have seen partial data).

@@ -58,6 +58,11 @@ __all__ = (
     "IPAddressTypeType",
     "InboundConnectionStatusCodeType",
     "IndexStatusType",
+    "IngestionInitialScanType",
+    "IngestionIssueCodeType",
+    "IngestionJobStatusType",
+    "IngestionStateType",
+    "IngestionStreamStatusType",
     "InitiatedByType",
     "InsightEntityTypeType",
     "InsightFeedbackEntityTypeType",
@@ -69,6 +74,8 @@ __all__ = (
     "InsightStatusType",
     "InsightTypeType",
     "ListApplicationsPaginatorName",
+    "ListIngestionJobsPaginatorName",
+    "ListIngestionStreamsPaginatorName",
     "LogTypeType",
     "MaintenanceStatusType",
     "MaintenanceTypeType",
@@ -206,6 +213,30 @@ InboundConnectionStatusCodeType = Literal[
     "REJECTING",
 ]
 IndexStatusType = Literal["CREATED", "DELETED", "UPDATED"]
+IngestionInitialScanType = Literal["DISABLED", "ENABLED"]
+IngestionIssueCodeType = Literal[
+    "DESTINATION_ACCESS_DENIED",
+    "DESTINATION_RESOURCE_NOT_FOUND",
+    "INTERNAL_SERVER_ERROR",
+    "SOURCE_ACCESS_DENIED",
+    "SOURCE_RESOURCE_NOT_FOUND",
+]
+IngestionJobStatusType = Literal[
+    "ACTIVE",
+    "CANCELLED",
+    "CANCELLING",
+    "CANCEL_FAILED",
+    "COMPLETED",
+    "CREATE_FAILED",
+    "CREATING",
+    "FAILED",
+]
+IngestionStateType = Literal[
+    "FAILED", "INGESTION_COMPLETE", "INGESTION_IN_PROGRESS", "SCANNING", "STARTING", "STOPPED"
+]
+IngestionStreamStatusType = Literal[
+    "ACTIVE", "CREATE_FAILED", "CREATING", "DELETED", "DELETE_FAILED", "DELETING"
+]
 InitiatedByType = Literal["CUSTOMER", "SERVICE"]
 InsightEntityTypeType = Literal["Account", "DomainName"]
 InsightFeedbackEntityTypeType = Literal["DomainName"]
@@ -217,6 +248,8 @@ InsightSortOrderType = Literal["ASC", "DESC"]
 InsightStatusType = Literal["ACTIVE", "DISMISSED", "RESOLVED"]
 InsightTypeType = Literal["EVENT", "RECOMMENDATION"]
 ListApplicationsPaginatorName = Literal["list_applications"]
+ListIngestionJobsPaginatorName = Literal["list_ingestion_jobs"]
+ListIngestionStreamsPaginatorName = Literal["list_ingestion_streams"]
 LogTypeType = Literal["AUDIT_LOGS", "ES_APPLICATION_LOGS", "INDEX_SLOW_LOGS", "SEARCH_SLOW_LOGS"]
 MaintenanceStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS", "PENDING", "TIMED_OUT"]
 MaintenanceTypeType = Literal["REBOOT_NODE", "RESTART_DASHBOARD", "RESTART_SEARCH_PROCESS"]
@@ -874,7 +907,7 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_applications"]
+PaginatorName = Literal["list_applications", "list_ingestion_jobs", "list_ingestion_streams"]
 RegionName = Literal[
     "af-south-1",
     "ap-east-1",
@@ -906,6 +939,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

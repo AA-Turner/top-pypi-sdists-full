@@ -10,7 +10,8 @@ The agents' Claude and Codex sign in once on their own (a copy of his would log 
 servers that need his own keys may break inside the wall - the card lists them; no key is ever copied, and a vendor's server is reached through
 Taskuary, which holds its sign-in (remotemcp). His originals are never written: every write here lands under sandbox.agent_home().
 """
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from loguru import logger
 from . import sandbox
@@ -23,7 +24,7 @@ def win_install() -> tuple:
     from . import sandbox_win
     return ('-m', 'taskuary.sandbox_win', *sandbox_win.prepare())
 STEP = 'Agent sandbox'                 # the wall's step in Setup (firstrun.RAIL)
-WAITING: set = set()                   # tasks whose start waits for the wall (general.queue_retry): tried again once it is set up
+WAITING: set = set()                   # tasks whose start waits for the wall, as this process noted them (the locked contract reads it); the stored queue row is what is retried
 
 def cli_env() -> dict:
     "Where the agents' own Claude and Codex keep their config and sign-in: the agent home, never his - the walled start's own (sandbox._HOMES)."
@@ -40,6 +41,9 @@ def _put(dst: Path, text: str):
     if (bad := sorted(n for n, s in _servers(dst, text).items() if carries_secret(s))):
         _gone(dst)                                      # ...and no copy made an older way is left holding it
         raise PermissionError(f"{dst.name} would hold the key of {', '.join(bad)} - a walled agent reads its home, so no key is written there")
+    try:
+        if dst.read_text(encoding='utf-8') == text: return False         # ...the copy already says it: nothing written, nothing copied
+    except (OSError, UnicodeDecodeError): pass
     dst.parent.mkdir(parents=True, exist_ok=True); dst.write_text(text, encoding='utf-8')
 
 # NO KEY IN THE AGENT HOME (the owner, 2026-12-08: "close the key-file hole"): whatever a walled agent's CLI reads, any script it runs reads
@@ -73,7 +77,7 @@ def _gone(dst: Path):
     elif dst.exists(): dst.unlink()
 
 def _file(src: Path, dst: Path):
-    if src.is_file(): _put(dst, src.read_text(encoding='utf-8', errors='replace'))
+    if src.is_file(): return _put(dst, src.read_text(encoding='utf-8', errors='replace'))
     else: _gone(dst)
 
 def _tree(src: Path, dst: Path):
@@ -85,21 +89,24 @@ def _tree(src: Path, dst: Path):
     if not src.is_dir() or not dst.is_dir(): _gone(dst)
     if not src.is_dir(): return
     if not dst.resolve().is_relative_to(sandbox.agent_home().resolve()): raise PermissionError(f'{dst} is not in the agent home')
-    held = 0
+    jobs = []
     for r, _, fs in os.walk(src, followlinks=True):
         o = dst / os.path.relpath(r, src); o.mkdir(parents=True, exist_ok=True)
-        for n in fs:
-            s, d, t = Path(r) / n, o / n, o / f'{n}.taskuary-new'
-            try: a = s.stat()
-            except OSError: continue                                   # ...a link to nothing
-            try: b = d.stat()
-            except OSError: b = None
-            if b and (b.st_size, b.st_mtime_ns) == (a.st_size, a.st_mtime_ns): continue
-            try: shutil.copy2(s, t); os.replace(t, d)
-            except OSError:
-                held += 1
-                try: t.unlink(missing_ok=True)
-                except OSError: pass
+        jobs += [(Path(r) / n, o / n, o / f'{n}.taskuary-new') for n in fs]
+    def one(s, d, t) -> int:
+        try: a = s.stat()
+        except OSError: return 0                                       # ...a link to nothing
+        try: b = d.stat()
+        except OSError: b = None
+        if b and (b.st_size, b.st_mtime_ns) == (a.st_size, a.st_mtime_ns): return 0
+        try: shutil.copy2(s, t); os.replace(t, d); return 0
+        except OSError:
+            try: t.unlink(missing_ok=True)
+            except OSError: pass
+            return 1
+    # ...SEVERAL FILES AT A TIME (the real loop, 2026-12-09: a first copy of a thousand skill files, one after another, was 15 s of an
+    # agent's start with the disk idle - each file's wait is the system's, not ours)
+    with ThreadPoolExecutor(COPIERS, thread_name_prefix='wall-copy') as ex: held = sum(ex.map(lambda j: one(*j), jobs))
     for r, ds, fs in os.walk(dst, topdown=False):
         for n in (*fs, *ds):
             if not (src / os.path.relpath(os.path.join(r, n), dst)).exists():
@@ -116,37 +123,66 @@ def _settings(src: Path, dst: Path):
         except ValueError: d = None
         if isinstance(d, dict) and isinstance(d.get('sandbox'), dict) and d['sandbox'].get('enabled'):
             d['sandbox']['enabled'] = False; text = json.dumps(d, indent=2)
-    _put(dst, text)
+    return _put(dst, text)
 
 def _mcp(src: Path, dst: Path):
     "His user-scope mcpServers into the agents' .claude.json, beside what their own Claude keeps there (its sign-in's account, onboarding)."
     try: d = json.loads(dst.read_text(encoding='utf-8')) if dst.is_file() else {}
     except ValueError: d = {}
     try: his = json.loads(src.read_text(encoding='utf-8')).get('mcpServers') or {} if src.is_file() else {}
-    except ValueError: return                                       # ...a file of his caught half-written: the next start copies it
-    _put(dst, json.dumps({**(d if isinstance(d, dict) else {}), 'mcpServers': {n: s for n, s in his.items() if _kept(n, s)}}, indent=2))
+    except ValueError: raise OSError(f'{src.name} was caught half-written')     # ...the next start copies it
+    return _put(dst, json.dumps({**(d if isinstance(d, dict) else {}), 'mcpServers': {n: s for n, s in his.items() if _kept(n, s)}}, indent=2))
 
 _TABLE = re.compile(r'^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$')
 _SANDBOX = re.compile(r'^\s*sandbox\s*=')
 _STORE = re.compile(r'^\s*cli_auth_credentials_store\s*=')
+_KEY = re.compile(r'^\s*((?:[\w-]+|"[^"]*"|\'[^\']*\')(?:\s*\.\s*(?:[\w-]+|"[^"]*"|\'[^\']*\'))*)\s*=')
+def _dotted(s: str) -> str: return '.'.join(p.strip().strip('"\'') for p in s.split('.'))
 def codex_config(text: str) -> str:
     """His config.toml as the agents' Codex reads it: without his `[windows] sandbox` (the wall is the agents' sandbox, and with none of its own
     Codex asks for every command - agenttools.codex_args; his elevated setup is his account's, not the agents', anyway),
-    and its sign-in kept as a file in its own home (cli_auth_credentials_store), which the walled agent can read where a keychain is walled off."""
+    and its sign-in kept as a file in its own home (cli_auth_credentials_store), which the walled agent can read where a keychain is walled off.
+    ...AND CHATGPT'S APPS AND PLUGINS CLOSED HERE, IN THE CONFIG ITS PROCESS STARTS ON (harness.OWNER_KEYS; the real-data replay, 2026-12-09:
+    a walled Codex listed and called mcp__codex_apps__* - plugin search, wallet, hotline - past the gate). Over ACP codex-acp 2.5.0 hands its
+    CODEX_CONFIG to `thread/start` alone: with features.apps=false there the app-server, started on this file, still listed all nine and ran
+    a call of one (Codex 0.170, measured against a stand-in endpoint) - and the argv road said nothing of them at all."""
+    from .harness import OWNER_KEYS, _toml
     try: gone = {n for n, s in (tomllib.loads(text).get('mcp_servers') or {}).items() if not _kept(n, s)}
     except ValueError: gone = set()
-    out, table, skip = [], None, False
+    out, table, skip, heads = [], None, False, {}
     for l in text.splitlines():
         if (m := _TABLE.match(l)):
             parts = [p.strip().strip('"\'') for p in m[1].split('.')]
             table, skip = '.'.join(parts), parts[0] == 'mcp_servers' and len(parts) > 1 and parts[1] in gone      # ...his servers that stay out
+            if not skip: heads.setdefault(table, len(out))
         elif table == 'windows' and _SANDBOX.match(l): continue
         elif table is None and _STORE.match(l): continue
         elif table == 'mcp_servers' and (k := re.match(r'^\s*["\']?([\w-]+)["\']?\s*=', l)) and k[1] in gone: continue
+        elif (k := _KEY.match(l)) and '.'.join(filter(None, (table, _dotted(k[1])))) in OWNER_KEYS: continue     # ...his own say on one: ours stands
         if not skip: out.append(l)
-    return '\n'.join(['cli_auth_credentials_store = "file"', *out]) + '\n'
+    # ...each closed key under its table's own header where he has one (TOML takes a table once), else in a table of its own at the end
+    tabs = {}
+    for k, v in OWNER_KEYS.items(): t, n = k.rsplit('.', 1); tabs.setdefault(t, []).append(f'{n} = {_toml(v)}')
+    for t, ls in sorted(((t, ls) for t, ls in tabs.items() if t in heads), key=lambda x: -heads[x[0]]): out[heads[t] + 1:heads[t] + 1] = ls
+    out += [x for t, ls in tabs.items() if t not in heads for x in ('', f'[{t}]', *ls)]
+    body = '\n'.join(['cli_auth_credentials_store = "file"', *out]) + '\n'
+    # ...and never a copy that leaves one open: a shape of his this cannot close in place (an inline `features = {...}`) gives way to ours alone
+    if not _closes(body):
+        logger.warning("his Codex config.toml could not be copied with ChatGPT's apps closed in it - the agents' Codex runs on Taskuary's keys alone")
+        body = '\n'.join(['cli_auth_credentials_store = "file"', *(x for t, ls in tabs.items() for x in ('', f'[{t}]', *ls))]) + '\n'
+    return body
+def _closes(text: str) -> bool:
+    "Does this config read every one of harness.OWNER_KEYS as Taskuary set it?"
+    from .harness import OWNER_KEYS
+    try: d = tomllib.loads(text)
+    except ValueError: return False
+    def at(k):
+        o = d
+        for p in k.split('.'): o = o.get(p) if isinstance(o, dict) else None
+        return o
+    return all(at(k) is v for k, v in OWNER_KEYS.items())
 
-def _codex_config(src: Path, dst: Path): _put(dst, codex_config(src.read_text(encoding='utf-8', errors='replace') if src.is_file() else ''))
+def _codex_config(src: Path, dst: Path): return _put(dst, codex_config(src.read_text(encoding='utf-8', errors='replace') if src.is_file() else ''))
 
 def _parts() -> list:
     "(his source, its copy, how) - each copied alone, when it changed."
@@ -158,28 +194,66 @@ def _parts() -> list:
             (x / 'skills', h / 'codex' / 'skills', _tree)]
 
 def _stamp(p: Path) -> str:
-    "What changes when the source does: its sizes and times (a folder's every file) - stat only, no reads."
+    """What changes when the source does: its sizes and times (a folder's every file) - no reads. A folder's are read off its listing (his live
+    log, 2026-12-09: "his settings copied 2-7 s (nothing had changed)" - a stat of each of a thousand skill files opened every one, at every
+    start; Windows hands size and time with the listing itself)."""
     def one(f):
         try: s = f.stat(); return f'{s.st_mtime_ns}:{s.st_size}'
         except OSError: return '-'
     if not p.is_dir(): return one(p)
-    rows = sorted(f'{os.path.relpath(os.path.join(r, n), p)}={one(Path(r) / n)}' for r, _, fs in os.walk(p) for n in fs)
-    return hashlib.sha1('\n'.join(rows).encode()).hexdigest()
+    rows, todo, n = [], [str(p)], len(str(p)) + 1
+    while todo:
+        try: es = list(os.scandir(todo.pop()))
+        except OSError: continue
+        for e in es:
+            if e.is_dir(): todo.append(e.path)
+            else: rows.append(f'{e.path[n:]}={one(e)}')
+    return hashlib.sha1('\n'.join(sorted(rows)).encode()).hexdigest()
 
-COPY = 2                # ...how a copy is made: a copy made an older way is made again once (2: no key copied, a vendor's server through Taskuary)
+COPY = 3                # ...how a copy is made: a copy made an older way is made again once (2: no key copied, a vendor's server through Taskuary;
+                        # 3: ChatGPT's apps and plugins closed in Codex's config.toml)
+COPIERS = 8             # ...and how many of a folder's files are copied at a time (_tree)
+_SYNC = threading.Lock()         # one copy at a time: a start that comes while the launch's is being made waits for that one, never makes a second
 def sync() -> list:
-    "His settings copied into the agent home where they changed since the last copy (called at each walled start) -> the copies made."
-    h = sandbox.agent_home(); seen_f = h / '.synced.json'
-    try: seen = json.loads(seen_f.read_text(encoding='utf-8'))
-    except (OSError, ValueError): seen = {}
-    done = []
-    for src, dst, how in _parts():
-        k, st = str(dst), f'{sys.platform}|{COPY}|{_stamp(src)}'
-        if seen.get(k) == st and (dst.exists() or not src.exists()): continue
-        try: how(src, dst); seen[k] = st; done.append(dst.name)
-        except OSError as e: logger.warning(f'the agents did not get a fresh copy of {src.name} - {str(e)[:200]}')
-    if done: _put(seen_f, json.dumps(seen))
-    return done
+    "His settings copied into the agent home where they changed since the last copy (at launch - ahead - and at each walled start) -> the copies made."
+    with _SYNC:
+        h = sandbox.agent_home(); seen_f = h / '.synced.json'
+        try: seen = json.loads(seen_f.read_text(encoding='utf-8'))
+        except (OSError, ValueError): seen = {}
+        old, done = dict(seen), []
+        for src, dst, how in _parts():
+            k, st = str(dst), f'{sys.platform}|{COPY}|{_stamp(src)}'
+            if seen.get(k) == st and (dst.exists() or not src.exists()): continue
+            # ...HIS CLI WRITES ~/.claude.json ANEW ALL DAY: a copy that came out as it was is no copy made
+            try: seen[k] = st; done += [dst.name] if how(src, dst) is not False else []
+            except OSError as e: seen.pop(k, None); logger.warning(f'the agents did not get a fresh copy of {src.name} - {str(e)[:200]}')
+        if done or seen != old: _put(seen_f, json.dumps(seen))
+        return done
+
+# THE COPY IS MADE BEFORE AN AGENT NEEDS IT (the real loop, 2026-12-09: "Waiting for the agent to start" for 20 s to two minutes on every AI's
+# road - the first start after launch made the whole copy of his skills itself, before its process existed, and nothing in the log said so).
+# Where the wall is up, the launch makes it in the background; a start then finds nothing changed, or waits out what is left of this one
+def ahead():
+    "At launch: the agent home and his settings in it (sandbox.home_ready), made in the background where agents can start walled now."
+    if not sandbox.on(): return
+    def go():
+        try:
+            if sandbox.why_not(fresh=True) != '': return
+            sandbox.home_ready()
+        except Exception as e: return logger.warning(f"the agents' settings were not copied ahead - {str(e)[:200]}; the first start copies them")
+        try: _start_ahead()
+        except Exception as e: logger.info(f"no start was made ahead as the agents' user - {str(e)[:200]}; the first agent's start is the first")
+    threading.Thread(target=go, daemon=True, name='wall-settings').start()
+
+# ...AND SO IS THE FIRST START AS THE AGENTS' USER (a replayed task, 2026-12-09: a Codex start sat ~10.7 s in the wall's own start, a blank
+# wait): the first one after a launch pays what only a first one does - Windows' sign-in service woken, the user's profile read off the disk,
+# its desktop made, the wall's first look at every place. The launch makes one of nothing, by the road every agent starts on, once the wall
+# is on his folders (never beside build's walk of them), so the first agent's start is a second one
+def _start_ahead():
+    if sandbox.platform() != 'win': return
+    from . import sandbox_win, spawn
+    while sandbox_win._BUILD.locked(): time.sleep(1)
+    spawn.agent([os.environ.get('COMSPEC', 'cmd.exe'), '/c', 'exit']).wait(60)
 
 # --- his MCP servers that need what the wall keeps from them
 
@@ -330,14 +404,8 @@ def waits() -> bool:
     return sandbox.on() and bool(sandbox.why_not())
 
 def ready_again(store):
-    "The wall is up: every start that waited for it is tried at once (the start queue's own row, general.queue_retry)."
-    if not WAITING: return
-    from datetime import datetime
-    from . import blackboard, general
-    for tid in list(WAITING):
-        WAITING.discard(tid)
-        if store.get_dispatch(tid):                  # ...a turn's try again, or a coding session's start (terminal.start_on_task)
-            store._exec("UPDATE dispatchq SET NextAt=? WHERE TaskId=?", (datetime.now().isoformat(sep=' ', timespec='seconds'), tid))
-    blackboard.drain_later(store, 0.5)
+    "The wall is up - at his Set up, or found up at a launch: every start that waited for it, a chat's and a coding session's alike, is due now (general.setup_ready)."
+    from . import general
+    WAITING.clear(); general.setup_ready(store, lambda on: on == general.WALL)
 
 if __name__ == '__main__': sys.exit(main())

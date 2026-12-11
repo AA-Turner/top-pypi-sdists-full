@@ -172,7 +172,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             joined = bool(here) and ws.presence.join(here)
             own = here if joined else None
             try:
-                yield _sse({"type": "hello", "presence": ws.presence.shown(ws.presence.sessions(), by_link=by_link, own=own)})
+                yield _sse({
+                    "type": "hello", "presence": ws.presence.shown(ws.presence.sessions(), by_link=by_link, own=own),
+                    "agent_work": ws.agent_work.shown(ws.agent_work.state(), by_link=by_link),
+                })
                 while not closing.is_set() and not await request.is_disconnected():
                     # A tab whose connection died without closing (a laptop
                     # asleep) stops its heartbeat: any stream takes it off.
@@ -184,6 +187,8 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                         if by_link and event.get("type") == "presence":
                             # Its own text: what a link visitor may see of the list (presence.py).
                             yield _sse({**event, "sessions": ws.presence.shown(event["sessions"], by_link=True, own=own)})
+                        elif by_link and event.get("type") == "agent_work":
+                            yield _sse({**event, "work": ws.agent_work.shown(event["work"], by_link=True)})
                         else:
                             yield _sse_shared(event)
                     else:
@@ -314,12 +319,12 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
-    # With any auth on (a sign-in proxy, an API token or both), the headless
+    # With any auth on (a sign-in proxy, OIDC, an API token), the headless
     # browser drawing a view (render.py) gets a pass of its own per picture
     # (auth.RenderPasses, mail.render_access): the view's page and its reads,
     # never the API token, which would give the view's own code, running in
     # that browser, the operator's rights. A server without auth needs none.
-    passes = auth.RenderPasses() if auth.header_auth() or os.environ.get("EXUVIA_API_TOKEN") else None
+    passes = auth.RenderPasses() if auth.identifies_people() or os.environ.get("EXUVIA_API_TOKEN") else None
     if passes is not None:
         ws.render_access = passes.issue
     _install_common(app, users, render_passes=passes)

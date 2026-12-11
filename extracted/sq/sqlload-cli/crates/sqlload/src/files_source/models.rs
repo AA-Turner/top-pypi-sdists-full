@@ -1,5 +1,7 @@
-use parquet::arrow::arrow_reader::ArrowReaderMetadata;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use parquet::arrow::arrow_reader::ArrowReaderMetadata;
 
 use arrow_schema::SchemaRef;
 use parquet::file::metadata::ParquetMetaData;
@@ -17,6 +19,8 @@ pub struct DataFile {
     pub file: StoredFile,
     /// Values of the source's declared partition columns: from the file's `key=value` folders, captured by `path_columns`, and `constant_columns`.
     pub partitions: Vec<(String, String)>,
+    /// Columns `path_columns` captures that this file's key gave no value (`unmatched_paths = "null"`): NULL, never read from the file.
+    pub nulls: Vec<String>,
 }
 
 /// The columns a files source fills from each file's path or its configuration rather than from the files.
@@ -28,12 +32,14 @@ pub struct PathValues {
     pub template: Option<PathTemplate>,
     /// What a file whose key does not match `template` does.
     pub unmatched: UnmatchedPaths,
+    /// `relative_path_column`: the column holding each file's key below the source's path.
+    pub relative_path: Option<String>,
     /// `constant_columns`: the same value, as text, for every file.
     pub constants: Vec<(String, String)>,
 }
 
 impl PathValues {
-    /// Every column these values fill, in table order: Hive folders, captures, then constants.
+    /// Every column these values fill, in table order: Hive folders, captures, the relative path, then constants.
     pub fn names(&self) -> Vec<&str> {
         self.partition_columns
             .iter()
@@ -44,8 +50,27 @@ impl PathValues {
                     .flat_map(|template| template.captures.iter())
                     .map(|(name, _)| name.as_str()),
             )
+            .chain(self.relative_path.as_deref())
             .chain(self.constants.iter().map(|(name, _)| name.as_str()))
             .collect()
+    }
+
+    /// Why column `name` cannot be a `cursor_column`: it is the relative path, different for every file, or a capture `unmatched_paths = "null"` can leave without a value.
+    pub fn cursor_problem(&self, name: &str) -> Option<String> {
+        let captured = (self.template.iter())
+            .flat_map(|template| template.captures.iter())
+            .any(|(captured, _)| captured == name);
+        if self.relative_path.as_deref() == Some(name) {
+            Some(format!(
+                "cursor_column {name} is the relative_path_column, different for every file, so a new file whose path sorts below the last one loaded would be skipped; leave cursor_column unset, as each file loads once"
+            ))
+        } else if captured && self.unmatched == UnmatchedPaths::Null {
+            Some(format!(
+                "cursor_column {name} is captured by path_columns, so unmatched_paths = \"null\" would leave a file without a cursor value; use \"skip\" or \"fail\""
+            ))
+        } else {
+            None
+        }
     }
 }
 
@@ -57,6 +82,8 @@ pub struct PathTemplate {
     pub pattern: regex::Regex,
     /// Each capture's column and type, in the order of the regex's groups.
     pub captures: Vec<(String, ColumnType)>,
+    /// The `format` a date or timestamp capture is written in, by column (`%Y_%m_%d`).
+    pub formats: BTreeMap<String, String>,
 }
 
 /// Templates are equal when written alike, as their patterns are compiled from the text.
@@ -77,6 +104,8 @@ pub enum UnmatchedPaths {
     Fail,
     /// The file is not loaded; `plan` counts it.
     Skip,
+    /// The file loads with NULL in every column `path_columns` captures.
+    Null,
 }
 
 /// One column in the files, and the portable type it maps to (or why it has none).

@@ -1769,8 +1769,8 @@ def turbo_attn_int8_unsupported_reason(
     rel_bias: object | None = None,
 ) -> str | None:
     "Return why the call is unsupported, or None."
-    if rel_bias is not None and hybrid:
-        return "rel_bias on the hybrid fresh-diagonal build (it has no relative-bias build)"
+    if rel_bias is not None and hybrid and not bool(launch_flags().prefill_int8_fresh_s8):
+        return "rel_bias on the hybrid fresh-diagonal build (requires prefill_int8_fresh_s8)"
     if kv_cache is not None:
         why = kv_cache_layout_reason(kv_cache, k_packed_dim, v_packed_dim)
         if why is not None:
@@ -1884,7 +1884,7 @@ def turbo_attn_int8_paged_varlen(
         allow_logits=True,
     )
     require_rel_bias_alone(rel_bias, softcap, alibi_slopes, "turbo_attn_int8_paged_varlen")
-    if rel_bias is not None and (fresh_key is not None or (tile or {}).get("fresh")):
+    if rel_bias is not None and (tile or {}).get("fresh"):
         raise ValueError("the fresh-quantized build has no relative-bias build")
     if learnable_sink is not None and learnable_sink.dim() == 2:
         if tuple(learnable_sink.shape) != (total_q, num_q_heads):
@@ -2058,6 +2058,11 @@ def turbo_attn_int8_paged_varlen(
         walk_keys = -(-int(max_seqlen_k_bound) // bs) * bs
     if wanted_predec:
         capturing = q.device.type == "cuda" and torch.cuda.is_current_stream_capturing()
+        rel_extra = (
+            int(rel_bias.extent) * 32
+            if rel_bias is not None and not is_logits_form(rel_bias)
+            else 0
+        )
         walk, pd_scratch, group = acquire_predec_scratch(
             keys=walk_keys,
             batch=batch,
@@ -2081,6 +2086,7 @@ def turbo_attn_int8_paged_varlen(
             and ancestor_mask is None
             and block_sparse is None
             and not capturing,
+            extra_bytes=rel_extra,
         )
         if walk and pd_scratch is not None:
             # The walk's running LSE; its running O lives in out.

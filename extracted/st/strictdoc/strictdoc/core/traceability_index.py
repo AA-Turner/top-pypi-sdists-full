@@ -658,7 +658,8 @@ class TraceabilityIndex:
         )
 
     def get_node_by_uid(self, uid: str) -> Any:
-        assert isinstance(uid, str) and len(uid) > 0, uid
+        assert isinstance(uid, str), uid
+        assert len(uid) > 0, uid
         return self.graph_database.get_link_value(
             link_type=GraphLinkType.UID_TO_NODE, lhs_node=uid
         )
@@ -667,7 +668,8 @@ class TraceabilityIndex:
         """
         FIXME: This can likely replace _weak below with no problem.
         """
-        assert isinstance(uid, str) and len(uid) > 0, uid
+        assert isinstance(uid, str), uid
+        assert len(uid) > 0, uid
         return self.graph_database.get_link_value_weak(
             link_type=GraphLinkType.UID_TO_NODE, lhs_node=uid
         )
@@ -904,7 +906,7 @@ class TraceabilityIndex:
 
     def update_node_mid(self, node: SDocNode, new_mid: str) -> None:
         """
-        Update a node’s MID identifier and update all parent and child node
+        Update a node's MID identifier and update all parent and child node
         relations to reference this new MID.
 
         The graph database contains relations between nodes. Since these

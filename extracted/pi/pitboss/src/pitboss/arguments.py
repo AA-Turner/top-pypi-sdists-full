@@ -78,6 +78,9 @@ def add_options(one: argparse.ArgumentParser) -> None:
     add_hold(one)
     one.add_argument("--text", default="")
     one.add_argument("--branch", default="")
+    # Keyword: relock-checkouts: the clones a relock's pins-check names (pitboss#688).
+    one.add_argument("--compiler", default="")
+    one.add_argument("--repository", default="")
     one.add_argument("--verdict", choices=VERDICTS)
     one.add_argument("--ruling", choices=RULINGS)
     one.add_argument("--plan", choices=GRADES)
@@ -123,6 +126,36 @@ def add_clean_worktrees(
     one.add_argument("repo")
     one.add_argument("directory")
     one.add_argument("--no-dry-run", action="store_true")
+    add_act_worktree(sub)
+
+
+def add_following(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``next``: the repositories, and the directory of worktrees it also reads.
+
+    Args:
+        sub: the commands.
+    """
+    following = sub.add_parser("next")
+    following.add_argument("--repo", action="append", required=True)
+    following.add_argument("--worktrees")
+    add_hold(following)
+
+
+def add_act_worktree(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``act-worktree``: the machine's action on one worktree.
+
+    Args:
+        sub: the commands.
+    """
+    one = sub.add_parser(
+        "act-worktree", help="remove a worktree that holds nothing, as ``next`` says"
+    )
+    one.add_argument("repo")
+    one.add_argument("path")
 
 
 # A merge queue's branch names the PR it tests (keyword: check-ready).
@@ -214,9 +247,7 @@ def command_line(repo_words: Iterable[str]) -> argparse.ArgumentParser:
     add_stale_branches(sub)
     add_clean_worktrees(sub)
     add_ready(sub)
-    following = sub.add_parser("next")
-    following.add_argument("--repo", action="append", required=True)
-    add_hold(following)
+    add_following(sub)
     add_pressure(sub)
     add_lint(sub)
     for every in (sub.add_parser("census"), sub.add_parser("owner-count")):

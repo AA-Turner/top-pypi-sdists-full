@@ -23,6 +23,7 @@ def _get_kwargs(
     group: UUID | Unset = UNSET,
     server: str | Unset = UNSET,
     search: str | Unset = UNSET,
+    domains: str | Unset = UNSET,
     ordering: ListSitesOrdering | Unset = ListSitesOrdering.VALUE_15,
     min_da: int | Unset = UNSET,
     max_da: int | Unset = UNSET,
@@ -63,6 +64,8 @@ def _get_kwargs(
     params["server"] = server
 
     params["search"] = search
+
+    params["domains"] = domains
 
     json_ordering: str | Unset = UNSET
     if not isinstance(ordering, Unset):
@@ -146,6 +149,7 @@ def sync_detailed(
     group: UUID | Unset = UNSET,
     server: str | Unset = UNSET,
     search: str | Unset = UNSET,
+    domains: str | Unset = UNSET,
     ordering: ListSitesOrdering | Unset = ListSitesOrdering.VALUE_15,
     min_da: int | Unset = UNSET,
     max_da: int | Unset = UNSET,
@@ -188,6 +192,7 @@ def sync_detailed(
         group (UUID | Unset):
         server (str | Unset):
         search (str | Unset):
+        domains (str | Unset):
         ordering (ListSitesOrdering | Unset):  Default: ListSitesOrdering.VALUE_15.
         min_da (int | Unset):
         max_da (int | Unset):
@@ -214,6 +219,7 @@ def sync_detailed(
         group=group,
         server=server,
         search=search,
+        domains=domains,
         ordering=ordering,
         min_da=min_da,
         max_da=max_da,
@@ -242,6 +248,7 @@ def sync(
     group: UUID | Unset = UNSET,
     server: str | Unset = UNSET,
     search: str | Unset = UNSET,
+    domains: str | Unset = UNSET,
     ordering: ListSitesOrdering | Unset = ListSitesOrdering.VALUE_15,
     min_da: int | Unset = UNSET,
     max_da: int | Unset = UNSET,
@@ -284,6 +291,7 @@ def sync(
         group (UUID | Unset):
         server (str | Unset):
         search (str | Unset):
+        domains (str | Unset):
         ordering (ListSitesOrdering | Unset):  Default: ListSitesOrdering.VALUE_15.
         min_da (int | Unset):
         max_da (int | Unset):
@@ -311,6 +319,7 @@ def sync(
         group=group,
         server=server,
         search=search,
+        domains=domains,
         ordering=ordering,
         min_da=min_da,
         max_da=max_da,
@@ -333,6 +342,7 @@ async def asyncio_detailed(
     group: UUID | Unset = UNSET,
     server: str | Unset = UNSET,
     search: str | Unset = UNSET,
+    domains: str | Unset = UNSET,
     ordering: ListSitesOrdering | Unset = ListSitesOrdering.VALUE_15,
     min_da: int | Unset = UNSET,
     max_da: int | Unset = UNSET,
@@ -375,6 +385,7 @@ async def asyncio_detailed(
         group (UUID | Unset):
         server (str | Unset):
         search (str | Unset):
+        domains (str | Unset):
         ordering (ListSitesOrdering | Unset):  Default: ListSitesOrdering.VALUE_15.
         min_da (int | Unset):
         max_da (int | Unset):
@@ -401,6 +412,7 @@ async def asyncio_detailed(
         group=group,
         server=server,
         search=search,
+        domains=domains,
         ordering=ordering,
         min_da=min_da,
         max_da=max_da,
@@ -427,6 +439,7 @@ async def asyncio(
     group: UUID | Unset = UNSET,
     server: str | Unset = UNSET,
     search: str | Unset = UNSET,
+    domains: str | Unset = UNSET,
     ordering: ListSitesOrdering | Unset = ListSitesOrdering.VALUE_15,
     min_da: int | Unset = UNSET,
     max_da: int | Unset = UNSET,
@@ -469,6 +482,7 @@ async def asyncio(
         group (UUID | Unset):
         server (str | Unset):
         search (str | Unset):
+        domains (str | Unset):
         ordering (ListSitesOrdering | Unset):  Default: ListSitesOrdering.VALUE_15.
         min_da (int | Unset):
         max_da (int | Unset):
@@ -497,6 +511,7 @@ async def asyncio(
             group=group,
             server=server,
             search=search,
+            domains=domains,
             ordering=ordering,
             min_da=min_da,
             max_da=max_da,

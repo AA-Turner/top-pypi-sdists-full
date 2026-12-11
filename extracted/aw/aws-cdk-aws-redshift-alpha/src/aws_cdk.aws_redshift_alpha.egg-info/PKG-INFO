@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: aws-cdk.aws-redshift-alpha
-Version: 2.278.0a0
+Version: 2.279.0a0
 Summary: The CDK Construct Library for AWS::Redshift
 Home-page: https://github.com/aws/aws-cdk
 Author: Amazon Web Services
@@ -24,7 +24,7 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: NOTICE
-Requires-Dist: aws-cdk-lib<3.0.0,>=2.278.0
+Requires-Dist: aws-cdk-lib<3.0.0,>=2.279.0
 Requires-Dist: constructs<11.0.0,>=10.5.0
 Requires-Dist: jsii<2.0.0,>=1.143.0
 Requires-Dist: publication>=0.0.3
@@ -198,7 +198,7 @@ cluster = Cluster(self, "Redshift",
 )
 ```
 
-**Note**: The `availabilityZoneRelocation` property is only available for RA3 node types.
+**Note**: The `availabilityZoneRelocation` property is only available for RA3 and RG node types.
 
 ## Connecting
 
@@ -317,6 +317,30 @@ Table(self, "Table",
 ```
 
 `tableName` may be schema-qualified, such as `analytics.orders`.
+
+Each `dataType` is a Redshift type with optional keyword attributes, such as `varchar(20) NOT NULL`, written with
+ASCII letters, digits, `_`, spaces, dots, parentheses and commas; a name may be double-quoted, as in
+`int REFERENCES "order-details"(id)`. A default goes in `defaultValue`: `ColumnDefault.literal(...)` for a constant,
+such as a string or a negative number, written to SQL as a quoted literal of the column's type, and
+`ColumnDefault.unquoted(...)` for a keyword, function or plain number written as it is:
+
+```python
+from aws_cdk.aws_redshift_alpha import Column, Column
+from aws_cdk.aws_redshift_alpha import ColumnDefault
+
+
+Table(self, "Table",
+    table_columns=[Column(name="status", data_type="varchar(20)", default_value=ColumnDefault.literal("it's new")), Column(name="created", data_type="timestamp", default_value=ColumnDefault.unquoted("getdate()"))
+    ],
+    cluster=cluster,
+    database_name="databaseName"
+)
+```
+
+A default expression that needs operators or quotes is not supported.
+
+Changing `dataType` or `defaultValue` of an existing column runs no SQL, so a column that an earlier release
+deployed with a `dataType` that is no longer accepted is corrected by declaring an accepted one.
 
 Tables greater than v2.114.1 can have their table name changed, for versions <= v2.114.1, this would not be possible.
 Therefore, changing of table names for <= v2.114.1 have been disabled.
@@ -788,7 +812,7 @@ cluster.add_iam_role(role)
 
 ## Multi-AZ
 
-Amazon Redshift supports [multiple Availability Zones (Multi-AZ) deployments]((https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-multi-az.html)) for provisioned RA3 clusters.
+Amazon Redshift supports [multiple Availability Zones (Multi-AZ) deployments]((https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-multi-az.html)) for provisioned RA3 and RG clusters.
 By using Multi-AZ deployments, your Amazon Redshift data warehouse can continue operating in failure scenarios when an unexpected event happens in an Availability Zone.
 
 To create a Multi-AZ cluster, set the `multiAz` property to `true` when creating the cluster.
@@ -803,7 +827,7 @@ redshift.Cluster(stack, "Cluster",
         "master_username": "admin"
     },
     vpc=vpc,  # 3 AZs are required for Multi-AZ
-    node_type=redshift.NodeType.RA3_XLPLUS,  # must be RA3 node type
+    node_type=redshift.NodeType.RA3_XLPLUS,  # must be RA3 or RG node type
     cluster_type=redshift.ClusterType.MULTI_NODE,  # must be MULTI_NODE
     number_of_nodes=2,  # must be 2 or more
     multi_az=True

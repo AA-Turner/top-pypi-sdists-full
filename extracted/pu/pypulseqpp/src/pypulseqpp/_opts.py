@@ -5,14 +5,18 @@ from __future__ import annotations
 __all__ = [
     "MAX_B1_DERATE",
     "MAX_GRAD_DERATE",
+    "MAX_PNS_DERATE",
     "MAX_SLEW_DERATE",
     "Opts",
     "apply_system_derates",
     "cap_system",
     "default_system",
+    "module_system",
+    "with_module_caps",
 ]
 
 import copy as _copy
+from collections.abc import Mapping as _Mapping
 
 import pypulseq as _pp
 from pypulseq.convert import convert as _convert
@@ -49,14 +53,29 @@ class Opts(_pp.Opts):
     excitation and refocusing modules lengthen a pulse that would exceed
     :data:`MAX_B1_DERATE` of it.
 
-    ``quiet_time`` is the silence, in s, a readout module ends each repetition
-    on, and each shell of a ZTE readout: no gradient in the last
-    ``quiet_time``, no RF pulse within ``rf_busy_time`` more and no readout
-    sample within ``adc_busy_time`` more. A scanner that pauses between the
-    stored segments it plays back to back needs it at their joins, and the
-    modules' shortest TR includes it; under it, a 3D fast-spin-echo train is
-    also marked as one packed section (:meth:`Sequence.pack_sections`). Zero,
-    the default, asks for none.
+    ``segment_dead_time`` and ``segment_ringdown_time`` are the scanner's
+    dead time at the start of a stored segment and ringdown at its end, in s,
+    as pge2 names them. ``rf_ssp_clearance`` and ``adc_ssp_clearance`` are the
+    shortest distance, in s, the scanner keeps between an RF pulse or a
+    readout sample and an SSP-bearing sequencer event (a segment edge, a variable delay, a
+    trigger output). Unlike ``rf_dead_time``, ``rf_ringdown_time`` and
+    ``adc_dead_time``, which every block must leave, they bind only next to
+    such an event. The modules end each repetition, and each shell of a ZTE
+    readout, on the segment silence: no gradient in its last
+    ``segment_dead_time + segment_ringdown_time``, no RF pulse within
+    ``rf_ssp_clearance`` more and no readout sample within ``adc_ssp_clearance`` more.
+    A scanner that plays stored segments back to back needs it at their
+    joins, and the modules' shortest TR includes it; under it, a 3D
+    fast-spin-echo train is also marked as one packed section
+    (:meth:`Sequence.pack_sections`). Zero, the default, asks for none.
+
+    ``pns_model`` (a :class:`~pypulseqpp.safety.ChronaxieModel` or a SAFE
+    description, as :func:`~pypulseqpp.safety.check_pns` takes it), its
+    ``pns_limit`` (largest response, as a fraction of threshold) and
+    ``forbidden_bands`` (:class:`~pypulseqpp.safety.ForbiddenBand` values) are
+    the scanner's nerve model and mechanical resonances. Modules that play a
+    periodic gradient train choose its period and ramp slew rate from them;
+    with neither, every module designs to the gradient and slew limits alone.
 
     Importing pypulseqpp installs these defaults for PyPulseq factories.
     Constructing Opts alone does not change the shared default; use
@@ -66,7 +85,7 @@ class Opts(_pp.Opts):
     ------
     ValueError
         If ``max_b1`` is not positive or ``b1_unit`` is not one listed, or a
-        quiet or busy time is negative.
+        segment time or SSP clearance is negative, or ``pns_limit`` is not positive.
 
     Examples
     --------
@@ -100,9 +119,13 @@ class Opts(_pp.Opts):
         B0: float | None = None,
         max_b1: float | None = None,
         b1_unit: str = "uT",
-        quiet_time: float = 0.0,
-        rf_busy_time: float = 0.0,
-        adc_busy_time: float = 0.0,
+        segment_dead_time: float = 0.0,
+        segment_ringdown_time: float = 0.0,
+        rf_ssp_clearance: float = 0.0,
+        adc_ssp_clearance: float = 0.0,
+        pns_model=None,
+        pns_limit: float = 1.0,
+        forbidden_bands=(),
     ) -> None:
         # Every raster is passed on explicitly rather than left None, which
         # upstream would fill from the shared default -- and the shared
@@ -126,11 +149,27 @@ class Opts(_pp.Opts):
             B0=B0,
         )
         self.max_b1 = None if max_b1 is None else _b1_to_hz(max_b1, b1_unit, self.gamma)
-        if min(quiet_time, rf_busy_time, adc_busy_time) < 0.0:
-            raise ValueError("quiet_time and the busy times must not be negative")
-        self.quiet_time = float(quiet_time)
-        self.rf_busy_time = float(rf_busy_time)
-        self.adc_busy_time = float(adc_busy_time)
+        if (
+            min(
+                segment_dead_time,
+                segment_ringdown_time,
+                rf_ssp_clearance,
+                adc_ssp_clearance,
+            )
+            < 0.0
+        ):
+            raise ValueError(
+                "the segment times and SSP clearances must not be negative"
+            )
+        self.segment_dead_time = float(segment_dead_time)
+        self.segment_ringdown_time = float(segment_ringdown_time)
+        self.rf_ssp_clearance = float(rf_ssp_clearance)
+        self.adc_ssp_clearance = float(adc_ssp_clearance)
+        if not float(pns_limit) > 0.0:
+            raise ValueError("pns_limit must be positive")
+        self.pns_model = pns_model
+        self.pns_limit = float(pns_limit)
+        self.forbidden_bands = tuple(forbidden_bands)
 
     @classmethod
     def reset_default(cls) -> None:
@@ -170,6 +209,9 @@ def default_system(system: _pp.Opts | None) -> _pp.Opts:
 MAX_GRAD_DERATE = 0.9
 #: Fraction of the slew-rate limit a designed waveform may reach.
 MAX_SLEW_DERATE = 0.9
+#: Fraction of the PNS limit a module's own periodic train may reach, leaving
+#: room for the response the blocks around it add.
+MAX_PNS_DERATE = 0.9
 #: Fraction of the peak-B1 limit a designed pulse may reach.
 MAX_B1_DERATE = 0.9
 
@@ -370,3 +412,86 @@ def cap_system(
             kept = getattr(capped, f"_ceiling_{name}", ceiling)
             setattr(capped, f"_ceiling_{name}", min(kept, ceiling))
     return capped
+
+
+#: Keywords of :func:`cap_system` a module ceiling may hold.
+_MODULE_CAP_KEYS = frozenset(
+    ("max_grad", "max_slew", "grad_unit", "slew_unit", "max_b1", "b1_unit")
+)
+
+
+def with_module_caps(
+    opts: _pp.Opts, caps: _Mapping[str, _Mapping[str, float | str]]
+) -> _pp.Opts:
+    """Return a copy holding ceilings for the sequence modules of the named roles.
+
+    A module's role is its class name, or the ``role`` it was constructed
+    with (:class:`~pypulseqpp.sequences.SequenceModule`). A module built on the
+    copy is designed under :func:`module_system` of its role: the copy's limits
+    lowered to that role's ceilings. Modules of other roles are designed under
+    the copy's own limits.
+
+    Parameters
+    ----------
+    opts : Opts
+        System limits. Not modified.
+    caps : mapping of str to mapping
+        Per role, keyword arguments of :func:`cap_system`: ``max_grad``,
+        ``max_slew``, ``max_b1`` and their units. A role ``opts`` already
+        holds ceilings for has them replaced; the others are kept.
+
+    Returns
+    -------
+    Opts
+        The copy.
+
+    Raises
+    ------
+    ValueError
+        If a ceiling names a keyword :func:`cap_system` does not take.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> system = pp.Opts(max_grad=80, grad_unit="mT/m")
+    >>> capped = pp.with_module_caps(system, {"LineReadout2D": {"max_grad": 40}})
+    >>> pp.module_system(capped, "LineReadout2D").max_grad < capped.max_grad
+    True
+    >>> pp.module_system(capped, "SpatialSelectiveExcitation") is capped
+    True
+    """
+    held = dict(getattr(opts, "module_caps", None) or {})
+    for role, ceiling in caps.items():
+        unknown = set(ceiling) - _MODULE_CAP_KEYS
+        if unknown:
+            raise ValueError(
+                f"the ceilings of role {role!r} name {sorted(unknown)}, "
+                f"which cap_system does not take"
+            )
+        held[str(role)] = dict(ceiling)
+    capped = _copy.copy(opts)
+    capped.module_caps = held
+    return capped
+
+
+def module_system(opts: _pp.Opts, role: str) -> _pp.Opts:
+    """Return the limits the sequence modules of ``role`` are designed under.
+
+    Parameters
+    ----------
+    opts : Opts
+        System limits, with the ceilings :func:`with_module_caps` put on them,
+        if any.
+    role : str
+        The module's role: its class name, or the ``role`` it was constructed
+        with.
+
+    Returns
+    -------
+    Opts
+        ``opts`` itself where it holds no ceilings for ``role``; otherwise a
+        copy capped by them (:func:`cap_system`), which keeps the ceilings of
+        every role.
+    """
+    ceiling = (getattr(opts, "module_caps", None) or {}).get(role)
+    return opts if ceiling is None else cap_system(opts, **ceiling)

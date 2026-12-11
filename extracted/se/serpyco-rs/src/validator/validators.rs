@@ -2,10 +2,10 @@ use crate::python::NumberTypeInfo;
 use crate::serde_error::{Expected, Message, SchemaError, SerdeError};
 use crate::validator::InstancePath;
 
-use pyo3::exceptions::PyOverflowError;
-use pyo3::prelude::PyAnyMethods;
-use pyo3::types::{PyInt, PyList, PySequence, PyString};
-use pyo3::{Bound, FromPyObject, PyAny, PyErr};
+use pyo3::exceptions::{PyOverflowError, PyValueError};
+use pyo3::prelude::{PyAnyMethods, PyDictMethods, PyListMethods};
+use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString, PyStringMethods};
+use pyo3::{Bound, FromPyObject, PyAny, PyErr, PyResult};
 use std::cmp::Ordering;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -97,6 +97,9 @@ pub fn check_int_bounds<T>(
 where
     T: PartialOrd + Display + Copy + for<'a, 'py> FromPyObject<'a, 'py>,
 {
+    if type_info.min.is_none() && type_info.max.is_none() {
+        return Ok(());
+    }
     match val.extract::<T>() {
         Ok(v) => check_bounds!(v, type_info, instance_path),
         Err(e) => int_overflow_bounds(val, e.into(), type_info, instance_path),
@@ -135,55 +138,183 @@ where
     }
 }
 
-pub fn check_min_length(
+#[derive(Debug, Clone)]
+pub enum Constraint {
+    StrLength {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
+    ListLength {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
+    DictLength {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
+    Pattern(Arc<StrPattern>),
+}
+
+impl Constraint {
+    /// `None` when neither bound is set, so an unconstrained type gets no check at all.
+    pub fn str_length(min: Option<usize>, max: Option<usize>) -> Option<Self> {
+        (min.is_some() || max.is_some()).then_some(Constraint::StrLength { min, max })
+    }
+
+    pub fn list_length(min: Option<usize>, max: Option<usize>) -> Option<Self> {
+        (min.is_some() || max.is_some()).then_some(Constraint::ListLength { min, max })
+    }
+
+    pub fn dict_length(min: Option<usize>, max: Option<usize>) -> Option<Self> {
+        (min.is_some() || max.is_some()).then_some(Constraint::DictLength { min, max })
+    }
+
+    /// A value of another Python type passes: the wrapped encoder owns the type error.
+    #[inline(always)]
+    pub fn check(
+        &self,
+        value: &Bound<'_, PyAny>,
+        instance_path: &InstancePath,
+    ) -> Result<(), SerdeError> {
+        match self {
+            Constraint::StrLength { min, max } => {
+                if let Ok(val) = value.cast::<PyString>() {
+                    if out_of_bounds(val.len()?, *min, *max) {
+                        return Err(str_length_err(val, *min, *max, instance_path));
+                    }
+                }
+            }
+            Constraint::ListLength { min, max } => {
+                if let Ok(val) = value.cast::<PyList>() {
+                    if out_of_bounds(val.len(), *min, *max) {
+                        return Err(list_length_err(val, *min, *max, instance_path));
+                    }
+                }
+            }
+            Constraint::DictLength { min, max } => {
+                if let Ok(val) = value.cast::<PyDict>() {
+                    if out_of_bounds(val.len(), *min, *max) {
+                        return Err(dict_length_err(val, *min, *max, instance_path));
+                    }
+                }
+            }
+            Constraint::Pattern(pattern) => {
+                if let Ok(val) = value.cast::<PyString>() {
+                    check_pattern(val, pattern, instance_path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[inline(always)]
+fn out_of_bounds(len: usize, min: Option<usize>, max: Option<usize>) -> bool {
+    min.is_some_and(|min| len < min) || max.is_some_and(|max| len > max)
+}
+
+// The error builders re-read the length: they only run once a bound is broken, and the
+// shorter-than message wins when `min` is the broken one.
+#[cold]
+#[inline(never)]
+fn str_length_err(
     val: &Bound<'_, PyString>,
-    len: usize,
     min: Option<usize>,
+    max: Option<usize>,
+    instance_path: &InstancePath,
+) -> SerdeError {
+    let message = match min {
+        Some(min) if val.len().is_ok_and(|len| len < min) => {
+            format!(r#""{val}" is shorter than {min} characters"#)
+        }
+        _ => format!(
+            r#""{val}" is longer than {} characters"#,
+            max.unwrap_or_default()
+        ),
+    };
+    SchemaError::new(message, instance_path).into()
+}
+
+#[cold]
+#[inline(never)]
+fn list_length_err(
+    val: &Bound<'_, PyList>,
+    min: Option<usize>,
+    max: Option<usize>,
+    instance_path: &InstancePath,
+) -> SerdeError {
+    let message = match min {
+        Some(min) if val.len() < min => format!(r#"{val} has less than {min} items"#),
+        _ => format!(r#"{val} has more than {} items"#, max.unwrap_or_default()),
+    };
+    SchemaError::new(message, instance_path).into()
+}
+
+#[cold]
+#[inline(never)]
+fn dict_length_err(
+    val: &Bound<'_, PyDict>,
+    min: Option<usize>,
+    max: Option<usize>,
+    instance_path: &InstancePath,
+) -> SerdeError {
+    let message = match min {
+        Some(min) if val.len() < min => format!(r#"{val} has less than {min} properties"#),
+        _ => format!(
+            r#"{val} has more than {} properties"#,
+            max.unwrap_or_default()
+        ),
+    };
+    SchemaError::new(message, instance_path).into()
+}
+
+/// A `Pattern` regex in the ECMA-262 dialect that JSON Schema `pattern` uses, so a value
+/// passes here exactly when it passes a JS validator reading the generated schema.
+#[derive(Debug)]
+pub struct StrPattern {
+    regex: regress::Regex,
+    source: String,
+}
+
+impl StrPattern {
+    pub fn new(source: String) -> PyResult<Self> {
+        // `u`: code-point semantics and `\p{..}`, as JSON Schema validators compile it.
+        match regress::Regex::with_flags(&source, "u") {
+            Ok(regex) => Ok(Self { regex, source }),
+            Err(err) => Err(PyValueError::new_err(format!(
+                "Invalid Pattern {source:?}: {err}"
+            ))),
+        }
+    }
+}
+
+// Out of line: matching dwarfs the call overhead, and it keeps the inlined `check`
+// small for the length-only constraints.
+#[inline(never)]
+fn check_pattern(
+    val: &Bound<'_, PyString>,
+    pattern: &StrPattern,
     instance_path: &InstancePath,
 ) -> Result<(), SerdeError> {
-    if let Some(min) = min {
-        if len < min {
-            return Err(SchemaError::new(
-                format!(r#""{val}" is shorter than {min} characters"#),
-                instance_path,
-            )
-            .into());
-        }
+    // A lone surrogate has no UTF-8 form and is matched as U+FFFD; a valid str is borrowed.
+    if pattern.regex.find(&val.to_string_lossy()).is_none() {
+        return Err(pattern_err(val, pattern, instance_path));
     }
     Ok(())
 }
 
-pub fn check_max_length(
+#[cold]
+#[inline(never)]
+fn pattern_err(
     val: &Bound<'_, PyString>,
-    len: usize,
-    max: Option<usize>,
+    pattern: &StrPattern,
     instance_path: &InstancePath,
-) -> Result<(), SerdeError> {
-    if let Some(max) = max {
-        if len > max {
-            return Err(SchemaError::new(
-                format!(r#""{val}" is longer than {max} characters"#),
-                instance_path,
-            )
-            .into());
-        }
-    }
-    Ok(())
-}
-
-pub fn check_length(
-    val: &Bound<'_, PyString>,
-    min: Option<usize>,
-    max: Option<usize>,
-    instance_path: &InstancePath,
-) -> Result<(), SerdeError> {
-    if min.is_none() && max.is_none() {
-        return Ok(());
-    }
-    let len = val.len()?;
-    check_min_length(val, len, min, instance_path)?;
-    check_max_length(val, len, max, instance_path)?;
-    Ok(())
+) -> SerdeError {
+    SchemaError::new(
+        format!(r#""{val}" does not match "{}""#, pattern.source),
+        instance_path,
+    )
+    .into()
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on
@@ -240,35 +371,6 @@ pub fn sequence_size_err(
     } else {
         SchemaError::new(format!(r#"{val} has more than {size} items"#), &path).into()
     }
-}
-
-pub fn check_sequence_bounds(
-    val: &Bound<'_, PyList>,
-    seq_len: usize,
-    min: Option<usize>,
-    max: Option<usize>,
-    instance_path: Option<&InstancePath>,
-) -> Result<(), SerdeError> {
-    if min.is_none() && max.is_none() {
-        return Ok(());
-    }
-    if let Some(min) = min {
-        if seq_len < min {
-            let path = instance_path.cloned().unwrap_or_else(InstancePath::new);
-            return Err(
-                SchemaError::new(format!(r#"{val} has less than {min} items"#), &path).into(),
-            );
-        }
-    }
-    if let Some(max) = max {
-        if seq_len > max {
-            let path = instance_path.cloned().unwrap_or_else(InstancePath::new);
-            return Err(
-                SchemaError::new(format!(r#"{val} has more than {max} items"#), &path).into(),
-            );
-        }
-    }
-    Ok(())
 }
 
 pub fn no_encoder_for_discriminator<K, D>(

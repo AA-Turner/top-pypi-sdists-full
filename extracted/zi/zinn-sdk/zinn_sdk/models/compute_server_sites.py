@@ -31,8 +31,9 @@ class ComputeServerSites:
             `refusal` code (`app_needs_runtime` for packaged Node.js applications other than Strapi and Payload,
             `app_needs_magento_pool`, `app_needs_more_memory` when Magento is asked for on a server with under 8 GB of
             memory, `app_needs_4gb_memory` when Payload is asked for on a server with under 4 GB, or whose size was not
-            read). An entry with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller pool by default
-            (`application_licence_source: zinn`), or the customer's own key (`own` plus `application_licence_key`).
+            read, `strapi_needs_4gb_memory` the same for Strapi). An entry with `needs_licence_key` (WHMCS) takes a licence:
+            from our WHMCS reseller pool by default (`application_licence_source: zinn`), or the customer's own key (`own`
+            plus `application_licence_key`).
         licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3 (owner order A326). The WHMCS licence we
             sell with a deploy (the default `application_licence_source: zinn`): its tier and monthly price, billed from the
             first successful install. `null` while none is on sale to this organisation; the dialog then offers the
@@ -42,11 +43,13 @@ class ComputeServerSites:
         refusal (None | str):
         capacity (ComputeServerCapacity | None):
         applications (list[str]):
-        php_versions (list[str]): The PHP versions offered for the default (`mainstream`) line.
+        php_versions (list[str]): The PHP versions offered for the default (`mainstream`) line, narrowed to the builds
+            this server has once it answers (an Ubuntu 24.04 box runs 8.1 and newer only).
         product_lines (list[str]): P3-016. The lines a site can be deployed here as, default first (`mainstream`,
             `footprint_free`).
         php_versions_by_line (ComputeServerSitesPhpVersionsByLine): The PHP versions offered per entry of
-            `product_lines`, newest first.
+            `product_lines`, newest first, narrowed to the builds this server has; a deploy naming another version is
+            refused (`bad_php_version`).
         data (list[ComputeServerSite]):
     """
 

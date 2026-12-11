@@ -12,9 +12,9 @@ from rich.console import Console
 
 INSTALL_CMD = "npm install -g @aws/agentcore"
 UNINSTALL_CMD = "pip uninstall bedrock-agentcore-starter-toolkit"
-IMPORT_CMD = "agentcore import"
 
 SUPPRESS_ENV_VAR = "AGENTCORE_SUPPRESS_RECOMMENDATION"
+DEPRECATION_NOTICE = "[yellow bold]DEPRECATED: Bedrock AgentCore Starter Toolkit.[/yellow bold]"
 
 
 def is_recommendation_suppressed() -> bool:
@@ -25,20 +25,24 @@ def is_recommendation_suppressed() -> bool:
 def recommendation_text() -> str:
     """Rich-markup recommendation block recommending the AgentCore CLI."""
     return (
-        "\n[yellow bold]⚠️ Recommendation: The Starter Toolkit CLI is no longer supported.[/yellow bold]\n"
+        f"\n{DEPRECATION_NOTICE}\n"
         "[yellow bold]   Please use the AgentCore CLI (@aws/agentcore) to create, develop, and deploy agents on"
         " Amazon Bedrock AgentCore.[/yellow bold]\n"
-        "[yellow bold]   New Bedrock AgentCore features are only accessible in the AgentCore CLI.[/yellow bold]\n"
         "\n"
-        f"[yellow]   To uninstall this starter toolkit, run:[/yellow] [cyan]{UNINSTALL_CMD}[/cyan]\n"
+        f"[yellow]   When ready to switch, uninstall the Starter Toolkit:[/yellow] [cyan]{UNINSTALL_CMD}[/cyan]\n"
         f"[yellow]   To install the AgentCore CLI:[/yellow] [cyan]{INSTALL_CMD}[/cyan]\n"
-        f"[yellow]   To import existing agents, run:[/yellow] [cyan]{IMPORT_CMD}[/cyan]\n"
+        "[yellow]   Start a new CLI project outside your toolkit project:[/yellow] [cyan]agentcore create[/cyan]\n"
         f"[dim]   Set {SUPPRESS_ENV_VAR}=1 to silence this warning.[/dim]\n"
     )
 
 
-def print_recommendation(console: Console) -> None:
+def print_recommendation(console: Console, *, short: bool = False) -> None:
     """Print the recommendation to ``console`` unless the user suppressed it."""
     if is_recommendation_suppressed():
         return
-    console.print(recommendation_text())
+    if short:
+        console.print(
+            f"{DEPRECATION_NOTICE}\nUse the AgentCore CLI for new projects: https://github.com/aws/agentcore-cli"
+        )
+    else:
+        console.print(recommendation_text())

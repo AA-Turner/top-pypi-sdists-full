@@ -230,6 +230,12 @@ def default_launcher(
     **kwargs: dict,
 ) -> object:
     """Default launcher function that executes the kernel immediately."""
+    # Arithmetic alone on a ROCm launch: only a grid this large reads the
+    # device.  Triton launches ``num_ctas`` blocks for each program.
+    if torch.version.hip is not None:
+        num_ctas = cast("int", kwargs.get("num_ctas", 1))
+        if grid[0] * num_ctas * num_warps >= _HIP_DISPATCH_WARPS:
+            _check_hip_dispatch(grid, num_ctas, num_warps)
     if _remote_copy_signal_slots_per_program:
         if _remote_copy_signal_dst is None or _remote_copy_process_group_name is None:
             raise RuntimeError(
@@ -387,6 +393,26 @@ def default_launcher(
     )
 
 
+def _check_hip_dispatch(grid: tuple[int, ...], num_ctas: int, num_warps: int) -> None:
+    """Refuse the launch of ``grid`` on ROCm when HIP cannot count its
+    threads along x (``HIP_DISPATCH_REFUSED``).  An empty grid launches
+    nothing.  Triton launches ``num_ctas`` blocks of ``num_warps`` waves for
+    each program (the ``num_ctas`` launch option; the launcher's
+    ``num_warps``: nothing on ROCm compiles a kernel for more)."""
+    if 0 in grid:
+        return
+    props = torch.cuda.get_device_properties(torch.cuda.current_device())
+    program_threads = num_ctas * num_warps * props.warp_size
+    threads = grid[0] * program_threads
+    if threads >= HIP_DISPATCH_THREADS:
+        raise RuntimeError(
+            f"{HIP_DISPATCH_REFUSED}{grid[0]} programs along x of "
+            f"{program_threads} threads are {threads} threads, of which ROCm "
+            f"would run only the count modulo {HIP_DISPATCH_THREADS}. Use "
+            "larger block sizes or fewer warps."
+        )
+
+
 def _patched_launch_lock(triton_kernel: object) -> threading.Lock:
     """The lock a launch of ``triton_kernel`` in clusters, as a resident
     cohort or as a cooperative grid holds from its compile and metadata patch
@@ -406,6 +432,16 @@ def _patched_launch_lock(triton_kernel: object) -> threading.Lock:
 # default launcher raises ``helion.exc.InvalidConfig`` for it, which the
 # autotuner skips).
 CLUSTER_LAUNCH_REFUSED = "A launch in clusters cannot run: "
+
+# Likewise for a launch on ROCm whose programs along x hold 2**32 threads or
+# more.  ROCm's dispatch packet counts a grid in threads, in 32 bits a
+# dimension (its ``grid_size_x``), and ROCm 7.0 does not refuse a larger one:
+# hipModuleLaunchKernel reports success and runs the count modulo 2**32, part
+# of the grid.
+HIP_DISPATCH_REFUSED = "A launch has more threads than a HIP dispatch counts: "
+HIP_DISPATCH_THREADS = 2**32
+# The fewest warps of such a launch: a wave has at most 64 threads.
+_HIP_DISPATCH_WARPS = HIP_DISPATCH_THREADS // 64
 
 # The largest portable cluster; larger ones need an opt-in
 # (``CU_FUNC_ATTRIBUTE_NON_PORTABLE_CLUSTER_SIZE_ALLOWED``) that the occupancy
@@ -792,6 +828,55 @@ def _get_remote_barrier_signal(
     return signal_pad.narrow(0, capacity - required_slots, required_slots)
 
 
+# CUDA's per-thread default stream (``cudaStreamPerThread`` in
+# ``driver_types.h``), which a program selects with
+# ``torch.cuda.ExternalStream(2)``.
+PER_THREAD_STREAM = 2
+
+
+class _ThreadQueue:
+    """The queue of one host thread on CUDA's per-thread default stream."""
+
+
+class _ThreadQueues(threading.local):
+    """``queue`` is an object of the host thread that reads it, and of no
+    other thread, before or after it.  (``threading.get_ident()`` is a number
+    that a thread started after this one has ended can get.)
+
+    The object is of a class of this module, so that making it names no
+    builtin: exported code inlines this module into a module that defines
+    its kernel under the kernel's own name, which may be a builtin's.
+    """
+
+    def __init__(self) -> None:
+        self.queue = _ThreadQueue()
+
+
+_THREAD_QUEUES = _ThreadQueues()
+
+
+def stream_queue(stream: int | None) -> object:
+    """What launcher state kept per CUDA stream is keyed by, for the calling
+    thread and the raw handle ``stream`` of its current stream (None where
+    there is no stream).
+
+    Such state (a workspace that one launch leaves for the next, a table
+    that a launch reads, counters) rests on the stream's order: the device
+    work of a launch runs behind the work of the launch before it.  A raw
+    handle names one such queue, except that of CUDA's per-thread default
+    stream, which is a queue of its own in every host thread: its key is
+    the handle with an object of the thread.  A thread that starts after
+    another has ended is another queue as well (the device may still be
+    working through what the ended thread left), so the state of an ended
+    thread is not handed on.  It stays in the caches keyed this way, as the
+    state of a stream that a program no longer uses does: a cache with a
+    limit drops it in its turn.
+    """
+    if stream != PER_THREAD_STREAM:
+        return stream
+    return (stream, _THREAD_QUEUES.queue)
+
+
 def _get_remote_copy_scratch(
     triton_kernel: object,
     like: torch.Tensor,
@@ -803,7 +888,7 @@ def _get_remote_copy_scratch(
         raise RuntimeError("NVSHMEM remote-copy scratch requires a CUDA tensor")
     stream = torch.cuda.current_stream(like.device)
     cache = vars(triton_kernel).setdefault("_helion_remote_copy_scratch_cache", {})
-    key = (like.device, like.dtype, stream.cuda_stream, slot)
+    key = (like.device, like.dtype, stream_queue(stream.cuda_stream), slot)
     scratch = cache.get(key)
     if scratch is None or scratch.numel() < required_numel:
         scratch = torch.empty(
@@ -828,7 +913,7 @@ def _get_persistent_state(
         raise RuntimeError("persistent Triton state requires a CUDA tensor")
     stream = torch.cuda.current_stream(like.device)
     cache = vars(triton_kernel).setdefault("_helion_persistent_state_cache", {})
-    key = (like.device, dtype, stream.cuda_stream, namespace, slot)
+    key = (like.device, dtype, stream_queue(stream.cuda_stream), namespace, slot)
     state = cache.get(key)
     if state is None or state.numel() < required_numel:
         state = torch.zeros(required_numel, dtype=dtype, device=like.device)

@@ -36,6 +36,7 @@ from .parser_error import (
     ExpectedUnion,
     ParserEnumError,
     ParserError,
+    ParserExpectedObjectError,
     ParserExtraFieldsError,
     ParserTypeError,
     ParserUnionExpectedObjectError,
@@ -530,18 +531,19 @@ def _build_parser_for_collection[T](
         )
     arg_parser = build_parser_inner(type_args[0], context, type_var_map)
 
-    def parse_element(value: typing.Any) -> typing.Any:
-        try:
-            return arg_parser(value)
-        except Exception as e:
-            raise ParserError("Failed to parse element", value=value) from e
-
     def parse(value: typing.Any) -> typing.Any:
         if not isinstance(value, list):
             raise ParserError(
                 "value is not a list", value=value, expected_type=parsed_type
             )
-        elements = [parse_element(x) for x in value]
+        elements: list[object] = []
+        for index, element in enumerate(value):
+            try:
+                elements.append(arg_parser(element))
+            except Exception as error:
+                raise ParserError(
+                    f"Failed to parse element at index {index}", value=element
+                ) from error
         if origin is list:
             return elements
         return origin(elements)
@@ -875,6 +877,11 @@ def _build_parser_object[ObjectT](
         # Use an exact type match to prevent base/derived class mismatches
         if context.options.allow_direct_type and type(value) is parsed_type:
             return value
+        if len(object_field_parsers) > 0 and not isinstance(value, (dict, Mapping)):
+            raise ParserExpectedObjectError(
+                value=value,
+                expected_type=parsed_type,
+            )
 
         data: dict[typing.Any, typing.Any] = {}
         for field_parser in object_field_parsers:

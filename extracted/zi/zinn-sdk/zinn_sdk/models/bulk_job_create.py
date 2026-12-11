@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
@@ -84,7 +85,15 @@ class BulkJobCreate:
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
             the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
             from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
-            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
+            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
+
+            `cdn_move` and `dns_move` (P6e-021) start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`)
+            and DNS tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes
+            `params.to_kind` `platform` (optionally `params.to_vendor`, one pool network) or `own` with
+            `params.to_account_id`, plus `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its
+            target differs per site. `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its
+            purchase). An item succeeds when the move has started; a site already there is `already_set`; any refusal of the
+            single-site door is `refused` with its sentence. Example: plugin_install.
         selector (BulkSelector): Which sites a job targets.
 
             ⛔ There is no `all`. A job belongs to exactly one organization and `all` would span every tenant on the
@@ -127,6 +136,9 @@ class BulkJobCreate:
             will act on, so a selection that changed since the preview asks for the new phrase (`422` naming it). Example:
             DELETE 2 SITES.
         note (str | Unset): Free text kept with the job, for whoever reads the report later.
+        run_at (datetime.datetime | Unset): Start later (P3-163). The sites are chosen and planned when the job is
+            accepted (status `pending`); a Celery beat sweep starts it once this time has passed. Between one minute and
+            ninety days from now, otherwise `422`. Omit to start at once.
     """
 
     operation: BulkOperation
@@ -136,6 +148,7 @@ class BulkJobCreate:
     params: BulkJobParams | Unset = UNSET
     confirm: str | Unset = UNSET
     note: str | Unset = UNSET
+    run_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -160,6 +173,10 @@ class BulkJobCreate:
 
         note = self.note
 
+        run_at: str | Unset = UNSET
+        if not isinstance(self.run_at, Unset):
+            run_at = self.run_at.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -178,6 +195,8 @@ class BulkJobCreate:
             field_dict["confirm"] = confirm
         if note is not UNSET:
             field_dict["note"] = note
+        if run_at is not UNSET:
+            field_dict["run_at"] = run_at
 
         return field_dict
 
@@ -212,6 +231,13 @@ class BulkJobCreate:
 
         note = d.pop("note", UNSET)
 
+        _run_at = d.pop("run_at", UNSET)
+        run_at: datetime.datetime | Unset
+        if isinstance(_run_at, Unset):
+            run_at = UNSET
+        else:
+            run_at = datetime.datetime.fromisoformat(_run_at)
+
         bulk_job_create = cls(
             operation=operation,
             selector=selector,
@@ -220,6 +246,7 @@ class BulkJobCreate:
             params=params,
             confirm=confirm,
             note=note,
+            run_at=run_at,
         )
 
         bulk_job_create.additional_properties = d

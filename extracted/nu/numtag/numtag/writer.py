@@ -503,7 +503,7 @@ def _fraction_words(writer: Writer, ruleset: str, value: str) -> list[str]:
         return [word]  # a named word replaces the mixed form: hi "डेढ़ (साढ़े एक नहीं)"
     form = spec.get("mixed_words", {}).get(f"{numerator}/{denominator}")
     number = digits.add(whole, "1") if form and "{next}" in form else whole
-    if form and number != "0" and digits.compare(number, "100") < 0:
+    if form and number != "0" and digits.compare(number, spec.get("mixed_words_below", "100")) < 0:
         return [form.replace("{whole}", writer.render(ruleset, whole)).replace("{next}", writer.render(ruleset, number))]
     return []
 
@@ -663,7 +663,7 @@ def _plain(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: s
            decimals: str, word: str | None, case: str | None = None) -> str:
     if digits.normalise(whole) == "0" and not fraction:
         negative = False
-    text = writer.render(ruleset, whole, negative)
+    text = writer.render(writer.decimal.get("whole_ruleset", ruleset) if fraction else ruleset, whole, negative)
     if fraction and word is None:
         raise UnsupportedFormError(f"{writer.name}: no decimal word; a number with decimals has no reading",
                                    "decimal")
@@ -802,7 +802,7 @@ def _counted(writer: Writer, ruleset: str, spec: dict, top: str, bottom: str) ->
     whole, rest = digits.divide_whole(top, bottom)
     if whole != "0" and (form := spec.get("mixed_words", {}).get(f"{rest}/{bottom}")):  # hi "सवा दो" is 9/4
         number = digits.add(whole, "1") if "{next}" in form else whole
-        if digits.compare(number, "100") < 0:  # before a hundred the word counts the scale: "सवा सौ" is 125
+        if digits.compare(number, spec.get("mixed_words_below", "100")) < 0:  # hi: below a hundred, "सवा सौ" is 125
             return form.replace("{whole}", writer.render(ruleset, whole)).replace("{next}", writer.render(ruleset, number))
     count = writer.render(spec.get("numerator", ruleset), top)
     single = spec.get("single", "")

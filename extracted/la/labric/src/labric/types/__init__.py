@@ -64,6 +64,7 @@ if typing.TYPE_CHECKING:
     from .similar_image_match_schema import SimilarImageMatchSchema
     from .similar_image_matches_schema import SimilarImageMatchesSchema
     from .start_job_execution_schema import StartJobExecutionSchema
+    from .table_index_schema import TableIndexSchema
     from .table_summary_schema import TableSummarySchema
     from .table_write import TableWrite
     from .table_write_mode import TableWriteMode
@@ -149,6 +150,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SimilarImageMatchSchema": ".similar_image_match_schema",
     "SimilarImageMatchesSchema": ".similar_image_matches_schema",
     "StartJobExecutionSchema": ".start_job_execution_schema",
+    "TableIndexSchema": ".table_index_schema",
     "TableSummarySchema": ".table_summary_schema",
     "TableWrite": ".table_write",
     "TableWriteMode": ".table_write_mode",
@@ -258,6 +260,7 @@ __all__ = [
     "SimilarImageMatchSchema",
     "SimilarImageMatchesSchema",
     "StartJobExecutionSchema",
+    "TableIndexSchema",
     "TableSummarySchema",
     "TableWrite",
     "TableWriteMode",

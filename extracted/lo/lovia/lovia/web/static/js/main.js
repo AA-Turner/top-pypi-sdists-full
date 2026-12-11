@@ -31,7 +31,8 @@ import { initWorkspaceChip } from './workspaces/chip.js';
 import { initAgentChip } from './chat/composer/agent-chip.js';
 import { initProjectMcp } from './settings/project-mcp.js';
 import { initBuiltinCommands } from './chat/composer/builtin-commands.js';
-import { initSettings } from './settings/settings.js';
+import { initSettings, openSettings } from './settings/settings.js';
+import { initUpdateNotice } from './settings/update-notice-view.js';
 import { toast } from './ui/toast.js';
 import { createBuildCheck } from './core/build-check.js';
 import { loadExtensions } from './core/extensions.js';
@@ -319,7 +320,17 @@ window.lovia = lovia;
     store.serverInfo = info;
     store.canConfigure = !!info.features?.settings;
     store.hasModels = !!info.features?.chat_model;
+    // Asked only where Settings edits the server: no other serves the route.
+    if (store.canConfigure) {
+      api.listExtensions().then(
+        (rows) => {
+          store.hasExtensions = rows !== null;
+        },
+        () => {},
+      );
+    }
     store.configured = info.configured !== false;
+    initUpdateNotice(info, () => openSettings('about'));
     // The model chip + first-run setup; a no-op unless Settings configures models.
     initModelChip();
     initConfig();

@@ -28,6 +28,8 @@ from typing import cast
 
 import sympy
 import torch
+from torch._dynamo.source import TensorProperty
+from torch._dynamo.source import TensorPropertySource
 from torch._subclasses import FakeTensor
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch.fx.node import map_arg
@@ -35,20 +37,26 @@ from torch.fx.node import map_arg
 from ... import exc
 from ...language import _decorators
 from ...language import _tracing_ops
+from ...language import view_ops
 from ...language.atomic_ops import ATOMIC_OPS
 from ...language.creation_ops import full
 from ...language.matmul_ops import dot as hl_dot
 from ...language.matmul_ops import dot_scaled as hl_dot_scaled
 from ...language.memory_ops import load
+from ...language.memory_ops import prefetch
 from ...language.memory_ops import store
+from ...runtime.cute.arg_signature import tensor_map_describes
 from ..ast_extension import expr_from_string
 from ..ast_extension import statement_from_string
 from ..ast_read_writes import HELION_RAW_BARRIER_TENSORS_ATTR
 from ..ast_read_writes import ReadWrites
 from ..compile_environment import CompileEnvironment
 from ..compile_environment import RuntimeInputSpecialization
+from ..compile_environment import _is_supported_tensor_input_source
 from ..compile_environment import _symint_expr
 from ..compile_environment import _to_sympy
+from ..fx_side_effects import is_impure_node
+from ..indexing_strategy import SubscriptIndexing
 from ..indexing_strategy import _get_tile_with_offset_info
 from ..lane_loop_context import lane_context
 from ..runtime_tensor_guards import _prepared_guard_source
@@ -58,17 +66,23 @@ from ._ast_pass_utils import COMPARISON_CALLS
 from ._ast_pass_utils import assigned_name
 from ._ast_pass_utils import call_path_str
 from ._ast_pass_utils import names_read
+from ._ast_pass_utils import names_stored_or_deleted
 from .cache_policy_loads import CachePolicy
 from .cache_policy_loads import element_load_hint
 from .cache_policy_loads import hint_wide_packets
+from .cache_policy_loads import record_element_packet_policy
 from .cache_policy_loads import spelled_hint_excludes_element_hints
+from .chunk_lanes import chunk_lane_form
+from .chunk_lanes import reads_name
 from .cute_epilogue import _ZERO_ARG_TARGETS
 from .cute_epilogue import analyze_tcgen05_aux_only_store_chain
 from .cute_epilogue import analyze_tcgen05_unary_epilogue_chain
+from .cute_epilogue import store_tile_index_nodes
 from .cute_fx_walk import build_inner_outputs_index
 from .cute_fx_walk import reach_matmul_anchors
 from .cute_fx_walk import reach_tcgen05_matmul_anchors
 from .cute_reshape import _resolve_tile_extent
+from .cute_reshape import _subscript_slot_dims
 from .cute_reshape import check_memory_mask_rebound
 from .cute_reshape import codegen_cute_load_mask_rebound
 from .cute_reshape import codegen_cute_store_rebound_value
@@ -80,7 +94,9 @@ from .cute_reshape import is_cute_thread_moving_reshape_value
 from .cute_reshape import run_deferred_rebound_checks
 from .cute_reshape import store_rebound_dims
 from .cute_reshape import tcgen05_rebound_store_error
+from .dtypes import CUTLASS_UNSIGNED_DTYPE_NAMES
 from .emitters.lane_packets import _CUTE_BYTE_PACKET_WIDTHS
+from .emitters.lane_packets import _CUTE_TILE_BYTE_PACKET_WIDTHS
 from .emitters.lane_packets import _CUTE_VECTOR_DTYPES
 from .emitters.lane_packets import _CUTE_VECTOR_UNROLL_DTYPES
 from .emitters.lane_packets import _FLAT_GATHER_SINK_MAX_BYTES
@@ -95,33 +111,48 @@ from .emitters.lane_packets import _cute_register_tile_component_store
 from .emitters.lane_packets import _cute_register_tile_unroll_vec_hoist
 from .emitters.lane_packets import _cute_register_tile_unroll_vec_store
 from .emitters.lane_packets import _cute_unroll_vec_extract
+from .emitters.lane_packets import cute_is_byte_word_packet
 from .emitters.memory_access import AccessSite
+from .emitters.memory_access import CuteSubscriptResolution
 from .emitters.memory_access import _cute_access_regions
 from .emitters.memory_access import _cute_active_index_var
 from .emitters.memory_access import _cute_active_mask_var
 from .emitters.memory_access import _cute_combined_mask
 from .emitters.memory_access import _cute_index_exprs
 from .emitters.memory_access import _cute_index_tuple
+from .emitters.memory_access import _cute_resolve_subscript
 from .emitters.memory_access import _cute_scalar_load_expr
 from .emitters.memory_access import _cute_scalar_pointer_expr
+from .emitters.memory_access import _cute_scalar_storage_dtype
 from .emitters.memory_access import _cute_tag_access_regions
 from .emitters.memory_access import _cute_tensor_dim_size_expr
 from .emitters.memory_access import _cute_unique_graph_block_id
 from .emitters.memory_access import _matching_block_ids
 from .emitters.memory_access import _maybe_codegen_cute_packed_affine_lhs_load
-from .emitters.memory_access import resolve_scalar_index_args
+from .emitters.memory_access import protect_numeric_coordinates
+from .emitters.memory_access import resolve_tensor_index_args
 from .gathered_bounds import mask_bounded_gather_positions
 from .gathered_bounds import proven_gather_positions
 from .indexing import CUTE_SCALAR_LOAD_SITE_META
 from .indexing import CuteScalarLoadSite
 from .indexing import is_cute_direct_iota_index
 from .indexing import is_cute_unit_stride_iota_index
+from .indexing import match_cute_flat_row_tile_index
 from .indexing import match_cute_lane_remainder
 from .indexing import match_cute_shifted_tile_index
 from .indexing import unwrap_cute_broadcast_index
 from .iota_utils import cute_free_arange_lanes
+from .state import cute_codegen_state
 from .store_only_loads import load_fill_is_dead
+from .store_only_loads import reduction_lane_fill_is_dead
+from .store_only_loads import rolled_reduction_copies
+from .table_column_masks import capture_load as capture_table_mask_load
+from .table_column_masks import column_axis as table_mask_column_axis
+from .table_column_masks import member_columns
+from .table_column_masks import serial_table_destination
+from .tcgen05.row_placement_store import codegen_row_placement_store
 from .tcgen05.store_epilogue import _codegen_cute_store_tcgen05_tile
+from .tcgen05.worklist_program_store import codegen_worklist_program_store
 from .tile_ops import cute_masked_block_end
 from .tile_ops import cute_tile_begin_expr
 
@@ -147,10 +178,13 @@ if TYPE_CHECKING:
     from ..tile_strategy import BlockSizeTileStrategy
     from ..tile_strategy import DeviceGridState
     from ..tile_strategy import DeviceLoopOrGridState
+    from ..tile_strategy import DeviceLoopState
+    from ..tile_strategy import LoopDimInfo
     from ..tile_strategy import PerThreadFlattenedTileStrategy
     from ..tile_strategy import PerThreadNDTileStrategy
     from .cute_epilogue import Tcgen05UnaryEpilogueChain
     from .device_state import CuteVloopWrapperFact
+    from .tcgen05.row_reduction import Tcgen05RowReductionSink
 
     CuteLaneTileStrategy = PerThreadNDTileStrategy | PerThreadFlattenedTileStrategy
 
@@ -213,12 +247,14 @@ def bool_reduction_row_blocks(
     return frozenset(blocks)
 
 
-# Persistent-reduction stores of these dtypes become one packet per lane loop;
-# the flush helper converts (FP8) or packs (bool) every lane at once
-# (``persistent_branch_vec``).
-_CUTE_PACKET_STORE_DTYPES = frozenset(
-    {torch.float8_e4m3fn, torch.float8_e5m2, torch.bool}
-)
+# Byte-sized store dtypes lowered to one packet flush per lane loop:
+# FP8 stores flush through ``_cute_store_fp8*_vec`` across persistent
+# reductions (``persistent_branch_vec``) as well as tile-unroll and
+# looped-reduction lane loops (``LanePacketEmitter.flush_store``); bool
+# stores remain persistent-only through ``persistent_branch_vec``.
+_CUTE_FP8_STORE_DTYPES = frozenset({torch.float8_e4m3fn, torch.float8_e5m2})
+_CUTE_FP8_STORE_WIDTHS = frozenset({2, 4, 8, 16})
+_CUTE_PACKET_STORE_DTYPES = frozenset({*_CUTE_FP8_STORE_DTYPES, torch.bool})
 
 
 def _specialized_int(
@@ -304,6 +340,7 @@ def register_persistent_vec_alignment_specializations(
         if (
             tensor.dtype in _CUTE_VECTOR_DTYPES
             or tensor.dtype in _CUTE_BYTE_PACKED_DTYPES
+            or tensor.dtype in _CUTE_PACKET_STORE_DTYPES
             or _cute_is_unroll_dtype(tensor.dtype)
         )
         and (source := env.tensor_input_source(tensor)) is not None
@@ -324,6 +361,65 @@ def register_persistent_vec_alignment_specializations(
             prepared_guard_factory=_persistent_vec_alignment_prepared_guard,
         ),
     )
+
+
+def _is_keyed_input_size(env: CompileEnvironment, symbol: sympy.Symbol) -> bool:
+    """Whether a guard fact on ``symbol`` reads the size of an input's dim.
+
+    The bound kernel evaluates a guard fact on a symbol through the first
+    tensor property of an input that the symbol names
+    (``BoundKernel._guarded_input_facts``); a symbol that names none has no
+    such fact (the extent of a tensor that the wrapper sizes by an argument).
+    """
+    for source in env.shape_env.var_to_sources.get(symbol, ()):
+        if isinstance(
+            source, TensorPropertySource
+        ) and _is_supported_tensor_input_source(source.base):
+            return source.prop == TensorProperty.SIZE
+    return False
+
+
+def key_masked_load_zero_extents(env: CompileEnvironment, device_ir: DeviceIR) -> None:
+    """Key the binding on which extents of the tensors that it loads under
+    an ``extra_mask`` are zero.
+
+    Such a load can name a tensor without elements, and where their mask
+    fails its packets read an element of the tensor
+    (``cute_tensor_holds_first_packet``).  The size residues of the packet
+    specialization do not tell an extent of zero from a whole multiple of
+    the vector.  With dynamic shapes each input size that such a tensor's
+    extents are made of therefore becomes a guard fact of the binding
+    (``CompileEnvironment.keyed_size_equalities``, the fact that the size is
+    zero): a call that differs from the binding's in one of them binds
+    apart, as it does for the other guards on input sizes that code
+    generation relies on.  A static or specialized extent is in the key
+    already, and a kernel without such a load reads no tensor that a valid
+    program leaves empty: it keys nothing here.
+
+    The facts are recorded while the kernel is bound, before any call is
+    dispatched to the binding, so every call that reaches its code has
+    passed them (``_bound_extent_is_zero``).
+    """
+    for info in device_ir.graphs:
+        for node in info.graph.nodes:
+            if node.target is not load:
+                continue
+            extra_mask = (
+                node.args[2] if len(node.args) >= 3 else node.kwargs.get("extra_mask")
+            )
+            tensor = node.args[0]
+            if extra_mask is None or not isinstance(tensor, torch.fx.Node):
+                continue
+            value = tensor.meta.get("val")
+            if not isinstance(value, torch.Tensor):
+                continue
+            for size in value.size():
+                extent = env.specialize_expr(env.shape_env.replace(_to_sympy(size)))
+                for symbol in extent.free_symbols:
+                    if _is_keyed_input_size(env, cast("sympy.Symbol", symbol)):
+                        env.keyed_size_equalities.add(
+                            (cast("sympy.Symbol", symbol), sympy.Integer(0))
+                        )
 
 
 def runtime_tensor_has_specialized_alignment(
@@ -390,13 +486,8 @@ def tensor_has_specialized_tma_alignment(
     base_residue, _size_residues, stride_facts = signature
     # The shared signature retains wider packet-alignment residues, while
     # TensorMap bases and non-contiguous strides require 16-byte alignment.
-    return (
-        base_residue % 16 == 0
-        and env.input_residues_hold_modulo(16)
-        and sum(unit_stride for unit_stride, _residue in stride_facts) == 1
-        and all(
-            unit_stride or residue % 16 == 0 for unit_stride, residue in stride_facts
-        )
+    return env.input_residues_hold_modulo(16) and tensor_map_describes(
+        base_residue, stride_facts
     )
 
 
@@ -520,6 +611,121 @@ def tensor_has_specialized_dim_multiple(
     )
 
 
+def _bound_extent_is_zero(env: CompileEnvironment, extent: sympy.Symbol) -> bool | None:
+    """Whether the input extent ``extent`` is zero in every call the binding
+    serves (True), at least 1 in every one (False), or the cache key does not
+    say (None).
+
+    A kernel keys the extents of zero of the tensors that it loads under an
+    ``extra_mask`` (``key_masked_load_zero_extents``): a call that differs
+    from the binding's in one of them binds apart, so whether such an extent
+    is zero is the same in every call of this binding and the trace's own
+    value says which (``CompileEnvironment.keyed_hint``: while the binding's
+    dispatch guards are enforced, and not for inputs bound from an outer
+    trace).  The fact reads the input and the dim that the symbol is the
+    size of, whatever the wrapper has done to the traced tensor's metadata
+    since.  Code that is launched without the binding's guard facts is the
+    caller's to answer for (``cute_tensor_is_empty``).
+    """
+    if (extent, sympy.Integer(0)) not in env.keyed_size_equalities:
+        return None
+    size = env.keyed_hint(extent)
+    return None if size is None else size == 0
+
+
+def _extent_is_zero(env: CompileEnvironment, extent: sympy.Basic) -> bool | None:
+    """Whether the extent ``extent`` is zero in every call the binding
+    serves (True), at least 1 in every one (False), or neither is known
+    (None): an integer, an input extent the cache key fixes as one or the
+    other (``_bound_extent_is_zero``), or a product, power or sum of those
+    (the extent of a view that reshapes its input, of a concatenation)."""
+    if isinstance(extent, sympy.Integer):
+        return None if extent < 0 else bool(extent == 0)
+    if isinstance(extent, sympy.Symbol):
+        return _bound_extent_is_zero(env, extent)
+    if isinstance(extent, sympy.Pow):
+        if isinstance(extent.exp, sympy.Integer) and extent.exp > 0:
+            return _extent_is_zero(env, extent.base)
+        return None
+    if isinstance(extent, sympy.Mul):
+        factors = [_extent_is_zero(env, factor) for factor in extent.args]
+        if any(factor is True for factor in factors):
+            return True
+        return None if any(factor is None for factor in factors) else False
+    if isinstance(extent, sympy.Add):
+        # No term is negative where each one is known, so the sum is zero
+        # when every term is and at least 1 when one of them is.
+        terms = [_extent_is_zero(env, term) for term in extent.args]
+        return None if any(term is None for term in terms) else all(terms)
+    return None
+
+
+def cute_tensor_is_empty(env: CompileEnvironment, tensor: torch.Tensor) -> bool | None:
+    """Whether ``tensor`` has no element in the calls this binding serves:
+    True when an extent of it is zero in every one, False when every extent
+    is at least 1 in every one, None when the cache key does not say.
+
+    The key says for static and specialized extents, for the input sizes
+    whose being zero the binding keys (``_bound_extent_is_zero``), and for
+    products and sums of those.  It
+    does not for any other size the binding leaves symbolic (a slice of a
+    dynamic extent can be empty where its input is not, and so can a tensor
+    that the wrapper sizes by an argument).  A literal extent counts as
+    static here whatever it comes from, a value that a guard of the trace
+    only bounds included (a size of a dynamic-shape binding, a number
+    argument), which the key does not hold (KNOWN_GAPS.md,
+    dispatch-does-not-key-guarded-values).
+
+    Code that is called without the binding's dispatch guards (Inductor's
+    render of a graph with symbolic sizes or strides) or without its guard
+    facts (a dynamic-shape binding that an AOT cache holds to its export's
+    code) serves calls that the key does not describe, and nothing is known
+    there.  A dynamic size is any size.  A literal one is no better: it can
+    come from a size that the trace fixed (an ``hl.specialize``d size, one
+    that a guard of the trace equates with a constant or bounds by one),
+    since every size computed from such a size (a concatenation's, a
+    view's) is a literal that no symbol stands behind, and such a call can
+    bring the fixed size at another value.  That holds for a kernel input
+    whose dims the graph keeps static as well: the wrapper can resize it in
+    place to a size of that kind, and a resize to the size that the input
+    has in the trace leaves no mark.
+    """
+    if not (env.dispatch_guards_enforced and env.guard_facts_enforced):
+        return None
+    extents = [
+        _extent_is_zero(
+            env, env.specialize_expr(env.shape_env.replace(_to_sympy(size)))
+        )
+        for size in tensor.size()
+    ]
+    if any(extent is True for extent in extents):
+        return True
+    return None if any(extent is None for extent in extents) else False
+
+
+def cute_tensor_holds_first_packet(
+    env: CompileEnvironment, tensor: torch.Tensor, lane_dim: int, vec_width: int
+) -> bool:
+    """Whether ``tensor`` holds ``vec_width`` elements along ``lane_dim``
+    from its first element on, in every call this binding serves.
+
+    That is what a packet reads where a mask of its load sends it to its
+    anchor (``PacketGuard``, the tensor's first element under a row mask).
+    A valid program can mask every element of a tensor with an
+    ``extra_mask``, so nothing but the binding says that the tensor has that
+    many: it holds elements (``cute_tensor_is_empty``, which also says
+    where no extent is known at all), and its extent along the lane is a
+    static or specialized one of ``vec_width`` or more, or a whole multiple
+    of ``vec_width`` by the size residues the cache key fixes.
+    """
+    if cute_tensor_is_empty(env, tensor) is not False:
+        return False
+    extent = _specialized_int(env, tensor.size(lane_dim))
+    if extent is not None:
+        return extent >= vec_width
+    return tensor_has_specialized_dim_multiple(env, tensor, lane_dim, vec_width)
+
+
 def tensor_has_specialized_stride_multiple(
     env: CompileEnvironment, tensor: torch.Tensor, dim: int, multiple: int
 ) -> bool:
@@ -549,7 +755,11 @@ def tensor_has_specialized_stride_multiple(
 
 
 def cute_tensor_base_is_aligned(
-    env: CompileEnvironment, tensor: torch.Tensor, alignment: int
+    env: CompileEnvironment,
+    tensor: torch.Tensor,
+    alignment: int,
+    *,
+    symbolic_sizes: bool = False,
 ) -> bool:
     """Whether ``tensor``'s base pointer is a multiple of ``alignment`` bytes.
 
@@ -562,7 +772,8 @@ def cute_tensor_base_is_aligned(
     strides are a dynamic graph's placeholders
     (``CompileEnvironment.traced_strides_hold``): every packet admitted on
     this proof also reads them (the unit lane stride, the other strides'
-    residues).
+    residues).  ``symbolic_sizes`` also admits a view with symbolic sizes
+    (``CompileEnvironment.tensor_alignment_owner``).
     """
     if (
         alignment <= 0
@@ -570,7 +781,7 @@ def cute_tensor_base_is_aligned(
         or not env.traced_strides_hold(tensor)
     ):
         return False
-    owner = env.tensor_alignment_owner(tensor)
+    owner = env.tensor_alignment_owner(tensor, symbolic_sizes=symbolic_sizes)
     if owner is not None:
         if not env.input_residues_hold_modulo(alignment):
             return False
@@ -773,10 +984,48 @@ def _maybe_codegen_cute_packed_rhs_load(
     )
 
 
-def _cute_scalar_storage_dtype(dtype: torch.dtype) -> str:
-    if dtype in (torch.float4_e2m1fn_x2, torch.float8_e4m3fn):
-        return "cutlass.Uint8"
-    return CompileEnvironment.current().backend.dtype_str(dtype)
+def _cute_fp8_store_source_expr(
+    state: CodegenState, value_node: object, store_dtype: torch.dtype
+) -> str | None:
+    """Return the unconverted FP32/FP16/BF16 expression feeding an FP8 cast.
+
+    ``vec_utils._store_fp8_vec`` converts a full vector of FP32/FP16/BF16
+    lanes through one MLIR ``arith.truncf`` (lowering to packed
+    ``cvt.rn.satfinite.e4m3x2`` / ``e5m2x2`` pairs and a single bitcast),
+    whereas already-converted ``cutlass.Float8*`` lanes fall back to per-lane
+    bitcasts and 64-bit shift-OR packing.  Returns ``None`` when the stored
+    value is not a same-graph cast from a supported float tensor dtype.
+    """
+    if store_dtype not in _CUTE_FP8_STORE_DTYPES:
+        return None
+    if not isinstance(value_node, torch.fx.Node) or value_node.op != "call_function":
+        return None
+    src_node: object = None
+    if (
+        value_node.target is torch.ops.prims.convert_element_type.default
+        and len(value_node.args) == 2
+        and value_node.args[1] is store_dtype
+    ) or (
+        value_node.target is torch.ops.aten._to_copy.default
+        and len(value_node.args) >= 1
+        and value_node.kwargs.get("dtype") is store_dtype
+    ):
+        src_node = value_node.args[0]
+    if (
+        not isinstance(src_node, torch.fx.Node)
+        or src_node.graph is not value_node.graph
+    ):
+        return None
+    src_val = src_node.meta.get("val")
+    if not (
+        isinstance(src_val, torch.Tensor)
+        and src_val.dtype in (torch.float32, torch.float16, torch.bfloat16)
+    ):
+        return None
+    src_expr = state.env.get(src_node)
+    if not isinstance(src_expr, ast.AST):
+        return None
+    return ast.unparse(src_expr)
 
 
 def _cute_masked_value_expr(
@@ -905,10 +1154,12 @@ def _cute_register_unroll_vec_hoist(
     vec_width: int,
     mask_expr: str | None = None,
     eviction_suffix: str = "",
-) -> str | None:
+    lane_axis_pos: int | None = None,
+) -> tuple[str, str] | None:
     """Register a packed vec load (an integer carrier, or the V bytes of one
     packed integer) to be hoisted above the constexpr V-loop in the active
-    lane body and return the per-element extract expression.
+    lane body and return the per-element extract expression with the
+    packet's variable.
 
     The hoist runs once per outer-lane iter; the constexpr V-loop's body
     receives the lane's element as a scalar (``_cute_unroll_vec_extract``: a
@@ -930,17 +1181,16 @@ def _cute_register_unroll_vec_hoist(
     from ..reduction_strategy import LoopedReductionStrategy
 
     assert isinstance(strategy, LoopedReductionStrategy)
+    lane_pos = len(index_exprs) - 1 if lane_axis_pos is None else lane_axis_pos
     proof = _cute_looped_unroll_uniform_definitions(
-        state, strategy, index_exprs, mask_expr
+        state, strategy, index_exprs, mask_expr, lane_axis_pos=lane_pos
     )
     if proof is None:
         return None
     scope, definitions = proof
     _cute_relocate_above_vloop(scope, definitions.moved)
-    # Looped reductions expose their reduction index directly in the last
-    # position, so replacing that component is sufficient.
     emitter = LanePacketEmitter(context)
-    base_ptr_expr = emitter.base_pointer(tensor_name, index_exprs, len(index_exprs) - 1)
+    base_ptr_expr = emitter.base_pointer(tensor_name, index_exprs, lane_pos)
     # A mask predicates the whole packet.  Outer terms such as the row mask
     # (proven uniform across the chunk by the caller) apply whether or not
     # the roll itself is masked: a partially filled row tile must not read
@@ -988,7 +1238,7 @@ def _cute_register_unroll_vec_hoist(
     assert isinstance(constexpr_loop, ast.For)
     assert isinstance(constexpr_loop.target, ast.Name)
     vec_lane_var = constexpr_loop.target.id
-    extract = _cute_unroll_vec_extract(hoist_var, vec_lane_var, tensor.dtype)
+    extract = _cute_unroll_vec_extract(hoist_var, vec_lane_var, tensor.dtype, vec_width)
     chunk_full_var = context.chunk_full_var
     if strategy._mask_var is not None and chunk_full_var is not None:
         # The straddling tail chunk holds anchor bytes: its in-bounds lanes
@@ -1000,8 +1250,96 @@ def _cute_register_unroll_vec_hoist(
             # A bool element loads as Int8; the select's branches must agree
             # with the extract's Uint8.
             scalar_load = f"cutlass.Uint8({scalar_load})"
-        return f"({extract} if {chunk_full_var} else {scalar_load})"
-    return extract
+        return f"({extract} if {chunk_full_var} else {scalar_load})", hoist_var
+    return extract, hoist_var
+
+
+def _cute_reduction_packet_fill_is_dead(
+    state: CodegenState,
+    strategy: object,
+    tensor: torch.Tensor,
+    subscript: Sequence[object],
+    mask_expr: str | None,
+    extra_mask: ast.AST | None,
+) -> bool:
+    """Whether a looped reduction's packet lane needs no ``value if mask
+    else 0`` select: the packet (``_cute_register_unroll_vec_hoist``, with
+    no straddling tail re-read) reads an in-bounds anchor where its guard is
+    off, and no consumer observes such a lane
+    (``store_only_loads.reduction_lane_fill_is_dead``) in any sweep that
+    re-reads the load (``rolled_reduction_copies``): the sweeps then compute
+    the same values from it, which is what lets the register reloads hand a
+    value of one sweep to the next (``fuse_two_pass_loads``).  That proof
+    follows the value, not the subscript, so each term of the mask the load
+    renders must be one it covers: the mask of a block of a dim of the load's
+    value, the ``extra_mask``, or the ``index < size`` term of a gathered
+    coordinate that the masks of its tiles keep inside its dim
+    (``gathered_bounds.proven_gather_positions``, which the mask builder only
+    drops under ``cute_guarded_lanes`` and ``cute_vloop_sink``); and the
+    reduction's bounds mask is among them only where the sweep is one trip
+    (one chunk of one lane)."""
+    from ..reduction_strategy import LoopedReductionStrategy
+
+    env = CompileEnvironment.current()
+    fx_node = state.fx_node
+    if (
+        mask_expr is None
+        or fx_node is None
+        or tensor.dtype is torch.bool
+        or not isinstance(strategy, LoopedReductionStrategy)
+        or (
+            strategy._mask_var is not None
+            and strategy.lane_context.chunk_full_var is not None
+        )
+        or not all(
+            reduction_lane_fill_is_dead(copy, state.codegen.codegen_graphs)
+            for copy in rolled_reduction_copies(fx_node, state.codegen.codegen_graphs)
+        )
+    ):
+        return False
+    covered: set[str] = set()
+    value = fx_node.meta.get("val")
+    assert isinstance(value, torch.Tensor)
+    for size in value.shape:
+        block_id = env.get_block_id(size)
+        if block_id is not None and (
+            mask_var := _cute_active_mask_var(state, block_id)
+        ):
+            covered.add(ast.dump(expr_from_string(mask_var)))
+    if isinstance(extra_mask, ast.Name):
+        covered.add(ast.dump(expr_from_string(extra_mask.id)))
+    ast_subscript = state.ast_args[1]
+    assert isinstance(ast_subscript, (list, tuple))
+    index_dtype = env.backend.dtype_str(env.index_dtype)
+    proven = proven_gather_positions(state, tensor, subscript, through_loop_inputs=True)
+    tensor_dim = 0
+    for position, index in enumerate(subscript):
+        if index is None:
+            continue
+        if position in proven and isinstance(ast_subscript[position], ast.Name):
+            index_var = ast_subscript[position].id
+            dim_size = _cute_tensor_dim_size_expr(state, tensor, tensor_dim)
+            covered.add(
+                ast.dump(expr_from_string(f"{index_dtype}({index_var}) < {dim_size}"))
+            )
+        tensor_dim += 1
+    terms = _cute_and_terms(cast("ast.expr", expr_from_string(mask_expr)))
+    if strategy._mask_var is not None and any(
+        isinstance(term, ast.Name) and term.id == strategy._mask_var for term in terms
+    ):
+        # The reduction's own bounds mask takes another value on each trip
+        # of a sweep of several: NVVM unrolls such a short sweep and folds
+        # the selects of its full trips, and without them it keeps the
+        # sweep rolled (a G02 sum over 5804 lanes ran 20% slower).  The
+        # select goes only where that mask is one value for the thread.
+        numel = env.specialize_expr(env.block_sizes[strategy.block_index].numel)
+        if not (
+            numel.is_Integer
+            and int(numel) <= strategy._loop_block_size
+            and strategy._cute_reduction_lane_extent == 1
+        ):
+            return False
+    return all(ast.dump(term) in covered for term in terms)
 
 
 def _persistent_assignment_definitions(state: CodegenState) -> dict[str, ast.expr]:
@@ -1063,6 +1401,7 @@ def _persistent_vec_base_index_exprs(
     index_exprs: list[str],
     *,
     preserve_lane_independent_aliases: bool = False,
+    require_unit_affine: bool = True,
 ) -> list[str] | None:
     """Rebase affine persistent-lane indices at the vector chunk start.
 
@@ -1165,7 +1504,7 @@ def _persistent_vec_base_index_exprs(
         parsed = rewriter.visit(parsed)
         rebased = rebased or rewriter.rebased
         depends, is_unit_affine = unit_affine_in_reduction_index(parsed)
-        if depends and not is_unit_affine:
+        if depends and not is_unit_affine and require_unit_affine:
             return None
         if any(
             isinstance(node, ast.Call)
@@ -1176,6 +1515,36 @@ def _persistent_vec_base_index_exprs(
             return None
         rewritten.append(ast.unparse(parsed))
     return rewritten if rebased else None
+
+
+def _unrolled_masked_row(strategy: object) -> bool:
+    """Whether ``strategy`` is a persistent row that unrolls its masked lanes
+    (``CutePersistentReductionEmitter._plan_unrolled_masked_row``)."""
+    from ..reduction_strategy import PersistentReductionStrategy
+
+    return (
+        isinstance(strategy, PersistentReductionStrategy)
+        and strategy._cute_unrolled_masked_row
+    )
+
+
+def _unversioned_aot_declines_fp8_store_packet(
+    env: CompileEnvironment, tensor: torch.Tensor
+) -> bool:
+    """Whether an unversioned AOT bundle must decline an FP8 store packet.
+
+    An unversioned AOT bundle launches a binding's code for inputs at any base
+    residue (KNOWN_GAPS.md, ``aot-export-serves-other-input-classes``).  Before
+    tile/looped FP8 store packets and ``float8_e5m2`` residue registration,
+    those stores wrote one byte at a time at any address; keep input-backed
+    tensors scalar under ``unversioned_aot_code`` so the gap does not widen.
+    Fresh compiler-allocated outputs remain aligned to allocator granularity.
+    """
+    return (
+        env.config_spec.unversioned_aot_code
+        and tensor.dtype in _CUTE_FP8_STORE_DTYPES
+        and not env.tensor_storage_is_compiler_allocated(tensor)
+    )
 
 
 def _persistent_vec_is_exact_aligned(
@@ -1194,6 +1563,10 @@ def _persistent_vec_is_exact_aligned(
     coordinate plus an offset provably divisible by the vector width.  The
     late pass separately turns the scalar bounds into a whole-fragment guard.
     """
+    if tensor.dtype is torch.float8_e5m2 and _unversioned_aot_declines_fp8_store_packet(
+        CompileEnvironment.current(), tensor
+    ):
+        return False
     base_var = strategy.lane_context.base_index_var
     if base_var is None:
         return False
@@ -1204,6 +1577,10 @@ def _persistent_vec_is_exact_aligned(
         preserve_lane_independent_aliases=True,
     )
     if rebased is None:
+        if _unrolled_masked_row(strategy) or _masked_vector_row(state, strategy):
+            return _unrolled_row_vec_is_exact_aligned(
+                state, strategy, index_exprs, tensor, vec_width
+            )
         return False
 
     definitions = _persistent_assignment_definitions(state)
@@ -1257,7 +1634,19 @@ def _persistent_vec_is_exact_aligned(
     )
     if not isinstance(offset, ast.expr) or not is_aligned_offset(offset):
         return False
+    return _persistent_vec_tensor_admits(
+        tensor, len(rebased), dependent[0][0], vec_width
+    )
 
+
+def _persistent_vec_tensor_admits(
+    tensor: torch.Tensor, index_dims: int, lane_dim: int, vec_width: int
+) -> bool:
+    """Whether ``tensor``, indexed in ``index_dims`` dims of which
+    ``lane_dim`` carries the lane, holds aligned packets of ``vec_width``
+    elements there: its base is aligned to the packet, the lane dim is a
+    stride-1 multiple of the width and every other stride keeps the
+    alignment (``_persistent_vec_is_exact_aligned``)."""
     env = CompileEnvironment.current()
     element_size = tensor.element_size()
     required_alignment = vec_width * element_size
@@ -1268,9 +1657,8 @@ def _persistent_vec_is_exact_aligned(
     if not cute_tensor_base_is_aligned(env, tensor, required_alignment):
         return False
     strides = tensor.stride()
-    if len(strides) != len(rebased):
+    if len(strides) != index_dims:
         return False
-    lane_dim = dependent[0][0]
 
     # Without ``static_shapes`` a size or stride may be symbolic; the
     # tensor's bound signature records it modulo the packet width.
@@ -1294,6 +1682,49 @@ def _persistent_vec_is_exact_aligned(
         elif stride_value * element_size % required_alignment:
             return False
     return True
+
+
+def _unrolled_row_vec_is_exact_aligned(
+    state: CodegenState,
+    strategy: ReductionStrategy,
+    index_exprs: list[str],
+    tensor: torch.Tensor,
+    vec_width: int,
+) -> bool:
+    """``_persistent_vec_is_exact_aligned`` for the flat index of a persistent
+    row whose chunks are packets, a multi-warp masked row
+    (``_plan_unrolled_masked_row``) or a masked vector row (``_masked_vector_row``),
+    that is no unit-affine
+    function of the row's index: an NCHW tensor's channel row read as
+    ``784 * c + 100352 * (r // 784) + r % 784``.  Each chunk of the row's
+    layout is ``vec_width`` consecutive indices from a multiple of the
+    width, and the index steps by one over its lanes from a multiple of the
+    width (``chunk_lane_form``): the runs of 784 elements hold whole
+    packets.  The packet lies in one dim of the tensor, which
+    ``_persistent_vec_tensor_admits`` checks as for a unit-affine index."""
+    base_var = strategy.lane_context.base_index_var
+    assert base_var is not None
+    rebased = _persistent_vec_base_index_exprs(
+        state,
+        strategy,
+        index_exprs,
+        preserve_lane_independent_aliases=True,
+        require_unit_affine=False,
+    )
+    if rebased is None:
+        return False
+    definitions = _persistent_assignment_definitions(state)
+    dependent: list[int] = []
+    for dim, expression in enumerate(rebased):
+        parsed = ast.parse(expression, mode="eval").body
+        if not reads_name(parsed, base_var, definitions):
+            continue
+        if chunk_lane_form(parsed, base_var, vec_width, definitions) != (1, 0):
+            return False
+        dependent.append(dim)
+    if len(dependent) != 1:
+        return False
+    return _persistent_vec_tensor_admits(tensor, len(rebased), dependent[0], vec_width)
 
 
 def _persistent_vec_scope_safe(
@@ -1450,16 +1881,16 @@ def _cute_lane_strategy(state: CodegenState, block_id: int) -> object | None:
     return None
 
 
-def _cute_stack_tensor_offset_expr(
+def _cute_stack_tensor_resolution(
     state: CodegenState,
     tensor_like: torch.Tensor,
     subscript: list[object],
     ast_subscript: list[object] | tuple[object, ...],
     *,
     for_store: bool = False,
-) -> str:
-    env = CompileEnvironment.current()
-    index_exprs = _cute_index_exprs(
+) -> CuteSubscriptResolution:
+    """Resolve the coordinate and address block of each indexed member axis."""
+    resolution = _cute_resolve_subscript(
         state,
         subscript,
         ast_subscript,
@@ -1468,8 +1899,17 @@ def _cute_stack_tensor_offset_expr(
         inactive_singleton_slice_expr="0",
         for_store=for_store,
     )
-    if "None" in index_exprs:
+    if "None" in resolution.index_exprs:
         raise exc.BackendUnsupported("cute", "inactive stack tensor load dimension")
+    return resolution
+
+
+def _cute_stack_tensor_offset_expr(
+    state: CodegenState, tensor_like: torch.Tensor, index_exprs: Sequence[str]
+) -> str:
+    """The element offset of a stack-tensor access at `index_exprs`
+    (the resolved coordinates of each member axis)."""
+    env = CompileEnvironment.current()
     index_dtype = env.index_type()
     terms = []
     for dim, index in enumerate(index_exprs):
@@ -1486,7 +1926,7 @@ def _cute_stack_tensor_mask_expr(
     extra_mask: ast.AST | None,
     *,
     for_store: bool = False,
-) -> str | None:
+) -> tuple[str | None, str | None]:
     terms = []
     tensor_mask = _cute_combined_mask(
         state,
@@ -1506,9 +1946,8 @@ def _cute_stack_tensor_mask_expr(
     )
     if stack_mask is not None and stack_mask not in terms:
         terms.append(stack_mask)
-    if not terms:
-        return None
-    return " and ".join(f"({term})" for term in terms)
+    mask = " and ".join(f"({term})" for term in terms) if terms else None
+    return tensor_mask, mask
 
 
 def _cute_stack_tensor_pointer_expr(
@@ -1558,17 +1997,382 @@ class StackTensorAddress:
         _tensor_like_ast, dev_ptrs_ast = stack_tensor_ast
         assert isinstance(dev_ptrs_ast, ast.AST)
         tensor_like, dev_ptrs = tensor
-        offset_expr = _cute_stack_tensor_offset_expr(
+        resolution = _cute_stack_tensor_resolution(
             state, tensor_like, [*subscript], ast_subscript, for_store=for_store
         )
+        index_exprs = resolution.index_exprs
+        offset_expr = _cute_stack_tensor_offset_expr(state, tensor_like, index_exprs)
         target_dtype = CompileEnvironment.current().backend.dtype_str(tensor_like.dtype)
         pointer = _cute_stack_tensor_pointer_expr(
             target_dtype, dev_ptrs_ast, offset_expr
         )
-        mask = _cute_stack_tensor_mask_expr(
-            state, tensor_like, dev_ptrs, [*subscript], extra_mask, for_store=for_store
+        mask_indices = _cute_resolve_full_slices(
+            state, tensor_like, subscript, index_exprs, "store" if for_store else "load"
         )
+        # A scalar selector contributes no result axis. Mask a literal
+        # member slice on the axis used in its address, for every consumer.
+        if (
+            not for_store
+            and dev_ptrs.ndim == 0
+            and target_dtype not in CUTLASS_UNSIGNED_DTYPE_NAMES
+        ):
+            for dim in resolution.dims:
+                index = subscript[dim.pos]
+                if (
+                    dim.kind == "partial_slice"
+                    and isinstance(index, slice)
+                    and all(
+                        bound is None or isinstance(bound, int)
+                        for bound in (index.start, index.stop, index.step)
+                    )
+                ):
+                    mask_indices[dim.pos] = dim
+        member_mask, mask = _cute_stack_tensor_mask_expr(
+            state, tensor_like, dev_ptrs, mask_indices, extra_mask, for_store=for_store
+        )
+        if (
+            not for_store
+            and dev_ptrs.ndim == 2
+            and state.fx_node is not None
+            and (
+                protect_numeric_coordinates(state)
+                or any(
+                    isinstance(index, torch.Tensor) and index.ndim == 0
+                    for index in subscript
+                )
+            )
+        ):
+            # The store can follow a branch or loop which rebinds the
+            # names in these expressions. Give the source site its own values.
+            if table_mask_column_axis(state.fx_node) is not None:
+                # A replay changes columns. Its member-index bound still
+                # applies, but the current lane's explicit mask does not.
+                member_mask = _cute_combined_mask(
+                    state,
+                    mask_indices,
+                    None,
+                    tensor=tensor_like,
+                    include_tensor_index_masks=False,
+                )
+            offset = state.device_function.new_var("member_offset", dce=True)
+            state.add_statement(statement_from_string(f"{offset} = {offset_expr}"))
+            if member_mask is not None:
+                bound = state.device_function.new_var("member_valid", dce=True)
+                state.add_statement(statement_from_string(f"{bound} = {member_mask}"))
+                member_mask = bound
+            cute_codegen_state(state.codegen).table_load_coordinates[state.fx_node] = (
+                offset,
+                member_mask,
+            )
         return cls(target_dtype, pointer, mask)
+
+
+def _cute_tile_loop_info(cg: GenerateAST, block_id: int) -> LoopDimInfo | None:
+    """The bounds of the loop that the current tile of ``block_id`` walks."""
+    loops = cg.active_device_loops.get(block_id)
+    if not loops:
+        return None
+    return loops[-1].block_id_to_info.get(block_id)
+
+
+def cute_tile_begins_at_zero_or_above(cg: GenerateAST, block_id: int) -> bool:
+    """Whether the current tile of ``block_id`` begins at zero or at a literal
+    above it.  ``hl.tile(-4, 4)`` begins below zero, and a begin that the
+    trace holds as a symbol or that the kernel loads is not known."""
+    info = _cute_tile_loop_info(cg, block_id)
+    if info is None:
+        return False
+    if info.begin_expr is None:
+        # A loop without an explicit begin starts at zero; a lifted begin
+        # without a symbolic value is data dependent.
+        return info.begin_var_name is None
+    return isinstance(info.begin_expr, sympy.Integer) and int(info.begin_expr) >= 0
+
+
+def cute_tile_ends_within(cg: GenerateAST, block_id: int, size: int) -> bool:
+    """Whether the loop of the current tile of ``block_id`` ends at a number
+    of the bind that is at most ``size``: no element of the tile lies behind
+    a dim of ``size`` elements.  An end that the trace holds as a symbol or
+    that the kernel computes is not known."""
+    info = _cute_tile_loop_info(cg, block_id)
+    return (
+        info is not None
+        and isinstance(info.end_expr, sympy.Integer)
+        and int(info.end_expr) <= size
+    )
+
+
+def cute_shifted_tile_index_stays_in_its_type(
+    cg: GenerateAST, index_node: object
+) -> bool:
+    """Whether no lane of the index tensor ``index_node`` computes can be
+    negative, by how the index is built; asked inside the tile's loop.
+
+    The form is closed: the index of a tile that begins at zero or at a
+    literal above it, alone; or that index plus numbers of zero or more,
+    where the tile's loop ends at a number of the bind and its last index
+    plus the numbers fits the index type (``tile.index + width`` under static
+    shapes).  Any other index is taken as able to hold a negative lane: a sum
+    with a size that is a symbol, a sum that can wrap (``tile.index +
+    2147483647``, a short index type), a difference, the index of a tile
+    that begins below zero or at a value of the launch, and every index
+    under an unsigned index type, which generated code may hold in the signed
+    type of its width (``CUTLASS_RESPELLED_DTYPES``).
+    """
+    shifted = match_cute_shifted_tile_index(index_node)
+    if shifted is None:
+        return False
+    env = CompileEnvironment.current()
+    if not env.index_dtype.is_signed:
+        return False
+    block_id = _cute_tile_index_block_id(env, shifted[0])
+    if block_id is None or not cute_tile_begins_at_zero_or_above(cg, block_id):
+        return False
+    shifts = shifted[1]
+    if not shifts:
+        return True
+    if not all(type(shift) is int and shift >= 0 for shift in shifts):
+        return False
+    info = _cute_tile_loop_info(cg, block_id)
+    if info is None or not isinstance(info.end_expr, sympy.Integer):
+        return False
+    last = int(info.end_expr) - 1 + sum(int(shift) for shift in shifts)
+    return last <= torch.iinfo(env.index_dtype).max
+
+
+def _cute_refuse_table_longer_than_destination(
+    state: CodegenState,
+    dev_ptrs: torch.Tensor,
+    target: torch.Tensor,
+    value_node: torch.fx.Node,
+) -> None:
+    """Refuse the loop over a pointer table of two dims where it runs past
+    the destination's second dim.
+
+    The loop stores entry ``[i, j]`` of the table at ``[i, j]`` of the
+    destination and runs to the table's second extent.  Where the value has
+    the dims of its selection one for one, that extent meets the
+    destination's second, and a table extent of two or more that is the
+    longer of the two is a shape that PyTorch refuses.  The loop's steps
+    inside the destination's extent store inside it, and its later steps
+    would store at indices that the dim does not have, behind the dim where
+    its stride is not zero: a 1 x 2 table into ``[1, 1, 4]`` stores four
+    elements inside and four behind.  Over a dim without elements the store
+    stands under that dim's mask, which never holds, and stores nothing (a
+    1 x 2 table into ``[1, 0, 4]``); the shapes are refused all the same.
+
+    Judged where both extents are numbers of the trace and the binding's
+    dispatch guards are in force
+    (``CompileEnvironment.dispatch_guards_enforced``): such a number is then
+    the size of every call.  An argument's extent is a number of the trace
+    under static shapes and, under dynamic shapes, at a dim that a
+    ``torch.compile`` graph keeps static (``HELION_STATIC_DIMS_ATTR``).
+    Nothing else is judged, and the loop is written as it was
+    (KNOWN_GAPS.md, cute-pointer-table-load-read-at-its-store): a size of
+    the call, which an argument's extent is at every other dim under
+    dynamic shapes; Inductor's render of a kernel into a graph with a
+    symbolic size or stride, which is made without the guards
+    (``inductor_call_facts``); a table extent that is not the longer; a
+    table extent of one over a destination dim without elements, which
+    PyTorch broadcasts and whose store stands under that dim's mask, which
+    never holds; and a value of another rank than its selection, which
+    ``hl.store`` aligns from the right.
+    """
+    table_extent, target_extent = dev_ptrs.shape[1], target.shape[1]
+    if not (
+        CompileEnvironment.current().dispatch_guards_enforced
+        and isinstance(table_extent, int)
+        and isinstance(target_extent, int)
+        and table_extent > max(target_extent, 1)
+    ):
+        return
+    assert state.fx_node is not None
+    selection = SubscriptIndexing.node_shape(state.fx_node)
+    if len(selection) != value_node.meta["val"].ndim:
+        return
+    raise exc.ShapeMismatch(
+        f"pointer table dim 1 of extent {table_extent}",
+        f"destination dim 1 of extent {target_extent}",
+    )
+
+
+def _cute_refuse_number_past_full_dim(
+    coordinate: str, target: torch.Tensor, dim: int
+) -> None:
+    """Refuse the store of a load through a pointer table where a full dim
+    of the destination takes a number at or past its extent.
+
+    ``coordinate`` is what the store gives the full dim ``dim`` of ``target``
+    in place of the dim's own index: the table's coordinate at its place.
+    Where that is a number (a number of the table's subscript,
+    ``dev_ptrs[2]``, a negative one counted from the table's end; 0 for a
+    table dim of one entry), every element that the store writes goes to
+    that one index of the dim, and at or past the dim's extent the dim has
+    no such index.  The refusal judges that alone, and not which memory the
+    store would then reach.  With a stride of zero every index
+    of the dim is one memory, and the store lands on the dim's own elements
+    (one row of an expanded tensor, ``torch.zeros(8).expand(3, 8)[1:2]``,
+    takes its eight elements where PyTorch stores them).
+
+    Judged where the dim's extent is a number of the trace, of at least one
+    element, and the binding's dispatch guards are in force
+    (``CompileEnvironment.dispatch_guards_enforced``): such a number is then
+    the size of every call.  An argument's extent is a number of the trace
+    under static shapes and, under dynamic shapes, at a dim that a
+    ``torch.compile`` graph keeps static (``HELION_STATIC_DIMS_ATTR``).
+    Nothing else is judged, and the store is written as it was
+    (KNOWN_GAPS.md, cute-pointer-table-load-read-at-its-store): a number
+    inside its dim, which stores other rows than PyTorch's inside the
+    destination; a destination whose stride at the dim is the number zero in
+    the trace, of one row or of several (PyTorch refuses to write into
+    several rows of one memory); a size of the call, which an argument's
+    extent is at every other dim under dynamic shapes; Inductor's render of
+    a kernel into a graph with a symbolic size or stride, which is made
+    without the guards (``inductor_call_facts``); a destination dim without
+    elements, whose mask never holds, so that the store under it stores
+    nothing; and a coordinate that is no number (a tile, a part or a tensor
+    of indices of the table).  A store under an ``extra_mask`` is judged
+    like any other, whether or not the mask ever holds.
+    """
+    extent, stride = target.shape[dim], target.stride(dim)
+    if (
+        coordinate.isdecimal()
+        and CompileEnvironment.current().dispatch_guards_enforced
+        and isinstance(extent, int)
+        and 0 < extent <= int(coordinate)
+        and not (isinstance(stride, int) and stride == 0)
+    ):
+        raise exc.BackendUnsupported(
+            "cute",
+            f"a store of a load through a pointer table that gives dim {dim} "
+            f"of the destination, of extent {extent}, the index {coordinate} "
+            "of the table's subscript: the dim has no such index, and every "
+            "element that the store writes would go there",
+        )
+
+
+def _require_independent_member_copy_axes(
+    device_function: DeviceFunction, shape: Sequence[int | torch.SymInt]
+) -> None:
+    env = CompileEnvironment.current()
+    axes: set[int] = set()
+    for size in shape:
+        block = env.get_block_id(size)
+        if block is None or env.known_equal(size, 1):
+            continue
+        axis = env.canonical_block_id(block)
+        if axis in axes:
+            width = device_function.resolved_block_size(axis)
+            if env.block_sizes[block].is_tile and isinstance(width, int) and width <= 1:
+                continue
+            raise exc.BackendUnsupported(
+                "cute",
+                "a copy of a selected pointer-table member requires independent "
+                "coordinates for its non-singleton dimensions",
+            )
+        axes.add(axis)
+
+
+def _cute_member_copy_broadcasts_to_destination(
+    device_function: DeviceFunction,
+    store_node: torch.fx.Node,
+    load_node: torch.fx.Node,
+    selected_ptr: object,
+) -> bool:
+    """Whether a selected member can broadcast onto the destination's axes."""
+    if not isinstance(selected_ptr, torch.Tensor) or selected_ptr.ndim != 0:
+        return False
+    source_indices, destination_indices = load_node.args[1], store_node.args[1]
+    if not isinstance(source_indices, (list, tuple)) or not isinstance(
+        destination_indices, (list, tuple)
+    ):
+        return False
+    # Source literals use the resolved member-load mask. A destination
+    # part still uses the ordinary partial-store mask, so a shape match
+    # alone cannot establish which rows its lanes can write.
+    if any(
+        isinstance(index, slice) and index != slice(None)
+        for index in destination_indices
+    ):
+        return False
+    for index in (*source_indices, *destination_indices):
+        if isinstance(index, slice) and any(
+            end is not None and not isinstance(end, int)
+            for end in (index.start, index.stop, index.step)
+        ):
+            return False
+        if isinstance(index, torch.fx.Node) and isinstance(
+            index.meta.get("val"), torch.Tensor
+        ):
+            return False
+    selection = SubscriptIndexing.node_shape(store_node)
+    value_shape = load_node.meta["val"].shape
+    env = CompileEnvironment.current()
+    excess = max(0, len(value_shape) - len(selection))
+    if any(not env.known_equal(size, 1) for size in value_shape[:excess]) or any(
+        not env.known_equal(src, 1) and not env.known_equal(dest, src)
+        for dest, src in zip(reversed(selection), reversed(value_shape), strict=False)
+    ):
+        return False
+    for shape in (value_shape, selection):
+        _require_independent_member_copy_axes(device_function, shape)
+    return True
+
+
+def _table_copy_has_own_lanes(
+    state: CodegenState,
+    pointer_load: torch.fx.Node,
+    pointers: torch.Tensor,
+    destination: torch.Tensor,
+    coordinates: Sequence[str],
+    loaded: torch.Tensor,
+) -> bool:
+    """Whether the two table dimensions own independent, complete store axes."""
+    site = pointer_load.meta.get(CUTE_SCALAR_LOAD_SITE_META)
+    if not isinstance(site, CuteScalarLoadSite) or site.index_exprs != tuple(
+        coordinates[:2]
+    ):
+        return False
+    env = CompileEnvironment.current()
+    assert state.fx_node is not None
+    selected = SubscriptIndexing.node_shape(state.fx_node)
+    if len(selected) != loaded.ndim or any(
+        not env.known_equal(a, b) for a, b in zip(selected, loaded.shape, strict=True)
+    ):
+        return False
+    # A gathered coordinate is a register name. Its tensor's logical lane,
+    # rather than its spelled expression, can be the pointer table's column.
+    slots = state.proxy_arg(1)
+    assert isinstance(slots, (tuple, list))
+    dims, blocks = _subscript_slot_dims(state, destination, slots)
+    if len(dims) != len(selected):
+        return False
+    owners: set[int] = set()
+    coordinates_in_use = set(coordinates[2:])
+    for size, block in zip(dims[2:], blocks[2:], strict=True):
+        if not env.known_equal(size, 1):
+            if block is None:
+                return False
+            owners.add(env.canonical_block_id(block))
+    for dim, owner in enumerate(site.output_dims):
+        size = pointers.shape[dim]
+        if not env.known_equal(size, destination.shape[dim]):
+            return False
+        if env.known_equal(size, 1):
+            continue
+        if owner is None or owner[1] is None:
+            return False
+        coordinate = site.index_exprs[dim]
+        block = env.canonical_block_id(owner[1])
+        if block in owners or coordinate in coordinates_in_use:
+            return False
+        owners.add(block)
+        coordinates_in_use.add(coordinate)
+        size = _cute_static_size(env, state.config, size)
+        width = state.device_function.resolved_block_size(owner[1])
+        if not isinstance(size, int) or not isinstance(width, int) or width < size:
+            return False
+    return True
 
 
 def _codegen_cute_store_stack_load(
@@ -1612,31 +2416,40 @@ def _codegen_cute_store_stack_load(
     if not isinstance(tensor_like, torch.Tensor):
         return None
 
+    # Selecting one table entry contributes no dimension to the loaded
+    # member. A compatible copy writes its already loaded value at the
+    # destination's own coordinates, broadcasting singleton source axes.
+    assert state.fx_node is not None
+    if _cute_member_copy_broadcasts_to_destination(
+        state.device_function, state.fx_node, value_node, ptr_node.meta.get("val")
+    ):
+        return None
+
     if (
         dev_ptrs.ndim == 2
         and len(ptr_subscript) == 2
         and all(isinstance(idx, slice) and idx == slice(None) for idx in ptr_subscript)
-        and len(subscript) >= 3
-        and isinstance(subscript[0], slice)
-        and subscript[0] == slice(None)
-        and isinstance(subscript[1], slice)
-        and subscript[1] == slice(None)
+        and serial_table_destination(subscript)
     ):
         stack_value_subscript = value_node.args[1]
         if not isinstance(stack_value_subscript, (list, tuple)):
             return None
-        stack_value_subscript_proxy = map_arg(
-            stack_value_subscript, lambda arg: arg.meta["val"]
+        captured = cute_codegen_state(state.codegen).table_load_coordinates.get(
+            value_node
         )
-        stack_value_subscript_ast = map_arg(
-            stack_value_subscript, lambda arg: state.env[arg]
-        )
-        tensor_offset_expr = _cute_stack_tensor_offset_expr(
-            state,
-            tensor_like,
-            [*stack_value_subscript_proxy],
-            [*stack_value_subscript_ast],
-        )
+        member_mask = None
+        if captured is not None:
+            tensor_offset_expr, member_mask = captured
+        else:
+            proxy_indices = map_arg(stack_value_subscript, lambda arg: arg.meta["val"])
+            ast_indices = map_arg(stack_value_subscript, lambda arg: state.env[arg])
+            tensor_offset_expr = _cute_stack_tensor_offset_expr(
+                state,
+                tensor_like,
+                _cute_stack_tensor_resolution(
+                    state, tensor_like, [*proxy_indices], [*ast_indices]
+                ).index_exprs,
+            )
         target_index_exprs = _cute_index_exprs(
             state,
             [*subscript],
@@ -1646,6 +2459,18 @@ def _codegen_cute_store_stack_load(
             for_store=True,
         )
         if len(target_index_exprs) != tensor.ndim:
+            return None
+        _cute_refuse_table_longer_than_destination(state, dev_ptrs, tensor, value_node)
+        if captured is not None and _table_copy_has_own_lanes(
+            state,
+            ptr_node,
+            dev_ptrs,
+            tensor,
+            target_index_exprs,
+            value_node.meta["val"],
+        ):
+            # Each destination lane has already loaded its own table entry
+            # and evaluated its own mask. Keep that value across the copy.
             return None
         first_stack_index = target_index_exprs[0]
         target_tail = target_index_exprs[2:]
@@ -1668,11 +2493,16 @@ def _codegen_cute_store_stack_load(
             f"cute.AddressSpace.gmem) + ({tensor_offset_expr}))"
         )
         target_indices = [first_stack_index, loop_var, *target_tail]
-        store_expr = _cute_scalar_store_expr(
-            tensor_name,
-            target_indices,
-            f"({stack_ptr_expr}).load()",
-        )
+        member_value = f"({stack_ptr_expr}).load()"
+        column_masks = member_columns(state, value_node)
+        if column_masks is not None:
+            by_column = f"({column_masks}[{loop_var}] != cutlass.Uint8(0))"
+            member_mask = (
+                f"({member_mask}) and {by_column}" if member_mask else by_column
+            )
+        if member_mask is not None:
+            member_value = f"{target_dtype}({member_value}) if {member_mask} else {target_dtype}(0)"
+        store_expr = _cute_scalar_store_expr(tensor_name, target_indices, member_value)
         mask_expr = _cute_combined_mask(
             state, [*subscript], extra_mask, tensor=tensor, for_store=True
         )
@@ -1708,6 +2538,16 @@ def _codegen_cute_store_stack_load(
         inactive_singleton_slice_expr="0",
         for_store=True,
     )
+    # An inserted axis of the destination's subscript is no dim of the
+    # destination and takes no coordinate: the subscript's entries are then
+    # not the destination's coordinates one for one, and the code below,
+    # which reads them by position, has no place for it.
+    if len(subscript) != len(target_index_exprs):
+        raise exc.BackendUnsupported(
+            "cute",
+            "an inserted axis (None) in the destination's subscript of a store "
+            "of a load through a pointer table",
+        )
     ptr_pos = 0
     rewritten_index_exprs = []
     for idx, index_expr in zip(subscript, target_index_exprs, strict=True):
@@ -1716,6 +2556,12 @@ def _codegen_cute_store_stack_load(
                 ptr_index_exprs[ptr_pos] if ptr_pos < len(ptr_index_exprs) else None
             )
             ptr_pos += 1
+            if replacement is not None:
+                # The dim of this entry: one coordinate stands in the list
+                # for every entry in front of it.
+                _cute_refuse_number_past_full_dim(
+                    replacement, tensor, len(rewritten_index_exprs)
+                )
             rewritten_index_exprs.append(
                 replacement if replacement is not None else index_expr
             )
@@ -2409,6 +3255,22 @@ def _codegen_cute_store_loaded_index_trailing_slices(
     trailing_store = subscript[indexer_value.ndim :]
     if not all(idx == slice(None) for idx in trailing_store):
         return None
+    env = CompileEnvironment.current()
+    # A trailing slice whose block a lane strategy holds (any full slice's
+    # block that a reduction or a device loop tiles, whether or not a
+    # reduction reads it) is stored a lane at a time by the regular store,
+    # each lane its own elements: a gathered embedding row stored back inside
+    # the LayerNorm that reads it, out1[tile_y, tile_x, :] = in2[tmp6, :],
+    # copied its whole 768-element row in every lane, 768 times the row per
+    # element (GPT-2's embedding + dropout + LayerNorm took 1.46 ms instead
+    # of tens of microseconds). The slice copy below is left for slices no
+    # lane strategy holds.
+    for dim in range(indexer_value.ndim, tensor.ndim):
+        if any(
+            _cute_lane_strategy(state, block_id) is not None
+            for block_id in _matching_block_ids(env, tensor.shape[dim])
+        ):
+            return None
 
     ast_source_subscript = list(
         map_arg(source_subscript_args, lambda arg: state.env[arg])
@@ -2436,7 +3298,6 @@ def _codegen_cute_store_loaded_index_trailing_slices(
     if len(target_prefix) != indexer_value.ndim:
         return None
 
-    env = CompileEnvironment.current()
     index_dtype = env.backend.dtype_str(env.index_dtype)
     source_loop_vars = [
         state.device_function.new_var("slice_idx", dce=True) for _ in trailing_source
@@ -3010,6 +3871,8 @@ def _pure_epilogue_ancestors(value_node: torch.fx.Node) -> tuple[torch.fx.Node, 
     assignments DCE candidates, rather than deleting the FX slice, preserves
     scalar definitions shared with an unfused use.
     """
+    from ...language import view_ops
+
     pending = [value_node]
     visited: set[torch.fx.Node] = set()
     result = []
@@ -3021,7 +3884,9 @@ def _pure_epilogue_ancestors(value_node: torch.fx.Node) -> tuple[torch.fx.Node, 
         if node.graph is not value_node.graph or node.op != "call_function":
             continue
         target = node.target
-        if isinstance(target, torch._ops.OpOverload):
+        if target in (view_ops.subscript, torch.ops.aten.unsqueeze.default):
+            pass
+        elif isinstance(target, torch._ops.OpOverload):
             if (
                 torch.Tag.pointwise not in target.tags
                 or torch.Tag.nondeterministic_seeded in target.tags
@@ -3034,6 +3899,60 @@ def _pure_epilogue_ancestors(value_node: torch.fx.Node) -> tuple[torch.fx.Node, 
         result.append(node)
         pending.extend(node.all_input_nodes)
     return tuple(result)
+
+
+def _try_splice_tcgen05_dual_b_epilogue(
+    state: CodegenState,
+    tensor: torch.Tensor,
+    value_node: torch.fx.Node | None,
+) -> tuple[bool, bool]:
+    """Handle stores belonging to a dual-accumulator stacked-B tcgen05 matmul.
+
+    Returns ``(handled, finish_store_needed)`` where ``handled`` is True when
+    this store was either absorbed (an interleaved pre-activation slot store
+    preceding the final combined store) or lowered as the fused dual-B
+    epilogue.
+    """
+    from .tcgen05.dual_b_epilogue import emit_tcgen05_dual_b_epilogue
+
+    df = state.device_function
+    tcgen05 = df.cute_state.tcgen05
+    if not tcgen05.dual_b_matches or state.fx_node is None:
+        return False, False
+    store_node = state.fx_node
+    for anchor, dual_match in tcgen05.dual_b_matches.items():
+        if store_node not in dual_match.all_stores:
+            continue
+        if value_node is not None:
+            state.codegen.allow_dead_assignments_owned_by_nodes(
+                _pure_epilogue_ancestors(value_node)
+            )
+        if store_node is not dual_match.final_store:
+            # Absorbed pre-activation store; emitted alongside the final store.
+            return True, False
+        result_var = tcgen05.matmul_fx_node_result_vars.get(anchor)
+        assert result_var is not None, "dual-B primary matmul missing result_var"
+        tcgen05_value = df.cute_state.get_tcgen05_store_value((result_var,))
+        assert tcgen05_value is not None and tcgen05_value.dual_b, (
+            "dual-B primary matmul missing CuteTcgen05StoreValue"
+        )
+        m_bid, n_bid = tcgen05_value.output_block_ids[-2:]
+        m_index = cute_tile_begin_expr(state.codegen, m_bid)
+        n_index = cute_tile_begin_expr(state.codegen, n_bid)
+        matmul_plan = df.cute_state.tcgen05.matmul_plan
+        stmts = emit_tcgen05_dual_b_epilogue(
+            state,
+            tensor=tensor,
+            m_index=m_index,
+            n_index=n_index,
+            tcgen05_value=tcgen05_value,
+            matmul_plan=matmul_plan,
+            dual_match=dual_match,
+        )
+        for stmt in stmts:
+            state.add_statement(stmt)
+        return True, True
+    return False, False
 
 
 def _try_splice_tcgen05_unary_epilogue(
@@ -3056,10 +3975,10 @@ def _try_splice_tcgen05_unary_epilogue(
     store value has a backing FX node, the store target is a 2-D
     ``torch.Tensor``, and the chain analyzer accepts the value chain
     (returning ``(chain, anchor)`` for a non-empty chain rooted at
-    a tcgen05 matmul). Chains the whitelist rejects (broadcast aux
-    loads, reductions, kwarg-bearing binaries, etc.) leave the
-    analyzer returning ``None`` and the splice does not fire — the
-    loud-failure backstop then catches them.
+    a tcgen05 matmul). Chains the analyzer declines (unsupported aux
+    load shapes, reductions, index remapping, non-floating store
+    destinations, etc.) leave the analyzer returning ``None`` and the
+    splice does not fire — the loud-failure backstop then catches them.
     """
     cute_state = state.device_function.cute_state
     if not cute_state.tcgen05.matmul_fx_nodes:
@@ -3069,7 +3988,12 @@ def _try_splice_tcgen05_unary_epilogue(
     if not isinstance(tensor, torch.Tensor):
         return None
     analyzed = analyze_tcgen05_unary_epilogue_chain(
-        state, value_node, output_global_shape=tuple(tensor.shape)
+        state,
+        value_node,
+        output_global_shape=tuple(tensor.shape),
+        store_index_nodes=(
+            store_tile_index_nodes(state.fx_node) if state.fx_node is not None else None
+        ),
     )
     if analyzed is None:
         return None
@@ -3111,10 +4035,26 @@ def _spliced_value_nodes(
     value_node: torch.fx.Node, chain: Tcgen05UnaryEpilogueChain
 ) -> tuple[torch.fx.Node, ...]:
     """The nodes a spliced store's scalar lowering computed that the epilogue
-    recomputes: the pure ancestors of its value and the chain's rank-0 device
-    scalar loads (``scale[()]``), which the epilogue re-reads per tile."""
+    recomputes: the pure ancestors of its value, its rank-0 device scalar loads
+    (``scale[()]``), and any column-vector or pre-K-loop auxiliary tensor loads
+    (which are not suppressed to a post-K-loop placeholder), all of which the
+    epilogue re-reads per tile."""
+    # Post-K-loop 2-D/rowvec aux loads emit a benign ``load = dtype(0)``
+    # placeholder preserved by existing role-local render goldens; colvec loads
+    # and any aux load hoisted before a ``_for_loop`` must DCE cleanly so they
+    # do not leave lane-loop reads or dead prologue math behind.
+    nodes_before_loop: set[torch.fx.Node] = set()
+    for node in value_node.graph.nodes:
+        if node.op == "call_function" and _tracing_ops.is_for_loop_target(node.target):
+            break
+        nodes_before_loop.add(node)
     return (
         *_pure_epilogue_ancestors(value_node),
+        *(
+            leaf.load_node
+            for leaf in chain.auxiliary_tensor_loads
+            if leaf.broadcast_axis == 2 or leaf.load_node in nodes_before_loop
+        ),
         *(
             leaf.source
             for leaf in chain.runtime_scalars
@@ -3181,6 +4121,143 @@ def _try_splice_tcgen05_aux_only_epilogue(
     stmts = rewritten_stmt if isinstance(rewritten_stmt, list) else [rewritten_stmt]
     for stmt in stmts:
         state.add_statement(stmt)
+    return ast.Constant(value=None)
+
+
+def _try_codegen_tcgen05_staged_epilogue(state: CodegenState) -> tuple[bool, bool]:
+    """Handle stores owned by a unified :class:`Tcgen05StagedEpilogue`.
+
+    Earlier stores in the plan are absorbed (``(True, False)``) and the final
+    store in graph order emits the complete staged/sub-group epilogue
+    (``(True, True)``).
+    """
+    from .tcgen05.staged_epilogue import codegen_tcgen05_staged_epilogue
+
+    cute_state = state.device_function.cute_state
+    store = state.fx_node
+    if store is None or not cute_state.tcgen05.matmul_fx_nodes:
+        return False, False
+    plan = cute_state.tcgen05_staged_epilogue(state.codegen.codegen_graphs, store)
+    if plan is None or store not in plan.all_store_nodes:
+        return False, False
+    state.codegen.allow_dead_assignments_owned_by_nodes(tuple(plan.owned_nodes))
+    if store is not plan.final_store:
+        return True, False
+    result_var = cute_state.tcgen05.matmul_fx_node_result_vars[plan.anchor]
+    value = cute_state.get_tcgen05_store_value(
+        state.device_function.variable_aliases(result_var)
+    )
+    if value is None:
+        raise exc.BackendUnsupported(
+            "cute", "tcgen05 staged epilogue store has no matmul epilogue"
+        )
+    if store not in cute_state.tcgen05.emitted_staged_stores:
+        for stmt in codegen_tcgen05_staged_epilogue(state, plan=plan, value=value):
+            state.add_statement(stmt)
+        cute_state.tcgen05.emitted_staged_stores.update(plan.all_store_nodes)
+    return True, True
+
+
+def _try_codegen_tcgen05_row_reduction(state: CodegenState) -> ast.AST | None:
+    """Emit the store of a tcgen05 row-reduction sink (``tcgen05.row_reduction``).
+
+    The first sink store of an accumulator emits the walk that stores every
+    sink of it in its graph; the later ones find their store emitted.
+    """
+    from .tcgen05.row_reduction_epilogue import codegen_tcgen05_row_reductions
+    from .tcgen05.row_reduction_epilogue import tcgen05_rides_embeddable
+
+    cute_state = state.device_function.cute_state
+    store = state.fx_node
+    if store is None or not cute_state.tcgen05.matmul_fx_nodes:
+        return None
+    sink = cute_state.tcgen05_row_reduction_sink(state.codegen.codegen_graphs, store)
+    if sink is None or sink.store is not store:
+        return None
+    result_var = cute_state.tcgen05.matmul_fx_node_result_vars[sink.anchor]
+    value = cute_state.get_tcgen05_store_value(
+        state.device_function.variable_aliases(result_var)
+    )
+    if value is None:
+        raise exc.BackendUnsupported(
+            "cute", "tcgen05 row-reduction store has no matmul epilogue"
+        )
+    rides = cute_state.tcgen05.row_reduction_rides
+
+    def _is_embedded_rider(candidate_sink: Tcgen05RowReductionSink) -> bool:
+        ride = rides.get(candidate_sink.store)
+        if ride is None:
+            return False
+        riders = cute_state.tcgen05_row_reduction_riders(
+            state.codegen.codegen_graphs, ride.store
+        )
+        return bool(riders) and tcgen05_rides_embeddable(state, value, riders)
+
+    emitted = cute_state.tcgen05.emitted_row_reduction_stores
+    if _is_embedded_rider(sink):
+        # The tile store it rides folds it in its own walk, before or after
+        # this point (``Tcgen05RowReductionRiders``).
+        state.codegen.allow_dead_assignments_owned_by_nodes(
+            _spliced_value_nodes(sink.value, sink.chain)
+        )
+        return ast.Constant(value=None)
+    if store not in emitted:
+        group = [
+            other
+            for other in cute_state.tcgen05.row_reduction_sinks[sink.anchor]
+            if other.store.graph is store.graph
+            and other.store not in emitted
+            and not _is_embedded_rider(other)
+        ]
+        for statement in codegen_tcgen05_row_reductions(state, group, value):
+            state.add_statement(statement)
+        emitted.update(other.store for other in group)
+        # The chain's scalar lowering read the accumulator placeholder; the
+        # walk recomputes it from TMEM.
+        for other in group:
+            state.codegen.allow_dead_assignments_owned_by_nodes(
+                _spliced_value_nodes(other.value, other.chain)
+            )
+    return ast.Constant(value=None)
+
+
+def _try_codegen_tcgen05_row_scatter(state: CodegenState) -> ast.AST | None:
+    """Emit the scatter walk of a tcgen05 row-scatter sink (``tcgen05.row_scatter``).
+
+    Handles both relaxed ``hl.atomic_add(out, [idx[tile_m], tile_n], chain(acc))``
+    and indirect row stores ``cache[pos[tile_m], tile_n] = chain(acc)``.
+    """
+    from .tcgen05.row_scatter_epilogue import codegen_tcgen05_row_scatters
+
+    cute_state = state.device_function.cute_state
+    store = state.fx_node
+    if store is None or not cute_state.tcgen05.matmul_fx_nodes:
+        return None
+    sink = cute_state.tcgen05_row_scatter_sink(state.codegen.codegen_graphs, store)
+    if sink is None or sink.store is not store:
+        return None
+    result_var = cute_state.tcgen05.matmul_fx_node_result_vars[sink.anchor]
+    value = cute_state.get_tcgen05_store_value(
+        state.device_function.variable_aliases(result_var)
+    )
+    if value is None:
+        raise exc.BackendUnsupported(
+            "cute", "tcgen05 row-scatter store has no matmul epilogue"
+        )
+    emitted = cute_state.tcgen05.emitted_row_scatter_stores
+    if store not in emitted:
+        group = [
+            other
+            for other in cute_state.tcgen05.row_scatter_sinks[sink.anchor]
+            if other.store.graph is store.graph and other.store not in emitted
+        ]
+        for statement in codegen_tcgen05_row_scatters(state, group, value):
+            state.add_statement(statement)
+        emitted.update(other.store for other in group)
+        for other in group:
+            state.codegen.allow_dead_assignments_owned_by_nodes(
+                _spliced_value_nodes(other.value, other.chain)
+            )
     return ast.Constant(value=None)
 
 
@@ -3301,6 +4378,26 @@ class _TopkStoreLanes:
         return mask
 
 
+def _compressed_split_bounds(
+    state: CodegenState,
+    tensor: torch.Tensor,
+    indices: list[str],
+    mask: str | None,
+) -> str | None:
+    if not state.device_function.cute_state.split_store_owners:
+        return mask
+    if len(indices) != tensor.ndim or "None" in indices:
+        raise exc.BackendUnsupported(
+            "cute",
+            "compressed split requires scalar coordinates for every indexed tensor",
+        )
+    terms = [mask] if mask is not None else []
+    for dim, index in enumerate(indices):
+        size = _cute_tensor_dim_size_expr(state, tensor, dim)
+        terms.append(f"(0 <= ({index}) and ({index}) < {size})")
+    return " and ".join(f"({term})" for term in terms) or None
+
+
 def _load_access_site(
     state: CodegenState,
     tensor: torch.Tensor,
@@ -3322,21 +4419,84 @@ def _load_access_site(
         inactive_singleton_slice_expr="0",
     )
     regions = _cute_access_regions(state, subscript, tensor)
-    # Under ``cute_guarded_lanes`` a gathered coordinate that the masks of
-    # its tiles keep inside its dim carries no bound of its own.
+    # Under ``cute_guarded_lanes`` and ``cute_vloop_sink`` a gathered
+    # coordinate that the masks of its tiles keep inside its dim carries no
+    # bound of its own (the sink can then load the gather in packets).
+    guarded = state.config.config.get("cute_guarded_lanes") is True
+    sink = state.config.config.get("cute_vloop_sink") is True
     proven_index_bounds = (
-        proven_gather_positions(state, tensor, subscript)
-        if state.config.config.get("cute_guarded_lanes") is True
+        proven_gather_positions(
+            state,
+            tensor,
+            subscript,
+            require_nonnegative=protect_numeric_coordinates(state),
+        )
+        if guarded or sink
         else frozenset()
     )
+    if proven_index_bounds and sink and not guarded:
+        # The knob shaped this mask: where nothing sinks, the kernel is
+        # generated again with the knob off, bounds and all
+        # (``VloopSinkNotApplied``).
+        state.device_function.cute_state.lanes.vloop_sink_shaped_code = True
     # Under ``cute_predicated_element_loads`` neither does one whose bound
     # the load's own ``extra_mask`` states.
     if state.config.config.get("cute_predicated_element_loads") is True:
-        proven_index_bounds |= mask_bounded_gather_positions(state, tensor, subscript)
+        proven_index_bounds |= mask_bounded_gather_positions(
+            state,
+            tensor,
+            subscript,
+            require_nonnegative=protect_numeric_coordinates(state),
+        )
     mask_expr = _cute_resolved_load_mask(
         state, tensor, subscript, index_exprs, extra_mask, proven_index_bounds
     )
+    mask_expr = _compressed_split_bounds(state, tensor, index_exprs, mask_expr)
     return AccessSite(tensor_name, index_exprs, regions, mask_expr)
+
+
+def is_raw_e4m3fn_load_value(node: object) -> bool:
+    """True when ``node`` carries a raw ``cutlass.Uint8`` loaded from a
+    ``torch.float8_e4m3fn`` tensor, walking through pass-through view/copy ops
+    that preserve raw storage bytes (``permute``, ``transpose``, ``t``,
+    ``clone``, ``contiguous``, ``view``, ``reshape``, ``squeeze``/``unsqueeze``,
+    ``expand``, ``alias``, ``_new_var``, ``hl.subscript``)."""
+    cur = node
+    seen: set[int] = set()
+    while isinstance(cur, torch.fx.Node) and id(cur) not in seen:
+        seen.add(id(cur))
+        if cur.op != "call_function":
+            return False
+        if cur.target is load:
+            src_val = cur.meta.get("val")
+            return isinstance(src_val, torch.Tensor) and (
+                src_val.dtype is torch.float8_e4m3fn
+            )
+        if (
+            cur.target
+            in (
+                torch.ops.aten.permute.default,
+                torch.ops.aten.transpose.int,
+                torch.ops.aten.t.default,
+                torch.ops.aten.clone.default,
+                torch.ops.aten.contiguous.default,
+                torch.ops.aten.view.default,
+                torch.ops.aten.reshape.default,
+                torch.ops.aten.squeeze.default,
+                torch.ops.aten.squeeze.dim,
+                torch.ops.aten.squeeze.dims,
+                torch.ops.aten.unsqueeze.default,
+                torch.ops.aten.expand.default,
+                torch.ops.aten.alias.default,
+                _tracing_ops._new_var,
+                view_ops.subscript,
+            )
+            and cur.args
+        ):
+            cur = cur.args[0]
+            continue
+        return False
+    return False
 
 
 def _store_access_site(
@@ -3391,9 +4551,15 @@ def _store_access_site(
                     state, tensor, index_exprs, value_node, topk_lane_expr
                 )
                 topk = _TopkStoreLanes(topk_lane_expr, topk_k, topk_bound)
+    # A full slice the value did not re-address is masked by the axis that
+    # supplies its address, as a load's is (``_cute_resolve_full_slices``).
+    mask_subscript = _cute_resolve_full_slices(
+        state, tensor, mask_subscript, index_exprs, "store"
+    )
     mask_expr = _cute_combined_mask(
         state, mask_subscript, extra_mask, tensor=tensor, for_store=True
     )
+    mask_expr = _compressed_split_bounds(state, tensor, index_exprs, mask_expr)
     site = AccessSite(tensor_name, index_exprs, regions, mask_expr)
     return site, value_readdressed, topk
 
@@ -3418,7 +4584,7 @@ def _(state: CodegenState) -> ast.AST:
             raise tcgen05_rebound_store_error(state, rebound)
         drain_deferred_rebound_checks()
 
-    state = resolve_scalar_index_args(state)
+    state = resolve_tensor_index_args(state)
     tensor = state.proxy_arg(0)
     subscript = state.proxy_arg(1)
     assert isinstance(subscript, (list, tuple))
@@ -3426,6 +4592,60 @@ def _(state: CodegenState) -> ast.AST:
     assert isinstance(ast_subscript, (list, tuple))
     raw_value = state.ast_args[2]
     extra_mask = state.ast_args[3]
+    if (
+        state.fx_node is not None
+        and (
+            owner := state.device_function.cute_state.split_store_owners.get(
+                state.fx_node
+            )
+        )
+        is not None
+    ):
+        from .cute_mma import _add_alias_plan
+        from .cute_mma import _host_tensor_loads_and_stores
+        from .cute_mma import grouped_sink_alias_plan
+        from .cute_reshape import _get_block_local_coord
+        from .state import cute_codegen_state
+
+        assert isinstance(tensor, torch.Tensor)
+        reads, _stores = _host_tensor_loads_and_stores(state.codegen)
+        alias = grouped_sink_alias_plan(
+            state.codegen,
+            state.device_function,
+            tensor,
+            additional_reads=[read for _, read in reads],
+        )
+        alias["family"] = "compressed tile split"
+        alias["exact_dtypes"] = True
+        alias["compiled_strides"] = {
+            state.device_function.tensor_arg(arg).name: [
+                int(stride) for stride in arg.stride()
+            ]
+            for arg in (tensor, *(read for _, read in reads))
+        }
+        _add_alias_plan(cute_codegen_state(state.codegen).wrapper_plans, alias)
+        coord = _get_block_local_coord(state.codegen, owner)
+        if coord is None:
+            raise exc.BackendUnsupported(
+                "cute", "compressed split store without a lane owner"
+            )
+        unique = expr_from_string(f"({coord}) % cutlass.Int32(2) == cutlass.Int32(0)")
+        extra_mask = (
+            expr_from_string(
+                "({original}) and ({unique})", original=extra_mask, unique=unique
+            )
+            if isinstance(extra_mask, ast.AST)
+            else unique
+        )
+    if (
+        state.device_function.cute_state.tcgen05_fragment_epilogue_plan_for_store(
+            state.fx_node
+        )
+        is not None
+    ):
+        # The committed thread-local epilogue owns its store's mask: the plan
+        # renders the row predicate itself.
+        extra_mask = None
     assert isinstance(extra_mask, (type(None), ast.AST))
     value_node = None
     if state.fx_node is not None and len(state.fx_node.args) > 2:
@@ -3436,6 +4656,22 @@ def _(state: CodegenState) -> ast.AST:
         # The matmul's own store (its epilogue) is taken over with its
         # addressing; any other store must not read a placeholder.
         reject_reads_of_collective_placeholders(state, "a store")
+    # A grouped worklist's placed store (``grouped_row_placement``): the
+    # epilogue addresses the rows itself, through the tables the kernel reads.
+    if (placed := codegen_row_placement_store(state)) is not None:
+        drain_deferred_rebound_checks()
+        return placed
+    # A grouped worklist that stores a program of its accumulator
+    # (``worklist_program``): the epilogue's lanes compute and store it.
+    if (programmed := codegen_worklist_program_store(state)) is not None:
+        drain_deferred_rebound_checks()
+        return programmed
+
+    # A tcgen05 row-scatter sink owns its indirect row-index load (deferred
+    # via ``DEFERRED_TCGEN05_ROW_SCATTER``), so intercept it before inspecting
+    # subscript expressions.
+    if (row_scatter := _try_codegen_tcgen05_row_scatter(state)) is not None:
+        return row_scatter
 
     # Before any store path: a subscript that binds a value dim to another
     # block id needs the exchanged value, whichever path stores it.  On a
@@ -3453,6 +4689,15 @@ def _(state: CodegenState) -> ast.AST:
         # dims and ``tensor_like[subscript]``; it has no exchange, so a
         # re-bound value is refused.
         tensor_like, dev_ptrs = tensor
+        if extra_mask is not None:
+            # Under an ``extra_mask`` the store has no spelling but
+            # ``hl.store``, which takes a stack tensor only since its fake
+            # unpacks the pair: no such store compiled before, and its kernel
+            # compiles in listed forms alone.  Without one the store is the
+            # one ``tensors[i] = v`` spells and keeps main's code.
+            from .view_ops import refuse_unlisted_forms
+
+            refuse_unlisted_forms(state.codegen)
         rebound = store_rebound_dims(
             state, tensor_like, subscript, leading_sizes=dev_ptrs.shape
         )
@@ -3474,6 +4719,13 @@ def _(state: CodegenState) -> ast.AST:
                 state, tensor, subscript, state.ast_arg(2), rebound
             )
             raw_value = exchanged
+    staged_handled, staged_finish = _try_codegen_tcgen05_staged_epilogue(state)
+    if staged_handled:
+        if staged_finish:
+            finish_tcgen05_store()
+        return ast.Constant(value=None)
+    if (row_reduction := _try_codegen_tcgen05_row_reduction(state)) is not None:
+        return row_reduction
     if (
         planned := _try_codegen_tcgen05_fragment_epilogue(
             state, tensor, subscript, ast_subscript, extra_mask
@@ -3587,6 +4839,14 @@ def _(state: CodegenState) -> ast.AST:
         return _cute_guarded_store(state, store_expr, address.mask)
     if not isinstance(tensor, torch.Tensor):
         raise exc.BackendUnsupported("cute", f"store target type: {type(tensor)}")
+
+    dual_handled, dual_finish = _try_splice_tcgen05_dual_b_epilogue(
+        state, tensor, value_node
+    )
+    if dual_handled:
+        if dual_finish:
+            finish_tcgen05_store()
+        return ast.Constant(value=None)
 
     if isinstance(value, ast.Name):
         rewritten_stmt = _codegen_cute_store_tcgen05_tile(
@@ -3713,14 +4973,25 @@ def _(state: CodegenState) -> ast.AST:
         scalar_value_dtype(state.proxy_arg(2)),
         state.device_function,
     )
-    value = (
-        expr_from_string(
-            backend.ast_to_dtype_expr("{value}", target_dtype),
-            value=value,
+    if (
+        converted is None
+        and tensor.dtype is torch.float8_e4m3fn
+        and is_raw_e4m3fn_load_value(value_node)
+    ):
+        # ``float8_e4m3fn`` loads (including through pass-through view/alias/
+        # squeeze/permute/transpose/clone/_new_var/subscript ops) carry raw
+        # ``cutlass.Uint8`` bytes; ``.bitcast(cutlass.Float8E4M3FN)`` preserves
+        # the FP8 bit pattern instead of emitting ``arith.uitofp``.
+        value = expr_from_string("({value}).bitcast(cutlass.Float8E4M3FN)", value=value)
+    else:
+        value = (
+            expr_from_string(
+                backend.ast_to_dtype_expr("{value}", target_dtype),
+                value=value,
+            )
+            if converted is None
+            else converted
         )
-        if converted is None
-        else converted
-    )
     assert isinstance(value, ast.expr)
     store_uses_pointer = "None" not in site.index_exprs
     branch_vec_store_candidate: tuple[int, int] | None = None
@@ -3735,16 +5006,18 @@ def _(state: CodegenState) -> ast.AST:
             state, tensor, subscript, site.index_exprs, extra_mask, for_store=True
         )
         if packet_context is not None and packet_context.mode == "unroll":
-            from ..reduction_strategy import ReductionStrategy
+            from ..reduction_strategy import PersistentReductionStrategy
 
             width, block_id = packet_context.vec_width, packet_context.block_id
-            if width in (2, 4, 8, 16):
-                packet_strategy = _cute_lane_strategy(state, block_id)
-                assert isinstance(packet_strategy, ReductionStrategy)
-                if _persistent_vec_is_exact_aligned(
+            packet_strategy = _cute_lane_strategy(state, block_id)
+            if (
+                width in _CUTE_FP8_STORE_WIDTHS
+                and isinstance(packet_strategy, PersistentReductionStrategy)
+                and _persistent_vec_is_exact_aligned(
                     state, packet_strategy, site.index_exprs, tensor, width
-                ):
-                    branch_vec_store_candidate = (block_id, width)
+                )
+            ):
+                branch_vec_store_candidate = (block_id, width)
 
     # Component packet: the lane sits on a dim of stride K and this store
     # names components of its K contiguous trailing elements.  The sibling
@@ -3803,16 +5076,30 @@ def _(state: CodegenState) -> ast.AST:
         and topk is None
         and not value_readdressed
         and extra_mask is None
-        and tensor.dtype in (torch.float16, torch.bfloat16, torch.float32)
+        and tensor.dtype
+        in (
+            torch.float16,
+            torch.bfloat16,
+            torch.float32,
+            torch.float8_e4m3fn,
+            torch.float8_e5m2,
+        )
     ):
         vec_ctx = _cute_vector_load_ctx(
-            state, tensor, subscript, site.index_exprs, None, allow_flat_rows=True
+            state,
+            tensor,
+            subscript,
+            site.index_exprs,
+            None,
+            for_store=True,
+            allow_flat_rows=True,
         )
         if vec_ctx is not None and vec_ctx.mode == "tile_unroll":
             from ..tile_strategy import BlockSizeTileStrategy
 
             _vec_width, vec_block_id = vec_ctx.vec_width, vec_ctx.block_id
             flat_rows = vec_ctx.flat_rows
+            flat_row_shifted = vec_ctx.flat_row_shifted
             strategy = _cute_lane_strategy(state, vec_block_id)
             assert isinstance(strategy, BlockSizeTileStrategy)
             context = lane_context(state, vec_block_id)
@@ -3826,29 +5113,93 @@ def _(state: CodegenState) -> ast.AST:
             # packed value then, but prove scope with this store's own site.
             store_site = signed_byte_site(state)
             scalar_store = _cute_masked_scalar_store(site, value)
+            vloop_scope = (
+                _cute_tile_unroll_vloop_scope(state, strategy, vec_block_id)
+                if flat_rows is None
+                and site.index_exprs[lane_axis_pos]
+                != _cute_active_index_var(state, vec_block_id)
+                else None
+            )
+
+            fp8_source_expr = _cute_fp8_store_source_expr(
+                state, value_node, tensor.dtype
+            )
+            store_value_expr = (
+                fp8_source_expr if fp8_source_expr is not None else ast.unparse(value)
+            )
 
             def emit_tile_store() -> ast.AST | None:
-                packed_values = packed_store_value(
-                    state,
-                    context,
-                    _vec_width,
-                    tensor,
-                    site.index_exprs,
-                    site.mask_expr,
-                    site=store_site,
+                packed_values = (
+                    None
+                    if tensor.dtype in _CUTE_FP8_STORE_DTYPES
+                    else packed_store_value(
+                        state,
+                        context,
+                        _vec_width,
+                        tensor,
+                        site.index_exprs,
+                        site.mask_expr,
+                        site=store_site,
+                    )
                 )
+                base_ptr_override: str | None = None
+                if flat_rows is None and site.index_exprs[
+                    lane_axis_pos
+                ] != _cute_active_index_var(state, vec_block_id):
+                    if vloop_scope is None:
+                        return None
+                    definitions = _cute_scope_definitions(vloop_scope)
+                    lane_coord = _cute_lane_base_coordinate(
+                        vloop_scope, site.index_exprs[lane_axis_pos], definitions
+                    )
+                    if (
+                        lane_coord is None
+                        and flat_row_shifted
+                        and vloop_scope.lane is not None
+                        and vloop_scope.lane.aligned
+                    ):
+                        # ``_cute_vector_load_ctx`` already proved every term
+                        # in ``lane_shift_terms`` is a multiple of ``vec_width``,
+                        # so ``form[0] == 1`` preserves packet alignment at the
+                        # lane base without re-checking ``form[1] % V``.
+                        expanded = _cute_expanded(
+                            site.index_exprs[lane_axis_pos], definitions
+                        )
+                        form = _cute_lane_affine_alignment(expanded, vloop_scope.lane)
+                        if form is not None and form[0] == 1:
+                            lane_coord = _cute_at_lane_base(expanded, vloop_scope.lane)
+                    if lane_coord is None:
+                        return None
+                    vloop_writes = {
+                        name
+                        for stmt in vloop_scope.body
+                        for name in names_stored_or_deleted(stmt)
+                    }
+                    if (
+                        names_read(ast.parse(lane_coord, mode="eval").body)
+                        & vloop_writes
+                    ):
+                        return None
+                    rebased = [
+                        lane_coord if pos == lane_axis_pos else expr
+                        for pos, expr in enumerate(site.index_exprs)
+                    ]
+                    base_ptr_override = _cute_scalar_pointer_expr(
+                        site.tensor_name, rebased
+                    )
                 return _cute_register_tile_unroll_vec_store(
                     state,
                     context,
                     site.tensor_name,
                     site.index_exprs,
-                    ast.unparse(value),
+                    store_value_expr,
                     site.mask_expr,
                     tensor.dtype,
                     scalar_stmt=scalar_store,
                     lane_axis_pos=lane_axis_pos,
                     packed_values=packed_values,
                     flat_rows=flat_rows,
+                    base_ptr_override=base_ptr_override,
                 )
 
             if _cute_defer_grid_vector_op(
@@ -3935,14 +5286,23 @@ def _(state: CodegenState) -> ast.AST:
                         )
                 if can_vectorize:
                     assert isinstance(red_strategy, LoopedReductionStrategy)
+                    fp8_red_source = _cute_fp8_store_source_expr(
+                        state, value_node, tensor.dtype
+                    )
+                    red_value_expr = (
+                        fp8_red_source
+                        if fp8_red_source is not None
+                        else ast.unparse(value)
+                    )
                     append_stmt = _cute_register_reduction_unroll_vec_store(
                         state,
                         red_strategy.lane_context,
                         site.tensor_name,
                         site.index_exprs,
-                        ast.unparse(value),
+                        red_value_expr,
                         flush_mask,
                         tensor.dtype,
+                        lane_axis_pos=vec_ctx.lane_axis_pos,
                     )
                 if append_stmt is not None:
                     state.add_statement(append_stmt)
@@ -4013,6 +5373,43 @@ def _(state: CodegenState) -> ast.AST:
     return expr_from_string(
         f"({store_expr} if {site.mask_expr} else None)",
         value=value,
+    )
+
+
+def _cute_tile_packet_loads_predicated(
+    state: CodegenState, tensor: torch.Tensor, vec_width: int
+) -> bool:
+    """Whether a masked tile packet of ``tensor`` loads predicated, reading
+    nothing where its mask fails, rather than from its anchor.
+
+    Under ``cute_guarded_lanes`` a packet whose fill is observed (a padding
+    ``extra_mask``, a gathered coordinate) does: its lanes then take no
+    select, which is what lets the arithmetic that consumes them fuse its
+    half-precision widening.  The byte dtypes that load one packed integer
+    keep the anchored form, and so does fp16, whose select-free lanes ptxas
+    widens from the wrong half of the loaded word
+    (``PREDICATED_LANE_DTYPES``).  So does a load that feeds a sort or a
+    top-k, whose lowering takes the load's masked value as the load lowering
+    records it (``CuteSortableLoad``), which a whole-value return would skip,
+    and a load whose fill no store observes (``load_fill_is_dead``), which
+    goes without the select.
+
+    A byte packet of 32-bit words (``cute_is_byte_word_packet``) loads
+    predicated with or without the knob: the predicated load returns the
+    words it is made of, and the anchored form would select its address per
+    packet and every byte per lane (a gathered row's bound costs one select
+    per byte of the row).
+    """
+    return (
+        not load_fill_is_dead(state.fx_node)
+        and (
+            cute_is_byte_word_packet(tensor.dtype, vec_width)
+            or (
+                state.config.config.get("cute_guarded_lanes") is True
+                and tensor.dtype in PREDICATED_LANE_DTYPES
+            )
+        )
+        and not _cute_load_feeds_sort_or_scan(state.fx_node)
     )
 
 
@@ -4680,12 +6077,17 @@ def _cute_reduction_masked_vec_ok(
     predicate a packet on its chunk (``codegen_device_loop`` placed either a
     chunk-level mask or the whole-chunk predicates in the lane body).  The
     persistent strategy keeps its own late branch-local vectorizer.  The
-    integer-carrier dtypes take it, and so do the byte packets of a bool row
-    under ``cute_bool_byte_packets`` (``byte_packets``): their straddling
-    tail chunk rereads its in-bounds lanes the same way.
+    integer-carrier dtypes take it, and so do byte packets of a bool row
+    under ``cute_bool_byte_packets`` and FP8 packet stores (``byte_packets``):
+    their straddling tail chunk handles its in-bounds lanes per element.
     """
     from ..reduction_strategy import LoopedReductionStrategy
 
+    if _unrolled_masked_row(strategy):
+        # The row's width divides its extent (``unrolled_masked_row_lanes``):
+        # each packet lies wholly inside the row or past it, which the
+        # branch-local vectorizer's guard of the packet decides.
+        return tensor.dtype in _CUTE_VECTOR_UNROLL_DTYPES
     if not isinstance(strategy, LoopedReductionStrategy):
         return False
     if tensor.dtype not in _CUTE_VECTOR_UNROLL_DTYPES and not byte_packets:
@@ -4871,6 +6273,8 @@ def _cute_looped_unroll_uniform_definitions(
     strategy: LoopedReductionStrategy,
     index_exprs: list[str],
     mask_expr: str | None,
+    *,
+    lane_axis_pos: int | None = None,
 ) -> tuple[_CuteVloopScope, _CuteTileUnrollHoist] | None:
     """Prove the row pointer and mask above a rolled reduction's V-loop.
 
@@ -4934,8 +6338,9 @@ def _cute_looped_unroll_uniform_definitions(
         if mask_expr is not None
         else None
     )
+    lane_pos = len(index_exprs) - 1 if lane_axis_pos is None else lane_axis_pos
     proof = _cute_tile_unroll_uniform_definitions(
-        scope, index_exprs, len(index_exprs) - 1, non_lane
+        scope, index_exprs, lane_pos, non_lane
     )
     return (scope, proof) if proof is not None else None
 
@@ -6265,6 +7670,7 @@ def _cute_tile_packet_is_aligned(
     vec_width: int,
     *,
     flat: bool,
+    for_store: bool = False,
 ) -> bool:
     """Prove a tile packet's addresses from the bound pointer/stride residues.
 
@@ -6277,14 +7683,29 @@ def _cute_tile_packet_is_aligned(
     only the base.  A 132-wide bf16 row or a view four elements into its
     storage faults the 16-byte access, so an unprovable site stays on scalar
     loads.  The lane axis must be the unit-stride dim, and byte packets ride
-    a packed integer carrier of at most eight bytes.
+    a packed integer carrier of at most eight bytes or the four words of a
+    16-byte packet (``_CUTE_TILE_BYTE_PACKET_WIDTHS``).
+
+    The word packet is not formed for a binding whose code an unversioned
+    AOT bundle may hold (``ConfigSpec.unversioned_aot_code``): the bundle
+    launches a binding's code for inputs at any base residue, and its
+    configs of that width loaded a byte at a time, at any address, before
+    the word packet.  When ``for_store`` is set, input-backed FP8 store
+    packets are declined under ``unversioned_aot_code`` for the same reason.
     """
     vector_bytes = vec_width * tensor.dtype.itemsize
     capability = env.config_spec.target_device_capability
     max_bytes = 32 if capability is not None and capability >= (10, 0) else 16
     if vec_width < 2 or max_bytes % vector_bytes:
         return False
-    if tensor.dtype.itemsize == 1 and vec_width not in _CUTE_BYTE_PACKET_WIDTHS:
+    if tensor.dtype.itemsize == 1 and vec_width not in _CUTE_TILE_BYTE_PACKET_WIDTHS:
+        return False
+    if (
+        cute_is_byte_word_packet(tensor.dtype, vec_width)
+        and env.config_spec.unversioned_aot_code
+    ):
+        return False
+    if for_store and _unversioned_aot_declines_fp8_store_packet(env, tensor):
         return False
     if flat:
         return cute_tensor_base_is_aligned(env, tensor, vector_bytes)
@@ -6360,12 +7781,61 @@ class CuteVectorAccess(NamedTuple):
     addressed at the tensor element its lane base decodes to rather than by
     the flat lane base (``_cute_flat_row_packet``): the emitters take the
     addressing from here, so it cannot diverge from what was admitted.
+    ``lane_axis_pos`` records the stride-1 lane position in ``index_exprs``
+    for ``"unroll"`` mode so rolled-reduction loads and stores replace the
+    actual lane coordinate even when it is not the trailing subscript.
     """
 
     vec_width: int
     block_id: int
     mode: str
     flat_rows: FlatRowPacket | None = None
+    # True when a 1-D tile store uses a flat-row shifted index
+    # (``match_cute_flat_row_tile_index``) whose shift terms are V-multiples.
+    flat_row_shifted: bool = False
+    lane_axis_pos: int | None = None
+
+
+def _masked_vector_row(state: CodegenState, strategy: object) -> bool:
+    """Whether ``strategy`` is a persistent row of packets that pads nothing
+    and loads a part of a cat under its channel range
+    (``CuteLaneState.vector_row_lanes``): one V-wide chunk per thread, or
+    several ``threads * V`` elements apart, each from a multiple of V with
+    every lane live, as an unrolled masked row's live chunks are
+    (``_plan_unrolled_masked_row``).  So a flat index that steps by one over
+    a chunk's lanes (``chunk_lane_form``) reads one packet there."""
+    from ..reduction_strategy import PersistentReductionStrategy
+
+    return (
+        isinstance(strategy, PersistentReductionStrategy)
+        and strategy._synthetic_cute_lane_var
+        in state.device_function.cute_state.lanes.vector_row_lanes
+    )
+
+
+def _cute_unrolled_row_index_block(
+    state: CodegenState, index: torch.Tensor
+) -> int | None:
+    """The block of the persistent row whose chunks are packets, an unrolled
+    masked row (``_plan_unrolled_masked_row``) or a masked vector row
+    (``_masked_vector_row``), that one dim of the tensor ``index`` spans,
+    when no other dim spans a reduction block; None otherwise."""
+    env = CompileEnvironment.current()
+    found: int | None = None
+    for size in index.shape:
+        if env.known_equal(size, 1):
+            continue
+        block_id = env.resolve_block_id(size)
+        if block_id is None:
+            continue
+        strategy = _cute_lane_strategy(state, block_id)
+        if _unrolled_masked_row(strategy) or _masked_vector_row(state, strategy):
+            if found is not None:
+                return None
+            found = block_id
+        elif env.block_sizes[block_id].reduction:
+            return None
+    return found
 
 
 def _cute_vector_load_ctx(
@@ -6400,9 +7870,11 @@ def _cute_vector_load_ctx(
     uniform across the V lanes (``_cute_vector_load_mask_is_lane_only`` /
     ``_cute_lane_uniform_mask``), and falls back to scalar loads otherwise.
 
-    ``for_store`` (store sites only) also admits the
-    ``_CUTE_PACKET_STORE_DTYPES`` of a persistent reduction; the
-    branch-local persistent vectorizer flushes those packets.
+    ``for_store`` (store sites only) also admits ``_CUTE_PACKET_STORE_DTYPES``
+    (persistent reductions flush FP8 and bool packets through
+    ``persistent_branch_vec``, while tile-unroll and looped-reduction loops
+    flush FP8 packets through ``LanePacketEmitter.flush_store``) and gates the
+    unmasked destination-multiple check for 1-D flat-row shifted tile stores.
 
     ``allow_flat_rows`` (callers that pass the returned ``flat_rows`` to the
     packet emitters) also admits a flattened multi-dim tile's access of a
@@ -6426,6 +7898,20 @@ def _cute_vector_load_ctx(
         return None
     if state.fx_node is None:
         return None
+    # A packet whose mask fails reads the tensor from its anchor instead (its
+    # first element under a row mask: ``PacketGuard``), and a tensor without
+    # elements has no anchor.  A valid program still loads from it, with
+    # every element behind an ``extra_mask``: those loads stay scalar, each
+    # behind its predicate.  So do the masked loads of a tensor that the
+    # binding does not show to hold a packet (below).
+    if cute_tensor_is_empty(env, tensor):
+        return None
+    # An ``extra_mask`` is the one mask a valid program can fail for every
+    # element of a tensor: a tile's own mask and the bound of a gathered
+    # coordinate leave the elements the program reads.
+    user_masked = extra_mask is not None and not (
+        isinstance(extra_mask, ast.Constant) and extra_mask.value is True
+    )
     # The lane/vec axis must be a tensor dim that is stride-1 so that
     # consecutive lane iters fetch consecutive bytes.  For a row-major lhs
     # the reduction axis is the LAST subscript position; for a column-major
@@ -6460,6 +7946,7 @@ def _cute_vector_load_ctx(
     # The lane coordinate is a remainder ``e % d`` of a de-linearized
     # subscript; its packet must be proved on the lowered expression.
     lane_remainder = False
+    flat_row_shifted = False
     expr_pos = -1
     tensor_dim = 0
     for subscript_pos, idx in enumerate(subscript):
@@ -6504,6 +7991,38 @@ def _cute_vector_load_ctx(
             lane_axis_pos = expr_pos
             lane_on_stride1 = True
             lane_remainder = True
+        elif (
+            isinstance(idx, torch.Tensor)
+            and tensor_dim == stride1_tensor_dim
+            and (row_bid := _cute_unrolled_row_index_block(state, idx)) is not None
+        ):
+            # The flat index of a persistent row whose chunks are packets (an
+            # NCHW channel row ``784 * c + 100352 * (r // 784) + r % 784``, its
+            # tile dims beside the row's): the packet is contiguous where
+            # ``_persistent_vec_is_exact_aligned`` proves the lowered index
+            # steps by one inside each V-aligned chunk of the row.
+            inner_block_id = row_bid
+            lane_axis_pos = expr_pos
+            lane_on_stride1 = True
+        elif (
+            isinstance(idx, torch.Tensor)
+            and tensor.ndim == 1
+            and tensor_dim == stride1_tensor_dim
+            and (
+                flat_row_match := match_cute_flat_row_tile_index(
+                    env, _cute_raw_subscript_index(state, subscript_pos)
+                )
+            )
+            is not None
+        ):
+            tile_index_node, lane_shift_terms = flat_row_match
+            shift_bid = _cute_tile_index_block_id(env, tile_index_node)
+            if shift_bid is None or _cute_lane_strategy(state, shift_bid) is None:
+                return None
+            inner_block_id = shift_bid
+            lane_axis_pos = expr_pos
+            lane_on_stride1 = True
+            flat_row_shifted = True
         elif isinstance(idx, torch.Tensor) and (
             idx.ndim == 1
             or sum(not env.known_equal(size, 1) for size in idx.shape) == 1
@@ -6625,8 +8144,14 @@ def _cute_vector_load_ctx(
     if inner_block_id is None or lane_axis_pos is None:
         return None
     strategy = _cute_lane_strategy(state, inner_block_id)
-    if packet_store and not isinstance(strategy, PersistentReductionStrategy):
-        # Only the branch-local persistent vectorizer flushes these packets.
+    fp8_packet_store = for_store and tensor.dtype in _CUTE_FP8_STORE_DTYPES
+    if (
+        packet_store
+        and not isinstance(strategy, PersistentReductionStrategy)
+        and not fp8_packet_store
+    ):
+        # Non-FP8 packet stores (bool) are only flushed by the branch-local
+        # persistent vectorizer.
         return None
     if isinstance(
         strategy,
@@ -6655,13 +8180,28 @@ def _cute_vector_load_ctx(
                 and not isinstance(strategy, LoopedReductionStrategy)
                 # A packet store keeps a user mask only where the persistent
                 # vectorizer proves it uniform across the packet
-                # (``_uniform_guard``); other stores stay scalar.
+                # (``_uniform_guard``); other stores stay scalar.  So does
+                # every access of a persistent row whose chunks are packets,
+                # an unrolled masked row or a masked vector row (a part of a
+                # cat loaded under its channel range): the vectorizer
+                # predicates the packet with the mask it proves uniform, or
+                # keeps the access scalar.
                 and not packet_store
+                and not _unrolled_masked_row(strategy)
+                and not _masked_vector_row(state, strategy)
             )
         ):
             return None
         vec_width = getattr(strategy, "_cute_reduction_vec_width", 1)
         if vec_width <= 1:
+            return None
+        if fp8_packet_store and (
+            vec_width not in _CUTE_FP8_STORE_WIDTHS
+            or (
+                isinstance(strategy, LoopedReductionStrategy)
+                and _unversioned_aot_declines_fp8_store_packet(env, tensor)
+            )
+        ):
             return None
         # A looped reduction loads a bool row as byte packets under
         # ``cute_bool_byte_packets``, at the widths one packed integer holds,
@@ -6681,7 +8221,7 @@ def _cute_vector_load_ctx(
             and state.config.config.get("cute_bool_byte_packets") is True
         )
         if strategy._mask_var is not None and not _cute_reduction_masked_vec_ok(
-            strategy, tensor, byte_packets=byte_packets
+            strategy, tensor, byte_packets=byte_packets or fp8_packet_store
         ):
             return None
         if isinstance(
@@ -6710,7 +8250,20 @@ def _cute_vector_load_ctx(
             or reduction_context.lane_body is None
         ):
             return None
-        return CuteVectorAccess(vec_width, inner_block_id, "unroll")
+        if (
+            user_masked
+            and not packet_store
+            and not cute_tensor_holds_first_packet(
+                env, tensor, stride1_tensor_dim, vec_width
+            )
+        ):
+            # The rolled hoist sends a masked-off thread to the tensor's
+            # first element (``_cute_register_unroll_vec_hoist``); a packet
+            # store runs under its guard.
+            return None
+        return CuteVectorAccess(
+            vec_width, inner_block_id, "unroll", lane_axis_pos=lane_axis_pos
+        )
     # CuTe N-D tile strategy with lane loops: vec is set up per-block in
     # ``PerThreadNDTileStrategy.__init__`` when the autotuner picks
     # ``cute_vector_widths[block_id]`` > 1 and EPT is divisible by V.  The
@@ -6739,7 +8292,10 @@ def _cute_vector_load_ctx(
         vec_width = context.vec_width
         if vec_width <= 1:
             return None
-        if not _cute_is_unroll_dtype(tensor.dtype):
+        if fp8_packet_store:
+            if vec_width not in _CUTE_FP8_STORE_WIDTHS:
+                return None
+        elif not _cute_is_unroll_dtype(tensor.dtype):
             return None
         capability = env.config_spec.target_device_capability
         max_bytes = 32 if capability is not None and capability >= (10, 0) else 16
@@ -6752,10 +8308,21 @@ def _cute_vector_load_ctx(
                 env.known_multiple(_to_sympy(term), vec_width)
                 for term in lane_shift_terms or ()
             )
+            or (
+                flat_row_shifted
+                and for_store
+                and (
+                    user_masked
+                    or not env.known_multiple(_to_sympy(tensor.size(0)), vec_width)
+                )
+            )
         ):
-            # A shifted packet is 16-byte aligned only when the shift is a
+            # A shifted packet is aligned only when every shift term is a
             # multiple of V; signed-byte packets and flat bases place the
             # canonical lane base and carry neither a shift nor a remainder.
+            # For 1-D shifted stores, also require an unmasked store whose
+            # destination extent is a multiple of V so the destination bound
+            # mask is identical across all V lanes (no partial-packet drop).
             return None
         if (
             context.base_index_var is None
@@ -6776,7 +8343,7 @@ def _cute_vector_load_ctx(
             # load codegen does so when it emits the packet.
             scope = (
                 _cute_tile_unroll_vloop_scope(state, strategy, inner_block_id)
-                if allow_gathered_index
+                if allow_gathered_index or flat_row_shifted
                 else None
             )
             if (
@@ -6848,6 +8415,7 @@ def _cute_vector_load_ctx(
             stride1_tensor_dim,
             vec_width,
             flat=flat_multi and flat_rows is None,
+            for_store=for_store,
         ):
             # The lane base is a multiple of V, but the packet also needs an
             # aligned tensor base and non-lane strides (a row packet of a
@@ -6860,12 +8428,38 @@ def _cute_vector_load_ctx(
             # The pairing check walks the kernel's graphs, so it runs last,
             # for a row packet every other check admits.
             return None
+        if user_masked and not _cute_tile_packet_loads_predicated(
+            state, tensor, vec_width
+        ):
+            # Where its mask fails, the packet reads the tensor's first
+            # element (``TilePacketGuard``), unless it loads predicated and
+            # reads nothing there.
+            if cute_is_byte_word_packet(tensor.dtype, vec_width):
+                # The word packet would be the one form of that read which
+                # the bytes of this width did not have before it.  They
+                # loaded one at a time behind the mask and still do: what
+                # shows that a tensor holds a packet goes by the extents of
+                # the trace, which are not the tensor's in every call that
+                # the binding serves (KNOWN_GAPS.md,
+                # dispatch-does-not-key-guarded-values).
+                return None
+            if not cute_tensor_holds_first_packet(
+                env, tensor, stride1_tensor_dim, vec_width
+            ):
+                return None
         # Record the index_exprs position of the stride-1 lane axis so the
         # hoist substitutes the per-lane base there.  Row-major lhs loads
         # use the last position; a column-major rhs (K-major ``y``) uses
         # position 0.
         context.lane_axis_pos = lane_axis_pos
-        return CuteVectorAccess(vec_width, inner_block_id, "tile_unroll", flat_rows)
+        return CuteVectorAccess(
+            vec_width,
+            inner_block_id,
+            "tile_unroll",
+            flat_rows,
+            flat_row_shifted,
+            lane_axis_pos=lane_axis_pos,
+        )
     return None
 
 
@@ -6899,6 +8493,10 @@ def _cute_flat_gather_sink_pointer(
     from .flat_gather_lane import row_is_multiple_of
 
     env = CompileEnvironment.current()
+    if state.device_function.cute_state.split_store_owners:
+        # Keep the complete logical sum and the 64-bit physical stride
+        # product as emitted by the scalar pointer builder.
+        return None
     if state.device_function.config.config.get("cute_vloop_sink") is not True:
         # Only the sink consumes this pointer form; the lane-loop passes that
         # run without it (barrier placement, lane confinement) know the
@@ -6999,10 +8597,16 @@ def _cute_sinkable_tile_wrapper(
     tensor: torch.Tensor,
     subscript: Sequence[object],
     index_exprs: Sequence[str],
+    *,
+    bool_bytes: bool = False,
 ) -> CuteVloopWrapperFact | None:
     """The vectorized grid axis a scalar tile access may join as a packet once
     ``cute/sink_vector_loops.py`` interchanges its V-loop into the loops
     around the access, or None.
+
+    A bool load (``bool_bytes``) joins as one packed integer of its V bytes
+    (``_CUTE_BYTE_PACKET_WIDTHS``), from which each lane extracts its byte and
+    compares it against zero, as its scalar load does.
 
     The access must address that axis at the tensor's stride-1 dim with the
     plain per-element index, and no other dim with it (``out[c, r, c]``), so
@@ -7025,7 +8629,10 @@ def _cute_sinkable_tile_wrapper(
         env.backend.name != "cute"
         or not wrappers
         or not isinstance(state.codegen.current_grid_state, DeviceGridState)
-        or tensor.dtype not in _CUTE_VECTOR_UNROLL_DTYPES
+        or (
+            tensor.dtype not in _CUTE_VECTOR_UNROLL_DTYPES
+            and not (bool_bytes and tensor.dtype is torch.bool)
+        )
         or "None" in index_exprs
     ):
         return None
@@ -7062,6 +8669,10 @@ def _cute_sinkable_tile_wrapper(
     if (
         wrapper is None
         or not wrapper.uniform_vector_mask
+        or (
+            tensor.dtype is torch.bool
+            and wrapper.vec_width not in _CUTE_BYTE_PACKET_WIDTHS
+        )
         or wrapper.vec_width * tensor.dtype.itemsize > _FLAT_GATHER_SINK_MAX_BYTES
         or index_exprs[lane_axis_pos] != wrapper.index_var
         or any(
@@ -7130,7 +8741,9 @@ def _cute_record_sinkable_scalar_load(
     row after interchanging the V-loop into those loops.  The fact is keyed
     by the scalar pointer expression the pass will find in the AST.
     """
-    wrapper = _cute_sinkable_tile_wrapper(state, tensor, subscript, index_exprs)
+    wrapper = _cute_sinkable_tile_wrapper(
+        state, tensor, subscript, index_exprs, bool_bytes=True
+    )
     if wrapper is None:
         return
     from .device_state import CuteVloopLoadFact
@@ -7146,21 +8759,24 @@ def _cute_record_sinkable_scalar_load(
     )
 
 
-def _cute_resolved_load_mask(
+def _cute_resolve_full_slices(
     state: CodegenState,
     tensor: torch.Tensor,
     subscript: Sequence[object],
     index_exprs: Sequence[str],
-    extra_mask: ast.AST | None,
-    proven_index_bounds: frozenset[int] = frozenset(),
-) -> str | None:
-    """Mask full slices with the same axis that supplies their address.
+    access: str,
+) -> list[object]:
+    """``subscript`` with each full slice replaced by the block that supplies
+    its address, for the mask builder.
 
     Equal logical extents can belong to different active axes. The address
     resolver prefers a unique reduction axis for a full slice; choosing the
-    first equal extent again while masking can instead capture an unrelated
-    output-row mask. In collective staging that row coordinate is unavailable.
-    Preserve the resolved block identity through the ordinary mask builder.
+    first equal extent again while masking can instead capture another axis's
+    mask: an output-row mask, unavailable in collective staging, or the mask
+    of a tile later in the subscript (``out[tile_z, :, tile_x]`` with a
+    reduction dim and ``tile_x`` of one extent), which then masks both and
+    leaves the reduction lanes past the extent unmasked.  ``access`` names the
+    access in the error raised for ambiguous bounds.
     """
     env = CompileEnvironment.current()
     mask_subscript = list(subscript)
@@ -7187,13 +8803,27 @@ def _cute_resolved_load_mask(
                     != 1
                 ):
                     raise exc.BackendUnsupported(
-                        "cute", "full-slice load mask has ambiguous coordinate bounds"
+                        "cute",
+                        f"full-slice {access} mask has ambiguous coordinate bounds",
                     )
                 mask_subscript[pos] = env.block_sizes[candidates[0]].var
         tensor_dim += 1
+    return mask_subscript
+
+
+def _cute_resolved_load_mask(
+    state: CodegenState,
+    tensor: torch.Tensor,
+    subscript: Sequence[object],
+    index_exprs: Sequence[str],
+    extra_mask: ast.AST | None,
+    proven_index_bounds: frozenset[int] = frozenset(),
+) -> str | None:
+    """Mask full slices with the same axis that supplies their address
+    (``_cute_resolve_full_slices``)."""
     return _cute_combined_mask(
         state,
-        mask_subscript,
+        _cute_resolve_full_slices(state, tensor, subscript, index_exprs, "load"),
         extra_mask,
         tensor=tensor,
         include_tensor_index_masks=False,
@@ -7256,7 +8886,7 @@ def _record_cute_scalar_load_site(
     tensor_name: str,
     index_exprs: Sequence[str],
     mask_expr: str | None,
-    has_extra_mask: bool,
+    extra_mask: ast.AST | None,
     eviction_suffix: str,
 ) -> None:
     """Remember the scalar address so ``hl.split`` can re-read this tile."""
@@ -7264,17 +8894,21 @@ def _record_cute_scalar_load_site(
     value = state.fx_node.meta.get("val")
     if "None" in index_exprs or not isinstance(value, torch.Tensor):
         return
+    capture_table_mask_load(
+        state, tensor, subscript, tensor_name, index_exprs, mask_expr, extra_mask
+    )
     output_dims = _cute_load_output_dims(state, tensor, subscript, index_exprs)
     if output_dims is None or len(output_dims) != value.ndim:
         return
-    state.fx_node.meta[CUTE_SCALAR_LOAD_SITE_META] = CuteScalarLoadSite(
+    site = CuteScalarLoadSite(
         tensor_name=tensor_name,
         index_exprs=tuple(index_exprs),
         mask_expr=mask_expr,
-        has_extra_mask=has_extra_mask,
+        has_extra_mask=extra_mask is not None,
         eviction_suffix=eviction_suffix,
         output_dims=output_dims,
     )
+    state.fx_node.meta[CUTE_SCALAR_LOAD_SITE_META] = site
 
 
 def _apply_cute_value_coord_meta(
@@ -7585,7 +9219,16 @@ def _cute_load_has_placeholder_value(state: CodegenState) -> bool:
     val = node.meta["val"]
     if isinstance(val, torch.Tensor) and val.ndim == 0:
         return False
-    if _cute_value_reaches_beyond_matmul_epilogue(state, node):
+    if _cute_value_reaches_beyond_matmul_epilogue(
+        node,
+        graphs=state.codegen.codegen_graphs,
+        depends_on_matmul=lambda value: bool(
+            reach_tcgen05_matmul_anchors(state, value)
+        ),
+        is_output_store=lambda store_node: (
+            _tcgen05_output_store_anchor(state, store_node) is not None
+        ),
+    ):
         raise exc.BackendUnsupported(
             "cute",
             f"{node.name} reads per-element tile coordinates beside a "
@@ -7626,26 +9269,62 @@ def _tcgen05_output_store_anchor(
 
 
 def _cute_value_reaches_beyond_matmul_epilogue(
-    state: CodegenState, node: torch.fx.Node
+    node: torch.fx.Node,
+    *,
+    graphs: Sequence[GraphInfo],
+    depends_on_matmul: Callable[[torch.fx.Node], bool],
+    is_output_store: Callable[[torch.fx.Node], bool],
 ) -> bool:
     """Whether a value computed from ``node`` reaches anything but the value
-    of a store or atomic whose value depends on a collective matmul, or of a
-    store of epilogue inputs alone that the matmul's epilogue stores
-    (``tcgen05_aux_only_store_anchor``): another store or atomic, an address,
-    control flow or a graph output."""
+    of a store or atomic whose value depends on a collective matmul
+    (``depends_on_matmul``), or of a store of epilogue inputs alone that the
+    matmul's epilogue stores (``is_output_store``;
+    ``tcgen05_aux_only_store_anchor``): another store or atomic, an address,
+    a call kept for its effect, control flow or a graph output.
+
+    Code generation asks it of a load beside a collective matmul, by the
+    matmuls it has registered and their stores
+    (``_cute_load_has_placeholder_value``).  The grouped worklist's plan asks
+    it of the same loads at bind time, by the product it found and the store
+    its proof matched (``cute_mma._per_element_statement_beside_the_product``)."""
     seen: set[torch.fx.Node] = set()
     stack = [node]
     while stack:
         current = stack.pop()
         for user in current.users:
+            if user.target in (
+                torch.ops.aten.sym_size.int,
+                torch.ops.aten.sym_stride.int,
+            ):
+                # Querying a tile's static metadata never reads its elements.
+                continue
+            if user.target is _tracing_ops._while_loop:
+                # device_ir imports Config while the backend registers its lowerings.
+                from ..device_ir import control_flow_child_graph_ids
+
+                # A while captures invariant values as well as loop-carried
+                # state. Follow this value into its condition and body; a
+                # capture consumed only by a prefetch does not escape.
+                args = user.args[2]
+                assert isinstance(args, (list, tuple))
+                for graph_id in control_flow_child_graph_ids(user):
+                    assert isinstance(graph_id, int)
+                    child = next(
+                        info.graph for info in graphs if info.graph_id == graph_id
+                    )
+                    placeholders = child.find_nodes(op="placeholder")
+                    stack.extend(
+                        p
+                        for arg, p in zip(args, placeholders, strict=False)
+                        if arg is current
+                    )
+                continue
             if user.target is store or user.target in ATOMIC_OPS:
                 addressing: list[torch.fx.Node] = []
                 map_arg((user.args[:2], user.args[3:]), addressing.append)
                 if current in addressing or (
-                    not reach_tcgen05_matmul_anchors(
-                        state, cast("torch.fx.Node", user.args[2])
-                    )
-                    and _tcgen05_output_store_anchor(state, user) is None
+                    not depends_on_matmul(cast("torch.fx.Node", user.args[2]))
+                    and not is_output_store(user)
                 ):
                     return True
                 continue
@@ -7657,12 +9336,106 @@ def _cute_value_reaches_beyond_matmul_epilogue(
                     isinstance(user.target, torch._ops.OpOverload)
                     and user.target._schema.is_mutable
                 )
+                or (
+                    user.target not in (_tracing_ops._phi, prefetch)
+                    and is_impure_node(user, impure_random=False)
+                )
             ):
                 return True
             if user not in seen:
                 seen.add(user)
                 stack.append(user)
     return False
+
+
+def _cute_raw_barrier_hoist_loop(
+    state: CodegenState,
+    flushed: tuple[torch.Tensor | None, ...],
+) -> DeviceLoopState | None:
+    """When a read-after-write CTA barrier sits directly inside a non-reduction
+    device loop (``ForLoopGraphInfo``, excluding ``ReductionLoopGraphInfo``)
+    that writes nothing aliasing ``flushed``, return that loop so the barrier
+    can be hoisted into ``outer_prefix`` (once before the loop) instead of
+    running inside the loop's lane body on every iteration.
+
+    Rolled reduction sweeps (``ReductionLoopGraphInfo``) are excluded: their
+    workspace reloads pair with ``fuse_two_pass_loads`` /
+    ``cute_scratch_forwarding``, which forwards a first sweep's packet store
+    into a later sweep's per-lane scalar loads before ``drop_scratch_stores``
+    removes the workspace.  Hoisting the barrier out of the rolled sweep turns
+    the workspace reload into a packet load and bypasses scratch forwarding.
+    """
+    from ..device_function import tensor_pairs_with_proven_disjoint_storage
+    from ..device_ir import ForLoopGraphInfo
+    from ..device_ir import ReductionLoopGraphInfo
+    from ..loop_dependency_checker import _THROUGH_POINTERS
+    from ..loop_dependency_checker import graph_accesses
+    from ..tile_strategy import DeviceLoopState
+
+    if state.fx_node is None or not flushed:
+        return None
+    graphs = state.codegen.codegen_graphs
+    loop_info = next(
+        (
+            info
+            for info in graphs
+            if isinstance(info, ForLoopGraphInfo)
+            and not isinstance(info, ReductionLoopGraphInfo)
+            and info.graph is state.fx_node.graph
+        ),
+        None,
+    )
+    if loop_info is None or not loop_info.block_ids:
+        return None
+    active = state.codegen.active_device_loops.get(loop_info.block_ids[0])
+    if not active:
+        return None
+    device_loop = active[-1]
+    if not isinstance(device_loop, DeviceLoopState) or list(
+        device_loop.block_ids
+    ) != list(loop_info.block_ids):
+        return None
+    writes_tensors: dict[int, torch.Tensor] = {}
+    writes = graph_accesses(
+        graphs, loop_info.graph_id, atomics=True, tensors=writes_tensors
+    ).writes()
+    written_tensors: list[torch.Tensor] = []
+    for storage_id in writes.storages():
+        if storage_id == _THROUGH_POINTERS or storage_id not in writes_tensors:
+            return None
+        written_tensors.append(writes_tensors[storage_id])
+    loaded = state.proxy_arg(0)
+    flushed_tensors = [tensor for tensor in flushed if isinstance(tensor, torch.Tensor)]
+    if isinstance(loaded, torch.Tensor) and all(
+        loaded is not t for t in flushed_tensors
+    ):
+        flushed_tensors.append(loaded)
+    if not flushed_tensors:
+        return None
+    if written_tensors:
+        # Written tensors in the loop may not have been visited by codegen yet,
+        # so calling ``tensor_arg(t)`` here would register them out of order;
+        # synthetic keys check the bound runtime disjointness facts without
+        # mutating ``device_function.arguments``.
+        tensors_by_name: dict[str, torch.Tensor] = {}
+        fnames: list[str] = []
+        for idx, t in enumerate(flushed_tensors):
+            k = f"_f{idx}"
+            tensors_by_name[k] = t
+            fnames.append(k)
+        wnames: list[str] = []
+        for idx, t in enumerate(written_tensors):
+            k = f"_w{idx}"
+            tensors_by_name[k] = t
+            wnames.append(k)
+        disjoint = tensor_pairs_with_proven_disjoint_storage(
+            CompileEnvironment.current(), tensors_by_name
+        )
+        for wn in wnames:
+            for fn in fnames:
+                if frozenset((wn, fn)) not in disjoint:
+                    return None
+    return device_loop
 
 
 @_decorators.codegen(load, "cute")
@@ -7683,18 +9456,47 @@ def _(state: CodegenState) -> object:
         barrier = statement_from_string("cute.arch.sync_threads()")
         loaded = state.proxy_arg(0)
         flushed = state.fx_node.meta[INTRA_LOOP_RAW_BARRIER_FLUSHES_META]
+        flushed_names: frozenset[str] | None = None
         if isinstance(loaded, torch.Tensor) and not any(
             tensor is None for tensor in flushed
         ):
             # The tensor whose stores it orders
             # (``HELION_RAW_BARRIER_TENSORS_ATTR``); one that flushes a store
             # through device pointers orders stores no tensor names.
+            flushed_names = frozenset({state.device_function.tensor_arg(loaded).name})
             setattr(
                 barrier,
                 HELION_RAW_BARRIER_TENSORS_ATTR,
-                frozenset({state.device_function.tensor_arg(loaded).name}),
+                flushed_names,
             )
-        state.add_statement(barrier)
+        hoist_target = (
+            _cute_raw_barrier_hoist_loop(state, flushed)
+            if flushed_names is not None
+            else None
+        )
+        if hoist_target is not None:
+            assert flushed_names is not None
+            existing_barrier = next(
+                (
+                    stmt
+                    for stmt in hoist_target.outer_prefix
+                    if getattr(stmt, HELION_RAW_BARRIER_TENSORS_ATTR, None) is not None
+                ),
+                None,
+            )
+            if existing_barrier is not None:
+                prior_flushed = getattr(
+                    existing_barrier, HELION_RAW_BARRIER_TENSORS_ATTR
+                )
+                setattr(
+                    existing_barrier,
+                    HELION_RAW_BARRIER_TENSORS_ATTR,
+                    prior_flushed | flushed_names,
+                )
+            else:
+                hoist_target.outer_prefix.insert(0, barrier)
+        else:
+            state.add_statement(barrier)
 
     # Every load without an explicit eviction policy owns a
     # load_eviction_policies slot (``_load_needs_eviction_tunable``), whichever
@@ -7706,8 +9508,20 @@ def _(state: CodegenState) -> object:
         if explicit_policy is None and state.codegen.on_device
         else None
     )
+    if state.fx_node is not None and not state.fx_node.users:
+        # A load nothing reads: the full slice that names a reduction dim
+        # (``rdim = x[:].size(0)``), whose size the device IR takes.  A
+        # rolled row's loop graph leaves it out, but a persistent row runs
+        # the graph as traced, where the load's value would stand as a bare
+        # call, which the lane split cannot tell from a write
+        # (``_validated_owner_store``).  It reads memory only, so nothing
+        # more is emitted; its slot above keeps the later loads' slots, and
+        # its barrier above stays: the barrier walk
+        # (``_IntraLoopRawBarrierMarker``) gave it the pending stores, and
+        # the accesses after it take none of their own.
+        return None
 
-    state = resolve_scalar_index_args(state)
+    state = resolve_tensor_index_args(state)
     tensor = state.proxy_arg(0)
     subscript = state.proxy_arg(1)
     assert isinstance(subscript, (list, tuple))
@@ -7777,12 +9591,20 @@ def _(state: CodegenState) -> object:
         state, tensor, subscript, extra_mask
     )
     if packed_affine_lhs is not None:
+        if state.device_function.cute_state.split_store_owners:
+            raise exc.BackendUnsupported(
+                "cute", "compressed split requires a scalar affine LHS load"
+            )
         return packed_affine_lhs
 
     packed_rhs_load = _maybe_codegen_cute_packed_rhs_load(
         state, tensor, subscript, extra_mask
     )
     if packed_rhs_load is not None:
+        if state.device_function.cute_state.split_store_owners:
+            raise exc.BackendUnsupported(
+                "cute", "compressed split requires a scalar RHS load"
+            )
         return packed_rhs_load
 
     if _is_cute_affine_range_load_for_store(state, subscript, ast_subscript):
@@ -7823,6 +9645,14 @@ def _(state: CodegenState) -> object:
             # Inline-PTX L2 hints apply to aligned packets of 16, 8 and
             # 4 bytes (32 under ``cute_wide_packet_hints``).
             cache_policy = CachePolicy.tunable(policy)
+        # A 2-byte element load cannot carry the hint itself: the passes that
+        # merge such loads into packets read it here.
+        record_element_packet_policy(
+            state.device_function.cute_state.element_packet_policies,
+            site.tensor_name,
+            tensor.dtype,
+            cache_policy,
+        )
     eviction_suffix = cache_policy.suffix
     element_hints = state.device_function.cute_state.element_load_hints
     if explicit_policy is not None:
@@ -7857,7 +9687,7 @@ def _(state: CodegenState) -> object:
             site.tensor_name,
             site.index_exprs,
             site.mask_expr,
-            extra_mask is not None,
+            extra_mask,
             eviction_suffix,
         )
     load_expr: str | None = None
@@ -7922,7 +9752,11 @@ def _(state: CodegenState) -> object:
                     strategy, site.mask_expr, _cute_active_mask_var(state, vec_block_id)
                 )
                 or _cute_looped_unroll_uniform_definitions(
-                    state, strategy, site.index_exprs, site.mask_expr
+                    state,
+                    strategy,
+                    site.index_exprs,
+                    site.mask_expr,
+                    lane_axis_pos=vec_ctx.lane_axis_pos,
                 )
                 is not None
             )
@@ -7946,7 +9780,11 @@ def _(state: CodegenState) -> object:
                 branch_vec_candidate = (vec_block_id, vec_width)
             vec_ctx = None
     if vec_ctx is not None:
-        vec_width, vec_block_id, vec_mode, flat_rows = vec_ctx
+        vec_width = vec_ctx.vec_width
+        vec_block_id = vec_ctx.block_id
+        vec_mode = vec_ctx.mode
+        flat_rows = vec_ctx.flat_rows
+        rolled_lane_axis_pos = vec_ctx.lane_axis_pos
         from ..reduction_strategy import LoopedReductionStrategy
         from ..reduction_strategy import PersistentReductionStrategy
 
@@ -7960,7 +9798,7 @@ def _(state: CodegenState) -> object:
                 strategy,
                 (LoopedReductionStrategy, PersistentReductionStrategy),
             )
-            load_expr = _cute_register_unroll_vec_hoist(
+            hoisted = _cute_register_unroll_vec_hoist(
                 state,
                 strategy,
                 tensor,
@@ -7969,18 +9807,32 @@ def _(state: CodegenState) -> object:
                 vec_width,
                 mask_expr=site.mask_expr,
                 eviction_suffix=eviction_suffix,
+                lane_axis_pos=rolled_lane_axis_pos,
             )
+            load_expr = None if hoisted is None else hoisted[0]
             # A persistent vec wrapper cannot hoist an address component
             # produced by its own root body. ``None`` keeps that site scalar
             # until the late branch-local vectorizer can place it legally.
             if (
-                load_expr is None
+                hoisted is None
                 and isinstance(strategy, PersistentReductionStrategy)
                 and _persistent_vec_is_exact_aligned(
                     state, strategy, site.index_exprs, tensor, vec_width
                 )
             ):
                 branch_vec_candidate = (vec_block_id, vec_width)
+            elif hoisted is not None and _cute_reduction_packet_fill_is_dead(
+                state, strategy, tensor, subscript, site.mask_expr, extra_mask
+            ):
+                # Every consumer masks the lanes the packet's guard turns
+                # off: the packet lane is the load's whole value, and the
+                # packet one whose masked-off lanes hold the anchor's bytes
+                # (whatever the extract's form: a carrier lane, or a byte
+                # shifted out of a packed integer).
+                value_expr = expr_from_string(hoisted[0])
+                state.device_function.cute_state.lanes.unselected_packets.add(
+                    hoisted[1]
+                )
         else:
             assert vec_mode == "tile_unroll"
             # Same hoist protocol as ``LoopedReductionStrategy``'s
@@ -8044,28 +9896,17 @@ def _(state: CodegenState) -> object:
             fill_is_dead = site.mask_expr is not None and load_fill_is_dead(
                 state.fx_node
             )
-            # Under ``cute_guarded_lanes`` a packet whose fill is observed (a
-            # padding ``extra_mask``, a gathered coordinate) loads
-            # predicated: its mask is uniform across the lanes of the packet
-            # (the tile's extent, its start and the per-thread span are
-            # multiples of V, ``_cute_vector_load_ctx``; every other term was
-            # proven uniform above), so the packet guard is each lane's mask
-            # and the zeros the predicated load leaves are the lanes' fill
-            # (+0.0 and integer 0 are all-zero bits).  The lanes then take no
-            # select, which is what lets the arithmetic that consumes them
-            # fuse its half-precision widening.  The byte dtypes load packed
-            # integers and keep the anchored form, and so does fp16, whose
-            # select-free lanes ptxas widens from the wrong half of the
-            # loaded word (``PREDICATED_LANE_DTYPES``).  So does a load that
-            # feeds a sort or a top-k, whose lowering takes the load's
-            # masked value as recorded below (``CuteSortableLoad``), which
-            # the whole-value return would skip.
+            # A packet whose fill is observed loads predicated where
+            # ``_cute_tile_packet_loads_predicated`` says so: its mask is
+            # uniform across the lanes of the packet (the tile's extent, its
+            # start and the per-thread span are multiples of V,
+            # ``_cute_vector_load_ctx``; every other term was proven uniform
+            # above), so the packet guard is each lane's mask and the zeros
+            # the predicated load leaves are the lanes' fill (+0.0 and
+            # integer 0 are all-zero bits).
             predicated = (
-                state.config.config.get("cute_guarded_lanes") is True
-                and site.mask_expr is not None
-                and not fill_is_dead
-                and tensor.dtype in PREDICATED_LANE_DTYPES
-                and not _cute_load_feeds_sort_or_scan(state.fx_node)
+                site.mask_expr is not None
+                and _cute_tile_packet_loads_predicated(state, tensor, vec_width)
             )
             # The packet lane replaces the whole masked value.
             whole_value = fill_is_dead or predicated

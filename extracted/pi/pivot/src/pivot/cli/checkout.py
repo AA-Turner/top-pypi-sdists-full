@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 import click
 import lmdb
 
-from pivot import config, exceptions, project, registry, types
+from pivot import config, display, exceptions, project, registry, types
 from pivot.cli import completion
 from pivot.cli import decorators as cli_decorators
 from pivot.cli import helpers as cli_helpers
@@ -21,7 +21,7 @@ from pivot.storage import cache, listing, lock, ownership, state, track
 from pivot.types import HashInfo, is_dir_hash
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Iterable, Mapping
 
 
 RestoreResult = Literal["restored", "skipped", "missing"]
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 @contextlib.contextmanager
 def _open_hash_cache_for_checkout(
     state_dir: pathlib.Path | None,
-) -> Iterator[state.StateDB | None]:
+) -> Generator[state.StateDB | None]:
     """Yield the optional checkout hash cache without preventing a restore.
 
     Checkout worked before file-hash caching, so a damaged or otherwise inaccessible database
@@ -150,22 +150,37 @@ def _tracked_expected(data_path: str, pvt_data: track.PvtData, cache_dir: pathli
     return Expected(output_hash, read_members)
 
 
-def _on_disk_matches_expected(
+_DIFFERENT_CONTENT = "with different content"
+
+
+def _on_disk_difference(
     path: pathlib.Path,
     expected_hash: HashInfo,
     cache_dir: pathlib.Path,
     state_db: state.StateDB | None,
     pending: list[tuple[pathlib.Path, os.stat_result, str]],
-) -> bool:
-    if is_dir_hash(expected_hash):
+) -> str | None:
+    """How the entry at ``path`` differs from ``expected_hash``, as the refusal to overwrite it
+    names it, or None when it matches. A single file whose bytes match and whose executable bit
+    does not (``types.bits_agree``: a record written before Pivot recorded the bit, ``isexec``
+    None, compares by its bytes alone) is named by its bit."""
+    if "nfiles" in expected_hash:
         if not path.is_dir():
-            return False
+            return _DIFFERENT_CONTENT
         actual = cache.hash_directory(path, state_db, cache_dir=cache_dir, pending=pending)
-        return actual["record"]["hash"] == expected_hash["hash"]
+        return None if actual["record"]["hash"] == expected_hash["hash"] else _DIFFERENT_CONTENT
     if not path.is_file():
-        return False
-    actual_hash, _ = cache.hash_file(path, state_db, pending=pending)
-    return actual_hash == expected_hash["hash"]
+        return _DIFFERENT_CONTENT
+    actual_file = cache.hash_file_record(path, state_db, pending=pending)
+    if actual_file["hash"] != expected_hash["hash"]:
+        return _DIFFERENT_CONTENT
+    if types.bits_agree(expected_hash["isexec"], actual_file["isexec"]):
+        return None
+    return (
+        "with the recorded content but "
+        + ("without" if expected_hash["isexec"] else "with")
+        + " the executable bit"
+    )
 
 
 def _stage_claims_readers(
@@ -248,7 +263,7 @@ def _restore_targets(
         project.get_project_root(), (target["replacement"] for target in targets.values())
     )
     if refusal is not None:
-        raise click.ClickException(str(refusal))
+        raise click.ClickException(display.text_of(refusal))
     return targets
 
 
@@ -256,7 +271,7 @@ def _refuse(targets: Iterable[ownership.ForcedRestore]) -> None:
     """Fail, naming every refused target, if restoring these would remove a user's file."""
     refusal = ownership.forced_restore_refusal(project.get_project_root(), targets)
     if refusal is not None:
-        raise click.ClickException(str(refusal))
+        raise click.ClickException(display.text_of(refusal))
 
 
 def _refuse_swap(target: ownership.ForcedRestore, entry: pathlib.Path) -> None:
@@ -346,7 +361,7 @@ def _restore_path_locked(
         except exceptions.ListingMissingError:
             return RestoreOutcome("missing", path.name, missing_files=total)
         except exceptions.CorruptListingError as e:
-            logger.warning("Cannot restore %s: %s. %s", path, e, e.REMEDY)
+            logger.warning("Cannot restore %s: %s", path, e.with_remedy())
             return RestoreOutcome("missing", path.name, missing_files=total)
         # The ownership checks read the restored directory's files from the listing just read
         target = target.copy()
@@ -356,14 +371,12 @@ def _restore_path_locked(
             case CheckoutBehavior.ERROR:
                 read = list[tuple[pathlib.Path, os.stat_result, str]]()
                 with _open_hash_cache_for_checkout(hash_state_dir) as state_db:
-                    matches = _on_disk_matches_expected(
-                        path, output_hash, cache_dir, state_db, read
-                    )
+                    difference = _on_disk_difference(path, output_hash, cache_dir, state_db, read)
                 record(read)
-                if matches:
+                if difference is None:
                     return RestoreOutcome("skipped", path.name, skipped_files=total)
                 raise click.ClickException(
-                    f"'{path.name}' already exists with different content. "
+                    f"'{path.name}' already exists {difference}. "
                     + "Use --force to overwrite or --only-missing to skip existing files."
                 )
             case CheckoutBehavior.SKIP_EXISTING:
@@ -488,7 +501,7 @@ async def _checkout_files_async(
             immediate_errors.append(e)
         except exceptions.OutputOwnershipError as e:
             # A swap's refusal (_refuse_swap), reported with the other immediate failures
-            immediate_errors.append(click.ClickException(str(e)))
+            immediate_errors.append(click.ClickException(display.text_of(e)))
 
     # Anything else a restore raises leaves as an exception group, which the command's error
     # handler words (cli/decorators.py).
@@ -498,8 +511,8 @@ async def _checkout_files_async(
 
     # Re-raise immediate failures (all of them, aggregated)
     if immediate_errors:
-        msgs = [str(e.message) for e in immediate_errors]
-        raise click.ClickException("\n".join(msgs))
+        msgs = [e.message for e in immediate_errors]
+        raise click.ClickException(display.join("\n", msgs))
 
     return outcomes
 
@@ -721,7 +734,7 @@ def _print_summary(outcomes: list[RestoreOutcome], quiet: bool) -> bool:
             click.echo("")  # Add blank line after success summary
         click.echo(f"Missing {missing} file(s) from:")
         for name in failures[:15]:
-            click.echo(f"  {name}")
+            click.echo(f"  {display.escape_control(name)}")
         if len(failures) > 15:
             click.echo(f"  ... and {len(failures) - 15} more")
         click.echo("")

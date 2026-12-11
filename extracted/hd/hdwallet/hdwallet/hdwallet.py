@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -34,7 +34,7 @@ from .keys import (
     deserialize, is_valid_key
 )
 from .exceptions import (
-    Error, NetworkError, AddressError, CryptocurrencyError, XPrivateKeyError, PrivateKeyError
+    Error, NetworkError, AddressError, CryptocurrencyError, XPrivateKeyError, XPublicKeyError, PrivateKeyError
 )
 from .utils import (
     get_bytes, exclude_keys
@@ -76,7 +76,6 @@ class HDWallet:
 
     _public_key_type: Optional[str] = None  # "uncompressed" or "compressed"
     _cardano_type: Optional[str] = None
-    _use_default_path: bool = True
     # Monero entropy
     _checksum: bool = True
     _kwargs: Any
@@ -244,8 +243,6 @@ class HDWallet:
 
         self._language = kwargs.get("language", "english")
         self._passphrase = kwargs.get("passphrase", None)
-        self._use_default_path = kwargs.get("use_default_path", False)
-        # self._cryptocurrency.get_default_path(network=self._network.name())
         self._kwargs = {
             "staking_public_key": kwargs.get("staking_public_key", None),
             "payment_id": kwargs.get("payment_id", None)
@@ -543,7 +540,7 @@ class HDWallet:
             )
 
         if not is_valid_key(key=xpublic_key, encoded=encoded):
-            raise XPrivateKeyError("Invalid xpublic key data")
+            raise XPublicKeyError("Invalid xpublic key data")
 
         version, depth, parent_fingerprint, index, chain_code, key = deserialize(
             key=xpublic_key, encoded=encoded
@@ -1463,11 +1460,11 @@ class HDWallet:
                     "staking_public_key", self._kwargs.get("staking_public_key")
                 )
             )
-        elif self._hd.name() in "Electrum-V1":
+        elif self._hd.name() == "Electrum-V1":
             return self._hd.address(
                 public_key_address_prefix=self._network.PUBLIC_KEY_ADDRESS_PREFIX
             )
-        elif self._hd.name() in "Electrum-V2":
+        elif self._hd.name() == "Electrum-V2":
             return self._hd.address(
                 public_key_address_prefix=self._network.PUBLIC_KEY_ADDRESS_PREFIX,
                 hrp=self._network.HRP,
@@ -1486,13 +1483,27 @@ class HDWallet:
                 )
         else:
             if self._cryptocurrency.NAME in ["Bitcoin-Cash", "Bitcoin-Cash-SLP", "eCash"]:
+                address_type: str = kwargs.get("address_type", self._address_type)
+                if address_type not in self._cryptocurrency.ADDRESS_TYPES.get_address_types():
+                    raise AddressError(
+                        f"Wrong {self._cryptocurrency.NAME} address type",
+                        expected=self._cryptocurrency.ADDRESS_TYPES.get_address_types(),
+                        got=address_type
+                    )
+                if address_type == "token" and address != "BitcoinCash":
+                    raise AddressError(
+                        "Token-aware addresses are only available as CashAddr", expected=["BitcoinCash"], got=address
+                    )
+                # CashAddr addresses use CashAddr version bytes (STD or TOKEN), never the legacy Base58 prefixes
+                if address == "BitcoinCash" and address_type != "token":
+                    address_type = "std"
                 return ADDRESSES.address(name=address).encode(
                     public_key=self.public_key(),
                     public_key_address_prefix=getattr(
-                        self._network, f"{kwargs.get('address_type', self._address_type).upper()}_PUBLIC_KEY_ADDRESS_PREFIX"
+                        self._network, f"{address_type.upper()}_PUBLIC_KEY_ADDRESS_PREFIX"
                     ),
                     script_address_prefix=getattr(
-                        self._network, f"{kwargs.get('address_type', self._address_type).upper()}_SCRIPT_ADDRESS_PREFIX"
+                        self._network, f"{address_type.upper()}_SCRIPT_ADDRESS_PREFIX"
                     ),
                     network_type=self._network.NAME,
                     public_key_type=self.public_key_type(),
@@ -1510,7 +1521,9 @@ class HDWallet:
                 ),
                 address_prefix=kwargs.get(
                     "address_prefix", self._address_prefix  # Tezos
-                )
+                ),
+                wallet_version=kwargs.get("wallet_version"),  # The-Open-Network
+                bounceable=kwargs.get("bounceable")  # The-Open-Network
             )
 
     def dump(self, exclude: Optional[set] = None) -> dict:
@@ -1598,7 +1611,7 @@ class HDWallet:
 
             if (
                 self._cryptocurrency.ADDRESSES.length() > 1 or
-                self._cryptocurrency.NAME in ["Tezos"]
+                self._cryptocurrency.NAME in ["Tezos", "The-Open-Network"]
             ):
                 addresses: dict = { }
                 if self._cryptocurrency.NAME == "Avalanche":
@@ -1615,16 +1628,10 @@ class HDWallet:
                 elif self._cryptocurrency.NAME in ["Bitcoin-Cash", "Bitcoin-Cash-SLP", "eCash"]:
                     for address_type in self._cryptocurrency.ADDRESS_TYPES.get_address_types():
                         for address in self._cryptocurrency.ADDRESSES.get_addresses():
-                            addresses[f"{address_type}-{address.lower()}"] = ADDRESSES.address(name=address).encode(
-                                public_key=self.public_key(),
-                                public_key_address_prefix=getattr(
-                                    self._network, f"{address_type.upper()}_PUBLIC_KEY_ADDRESS_PREFIX"
-                                ),
-                                script_address_prefix=getattr(
-                                    self._network, f"{address_type.upper()}_SCRIPT_ADDRESS_PREFIX"
-                                ),
-                                public_key_type=self.public_key_type(),
-                                hrp=self._network.HRP
+                            if address_type == "token" and address != "BitcoinCash":
+                                continue  # Token-aware addresses are only available as CashAddr
+                            addresses[f"{address_type}-{address.lower()}"] = self.address(
+                                address=address, address_type=address_type
                             )
                 elif self._cryptocurrency.NAME == "Tezos":
                     addresses[self._cryptocurrency.ADDRESS_PREFIXES.TZ1] = self.address(
@@ -1636,6 +1643,9 @@ class HDWallet:
                     addresses[self._cryptocurrency.ADDRESS_PREFIXES.TZ3] = self.address(
                         address_prefix=self._cryptocurrency.ADDRESS_PREFIXES.TZ3
                     )
+                elif self._cryptocurrency.NAME == "The-Open-Network":
+                    for wallet_version in ["v4r2", "v5r1"]:
+                        addresses[wallet_version] = self.address(wallet_version=wallet_version)
                 elif self._hd.name() == "BIP44":
                     derivation["address"] = self.address(address="P2PKH")
                 elif self._hd.name() == "BIP49":

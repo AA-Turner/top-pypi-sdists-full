@@ -2,6 +2,7 @@
 [server].token in config to require an X-Taskuary-Token header (for LAN/self-hosting).
 """
 import asyncio, collections, contextlib, contextvars, copy, functools, json, re, secrets, sys, threading, time, weakref
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from .card import waiting_row
 import requests
 from starlette.concurrency import run_in_threadpool
@@ -14,7 +15,7 @@ from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import kinds as task_kinds
+from . import kinds as task_kinds, turnend
 from . import buttons, config, failures, keptlists, spawn, words
 from . import mailfiles
 from .mailfiles import att_row as _att_row, att_type as _att_type, attachment_path as _attachment_path, served_type
@@ -34,7 +35,7 @@ from . import policy as policy_engine
 from . import reshape
 from . import terminal as hub_term
 from .wrapup import PAUSE_MARKER, REPORTS, pause_note, reply_target, wrap as end_task
-from . import aisetup, assistant, demo, deps, learning, memory, operations, outbound, skills, rank, responder, signatures, waitroom
+from . import aisetup, assistant, demo, deps, learning, memory, operations, outbound, skills, rank, signatures, waitroom
 from . import live as live_bus
 from . import processing_all
 from . import shipped
@@ -48,6 +49,8 @@ cfg = config.load()
 from . import backups, __version__
 if not demo.enabled() and not frozen.enabled(): backups.before_open(config.db_path(), __version__)       # the schema changes on an upgrade: a copy to go back to first
 store = SQLiteStore(config.db_path())
+# ...and the app's own start - never any other process that opens the file (a `taskuary` command an agent runs): a thread of an older app waits nowhere
+from . import cardrow; cardrow.boot(store)
 if capture.enabled(): capture.install(store)      # ...and a captured run sends no write from its first import on (capture.py)
 # the coding agent's row, in the CONFIG before the loop below copies it into the database
 try:
@@ -123,7 +126,7 @@ def prime_adapters():
 
 
 def _harness_ready(name: str):
-    "A CLI installed or updated (cliinstall.ON_DONE): the AI cards' tasks that waited on it start now (harness.ready_again)."
+    "A CLI installed or updated (cliinstall.ON_DONE): the starts queued on it are due now (harness.ready_again)."
     from . import harness
     harness.ready_again(store, name)
 from . import cliinstall as _cliinstall
@@ -143,13 +146,24 @@ def _warm_reads():
     def read(name, f):
         try: f()
         except Exception as e: logger.debug(f'warm reads: {name} not made ahead - {e}')
-    rail = threading.Thread(target=read, args=('rail', lambda: (_walk_settled(), _pile_payload())), daemon=True, name='warm-rail')
+    # ...and the task Next will bring, which the page reads ahead as it draws the rail (taskDetail.prefetchTask): its first open built the
+    # process's own reads - the code it loads, the names every sender goes by, the banner count - inside his request (a replay of real
+    # tasks, 2026-12-09: 2.6-4.9 s on the start's first open, 0.2-0.4 s on the same read after)
+    def rail_then_next():
+        _walk_settled(); p = _pile_payload(force=True) or {}
+        b = str((p.get('walk') or {}).get('below') or '')
+        b = b[5:].split(',')[0] if b.startswith('fyis:') else b          # ...a batch of FYIs by its first row, as the page marks it (nextMarkerKey)
+        if tid := next((i.get('tid') for i in p.get('items') or [] if b and i.get('key') == b), None): _open_read(tid)
+    rail = threading.Thread(target=read, args=('rail', rail_then_next), daemon=True, name='warm-rail')
     rail.start()
     # ...and npm's global list, the CLI cards' connector line (the real-data walk, 2026-12-08: Connections' AI CLIs came 19 s after the page,
     # behind a first `npm ls -g` in its request)
-    from . import acpadapter
+    # ...and what a task's open reads of the whole mailbox, kept from then on and grown by each arrival: who is who by name, and the openings
+    # a stamped lead is counted in (the frozen copy, 2026-12-09: the first open after a start built both, 1.6-3.7 s)
+    from . import acpadapter, general, ingest
     for name, f in (('setup', lambda: setup_mod.page(store)), ('first run', lambda: firstrun.state(store)), ('agents', agents),
-                    ('npm', acpadapter.installed)): read(name, f)
+                    ('npm', acpadapter.installed), ('names', lambda: ingest.known_names(store)), ('leads', lambda: general.warm_heads(store))):
+        read(name, f)
     rail.join()
 
 
@@ -161,6 +175,11 @@ def _new_walk():
         # before i start anything and if something is, it should be the first one") - kept up (633ee4cb9), the row he was last on stood
         # ringed on the rail under the day's opener. A card that waits still waits on its task (locked rule 7); Walk starts at the top
         if retire_dock(store, ACTOR) is not None: _f.reset_walk(store)
+        # ...and a chat nobody spoke in is kept, its table put down all the same (the frozen-copy start, 2026-12-09: the row last on screen came
+        # back up under the opener, and the start's first read of it waited out the whole first rail before Back and Next stood)
+        else:
+            from . import railwalk
+            railwalk.reset(store)
     except Exception as e: logger.warning(f'assistant dock retire failed: {e}')
     finally: _WALK_READY.set()
 
@@ -279,14 +298,22 @@ async def _lifespan(_app):
     # No interactive or headless worker survives into this process. Repair any persisted
     # in-progress/running flags before the Board and funnel get their first read.
     hub_term.recover_after_restart(store)
+    try: from . import verdicts as _verdicts; _verdicts.resume_queued(store)      # ...and a press queued behind a turn the restart ended runs now (locked rule 7)
+    except Exception as e: logger.warning(f'queued presses not resumed: {e}')
     # ...and a command his press started that ran on through the restart is followed again to its end - or settled, ended meanwhile (serve.resume)
     from . import serve as _serve
     try: _serve.resume(store)
     except Exception as e: logger.warning(f'commands his press started were not followed again: {e}')
+    # ...and a stop a close owed when the app went down - quit between Done and the stop behind it - is finished (concierge.stops_owed)
+    try: from . import concierge as _concierge; _concierge.stops_owed(store)
+    except Exception as e: logger.warning(f'stops owed at the quit were not finished: {e}')
     # ...and a chat turn the restart cut keeps what it said, with a line that it was cut (general.keep_cut_turns)
     from . import general as _general
     try: _general.keep_cut_turns(store)
     except Exception as e: logger.warning(f'turns cut by the restart not kept: {e}')
+    # ...and a start the restart cut before its turn began reads over on its row (turnend.unowned): nothing is started because of it
+    try: turnend.unowned(store)
+    except Exception as e: logger.warning(f'starts cut by the restart not ended: {e}')
     # ...and a routine's run of steps it cut says so on its task (flow.keep_cut_runs) - never walked again by itself
     from . import flow as _flow
     try: _flow.keep_cut_runs(store)
@@ -303,7 +330,7 @@ async def _lifespan(_app):
     # window's path, each close can take seconds
     if not cap: threading.Thread(target=close_orphan_browsers, daemon=True, name='browser-orphans').start()
     from . import sandboxsetup
-    try: cap or sandboxsetup.build(store)           # ...the wall's missing ACEs on his folders, in the background at low priority
+    try: cap or (sandboxsetup.build(store), sandboxsetup.ahead())   # ...the wall's missing ACEs on his folders, and his settings in the agents' home: in the background
     except Exception as e: logger.warning(f'the wall was not checked at launch: {e}')
     # ...and a batch whose close waited on a turn the restart ended (batch.TAG) closes now, its report from the saved transcript
     from . import batch as _batch
@@ -384,6 +411,7 @@ async def _lifespan(_app):
     msauth.on_rotate = lambda cid, rt: store.save_connector({'ConnectorId': cid, 'Secret': rt}, 'msauth')   # a rotated Microsoft refresh token outlives a restart
     from . import chatgptauth
     chatgptauth.on_rotate = lambda cid, rt: store.save_connector({'ConnectorId': cid, 'Secret': rt}, 'chatgptauth')   # ...and a ChatGPT one
+    chatgptauth.on_mint = keptlists.soon   # ...and a call that renewed it: the plan's model list, which never renews it itself, is read behind it
     from . import sharing   # imported here, before the first request: imported on the start's own thread it raced the first requests (a card's Enable read back Off)
     if not cap: threading.Thread(target=share_start, name='taskuary-share-start', daemon=True).start()   # links on: their own port
     from . import awake
@@ -421,11 +449,33 @@ class _EncodedRoute(APIRoute):
         # ...a route that names its own answer (an HTML page, a status) keeps it as FastAPI makes it
         if not asyncio.iscoroutinefunction(endpoint) and isinstance(kw.get('response_class'), DefaultPlaceholder) and kw.get('status_code') is None:
             f = endpoint
-            @functools.wraps(f)
-            def endpoint(*a, **k):
+            def answer(*a, **k):
                 with request_reads(): out = f(*a, **k)          # ...each fact read once while the answer writes nothing (store._REQ)
                 return out if isinstance(out, Response) else _encoded(out)
+            endpoint = functools.wraps(f)(answer)
+            # ...AND AN AGENT'S OWN CALL NEVER TAKES A THREAD THE PAGE READS BY (the walk of 2026-12-10: reads slow with no cause logged):
+            # its write may wait at a card for his press, days (agenttools.in_line, wait_for) - parked where every held call is
+            if not {'GET', 'HEAD'} & set(kw.get('methods') or ['GET']):
+                @functools.wraps(f)
+                async def endpoint(**k):
+                    if _SESSION_ASKS.get(): return await asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, functools.partial(answer, **k)))
+                    return await run_in_threadpool(answer, **k)
         super().__init__(path, endpoint, **kw)
+
+
+_SESSION_ASKS = contextvars.ContextVar('taskuary_session_asks', default=False)      # is this request an agent's or a stranger's session's (token_gate)
+
+def _crashed(request, e) -> JSONResponse:
+    # WHAT BROKE, IN THE PAGE. The trace goes to taskuary.log as it always has, but the browser
+    # got a bare 500 with no body - so the Timeline sat on "Loading timeline" for ever and the
+    # assistant said "Request failed with status code 500" and nothing else, on a machine whose
+    # owner had no reason to know a log file existed (the owner, 2026-09-22: "it's not showing
+    # the error anywhere"). One line of it here, and where the rest of it is.
+    logger.opt(exception=e).error(f'{request.method} {request.url.path} crashed')
+    from . import logs
+    return JSONResponse({'detail': f'{type(e).__name__}: {str(e)[:300] or "no message"}',
+                         'where': f'{request.method} {request.url.path}',
+                         'log': logs.where(), 'code': 'crashed'}, status_code=500)
 
 
 app = FastAPI(title='Taskuary', docs_url='/api/docs', lifespan=_lifespan)
@@ -459,8 +509,8 @@ async def owner_presence(request: Request, call_next):
     pressed = request.method != 'GET' and p.startswith('/api') and p not in PRESENCE_SKIP and resp.status_code < 400
     if pressed and guard.scope_of(cfg['server'], request.headers) == guard.OWNER:
         from . import welcome
-        # never waits: not on the thread pool (to_thread hung under a patched threading.Thread), nor on store.lock while a sync
-        # holds it - kept in memory, written when the lock is free (welcome.pressed)
+        # never waits: not on the thread pool (to_thread hung under a patched threading.Thread), nor on store.lock - kept in memory,
+        # written by the next tick (welcome.pressed)
         try: welcome.pressed(store)
         except Exception as e: logger.debug(f'presence not kept - {e}')
     return resp
@@ -474,13 +524,17 @@ WATCH_ENDS = re.compile(r'^/api/(?:tasks/(?P<tid>\d+)(?:/(?:remind|dispatch|code
 
 def _end_watch(m) -> None:
     from . import watch
-    tid = m['tid'] or (m['rid'] and (store.get_review(int(m['rid'])) or {}).get('TaskId')) or (m['mid'] and (store.get_message(int(m['mid'])) or {}).get('TaskId'))
-    if tid: watch.stop(store, int(tid), ACTOR)
+    # ...the task a card or a mail is on, read with it in one statement - its watch is all that is asked of it
+    if m['tid']: t = store.get_task(int(m['tid']))
+    elif m['rid']: t = store._one('SELECT t.* FROM review r JOIN task t ON t.TaskId=r.TaskId WHERE r.ReviewId=?', (int(m['rid']),))
+    else: t = m['mid'] and store._one('SELECT t.* FROM message g JOIN task t ON t.TaskId=g.TaskId WHERE g.MessageId=?', (int(m['mid']),))
+    if t: watch.stop(store, int(t['TaskId']), ACTOR, t)
 
 @app.middleware('http')
 async def watch_ends(request: Request, call_next):
     resp = await call_next(request)
-    if request.method != 'GET' and resp.status_code < 400 and (m := WATCH_ENDS.match(request.url.path)) \
+    # ...once the move has ended: a press answered `working` (decide) ends it as its act ends
+    if request.method != 'GET' and resp.status_code < 400 and 'preference-applied' not in resp.headers and (m := WATCH_ENDS.match(request.url.path)) \
             and guard.scope_of(cfg['server'], request.headers) == guard.OWNER:
         # ...on anyio's own workers: asyncio.to_thread makes a threading.Thread, which a test patching it would hold forever
         try: await run_in_threadpool(_end_watch, m)
@@ -496,18 +550,9 @@ async def request_log(request: Request, call_next):
         # what this request spent queued on store.lock, as against running - the context rides into the thread pool with it
         with store_mod.lock_wait_meter() as waited: resp = await call_next(request)
     except Exception as e:
-        # WHAT BROKE, IN THE PAGE. The trace goes to taskuary.log as it always has, but the browser
-        # got a bare 500 with no body - so the Timeline sat on "Loading timeline" for ever and the
-        # assistant said "Request failed with status code 500" and nothing else, on a machine whose
-        # owner had no reason to know a log file existed (the owner, 2026-09-22: "it's not showing
-        # the error anywhere"). One line of it here, and where the rest of it is.
-        logger.exception(f'{request.method} {request.url.path} crashed')
         slowwhere.end(watch)
-        if not request.url.path.startswith('/api'): raise
-        from . import logs
-        return JSONResponse({'detail': f'{type(e).__name__}: {str(e)[:300] or "no message"}',
-                             'where': f'{request.method} {request.url.path}',
-                             'log': logs.where(), 'code': 'crashed'}, status_code=500)
+        if not request.url.path.startswith('/api'): logger.exception(f'{request.method} {request.url.path} crashed'); raise
+        return _crashed(request, e)
     # ...except a status poll that answered: the page asks every second or so, and those lines were three
     # quarters of taskuary.log - the 5 MB rotation then kept a day and a half of anything else (P13)
     sat = slowwhere.end(watch)
@@ -533,10 +578,10 @@ async def live_stamp(request: Request, call_next):
     # its tab on every request, so the wake-ups its own presses cause say so, and every answer carries the newest write stamp there was
     # as it began - a read begun then has seen every write stamped up to it, and the page skips a re-read of what it already holds
     tab = request.headers.get('x-taskuary-tab') or ''
-    token = live_bus.TAB.set(tab if _TAB_ID.fullmatch(tab) else None)
+    token, wrote = live_bus.TAB.set(tab if _TAB_ID.fullmatch(tab) else None), live_bus.WROTE.set([])
     seen = live_bus.seq()
     try: resp = await call_next(request)
-    finally: live_bus.TAB.reset(token)
+    finally: live_bus.TAB.reset(token); live_bus.WROTE.reset(wrote)
     if request.url.path.startswith('/api'): resp.headers['X-Taskuary-Seq'] = str(seen)
     return resp
 
@@ -601,7 +646,7 @@ async def token_gate(request: Request, call_next):
     tok = cfg['server'].get('token')
     presented = request.headers.get('X-Taskuary-Token')
     if tok and request.url.path.startswith('/api') and not guard.token_matches(presented, tok, cfg['server'].get('agent_token')) \
-            and guard.stranger_tid(cfg['server'], presented) is None and not (request.method == 'POST' and request.url.path in OWN_STARTS):
+            and not guard.known(cfg['server'], presented) and not (request.method == 'POST' and request.url.path in OWN_STARTS):
         # an <img src> cannot carry a header, so a file READ is the owner's by the cookie his own page was handed (FILE_COOKIE) - never
         # a token in its address, where history, a referer and a log kept it (the red team, 2026-11-24, T8c)
         # ...and an OAuth callback is a redirect from the provider's site: no header can ride on it.
@@ -625,8 +670,9 @@ async def token_gate(request: Request, call_next):
     # a deny list left /api/operations running review.approve for it under a path nobody had named.
     scope = guard.scope_of(cfg['server'], request.headers)
     if scope == guard.AGENT:
-        why = guard.denied(request.method, request.url.path) or guard.unproven(cfg['server'], request.headers, request.method, request.url.path) or await run_in_threadpool(
-            guard.agent_read_denied, cfg['server'], request.headers, request.method, request.url.path, _stranger_file_task, store.get_setting('assistant_dock_task_id'))
+        # ...a read alone asks the store whose it is, and on a thread: the dock's setting was read on the loop for an agent's every call
+        why = guard.denied(request.method, request.url.path) or guard.unproven(cfg['server'], request.headers, request.method, request.url.path) or request.method in guard.READS and await run_in_threadpool(
+            lambda: guard.agent_read_denied(cfg['server'], request.headers, request.method, request.url.path, _stranger_file_task, store.get_setting('assistant_dock_task_id')))
         if why:
             logger.warning(f'agent refused {request.method} {request.url.path} - {why}')
             return JSONResponse({'detail': f'agents cannot do this: {why}. Ask the owner - it is '
@@ -640,7 +686,9 @@ async def token_gate(request: Request, call_next):
         if why:
             logger.warning(f'stranger session on task {tid} refused {request.method} {request.url.path} - {why}')
             return JSONResponse({'detail': f'agents cannot do this: {why}.'}, status_code=403)
-    resp = await call_next(request)
+    mine = _SESSION_ASKS.set(scope in (guard.AGENT, guard.STRANGER))
+    try: resp = await call_next(request)
+    finally: _SESSION_ASKS.reset(mine)
     # ...AND WHAT A SESSION READS IS SCRUBBED (redact.scrub): an agent's `taskuary --message`, its curl of its own task or a document goes
     # on to its provider - his store and his own page keep every number
     if scope in (guard.AGENT, guard.STRANGER): resp = await _scrubbed(resp)
@@ -657,11 +705,15 @@ async def _scrubbed(resp):
     "A session's answer with its words scrubbed - JSON and text only, whole; a file's bytes and a stream go as they are."
     if not str(resp.headers.get('content-type') or '').split(';')[0].strip().lower() in _WORDS: return resp
     from . import redact
-    body = b''.join([c async for c in resp.body_iterator]).decode('utf-8', 'surrogateescape')
-    # ...JSON by its strings, never its text: `password=` takes to the next space, and across a closing quote it broke the answer
-    try: out = json.dumps(redact.scrub_all(json.loads(body)), ensure_ascii=False, separators=(',', ':')) if 'json' in resp.headers.get('content-type', '') else redact.scrub(body)
-    except ValueError: out = redact.scrub(body)
-    out = out.encode('utf-8', 'surrogateescape')
+    raw, is_json = b''.join([c async for c in resp.body_iterator]), 'json' in resp.headers.get('content-type', '')
+    def scrub():
+        body = raw.decode('utf-8', 'surrogateescape')
+        # ...JSON by its strings, never its text: `password=` takes to the next space, and across a closing quote it broke the answer
+        try: out = json.dumps(redact.scrub_all(json.loads(body)), ensure_ascii=False, separators=(',', ':')) if is_json else redact.scrub(body)
+        except ValueError: out = redact.scrub(body)
+        return out.encode('utf-8', 'surrogateescape')
+    # ...on the tools' threads, never the loop: every answer an agent reads - a long mail, a search - was parsed, scrubbed and written again there
+    out = await asyncio.get_running_loop().run_in_executor(_TOOL_POOL, scrub)
     return Response(out, status_code=resp.status_code, headers={k: v for k, v in resp.headers.items() if k.lower() != 'content-length'},
                     background=getattr(resp, 'background', None))
 
@@ -688,11 +740,15 @@ class TaskBody(BaseModel):
     Assignee: str | None = None; DoneWhen: str | None = None; DueAt: str | None = None; ParentId: int | None = None
     Files: list[str] | None = None   # ...what he attached to the ask (New), beside his words: saved uploads only (prompt_images)
 class ReadAskBody(BaseModel): goal: bool = False
+class FileBody(BaseModel):          # a file that rode on a pushed arrival, in the shape every connector hands one over (channels.arrive)
+    name: str; contentType: str = 'application/octet-stream'; contentBytes: str; isInline: bool = False; size: int | None = None
 class MsgBody(BaseModel):
+    attachments: list[FileBody] = []
     external_id: str | None = None; channel: str = 'api'; subject: str | None = None
     body: str | None = None; from_name: str | None = None; from_email: str | None = None
     conversation_id: str | None = None; sent_at: str | None = None
     source_link: str | None = None; source_name: str | None = None
+    wait: bool = False               # answer with triage's verdict (its status and task), not the moment it is stored
 class TextBody(BaseModel): body: str
 class AssistantSessionBody(BaseModel):
     connector_id: int | None = None; pick: str | None = None; model: str | None = None
@@ -1298,15 +1354,9 @@ def _review_connect(memo: dict, r: dict) -> dict | None:
 
 
 def _review_send_state(memo: dict, r: dict) -> tuple:
-    """(CanSend, SendBlock) for one draft. A message the owner STARTED - one of a task's own emails or chats (slots.py), or
-    + New's Send something - answers nothing, so its channel and recipient are in its envelope, not on a message: read off
-    the message alone it was "nothing arrived to reply to", and the card offered Copy & close instead of Send (2026-10-09)."""
-    try: env = json.loads(r.get('Deliver') or '{}') or {}
-    except (TypeError, ValueError, AttributeError): env = {}
-    if env.get('kind') in outbound.OWN_ROAD: return True, ''
-    # ...and a card that says Connect instead is no Send (the walk, 2026-11-21: "ready to send" over "No mailbox is connected")
-    ok, why = _send_state(memo, r.get('Channel') or env.get('channel'), bool(r.get('MessageId')) or bool(env.get('to')))
-    return (False, fix['says']) if ok and (fix := _review_connect(memo, r)) else (ok, why)
+    "(CanSend, SendBlock) for one draft: capabilities.send_state, the one answer its record reads too."
+    from .capabilities import send_state
+    return send_state(store, r, memo)
 
 
 @app.get('/api/feed')
@@ -1377,8 +1427,7 @@ def processing_item_detail(item_id: str, kind: str = None, id: int = None, view_
 def _queued_info(q):
     """The card's hover text for a held-back dispatch: what it waits for, and why."""
     if not q: return None
-    from . import sandboxsetup
-    from .general import RETRY_TURN
+    from . import general, sandboxsetup
     b = q.get('BehindTaskId')
     return {'behind': task_ref(b) if b else None, 'value': q.get('Value'), 'why': q.get('Why'),
             'behindTitle': (store.get_task(b) or {}).get('Title') if b else None,
@@ -1386,12 +1435,10 @@ def _queued_info(q):
             # the retry budget (PW-085..087): waiting | retrying | failed, how many tries, the last error and the next one
             # ...its last error in his words (say.plain): the raw text stays on the queue row, where the start and its retries read it
             'state': q.get('State') or 'waiting', 'attempts': int(q.get('Attempts') or 0), 'lastError': _sayer().plain(q.get('LastError'), 'start'), 'nextAt': q.get('NextAt'),
-            # a setup error fails every Start the same way, so the card must not offer Start as the fix (blackboard.failed_line)
-            'permanent': q.get('State') == 'failed' and blackboard.is_permanent(q.get('LastError')),
-            # ...a turn Taskuary tries again by itself (general.queue_retry): its failed turn's own line in the chat says it, with Cancel there
-            'retryTurn': q.get('Turn') == RETRY_TURN,
             # ...and every start here waits on Setup's Agent sandbox step while the wall is not up: the page lights the move to that step
-            'setup': sandboxsetup.waits()}
+            'setup': sandboxsetup.waits(),
+            # ...and a start that waits on his AI (its connector, its sign-in, its card): the press that clears it, lit beside its line
+            'fix': general.waits_fix(q)}
 
 
 def _skill_brief(task, books=None):
@@ -1503,15 +1550,14 @@ def create_task(body: TaskBody):
     if 'Files' in fields: fields['Files'] = prompt_images(fields['Files'])
     # A TITLE IS A LINE, NOT THE ASK (TQ-1215, the owner: "task name is 300 words. it should be limited"): + New filed its whole request
     # as the title. Cut at a word the way the assistant's own tasks are; the words as typed stay the Summary.
-    # ...and a title that is his words is made by the one road (general.title_of) and marked his, so its agent may name it (take_name)
+    # ...and a title that is his words is made by the one road (general.title_of)
     from . import general
     words = fields.get('Summary') or fields['Title']
     his = general.title_of(fields['Title']) == general.title_of(words)
     if his or len(fields['Title']) > 120:
         fields = {**fields, 'Title': general.title_of(fields['Title']), **({'Summary': words} if len(fields['Title']) > 120 else {})}
     # made by the owner on the page: an ask from the desktop once an agent works it (asks.py)
-    tid = store.create_task({**fields, 'AskedVia': 'desktop', 'OriginBase': 'owner'}, ACTOR)
-    if his: general.own_title(store, tid, words)
+    tid = store.create_task({**fields, 'AskedVia': 'desktop', 'OriginBase': 'owner', 'Goal': fields.get('Summary') or fields['Title']}, ACTOR)      # ...his words as typed are its goal; a title alone is its name (store._goal)
     # ...and a file attached in New is the task's own, in its folder - named under attachments/, its agent's Read was refused (2026-11-17)
     from . import outputs
     outputs.take_in_ask(store, tid, ACTOR)
@@ -2046,7 +2092,7 @@ def _run_kind(op: dict, background: BackgroundTasks):
         except ValueError as e: raise HTTPException(422, str(e))
     if kind in ('task.let_go', 'task.elsewhere'):
         # THE SLIPPED ANSWERS (spec 2026-10-12): each is an outcome. The item is the rail's card (a person's step, or a thread with a follow-up
-        # on it); the person is its `who_email`, the ledger's key. A chase is no answer here: lateness wakes the task's agent (checkback.late),
+        # on it); the person is its `who_email`, the ledger's key. A chase is no answer here: the nudge is the task's agent's card,
         # and the agent raises the nudge as its card (the owner, 2026-11-27: "side model should never work in agent canvas")
         # ...never `assistant` here: imported in this function it is a local name of all of it (the button stress, 2026-11-02)
         from . import funnel, outcomes, rulebook
@@ -2369,10 +2415,6 @@ def worker_answer(task_id: int, body: WorkerAnswerBody):
     from . import general
     try: out = general.to_agent(store, task_id, body.text, ACTOR, frm='owner', request=body.request_id, press=body.press)
     except ValueError as e: raise HTTPException(422, str(e))
-    # ...words that are no answer to its buttons are his next line, on the one road a line takes (general.take_line)
-    if out['state'] == 'line':
-        general.to_agent(store, task_id, body.text, ACTOR, frm='owner', wait=False)
-        return {'delivered': True, 'state': 'line'}
     if not out['delivered']:
         raise HTTPException(409 if out['state'] in ('resolved', 'stale') else 422, f"{out['state']}: {out.get('why') or ''}")
     return out
@@ -2381,7 +2423,7 @@ def worker_answer(task_id: int, body: WorkerAnswerBody):
 @app.post('/api/tasks/{task_id}/worker/answers')
 def worker_answers(task_id: int, body: WorkerAnswersBody):
     """ALL the answers to one ask, together (request_id -> words) - a coding agent's three questions go back as one, the
-    way its form takes them (workerstate.answer_group). "noted" while a held ask still waits on the rest."""
+    way its form takes them (workerstate.answer_group)."""
     if not store.get_task(task_id): raise HTTPException(404, 'task not found')
     from . import workerstate as ws
     try: out = ws.answer_group(store, task_id, body.answers, ACTOR)
@@ -2391,19 +2433,12 @@ def worker_answers(task_id: int, body: WorkerAnswersBody):
     return out
 
 
-@app.post('/api/tasks/{task_id}/worker/release')
-def worker_release(task_id: int):
-    """Answer in the terminal instead: a held ask lets go, and Claude draws its own form in the pane."""
-    from . import workerstate as ws
-    return {'released': ws.release(task_id)}
-
-
 @app.post('/api/tasks/{task_id}/trust')
 def task_trust(task_id: int, scope: str = ''):
     """The owner vouches for everything on this task so far (origin.raise_to). Not on guard.AGENT_WRITES, so a session
     cannot vouch for itself; a stranger who writes afterwards lowers it again. `scope` 'org': for the sender's whole organisation
     (senders.trust_org) - everyone at that domain, by mail or Teams, from now on."""
-    from . import origin, senders, ingest as _ing
+    from . import origin, ingest as _ing
     if not store.get_task(task_id): raise HTTPException(404, 'task not found')
     # ...a press that lifts nothing starts nothing new (pressed twice, or on the phone and the desk) - it hands only what was never given (_trusted_starts)
     lifts = store.task_has_tag(task_id, _ing.HOLD_TAG) or origin.of_task(store, task_id)[0] == 'stranger'
@@ -2411,30 +2446,12 @@ def task_trust(task_id: int, scope: str = ''):
     try: org, others = _vouch(task_id, scope)
     except ValueError as e: raise HTTPException(422, str(e))
     o, why = origin.of_task(store, task_id)
-    # ...A START THAT BREAKS IS KEPT ON THE TASK with its retry (blackboard.record_failure), never a bare 500 under "You trusted the sender"
-    # with nobody at work (2026-11-17)
-    try: started = _trusted_starts(task_id, lifts) if o != 'stranger' else ''
-    except Exception as e:
-        from . import blackboard as bb
-        logger.warning(f'task {task_id}: the start Trust makes failed - {e}'); bb.record_failure(store, task_id, e, 'assistant'); started = None
-    # ...A PRESS NEVER LEAVES NOTHING HAPPENING (the owner, 2026-11-30, locked rule 13): a hold lifted where nothing was held for an agent - a
-    # task only watched - says what the press changed and the way on, in the chat under it, never "You trusted the sender" over silence
-    said = _trust_said(task_id, org or h.get('who')) if lifts and o != 'stranger' and started == '' else ''
+    started, said = _trust_start(task_id, lifts, org or h.get("who"))
     if said:
         from . import general, sessionrecord
         store.add_comment(task_id, sessionrecord.NOTE_ACTOR, general.ASSISTANT_TYPE, said)      # ...Taskuary's note in the chat, never the agent's turn
     return {'origin': o, 'why': why, 'started': started or '', **({'said': said} if said else {}), **({'org': org} if org else {}),
             **({'released': others} if others else {})}
-
-
-def _trust_said(task_id: int, who) -> str:
-    "What a Trust that started no agent changed, and the way on - by the task's state; '' for a closed task."
-    from . import watch
-    t = store.get_task(task_id) or {}
-    if t.get('Status') in watch.CLOSED: return ''
-    whose = f"{who}'s mail" if who else "Their mail"
-    if watch.watching(t): return f"{whose} now reaches agents. This task is watched, so no agent works it - Send to agent, or your words in its box, make it yours and start one."
-    return f"{whose} now reaches agents. Nothing on this task was waiting for one - type in its box to have its agent work it."
 
 
 def _vouch(task_id: int, scope: str = '') -> tuple:
@@ -2446,13 +2463,8 @@ def _vouch(task_id: int, scope: str = '') -> tuple:
     was = origin.held_tasks(store, but=task_id)
     org = senders.trust_org(store, task_id, ACTOR) if scope == 'org' else origin.raise_to(store, task_id, 'trusted', ACTOR)
     others = []
-    for t in origin.released(store, was):
-        # ...each start that breaks is kept on its own task (blackboard.record_failure), never in the way of the one he pressed
-        try: _trusted_starts(t); others.append(t)
-        except Exception as e:
-            from . import blackboard as bb
-            logger.warning(f'task {t}: the start a Trust on {task_id} made failed - {e}'); bb.record_failure(store, t, e, 'assistant')
-    return org, others
+    # ...each start that breaks is kept on its own task (_trust_start), never in the way of the one he pressed
+    return org, [t for t in origin.released(store, was) if _trust_start(t)[0] is not None]
 
 
 @app.get('/api/rulebook')
@@ -2512,19 +2524,39 @@ def source_always(sid: int, body: AlwaysBody, request: Request):
     return {'ok': True}
 
 
+def _trust_start(task_id: int, lifted: bool = True, who=None) -> tuple:
+    """TRUST STARTS THE AGENT OR SAYS WHY (the owner, 2026-11-11; locked rule 13: "A press never leaves nothing happening") - THE ONE ROAD of
+    every Trust press, for the task pressed and each other task the same trust released. -> (how, said): how = 'handed' / 'started' /
+    'already', and `said` is '' - or how = '' with `said` the one line of what the press changed and why no agent runs (someone on it is
+    still untrusted; it is only watched; nothing on it waited), written under his press by the route. A closed task says nothing. A start
+    that breaks is kept on the task with its retry (blackboard.record_failure), never a bare 500 with nobody at work: (None, '').
+    `lifted`: the press lifted a hold - one that lifted nothing and finds nothing unheard starts nothing. `who`: whom the press trusted."""
+    from . import origin, watch
+    try: how = _trusted_starts(task_id, lifted)
+    except Exception as e:
+        from . import blackboard as bb
+        logger.warning(f'task {task_id}: the start Trust makes failed - {e}'); bb.record_failure(store, task_id, e, 'assistant'); return None, ''
+    t = store.get_task(task_id) or {}
+    if how or not lifted or t.get('Status') in watch.CLOSED: return how, ''
+    now = f"{who}'s mail now reaches agents." if who else 'Their mail now reaches agents.'
+    if (o := origin.of_task(store, task_id))[0] == 'stranger':        # ...the press trusted one sender, and another's words still stand on it
+        return '', f"{now} No agent was started: {(origin.hold(store, task_id) or {}).get('line') or o[1]}"
+    if watch.watching(t): return '', f"{now} This task is watched, so no agent works it - Send to agent, or your words in its box, make it yours and start one."
+    return '', f"{now} Nothing on this task was waiting for one - type in its box to have its agent work it."
+
+
 def _trusted_starts(task_id: int, lifted: bool = True) -> str:
-    """TRUST STARTS THE AGENT (the owner, 2026-11-11): the hold is gone, and what waited is worked as on any task. The one question is what its
-    agent was never given (conversation.not_given): that goes to it as a line that joined the thread does (ingest.thread_moved: one turn for all
-    of it - a live session's next, an idle one woken, a worked conversation carried on); a task no agent worked yet starts its own. Whether a
-    session exists answers nothing (the owner's live app, 2026-11-23: a reopened task's press opened its old conversation without a turn).
-    `lifted`: the press lifted a hold - one that lifted nothing and finds nothing unheard starts nothing. -> 'handed' / 'started' / 'already' / ''."""
-    from . import chatlog, general, ingest as _ing
+    """What waited behind the hold is worked as on any task. The one question is what its agent was never given (conversation.not_given): that
+    goes to it as a line that joined the thread does (ingest.thread_moved: one turn for all of it - a live session's next, an idle one woken, a
+    worked conversation carried on); a task no agent worked yet starts its own. Whether a session exists answers nothing (the owner's live app,
+    2026-11-23: a reopened task's press opened its old conversation without a turn). -> 'handed' / 'started' / 'already' / ''."""
+    from . import general, ingest as _ing, origin, watch
+    if origin.of_task(store, task_id)[0] == 'stranger': return ''       # ...still held: nothing of it reaches an agent (origin.hold)
     t = store.get_task(task_id) or {}
     if store.task_has_tag(task_id, _ing.HOLD_TAG): store.tag_task(task_id, _ing.HOLD_TAG, on=False, actor=ACTOR)
     if t.get('Status') in ('done', 'dropped'): return ''
     # ...AND HIS TRUST ON A WATCHED TASK IS HIS ASK TO WORK IT (the owner, 2026-11-30: "yes trust should start the agent"): out of Watching, made
     # a task its general agent works - as his words there make it (general.take_line) - and started below on what was held
-    from . import watch
     if lifted and watch.watching(t):
         watch.stop(store, task_id, 'owner')
         if not general.handles(t) and str(t.get('Kind') or '') != 'coding':
@@ -2534,19 +2566,18 @@ def _trusted_starts(task_id: int, lifted: bool = True) -> str:
     # 2026-11-13: a chat question from a sender not yet vouched for made a reply task, his Trust lifted the hold and started nobody -
     # the reply stood owed in an empty box with nothing at work): the start the hold refused is the one Trust makes
     if t.get('Kind') not in _ing.task_kinds.AGENT:
-        rv = store.pending_review(task_id)
-        return 'started' if lifted and rv and rv.get('Kind') in ('draft', 'draft_reply') and _ing.reply_to_agent(store, task_id, rv['ReviewId']) else ''
+        return 'started' if lifted and store.task_has_tag(task_id, _ing.REPLY_TAG) and _ing.reply_to_agent(store, task_id) else ''
     # ...a hand-over already on its way (a second press, the phone and the desk) is that press's: the same mail is not handed twice
-    if general.starting(task_id) or _ing._TYPING.get(task_id): return 'already'
-    # Taskuary hands it on - his press is its own one line, and its pass: the one road every start of a worked agent takes (ingest.hand_unheard)
-    # ...and its turn stands starting in the chat from this press (chatlog.starting): either start runs behind the answer, seconds on a cold CLI -
-    # a hand-over that already began its turn keeps that one
-    if _ing.hand_unheard(store, task_id): chatlog.starting(store, task_id); return 'handed'
-    worked = _ing.live_agent(store, task_id) or general.history(store, task_id) or store.last_transcript(task_id)
-    if worked or not lifted: return 'already' if worked and (_ing.live_agent(store, task_id) or _ing.started(store, task_id)) else ''
-    chatlog.starting(store, task_id)
-    if general.handles(t): _ing._spawn(_ing._auto_general, store, task_id)
-    else: _ing._spawn(lambda: start_session(store, task_id, None, None))
+    if general.starting(store, task_id): return 'already'
+    # Taskuary hands it on - his press is its own one line, and its pass: the one road every start of a worked agent takes (ingest.hand_unheard).
+    # Its turn stands starting from the hand-over's own start (turnend.start), and only that: a row put up here after it, for a turn that had
+    # already answered, stood "starting" with nothing behind it - the chat read working for good (CI, 2026-12-09: 1 run in 3)
+    if _ing.hand_unheard(store, task_id): return 'handed'
+    if _ing.live_agent(store, task_id): return 'already'
+    if not lifted or general.history(store, task_id) or store.last_transcript(task_id): return ''
+    # ...AND A TASK NO AGENT WORKED STARTS AS AN ARRIVAL'S DOES (ingest.start_lifted: _auto_general / _auto_code), a start that cannot run said on
+    # the task with its retry (blackboard.record_failure) - a coding start of its own here broke in a bare thread, and nothing said so
+    _ing._spawn(_ing._auto_general if general.handles(t) else _ing._auto_code, store, task_id)
     return 'started'
 
 def _calendar_of(task_id: int, msgs=None):
@@ -2650,12 +2681,11 @@ def _task_detail(task_id: int, rev: str = '', whole: bool = False):
     full = d.get('messages') or []
     routes = d.get('routes') or []
     if not whole: _cut_messages(d, {r.get('MessageId') for r in d['reviews'] + settled} | {m['MessageId'] for m in full if m.get('Danger')})
-    memo, sigs, here = {}, {}, {m['MessageId']: m for m in full}
+    memo = {}
     many = len(outbound.mailboxes(store)) > 1
     for r in d.get('reviews') or []:
         r['CanSend'], r['SendBlock'] = _review_send_state(memo, r)
         r['Connect'] = _review_connect(memo, r)
-        r['Signature'] = signatures.for_review(store, r, here.get(r.get('MessageId')), memo=sigs)     # what goes under it: the reply box shows it
         r['From'], r['Moves'] = outbound.shown_from(store, r, many), hub_ws.press_moves(store, r)      # ...and where his press moves its task
     # ...and a settled one is not sent here at all: it rides on its own card in the task's chat (chatlog._serve: `row`), which the page reads it
     # from (chatRows.js) - one road, never a second copy of the same row (one transcript, pass 1)
@@ -2718,9 +2748,12 @@ def _task_detail(task_id: int, rev: str = '', whole: bool = False):
             # The detail page only needs lifecycle here; its terminal pane loads its own rich data.
             # Do not block selecting a task on git status.
             'session': session,
-            # ...and a start UNDER WAY before it has a session (general.OPENING: a Continue, a carried-on turn), or one waiting
+            # ...and THE SESSION ITS PAGE HOLDS, live or ended (hub_term.for_task `ended`): the page asked the list of every session beside
+            # each task it opened, to find this one row (the walk of 2026-12-10)
+            'term': session or hub_term.for_task(task_id, details=False, ended=True),
+            # ...and a start UNDER WAY before it has a session (turnend.starting: a Continue, a carried-on turn), or one waiting
             # on a free agent slot: the Agent section says "Starting…" or "Waiting its turn" at once, not when the session first speaks (2026-11-04)
-            'starting': task_id in general.OPENING,
+            'starting': turnend.starting(store, task_id),
             'queued': _queued_info(store.get_dispatch(task_id)),
             # ...and ITS STATUS, said once (taskstate.status_of): the header's pill draws it as the rail, the phone and the bell say it - and
             # whether anything runs for it now (State.working), the one fact the header's "agent working" reads
@@ -2854,8 +2887,8 @@ def _ran_on(task_id: int, tr=None):
     'connector:7', 'gpt-5.4'), and a pty session's transcript carries the brain it ran. The newer of
     the two is what ran last, and a connector is named as the owner named it, not by its type."""
     saved = store.saved_session(task_id) or {}
-    pick, when = str(saved.get('Pick') or ''), str(saved.get('UpdatedAt') or '')
-    if pick and (not tr or when >= str(tr['CreatedAt'] or '')):
+    pick, kept = _brainroute().ran_pick(store, task_id, tr or {}, saved)
+    if kept:
         if pick.startswith('connector:'):
             c = store.get_connector(int(pick.split(':', 1)[1])) or {}
             name = c.get('Name') or c.get('Type') or 'AI connector'
@@ -2865,8 +2898,7 @@ def _ran_on(task_id: int, tr=None):
         from .harness import road
         return {'brain': name, 'model': ran_model(store, task_id, (pick, road(store, pick, install=False))) or runs(store, pick, saved.get('Model')), 'pick': pick}
     # ...with the pick it is in the AI pickers (`pick`), so the task's head marks the one at work (TaskPage's SwitchAi)
-    if tr and tr['Brain']: return {'brain': tr['Brain'], 'model': '', 'pick': f"cli:{tr['Brain']}"}
-    return None
+    return {'brain': tr['Brain'], 'model': '', 'pick': pick} if pick else None
 
 
 def _resumable(task_id: int):
@@ -2886,13 +2918,12 @@ def _workerstate():
 
 
 
-def _assistant_payload(task_id: int, session=None, left: bool = True):
-    from . import general
+def _assistant_payload(task_id: int, session=None):
+    from . import browserview, general
     task = store.get_task(task_id)
     if not task: raise HTTPException(404, 'task not found')
     # ...READ on every task, a coding one too (the owner, 2026-11-25: "it should be exactly the same"): its files and its action cards stand in
-    # its chat as a chat task's do. `left`: not where the same read checked it already (task_open)
-    if left: _left_now(task_id)
+    # its chat as a chat task's do
     session = session or general.session_for(task_id)
     kept = general.waiting_lines(store, task_id)          # ...BEFORE the conversation: a turn takes a line from one into the other
     messages = general.with_failure(store, task_id, general.shown_history(store, task_id))
@@ -2916,6 +2947,12 @@ def _assistant_payload(task_id: int, session=None, left: bool = True):
     # chat keeps it, never read off its review again (card.posts)
     from . import card
     cards = [{**c, 'after': at_turn(c.get('CreatedAt'))} for c in card.posts(store, task_id)]
+    # ...ITS FILES OFF ONE WALK OF ITS FOLDER AND ONE READ OF ITS TURNS (readonce: a poll walked it twice and read its turns three times)
+    from .readonce import once
+    with once():
+        on_cards = outputs.on_cards(store, task_id)
+        made = [{**o, 'by': by.get(o['path'])} for by in [outputs.made_by(store, task_id)] for o in outputs.made(store, task_id) if o.get('name') not in on_cards]
+        versions = [o for o in outputs.turn_versions(store, task_id) if o.get('name') not in on_cards]
     # ...every other card stands where the chat's log put it (chatlog.advance): the payload names no turn for one
     return {'messages': messages,
             'cards': cards,
@@ -2924,18 +2961,14 @@ def _assistant_payload(task_id: int, session=None, left: bool = True):
             # ...and whether a turn works is the chat's one answer (/conversation `working`, `started`; the task's State), never said again here
             'waiting': kept,
             'demo': demo.enabled(),          # the demo's turns are written in advance: no AI to connect, so no banner asking for one
-            # the conversations of the agents run before this one: drawn IN the chat now (shown_history: every run), never a fold of their own
-            'earlier': [],
             # the files the agent made for this task (outputs.py): listed on the canvas, and a chip where an answer names one
-            # ...by the turn that wrote it where that turn kept it (outputs.made_by), else by when it was made
+            # ...by the turn that wrote it (outputs.made_by: its stored row) - one no turn wrote is under none, never guessed from its clock
             # ...never a file a card carries: it is drawn on that card (outputs.on_cards); nor one he attached, until a turn writes it (outputs.made)
             # ...AND A FILE IS DRAWN IN THE CHAT ONLY WHERE `show` HANDED IT OVER, at that step (the owner's live task, 2026-11-25: "it should work
             # through what it needs and action cards, not a bunch of artifacts"); this list is the task's files
-            'outputs': [{**o, 'by': by.get(o['path']) or at_turn(o.get('at'))}
-                        for by, cards in [(outputs.made_by(task_id), outputs.on_cards(store, task_id))]
-                        for o in outputs.made(store, task_id) if o.get('name') not in cards],
+            'outputs': made,
             # ...and each EARLIER turn's own version of a file a later turn changed (outputs.turn_versions): drawn under that turn instead
-            'turnOutputs': [o for cards in [outputs.on_cards(store, task_id)] for o in outputs.turn_versions(task_id) if o.get('name') not in cards],
+            'turnOutputs': versions,
             # ONE ENTRY PER CLI, and only the installed ones: this listed a provider per worker
             # profile, so five profiles on Claude read as five brains (the owner, 2026-09-18).
             'providers': general.brain_options(store, keep=(pick := general.default_pick(store, task))),
@@ -2944,7 +2977,7 @@ def _assistant_payload(task_id: int, session=None, left: bool = True):
             # ...read once: the reading judges who the task's people are (brainroute.facts), a few database reads a time
             'defaultPick': pick,
             # a walk whose session is still being opened is WORK IN FLIGHT, not an idle conversation
-            'starting': task_id in general.OPENING,
+            'starting': turnend.starting(store, task_id),
             # THE RAISED HAND, where the owner is standing. The agent's question and the answers it
             # offered have been recorded since PW-225 and nothing ever showed them: the workspace got
             # the prose ("tell me when you're signed in") and the two choices it named were never
@@ -2958,9 +2991,9 @@ def _assistant_payload(task_id: int, session=None, left: bool = True):
             # A HELD BROWSER ACT IS APPROVED IN THE CONVERSATION (2026-10-25): its card sat inside the hidden Close out, so the owner reached it only
             # by Stop and save - which closed the agent's browser, and then Approve said "the agent's browser is closed"
             'browserActs': (acts_ := taskstate.browser_acts(store, task_id)),
-            # ...and WHETHER HE HAS A PART ON THE PAGE, said once here (taskstate.needs_owner) - the page drew its own answer from the ask's id
-            'needsOwner': (need_ := taskstate.needs_owner(asking_, acts_, getattr(session, 'sid', '') if session else '')),
-            'page': taskstate.owner_page(need_, getattr(session, 'sid', '') if session else ''),
+            # ...and THE ONE FACT OF ITS BROWSER, said once here (browserview.pane) - the page drew its own answer from the ask's id
+            'needsOwner': (pg_ := browserview.pane(store, task_id, getattr(session, 'sid', '') if session else '', asking_, acts_))['waits'],
+            'page': pg_ if pg_['sid'] else None,
             # triage's reading of the thread (who asks what, the owner's part, the mails aside): None before the first verdict
             'thread': store.task_thread(task_id),
             'session': session.info(tail=3) if session else None}
@@ -2985,48 +3018,58 @@ def assistant_state(task_id: int, rev: str = ''):
     if demo.enabled(): demo.scene_opened(store, task_id)          # ...the one scripted scene, where it was asked for: it starts once its chat is open
     return _revisioned(out, rev)
 
-def _left_now(task_id: int) -> None:
-    """A HELD STEP WHOSE BROWSER HAS LEFT ITS PAGE IS GREYED BEFORE IT IS SERVED (browsergate.left_now; the walk, 2026-11-19: an Approve looked
-    live after the browser moved on, and his press failed) - the page's every read of the task asks, so it is never drawn as a live Approve."""
-    from . import browsergate
-    try: browsergate.left_now(store, task_id)
-    except Exception as e: logger.debug(f'TQ-{task_id}: held browser steps were not checked against their page - {e}')
-
-
 @app.get('/api/tasks/{task_id}/conversation')
 def conversation_list(task_id: int, rev: str = '', level: str = ''):
-    """THE TASK'S CHAT, ONE LOG FOR EVERY KIND OF AGENT (chatlog.serve): what the page draws, in order, and what waits by the box.
-    `rev`: the list the page already holds - unchanged, only its name comes back. `level`: how much of the work it shows, the chat's own
-    choice (summary, steps, everything) - else its kind's setting.
-    A POLL READS ONE NAME (chatlog.stamp): unchanged, that is the answer; changed, only what moved from the list the page holds is sent
-    (funnel_presentation.since - the page applies it, chatStream.applySince); a first open reads it whole."""
+    """THE TASK'S CHAT, ONE LOG FOR EVERY KIND OF AGENT, IN ONE ANSWER (_chat_read). `rev`: what the page already holds - unchanged, only its
+    name comes back. `level`: how much of the work it shows, the chat's own choice (summary, steps, everything) - else its kind's setting."""
+    if demo.enabled(): demo.scene_opened(store, task_id)          # ...the one scripted scene, where it was asked for: it starts once its chat is open
+    return _chat_read(task_id, level, rev)
+
+CHAT_KEPT = 15.          # seconds a chat's name answers its poll on the stamp alone (_chat_read)
+
+def _chat_read(task_id: int, level: str = '', rev: str = '') -> dict:
+    """WHAT THE TASK'S CHAT IS DRAWN FROM, ONE READ OF ONE ROUTE (the owner, 2026-12-09: "we made this one chat, append only, how can it not
+    be?"): its transcript as the log keeps it (chatlog.serve) and everything the chat stands on beside it - the agent's state, its pick, the
+    card it holds, its session (`chat`, _assistant_payload) - under one name, `rev`: the log's (chatlog.stamp) and the state's. A poll naming
+    it while both still stand gets that name alone; changed, only what moved from the list it held (funnel_presentation.since).
+    THE POLL THAT MOVED NOTHING IS THE STAMP'S ONE STATEMENT (design-gaps 3: it built the whole state, 28 statements, to compare a name):
+    the name this read answered is kept by the stamp it was read under (`_chat_names`), and a poll naming it while that stamp stands is
+    `same` with nothing else read. What no table and no session holds (a file on disk, an installed CLI) is read again after CHAT_KEPT s."""
     from . import chatlog, funnel_presentation
     from .readonce import once
-    _left_now(task_id)
     if (name := chatlog.stamp(store, task_id, level)) is None: raise HTTPException(404, 'task not found')
-    if rev and rev == name: return {'rev': name, 'same': True}
-    with once(): got = chatlog.serve(store, task_id, level or None, rev, catch=not rev)
+    names = store.__dict__.setdefault('_chat_names', {})
+    if rev and (kept := names.get((task_id, level))) and kept[:2] == (name, rev) and time.monotonic() - kept[2] < CHAT_KEPT: return {'rev': rev, 'same': True}
+    with once():
+        # ...a poll's name checked first; a first read waits for the pass the writes before it queued (chatlog.serve), then reads the state
+        chat = rev and _revisioned(_assistant_payload(task_id))
+        if chat and rev == f"{name}~{chat['rev']}": return {'rev': rev, 'same': True}
+        got = chatlog.serve(store, task_id, level or None, rev.split('~')[0])
+        chat = chat or _revisioned(_assistant_payload(task_id))
+        if got['rev'] == name: names[(task_id, level)] = (name, f"{name}~{chat['rev']}", time.monotonic())
+        got = {**got, 'chat': chat, 'rev': f"{got['rev']}~{chat['rev']}"}
     return funnel_presentation.since(store, got, rev or None, ('chat', task_id), 'rev', lambda o: o.get('id') if isinstance(o, dict) else None, ())
 
 @app.get('/api/tasks/{task_id}/open')
-def task_open(task_id: int):
+def task_open(task_id: int, ahead: bool = False):
     """OPENING A TASK IS ONE READ (the owner, 2026-12-03: "opening a task is just loading a transcript. There should not be anything else"): its
     header facts (task_detail), its transcript as the log keeps it with the one card that waits (chatlog.serve) and its agent's state, in one
     answer on one pass of the store - three reads asked side by side queued on its lock, 110-180 ms each on a 300-row task. It is also the
     touch that keeps the agent's CLI open while the task is on screen (assistant_seen): the page posts that only once a minute after.
-    It READS what was written and writes nothing of the chat: the log's catch-up (chatlog.catch_up - the turn's CLI log, mail that came in at
-    rest, the cards) is the pass every write queues (advance_soon), never run inside it; what it writes reaches the page as every write does
-    (task-changed)."""
-    from . import chatlog, funnel_presentation
+    It READS what was written, writes nothing and queues nothing (the owner, 2026-12-09: "if anything changes it comes in on the agent canvas.
+    no need to reload or check the task"): the log's catch-up (chatlog.catch_up - the turn's CLI log, mail that came in at rest, the cards) and
+    what a task's words make it (origin.judge) are the pass every write queues (advance_soon); what it writes reaches the page as every write
+    does (task-changed)."""
+    out = _open_read(task_id)
+    if ahead: return out        # ...a row nobody has opened - the rail's own read, the pointer over it (taskDetail): the same answer, and no touch
+    assistant_seen(task_id)
+    return out
+
+def _open_read(task_id: int) -> dict:
+    "The open's one read, and nothing it touches: the page's (task_open) and the start's, made before the page asks for it (_warm_reads)."
     from .readonce import once
     with store.held_settings(), once():
-        task = _task_detail(task_id)
-        _left_now(task_id)
-        conv = funnel_presentation.since(store, chatlog.serve(store, task_id, catch=False), None, ('chat', task_id), 'rev', lambda o: o.get('id') if isinstance(o, dict) else None, ())
-        chat = _assistant_payload(task_id, left=False)
-    if demo.enabled(): demo.scene_opened(store, task_id)
-    assistant_seen(task_id)
-    return {'task': task, 'conversation': conv, 'chat': _revisioned(chat)}
+        return {'task': _task_detail(task_id), 'conversation': _chat_read(task_id)}
 
 @app.get('/api/tasks/{task_id}/turns/{n}/outputs')
 def turn_outputs(task_id: int, n: int):
@@ -3120,9 +3163,9 @@ class ViaBrowserBody(BaseModel):
 @app.post('/api/reviews/{rid}/via-browser')
 def post_via_browser(rid: int, body: ViaBrowserBody):
     "A post card's Post via the browser: proposals.via_browser - with the card's view as it now stands (card.view)."
-    from . import card, proposals
+    from . import card, chatlog, proposals
     out = proposals.via_browser(store, rid, body.final_text, ACTOR, body.fields)
-    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv)
+    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv); out['row'] = chatlog.pressed_row(store, rv, out['view'])
     return out
 
 @app.post('/api/tasks/{task_id}/again')
@@ -3214,8 +3257,10 @@ def desktop_status():
 
 @app.post('/api/tasks/{task_id}/assistant/seen')
 def assistant_seen(task_id: int):
-    """The task is on screen (the page posts every 60 s while it is open): its agent's CLI stays open - nothing here starts one."""
+    """The task is on screen - its open read, the walk's move that put it on the table (_walk_answer), then the page's post every 60 s while it
+    is open: its agent's CLI stays open - nothing here starts one."""
     from . import clipool, general
+    if demo.enabled(): demo.scene_opened(store, task_id)          # ...the one scripted scene: it starts once its task is on screen
     if (s := general.session_for(task_id)): s.seen = time.time()       # ...and its session is not idled out from under the owner (idle_out)
     return {'warm': clipool.touch(f'general:{task_id}') > 0}
 
@@ -3223,7 +3268,6 @@ def assistant_seen(task_id: int):
 def assistant_cancel(task_id: int):
     """The stop button. The ONLY thing that stops an answer being written - walking away does
     not (see the stream's docstring)."""
-    from . import turnend
     return {'stopped': turnend.stop(store, task_id)}
 
 @app.post('/api/tasks/{task_id}/assistant/stream')
@@ -3419,13 +3463,12 @@ def update_task(task_id: int, body: TaskBody, background: BackgroundTasks = None
             store.add_comment(task_id, ACTOR, 'human', 'Reclassified as a question - but it came from an automated notice and nobody reads a '
                               'reply to it, so no reply is opened. Write to a person from the task if one should hear of it.')
         elif mid and not store.pending_review(task_id):
-            rid = store.add_review({'TaskId': task_id, 'MessageId': mid, 'Kind': 'draft', 'Status': 'pending',
-                                    'Reason': 'reclassified by you: a question, not work to do - needs a reply'})
+            from .ingest import REPLY_TAG, reply_to_agent
+            store.tag_task(task_id, REPLY_TAG, actor=ACTOR)             # ...a reply owed: a fact of the task, the card its agent's to write
             store.add_comment(task_id, ACTOR, 'human', 'Reclassified as a question - it needs an answer, not code.')
             if background is not None:
                 # the answer is the task's agent's to write, as at arrival (ingest.reply_to_agent): where none may start, the task says why
-                from .ingest import reply_to_agent
-                background.add_task(reply_to_agent, store, task_id, rid)
+                background.add_task(reply_to_agent, store, task_id, mid)
         # a reclassification is a triage verdict the owner had to overturn - worth generalizing
         if background is not None:
             background.add_task(learning.learn_from, store,
@@ -3603,11 +3646,16 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     if not task: raise HTTPException(404, 'task not found')
     coding = str(task.get('Kind') or '').lower() in hub_agents.CODING_KINDS
     o = _ready_ai(pick, coding)
-    from . import turnend, workerstate as ws
+    from . import workerstate as ws
     asked = [r for r in ws.status(store, task_id)['requests'] if ws.own_question(r)]     # ...its question goes on with the work (ws.carry)
     # ...AND WORK HE STOPPED IS OWED, as work at his press is (rule 13; the live app, 2026-12-08: Stop, then the pick, and his line stood unanswered)
-    at_work = task.get('Status') not in ('done', 'dropped') and (store.last_worker_event(task_id, skip=ws.NOTES) or {}).get('Kind') == 'stopped'
-    if (s := general.session_for(task_id)):
+    # ...and so is a turn that FAILED (the owner, 2026-12-09: "if you switch ai on top it did not continue" - its AI's budget was used up)
+    at_work = task.get('Status') not in ('done', 'dropped') and (store.last_worker_event(task_id, skip=ws.NOTES) or {}).get('Kind') in ('stopped', 'failed')
+    if (s := general.session_for(task_id)) and not coding and s.pick == pick and (model or s.model) == s.model:
+        # ...THE AI ALREADY ON IT IS NO HAND-OVER: its live session, context and process stay, and Continue's road goes on with it - stopping
+        # it, closing it and opening the same AI again cost every Continue a fresh CLI and a reload (the replay walk, 2026-12-11: 20 s against 13)
+        return None, at_work                 # ...nothing stopped, so nothing owed: a turn at work goes on as it is, and a bare pick only switches
+    if s:
         at_work = at_work or bool(s.busy)
         if s.busy and turnend.stop(store, task_id):
             end = time.time() + 5
@@ -3698,11 +3746,11 @@ def continue_work(task_id: int, body: ContinueBody = None):
                     # twice, "Failed - Claude: API Error ..." over "The session could not continue: ..." (the desktop run, 2026-11-04)
                     if not got: _walk_cannot(task_id, f'The session could not continue: {e}. Your saved conversation is still here.')
                     else: logger.info(f'task {task_id}: the continued turn failed - {e}')
-            finally: general.OPENING.discard(task_id)
+            finally: turnend.unstart(store, task_id)
         # marked HERE, as /resume and the walk are: the page reloads the conversation the moment this answers, before the thread has
         # a session, read "nothing running" and never looked again - Continue and Try again left the new turn unseen (the agents walk,
         # 2026-10-26)
-        general.OPENING.add(task_id)
+        turnend.start(store, task_id)
         threading.Thread(target=go, daemon=True, name=f'continue-{task_id}').start()
         store.audit('task', task_id, 'continue-work', ACTOR, detail={'kind': 'general', 'note': False})
         from . import outcomes
@@ -3762,7 +3810,7 @@ def _resume_assistant(task_id):
     except Exception as e:
         _walk_cannot(task_id, f'The session could not resume: {e}. Your saved conversation is still here.')
     finally:
-        general.OPENING.discard(task_id)
+        turnend.unstart(store, task_id)
 
 
 @app.post('/api/tasks/{task_id}/resume')
@@ -3778,18 +3826,18 @@ def resume_previous_work(task_id: int, background: BackgroundTasks):
         # pick up - and picking it up means there is live work again, so the task comes back to the
         # work tab rather than running invisibly behind a done row (the owner, 2026-09-15).
         reopened = task.get('Status') not in ('open', 'waiting', 'in_progress')
-        if task_id in general.OPENING or any(s.task_id == task_id and s.alive for s in list(hub_term.SESSIONS.values())):
+        if turnend.starting(store, task_id) or any(s.task_id == task_id and s.alive for s in list(hub_term.SESSIONS.values())):
             return {'action': 'open', 'taskId': task_id}
         if general.handles(task) and not general.provider_options(store):
             raise HTTPException(422, f"Connect an AI under {words.name('ai')} to resume this work.")
         if reopened: store.update_task(task_id, {'Status': 'in_progress'}, ACTOR)
-        general.OPENING.add(task_id)
+        turnend.start(store, task_id)
     if general.handles(task):
         background.add_task(_resume_assistant, task_id)
     else:
         sent = continuity.sent_block(store, task_id, quote=0, cmd='`taskuary --follow-up --reply "<text>"`')
         try: continue_task(task_id, CodeBody(instruction=continuity.RESUME_PROMPT + (f'\n\n{sent}' if sent else '')))
-        finally: general.OPENING.discard(task_id)
+        finally: turnend.unstart(store, task_id)
     return {'action': 'open', 'taskId': task_id}
 
 
@@ -4356,6 +4404,17 @@ def _drop_task(tid: int):
         logger.warning(f'could not close the session on deleted task {tid}: {e}')
     store.delete_task(tid)
 
+def _source_app(m: dict) -> str:
+    "The name of the app a message's own link opens - its connection's (funnel.CONN_LABELS) - '' with no link or no connection known."
+    if not m.get('SourceLink'): return ''
+    from .outbound import _source_connector_id
+    from .funnel import CONN_LABELS
+    try:
+        cid = _source_connector_id(store, m.get('Channel'), m.get('SourceName'))
+        return CONN_LABELS.get(str((store.get_connector(cid) or {}).get('Type') or '') if cid else '', '')
+    except Exception: return ''          # a name is a nicety: the message reads the same without it
+
+
 def _readable(m: dict, verdict=False) -> dict:
     """A message with its ReadText beside the body as stored (triage.read_text) - what every screen shows, less the wrapper its
     triage named (a banner, a stamp, a legal footer: the verdict's `wrapper`). `verdict`: its verdict when already read (task_verdicts)."""
@@ -4364,7 +4423,9 @@ def _readable(m: dict, verdict=False) -> dict:
     try:
         v = store.message_verdict(m['MessageId']) if m and verdict is False else verdict
         # ...and its own links behind words, for the screens to draw as links (mailLinks.js opens them in the system browser)
-        return m | {'ReadText': read_text(m.get('BodyText') or '', m.get('OwnText'), wrapper_of(v)), 'Links': kept_links(m)} if m else m
+        # ...and the app its link opens, by the connection it came in through: "Open in Outlook", never a bare "open the original"
+        return m | {'ReadText': read_text(m.get('BodyText') or '', m.get('OwnText'), wrapper_of(v)), 'Links': kept_links(m),
+                    'SourceApp': _source_app(m)} if m else m
     except Exception: return m
 
 
@@ -4717,8 +4778,9 @@ def open_reply(mid: int, body: OpenReplyBody = None):
     promise = store.promise_task(mid) if (m.get('Status') == 'context' or m.get('Direction') == 'out') else None
     body = body or OpenReplyBody()
     if body.write and body.own and not (promise or m.get('TaskId')): return _own_reply(m, body.text)
-    tid = promise['TaskId'] if promise else m.get('TaskId') or task_from_message(store, mid, ACTOR, 'general')
-    if body.write:
+    if not body.write: return _ask_reply(m, mid, promise, body)
+    with store.one_write():
+        tid = promise['TaskId'] if promise else m.get('TaskId') or task_from_message(store, mid, ACTOR, 'general')
         # ...and answering a thread its last reply closed is work again (TQ-0426): the task comes back, where its card is seen
         if (store.get_task(tid) or {}).get('Status') in ('done', 'dropped'): store.update_task(tid, {'Status': 'waiting'}, ACTOR)
         rv = store.pending_review(tid)
@@ -4726,9 +4788,18 @@ def open_reply(mid: int, body: OpenReplyBody = None):
                                                           'Reason': 'you opened a reply on this message'})
         if str(m.get('Channel') or '').lower() == 'email' and not store.review_envelope(rid) and (env := outbound.reply_envelope(store, m)):
             store.set_review_envelope(rid, env)
-        return {'reviewId': rid, 'taskId': tid, 'ref': task_ref(tid)}
+    return {'reviewId': rid, 'taskId': tid, 'ref': task_ref(tid)}
+
+
+def _ask_reply(m: dict, mid: int, promise, body) -> dict:
+    """His Reply as his line to the task's agent: the task made where there is none and his line taken on it - ONE TRANSACTION (store.one_write,
+    the owner, 2026-12-09: "it should be one no?"), the agent's start behind it."""
+    from . import concierge, general
     said = (body.instruction or '').strip() or buttons.label(body.verb if body.verb in ('reply', 'redraft') else 'reply')
-    try: how = general.to_agent(store, tid, said, ACTOR, frm='owner', wait=False, built=not (body.instruction or '').strip())
+    try:
+        with store.one_write():
+            tid = promise['TaskId'] if promise else m.get('TaskId') or task_from_message(store, mid, ACTOR, 'general')
+            how = general.to_agent(store, tid, said, ACTOR, frm='owner', wait=False, built=not (body.instruction or '').strip())
     except (ValueError, RuntimeError) as e: raise HTTPException(422, str(e))
     text = f'Asked the agent on {task_ref(tid)} - its card lands in the task.'
     concierge.settle(store, body.line, text, True)
@@ -4992,17 +5063,20 @@ def ignore_sender(mid: int, body: IgnoreSenderBody, background: BackgroundTasks 
 class StartWaits(HTTPException):
     """A START THAT WAITS ON SETUP IS QUEUED, NEVER REFUSED (the owner, 2026-12-07: "nothing should work until setup no?"): the wall around
     agents is not up, so the start is in the start queue (terminal.start_on_task -> general.queue_retry) and goes by itself once Setup's
-    Agent sandbox step is done. Every start door answers it the same - 202, the line, and `waits: setup`, the page's lit move to that step."""
-    def __init__(self, line: str): super().__init__(202, line)
+    Agent sandbox step is done. Every start door answers it the same - 202, the line, and `waits: setup`, the page's lit move to that step.
+    ...and one that waits on his AI (its connector, its sign-in: general.waits_for_setup) is `waits: ai`, its press `fix`."""
+    def __init__(self, line: str, waits: str = 'setup', fix: dict = None): super().__init__(202, line); self.waits, self.fix = waits, fix
 
 @app.exception_handler(StartWaits)
 async def _start_waits_answer(_request, e: StartWaits):
-    return JSONResponse(status_code=202, content={'queued': True, 'started': False, 'waits': 'setup', 'line': e.detail})
+    return JSONResponse(status_code=202, content={'queued': True, 'started': False, 'waits': e.waits, 'line': e.detail, **({'fix': e.fix} if e.fix else {})})
 
 def _not_started(e) -> HTTPException:
-    "A coding start that did not happen at a door: queued behind Setup's Agent sandbox step (StartWaits), else the door's 422."
-    from . import sandboxsetup
-    return StartWaits(str(e)) if sandboxsetup.held(e) else HTTPException(422, str(e))
+    "A coding start that did not happen at a door: queued behind what it waits on (StartWaits), else the door's 422."
+    from . import general, sandboxsetup
+    if sandboxsetup.held(e): return StartWaits(str(e))
+    if general.waits_for_setup(e): return StartWaits(str(e), 'ai', next((x.fix for x in general._chain(e) if getattr(x, 'fix', None)), None))
+    return HTTPException(422, str(e))
 
 def start_session(store_, tid: int, agent: str = None, model: str = None, instruction: str = None,
                   brain: str = None) -> dict:
@@ -5163,12 +5237,11 @@ def _dispatch_one(tid: int, body: DispatchBody, background: BackgroundTasks) -> 
             def turn():
                 brief = not typed or body.app_words
                 try: session.send_prompt(prompt, attachments=files or None, brief=brief)     # ...his files ride as the turn's own (send_prompt's attachments)
-                finally: general.OPENING.discard(tid)
-            general.OPENING.add(tid)
-            # ...and what opens its chat with its turn starting under it are written BEFORE this answers, as Trust's start is (chatlog.starting):
+                finally: turnend.unstart(store, tid)
+            # ...and what opens its chat with its turn starting under it are written BEFORE this answers, as Trust's start is (turnend.start):
             # written by the turn behind the answer, they landed above a turn the page already drew and pushed it down (a walk, 2026-12-05)
             from . import chatlog
-            chatlog.opener(store, tid); chatlog.starting(store, tid)
+            chatlog.opener(store, tid); turnend.start(store, tid)
             background.add_task(turn)
         # the same four words every door speaks (PW-209): a reused conversation is not a new start
         return {'dispatch': 'assistant', 'agent': session.provider, 'model': session.model, 'started': not had_session, 'existing': had_session,
@@ -5600,11 +5673,10 @@ def reviews(request: Request, status: str = None):
     # ...a session reads its own task's drafts, never every task's (guard.own_only; the owner's page reads them all, as ever)
     if (only := guard.own_only(cfg['server'], request.headers, store.get_setting('assistant_dock_task_id'))) is not None:
         rows = [r for r in rows if r.get('TaskId') == only]
-    memo, sigs, many = {}, {}, len(outbound.mailboxes(store)) > 1
+    memo, many = {}, len(outbound.mailboxes(store)) > 1
     for r in rows:
         r['CanSend'], r['SendBlock'] = _review_send_state(memo, r)
         r['Connect'] = _review_connect(memo, r)
-        r['Signature'] = signatures.for_review(store, r, memo=sigs)
         r['From'], r['Moves'] = outbound.shown_from(store, r, many), hub_ws.press_moves(store, r)      # ...and where his press moves its task
         moved, latest = context_moved(store, r)          # material change only (PW-240), never a polling timestamp
         r['Stale'] = bool(moved)
@@ -5647,13 +5719,54 @@ def review_detach(rid: int, name: str):
     except ValueError as e: raise HTTPException(422, str(e))
     _owners(rid); return out
 
-@app.post('/api/reviews/{rid}/decide')
-def decide(rid: int, body: DecideBody):
-    "The desk's press on review `rid` - the one press road every surface takes (card.press -> press_review) - with the card as it now IS (card.view)."
-    out = press_review(store, rid, body)
-    from . import card
-    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv)
+def _card_now(out, rid: int):
+    """A press's answer carries its card as it now IS: its view (card.view) and its chat row as the chat serves it, under the task's `n`
+    (chatlog.pressed_row) - the page settles that row in its one copy and nothing is read after it to draw it."""
+    from . import card, chatlog
+    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv); out['row'] = chatlog.pressed_row(store, rv, out['view'])
     return out
+
+
+PRESS_LOOKS = 0.02       # seconds between looks at a card's own row while its press runs
+_PRESSES = ThreadPoolExecutor(max_workers=16, thread_name_prefix='press')
+
+@app.post('/api/reviews/{rid}/decide')
+def decide(rid: int, body: DecideBody, request: Request = None):
+    """The desk's press on review `rid` - the one press road every surface takes (card.press -> press_review) - answered with the card as it
+    now IS (_card_now).
+
+    A PRESS WHOSE ACT LEAVES THE COMPUTER NEVER HOLDS HIS SCREEN ON IT (the owner's log, 2026-12-09: a Send held its request 4.3 s at the
+    median, 301 s at worst). A page that reads its cards' rows as they change says so (`Prefer: respond-async`, RFC 7240), and is answered
+    the moment the card's own row reads running - the stored claim (card.state_of: a Send's DeliveryClaim, an act's started mark) - with that
+    row. The act goes on on its worker, exactly as it would have on the request; WHAT CAME OF IT IS THE CARD'S ROW, written by the act's own
+    road (verdicts), pushed as every row change is and served by the normal read. Nothing of a press is kept in memory: a restart under one
+    is the claim the next start already tells (verdicts.cut_acts, the delivery's own check). What is refused before the claim - a blank, a
+    card changed since it was shown, a second press - is this request's own answer, as ever."""
+    if request is None or 'respond-async' not in str(request.headers.get('prefer') or '').lower(): return _card_now(press_review(store, rid, body), rid)
+    from . import card
+    st, behind = store, threading.Event()
+    def act():
+        try:
+            out = press_review(st, rid, body)
+            if behind.is_set(): _end_watch(WATCH_ENDS.match(request.url.path))       # ...a move ends a watch as it ends (watch_ends), its answer gone first
+            return out
+        except Exception as e:
+            if not behind.is_set(): raise
+            logger.exception(f'rv{rid}: the press went on behind its answer and broke - {e}')
+            # ...AND ITS CARD SAYS SO (locked rule 2: a failed execution stays on its card, with the way past it): only logged, the page kept
+            # "working" for good. Kept as every failed act is (review_act_failed, which pushes the row) where its own road wrote no failure
+            if (rv := st.get_review(rid)) and rv.get('Status') in ('pending', 'held') and not card.press_failed(rv): st.review_act_failed(rid, str(e), ACTOR)
+            else: st._review_changed(rid)
+    job = _PRESSES.submit(contextvars.copy_context().run, act)
+    while True:
+        try: return _card_now(job.result(PRESS_LOOKS), rid)
+        except FutureTimeout:
+            if not ((rv := st.get_review(rid)) and card.state_of(rv) == 'pressed'): continue
+            behind.set()
+            if job.done(): continue               # ...it ended as we looked: its own answer
+            out = _encoded(_card_now({'ok': False, 'working': True, 'status': rv.get('Status'), 'sent': None}, rid))
+            out.headers['Preference-Applied'] = 'respond-async'
+            return out
 
 
 def press_review(st, rid: int, body: DecideBody):
@@ -5678,56 +5791,24 @@ def press_review(st, rid: int, body: DecideBody):
         demo.refused(st, f'/api/reviews/{rid}/decide', why)
         return JSONResponse({'detail': why, 'demo': True}, status_code=403)
     if body.verb == 'close_unsent' and rv.get('Kind') == 'action': raise HTTPException(422, 'a proposal is rejected, not closed without sending')
-    # An uncertain attempt must be reconciled using its saved payload first. Refreshing
-    # the draft here would prevent that check (or replace text that may already be sent).
-    # ...and never in the demo: its world was written in advance, nothing arrives between a draft and its Send, and there is no AI to redraft
-    if (body.verb in ('approve', 'edit') and rv.get('Kind') != 'action' and not demo.enabled()
-            and not card.doubt(rv)):
-        # ...against the thread as the store holds it: what came in arrives by the mail's own poll, never a poll his press waits on (the code
-        # judge, 2026-12-03: a Send's poll was 73 of its statements, and a sync behind refused his press)
+    # ...A REPLY THE THREAD MOVED UNDER DOES NOT GO ON THIS PRESS (PW-239), AND NOTHING IS WRITTEN IN ITS PLACE: he is answered what arrived, from
+    # the store alone, his own words kept on the card (locked rule 11) - a side model here drafted a new reply inside his press, its errors
+    # swallowed (the plan check, 2026-12-10). The card is pinned to the thread as he has now been shown it, so his next press is his yes to
+    # exactly what it shows; what is written for what arrived is a new card, its agent's. Never in the demo: nothing arrives there
+    if body.verb in ('approve', 'edit') and rv.get('Kind') != 'action' and not demo.enabled() and not card.doubt(rv):
         rv, moved, latest = stands(st, rv)             # ...an agent's card goes on this press, as shown
         if moved:
-            # The click does not send (PW-239): the context materially changed - a new inbound line, a triage
-            # update - so the owner is interrupted with what arrived. Their own edit is kept for comparison, the
-            # draft is refreshed from the current context, and the refreshed draft needs its own yes.
             yours = str(body.final_text or '').strip()
-            # ...AND STAY IN ITS BOX (the owner, 2026-11-26): the draft written for what arrived is offered beside them, never put over them
-            mine = bool(yours) and yours != str(rv.get('DraftText') or '').strip()
-            if mine:
+            if (mine := bool(yours) and yours != str(rv.get('DraftText') or '').strip()):
                 from .store import his_edit
                 st.hold_review_edit(rid, {**his_edit(rv), 'text': yours})
-            if mine and rv.get('TaskId'):
-                st.add_comment(rv['TaskId'], ACTOR, 'human', f'Your edited reply, kept for comparison - the thread moved before it was sent:\n{yours[:4000]}')
-            # ...only a reply no agent wrote, on a task no agent worked, is ever here (an agent's went on the press, above)
-            draft = None
-            try:
-                draft = (responder.draft_for_review(st, rv['TaskId'], rid, pressed=True)
-                         if rv.get('TaskId') else responder.draft_for_message(st, latest, rid))
-            except Exception as e:
-                logger.warning(f'could not refresh stale review {rid}: {e}')
-            now = st.get_review(rid) or rv
-            # ...and said truthfully: nothing went, and - where the refreshed draft answers someone else now - to whom it goes
-            them = lambda r: str((st.get_message(r.get('MessageId')) or {}).get('FromEmail') or '').lower() if r.get('MessageId') else ''
-            nm = st.get_message(now.get('MessageId')) if now.get('MessageId') else None
-            moved_to = (nm.get('FromName') or nm.get('FromEmail') or '') if nm and them(now) != them(rv) else ''
-            triage = ''
-            if rv.get('TaskId'):
-                notes = [c for c in st.list_comments(rv['TaskId']) if str(c.get('Actor') or '').lower() == 'triage']
-                triage = str(notes[-1].get('Body') or '')[:600] if notes else ''
+            tid = rv.get('TaskId')
+            st.pin_review_context(rid, rv['MessageId'] if tid or not latest else latest['MessageId'], operations.message_revision(st, tid) if tid else rv.get('ContextRevision'))
             return {'ok': False, 'status': 'pending', 'sent': None, 'stale': True,
-                    'draft': draft,
-                    'interrupt': {'title': 'A new message arrived. Review it before sending.',
-                                  'latest': ({'MessageId': latest.get('MessageId'), 'FromName': latest.get('FromName'), 'FromEmail': latest.get('FromEmail'),
-                                              'SentAt': latest.get('SentAt'), 'preview': str(latest.get('BodyText') or '')[:1500]} if latest else None),
-                                  'triage': triage, 'yours': yours or None, 'refreshed': draft},
-                    'send_error': ('New messages arrived after this draft. Nothing was sent. '
-                                      # ...his own words stay in the box: the draft written for what arrived is offered beside them, never over them
-                                   + ('Your words are kept as you wrote them' + (' - a draft for what arrived is shown beside them' if draft else '')
-                                      + '; review and approve again.' if mine
-                                      # ...said only where a draft was written over the old one: a refresh that did not land is not one
-                                      else 'I refreshed it with the latest context' + (f' - it now answers {moved_to}' if moved_to else '')
-                                      + '; review it and approve again.' if draft and str(now.get('DraftText') or '') != str(rv.get('DraftText') or '')
-                                      else f"Press {buttons.label('redraft')} to write it with the latest context before approving."))}
+                    'latest': ({'MessageId': latest.get('MessageId'), 'FromName': latest.get('FromName'), 'FromEmail': latest.get('FromEmail'),
+                                'SentAt': latest.get('SentAt'), 'preview': str(latest.get('BodyText') or '')[:1500]} if latest else None),
+                    'send_error': ('A new message arrived after this draft. Nothing was sent. ' + ('Your words are kept as you wrote them. ' if mine else '')
+                                   + f"Read it, then {buttons.label('approve')} sends this as it stands.")}
     # ...ITS CARD DRAWN ONCE, AS THE PRESS LEFT IT (chatlog.filing): its claim, its send and its settle each moved the card, and the chat's worker
     # drew it once, twice or three times between them - a Send cost 315 to 377 statements, run to run
     from .chatlog import filing
@@ -5755,6 +5836,12 @@ def batch_state(key: str):
 def batch_cancel(key: str):
     from . import bulkcard
     return bulkcard.cancel(store, key)
+
+@app.post('/api/reviews/batch/{key}/dismiss')
+def batch_dismiss(key: str):
+    "His Dismiss on a bulk card: every row that waits dismissed, as a single card's Dismiss does (bulkcard.dismiss)."
+    from . import bulkcard
+    return bulkcard.dismiss(store, key, ACTOR)
 
 @app.get('/api/reviews/{rid}/closeout')
 def closeout_state(rid: int):
@@ -5821,7 +5908,7 @@ def task_proof(tid: int):
     return proof.gather(store, tid)
 
 @app.get('/api/tasks/{tid}/work')
-def task_work(tid: int, diff: bool = True):
+def task_work(tid: int, diff: bool = False):
     """Said and did, for the task page: the agent's own list and tool in hand (witness), the files
     it wrote with git's +/- per file (proof.review), and where the task came from - the two
     halves side by side so a disagreement is seen BEFORE the review, not after."""
@@ -5894,21 +5981,14 @@ async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: st
     out = await _judged(lambda: hooks.browser(payload, sid=sid, task=task, own=bool(own)),       # sid: a general chat's own hook (hooks.browser_settings)
                         hooks.GATE_WAIT, lambda why: hooks.unjudged(payload, sid, task, why))
     # ...HELD, THE CALL WAITS HERE FOR HIS PRESS (presswait), parked on the permits' threads: his Approve lets it run, his Dismiss is its answer
-    if isinstance(out, dict) and (out.get('wait') or out.get('hold')):
-        bare = {k: v for k, v in out.items() if k not in ('wait', 'hold', 'task')}
-        return await _parked(int(out.get('task') or 0), partial(hooks.pressed, payload, out.get('wait'), out, sid, task), lambda: bare)
+    # ...as does one made while a card of its task waits (`wait_behind`): it is judged once that card is settled, then waits at its own if it is held
+    later = isinstance(out, dict) and out.get('wait_behind')
+    if isinstance(out, dict) and (out.get('wait') or out.get('hold') or later):
+        bare = {k: v for k, v in out.items() if k not in hooks.OURS}
+        go = partial(hooks.behind, payload, sid, task, bool(own), out.get('behind') or ()) if later else partial(hooks.pressed, payload, out.get('wait'), out, sid, task)
+        full = (lambda: hooks.unjudged(payload, sid, task, f'{PARK_MAX} calls of this task already wait for the owner')) if later else (lambda: bare)
+        return await _parked(int(out.get('task') or 0), go, full)
     return out
-
-
-@app.post('/api/hooks/claude/safety')
-async def cli_hook_safety(payload: dict, sid: str = '', task: str = ''):
-    """Claude's own permission ask on a session of ours (hooks.safety): his card, and the call waits for his press on the permits' threads."""
-    from . import hooks
-    payload = payload if isinstance(payload, dict) else {}
-    t = hooks._pane(payload, 'claude') or hooks._general(payload, sid, task)
-    full = lambda: {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {
-        'behavior': 'deny', 'message': f'{PARK_MAX} asks of this task already wait for the owner, so this one is refused. Ask again once one is answered.'}}}
-    return await _parked(int(getattr(t, 'task_id', 0) or 0), partial(hooks.safety, payload, sid, task), full)
 
 
 @app.post('/api/hooks/claude/floor')
@@ -5932,7 +6012,6 @@ def cli_hook_floor(payload: dict, task: int, request: Request):
 # the store's lock (P16, measured: p99 45-60 ms, max 2 s, and a hook past curl's 3 s was dropped). So it runs off the
 # loop - on ONE worker, in arrival order, exactly as the loop used to serialise them: a PermissionRequest and the
 # PostToolUse that closes it, a Stop and the next UserPromptSubmit, must never overtake each other the way a pool can.
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 _HOOK_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='cli-hook')
 
@@ -5944,14 +6023,15 @@ _PERMIT_POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix='permit')
 # behind them until the hook's curl gave up - and the command ran). A wait parks on the permits' threads, at most PARK_MAX to a task; a
 # judging runs on the gate's, and one with no answer in time is a refusal, never a let-through (_judged)
 _GATE_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix='gate')
+# ...AND AN AGENT'S TOOL CALL RUNS ON THREADS THE PAGE'S POLLS NEVER TAKE (real loop r004: its calls answered in 6-15 s while anyio's
+# shared 40 ran the rail's and the chat's reads, one so late the CLI's transport gave up on it) - the agent is the work in hand
+_TOOL_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix='tool')
 PARK_MAX = 8
 _PARKED, _PARKED_LOCK = {}, threading.Lock()
 
 def _close_permits():
-    "Shutdown: every held permit is refused, and a fresh pool takes its place (one process may start the app again - tests do)."
+    "Shutdown: a fresh pool takes the permits' place (one process may start the app again - tests do); each held one lets go at STOP (presswait.hold)."
     global _PERMIT_POOL
-    from . import workerstate as ws
-    ws.release_all()
     _PERMIT_POOL.shutdown(wait=False, cancel_futures=True)
     _PERMIT_POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix='permit')
     with _PARKED_LOCK: _PARKED.clear()
@@ -6502,9 +6582,8 @@ class AgentNewTaskBody(BaseModel): task_id: int; title: str = ''; ask: str = '';
 def agent_new_task(body: AgentNewTaskBody, request: Request):
     """The new_task tool: a separate job the owner asked for on this task, made a task of its own and started at once (the owner, 2026-11-17:
     "I think it should be able to create new task from the agent"). It is the owner's own work - made as New makes it, started by the task
-    page's own dispatch door - so nothing is held for a press: nothing leaves. Never from a stranger's task; on one the owner never spoke on, a
-    card for his press."""
-    from . import general, origin
+    page's own dispatch door - so nothing is held for a press: nothing leaves. Never from a stranger's task."""
+    from . import origin
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
     if origin.stranger(store, body.task_id):
@@ -6514,17 +6593,6 @@ def agent_new_task(body: AgentNewTaskBody, request: Request):
     if not title or not ask: raise HTTPException(422, 'give `title` (a line) and `ask` (the whole brief) - nothing was started')
     kind = str(body.kind or 'general').strip().lower()
     if kind not in task_kinds.AGENT: raise HTTPException(422, f'`kind` is general or coding, not {kind!r} - nothing was started')
-    # ...ON A TASK HE NEVER SPOKE ON, ONE CARD: "Start <title> as its own task" (the owner, 2026-11-25: "it should find a way around it") -
-    # it was a refusal the agent could only turn into words; his press makes it and starts it (new_task_from), the same road as this one
-    if not general.owner_spoke(store, body.task_id):
-        from . import proposals
-        from .selfclose import CARD_TAIL
-        p = {'action': 'start_task', 'title': title, 'ask': ask, 'kind': kind, **({'repo': body.repo} if body.repo else {}),
-             **({'model': body.model} if body.model else {})}
-        q = proposals.queue(store, body.task_id, p, 'taskuary', refused=(miss := []))
-        if not q: raise HTTPException(422, f"not started: {miss[0] if miss else 'it was not put to him'}")
-        return {'ok': True, 'queued': True, 'review': q['reviewId'], 'started': False,
-                'next': f'Not started: the owner has not asked for new work on this task. Starting "{title}": {CARD_TAIL}'}
     return new_task_from(body.task_id, title, ask, kind, body.model, body.repo, body.agent)
 
 
@@ -6537,17 +6605,12 @@ def new_task_from(from_tid: int, title: str, ask: str, kind: str = 'general', mo
     # and started only if its first start never went
     with _NEW_TASK_LOCK:
         new = _made_from(from_tid, title)
-        if new and (general.history(store, new) or general.starting(new) or getattr(hub_term.session_for(new), 'alive', False)):
+        if new and (general.history(store, new) or general.starting(store, new) or getattr(hub_term.session_for(new), 'alive', False)):
             return {'ok': True, 'task': task_ref(new), 'title': title, 'already': True, 'started': True,
                     'next': f'{task_ref(new)} was already started from here and is working on it - nothing new was made'}
-        # ...AND THE SAME WORK ALREADY OPEN ELSEWHERE IS THAT TASK (the owner's live app 2026-11-18): the ask arrives as a message does - triage
-        # reads whether an open task is it (ingest.arrive_words), and its agent hears it there in Taskuary's words, never a line in his name
+        # ...the same work already open elsewhere is a fact in the answer, never a road away from the ask: the task is made and started
         from . import ingest
-        if not new and (same := (ingest.arrive_words(store, f'{title}. {ask}', 'taskuary', ACTOR, skip={from_tid},
-                                                     said=f'From {task_ref(from_tid)}: {ask}') or {}).get('tid')):
-            store.add_comment(from_tid, agent, 'agent', f'Handed to {task_ref(same)}, which is already that work: {title}')
-            return {'ok': True, 'task': task_ref(same), 'title': title, 'already': True, 'started': True,
-                    'next': f'{task_ref(same)} is already that same work - its agent was told; nothing new was made'}
+        same = None if new else ingest.same_work(store, f'{title}. {ask}', 'Taskuary, for the agent of another task', skip={from_tid})
         made = not new
         if made:
             # ...the owner's ask, made at the door they asked from - the task they spoke on's ("agent" is no door: the Assistant named it one)
@@ -6557,7 +6620,7 @@ def new_task_from(from_tid: int, title: str, ask: str, kind: str = 'general', mo
             from . import selfclose
             selfclose.claim(store, new, ACTOR)           # the owner's own work: its agent never closes it by itself
             store.audit('task', new, 'create', agent, detail={'from_task': from_tid, 'title': title})
-    out = {'ok': True, 'task': task_ref(new), 'title': title, 'kind': kind}
+    out = {'ok': True, 'task': task_ref(new), 'title': title, 'kind': kind, **({'same_work': f'{task_ref(same)} looks like the same work'} if same else {})}
     # ...a checkout named for what is not a coding task (developer mode off made it general) is said dropped, never silently
     if repo and kind != 'coding': out['repo_not_set'] = f'{repo} was not set: {task_ref(new)} is a general task, which works in no checkout'
     if repo and kind == 'coding':
@@ -6584,7 +6647,6 @@ def _start_new_task(new: int, kind: str, ask: str, model: str) -> dict:
     return {'started': bool(got.get('started') or got.get('existing')), 'next': f'{task_ref(new)} is working on it'}
 
 class AgentRememberBody(BaseModel): task_id: int; note: str = ''; subject: str = ''; about: str = ''; signature: bool = False; agent: str = 'agent'
-AGENT_KEEPS = 5          # new memory lines one task's agent may write in a day; a correction (a subject already kept) adds none and is always taken
 
 @app.post('/api/agent/remember')
 def agent_remember(body: AgentRememberBody, request: Request):
@@ -6604,11 +6666,6 @@ def agent_remember(body: AgentRememberBody, request: Request):
     if not general.his_turn(store, body.task_id):
         raise HTTPException(422, "not kept: this turn began from someone else's message, not the owner's words, and only what he says or does "
                                  "goes into his memory. Carry on with the task.")
-    # ...and A TASK'S CHAT IS NOT A DIARY (the owner, 2026-11-14: "be careful not to make the memory file too big"): a few facts a day from
-    # one task, counted by its own audit rows - past that it is chatter, and the line is not written
-    from datetime import timedelta
-    since = (datetime.now() - timedelta(days=1)).isoformat(sep=' ', timespec='seconds')
-    kept = store._one("SELECT COUNT(*) n FROM audit WHERE EntityType='task' AND EntityId=? AND Action='agent_remembered' AND CreatedAt>=?", (body.task_id, since))
     # ...HOW HE SIGNS IS HIS TO SET (red team round 4): on an agent's word alone the line under every email he sends changed with no press - it
     # waits as one card, and his Approve sets it (signatures.keep)
     if body.signature:
@@ -6618,10 +6675,6 @@ def agent_remember(body: AgentRememberBody, request: Request):
                                                      'why': 'how you sign, as you said it in this chat'}, f'agent:{body.agent}', refused=miss):
             raise HTTPException(422, miss[0] if miss else 'not kept as the signature')
         return {'ok': True, 'signature': True, 'says': "Held for the owner's press as one card: his Approve makes it the signature under every email. Carry on."}
-    known = any(memory.subject_of(r['Subject']) == memory.subject_of(body.subject) for r in memory.rows(store, memory.SAID))
-    if int((kept or {}).get('n') or 0) >= AGENT_KEEPS and not known and not memory.has_said(store, body.note):
-        raise HTTPException(422, f"not kept: {AGENT_KEEPS} facts from this task are in the owner's memory since yesterday, and it holds only what "
-                                 "changes how future work is handled. Carry on with the task; a fact that corrects one of them is kept under its subject.")
     try: r = memory.remember(store, body.note, body.subject, body.about, actor=f'agent:{body.agent}')
     except ValueError as e: raise HTTPException(422, str(e))
     if not r.get('already'): store.audit('task', body.task_id, 'agent_remembered', body.agent, 'agent', {'line': r['text'][:400], 'subject': r.get('subject'), 'replaced': r.get('replaced')})
@@ -6721,7 +6774,7 @@ def agent_repos(task_id: int, request: Request, query: str = ''):
     _owner_history(request, task_id)
     return {'data': repochoice.find(store, query), 'folders': repochoice.folders(store)}
 
-class AgentLandBody(BaseModel): task_id: int; how: str; why: str = ''; deploy: str = ''
+class AgentLandBody(BaseModel): task_id: int; how: str; why: str = ''
 
 @app.post('/api/agent/propose-land')
 def agent_propose_land(body: AgentLandBody, request: Request):
@@ -6729,7 +6782,7 @@ def agent_propose_land(body: AgentLandBody, request: Request):
     from . import landing
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    try: return landing.propose(store, body.task_id, body.how, body.why, deploy=body.deploy)
+    try: return landing.propose(store, body.task_id, body.how, body.why)
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.get('/api/tasks/{tid}/landing')
@@ -6918,7 +6971,7 @@ def agent_sign_form(body: AgentSignBody, request: Request):
         pdf = p.read_bytes()
     elif body.file:
         p = outputs.take(store, tid, body.file)
-        if not p: raise HTTPException(404, f'{body.file} is no file this task may read')
+        if not p: raise HTTPException(404, outputs.not_taken(store, tid, body.file))
         name, pdf = p.name, p.read_bytes()
     elif body.data:
         try: name, pdf = body.name or 'form.pdf', base64.b64decode(body.data, validate=True)
@@ -6962,7 +7015,11 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
     from . import agenttools
     try: msg = await request.json()
     except ValueError: return JSONResponse({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'not JSON'}}, status_code=400)
-    if not task or not store.get_task(task):
+    # ...NOTHING OF A CALL READS THE STORE ON THE LOOP (the walk of 2026-12-10: page reads took 1-3 s with no cause logged while agents
+    # worked - each of their calls read its task, its card's road and its task's line here, on the loop every answer goes out by): what a
+    # call needs known before it runs is read on the tools' threads (off), as the call itself is
+    off = lambda f, *a: asyncio.get_running_loop().run_in_executor(_TOOL_POOL, contextvars.copy_context().run, f, *a)
+    if not task or not await off(store.get_task, task):
         return JSONResponse({'jsonrpc': '2.0', 'id': (msg or {}).get('id') if isinstance(msg, dict) else None,
                              'error': {'code': -32602, 'message': 'this server answers for one task: /api/mcp?task=<id>'}}, status_code=404)
     if not guard.owns_task(cfg['server'], request.headers, task):
@@ -6986,7 +7043,7 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
              'share': lambda tid, a: agent_share(AgentShareBody(**{**a, 'task_id': tid}), request),
              'note_peers': lambda tid, to, text, files=(), wake=False: agent_note_peers(AgentNoteBody(task_id=tid, to=to, text=text, files=list(files), wake=wake), request),
              'note_lead': lambda tid, text, refs: agent_note_lead(AgentLeadBody(task_id=tid, text=text, refs=refs), request),
-             'propose_land': lambda tid, how, why, deploy='': agent_propose_land(AgentLandBody(task_id=tid, how=how, why=why, deploy=deploy), request),
+             'propose_land': lambda tid, how, why: agent_propose_land(AgentLandBody(task_id=tid, how=how, why=why), request),
              'use_repo': lambda tid, target, why: agent_use_repo(AgentUseRepoBody(task_id=tid, path_or_name=target, why=why), request)}
     def run(name, args):
         with agenttools.door('tool'): return _run(name, args)       # ...the door is known before any check below can refuse
@@ -6998,11 +7055,8 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
         if name == 'read_message' and agenttools.unvouched(store, task, args): raise HTTPException(403, agenttools.UNVOUCHED)
         out = agenttools.call(store, task, name, args, doors, skip)
         return out.body.decode() if isinstance(out, JSONResponse) else out
-    from .general import GENERAL_KINDS
     from . import harness
-    skip = (
-        agenttools.CODING_TOOLS if (store.get_task(task) or {}).get('Kind') in GENERAL_KINDS else ()) + (
-        () if harness.on_card(store, task) else ('web_search',))         # ...the web through the card, only for its harness CLI (harness.py)
+    skip = () if await off(harness.on_card, store, task) else ('web_search',)       # ...the web through the card, only for its harness CLI (harness.py)
     # ...a stranger's session is served the owner's harmless tools and nothing else (agenttools.STRANGER_TOOLS)
     if guard.scope_of(cfg['server'], request.headers) == guard.STRANGER:
         skip = tuple(n for n in agenttools.TOOLS if n not in agenttools.STRANGER_TOOLS)
@@ -7016,12 +7070,17 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
             return JSONResponse({'jsonrpc': '2.0', 'id': (msg or {}).get('id') if isinstance(msg, dict) else None,
                                  'error': {'code': -32001, 'message': guard.STRANGER_WHY}}, status_code=403)
         def one(m): return remotemcp.rpc(store, task, via, m, doors['tool_run'])
-    go = lambda: [r for r in map(one, msg if isinstance(msg, list) else [msg]) if r is not None]       # the doors are sync
-    # ...A CALL THAT WAITS FOR HIS PRESS (agenttools.held) PARKS ON THE PERMITS' THREADS: it may wait days, and never on the shared pool
     named = lambda m: (m.get('params') or {}).get('name') if isinstance(m, dict) and m.get('method') == 'tools/call' else None
+    ms = msg if isinstance(msg, list) else [msg]
+    what = ', '.join(str(named(m) or m.get('method')) for m in ms if isinstance(m, dict))     # ...named on its slow line (slowwhere.here)
+    def go():                                                                                   # the doors are sync
+        from . import slowwhere
+        with slowwhere.here(request.scope, what): return [r for r in map(one, ms) if r is not None]
+    # ...A CALL THAT WAITS FOR HIS PRESS (agenttools.held) PARKS ON THE PERMITS' THREADS: it may wait days, and never on the shared pool
     # ...by the tool it runs: a find_tools call with `run` is that tool's own call (agenttools.runs)
-    holds = any(agenttools.holder(store, task, 'run_system' if via else agenttools.runs(n, (m.get('params') or {}).get('arguments')))
-                for m in (msg if isinstance(msg, list) else [msg]) if (n := named(m)))
+    # ...and any call made while a card of its task waits: it waits at its own call until that card is settled (agenttools.in_line)
+    holds = await off(lambda: any(agenttools.holder(store, task, 'run_system' if via else agenttools.runs(n, (m.get('params') or {}).get('arguments')))
+                for m in ms if (n := named(m))) or any(map(named, ms)) and agenttools.busy(store, task) and agenttools.turn(store, task) is not None)
     tok = agenttools.GIVEN.set(box := []) if holds else None        # ...each answer a held call gives, marked delivered once it goes back
     try: work = asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else None
     finally:
@@ -7032,7 +7091,7 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
     # hand-off card at 90 s, its turn failing under the card - a silent call reads as lost to its MCP client, 300 s idle or 90 s after any
     # transport error, whatever MCP_TOOL_TIMEOUT says): a progress notification every HELD_BEAT seconds, then its answer
     if work is not None and streams:
-        token = next(((m.get('params') or {}).get('_meta') or {}).get('progressToken') for m in (msg if isinstance(msg, list) else [msg]) if named(m))
+        token = next(((m.get('params') or {}).get('_meta') or {}).get('progressToken') for m in ms if named(m))
         async def beats():
             n = 0
             while not work.done():
@@ -7044,7 +7103,7 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
             yield events([*told, *work.result()])
         resp = StreamingResponse(beats(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
         return _Handed(resp, lambda ok: agenttools.delivered(store, task, box, not ok))
-    out = await (work if work is not None else run_in_threadpool(go))
+    out = await (work if work is not None else off(go))
     # ...A CALL THAT FOUND TOOLS SAYS THE LIST CHANGED, AHEAD OF ITS ANSWER, ON THE STREAM THE CLIENT TAKES (Streamable HTTP): it lists them again
     resp = Response(status_code=202) if not out else Response(events([*told, *out]), media_type='text/event-stream') \
         if told and streams else JSONResponse(out if isinstance(msg, list) else out[0])
@@ -7167,8 +7226,7 @@ def clarify_with_sender(tid: int, body: ClarifyBody):
         rid = store.add_review({'TaskId': tid, 'MessageId': m['MessageId'], 'Kind': 'clarification',
                                 'Status': 'pending', 'DraftText': text,
                                 'Reason': 'the agent needs missing information from the sender'})
-    # an email question is signed as it is filed, like every agent draft: the send road no longer signs (2026-11-17)
-    store.save_review_draft(rid, text := signatures.agent_signed(store, store.get_review(rid), text, m) or text)
+    store.save_review_draft(rid, text)            # the question as written: the card shows it, his press sends it
     store.add_comment(tid, ACTOR, 'human', 'Clarification drafted for the sender; waiting for your approval on the task.')
     store.audit('review', rid, 'clarification_drafted', ACTOR, detail={'message_id': m['MessageId']})
     return {'reviewId': rid, 'taskId': tid, 'draft': text}
@@ -7350,7 +7408,7 @@ class RailWalkBody(BaseModel):
     away: bool = False                  # a close whose row is no longer the one on the page's table: the act, and no move (railwalk.leave)
     back: bool = False                  # a search pick: an item off the rail comes back onto it, unread (railwalk.open)
 class ConciergeSayBody(BaseModel):
-    text: str; key: str | None = None; context_mid: int | None = None; open_card: str | None = None; images: list[str] = []
+    text: str; key: str | None = None; open_card: str | None = None; images: list[str] = []
     view: dict | None = None
 class ConciergeActBody(BaseModel): key: str; verb: str; hours: float | None = None
 
@@ -7365,22 +7423,34 @@ def _encoded(content) -> Response:
 
 
 def _pile_payload(force: bool = False, current: str = None, only: str = None,
-                  include_surfaced: bool = False, exclude: str = None, fyi: int = None, since: str = None) -> dict:
+                  include_surfaced: bool = False, exclude: str = None, fyi: int = None, since: str = None, wait: bool = True,
+                  held: bool = False) -> dict:
     """The pile as the page draws it, with the walk beside it (railwalk.peek): where the walk stands and the rows Back and Next would
     bring. One road for the GET, for the turn that carries the
-    rail in its answer, and for the settle that does the same. `since`: the rail the page holds - answered with what moved from it."""
-    from . import funnel, railwalk
+    rail in its answer, and for the settle that does the same. `since`: the rail the page holds - answered with what moved from it.
+    `wait` False (the page's own plain read, never a press's answer): while a build runs, the rail last built, under its own stamps.
+    `held` (a walk move's answer): the rail last built with the rows the move holds as its rows (railwalk._known) - never a build."""
+    from . import funnel, funnel_presentation, railwalk
     started, seen = time.time(), live_bus.seq()
+    plain = not (current or only or include_surfaced or exclude)         # ...the page's own rail, nothing it holds or filters
+    # ...before this run has built a rail, the page draws the one the last run sent it (funnel.kept), with the walk on its rows: Back and
+    # Next lit at once, a press acting on the built rail as ever. Its build wakes the page when done
+    if not force and plain and (kept := funnel.kept(store)) is not None:
+        if not funnel.building():          # ...a start with no build running yet (the warm reads' waits on the new chat)
+            threading.Thread(target=lambda: (_walk_settled(), funnel.pile(store)), daemon=True, name='taskuary-kept-rail').start()
+        try: walk = railwalk.peek(store, ACTOR, rows=kept['items'])
+        except Exception as e: logger.debug(f'no walk beside the kept rail: {e}'); walk = None
+        return funnel_presentation.since(store, {**kept, 'generated_at': int(started * 1000), 'walk': walk}, since)
     # funnel.pile owns invalidation and single-flight across open tabs; the walk reads that same cached build, never a second one
-    cached = funnel.pile(store, force=force)
+    cached = funnel.known_with(store, railwalk._known(store)) if held else funnel.pile(store, force=force, wait=wait)
     # generated_at: when this read BEGAN (server clock, ms) - the page compares it to its live events
     # to know which writes this read already saw (funnelPile.coveredByReload); transient, outside the revision
     # live_seq: the newest write stamp the rows were built after (live.seq) - the cached build's own when the cache answered
     # ...and NOT the pile's by-the-way alerts nor the watcher's transitions: those are the phone's (remote_assistant.push_alerts). On the
     # desk a task's news is its rail row and the task itself, and the Assistant hears none of it (the owner, 2026-11-10: "the agents
     # don't tell the assistant anything unless you ask assistant questions")
-    p = {**{k: v for k, v in cached.items() if k not in ('alerts', 'events')}, 'display_revision': None,
-         'generated_at': int(started * 1000), 'live_seq': cached.get('live_seq', seen)}
+    p = {**{k: v for k, v in cached.items() if k not in ('alerts', 'events', 'stood')}, 'display_revision': None,
+         'generated_at': int(cached.get('stood', started) * 1000), 'live_seq': cached.get('live_seq', seen)}
     # ...and what the page is HOLDING: an item whose review was decided (or whose task closed)
     # leaves the pile, and nothing told the page - so a sent reply sat on the table as
     # "reply pending" for as long as the tab stayed open (the owner, 2026-09-03). Looked up in the build the pile came from.
@@ -7388,9 +7458,9 @@ def _pile_payload(force: bool = False, current: str = None, only: str = None,
     # is a few rows a card. A copy, never the cached card; an idea is the Advisor's own row and carries none
     if current:
         from . import rulebook
-        cur = funnel.next_item(store, current, items=funnel.full_items(store))
+        cur = funnel.worn(store, funnel.next_item(store, current, items=funnel.full_items(store)))
         p = {**p, 'current': {**cur, 'recommended': rulebook.recommended(store, cur, unlit=True)} if cur and cur.get('kind') != 'idea' else cur}
-    try: walk = railwalk.peek(store, ACTOR)
+    try: walk = railwalk.peek(store, ACTOR, rows=cached['items'])      # ...on the rows this answer carries: a write since is the next read's, never a second build here
     except Exception as e: logger.debug(f'no walk beside the rail: {e}'); walk = None
     p['walk'] = walk
     # `fyi`: the page's own rail pages its plain FYI tail (funnel.page_fyi). Whatever is on the table or drawn next is sent whole.
@@ -7398,16 +7468,17 @@ def _pile_payload(force: bool = False, current: str = None, only: str = None,
         below = (walk or {}).get('below') or ''
         p = funnel.page_fyi(p, max(0, int(fyi)), keep=(current, exclude, (walk or {}).get('on'), below,
                                                        *((walk or {}).get('members') or ()), *railwalk.members_of(below)))
-    from . import funnel_presentation
-    return funnel_presentation.since(store, funnel.present(store, p), since)
+    p = funnel.present(store, p)
+    if plain and not held: funnel.keep(store, {k: v for k, v in p.items() if k not in ('walk', 'generated_at')})
+    return funnel_presentation.since(store, p, since)
 
 def _pile_along(only: str = None, include_surfaced: bool = False, exclude: str = None, fyi: int = None, force: bool = True,
-                since: str = None) -> dict | None:
+                since: str = None, held: bool = False) -> dict | None:
     """The rail read once after a write and carried in that write's answer, so the page holds it
     instead of asking for the same rows again (design B, 2026-09-17: a press of Next was two of these
     reloads at 1.5-2 s each). Scoped the way the page will hold it. Never the answer's failure: the
     page falls back to its own load when nothing rides along."""
-    try: return _pile_payload(force=force, only=only, include_surfaced=include_surfaced, exclude=exclude, fyi=fyi, since=since)
+    try: return _pile_payload(force=force, only=only, include_surfaced=include_surfaced, exclude=exclude, fyi=fyi, since=since, held=held)
     except Exception as e:
         logger.debug(f'the pile did not ride along: {e}'); return None
 
@@ -7416,7 +7487,7 @@ def funnel_pile(force: bool = False, current: str = None, only: str = None,
                 include_surfaced: bool = False, exclude: str = None, fyi: int = None, since: str = None):
     """The ranked pile the Assistant page draws: next-first, every item with the words it rests
     on, plus the alerts that interrupt. Cached a few seconds - it is polled while the page is open."""
-    try: return _encoded(_pile_payload(force, current, only, include_surfaced, exclude, fyi, since))
+    try: return _encoded(_pile_payload(force, current, only, include_surfaced, exclude, fyi, since, wait=force))
     except processing_all.AllError as error:
         raise HTTPException(error.status, error.detail) from error
 
@@ -7425,14 +7496,17 @@ def funnel_settle(body: SettleBody):
     from . import concierge, funnel, general
     # `read` rides only on 'surfaced': the Assistant Game's Next is the chat's Next - shown is read (2026-09-06)
     # `shown`: the card's {key: view_revision}, so what landed after it was drawn stays unread (funnel.settle)
-    try: out = funnel.settle(store, body.key, body.verb, ACTOR, body.hours, read=body.read and body.verb == 'surfaced', shown=body.shown)
+    # ...HIS PRESS, AND THE BADGE IT WEARS, ONE TRANSACTION (store.one_write, the owner 2026-12-09: "it should be one no?")
+    try:
+        with store.one_write():
+            out = funnel.settle(store, body.key, body.verb, ACTOR, body.hours, read=body.read and body.verb == 'surfaced', shown=body.shown)
+            # ...and the card wears what its press did, from the server too, so a reload draws it: "All read, next" on an fyi batch folded with
+            # its badge on the page and lost it on the next read - this road, not Next's, is the one its button takes (concierge._stamp_next)
+            # ...a button's own word, never free text: anything else is not a press of this app's
+            if body.verb in ('done', 'later', 'skip') and body.pressed and body.pressed in buttons.labels():
+                concierge._stamp_next(store, general.dock_task(store, ACTOR)[0]['TaskId'], body.key, body.pressed)
     except ValueError as e: raise HTTPException(422, str(e))
     if body.verb in ('done', 'later', 'skip'):                              # settled: the row leaves the rail; the table is the walk's (railwalk)
-        dock = general.dock_task(store, ACTOR)[0]['TaskId']
-        # ...and the card wears what its press did, from the server too, so a reload draws it: "All read, next" on an fyi batch folded with
-        # its badge on the page and lost it on the next read - this road, not Next's, is the one its button takes (concierge._stamp_next)
-        # ...a button's own word, never free text: anything else is not a press of this app's
-        if body.pressed and body.pressed in buttons.labels(): concierge._stamp_next(store, dock, body.key, body.pressed)
         # ...answered with the rail it can have at once, as the walk's light answer is: forced, Mark done waited out a whole rebuild of a
         # rail its own write had just made stale (6 s p50, 48 s at 300 mails, 2026-11-24). Nothing warm, nothing rides: the page reads it behind
         out = {**out, 'pile': _pile_along(only=body.only, fyi=body.fyi, force=False, since=body.since) if funnel.warm(store) else None}
@@ -7582,10 +7656,8 @@ def concierge_next(body: SurfaceBody = None):
     """The walk's wrapper during the migration (railwalk): with a key, that row opened; without one, the row below `from_key`."""
     from . import concierge
     body = body or SurfaceBody()
-    if body.key: _refresh_chat_key(body.key)     # a named pull refreshes ITS item first: the item is the subject (PW-050)
-    out = _with_pile(concierge.surface(store, body.key, actor=ACTOR, from_key=body.from_key, press=body.press, read=body.read), body)
-    if not body.key: _refresh_after(out)         # ...and the walk's Next answers first, then asks the provider (design C)
-    return _encoded(out)
+    # ...and asks no provider, before it or after it: what arrives comes through its own write and is pushed (the owner, 2026-12-09)
+    return _encoded(_with_pile(concierge.surface(store, body.key, actor=ACTOR, from_key=body.from_key, press=body.press, read=body.read), body))
 
 
 def _pile_rides(out: dict, body) -> bool: return bool((out.get('item') or {}).get('key')) or bool(out.get('over'))
@@ -7606,16 +7678,25 @@ def _walk_answer(out: dict, body: RailWalkBody, along: bool = True) -> Response:
     # NEXT TURNS BLUE AS SOON AS THE MOVE SAVES (the owner, 2026-11-06, revising 11-03's "Next greys until the move lands"): `light` asks
     # for no rail but the cached one when nothing moved - Next waited ~0.5 s on a rebuild the move had just made stale
     from . import funnel, railwalk
-    if body.light: along = along and funnel.warm(store)
-    pile = _pile_along(fyi=body.fyi, force=False, since=body.since) if along else None
-    # ...and no rail riding, the walk's word is whole without it: the row below too (railwalk.peek, off the rows the move held), so a second
-    # press draws its row at once and Next hides on the last one, before the rail behind lands
-    if (body.light or not pile) and isinstance(out.get('walk'), dict):
-        try: out = {**out, 'walk': {**out['walk'], **railwalk.peek(store, ACTOR)}}
-        except Exception as e: logger.debug(f'the walk peek did not ride along: {e}')
-    out = {**out, 'pile': pile}
-    _refresh_after(out)
-    return _encoded(out)
+    # NO PRESS BUILDS THE RAIL (the owner, 2026-12-10: "next and back buttons on tasks still takes a good 5 seconds"): the cached rail rides
+    # only while nothing moved under it, from every press; else none does and the page reads it behind the answer. A Back or a Done whose
+    # answer built it waited 0.2-0.7 s on the count tests' desk, 2-60 s on a real home. The walk's word is whole without it: where it
+    # stands, the row above and the row below, off the rows the move held (railwalk._walk) - never a second look at the rail here
+    # ...and an answer not asked `light` (the phone, an older page) still carries a rail where none is warm: the one last built, with the
+    # rows the move held as its rows (`held`) - said by the rail's one road, under that build's stamps, never built here
+    warm = along and funnel.warm(store)
+    pile = _pile_along(fyi=body.fyi, force=False, since=body.since, held=not warm) \
+        if warm or along and not body.light and funnel.known(store) else None
+    # ...AND THE TASK THE MOVE PUT ON THE TABLE IS ON SCREEN (assistant_seen, `seen` saying so): a row the rail read ahead is opened by this
+    # move alone, and the page posted the touch as a request of its own beside every open (the walk of 2026-12-10)
+    # ...AND ITS OPEN RIDES IN THE ANSWER (`open`: task_open's payload, as a start's answer carries it - execute_operation): the page asked
+    # for it as a request of its own behind every move, 81 statements beside the move's own (design-gaps 3)
+    if str(tid := (out.get('item') or {}).get('tid') or '').isdigit():
+        assistant_seen(int(tid)); out = {**out, 'seen': int(tid)}
+        try: out['open'] = _open_read(int(tid))
+        except Exception as e: logger.debug(f'the open of task {tid} did not ride along: {e}')
+    # ...and with none warm, what the move wrote (live.wrote): the page reads the rail for it once, never again where a read it holds has it
+    return _encoded({**out, 'pile': pile, **({} if warm and pile else {'wrote': live_bus.wrote()})})
 
 def _refused(e: ValueError) -> str:
     """A settle the store turned down, in words: the owner's chat showed "processing membership must be reconciled before
@@ -7636,7 +7717,7 @@ def walk_next(body: RailWalkBody = None):
     body = body or RailWalkBody()
     # ...his press answers off the rail it knows, as a close does (railwalk._known): an agent at work writes every few seconds, so the cache
     # was empty at almost every Next and the press built the whole rail first (~2 s, 2026-12-03). The page reads the rail behind the answer
-    try: out = railwalk.next(store, body.from_key, ACTOR, press=body.press, read=body.read, rows=railwalk._known(store) if body.light else None)
+    try: out = railwalk.next(store, body.from_key, ACTOR, press=body.press, read=body.read, rows=railwalk._known(store))
     except ValueError as e: raise HTTPException(422, _refused(e))
     return _walk_answer(out, body)
 
@@ -7699,7 +7780,7 @@ def concierge_arrive(body: ArriveBody = ArriveBody()):
     return welcome.arrive(store, actor=ACTOR, leaving=body.leaving, keep=body.keep)
 
 class ConciergeStreamBody(BaseModel):
-    mode: str = 'say'; text: str | None = None; key: str | None = None; only: str | None = None; context_mid: int | None = None
+    mode: str = 'say'; text: str | None = None; key: str | None = None; only: str | None = None
     open_card: str | None = None                  # the card browsed open in the canvas, said in words
     images: list[str] = []                        # pictures sent with the line (/api/prompt-image)
     view: dict | None = None                      # the page on screen, read when the owner asked (pageview.py) - secrets as their state only
@@ -7730,38 +7811,16 @@ async def concierge_stream(body: ConciergeStreamBody):
     def work():
         _ANSWERING.add(cancel)
         try:
-            # the item first, then its source (PW-050): a named item refreshes itself; Next without a key refreshes
-            # what it is about to surface, every channel of an FYI batch once, and re-picks if the pile moved
-            started = []
-            def fetched(n):                      # once per turn, as the new lines land - the result line follows
-                if not started: started.append(n); put({'type': 'context_update', 'say': RETRIAGE_STARTED, 'stage': 'started', 'new': n})
-            # A typed question polls NOTHING up front: the words are read first, and the item is
-            # brought in below only if the answer turns out to be about it. The walk's Next does not either:
-            # it answers from the rail and the change-check follows the four (_refresh_after, design C,
-            # 2026-09-17) - and neither does a row you click (mode 'next' with its key). That one used to wait
-            # on its mailbox first, 9 of the 12 seconds a click took (the owner, 2026-10-01: "open now, check
-            # after"); what lands after it reaches the page the way it does for Next. An ACTION - a reply, an
-            # approval, an agent - still reads the provider before it acts (_refresh_chat_context's gate).
-            if body.key and body.mode not in ('say', 'next'): freshness = _refresh_chat_key(body.key, body.context_mid, on_fetched=fetched)
-            else: freshness = {}
-            if freshness.get('polled'):
-                put({'type': 'tool_call', 'name': 'sync_messages',
-                     'detail': {'new': freshness.get('added', 0)}})
-            # said BEFORE the answer, once per new revision (PW-052/057): the owner reads that the thread moved
-            # and went through triage, then the assistant's read of it
-            # Surfacing an item IS about that item, so the owner reads that it moved before its
-            # introduction. A typed question is not: it is triaged first, and the item is brought in
-            # only when the answer turns out to be about it (see concierge_say).
-            notice = _notice_once(freshness) if body.mode != 'say' else ''
-            if notice: put({'type': 'context_update', 'say': notice})
+            # A MOVE OR A LINE ASKS NO PROVIDER FIRST (the owner, 2026-12-09: "if anything changes it comes in on the agent canvas. no need to
+            # reload or check the task"): what arrives comes through its own write and is pushed; an ACTION - a reply, an approval, an agent -
+            # still reads the provider before it acts (_refresh_chat_context's gate)
             if body.mode == 'open': out = concierge.open_day(store, actor=ACTOR)
             elif body.mode == 'next':
                 out = concierge.surface(store, body.key, actor=ACTOR, from_key=body.from_key, press=body.press, read=body.read)
             elif body.mode == 'back': out = railwalk.back(store, body.from_key, ACTOR, press=body.press)
             elif body.mode == 'start': out = railwalk.start(store, ACTOR, press=body.press)
-            else: out = concierge.say(store, body.text or '', body.key, actor=ACTOR, trace=trace, cancel=cancel, item=freshness.get('item'),
+            else: out = concierge.say(store, body.text or '', body.key, actor=ACTOR, trace=trace, cancel=cancel, 
                                       open_card=body.open_card, images=prompt_images(body.images), view=body.view)
-            if notice: out['context_update'] = notice
             # THE CARD FIRST, THE RAIL AFTER IT (the owner, 2026-10-20): the rail that rides along (design B) is read after the
             # turn's writes, and that read was most of a press - the card waited on it. `done` goes now and says the rail
             # follows; the rail comes as its own `pile` event, and the page keeps the rail it has until that one lands.
@@ -7771,7 +7830,6 @@ async def concierge_stream(body: ConciergeStreamBody):
                 put({'type': 'done', **out, 'pile_follows': True})
                 put({'type': 'pile', 'pile': _with_pile(out, body).get('pile')})
             else: put({'type': 'done', **out})
-            if walking: _refresh_after(out)     # after the answer, never before it (design C) - a clicked row too
         except processing_all.AllError as error:      # the page retries on this code once membership settles
             put({'type': 'error', 'code': error.detail['code'], 'detail': error.detail, 'error': str(error)})
         except concierge.Stopped:                     # the page stopped waiting already; nothing of the turn was kept
@@ -7797,7 +7855,7 @@ async def concierge_stream(body: ConciergeStreamBody):
 def report_rerun(sid: int, request: Request):
     """Run one report now and hand back what it produced - the assistant's door (an agent token may
     not touch /api/sources, and should not: this changes no configuration). The report lands on the
-    Timeline exactly as a scheduled run would. The Assistant's alone among sessions (concierge.tools_block): any task's agent could
+    Timeline exactly as a scheduled run would. The Assistant's alone among sessions: any task's agent could
     run the Advisor or any report by it (the red team, 2026-11-24, T7)."""
     dock = store.get_setting('assistant_dock_task_id')
     if guard.scope_of(cfg['server'], request.headers) != guard.OWNER and not (str(dock or '').isdigit() and guard.owns_task(cfg['server'], request.headers, int(dock))):
@@ -7942,7 +8000,7 @@ def concierge_setup(body: SetupBody2, background: BackgroundTasks):
     except ValueError as e: raise HTTPException(422, str(e))
     # marked HERE, not in the background task: the pane loads its snapshot within a second of this
     # response and has to be told that a session is coming, or it stops looking for one
-    general.OPENING.add(made['taskId'])
+    turnend.start(store, made['taskId'])
     background.add_task(_walk_opens, made['taskId'], body.text)
     return made
 
@@ -7980,7 +8038,7 @@ def _walk_opens(task_id: int, text: str):
             # breath is indistinguishable from one still thinking: an empty pane either way.
             _walk_cannot(task_id, f'The walk could not start: {str(e)[:200]}')
     finally:
-        general.OPENING.discard(task_id)
+        turnend.unstart(store, task_id)
 
 
 def _walk_cannot(task_id: int, why: str):
@@ -8189,8 +8247,8 @@ def hold_review_edit(rid: int, body: HeldBody):
 
 @app.patch('/api/reviews/{rid}')
 def save_review_text(rid: int, body: TextBody):
-    """Save what is in the reply box without deciding or sending it - exactly as written. The box opened on the signature (signatures.py),
-    so what he left there is his: signing it again here put the block under his own "Thanks, Alex" (2026-11-17)."""
+    """Save what is in the reply box without deciding or sending it - exactly as written: what he left there is his,
+    nothing signed or cut (signing it again here put the block under his own "Thanks, Alex", 2026-11-17)."""
     rv = store.get_review(rid)
     if not rv: raise HTTPException(404, 'review not found')
     if rv.get('Status') not in ('pending', 'held'):
@@ -8210,10 +8268,22 @@ def _llm(target_store=None):
 
 @app.post('/api/ingest/push')
 def push(body: MsgBody):
+    """AN ARRIVAL LANDS AT ONCE, AND TRIAGE READS IT NEXT - the mail poll's own road (ingest.deferred, then the store's drain): stored
+    and on the timeline wearing "triaging" before any model is asked, judged beside the others in the drain's lanes. Judged inside the
+    request, every push held its caller 4-9 s on the model, and twenty pushed back to back took two and a half minutes to land.
+    `wait` is a caller that needs the verdict in its answer (the task it was put on): judged in its own request, as a poll outside deferred() is."""
     m = body.model_dump()
+    wait = m.pop('wait')
     m['external_id'] = m.get('external_id') or f'api:{datetime.now().isoformat()}'
     m['sent_at'] = m.get('sent_at') or datetime.now().isoformat(sep=' ', timespec='seconds')
-    out = ingest_message(store, m, llm=_llm())
+    atts = [{**a, 'id': i, 'size': a['size'] or len(a['contentBytes']) * 3 // 4} for i, a in enumerate(m.pop('attachments'))]
+    from .channels import arrive, att_marks
+    from . import ingest as ingest_mod
+    msg = {**m, **({'mail_meta': att_marks(atts)} if atts else {})}
+    if wait: out = arrive(store, msg, atts, llm=_llm())
+    else:
+        with ingest_mod.deferred(): out = arrive(store, msg, atts)
+        if out['status'] == 'queued': _drain_worker(store).submit(fresh=[m['channel']], only_fresh=True)
     return {**out, 'ref': task_ref(out['task_id']) if out.get('task_id') else None}
 
 @app.post('/api/messages/retriage-failed')
@@ -8505,9 +8575,9 @@ def connectors(request: Request):
     rows = [c | {'FellBack': fell_line(store, f"connector:{c['ConnectorId']}")} if c['IsAI'] else c for c in rows]
     # PickedFor: what his settings chose this AI card for (dependents.picked_for) - its switch says that, never a job it was not given
     from . import decide
-    from .dependents import picked_for
-    sets = store.get_settings()
-    rows = [c | {'PickedFor': picked_for(store, c['ConnectorId'], sets)} if c['IsAI'] or decide.is_decision(c['Type']) else c for c in rows]
+    from .dependents import picks
+    got = picks(store)
+    rows = [c | {'PickedFor': got.get(f"connector:{c['ConnectorId']}", [])} if c['IsAI'] or decide.is_decision(c['Type']) else c for c in rows]
     # NeedsModel: an AI card that runs only the model he names, with none named (connectorcatalog.needs_model) - its Test and its switch wait on it
     from .connectorcatalog import needs_model
     rows = [c | {'NeedsModel': needs_model(c)} if c['IsAI'] else c for c in rows]
@@ -8564,8 +8634,7 @@ def scope_catalog():
     from . import scopes
     return {'data': [{'value': s, 'actions': scopes.actions_at(s),
                       'gains': sorted(a for a, need in scopes.ACTIONS.items() if need == s)}
-                     for s in scopes.SCOPES],
-            'defaults': scopes.DEFAULT_SCOPE}
+                     for s in scopes.SCOPES]}
 
 @app.get('/api/brains')
 def brains():
@@ -9586,8 +9655,8 @@ def tool_run(body: dict, request: Request):
     without the 'tool' role also refuses, and so does one whose Authority sits below what
     the executor needs - running PowerShell on a box is 'admin', reading a table is 'read'."""
     t = (body or {}).get('type')
-    from . import databases
-    try: body = databases.with_statement(body) if t in databases.RUNS else body      # ...judged, proposed and run as the one statement its executor runs
+    from .reports import as_taken
+    try: body = as_taken(body)                   # ...judged, proposed and run as the one call its executor takes
     except ValueError as e: raise HTTPException(422, str(e))
     if t not in REGISTRY:
         from .docsync import not_a_tool
@@ -9711,7 +9780,8 @@ def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None,
     store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run', actor, detail={'type': t, 'headline': str(head)[:200]})
     from . import presspolicy
     presspolicy.spend(store, wtid, t, actor)               # ...what it spent, on its task (presspolicy.over reads it)
-    return {'ok': True, 'headline': head, 'output': (out or '')[:20000]}
+    # ...whole: cut here at 20,000 with nothing said, the agent's own cap (agenttools._out) then said "of 20,000" for an answer of 50,000
+    return {'ok': True, 'headline': head, 'output': out or ''}
 
 def proposals_words(t: str, conn: dict, body: dict) -> str:
     "An agent's connector call in the words its card would say it (proposals.tool_words) - the `then` of the card that stands in its way."
@@ -9767,17 +9837,20 @@ def _agent_proposes(request: Request, t: str, conn: dict, body: dict, why: str):
     # ...A WRITE ASKED THROUGH run_system IS HANDED BACK TO propose'S ROAD (agenttools; the design audit, 2026-11-27): one road to the card, whose
     # rules - its step after the press, its `replaces`, nothing raised under a standing question - hold for it too
     if (body or {}).get('_hand'): return {'ok': True, 'write': p}
-    q = proposals.queue(store, tid, p, 'agent', refused=(miss := []))
-    if not q: raise HTTPException(403, proposals.refusal_line(miss[0] if miss else ''))
-    store.audit('tool', conn['ConnectorId'], 'run_proposed', 'agent', detail={'type': t, 'task': tid, 'review': q['reviewId']})
     # ...AND A CALL MADE FROM ITS SHELL (curl) WAITS AT ITS CARD AS A TOOL'S DOES (the design review, 2026-12-01): its agent at work in its turn
-    # hears what came of his press as this call's answer - nothing of its own goes on under the card meanwhile
+    # hears what came of his press as this call's answer - nothing of its own goes on under the card meanwhile; asked for while a card of
+    # its task waits, it takes its place in the task's line first (agenttools.in_line)
     from . import agenttools
-    if (s := agenttools.holder(store, tid, 'run_system')):
-        return json.loads(agenttools.came(store, [q['reviewId']], agenttools.wait_for(store, tid, [q['reviewId']], lambda: not getattr(s, 'alive', False)), {'ok': True, 'review': q['reviewId']}))
-    return JSONResponse({'ok': True, 'queued': True, 'review': q['reviewId'],
-                         'says': q.get('says') or f"Waiting on the owner's press: this {why}. Nothing was sent; it runs only when they press Approve."},
-                        status_code=202)
+    s = agenttools.holder(store, tid, 'run_system')
+    with agenttools.in_line(store, tid, s, f'the {t} call', kept=True) as no:
+        if no: raise HTTPException(409, no.words)
+        q = proposals.queue(store, tid, p, 'agent', refused=(miss := []))
+        if not q: raise HTTPException(403, proposals.refusal_line(miss[0] if miss else ''))
+        store.audit('tool', conn['ConnectorId'], 'run_proposed', 'agent', detail={'type': t, 'task': tid, 'review': q['reviewId']})
+        if s: return json.loads(agenttools.came(store, [q['reviewId']], agenttools.wait_for(store, tid, [q['reviewId']], lambda: not getattr(s, 'alive', False))))
+    # ...and with no turn at work to wait in: not done - its card waits for his press, with why it is a card (the one shape, agenttools.shaped)
+    return JSONResponse(json.loads(agenttools.shaped(not_done=f"rv{q['reviewId']} waits for his press: this {why} - nothing was sent",
+                                                     next="my_task lists the task's cards and what came of each", review=q['reviewId'])), status_code=202)
 
 @app.post('/api/reports/compose')
 def report_compose(body: dict):
@@ -10722,13 +10795,12 @@ def mcp_tools(body: dict):
 @app.get('/api/sendfilter')
 def sendfilter_list():
     """The owner's own MCP servers per CLI and each tool's verdict - kept, or left out of agent sessions because it sends (sendfilter):
-    what a card shows so the owner can correct it. Reading it starts a scan when the last one is stale."""
+    what a card shows so the owner can correct it. The scan is the kept lists' clock's (keptlists): a read starts nothing."""
     from . import sendfilter
-    scanning = sendfilter.refresh(store)
     cache = sendfilter._load(store, sendfilter.CACHE, {}) or {}
     at, ai = float(cache.get('at') or 0), cache.get('claudeai') or {}
     return {'claude': sendfilter.verdicts(store, 'claude'), 'codex': sendfilter.verdicts(store, 'codex'),
-            'scanned_at': at or None, 'scanning': scanning or sendfilter._RUNNING['on'],
+            'scanned_at': at or None, 'scanning': sendfilter._RUNNING['on'],
             'claudeai': {'at': ai.get('at') or None, 'error': ai.get('error') or ''}}
 
 class SendFilterFix(BaseModel): server: str; tool: str = '*'; verdict: str = ''
@@ -10852,7 +10924,13 @@ def test_cli_connection(name: str):
 
 @app.get('/api/agents')
 def agents():
-    """data = the agent rows (the coding agent's, for its pickers); models = the quick-pick model list per agent, keyed by agent name."""
+    """data = the agent rows (the coding agent's, for its pickers); models = the quick-pick model list per agent, keyed by agent name.
+    One read (readonce): each CLI's catalog, the connection cards and config.toml are read once for all of it, as a task's open reads them."""
+    from .readonce import once
+    with once(): return _agents()
+
+
+def _agents():
     from . import climodels
 
     def _models(a):
@@ -11236,7 +11314,6 @@ def chat_read_line(types, added, took: float) -> str:
 DRAIN_WAIT = 45                 # the context gate's patience for its lines to be judged (the old lock wait)
 CHAT_CONNECTORS = {'teams', 'slack', 'telegram', 'whatsapp', 'imessage', 'discord'}
 CHAT_POLL_SECONDS = 30
-CONTEXT_FRESH_SECONDS = 60
 _FETCHING = {}                  # connector type -> lane reading it right now
 _FETCH_CV = threading.Condition()
 _STATUS_LOCK = threading.Lock()
@@ -11405,7 +11482,7 @@ def _refresh_for_finish(_store, task_id: int, message_id: int) -> dict:
     return _refresh_chat_context(task_id=task_id, message_id=message_id)
 
 
-def _refresh_chat_context(task_id: int = None, message_id: int = None, grace: bool = False, on_fetched=None) -> dict:
+def _refresh_chat_context(task_id: int = None, message_id: int = None) -> dict:
     """Synchronize a live chat before its stored text is used to answer or act.
 
     The background clock keeps the screen lively; this is the correctness gate.  If an Assistant
@@ -11427,13 +11504,7 @@ def _refresh_chat_context(task_id: int = None, message_id: int = None, grace: bo
                   if c.get('Active') and str(c.get('Type') or '').lower() in types]
     if not types or not connectors:
         return {'polled': False, 'newer': False, 'before': before, 'after': before, 'added': 0, 'channel': channel}
-    # `grace`: the chat INTRODUCING an item may lean on a fetch from the last minute - a walk through ten
-    # items was ten provider round trips (2026-09-06). An action on it (a reply, an approval, an agent
-    # launch) always reads the provider first: that is the correctness gate this function exists for.
-    if grace and _recently_fetched(types, store):
-        return {'polled': False, 'newer': False, 'before': before, 'after': before,
-                'added': 0, 'channel': channel, 'fresh': True}
-    added = _poll_reports(0, what=f'refreshing {channel} context', only=types, wait=True, on_fetched=on_fetched)
+    added = _poll_reports(0, what=f'refreshing {channel} context', only=types, wait=True)
     if added is False:
         raise RuntimeError('messages are still syncing; I did not use stale chat context - try again in a moment')
     failed = [store.get_connector(c['ConnectorId']) for c in connectors]
@@ -11454,102 +11525,6 @@ _wrapup.REFRESH = _refresh_for_finish
 # ...and the chat's own repair of a connection that stopped (troubleshoot.repair): one type through the chat lane, waited on
 from . import troubleshoot as _troubleshoot
 _troubleshoot.SYNC = lambda typ: _poll_reports(0, what=f'syncing {typ}', only=[typ], wait=True)
-
-
-_NOTICED = {}      # funnel key -> the message-set revision the owner was last told about (PW-052: once per revision)
-# said the moment new lines land on the item under discussion, before their triage result (PW-052/057)
-RETRIAGE_STARTED = "New messages came in on this conversation. I'm sending it through triage again before we continue."
-
-
-def _refresh_items(items: list, on_fetched=None) -> dict:
-    """Refresh the sources behind these items - once per channel, not once per item (an FYI batch of
-    four Teams lines is one Teams read). Returns the merged freshness."""
-    out, done = {'polled': False, 'newer': False, 'added': 0}, set()
-    for it in items:
-        m = store.get_message(it.get('mid')) if it.get('mid') else None
-        ch = str((m or {}).get('Channel') or it.get('channel') or '').lower()
-        if not ch or ch in done: continue
-        done.add(ch)
-        f = _refresh_chat_context(it.get('tid'), it.get('mid'), grace=True, on_fetched=on_fetched)
-        out['polled'] = out['polled'] or bool(f.get('polled')); out['newer'] = out['newer'] or bool(f.get('newer'))
-        out['added'] += int(f.get('added') or 0)
-    return out
-
-
-_AFTER = collections.deque(maxlen=8)      # the change-checks in flight, so a test (or a shutdown) can wait for them
-
-
-def _refresh_after(out: dict):
-    """The change-check FOLLOWS the four (design C, 2026-09-17). Next used to ask the provider about the
-    item it was about to show BEFORE answering - a network wait of 100-1,000 ms inside every press, and a
-    re-pick when the thread had moved. Now the answer goes out from the rail, and the provider is asked
-    afterwards, here, on a thread: every channel of an FYI batch once (_refresh_items). Mail that arrives
-    writes through ingest, the rail's dirty rows and the live event carry it to the page, whose reload
-    refreshes the card in place and says so on the strip (funnelPile.currentItemFromPile). The item on
-    the table is NOT re-picked. A clicked row is checked here too, since 2026-10-01: it opens at once."""
-    item = (out or {}).get('item') or {}
-    members = item.get('items') if item.get('kind') == 'fyis' else [item]
-    members = [m for m in (members or []) if isinstance(m, dict) and (m.get('mid') or m.get('tid'))]
-    if not members: return None
-    def work():
-        try: _refresh_items(members)
-        except Exception as e: logger.debug(f'the change-check after the four could not ask the provider: {e}')
-    # started BEFORE it is recorded: a waiter that found it in _AFTER first joined a thread not yet started, which raises
-    t = threading.Thread(target=work, daemon=True, name='refresh-after'); t.start(); _AFTER.append(t)
-    return t
-
-
-def wait_refresh_after(timeout: float = 5.0):
-    """Wait for the change-checks in flight (tests; nothing in the request path waits on them)."""
-    for t in list(_AFTER): t.join(timeout)
-
-
-def _notice_once(freshness: dict) -> str | None:
-    """The context-update line, once per new revision of the item (PW-052/057): a poll or a re-render
-    that finds nothing new says nothing; the same new line is never announced twice."""
-    item = (freshness or {}).get('item') or {}
-    if not freshness or not freshness.get('newer') or not item.get('key'): return None
-    after = freshness.get('after') or {}
-    rev = f"{after.get('MessageId')}:{(store.get_review(item['rid']) or {}).get('Status') if item.get('rid') else ''}"
-    if _NOTICED.get(item['key']) == rev: return None
-    _NOTICED[item['key']] = rev
-    while len(_NOTICED) > 500: _NOTICED.pop(next(iter(_NOTICED)))
-    return _context_update_line(freshness)
-
-
-def _refresh_chat_key(key: str = None, seen_mid: int = None, on_fetched=None) -> dict:
-    """Refresh the item held by the Assistant and compare it with what the browser saw."""
-    if not key: return {}
-    from . import funnel
-    item = funnel.next_item(store, key) or funnel.item_for_key(store, key)
-    if not item: return {}
-    out = _refresh_chat_context(item.get('tid'), item.get('mid'), grace=True, on_fetched=on_fetched)
-    # the poll may have landed lines; only then is a second build worth its cost
-    fresh = (funnel.next_item(store, key) or funnel.item_for_key(store, key) or item) if out.get('newer') or out.get('added') else item
-    after = _latest_context_message(fresh.get('tid'), fresh.get('mid'))
-    # seen_mid catches a line that landed after the browser's last five-second pile refresh (a draft an unheard line came after
-    # is off the pile already: store.off_table)
-    out['newer'] = bool(out.get('newer') or (seen_mid and after and after.get('MessageId') != seen_mid))
-    out['item'] = fresh
-    out['after'] = after or out.get('after')
-    return out
-
-
-def _context_update_line(freshness: dict) -> str:
-    m, item = freshness.get('after') or {}, freshness.get('item') or {}
-    who = m.get('FromName') or m.get('FromEmail') or 'Someone'
-    ref = item.get('ref') or item.get('title') or 'this thread'
-    body = ' '.join(str(m.get('BodyText') or '').split())[:180]
-    tail = f': “{body}”' if body else ''
-    rv = store.get_review(item['rid']) if item.get('rid') else None
-    # the owner answered outside Taskuary (PW-053): the draft was retired by the sync, so say that - not
-    # 'redraft it' - and leave any newer ask to triage, which already read it
-    from .card import retired
-    if retired(rv):
-        return (f'You already answered {ref} outside Taskuary, so the pending draft was retired - nothing to send. '
-                'Anything asked since went through triage.')
-    draft = ' The earlier draft is now out of date; redraft it before sending.' if rv and rv.get('Status') == 'pending' else ''
-    return f'New message from {who} arrived on {ref}{tail}. I sent it through triage before continuing.{draft}'
 
 
 def poll_forever():
@@ -11628,7 +11603,7 @@ def quick_forever():
         if spawn.closing(): time.sleep(QUICK_TICK); continue      # quit is final: no poll, no read once it is asked
         try:
             from . import remote_assistant, welcome
-            welcome.flush(store, wait=False)              # a press kept while the store was busy (welcome.pressed)
+            welcome.flush(store, wait=False)              # the presses kept since the last tick (welcome.pressed)
             try: remote_assistant.push_alerts(store)
             except Exception as e: logger.warning(f'could not send an interruption to the chat: {e}')
             if poll_minutes() > 0:
@@ -11645,18 +11620,7 @@ def quick_forever():
 # to the 30-second clock; poll_seconds can make one slower (or explicitly zero to leave it only on
 # the global clock). The quick pass polls ONLY those connectors and runs no reports or CI.
 _QUICK_LAST = {}
-_QUICK_LAST_STORE = {}
 _QUICK_TIMER = threading.local()
-
-
-def _recently_fetched(types, target_store=None) -> bool:
-    """Whether every requested provider completed a fetch within the context grace period."""
-    now = time.time()
-    providers = [str(provider).lower() for provider in types]
-    return bool(providers) and all(
-        now - _QUICK_LAST.get(provider, 0) <= CONTEXT_FRESH_SECONDS
-        and (target_store is None or _QUICK_LAST_STORE.get(provider) == id(target_store))
-        for provider in providers)
 
 
 def _poll_on_quick_clock(types, timer: bool = True, quiet: bool = False):
@@ -11714,10 +11678,10 @@ def _reading(target_store, status, what, types, backfill_hours: float = 0):
 
 
 def _poll_reports(backfill_hours: float = 0, what: str = 'syncing',
-                  only=None, wait: bool = False, on_fetched=None):
+                  only=None, wait: bool = False):
     """The full lane; `only` hands the call to the chat lane (_poll_quick) instead."""
     if only is not None:
-        return _poll_quick(only, what, wait, timer=bool(getattr(_QUICK_TIMER, 'active', False)), on_fetched=on_fetched,
+        return _poll_quick(only, what, wait, timer=bool(getattr(_QUICK_TIMER, 'active', False)),
                            quiet=bool(getattr(_QUICK_TIMER, 'quiet', False)))
     target_store = store                 # a test or shutdown cannot retarget work already started
     # one full poll at a time, enforced by a lock instead of the old 10-minute timestamp guard: a
@@ -11773,7 +11737,6 @@ def _poll_reports(backfill_hours: float = 0, what: str = 'syncing',
                 for t in types:
                     if t in CHAT_CONNECTORS:
                         _QUICK_LAST[t] = now
-                        _QUICK_LAST_STORE[t] = id(target_store)
         _lap('reading')
         def _left(n): _status_progress(target_store, status, f'{what} · processing messages' + (f' · {n} left' if n else ''), phase='triaging')
         # Drain progress runs after a judgement finishes. Publish the phase before
@@ -11855,7 +11818,7 @@ def _poll_reports(backfill_hours: float = 0, what: str = 'syncing',
             finally: _POLL_BUSY.release()
 
 
-def _poll_quick(only, what: str = 'syncing', wait: bool = False, timer: bool = False, on_fetched=None, quiet: bool = False):
+def _poll_quick(only, what: str = 'syncing', wait: bool = False, timer: bool = False, quiet: bool = False):
     """The chat lane: read ONLY these connector types, put their lines first on the one ordered
     drain worker, and release the fetch clock - no CI, no reports.
 
@@ -11904,11 +11867,6 @@ def _poll_quick(only, what: str = 'syncing', wait: bool = False, timer: bool = F
                     # owner's line to the assistant until this returns (the owner, 2026-09-20:
                     # "hitting next or 3 in whatsapp takes a while")
                     if said := chat_read_line(types, added, time.monotonic() - t_read): logger.info(said)
-                    # new lines are announced the moment they LAND (PW-052): the caller says retriage started,
-                    # then waits below for the result - the owner is never shown the result as the first word
-                    if on_fetched and added:
-                        try: on_fetched(int(added))
-                        except Exception as e: logger.warning(f'retriage notice failed: {e}')
                     ticket = _drain_worker(target_store).submit(fresh=fresh_channels, only_fresh=True)
                 except Exception as e:
                     logger.exception(f"chat poll failed ({', '.join(types)}): {e}")
@@ -11916,7 +11874,6 @@ def _poll_quick(only, what: str = 'syncing', wait: bool = False, timer: bool = F
                     now = time.time()
                     for t in types:
                         _QUICK_LAST[t] = now
-                        _QUICK_LAST_STORE[t] = id(target_store)
                     if status is not None: _status_end(target_store, status)
     finally:
         for t in held: _quick_lock(t).release()
@@ -12317,8 +12274,8 @@ def _pause_task(tid: int, sid: str = None):
 @app.post('/api/tasks/{task_id}/wrap')
 def wrap_task(task_id: int, body: WrapBody):
     """"We're done" - and it asks the agent NOTHING. The transcript is already on screen, so we
-    take it, end the session, and let the main AI turn it into the report; the responder drafts
-    the reply from that report and the task waits on you to send it. Typing a wrap-up prompt into
+    take it, end the session, and file the agent's own last words as the report; the reply waits on
+    you to send it. Typing a wrap-up prompt into
     the pty meant one more prompt to read, minutes of waiting, and a fresh chance for an agent you
     just stopped to go do more work."""
     return _wrap_task(task_id, body.close, no_reply=body.no_reply, background=body.background, then_close=body.then_close)
@@ -12327,7 +12284,7 @@ def wrap_task(task_id: int, body: WrapBody):
 def pause_task(task_id: int, body: WrapBody):
     """Stop for now WITHOUT throwing the work away. Killing a session used to lose everything it
     had worked out - the pty dies, the scrollback goes, and the next session starts from nothing.
-    This writes the handover note first (from the transcript, by the main AI), files it on the
+    This writes the handover note first (the agent's own last words, wrapup.pause_note), files it on the
     task, and hands it to whoever resumes: the next session is seeded with it. The task stays
     open - pausing is not finishing, so no report and no reply draft."""
     return _pause_task(task_id)
@@ -12363,7 +12320,6 @@ def cancel_task_agent(task_id: int):
     """Stop THIS TURN of a coding session over ACP (acpcoding.py): session/cancel - the conversation stays, and what is typed next carries
     on. A pty's turn is stopped by the key its CLI stops on, Esc - the x on the turn was the one stop left there and did nothing (the owner,
     2026-11-10: "we should have x button for agent to stop in middle of the work"); the session itself ends at /agent/stop."""
-    from . import turnend
     return {'stopped': turnend.stop(store, task_id)}
 
 @app.post('/api/tasks/{task_id}/agent/stop')
@@ -12730,7 +12686,19 @@ def terminal_browser(sid: str):
     # ...and the page it is on is kept against its task, so a restart reopens it (browserview.keep_page)
     tid = getattr(terminal.SESSIONS.get(sid), 'task_id', None)
     if tid and st.get('url'): browserview.keep_page(tid, st['url'])
-    return st
+    # ...with whether it is on his screen, the one fact his view draws by (browserview.pane)
+    return {**st, **browserview.pane(store, tid, sid)}
+
+class BrowserFoldBody(BaseModel): hidden: bool = True
+
+@app.post('/api/terminals/{sid}/browser/hide')
+def terminal_browser_hide(sid: str, body: BrowserFoldBody):
+    "His Hide on the browser beside the chat, or his press on its chip to see it again - kept for the session's task (browserview.fold)."
+    from . import browserview, terminal
+    tid = getattr(terminal.SESSIONS.get(sid), 'task_id', None)
+    got = browserview.fold(store, tid, sid, body.hidden)
+    if tid: store._poke('task-changed', task_id=tid)
+    return got
 
 @app.post('/api/tasks/{task_id}/page/open')
 def task_page_open(task_id: int):

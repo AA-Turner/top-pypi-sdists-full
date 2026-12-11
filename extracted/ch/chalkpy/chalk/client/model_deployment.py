@@ -46,7 +46,11 @@ DEPLOY_MODEL_VERSION_DEPRECATION = (
 )
 
 # Defaults the SDK adds to the env of images that run the Chalk handler shim.
-HANDLER_SHIM_ENV_DEFAULTS = {"PYTHONPATH": "/app", "CHALK_FNQ_STREAMS_SUPPORTED": "true"}
+HANDLER_SHIM_ENV_DEFAULTS = {
+    "PYTHONPATH": "/app",
+    "CHALK_FNQ_STREAMS_SUPPORTED": "true",
+    "CHALK_FNQ_CANCELLATION_SUPPORTED": "true",
+}
 
 # structpb carries numbers as float64, which represents integers exactly only up to 2**53 - 1.
 _MAX_EXACT_STRUCT_INTEGER = 2**53 - 1

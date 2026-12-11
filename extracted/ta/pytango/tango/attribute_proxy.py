@@ -54,12 +54,16 @@ def get_attribute_proxy(*args, green_mode=None):
                       green_mode (check :func:`~tango.get_green_mode` and
                       :func:`~tango.set_green_mode`)
     :type green_mode: :py:obj:`~tango.GreenMode`
-    :param wait: whether or not to wait for result. If green_mode
-                 Ignored when green_mode is Synchronous (always waits).
+    :param wait: whether or not to wait for the result. Defaults to False if
+                 green_mode is Asyncio, and to True otherwise. If green_mode is
+                 Asyncio, True cannot be used inside a running event loop.
+                 If green_mode is Synchronous, it always waits, and False is
+                 not supported.
     :type wait: :py:obj:`bool`
     :param timeout: The number of seconds to wait for the result.
                     If None, then there is no limit on the wait time.
-                    Ignored when green_mode is Synchronous or wait is False.
+                    Ignored when wait is False, except if green_mode is Asyncio.
+                    Not supported if green_mode is Synchronous.
     :type timeout: :py:obj:`float`
 
     :returns:
@@ -74,13 +78,15 @@ def get_attribute_proxy(*args, green_mode=None):
     :throws: :obj:`~tango.DevFailed` if green_mode is Synchronous or wait is True
                 and there is an error creating the proxy.
              :obj:`concurrent.futures.TimeoutError` if green_mode is Futures,
-                wait is False, timeout is not None and the time to create the device
+                wait is True, timeout is not None and the time to create the device
                 has expired.
-             :obj:`gevent.timeout.Timeout` if green_mode is Gevent, wait is False,
+             :obj:`gevent.timeout.Timeout` if green_mode is Gevent, wait is True,
                 timeout is not None and the time to create the device has expired.
-             :obj:`asyncio.TimeoutError` if green_mode is Asyncio,
-                wait is False, timeout is not None and the time to create the device
-                has expired.
+             :obj:`asyncio.TimeoutError` if green_mode is Asyncio, timeout is not
+                None and the time to create the device has expired. If wait is
+                False, it is raised by awaiting the returned future.
+             :obj:`RuntimeError` if green_mode is Asyncio and wait is True inside
+                a running event loop.
 
     .. versionadded:: 8.1.0
     """

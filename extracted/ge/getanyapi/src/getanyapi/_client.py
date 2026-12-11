@@ -138,6 +138,7 @@ class AnyAPI:
         self._idempotency = idempotency
         self._owns_client = http_client is None
         self._http = http_client or httpx.Client(timeout=timeout)
+        self._user_agent = _transport.user_agent(self._http)
         self._namespaces: dict[str, Any] = {}
         self.requests = _Requests(
             self._get_request, self._wait_request_raw, self._timeout
@@ -190,6 +191,7 @@ class AnyAPI:
             if opt_wait is not None:
                 in_progress_wait = float(opt_wait)
         request = build_request(
+            user_agent=self._user_agent,
             base_url=self._base_url,
             slug=slug,
             input=input,
@@ -347,6 +349,7 @@ class AnyAPI:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Accept": "application/json",
+            "User-Agent": self._user_agent,
         }
         retry = RetryState(self._max_retries)
         while True:
@@ -442,6 +445,7 @@ def agent_signup(
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "User-Agent": _transport.user_agent(http),
             },
         )
     request_id = _transport.request_id_of(response)

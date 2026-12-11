@@ -1,7 +1,12 @@
 """Flush collector batches into PostgreSQL or MySQL tables."""
 
 from ..exceptions import DatabaseError
-from ..utils.metrics import compute_errors_count, sql_standalone_log_errors_clause
+from ..utils.metrics import (
+    compute_errors_count,
+    sql_error_requests_clause,
+    sql_scraper_spider_error_logs_clause,
+    sql_standalone_log_errors_clause,
+)
 from ..utils.serialization import serialize_item_data
 from ..utils.time import get_current_datetime
 from .job_meta import collect_crawl_settings, collect_spider_args, spider_args_empty
@@ -44,15 +49,8 @@ class DbWriter:
             return 1 if ok else 0
         return ok
 
-    def _failed_requests_filter(self):
-        if self._is_sqlite():
-            return "AND success = 0"
-        return "AND success IS FALSE"
-
-    def _success_requests_filter(self):
-        if self._is_sqlite():
-            return "AND success = 1"
-        return "AND success IS TRUE"
+    def _error_requests_filter(self):
+        return sql_error_requests_clause(sqlite=self._is_sqlite())
 
     def write(self, data, job_id):
         try:
@@ -71,8 +69,8 @@ class DbWriter:
             return f"""
             INSERT INTO {table}
             (job_id, spider_id, status, started_at, items_count, requests_count,
-             success_requests, failed_requests, errors_count, logs_count)
-            VALUES (%s, %s, %s, %s, 0, 0, 0, 0, 0, 0)
+             errors_count, logs_count)
+            VALUES (%s, %s, %s, %s, 0, 0, 0, 0)
             ON DUPLICATE KEY UPDATE
                 spider_id = VALUES(spider_id),
                 status = VALUES(status),
@@ -81,8 +79,6 @@ class DbWriter:
                 finish_reason = NULL,
                 items_count = 0,
                 requests_count = 0,
-                success_requests = 0,
-                failed_requests = 0,
                 errors_count = 0,
                 logs_count = 0,
                 elapsed_seconds = 0,
@@ -92,8 +88,8 @@ class DbWriter:
         return f"""
         INSERT INTO {table}
         (job_id, spider_id, status, started_at, items_count, requests_count,
-         success_requests, failed_requests, errors_count, logs_count)
-        VALUES (%s, %s, %s, %s, 0, 0, 0, 0, 0, 0)
+         errors_count, logs_count)
+        VALUES (%s, %s, %s, %s, 0, 0, 0, 0)
         ON CONFLICT (job_id) DO UPDATE SET
             spider_id = {ref}.spider_id,
             status = {ref}.status,
@@ -102,8 +98,6 @@ class DbWriter:
             finish_reason = NULL,
             items_count = 0,
             requests_count = 0,
-            success_requests = 0,
-            failed_requests = 0,
             errors_count = 0,
             logs_count = 0,
             elapsed_seconds = 0,
@@ -201,22 +195,26 @@ class DbWriter:
     def _job_counts(self, job_id):
         items = self._count(self.settings.db_items_table, job_id)
         requests = self._count(self.settings.db_requests_table, job_id)
-        success = self._count(
-            self.settings.db_requests_table, job_id, self._success_requests_filter()
-        )
-        failed = self._count(
-            self.settings.db_requests_table, job_id, self._failed_requests_filter()
+        error_requests = self._count(
+            self.settings.db_requests_table, job_id, self._error_requests_filter()
         )
         logs = self._count(self.settings.db_logs_table, job_id)
         standalone_log_errors = self._count(
             self.settings.db_logs_table, job_id, sql_standalone_log_errors_clause()
         )
+        scraper_spider_error_logs = self._count(
+            self.settings.db_logs_table,
+            job_id,
+            sql_scraper_spider_error_logs_clause(sqlite=self._is_sqlite()),
+        )
         return {
             "items_count": items,
             "requests_count": requests,
-            "success_requests": success,
-            "failed_requests": failed,
-            "errors_count": compute_errors_count(failed, standalone_log_errors),
+            "errors_count": compute_errors_count(
+                error_requests,
+                standalone_log_errors,
+                scraper_spider_error_logs,
+            ),
             "logs_count": logs,
         }
 
@@ -260,8 +258,6 @@ class DbWriter:
         SET {extra_set}
             items_count = %s,
             requests_count = %s,
-            success_requests = %s,
-            failed_requests = %s,
             errors_count = %s,
             logs_count = %s,
             elapsed_seconds = %s,
@@ -274,8 +270,6 @@ class DbWriter:
             + (
                 counts["items_count"],
                 counts["requests_count"],
-                counts["success_requests"],
-                counts["failed_requests"],
                 counts["errors_count"],
                 counts["logs_count"],
                 elapsed,

@@ -774,11 +774,15 @@ class NetworkOptions:
 
     Attributes:
         deny_egress: When True, deny all declared egress (policy default unused).
-            Mutually exclusive with a non-empty ``egress`` list.
+            Mutually exclusive with a non-empty ``egress`` list. Does not
+            block DNS: the sandbox can still resolve names through the
+            platform resolver, and a lookup can carry data out. Set
+            ``dns_egress`` to ``DENY`` to close that path.
         deny_ingress: When True, deny CUSTOM ingress (policy default unused).
         egress: Egress grants (``EgressRule`` or dict).
         ingress: CUSTOM-port ingress sources (``IngressRule`` or dict).
-        dns_egress: Port-53 DNS mode (``DNSEgressMode`` or string). On create,
+        dns_egress: Port-53 DNS mode (``DNSEgressMode`` or string). ``DENY``
+            blocks DNS to the platform resolver (UDP/TCP port 53). On create,
             None or ``UNSPECIFIED`` inherits the runner policy. On update,
             None keeps the current mode and ``UNSPECIFIED`` resets it to the
             policy default.
@@ -791,6 +795,14 @@ class NetworkOptions:
                     EgressRule(dns_name="pypi.org"),
                     EgressRule(dns_name="*.pypi.org"),
                 ],
+            )
+
+        Lock the sandbox down: no egress, no ingress, no DNS::
+
+            NetworkOptions(
+                deny_egress=True,
+                deny_ingress=True,
+                dns_egress=DNSEgressMode.DENY,
             )
     """
 
@@ -919,8 +931,9 @@ class RegisteredVolumeOptions:
     """Mount a registered Volume into the sandbox.
 
     Attributes:
-        name: Volume name within the sandbox (referenced by the mount).
-        volume_id: Registered Volume ID.
+        name: Sandbox-local alias for this volume, used by ``VolumeMount.volume``
+            when a container mounts it. It is not the Volume's identifier.
+        volume_id: The org-level Volume to mount, as passed to ``Volume.create``.
         mount_path: Absolute path to mount into the primary container.
         sub_path: Relative path inside the volume to mount instead of its root.
             Combined with any volume-level prefix set at registration.
@@ -1581,6 +1594,26 @@ class FileSystemSnapshotBucketConfig:
     bucket_name: str = ""
     region: str = ""
     effective_bucket_name: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class PurgeResult:
+    """Outcome of ``Sandbox.purge()``.
+
+    Attributes:
+        purge_count: Sandboxes this call stopped. On a dry run, the number it
+            would stop. Sandboxes that were already stopping, or that ended
+            on their own during the call, are not counted.
+        failed_sandbox_ids: Matched sandboxes that could not be stopped.
+            Empty on a dry run.
+        retryable_failed_sandbox_ids: The subset of ``failed_sandbox_ids``
+            whose failure was transient. The SDK does not retry them; purge
+            again with the same tags to try once more.
+    """
+
+    purge_count: int
+    failed_sandbox_ids: tuple[str, ...] = ()
+    retryable_failed_sandbox_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -2407,3 +2440,30 @@ class TerminalSession(OperationRef["TerminalResult"]):
                 raise
 
         return _await().__await__()
+
+
+@dataclass(frozen=True, kw_only=True)
+class DirectoryUploadResult:
+    """Summary of a completed ``Sandbox.upload_directory`` call.
+
+    Attributes:
+        files: Regular files uploaded.
+        directories: Directories uploaded, not counting the root.
+        symlinks: Symbolic links uploaded (stored as links, not followed).
+        bytes: Total size of the regular files.
+        archive_bytes: Size of the archive sent (compressed when ``compress``).
+        sha256: SHA256 hex digest of the archive, verified in the sandbox.
+        resumed_bytes: Archive bytes an earlier interrupted call had already
+            staged, which this call did not send again.
+        skipped: Relative paths of sockets, FIFOs and device files, which are
+            not uploaded.
+    """
+
+    files: int
+    directories: int
+    symlinks: int
+    bytes: int
+    archive_bytes: int
+    sha256: str
+    resumed_bytes: int
+    skipped: tuple[str, ...] = ()

@@ -32,6 +32,8 @@ STORY_DISCOVERY = {"stage": STAGE, "status": STRING, "type": {"type": "string", 
 REFERENCE_DISCOVERY = {"status": {"type": "string", "enum": ["pending", "accepted", "rejected"]}, "section": STRING, "minStars": STARS,
                        "minPrediction": {"type": "number", "minimum": 0, "maximum": 1}, "since": STRING,
                        "sort": {"type": "string", "enum": ["quality", "recent", "stars", "prediction"]}, **PAGE}
+STORY_LIST = {"stage": STAGE, "status": STRING, "type": {"type": "string", "enum": ["article", "post"]}, "since": STRING, **PAGE}
+REFERENCE_LIST = {"status": {"type": "string", "enum": ["pending", "accepted", "rejected"]}, "since": STRING, "sort": {"type": "string", "enum": ["recent", "prediction"]}, **PAGE}
 # --- end ranked discovery ---
 
 STORY_FLAG = {"lineageId": "story"}
@@ -92,6 +94,7 @@ ROLE = {"type": "string", "enum": ["consulted", "cited", "based_on"]}
 STEP_STATE = {"type": "string", "enum": ["done", "skipped", "not_applicable"]}
 SLUG = {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"}
 REASON = {"type": "string", "minLength": 1, "maxLength": 1000}
+from .hints.receipts import FLAG_RULE as GUIDANCE   # noqa: E402 - a picture write quotes the guidance receipts it holds (PPY-66fe84)
 _STORY_NEW = {"writes": "writes", "signed_in_only": True}   # every new stories command: a write, reached only through the grammar
 # --- end stories group ---
 
@@ -102,14 +105,14 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("knowledge", "concepts-show", STAFF, "knowledge_concept_show", {"id": STRING}),
     _command("stories", "search", STAFF, "story_search", {"query": STRING}, STORY_DISCOVERY),
     _command("stories", "show", STAFF, "story_get", LINEAGE, {"version": {"type": "integer", "minimum": 1}, "bucket": {"type": "string", "enum": ["day", "week", "none"]}}),
-    _command("stories", "list-versions", STAFF, "story_list_versions", LINEAGE),
-    _command("stories", "list-evidence", STAFF, "story_list_evidence", LINEAGE, PAGE),
-    _command("stories", "next-steps", STAFF, "story_next_steps", LINEAGE, {"verbose": {"type": "boolean"}}),
+    _command("stories", "versions-list", STAFF, "story_versions_list", LINEAGE),
+    _command("stories", "evidence-list", STAFF, "story_evidence_list", LINEAGE, PAGE),
+    _command("stories", "procedure-show", STAFF, "story_procedure_show", LINEAGE, {"verbose": {"type": "boolean"}}),
     # PPY-50ce3b: the Story is optional here and required of anyone who is not an operator (the handler says so); queue, status, type and section narrow one Story's list.
     _command("assignments", "list", STAFF, "assignments_list", {}, {"storyLineageId": STRING, "queue": STRING, "status": STRING, "type": STRING, "section": STRING, **PAGE},
              operator_extra={"backend": STRING}),
     _command("assignments", "show", STAFF, "assignment_get", {"id": STRING}, cli_flag_aliases={"id": "assignment"}),
-    _command("stories", "save-revision", STAFF, "story_save_revision", {**VERSION, "body": STRING, "reason": STRING}, {"frontMatter": {"type": "string"}}, writes="writes"),
+    _command("stories", "save-revision", STAFF, "story_save_revision", {**VERSION, "body": STRING, "reason": STRING}, {"frontMatter": {"type": "string"}, "guidance": GUIDANCE}, writes="writes"),
     _command("references", "approve", STAFF, "reference_approve", {**REVISION, "decision": {"type": "string", "enum": ["accept", "reject"]}},
              {"note": STRING, "reasonCode": {"type": "string", "enum": sorted(REFERENCE_REJECTION_REASON_CODES)}}, writes="writes"),
     _command("references", "reject", STAFF, "reference_reject", {**REVISION, "decision": {"type": "string", "enum": ["accept", "reject"]}},
@@ -133,56 +136,56 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("stories", "create", STAFF, "story_create", {"title": STRING}, {"type": STRING, "section": STRING, "stage": STAGE3, "summary": STRING, "reference": STRING, "withAssignment": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "update", STAFF, "story_update", REVISION,
              {"title": STRING, "subtitle": STRING, "blurb": STRING, "slug": SLUG, "section": STRING, "type": STRING, "reason": REASON}, **_STORY_NEW),
-    _command("stories", "save-revision-from-files", STAFF, "story_save_revision_from_files", {**VERSION, "body": STRING, "reason": STRING}, {"images": STRING, "frontMatter": {"type": "string"}, "advance": {"type": "boolean"}, "stage": STRING}, **_STORY_NEW),
-    _command("stories", "move-stage", STAFF, "story_move_stage", {**REVISION, "stage": STRING}, {"reason": REASON}, **_STORY_NEW),
-    _command("stories", "complete-step", STAFF, "story_complete_step", {**LINEAGE, "step": STRING},
+    _command("stories", "save-revision-from-files", STAFF, "story_save_revision_from_files", {**VERSION, "body": STRING, "reason": STRING}, {"images": STRING, "frontMatter": {"type": "string"}, "advance": {"type": "boolean"}, "stage": STRING, "guidance": GUIDANCE}, **_STORY_NEW),
+    _command("stories", "set-stage", STAFF, "story_move_stage", {**REVISION, "stage": STRING}, {"reason": REASON}, **_STORY_NEW),
+    _command("stories", "steps-complete", STAFF, "story_complete_step", {**LINEAGE, "step": STRING},
              {"state": STEP_STATE, "reason": STRING, "note": STRING, "evidence": STRING, "onInstructionOf": STRING, "quote": STRING}, **_STORY_NEW),
-    _command("stories", "localize", STAFF, "story_localize", {**LINEAGE, "language": STRING}, **_STORY_NEW),
-    _command("stories", "list-localizations", STAFF, "story_localizations", LINEAGE,
+    _command("stories", "localizations-create", STAFF, "story_localize", {**LINEAGE, "language": STRING}, **_STORY_NEW),
+    _command("stories", "localizations-list", STAFF, "story_localizations", LINEAGE,
              **{**_STORY_NEW, "writes": "reads"}),
-    _command("stories", "link-reference", STAFF, "story_link_reference", {**LINEAGE, "reference": STRING, "role": ROLE},
+    _command("stories", "references-link", STAFF, "story_link_reference", {**LINEAGE, "reference": STRING, "role": ROLE},
              {"note": STRING, "citationKey": STRING}, **_STORY_NEW),
-    _command("stories", "unlink-reference", STAFF, "story_unlink_reference", {**LINEAGE, "reference": STRING}, **_STORY_NEW),
-    _command("stories", "link-concept", STAFF, "story_link_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, **_STORY_NEW),
-    _command("stories", "unlink-concept", STAFF, "story_unlink_concept", {**LINEAGE, "concept": STRING}, **_STORY_NEW),
-    _command("stories", "link-story", STAFF, "story_link_story", {**LINEAGE, "to": STRING}, {"note": STRING}, **_STORY_NEW),
-    _command("stories", "unlink-story", STAFF, "story_unlink_story", {**LINEAGE, "to": STRING}, **_STORY_NEW),
-    _command("stories", "schedule-publish", STAFF, "story_schedule_publish", {**VERSION, "at": STRING}, **_STORY_NEW),
-    _command("stories", "cancel-schedule", STAFF, "story_cancel_schedule", LINEAGE, **_STORY_NEW),
+    _command("stories", "references-unlink", STAFF, "story_unlink_reference", {**LINEAGE, "reference": STRING}, **_STORY_NEW),
+    _command("stories", "concepts-link", STAFF, "story_link_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, **_STORY_NEW),
+    _command("stories", "concepts-unlink", STAFF, "story_unlink_concept", {**LINEAGE, "concept": STRING}, **_STORY_NEW),
+    _command("stories", "related-link", STAFF, "story_link_story", {**LINEAGE, "to": STRING}, {"note": STRING}, **_STORY_NEW),
+    _command("stories", "related-unlink", STAFF, "story_unlink_story", {**LINEAGE, "to": STRING}, **_STORY_NEW),
+    _command("stories", "schedule", STAFF, "story_schedule_publish", {**VERSION, "at": STRING}, **_STORY_NEW),
+    _command("stories", "clear-schedule", STAFF, "story_cancel_schedule", LINEAGE, **_STORY_NEW),
     _command("stories", "publish", STAFF, "story_publish", VERSION,
              {"publicCorrection": STRING, "publicEvidenceUrl": STRING, "publicEvidenceLabel": STRING}, **_STORY_NEW),
-    _command("stories", "suppress-history", STAFF, "story_suppress_history", {**LINEAGE, "correctionId": STRING}, {"assetSha256": STRING}, **_STORY_NEW),
+    _command("stories", "history-suppress", STAFF, "story_suppress_history", {**LINEAGE, "correctionId": STRING}, {"assetSha256": STRING}, **_STORY_NEW),
     _command("stories", "unpublish", STAFF, "story_unpublish", {**VERSION, "reason": REASON}, **_STORY_NEW),
-    _command("stories", "refresh-page", STAFF, "story_refresh_page", LINEAGE, {"confirm": {"type": "boolean"}}, **_STORY_NEW),
+    _command("stories", "page-refresh", STAFF, "story_refresh_page", LINEAGE, {"confirm": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "spike", STAFF, "story_spike", {**REVISION, "reason": REASON}, **_STORY_NEW),
     _command("stories", "retire", STAFF, "story_retire", REVISION,
              {"reason": REASON, "dryRun": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "delete", STAFF, "story_delete", {**REVISION, "reason": REASON}, **_STORY_NEW),
     _command("stories", "clear-rating", STAFF, "story_clear_rating", REVISION, **_STORY_NEW),
     # --- stories operator commands that moved to the grammar: add-note replaces note and agent-note; the caller decides the kind ---
-    _command("stories", "add-note", STAFF, "story_add_note", {**LINEAGE, "body": STRING},
+    _command("stories", "notes-create", STAFF, "story_add_note", {**LINEAGE, "body": STRING},
              {"summary": STRING, "kind": {"type": "string", "enum": ["note", "research_packet", "reporting_context_packet", "draft_note", "editor_note"]}, "reference": STRING,
               "version": {"type": "integer", "minimum": 1}, "agent": STRING, "authorLabel": STRING, "dryRun": {"type": "boolean"}}, **_STORY_NEW),
-    _command("stories", "suggest-links", STAFF, "story_suggest_links", LINEAGE,
+    _command("stories", "links-suggest", STAFF, "story_suggest_links", LINEAGE,
              {"kinds": STRING, "limit": LIMIT, "minScore": {"type": "number", "minimum": 0}, "includeLinked": {"type": "boolean"}}, **{**_STORY_NEW, "writes": "reads"}),
-    _command("stories", "list-scheduled", STAFF, "story_list_scheduled", {},
+    _command("stories", "scheduled-list", STAFF, "story_list_scheduled", {},
              {"storyLineageId": STRING, "from": STRING, "to": STRING, "states": STRING}, **{**_STORY_NEW, "writes": "reads"}),
-    _command("stories", "suggest-publish-time", STAFF, "story_suggest_publish_time", {},
+    _command("stories", "times-suggest", STAFF, "story_suggest_publish_time", {},
              {"storyLineageId": STRING}, **{**_STORY_NEW, "writes": "reads"}),
     # --- end stories group ---
     # --- end CLI front end ---
     # --- references and knowledge (PPY-617c64, PPY-08bb30): reached by their words ---
-    _command("references", "read-text", STAFF, "reference_read_text", LINEAGE,
+    _command("references", "text-show", STAFF, "reference_read_text", LINEAGE,
              {"offset": {"type": "integer", "minimum": 0}, "length": {"type": "integer", "minimum": 1, "maximum": 50000}}),
-    _command("references", "add", STAFF, "reference_add", {"url": {**STRING, "maxLength": 4096}, "title": {**STRING, "maxLength": 1000}, "rationale": {**STRING, "maxLength": 4000}},
+    _command("references", "create", STAFF, "reference_add", {"url": {**STRING, "maxLength": 4096}, "title": {**STRING, "maxLength": 1000}, "rationale": {**STRING, "maxLength": 4000}},
              {"stars": STARS, "section": STRING}, writes="writes"),
     _command("references", "clear-rating", STAFF, "reference_clear_rating", REVISION, writes="writes"),
     _command("references", "set-section", STAFF, "reference_set_section", REVISION,
              {"section": STRING, "clear": {"type": "boolean"}}, writes="writes"),
-    _command("references", "link-concept", STAFF, "reference_link_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, writes="writes"),
-    _command("references", "unlink-concept", STAFF, "reference_unlink_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, writes="writes"),
+    _command("references", "concepts-link", STAFF, "reference_link_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, writes="writes"),
+    _command("references", "concepts-unlink", STAFF, "reference_unlink_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, writes="writes"),
     # --- references operator commands (legacy-routes slice): reached by their words ---
-    _command("references", "link-reference", STAFF, "reference_link_reference", {**LINEAGE, "toReference": STRING},
+    _command("references", "related-link", STAFF, "reference_link_reference", {**LINEAGE, "toReference": STRING},
              {"predicate": {"type": "string", "enum": ["related_to", "cites", "supports", "contradicts"]}, "note": STRING}, writes="writes"),
     # --- end references operator commands ---
     _command("knowledge", "proposals-list", STAFF, "knowledge_proposals_list", {},
@@ -193,7 +196,7 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
              {"name": STRING, **ACTOR}, writes="writes"),
     _command("knowledge", "proposals-reject", STAFF, "knowledge_proposal_reject", {**PROPOSAL_ID, "expectedRevision": STRING},
              {"reason": {**STRING, "maxLength": 500}, **ACTOR}, writes="writes"),
-    _command("knowledge", "concepts-related", STAFF, "knowledge_concept_related", {"concept": STRING},
+    _command("knowledge", "related-list", STAFF, "knowledge_concept_related", {"concept": STRING},
              {"limit": LIMIT}),
     _command("knowledge", "concepts-adopt", STAFF, "knowledge_concept_adopt", {"concept": STRING, "expectedRevision": STRING}, ACTOR,
              writes="writes"),
@@ -207,8 +210,8 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
              {"state": {"type": "string", "enum": ["proposed", "accepted", "rejected", "all"]}, "concept": STRING, **PAGE}, operator_extra={"all": {"type": "boolean"}}),
     # --- end references and knowledge ---
     # --- ranked discovery (PPY-388a28): reached only through the grammar ---
-    _command("stories", "list", STAFF, "story_list", None, STORY_DISCOVERY),
-    _command("references", "list", STAFF, "reference_list", None, REFERENCE_DISCOVERY,
+    _command("stories", "list", STAFF, "story_list", None, STORY_LIST),
+    _command("references", "list", STAFF, "reference_list", None, REFERENCE_LIST,
              operator_extra={"backend": STRING}),   # command line only: --backend local lists the local pod (legacy-routes slice)
     # --- end ranked discovery ---
     _command("reader", "comment", READER, "reader_comment", {"subject": STRING, "body": STRING}, {"parent": STRING, "ratingContext": {"type": "object"}}, cli_available=False, writes="writes", description="Comment on a subject under the site's reader policy."),
@@ -226,12 +229,14 @@ from .command_sets import figures as _cs_figures  # noqa: E402
 from .command_sets import guidelines as _cs_guidelines  # noqa: E402
 from .command_sets import system as _cs_system  # noqa: E402
 
-REGISTRY = REGISTRY + _cs_images.COMMANDS + _cs_figures.COMMANDS + _cs_guidelines.COMMANDS + _cs_system.COMMANDS
+from .command_sets import skills as _cs_skills  # noqa: E402
+
+REGISTRY = REGISTRY + _cs_images.COMMANDS + _cs_figures.COMMANDS + _cs_guidelines.COMMANDS + _cs_system.COMMANDS + _cs_skills.COMMANDS
 # --- end images, figures, guidelines and system command sets ---
 # --- remaining editorial groups (PPY-e509d3): the two rating commands that run rows of the operation table ---
 from .registry_automation import operation_command  # noqa: E402
 
-REGISTRY = REGISTRY + (operation_command("stories", "suggest-rating", "ratings_suggest"), operation_command("stories", "confirm-rating", "ratings_confirm"))
+REGISTRY = REGISTRY + (operation_command("stories", "rating-suggest", "ratings_suggest"), operation_command("stories", "rating-confirm", "ratings_confirm"))
 # --- end remaining editorial groups ---
 
 BY_ROUTE = {command.route: command for command in REGISTRY}
@@ -304,19 +309,21 @@ class Verb:
     fixed: dict[str, Any] = field(default_factory=dict)
     required: tuple[str, ...] = ()
     body: str = ""
-    # The MCP Apps card may offer this verb (it reads the site-filtered list from the result's availableCommands).
-    card: bool = False
+    # The MCP Apps view that draws this verb's result ("story", "reference" or "queue"); "" is a verb no view draws. The result names it in _meta.papyrus.view.
+    view: str = ""
     # --- CLI front end (PPY-6326a5 slice) ---
     # Operator-only arguments (JSON name -> CLI spelling without dashes) that the papyrus CLI accepts and passes through. The hosted tools never accept them.
     cli_flags: dict[str, str] = field(default_factory=dict)
+    # Names in cli_flags that only point at local files the command line reads (like --body-file): they do not make the caller an operator and are handed to the staff, not the command.
+    local_inputs: tuple[str, ...] = ()
     # An operator CLI-only verb that wraps an existing CLI function, "package.module:function" (relative to papyrus_content, or absolute). It has route="" (no
     # registered command) and lane OPERATOR_WRITE. The CLI passes the words after the verb, unparsed, to the function as a list; it returns an int or None.
     cli_function: str = ""
-    # A wrapped (cli_function) verb states whether it can change the site: the Writes line of its entry in papyrus.operator.command_usage (grammar/_wrapped.py requires it).
+    # A wrapped (cli_function) verb states whether it can change the site: what the command's help says under Writes (grammar/_wrapped.py requires it).
     # None, only for a verb built by hand in a test, is treated as a write.
     writes: bool | None = None
     # --- PPY-9ee137 (added to the CLI front end; named in the PR) ---
-    # True: the verb runs on this machine and needs no site and no sign-in (figures render, guidelines check-files). The CLI runs it with no client; a handler that reads the
+    # True: the verb runs on this machine and needs no site and no sign-in (figures render, guidelines files check). The CLI runs it with no client; a handler that reads the
     # site makes its own client when it needs one, so the old offline commands keep working with no site selected.
     local: bool = False
     # --- end PPY-9ee137 ---
@@ -330,6 +337,11 @@ class Verb:
     cloud_with: tuple[str, ...] = ()
     # The workflow guide that teaches the whole flow this command is a step of, printed as a "Recipe:" line at the end of the command's help (``papyrus guide NAME``).
     guide: str = ""
+    # A wrapped (cli_function) verb states the flags its function takes: flag spelling (no dashes) -> a JSON-schema rule ({"type": "string" | "integer" | "number" | "boolean",
+    # "enum": [...], "repeatable": True}); a positional is named here too (see ``positionals``) and ``required`` lists the ones that must be given. The grammar checks the
+    # line against it (an unknown flag, a missing required one or a bad value answers with the usage line and runs nothing) and then hands the words to the function unchanged.
+    # {} is a verb that takes no flag. None is only for a verb built by hand in a test: grammar/_wrapped.py requires every wrapped verb to declare its flags.
+    options: dict[str, Any] | None = None
 
     def runs_locally(self, argv) -> bool:
         """True when this run touches nothing but local files: a local verb, or ``local_with`` given without any of ``cloud_with``."""
@@ -364,6 +376,10 @@ class Verb:
         """Every flag the verb accepts, spelled without dashes, mapped to the tool argument it fills: the schema's arguments minus the positionals and fixed
         values, plus each positional's label (``--id``)."""
         positional = {item.name for item in self.positionals}
+        if self.cli_function:
+            result = {name: name for name in (self.options or {}) if name not in positional}
+            result.update({item.label: item.name for item in self.positionals})
+            return result
         result = {self.flag_name(name): name for name in self.command.schema_for(False)["properties"] if name not in positional and name not in self.fixed}
         result.update({item.label: item.name for item in self.positionals})
         if cli:
@@ -391,6 +407,7 @@ from .grammar import (  # noqa: E402
     pods as _pods,
 )
 from .grammar import images as _images, figures as _figures, guidelines as _guidelines  # noqa: E402
+from .grammar import skills as _skills  # noqa: E402
 # --- remaining editorial groups (PPY-e509d3) ---
 from .grammar import ideas as _ideas  # noqa: E402
 from .grammar import editions as _editions  # noqa: E402
@@ -414,11 +431,12 @@ _GROUP_MODULES = (
     _images,
     _figures,
     _guidelines,
+    _skills,
     _sites,
     _session,
     _system,
     _search_verbs,   # verbs only (no GROUP): stories list/search, references list/search (PPY-388a28)
-    _stories_extra,  # verbs only (no GROUP): stories suggest-rating, confirm-rating, raise-rating-review, backfill-reference-links (PPY-e509d3)
+    _stories_extra,  # verbs only (no GROUP): stories rating suggest, confirm-rating, raise-rating-review, backfill-reference-links (PPY-e509d3)
     _ideas,
     _editions,
     _videos,

@@ -47,8 +47,10 @@ namespace numerical {
      *        superdiagonals in \p ab (`2 kl + ku + 1` rows, the band from row `kl + 1`, the rows above for the fill
      *        the interchanges bring), in place, as LAPACK's `gbtf2`: each column's pivot the entry of largest
      *        \ref pivot_magnitude (`|Re| + |Im|` for complex numbers, as `izamax`; the first of them) within the band
-     *        below the diagonal, its row swapped to the reach of the rows it touches, the multipliers below and the
-     *        rank-1 update right of it. \p pivots (from 1) the rows swapped.
+     *        below the diagonal, its row swapped to the reach of the rows it touches, the multipliers below (over the
+     *        pivot as the dense LU takes them, \ref over_pivot) and the rank-1 update right of it, column by column as
+     *        the dense LU's row updates (\ref subtract_product, fused where those are). \p pivots (from 1) the rows
+     *        swapped.
      * \throws singular_matrix_error If a pivot is zero (`gbtf2`'s `info`; LAPACK goes on, SciPy then raises).
      */
     template <typename T>
@@ -86,15 +88,24 @@ namespace numerical {
             std::swap(ab(kv + jp - c, j + c), ab(kv + 1 - c, j + c));
           }
         }
-        const T pivot {ab(kv + 1, j)};
-        for (std::size_t r {kv + 2}; r <= kv + 1 + km; ++r) {
-          ab(r, j) /= pivot;
+        T* const   multipliers {ab.entries.data() + kv + 1 + ((j - 1) * ab.ldab)}; // AB(kv + 2, j) on, km of them
+        const auto divisor     {pivot_divisor(ab(kv + 1, j))};
+        for (std::size_t r {0}; r < km; ++r) {
+          multipliers[r] = over_pivot(multipliers[r], divisor);
         }
-        for (std::size_t c {1}; c <= ju - j; ++c) { // the rows below take the multiples of row j, column by column
-          const T factor {ab(kv + 1 - c, j + c)};
-          for (std::size_t r {1}; r <= km; ++r) {
-            ab(kv + 1 - c + r, j + c) -= ab(kv + 1 + r, j) * factor;
+        // The rows below take the multiples of row j, column by column: column j + c from AB(kv + 2 − c, j + c), its
+        // factor AB(kv + 1 − c, j + c) just above, both ldab − 1 apart from one column to the next
+        const std::size_t stride       {ab.ldab - 1};
+        T* const          first_column {multipliers + stride}; // AB(kv + 1, j + 1)
+        std::size_t       c            {0};                    // the columns done
+        if constexpr (std::is_floating_point_v<T>) {
+          for (; c + product_rows <= ju - j; c += product_rows) { // eight columns a call
+            subtract_rows(first_column + (c * stride), stride, first_column - 1 + (c * stride), stride, multipliers, 0, 1, km);
           }
+        }
+        for (; c < ju - j; ++c) {
+          T* const column {first_column + (c * stride)};
+          subtract_product(column, multipliers, *(column - 1), km);
         }
       }
     }
@@ -114,6 +125,7 @@ namespace numerical {
                        std::size_t                     k)
     {
       const std::size_t kd {ku + kl + 1};
+      const auto        at = [&ab](std::size_t i, std::size_t j) { return ab.entries.data() + (i - 1) + ((j - 1) * ab.ldab); }; // &AB(i, j)
       for (std::size_t j {1}; j < n; ++j) {
         const std::size_t lm {std::min(kl, n - j)};
         const std::size_t l  {pivots[j - 1]};
@@ -121,16 +133,24 @@ namespace numerical {
           std::swap_ranges(b.begin() + static_cast<std::ptrdiff_t>((l - 1) * k), b.begin() + static_cast<std::ptrdiff_t>(l * k),
                            b.begin() + static_cast<std::ptrdiff_t>((j - 1) * k));
         }
+        if (k == 1) { // down L's column at once: each entry its term as the rows take it
+          subtract_product(b.data() + j, at(kd + 1, j), b[j - 1], lm);
+          continue;
+        }
         for (std::size_t r {1}; r <= lm; ++r) {
           subtract_product(b.data() + ((j - 1 + r) * k), ab(kd + r, j), b.data() + ((j - 1) * k), k);
         }
       }
       for (std::size_t j {n}; j >= 1; --j) {
-        const T diagonal {ab(kd, j)};
+        const auto divisor {pivot_divisor(ab(kd, j))};
         for (std::size_t c {0}; c < k; ++c) {
-          b[((j - 1) * k) + c] /= diagonal;
+          b[((j - 1) * k) + c] = over_pivot(b[((j - 1) * k) + c], divisor);
         }
         const std::size_t first {j > kl + ku ? j - kl - ku : 1};
+        if (k == 1) { // up U's column at once
+          subtract_product(b.data() + (first - 1), at(kd + first - j, j), b[j - 1], j - first);
+          continue;
+        }
         for (std::size_t i {first}; i < j; ++i) {
           subtract_product(b.data() + ((i - 1) * k), ab(kd + i - j, j), b.data() + ((j - 1) * k), k);
         }
@@ -173,7 +193,8 @@ namespace numerical {
     /*!
      * \brief The Cholesky factor `U` (`A = Uᴴ U`) of the Hermitian positive-definite band of \p kd superdiagonals in
      *        \p ab (`kd + 1` rows, `AB(kd + 1 + i − j, j) = A(i, j)`), in place, as LAPACK's `pbtf2` (upper): each
-     *        diagonal entry's square root, the row right of it scaled, the trailing band less its outer product.
+     *        diagonal entry's square root, the row right of it over it (\ref over_real_diagonal, as the dense
+     *        Cholesky's), the trailing band less its outer product, column by column (\ref subtract_product).
      * \throws not_positive_definite_error If a diagonal entry is not positive when reached.
      */
     template <typename T>
@@ -182,6 +203,7 @@ namespace numerical {
                        std::size_t        kd,
                        const std::string& name)
     {
+      buffer<T> row(kd); // conj(U(j, j + 1 … j + kd)), the update's left operand, side by side
       for (std::size_t j {1}; j <= n; ++j) {
         const double ajj {std::real(ab(kd + 1, j))};
         if (!(ajj > 0.0)) {
@@ -191,13 +213,12 @@ namespace numerical {
         ab(kd + 1, j) = T {root};
         const std::size_t kn {std::min(kd, n - j)};
         for (std::size_t c {1}; c <= kn; ++c) { // row j of U right of the diagonal: AB(kd + 1 − c, j + c)
-          ab(kd + 1 - c, j + c) /= T {root};
+          ab(kd + 1 - c, j + c)  = over_real_diagonal(ab(kd + 1 - c, j + c), T {root});
+          row[c - 1]             = conj_of(ab(kd + 1 - c, j + c));
         }
-        for (std::size_t c {1}; c <= kn; ++c) { // A(j + r, j + c) −= conj(U(j, j + r)) U(j, j + c), r ≤ c, the upper band
-          const T right {ab(kd + 1 - c, j + c)};
-          for (std::size_t r {1}; r <= c; ++r) {
-            ab(kd + 1 + r - c, j + c) -= conj_of(ab(kd + 1 - r, j + r)) * right;
-          }
+        for (std::size_t c {1}; c <= kn; ++c) {                                       // A(j + r, j + c) −= conj(U(j, j + r)) U(j, j + c), r ≤ c, the upper band
+          T* const column {ab.entries.data() + kd + 1 - c + ((j + c - 1) * ab.ldab)}; // AB(kd + 2 − c, j + c) on
+          subtract_product(column, row.data(), ab(kd + 1 - c, j + c), c);
         }
       }
     }
@@ -213,22 +234,35 @@ namespace numerical {
                              buffer<T>&       b,
                              std::size_t      k)
     {
+      buffer<T> terms(k == 1 ? kd : 0); // conj(U(first … j − 1, j)), one right-hand side's factors side by side
       for (std::size_t j {1}; j <= n; ++j) { // Uᴴ: column j of Uᴴ is row j of U, conjugated
         const std::size_t first {j > kd ? j - kd : 1};
-        for (std::size_t i {first}; i < j; ++i) {
-          subtract_product(b.data() + ((j - 1) * k), conj_of(ab(kd + 1 + i - j, j)), b.data() + ((i - 1) * k), k);
+        if (k == 1) { // the terms' chain in one call, each term as a call of its own adds it
+          for (std::size_t i {first}; i < j; ++i) {
+            terms[i - first] = conj_of(ab(kd + 1 + i - j, j));
+          }
+          subtract_products(b.data() + (j - 1), terms.data(), b.data() + (first - 1), 1, j - first, 1);
+        }
+        else {
+          for (std::size_t i {first}; i < j; ++i) {
+            subtract_product(b.data() + ((j - 1) * k), conj_of(ab(kd + 1 + i - j, j)), b.data() + ((i - 1) * k), k);
+          }
         }
         const T diagonal {ab(kd + 1, j)};
         for (std::size_t c {0}; c < k; ++c) {
-          b[((j - 1) * k) + c] /= diagonal;
+          b[((j - 1) * k) + c] = over_real_diagonal(b[((j - 1) * k) + c], diagonal);
         }
       }
       for (std::size_t j {n}; j >= 1; --j) {
         const T diagonal {ab(kd + 1, j)};
         for (std::size_t c {0}; c < k; ++c) {
-          b[((j - 1) * k) + c] /= diagonal;
+          b[((j - 1) * k) + c] = over_real_diagonal(b[((j - 1) * k) + c], diagonal);
         }
         const std::size_t first {j > kd ? j - kd : 1};
+        if (k == 1) { // up U's column at once
+          subtract_product(b.data() + (first - 1), ab.entries.data() + kd + first - j + ((j - 1) * ab.ldab), b[j - 1], j - first);
+          continue;
+        }
         for (std::size_t i {first}; i < j; ++i) {
           subtract_product(b.data() + ((i - 1) * k), ab(kd + 1 + i - j, j), b.data() + ((j - 1) * k), k);
         }
@@ -686,91 +720,78 @@ namespace numerical {
     if (diagonal == T {}) {
       throw singular();
     }
-    buffer<T> x(n * k, T {});
-    for (std::size_t col {0}; col < k; ++col) {
-      x[col] = b(0, col) / diagonal;
-    }
     if (n == 1) {
+      buffer<T> x(k);
+      for (std::size_t col {0}; col < k; ++col) {
+        x[col] = b(0, col) / diagonal;
+      }
       return matrix<T> {1, k, std::move(x)};
     }
-    buffer<T> g(n, T {});
-    buffer<T> h(n, T {});
-    g[0] = r[1] / diagonal;
-    h[0] = c[1] / diagonal;
-    buffer<T> numerator(k);
-    for (std::size_t m {1}; m < n; ++m) { // the system of order m + 1 from that of order m
-      // every sum of the step in one pass, each in its own order, in locals (an element of a buffer is stored and loaded
-      // back at each term, its address possibly x's): the same bits; g's and h's three unused at the last step
-      const bool grows         {m + 1 < n};
-      T          denominator   {-diagonal};
-      T          g_numerator   {grows ? -r[m + 1] : T {}};
-      T          h_numerator   {grows ? -c[m + 1] : T {}};
-      T          g_denominator {-diagonal};
-      if (k == 1) {
-        T sum {-b(m, 0)};
-        for (std::size_t j {0}; j < m; ++j) {
-          const T entry {c[m - j]};
-          const T other {r[m - j]};
-          sum           += entry * x[j];
-          denominator   += entry * g[m - 1 - j];
-          g_numerator   += other * g[j];
-          h_numerator   += entry * h[j];
-          g_denominator += other * h[m - 1 - j];
-        }
-        numerator[0] = sum;
-      }
-      else {
-        for (std::size_t col {0}; col < k; ++col) {
-          numerator[col] = -b(m, col);
-        }
-        for (std::size_t j {0}; j < m; ++j) {
-          const T entry {c[m - j]};
-          const T other {r[m - j]};
-          for (std::size_t col {0}; col < k; ++col) {
-            numerator[col] += entry * x[(j * k) + col];
-          }
-          denominator   += entry * g[m - 1 - j];
-          g_numerator   += other * g[j];
-          h_numerator   += entry * h[j];
-          g_denominator += other * h[m - 1 - j];
-        }
-      }
+    buffer<T> x(n * k, T {}); // by columns, each right-hand side's solution contiguous: its sums and updates go down it
+    for (std::size_t col {0}; col < k; ++col) {
+      x[col * n] = b(0, col) / diagonal;
+    }
+    // c and r reversed, and g and h kept reversed beside them, so that each sum of a step is a dot product of
+    // contiguous vectors (\ref detail::dot_product, vectorised): c[m − j] for j from 0 is crev[n − 1 − m + j], g[m − 1
+    // − j] is grev[n − m + j]
+    buffer<T> crev(n);
+    buffer<T> rrev(n);
+    for (std::size_t i {0}; i < n; ++i) {
+      crev[n - 1 - i] = c[i];
+      rrev[n - 1 - i] = r[i];
+    }
+    buffer<T> g(n, T    {});
+    buffer<T> h(n, T    {});
+    buffer<T> grev(n, T {});
+    buffer<T> hrev(n, T {});
+    g[0]        = r[1] / diagonal;
+    h[0]        = c[1] / diagonal;
+    grev[n - 1] = g[0];
+    hrev[n - 1] = h[0];
+    for (std::size_t m {1}; m < n; ++m) {                     // the system of order m + 1 from that of order m
+      const bool     grows       {m + 1 < n};
+      const T* const cm          {crev.data() + (n - 1 - m)}; // c[m], c[m − 1], …, c[1]
+      const T* const rm          {rrev.data() + (n - 1 - m)}; // r[m], …, r[1]
+      const T* const gm          {grev.data() + (n - m)};     // g[m − 1], …, g[0]
+      const T* const hm          {hrev.data() + (n - m)};     // h[m − 1], …, h[0]
+      const T        denominator {-diagonal + detail::dot_product(cm, gm, m)};
       if (denominator == T {}) {
         throw singular();
       }
       for (std::size_t col {0}; col < k; ++col) {
-        x[(m * k) + col] = numerator[col] / denominator;
-      }
-      for (std::size_t j {0}; j < m; ++j) {
-        for (std::size_t col {0}; col < k; ++col) {
-          x[(j * k) + col] -= x[(m * k) + col] * g[m - 1 - j];
+        T* const solution {x.data() + (col * n)};
+        const T  last     {(-b(m, col) + detail::dot_product(cm, solution, m)) / denominator};
+        solution[m] = last;
+        for (std::size_t j {0}; j < m; ++j) {
+          solution[j] -= detail::operator_times(last, gm[j]);
         }
       }
       if (!grows) {
         break;
       }
+      const T g_denominator {-diagonal + detail::dot_product(rm, hm, m)};
       if (g_denominator == T {}) {
         throw singular();
       }
-      g[m] = g_numerator / g_denominator;
-      h[m] = h_numerator / denominator;
+      g[m] = (-r[m + 1] + detail::dot_product(rm, g.data(), m)) / g_denominator;
+      h[m] = (-c[m + 1] + detail::dot_product(cm, h.data(), m)) / denominator;
       const T forward  {g[m]};
       const T backward {h[m]};
-      for (std::size_t j {0}, last {m - 1}; j <= last; ++j, --last) { // the pairs (j, m − 1 − j) from the ends in
-        const T g_first {g[j]};
-        const T g_last  {g[last]};
-        const T h_first {h[j]};
-        const T h_last  {h[last]};
-        g[j]    = g_first - (forward * h_last);
-        g[last] = g_last - (forward * h_first);
-        h[j]    = h_first - (backward * g_last);
-        h[last] = h_last - (backward * g_first);
-        if (last == 0) {
-          break;
-        }
+      for (std::size_t j {0}; j < m; ++j) { // from the reversed copies, still the previous step's
+        g[j] -= detail::operator_times(forward, hm[j]);
+        h[j] -= detail::operator_times(backward, gm[j]);
+      }
+      for (std::size_t j {0}; j <= m; ++j) {
+        grev[n - 1 - j] = g[j];
+        hrev[n - 1 - j] = h[j];
       }
     }
-    return matrix<T> {n, k, std::move(x)};
+    if (k == 1) {
+      return matrix<T> {n, 1, std::move(x)};
+    }
+    buffer<T> rows(n * k);
+    detail::transpose_into(x.data(), k, n, rows.data());
+    return matrix<T> {n, k, std::move(rows)};
   }
 
   /*!

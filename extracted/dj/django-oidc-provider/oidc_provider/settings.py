@@ -5,7 +5,7 @@ import string
 from django.conf import settings
 
 
-class DefaultSettings(object):
+class DefaultSettings:
     required_attrs = ()
 
     def __init__(self):
@@ -42,11 +42,26 @@ class DefaultSettings(object):
         return "oidc_provider.lib.utils.common.default_after_end_session_hook"
 
     @property
+    def OIDC_BACKCHANNEL_LOGOUT_TIMEOUT(self):
+        """
+        OPTIONAL. Seconds to wait for each client's Back-Channel Logout URI.
+        """
+        return 5
+
+    @property
     def OIDC_CODE_EXPIRE(self):
         """
         OPTIONAL. Code expiration time expressed in seconds.
         """
         return 60 * 10
+
+    @property
+    def OIDC_CORS_ENABLE(self):
+        """
+        OPTIONAL. Add CORS headers to the discovery, JWKS and userinfo responses.
+        Disable it when a proxy or django-cors-headers manages CORS.
+        """
+        return True
 
     @property
     def OIDC_DISCOVERY_CACHE_ENABLE(self):
@@ -94,6 +109,14 @@ class DefaultSettings(object):
         return False
 
     @property
+    def OIDC_RESTRICT_SCOPES_TO_CLIENT(self):
+        """
+        OPTIONAL. If enabled, the authorization endpoint drops requested scopes that aren't
+        in the client's scope field (openid is always kept).
+        """
+        return False
+
+    @property
     def OIDC_SESSION_MANAGEMENT_ENABLE(self):
         """
         OPTIONAL. If enabled, the Server will support Session Management 1.0 specification.
@@ -129,6 +152,54 @@ class DefaultSettings(object):
         return 60 * 60
 
     @property
+    def OIDC_REFRESH_TOKEN_EXPIRE(self):
+        """
+        OPTIONAL. Refresh token expiration after its last use, expressed in seconds.
+        None means refresh tokens never expire.
+        """
+        return None
+
+    @property
+    def OIDC_ACCESS_TOKEN_JWT(self):
+        """
+        OPTIONAL. Issue access tokens as signed JWTs (RFC 9068) instead of random strings,
+        so resource servers can verify them with the provider's public keys.
+        """
+        return False
+
+    @property
+    def OIDC_ACCESS_TOKEN_JWT_AUDIENCE(self):
+        """
+        OPTIONAL. The aud claim of JWT access tokens: a string or list identifying your
+        resource servers. None uses the client_id the token was issued to.
+        """
+        return None
+
+    @property
+    def OIDC_ACCESS_TOKEN_JWT_PROCESSING_HOOK(self):
+        """
+        OPTIONAL. A string with the location of your function.
+        Used to add or change claims of JWT access tokens just before they are signed.
+        """
+        return "oidc_provider.lib.utils.common.default_access_token_jwt_processing_hook"
+
+    @property
+    def OIDC_REGISTRATION_ENABLE(self):
+        """
+        OPTIONAL. Enable the dynamic client registration endpoint, so clients can register
+        themselves. https://openid.net/specs/openid-connect-registration-1_0.html
+        """
+        return False
+
+    @property
+    def OIDC_REGISTRATION_PROCESSING_HOOK(self):
+        """
+        OPTIONAL. A string with the location of your function.
+        Called with each new client just before it is saved, to change it or reject it.
+        """
+        return "oidc_provider.lib.utils.common.default_registration_processing_hook"
+
+    @property
     def OIDC_USERINFO(self):
         """
         OPTIONAL. A string with the location of your function.
@@ -143,6 +214,14 @@ class DefaultSettings(object):
         Used to add extra dictionary values specific for your app into id_token.
         """
         return "oidc_provider.lib.utils.common.default_idtoken_processing_hook"
+
+    @property
+    def OIDC_RSA_KEYS_FUNCTION(self):
+        """
+        OPTIONAL. A string with the location of your function.
+        Returns the RSA keys used to sign the tokens and published in the JWKS endpoint.
+        """
+        return "oidc_provider.lib.utils.token.default_rsa_keys"
 
     @property
     def OIDC_INTROSPECTION_PROCESSING_HOOK(self):
@@ -178,7 +257,11 @@ class DefaultSettings(object):
 
     @property
     def OIDC_TEMPLATES(self):
-        return {"authorize": "oidc_provider/authorize.html", "error": "oidc_provider/error.html"}
+        return {
+            "authorize": "oidc_provider/authorize.html",
+            "error": "oidc_provider/error.html",
+            "form_post": "oidc_provider/form_post.html",
+        }
 
     @property
     def OIDC_INTROSPECTION_RESPONSE_SCOPE_ENABLE(self):
@@ -201,7 +284,7 @@ def import_from_str(value):
         module = importlib.import_module(module_path)
         return getattr(module, class_name)
     except ImportError as e:
-        msg = "Could not import %s for settings. %s: %s." % (value, e.__class__.__name__, e)
+        msg = f"Could not import {value} for settings. {e.__class__.__name__}: {e}."
         raise ImportError(msg)
 
 

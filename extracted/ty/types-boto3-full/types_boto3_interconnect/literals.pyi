@@ -27,13 +27,16 @@ __all__ = (
     "ConnectionDeletedWaiterName",
     "ConnectionStateType",
     "EnvironmentStateType",
+    "EstimatedInstallationTimeUnitType",
     "InterconnectServiceName",
     "ListAttachPointsPaginatorName",
     "ListConnectionsPaginatorName",
     "ListEnvironmentsPaginatorName",
+    "ListPartnerAvailabilitySearchesPaginatorName",
     "PaginatorName",
     "RemoteAccountIdentifierTypeType",
     "ResourceServiceName",
+    "SearchStatusType",
     "ServiceName",
     "WaiterName",
 )
@@ -45,10 +48,13 @@ ConnectionStateType = Literal[
     "available", "deleted", "deleting", "down", "failed", "pending", "requested", "updating"
 ]
 EnvironmentStateType = Literal["available", "limited", "unavailable"]
+EstimatedInstallationTimeUnitType = Literal["BUSINESS_DAYS", "CALENDAR_DAYS", "WEEKS"]
 ListAttachPointsPaginatorName = Literal["list_attach_points"]
 ListConnectionsPaginatorName = Literal["list_connections"]
 ListEnvironmentsPaginatorName = Literal["list_environments"]
+ListPartnerAvailabilitySearchesPaginatorName = Literal["list_partner_availability_searches"]
 RemoteAccountIdentifierTypeType = Literal["account", "email"]
+SearchStatusType = Literal["COMPLETE", "FAILED", "PARTIAL", "PENDING"]
 InterconnectServiceName = Literal["interconnect"]
 ServiceName = Literal[
     "abuse-signal",
@@ -511,5 +517,10 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_attach_points", "list_connections", "list_environments"]
+PaginatorName = Literal[
+    "list_attach_points",
+    "list_connections",
+    "list_environments",
+    "list_partner_availability_searches",
+]
 WaiterName = Literal["connection_available", "connection_deleted"]

@@ -3,6 +3,45 @@ name = "pytango"
 channels = ["conda-forge", "conda-forge/label/cpptango_rc", "conda-forge/label/tango-test_rc", "tango-controls/label/dev", "tango-controls/label/tango-test_dev"]
 platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"] # "linux-aarch64"
 requires-pixi = ">=0.82.1"
+preview = ["pixi-build"]
+
+[package.build.backend]
+name = "pixi-build-python"
+version = "0.*"
+
+[package.build.config]
+noarch = false
+compilers = ["cxx"]
+# Automatically map PyPI dependencies from pyproject.toml
+ignore-pypi-mapping = false
+
+[package.build.target.unix.config]
+env = { CMAKE_GENERATOR = "Ninja" }
+
+[package.build-dependencies]
+cmake = ">=3.18"
+ninja = ">=1.11"
+
+[package.build-dependencies."if(unix)"]
+pkgconf = "*"
+
+[package.host-dependencies]
+python = "*"
+cppzmq = ">=4.10.0"
+cpptango = ">=10.3.5,<10.4"
+
+[workspace.build-variants]
+python = ["3.11.*", "3.12.*", "3.13.*", "3.14.*", "3.15.*"]
+
+# Use same compilers as conda-forge
+[workspace.target.linux.build-variants]
+cxx_compiler_version = ["15"]
+
+[workspace.target.osx.build-variants]
+cxx_compiler_version = ["21"]
+
+[workspace.target.win.build-variants]
+cxx_compiler = ["vs2022"]
 
 [feature.base.tasks]
 clean = { cmd = "rm -rf build/$PIXI_ENVIRONMENT_NAME", depends-on = [
@@ -90,7 +129,7 @@ wheel = { cmd = "delvewheel repair dist/$PIXI_ENVIRONMENT_NAME/pytango*.whl; mv 
 [dependencies]
 # These are default dependencies, so not included if `no-default-feature = true`
 # (E.g., when we build cpptango from source, we don't want these conda packages)
-cpptango = { version = ">=10.3.4,<10.4", channel = "conda-forge" }
+cpptango = { version = ">=10.3.5,<10.4", channel = "conda-forge" }
 tango-test = { version = "==3.14", channel = "conda-forge" }
 
 [feature.base.dependencies]
@@ -100,7 +139,7 @@ cmake = ">=3.18"
 ninja = ">=1.11"
 cppzmq = ">=4.10.0"
 pybind11 = ">=3.0.1"
-python = ">=3.10"
+python = ">=3.11"
 # Force certifi due to eMudhra / emSign CA certificate
 # https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576
 certifi = ">=2026.10.19"
@@ -121,7 +160,7 @@ opentelemetry-proto = ">=1.44"
 opentelemetry-exporter-otlp-proto-grpc = "*"
 opentelemetry-exporter-otlp-proto-http = "*"
 # test dependencies
-gevent = ">=20.0"
+gevent = ">=21.1.0"
 # pytest 9.2 broke pytest-forked, which every DeviceTestContext test relies on
 pytest = "<9.2"
 pytest-asyncio = ">=0.24"
@@ -146,9 +185,6 @@ delocate = "*"
 
 [feature.base.target.win-64.dependencies]
 delvewheel = "*"
-
-[feature.py310.dependencies]
-python = "~=3.10.0"
 
 [feature.py311.dependencies]
 python = "~=3.11.0"
@@ -303,7 +339,6 @@ _configure-tangotest = { cmd = [
 
 [environments]
 default = ["base"]
-py310 = ["base", "py310"]
 py311 = ["base", "py311"]
 py312 = ["base", "py312"]
 py313 = ["base", "py313"]

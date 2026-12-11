@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from argparse import ArgumentParser, _SubParsersAction
 from typing import Any
 
@@ -18,6 +19,17 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
     show = sub.add_parser("show", help="Show dataset detail")
     show.add_argument("id", help="Dataset ID")
+    show.add_argument(
+        "--include",
+        action="append",
+        type=_sections,
+        metavar="SECTION",
+        help=(
+            "Add a section to the answer: usages (the 20 newest runs that read the dataset) or "
+            "compatible_datasets (up to 10 of the org's other datasets with the same fields). "
+            "Repeat it, or separate sections with commas"
+        ),
+    )
     show.set_defaults(func=handle_show)
 
     create = sub.add_parser("create", help="Create an empty dataset")
@@ -92,8 +104,26 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     return client.get("/api/v1/datasets", params=params)
 
 
+#: The sections ``GET /api/v1/datasets/{id}`` answers on ``include=``
+#: (``datasets.ParseSections`` in serve).
+DATASET_SECTIONS: tuple[str, ...] = ("usages", "compatible_datasets")
+
+
+def _sections(value: str) -> list[str]:
+    """Parse one ``--include`` value, a comma-separated list of section names."""
+    names = [name.strip() for name in value.split(",") if name.strip()]
+    unknown = [name for name in names if name not in DATASET_SECTIONS]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown section {', '.join(unknown)}; name {' or '.join(DATASET_SECTIONS)}")
+    return names
+
+
 def handle_show(client: api_client.ApiClient, args: Any) -> Any:
-    return client.get(f"/api/v1/datasets/{args.id}")
+    included: list[list[str]] = getattr(args, "include", None) or []
+    sections = [name for group in included for name in group]
+    if not sections:
+        return client.get(f"/api/v1/datasets/{args.id}")
+    return client.get(f"/api/v1/datasets/{args.id}", params={"include": ",".join(dict.fromkeys(sections))})
 
 
 def handle_create(client: api_client.ApiClient, args: Any) -> Any:

@@ -7,6 +7,7 @@ keypoints, with support for different filling methods and hole generation strate
 """
 
 import math
+import warnings
 from typing import Literal, cast
 
 import cv2
@@ -14,6 +15,7 @@ import numpy as np
 from albucore import (
     MAX_VALUES_BY_DTYPE,
     get_num_channels,
+    get_opencv_max_channels,
     reduce_sum,
     warp_affine,
 )
@@ -26,8 +28,11 @@ from albumentations.augmentations.pixel._functional_shared import (
     to_uint8_working_image,
 )
 from albumentations.augmentations.pixel.functional import grayscale_to_multichannel, to_gray_average
-from albumentations.augmentations.utils import handle_empty_array
+from albumentations.augmentations.utils import cycle_to_channels, handle_empty_array
 from albumentations.core.type_definitions import ImageUInt8
+
+# OpenCV 5 matrices hold at most this many channels.
+CV2_MAX_CHANNELS = get_opencv_max_channels()
 
 FillValueLiteral = Literal["random", "random_uniform", "inpaint_telea", "inpaint_ns", "grayscale"]
 
@@ -81,9 +86,9 @@ def channel_dropout(
         isinstance(fill, (int, float))
         and (fill == 0 or len(selected_channels) > 2)
         and img.size
-        and img.shape[-1] <= 128
+        and img.shape[-1] <= CV2_MAX_CHANNELS
     ):
-        # OpenCV fills channels in cache-sized blocks; OpenCV 5 supports at most 128 channels.
+        # OpenCV fills channels in cache-sized blocks.
         view = img.reshape(-1, img.shape[-2], img.shape[-1])
         source_channel = -1
         if fill != 0:
@@ -127,7 +132,6 @@ def generate_random_fill(
         dtype (np.dtype): The data type of the array to be generated.
         shape (tuple[int, ...]): The shape of the array to be generated.
         random_generator (np.random.Generator): The random generator to use for generating values.
-            If None, the default numpy random generator is used.
 
     Returns:
         np.ndarray: A numpy array of the specified shape and dtype, filled with random values.
@@ -137,11 +141,10 @@ def generate_random_fill(
 
     Examples:
         >>> import numpy as np
-        >>> random_state = np.random.RandomState(42)
-        >>> result = generate_random_fill(np.dtype('uint8'), (2, 2), random_state)
-        >>> print(result)
-        [[172 251]
-         [ 80 141]]
+        >>> random_generator = np.random.default_rng(137)
+        >>> result = generate_random_fill(np.dtype('uint8'), (2, 2), random_generator)
+        >>> result.shape, result.dtype
+        ((2, 2), dtype('uint8'))
 
     """
     max_value = MAX_VALUES_BY_DTYPE[dtype]
@@ -150,6 +153,37 @@ def generate_random_fill(
     if np.issubdtype(dtype, np.floating):
         return random_generator.uniform(0, max_value, size=shape).astype(dtype)
     raise ValueError(f"Unsupported dtype: {dtype}")
+
+
+def inpaint(image: np.ndarray, mask: np.ndarray, radius: int, method: int) -> np.ndarray:
+    """Run `cv2.inpaint` so that the result depends only on its inputs, also for images one pixel high or wide.
+
+    OpenCV takes gradients from a second row and column, which such images lack, and reads outside the array
+    (https://github.com/opencv/opencv/issues/31514). The thin axis is doubled for the call.
+    """
+    if image.ndim == 3 and image.shape[-1] not in (1, 3):  # OpenCV takes only these channel counts
+        planes = [inpaint(image[..., channel], mask, radius, method) for channel in range(image.shape[-1])]
+        return np.stack(planes, axis=-1)
+    height, width = image.shape[:2]
+    if height > 1 and width > 1:
+        return cv2.inpaint(image, mask, radius, method)
+    padding = ((0, int(height == 1)), (0, int(width == 1)))
+    padded = np.pad(image, padding + ((0, 0),) * (image.ndim - 2), mode="edge")
+    return cv2.inpaint(padded, np.pad(mask, padding, mode="edge"), radius, method)[:height, :width].copy()
+
+
+def restore_inpainted(
+    result: ImageUInt8,
+    original: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
+    mask: np.ndarray,
+) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
+    """Return the uint8 inpainting `result` in the dtype of `original`, keeping unmasked pixels exact."""
+    if original.dtype == np.uint8:
+        return result
+    output = original.reshape(result.shape).copy()  # an (H, 1) input gains a channel axis on the way
+    inside = mask != 0
+    output[inside] = restore_uint8_working_image(result, original.dtype)[inside]
+    return output
 
 
 def apply_inpainting(
@@ -172,9 +206,9 @@ def apply_inpainting(
         NotImplementedError: If image has more than 3 channels
 
     """
-    img, input_dtype = to_uint8_working_image(img)
-    num_channels = get_num_channels(img)
-    mask = np.zeros(img.shape[:2], dtype=np.uint8)
+    working, _ = to_uint8_working_image(img)
+    num_channels = get_num_channels(working)
+    mask = np.zeros(working.shape[:2], dtype=np.uint8)
     for x_min, y_min, x_max, y_max in holes:
         mask[y_min:y_max, x_min:x_max] = 255
 
@@ -182,15 +216,15 @@ def apply_inpainting(
 
     # Handle grayscale images by converting to 3 channels and back
     if num_channels == 1:
-        img = img.squeeze()  # Remove channel dimension for OpenCV
-        img_3ch = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-        result = cv2.inpaint(img_3ch, mask, 3, inpaint_method)
+        # Remove channel dimension for OpenCV
+        img_3ch = cv2.cvtColor(working.squeeze(), cv2.COLOR_GRAY2BGR)
+        result = inpaint(img_3ch, mask, 3, inpaint_method)
         # Always add channel dimension back since all images now have channel dimension
         result = cast("ImageUInt8", cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)[..., None])
-        return restore_uint8_working_image(result, input_dtype)
+        return restore_inpainted(result, img, mask)
 
-    result = cast("ImageUInt8", cv2.inpaint(img, mask, 3, inpaint_method))
-    return restore_uint8_working_image(result, input_dtype)
+    result = cast("ImageUInt8", inpaint(working, mask, 3, inpaint_method))
+    return restore_inpainted(result, img, mask)
 
 
 def apply_inpainting_to_mask(
@@ -199,16 +233,16 @@ def apply_inpainting_to_mask(
     method: Literal["inpaint_telea", "inpaint_ns"],
 ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
     """Inpaint image pixels wherever the corresponding dropout mask value is nonzero."""
-    img, input_dtype = to_uint8_working_image(img)
+    working, _ = to_uint8_working_image(img)
     mask = dropout_mask if dropout_mask.dtype in (np.bool_, np.uint8) else dropout_mask != 0
     inpaint_method = cv2.INPAINT_TELEA if method == "inpaint_telea" else cv2.INPAINT_NS
-    if get_num_channels(img) == 1:
-        gray = img[..., 0] if img.ndim == 3 else img
-        result = cv2.inpaint(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), mask, 3, inpaint_method)
+    if get_num_channels(working) == 1:
+        gray = working[..., 0] if working.ndim == 3 else working
+        result = inpaint(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), mask, 3, inpaint_method)
         result = cast("ImageUInt8", cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)[..., None])
-        return restore_uint8_working_image(result, input_dtype)
-    result = cast("ImageUInt8", cv2.inpaint(img, mask, 3, inpaint_method))
-    return restore_uint8_working_image(result, input_dtype)
+        return restore_inpainted(result, img, mask)
+    result = cast("ImageUInt8", inpaint(working, mask, 3, inpaint_method))
+    return restore_inpainted(result, img, mask)
 
 
 def fill_masked_pixels(
@@ -216,13 +250,26 @@ def fill_masked_pixels(
     dropout_mask: np.ndarray,
     fill: tuple[float, ...] | float,
 ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-    """Fill an arbitrary two-dimensional dropout mask across an image or image batch."""
+    """Fill an arbitrary boolean two-dimensional dropout mask across an image or image batch."""
     result = img.copy()
     fill_array = np.asarray(fill, dtype=img.dtype)
     num_channels = get_num_channels(img)
     if fill_array.size not in {1, num_channels}:
-        raise ValueError(f"Fill value must have 1 or {num_channels} values, got {fill_array.size}")
-    if img.ndim == 2:
+        fill_array = cycle_to_channels(fill_array.ravel(), num_channels, "Dropout fill")
+    # OpenCV copies one HWC image of its own dtypes much faster than NumPy boolean assignment.
+    if (
+        img.ndim == 3
+        and img.size
+        and num_channels <= CV2_MAX_CHANNELS
+        and img.dtype in (np.uint8, np.float16, np.float32)
+    ):
+        mask = dropout_mask.view(np.uint8)
+        # An empty mask must not pay for the value buffer.
+        if cv2.hasNonZero(mask):
+            values = np.empty(img.shape, img.dtype)
+            values[...] = fill_array
+            cv2.copyTo(values, mask, result)
+    elif img.ndim == 2:
         result[dropout_mask] = fill_array
     else:
         result[..., dropout_mask, :] = fill_array
@@ -270,7 +317,7 @@ def fill_holes_with_value(
         fill (np.ndarray): Value to fill the holes with
 
     """
-    for x_min, y_min, x_max, y_max in holes:
+    for x_min, y_min, x_max, y_max in np.asarray(holes).tolist():
         img[y_min:y_max, x_min:x_max] = fill
     return img
 
@@ -348,7 +395,7 @@ def fill_volume_holes_with_grayscale(
     if volume.ndim == 3 or holes.size == 0:
         return volume
 
-    num_channels = volume.shape[3]
+    num_channels = volume.shape[-1]
     if num_channels == 1:
         return volume
 
@@ -373,7 +420,7 @@ def fill_volume_holes_with_value(
         fill (np.ndarray): Value to fill the holes with
 
     """
-    for x_min, y_min, x_max, y_max in holes:
+    for x_min, y_min, x_max, y_max in np.asarray(holes).tolist():
         volume[:, y_min:y_max, x_min:x_max] = fill
     return volume
 
@@ -395,9 +442,7 @@ def fill_holes_with_random(
 
     """
     for x_min, y_min, x_max, y_max in holes:
-        shape = (1,) if uniform else (y_max - y_min, x_max - x_min)
-        # All images now have channel dimension at img.shape[2]
-        shape = (1, img.shape[2]) if uniform else (*shape, img.shape[2])
+        shape = (1, img.shape[-1]) if uniform else (y_max - y_min, x_max - x_min, img.shape[-1])
 
         random_fill = generate_random_fill(img.dtype, shape, random_generator)
         img[y_min:y_max, x_min:x_max] = random_fill
@@ -424,7 +469,7 @@ def fill_volume_holes_with_random(
     for x_min, y_min, x_max, y_max in holes:
         shape = (volume.shape[0], 1, 1) if uniform else (volume.shape[0], y_max - y_min, x_max - x_min)
         if volume.ndim != 3:
-            shape = (volume.shape[0], 1, 1, volume.shape[3]) if uniform else (*shape, volume.shape[3])
+            shape = (volume.shape[0], 1, 1, volume.shape[-1]) if uniform else (*shape, volume.shape[-1])
 
         random_fill = generate_random_fill(volume.dtype, shape, random_generator)
         volume[:, y_min:y_max, x_min:x_max] = random_fill
@@ -453,9 +498,6 @@ def cutout(
             - "grayscale": Convert holes to grayscale while preserving image shape and dtype
         random_generator (np.random.Generator): Random number generator for random fills
 
-    Raises:
-        ValueError: If fill length doesn't match number of channels
-
     """
     img = img.copy()
 
@@ -478,12 +520,7 @@ def cutout(
     # Handle sequence fill values
     fill_array = np.array(fill, dtype=img.dtype)
 
-    # For images (which all have channel dimension), verify fill matches number of channels
-    fill_array = fill_array.ravel()
-    if fill_array.size != img.shape[2]:
-        raise ValueError(
-            f"Fill value must have same number of channels as image. Got {fill_array.size}, expected {img.shape[2]}",
-        )
+    fill_array = cycle_to_channels(fill_array.ravel(), img.shape[-1], "Dropout fill")
 
     return fill_holes_with_value(img, holes, fill_array)
 
@@ -510,9 +547,6 @@ def cutout_on_volume(
             - "grayscale": Convert holes to grayscale while preserving image shape and dtype
         random_generator (np.random.Generator): Random number generator for random fills
 
-    Raises:
-        ValueError: If fill length doesn't match number of channels
-
     """
     volume = volume.copy()
 
@@ -537,14 +571,8 @@ def cutout_on_volume(
     # Handle sequence fill values
     fill_array = np.array(fill, dtype=volume.dtype)
 
-    # For multi-channel images, verify fill matches number of channels
     if volume.ndim == 4:
-        fill_array = fill_array.ravel()
-        if fill_array.size != volume.shape[3]:
-            raise ValueError(
-                f"Fill value must have same number of channels as image. "
-                f"Got {fill_array.size}, expected {volume.shape[3]}",
-            )
+        fill_array = cycle_to_channels(fill_array.ravel(), volume.shape[-1], "Dropout fill")
 
     return fill_volume_holes_with_value(volume, holes, fill_array)
 
@@ -589,35 +617,15 @@ def resize_boxes_to_visible_area(
     """Resize boxes to largest visible rectangular region inside hole_mask. boxes (N,4);
     hole_mask: binary. Returns resized boxes for dropout bbox handling.
     """
-    x1 = boxes[:, 0].astype(int)
-    y1 = boxes[:, 1].astype(int)
-    x2 = boxes[:, 2].astype(int)
-    y2 = boxes[:, 3].astype(int)
-
-    # Process each box individually to avoid array shape issues
     new_boxes: list[np.ndarray] = []
-
-    regions = [hole_mask[y1[i] : y2[i], x1[i] : x2[i]] for i in range(len(boxes))]
-    visible_areas = [1 - region for region in regions]
-
-    for i, (visible, box) in enumerate(zip(visible_areas, boxes, strict=True)):
-        if not visible.any():
+    for box, (x1, y1, x2, y2) in zip(boxes, boxes[:, :4].astype(int).tolist(), strict=True):
+        x, y, width, height = cv2.boundingRect((hole_mask[y1:y2, x1:x2] == 0).view(np.uint8))
+        if not width:
             continue
-
-        # Find visible coordinates
-        y_visible = visible.any(axis=1)
-        x_visible = visible.any(axis=0)
-
-        y_coords = np.nonzero(y_visible)[0]
-        x_coords = np.nonzero(x_visible)[0]
 
         # Update only the coordinate part of the box
         new_box = box.copy()
-        new_box[0] = x1[i] + x_coords[0]  # x_min
-        new_box[1] = y1[i] + y_coords[0]  # y_min
-        new_box[2] = x1[i] + x_coords[-1] + 1  # x_max
-        new_box[3] = y1[i] + y_coords[-1] + 1  # y_max
-
+        new_box[:4] = x1 + x, y1 + y, x1 + x + width, y1 + y + height
         new_boxes.append(new_box)
 
     return np.array(new_boxes) if new_boxes else np.zeros((0, boxes.shape[1]), dtype=boxes.dtype)
@@ -655,9 +663,9 @@ def filter_bboxes_by_holes(
         hole_mask[y_min:y_max, x_min:x_max] = 1
 
     # Filter boxes by area and visibility
-    bboxes_int = bboxes.astype(int)
+    bboxes_int = bboxes[:, :4].astype(int)  # later columns hold labels, which may be NaN-coded
     box_areas = (bboxes_int[:, 2] - bboxes_int[:, 0]) * (bboxes_int[:, 3] - bboxes_int[:, 1])
-    intersection_areas = np.array([reduce_sum(hole_mask[y:y2, x:x2]) for x, y, x2, y2 in bboxes_int[:, :4]])
+    intersection_areas = np.array([cv2.countNonZero(hole_mask[y:y2, x:x2]) for x, y, x2, y2 in bboxes_int.tolist()])
     remaining_areas = box_areas - intersection_areas
     # Safe division: avoid division by zero when box_areas=0
     visibility_ratios = np.divide(
@@ -702,33 +710,44 @@ def calculate_grid_dimensions(
     Returns:
         tuple[int, int]: The calculated grid unit dimensions as (unit_height, unit_width).
 
-    Raises:
-        ValueError: If the upper limit of unit_size_range is greater than the shortest image edge.
-
     Notes:
+        - A `unit_size_range` beyond the shortest image edge is clamped to it with a `UserWarning`.
         - If both unit_size_range and holes_number_xy are None, the function falls back to a default calculation,
           where the grid unit size is set to max(2, image_dimension // 10) for both height and width.
         - The function prioritizes unit_size_range over holes_number_xy if both are provided.
         - When using holes_number_xy, the actual number of holes may be slightly different due to integer division.
 
     Examples:
+        >>> import numpy as np
         >>> image_shape = (100, 200)
-        >>> calculate_grid_dimensions(image_shape, unit_size_range=(10, 20))
-        (15, 15)  # Random value between 10 and 20
+        >>> random_generator = np.random.default_rng(137)
+        >>> # One random unit size from [10, 20] for both sides
+        >>> unit_height, unit_width = calculate_grid_dimensions(image_shape, (10, 20), None, random_generator)
+        >>> unit_height == unit_width
+        True
 
-        >>> calculate_grid_dimensions(image_shape, holes_number_xy=(5, 10))
-        (20, 20)  # 100 // 5 and 200 // 10
+        >>> # (200 // 5, 100 // 10) from 5 holes along x and 10 along y
+        >>> calculate_grid_dimensions(image_shape, None, (5, 10), random_generator)
+        (10, 40)
 
-        >>> calculate_grid_dimensions(image_shape)
-        (10, 20)  # Default calculation: max(2, dimension // 10)
+        >>> # Default calculation: max(2, dimension // 10)
+        >>> calculate_grid_dimensions(image_shape, None, None, random_generator)
+        (10, 20)
 
     """
     height, width = image_shape[:2]
 
     if unit_size_range is not None:
-        if unit_size_range[1] > min(image_shape[:2]):
-            raise ValueError("Grid size limits must be within the shortest image edge.")
-        unit_size = int(random_generator.integers(unit_size_range[0], unit_size_range[1] + 1))
+        low, high = unit_size_range
+        shortest_edge = min(image_shape[:2])
+        if high > shortest_edge:
+            warnings.warn(
+                "unit_size_range exceeds the shortest image edge; it is clamped to the edge.",
+                UserWarning,
+                stacklevel=2,
+            )
+            low, high = min(low, shortest_edge), shortest_edge
+        unit_size = int(random_generator.integers(low, high + 1))
         return unit_size, unit_size
 
     if holes_number_xy:
@@ -768,7 +787,7 @@ def generate_grid_holes(
         shift_xy (tuple[int, int]): The global shift to apply to all holes as (shift_x, shift_y).
             Only used when random_offset is False.
         random_generator (np.random.Generator): The random generator for generating random offsets
-            and shuffling. If None, a new Generator will be created.
+            and shuffling.
 
     Returns:
         np.ndarray: An array of hole coordinates, where each hole is represented as
@@ -783,17 +802,16 @@ def generate_grid_holes(
         - The function ensures that all holes remain within the image boundaries.
 
     Examples:
+        >>> import numpy as np
         >>> image_shape = (100, 100)
         >>> grid = (5, 5)
         >>> ratio = 0.5
         >>> random_offset = True
-        >>> random_state = np.random.RandomState(42)
         >>> shift_xy = (0, 0)
-        >>> holes = generate_grid_holes(image_shape, grid, ratio, random_offset, random_state, shift_xy)
-        >>> print(holes.shape)
+        >>> random_generator = np.random.default_rng(137)
+        >>> holes = generate_grid_holes(image_shape, grid, ratio, random_offset, shift_xy, random_generator)
+        >>> holes.shape  # one [x1, y1, x2, y2] row per grid cell
         (25, 4)
-        >>> print(holes[0])  # Example output: [x1, y1, x2, y2] of the first hole
-        [ 1 21 11 31]
 
     """
     height, width = image_shape[:2]
@@ -849,14 +867,6 @@ def mask_dropout_bboxes(
 
     """
     height, width = image_shape
-
-    if dropout_mask.ndim > 2:
-        if dropout_mask.shape[0] == 1:  # Shape is (1, H, W)
-            dropout_mask = dropout_mask.squeeze(0)
-        elif dropout_mask.shape[-1] <= 4:  # Shape is (H, W, C)
-            dropout_mask = np.any(dropout_mask, axis=-1)
-        else:  # Shape is (C, H, W)
-            dropout_mask = np.any(dropout_mask, axis=0)
 
     # Use floor for inclusive min corners and ceil for exclusive max corners so
     # fractional coordinates don't silently lose a pixel row/column.  Clip to
@@ -918,14 +928,6 @@ def mask_dropout_keypoints(
         np.ndarray: Filtered keypoints
 
     """
-    if dropout_mask.ndim > 2:
-        if dropout_mask.shape[0] == 1:  # Shape is (1, H, W)
-            dropout_mask = dropout_mask.squeeze(0)
-        elif dropout_mask.shape[-1] <= 4:  # Shape is (H, W, C)
-            dropout_mask = np.any(dropout_mask, axis=-1)
-        else:  # Shape is (C, H, W)
-            dropout_mask = np.any(dropout_mask, axis=0)
-
     coords = keypoints[:, :2].astype(int)
 
     # Filter out keypoints that are outside the mask dimensions
@@ -1100,8 +1102,8 @@ def get_holes_from_mask(
         np.ndarray: Holes (n, 4) [x1,y1,x2,y2].
 
     """
-    binary_mask = np.isin(mask[:, :, 0], np.array(mask_indices))
-    if not np.any(binary_mask):  # If no target objects found
+    binary_mask = np.isin(mask[..., 0], np.array(mask_indices)) if mask.shape[-1] else None
+    if binary_mask is None or not np.any(binary_mask):  # If no target objects found
         return np.array([], dtype=np.int32).reshape((0, 4))
 
     result = sample_points_from_components(binary_mask, num_holes_per_obj, random_generator)
@@ -1168,20 +1170,21 @@ def mask_to_rects(mask: np.ndarray) -> np.ndarray:
         np.ndarray: Array of shape (N, 4) with [x1, y1, x2, y2] rectangles, or empty (0, 4) array.
 
     """
-    zero = (mask == 0).astype(np.int8)
+    height, width = mask.shape
+    padded = np.zeros((height, width + 2), dtype=bool)
+    padded[:, 1:-1] = mask == 0
 
-    # Detect left/right edges of every zero-run in every row simultaneously.
-    padded = np.pad(zero, ((0, 0), (1, 1)))
-    hdiff = np.diff(padded, axis=1)
-    row_indices, x_starts = np.where(hdiff == 1)
-    _, x_ends = np.where(hdiff == -1)
+    # Every zero-run has one rising and one falling edge, so row-major edges alternate between start and end.
+    row_indices, x_edges = np.divmod(np.flatnonzero(padded[:, 1:] != padded[:, :-1]), width + 1)
+    row_indices, x_starts, x_ends = row_indices[::2], x_edges[::2], x_edges[1::2]
 
     if len(row_indices) == 0:
         return np.empty((0, 4), dtype=np.int32)
 
-    # Sort so that identical (x_start, x_end) spans are adjacent and rows
-    # within each span are in ascending order.
-    order = np.lexsort((row_indices, x_ends, x_starts))
+    # Two stable sorts keep rows ascending within a span; the narrow key dtype selects NumPy's radix sort.
+    key_dtype = np.min_scalar_type(width)
+    order = np.argsort(x_ends.astype(key_dtype), kind="stable")
+    order = order[np.argsort(x_starts[order].astype(key_dtype), kind="stable")]
     row_indices = row_indices[order]
     x_starts = x_starts[order]
     x_ends = x_ends[order]
@@ -1189,23 +1192,11 @@ def mask_to_rects(mask: np.ndarray) -> np.ndarray:
     # A new rectangle begins when the span changes OR there is a row gap.
     span_changed = (x_starts[1:] != x_starts[:-1]) | (x_ends[1:] != x_ends[:-1])
     row_gap = row_indices[1:] != row_indices[:-1] + 1
-    new_rect = np.concatenate(([True], span_changed | row_gap))
+    first = np.flatnonzero(np.concatenate(([True], span_changed | row_gap)))
+    last = np.append(first[1:], len(row_indices)) - 1
 
-    rect_ids = np.cumsum(new_rect) - 1
-    num_rects = int(rect_ids[-1]) + 1
-
-    y1 = np.empty(num_rects, dtype=np.int32)
-    y2 = np.zeros(num_rects, dtype=np.int32)
-    xs = np.empty(num_rects, dtype=np.int32)
-    xe = np.empty(num_rects, dtype=np.int32)
-
-    first = new_rect
-    y1[rect_ids[first]] = row_indices[first]
-    xs[rect_ids[first]] = x_starts[first]
-    xe[rect_ids[first]] = x_ends[first]
-    np.maximum.at(y2, rect_ids, row_indices + 1)
-
-    return np.stack([xs, y1, xe, y2], axis=1).astype(np.int32)
+    rects = np.stack([x_starts[first], row_indices[first], x_ends[first], row_indices[last] + 1], axis=1)
+    return rects.astype(np.int32)
 
 
 def generate_grid_mask_holes(
@@ -1253,7 +1244,6 @@ def generate_grid_mask_holes(
 
         return np.array(holes, dtype=np.int32) if holes else np.empty((0, 4), dtype=np.int32)
 
-    mask = np.ones((height, width), dtype=np.uint8)
     diag = int(np.sqrt(height**2 + width**2)) + cell_size * 2
     grid_mask = np.ones((diag, diag), dtype=np.uint8)
 
@@ -1266,14 +1256,10 @@ def generate_grid_mask_holes(
 
     center = (diag // 2, diag // 2)
     rot_mat = cv2.getRotationMatrix2D(center, math.degrees(rotation), 1.0)
-    grid_3d = grid_mask[:, :, np.newaxis]
+    grid_3d = grid_mask[..., np.newaxis]
     rotated_3d = warp_affine(grid_3d, rot_mat, (diag, diag), border_value=1)
-    rotated = rotated_3d[:, :, 0]
+    rotated = rotated_3d[..., 0]
 
     start_y = (diag - height) // 2
     start_x = (diag - width) // 2
-    crop = rotated[start_y : start_y + height, start_x : start_x + width]
-
-    mask *= crop
-
-    return mask_to_rects(mask)
+    return mask_to_rects(rotated[start_y : start_y + height, start_x : start_x + width])

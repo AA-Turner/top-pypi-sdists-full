@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 
 from reactivex import Observable, abc, typing
 from reactivex import operators as ops
@@ -10,6 +10,40 @@ from reactivex.disposable import (
 )
 
 _T = TypeVar("_T")
+
+
+def _delayed_on_next(
+    mapper: typing.Mapper[_T, Observable[Any]] | None,
+    observer: abc.ObserverBase[_T],
+    delays: CompositeDisposable,
+    done: Callable[[], None],
+    scheduler: abc.SchedulerBase | None,
+) -> Callable[[_T], None]:
+    """Create the on_next handler that emits each element after its delay."""
+
+    def on_next(x: _T) -> None:
+        try:
+            assert mapper
+            delay = mapper(x)
+        except Exception as error:
+            observer.on_error(error)
+            return
+
+        d = SingleAssignmentDisposable()
+        delays.add(d)
+
+        def on_completed() -> None:
+            observer.on_next(x)
+            delays.remove(d)
+            done()
+
+        d.disposable = delay.pipe(ops.take(1)).subscribe(
+            on_error=observer.on_error,
+            on_completed=on_completed,
+            scheduler=scheduler,
+        )
+
+    return on_next
 
 
 def delay_with_mapper_(
@@ -40,7 +74,7 @@ def delay_with_mapper_(
 
         if isinstance(subscription_delay, abc.ObservableBase):
             mapper = delay_duration_mapper
-            sub_delay = cast(Observable[Any], subscription_delay)
+            sub_delay = subscription_delay
         else:
             mapper = subscription_delay
 
@@ -51,34 +85,14 @@ def delay_with_mapper_(
             delays = CompositeDisposable()
             at_end = [False]
 
-            def done():
+            def done() -> None:
                 if at_end[0] and delays.length == 0:
                     observer.on_completed()
 
             subscription = SerialDisposable()
 
-            def start():
-                def on_next(x: _T) -> None:
-                    try:
-                        assert mapper
-                        delay = mapper(x)
-                    except Exception as error:  # pylint: disable=broad-except
-                        observer.on_error(error)
-                        return
-
-                    d = SingleAssignmentDisposable()
-                    delays.add(d)
-
-                    def on_completed() -> None:
-                        observer.on_next(x)
-                        delays.remove(d)
-                        done()
-
-                    d.disposable = delay.pipe(ops.take(1)).subscribe(
-                        on_error=observer.on_error,
-                        on_completed=on_completed,
-                        scheduler=scheduler,
-                    )
+            def start() -> None:
+                on_next = _delayed_on_next(mapper, observer, delays, done, scheduler)
 
                 def on_completed() -> None:
                     at_end[0] = True

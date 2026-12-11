@@ -29,7 +29,10 @@ class SiteRegionMoveOptions:
         offered (bool): Whether region moves are sold to this account.
         blocked_reason (SiteRegionMoveOptionsBlockedReason): Why no move can start now. `dns_elsewhere` is no longer
             returned (ANS-056): a site whose DNS is held elsewhere moves, see `customer_dns`; the value stays in the enum
-            for older clients.
+            for older clients. `on_own_server`: the site is on, or moving to or back from, the customer's own server; a city
+            move is not offered there (the site's own-server card carries the story), and a start answers `422` (like
+            `not_on_fleet`). Only a region move (a `customer_request` job) is ever returned as `active_move`; any other open
+            job blocks a start with `move_in_progress` but is not shown.
         customer_dns (bool): ANS-056: the site's DNS is held outside Zinn®, so a move will ask the customer to change
             ONE record (shown as the move's `dns_record`). The new copy is built first; the site is frozen and switched only
             once public DNS answers the new box (checked every 5 minutes, for up to 7 days; after that the move ends and

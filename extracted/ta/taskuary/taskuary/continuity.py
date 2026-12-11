@@ -4,6 +4,7 @@ import json
 import os
 import re
 from .timewords import plural
+from . import turnend
 
 
 def context_key(store, pick, model):
@@ -39,7 +40,7 @@ def previous_work(store, limit=5):
         tid = row['TaskId']
         if general.is_dock(row): continue
         session = live.get(tid)
-        if tid in general.OPENING or (session and (getattr(session, 'mode', '') != 'assistant' or session.busy)): continue
+        if turnend.starting(store, tid) or (session and (getattr(session, 'mode', '') != 'assistant' or session.busy)): continue
         review = reviews.get(tid)
         if row['Status'] == 'done' and not review: continue
         recap = re.sub(r'^(HANDOVER NOTE|AGENT REPORT)\s*', '', row.get('Recap') or '').strip()
@@ -51,8 +52,7 @@ def previous_work(store, limit=5):
     return result
 
 
-RESUME_PROMPT = ('The owner chose Resume for this task: the saved conversation and handover are where work stopped. Resume is not an '
-                 'approval of anything pending - a send, a publish or an action still waits for its own press.')
+RESUME_PROMPT = 'The owner chose Resume for this task: the saved conversation and handover are where work stopped.'
 
 
 # ── what came in after the agent's last turn ─────────────────────────────────────────────────────────────────────────
@@ -175,8 +175,7 @@ def news_block(store, tid) -> str:
         body = ' '.join(str(m.get('BodyText') or '').split())[:1500]
         return f"- {m.get('FromName') or ''} <{m.get('FromEmail') or ''}> at {m.get('SentAt') or m.get('CreatedAt')}: {m.get('Subject') or ''}\n  {body}"
     return (f"NEW SINCE YOUR LAST TURN ({at}): {plural(len(mail), 'message')} came in on this task's thread after "
-            "the conversation you remember - it is from BEFORE them, and the task was reopened because of them. Read them first; "
-            "what they ask is the work now, not what you finished last time.\n" + '\n'.join(one(m) for m in mail[-NEWS_SHOWN:])
+            "the conversation you remember, and the task was reopened because of them.\n" + '\n'.join(one(m) for m in mail[-NEWS_SHOWN:])
             + (f'\n{s}' if (s := sent_block(store, tid)) else ''))     # ...unless the owner already answered them
 
 # ...AND IN A CONVERSATION SAID AFRESH ITS MAIL IS SAID ONCE (the CI fixer, 2026-11-24): that prompt's SOURCE MATERIAL carries every message, fenced

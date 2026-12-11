@@ -8,9 +8,7 @@ D65_TO_D50: Incomplete
 SRGB_TO_XYZ_D65: Incomplete
 
 def d65_white_matrix(rgb_to_xyz_d65: np.ndarray) -> np.ndarray: ...
-
 def srgb_decode(v: np.ndarray) -> np.ndarray: ...
-
 def srgb_encode(v: np.ndarray) -> np.ndarray: ...
 
 class SRGBSpace(RGBSpace):

@@ -118,6 +118,7 @@ class TestEnvVarsFromModels:
         assert "KUBERNETES_SERVICE_HOST" in vars_
         assert "MAX_ACTIVITY_TASK_POLLERS" in vars_
         assert "MAX_CONCURRENT_ACTIVITIES" in vars_
+        assert "MAX_CONCURRENT_WORKFLOW_TASKS" in vars_
         assert "MAX_WORKFLOW_TASK_POLLERS" in vars_
         assert "TEMPORAL_TASK_QUEUE" not in vars_
 
@@ -132,6 +133,7 @@ class TestPrintConfig:
         assert "deployment_name" in output
         assert "task_queue" not in output
         assert "max_concurrent_activities" in output
+        assert "max_concurrent_workflow_tasks" in output
 
     def test_secret_values_are_redacted(self, capsys, monkeypatch):
         monkeypatch.setenv("MISTRAL_API_KEY", "super-secret-value")

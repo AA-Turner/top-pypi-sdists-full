@@ -118,7 +118,20 @@ def _specialized_mma_root_mn_block_ids(
         return None
     operands = candidate.operands
     root_block_ids = tuple(device_ir.grid_block_ids[0])
-    if root_block_ids != operands.output_block_ids:
+    fixed_n = operands.rhs.rhs_fixed_n
+    if fixed_n is not None:
+        if fixed_n.tiled_n_block_id is not None:
+            if tuple(root_block_ids) != (operands.m_block_id, fixed_n.tiled_n_block_id):
+                return None
+            return operands.m_block_id, fixed_n.tiled_n_block_id
+        if fixed_n.head_block_id is not None:
+            if set(root_block_ids) != {operands.m_block_id, fixed_n.head_block_id}:
+                return None
+            return operands.m_block_id, fixed_n.head_block_id
+        if root_block_ids != (operands.m_block_id,):
+            return None
+        return operands.m_block_id, -1
+    if root_block_ids != operands.grid_block_ids:
         from ..mma_support import cute_fp32_dot_uses_tf32
         from ..simt_gemm import simt_mma_requested
 
@@ -148,6 +161,7 @@ class _SpecializedMmaPlan(NamedTuple):
     impl: str
     m_block_id: int
     n_block_id: int
+    fixed_n_width: int | None = None
 
 
 def _grouped_rank3_specialized_mma_plan(
@@ -268,11 +282,15 @@ def _analyzed_specialized_mma_plan(
     from ..cute_mma import _mma_tiles_are_static_full
     from ..cute_mma import _ragged_batched_tcgen05_config
     from ..cute_mma import _tcgen05_cp_async_a_mma_bm
+    from ..cute_mma import _tcgen05_dual_b_planned
     from ..cute_mma import _tcgen05_fp32_lowering_blocked
+    from ..cute_mma import _tcgen05_member_group_planned
     from ..cute_mma import analyze_cute_mma_node
     from ..cute_mma import ensure_tcgen05_fragment_epilogue_plan
 
-    candidate = analyze_cute_mma_node(node, graphs=fn.codegen.codegen_graphs)
+    candidate = analyze_cute_mma_node(
+        node, graphs=fn.codegen.codegen_graphs, config=config
+    )
     if (
         candidate is None
         or candidate.requires_accumulator_seed
@@ -283,7 +301,14 @@ def _analyzed_specialized_mma_plan(
     if root_mn_block_ids is None:
         return None
     bm = env.block_sizes[root_mn_block_ids[0]].from_config(config)
-    bn = env.block_sizes[root_mn_block_ids[1]].from_config(config)
+    fixed_n = candidate.operands.rhs.rhs_fixed_n
+    if fixed_n is not None and fixed_n.tiled_n_block_id is not None:
+        n_raw = env.block_sizes[fixed_n.tiled_n_block_id].from_config(config)
+        bn: object = 2 * n_raw if isinstance(n_raw, int) else n_raw
+    elif fixed_n is not None:
+        bn = fixed_n.width
+    else:
+        bn = env.block_sizes[root_mn_block_ids[1]].from_config(config)
     if not isinstance(bm, int) or not isinstance(bn, int):
         return None
     if (
@@ -307,12 +332,22 @@ def _analyzed_specialized_mma_plan(
         bm=_tcgen05_cp_async_a_mma_bm(
             env, config, candidate.operands.lhs, candidate.operands.rhs, bm=bm
         ),
-        bn=bn,
+        bn=2 * bn if candidate.dual_b is not None else bn,
         bk=bk,
         config=config,
         input_device=lhs_val.device,
     )
     if mma_impl == "universal":
+        return None
+    if candidate.member_chains and not _tcgen05_member_group_planned(
+        fn, candidate, bm=bm, bn=bn, bk=bk
+    ):
+        # a members loop takes the tcgen05 root layout and scheduler only
+        # through its tcgen05 plan (``_detect_specialized_mma_loop``)
+        return None
+    if candidate.dual_b is not None and not _tcgen05_dual_b_planned(
+        fn, candidate, bm=bm, bn=bn, bk=bk
+    ):
         return None
     if (
         mma_impl == "tcgen05"
@@ -330,17 +365,25 @@ def _analyzed_specialized_mma_plan(
         # dot to the universal lowering, which declines a batched GEMM, so the
         # scalar fallback runs on the generic root thread layout.
         return None
-    if mma_impl == "tcgen05" and not ensure_tcgen05_fragment_epilogue_plan(
-        fn,
-        node,
-        candidate,
-        bm=bm,
-        bn=bn,
-        bk=bk,
-        config=config,
+    if (
+        candidate.staged_epilogue is None
+        and mma_impl == "tcgen05"
+        and not ensure_tcgen05_fragment_epilogue_plan(
+            fn,
+            node,
+            candidate,
+            bm=bm,
+            bn=bn,
+            bk=bk,
+            config=config,
+        )
     ):
         return None
-    return _SpecializedMmaPlan(mma_impl, *root_mn_block_ids)
+    return _SpecializedMmaPlan(
+        mma_impl,
+        *root_mn_block_ids,
+        fixed_n_width=bn if fixed_n is not None else None,
+    )
 
 
 def _kernel_specialized_mma_plan(

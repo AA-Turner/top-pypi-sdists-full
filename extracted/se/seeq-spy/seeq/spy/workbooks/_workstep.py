@@ -26,7 +26,7 @@ from seeq.spy.workbooks._data import StoredSignal, StoredCondition, StoredOrCalc
 from seeq.spy.workbooks._data import ThresholdMetric
 from seeq.spy.workbooks._item import Item, Reference
 from seeq.spy.workbooks._item_map import ItemMap
-from seeq.spy.workbooks._table_toolbar import ConditionTableToolbar
+from seeq.spy.workbooks._table_toolbar import ConditionTableToolbar, TableToolbar
 from seeq.spy.workbooks._trend_toolbar import TrendToolbar
 
 
@@ -687,7 +687,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
                                 f'Valid values are {self._table_date_display_user_to_workstep.keys()}')
         workstep_stores = self.get_workstep_stores()
         table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore',
-                                           default=self._default_table_state,
+                                           default=TableToolbar.CONSTANTS.default_table_state(),
                                            assign_default=True)
         headers = _common.get(table_builder_stores, 'headers', default=dict(), assign_default=True)
         for mode in ['simple', 'condition']:
@@ -714,7 +714,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
         workstep_stores = self.get_workstep_stores()
 
         table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore',
-                                           default=self._default_table_state,
+                                           default=TableToolbar.CONSTANTS.default_table_state(),
                                            assign_default=True)
         headers = _common.get(table_builder_stores, 'headers', default=dict(), assign_default=True)
         if 'format' in headers:
@@ -752,7 +752,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
         """
         workstep_stores = self.get_workstep_stores()
         table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore',
-                                           default=self._default_table_state,
+                                           default=TableToolbar.CONSTANTS.default_table_state(),
                                            assign_default=True)
         headers = _common.get(table_builder_stores, 'headers', default=dict(), assign_default=True)
         for mode in ['simple', 'condition']:
@@ -769,7 +769,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
         """
         workstep_stores = self.get_workstep_stores()
         table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore',
-                                           default=self._default_table_state,
+                                           default=TableToolbar.CONSTANTS.default_table_state(),
                                            assign_default=True)
         if 'mode' in table_builder_stores:
             return table_builder_stores['mode']
@@ -788,7 +788,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
 
         workstep_stores = self.get_workstep_stores()
         table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore',
-                                           default=self._default_table_state,
+                                           default=TableToolbar.CONSTANTS.default_table_state(),
                                            assign_default=True)
         table_builder_stores['mode'] = mode
 
@@ -1444,25 +1444,6 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
     _view_key_workstep_to_user = {
         k.upper().replace(' ', '_'): v.title().replace('_', ' ')
         for k, v in _view_key_user_to_workstep.items()
-    }
-
-    # Most strings below are frontend property names; see TableBuilderState in
-    # client/packages/webserver/app/src/tableBuilder/tableBuilder.store.ts.
-    _default_table_state = {
-        'headers': {
-            'condition': {
-                'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
-                'format': 'lll'
-            },
-            'simple': {
-                'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
-                'format': 'lll'
-            }
-        },
-        'columns': {
-            'condition': [],
-            'simple': []
-        }
     }
 
 

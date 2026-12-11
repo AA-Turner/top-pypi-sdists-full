@@ -13,7 +13,15 @@ from .doubles import Table
 from .patterns import calls_of, same
 
 # Actions that write through the verbs of the writes they make, and have none.
-LOCAL = {Verb.MERGE_RELOCK, Verb.SPLIT, Verb.IMPOSSIBLE, Verb.STALLED, Verb.FILE_BUG}
+LOCAL = {
+    Verb.MERGE_RELOCK,
+    Verb.SPLIT,
+    Verb.IMPOSSIBLE,
+    Verb.STALLED,
+    Verb.FILE_BUG,
+    Verb.READ_REFUSED,
+    Verb.REMOVE_WORKTREE,
+}
 
 
 def write(do: Verb, number: int = 0, **texts: str) -> Sequence[Sequence[str]]:
@@ -165,6 +173,10 @@ class TestHub(unittest.TestCase):
         same(hub.call_program("echo", ["hi"]), "hi\n")
         same(hub.call_gh(["--version"]).startswith("gh"), True)
         same("git version" in hub.call_git(["--version"]), True)
+
+    def test_a_program_runs_in_the_directory_named(self) -> None:
+        """A build of a package runs where its ``bats.toml`` is (pitboss#705)."""
+        same(hub.program_in("pwd", "/")([]), "/\n")
 
     def test_fetch_reads_the_rules_of_the_base(self) -> None:
         """The edge asks for the rules of the PR's base branch."""

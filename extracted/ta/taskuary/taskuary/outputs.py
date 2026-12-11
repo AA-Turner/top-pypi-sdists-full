@@ -99,11 +99,28 @@ def take(store, tid: int, raw):
         # this task may read", and every post card went up without its picture): a file the agent showed or drew is its task's by that too
         if (m := re.fullmatch(r'shown:(\d+)', raw)) and (a := store.get_task_artifact(int(m[1]))) and a.get('TaskId') == int(tid) and a.get('Kind') == 'shown':
             return _copy_in(int(tid), Path(a['Path']), str(a.get('Name') or ''))
-        q = Path(raw).expanduser()
-        p = (q if q.is_absolute() else work_folder(int(tid)) / q).resolve()
+        p = at(store, tid, raw)
         if not raw or not p.is_file() or any(readgate.judge(store, tid, [str(p)])): return None
         return _copy_in(int(tid), p)
     except (OSError, ValueError, StopIteration): return None
+# ...A NAME WITHOUT ITS FOLDER IS READ WHERE ITS AGENT WORKS, AND A FILE NOT TAKEN SAYS THE CAUSE THAT IS SO (the owner, 2026-12-09: "It says it
+# can't do something but it can" - a guessed relative path was refused round after round in a wall's words, "no file this task may read", when
+# nothing was there; its full path then went): one reader of the path (at) and one sayer of why not (not_taken), for every road that takes a file
+def at(store, tid, raw) -> Path:
+    "Where `raw` leads: as given where it is whole, else in the first of task `tid`'s folders that holds it - where its agent works, its work folder."
+    q = Path(str(raw or '').strip().strip('"\'')).expanduser()
+    if q.is_absolute(): return q.resolve()
+    from .general import workdir
+    bases = [Path(workdir(store, int(tid))), work_folder(int(tid))]
+    return next((b / q for b in bases if (b / q).exists()), bases[0] / q).resolve()
+def not_taken(store, tid, raw) -> str:
+    "Why take (or a folder's read) had nothing for `raw`, as it is: nothing is there, and where that was looked for - or the read gate's own reason."
+    from . import readgate
+    try: p = at(store, tid, raw)
+    except (OSError, ValueError): return f'{raw} is no path that can be read - give the full path of a file'
+    if not str(raw or '').strip() or not p.exists(): return f"there is no file at {p} - give the full path of the file as it was saved"
+    held, never = readgate.judge(store, tid, [str(p)])
+    return never or next((f"{h['what']} was not done - {h['why']}" for h in held), f'{p} is a folder, not a file')
 
 
 def take_in_text(tid: int, text: str) -> str:
@@ -158,51 +175,20 @@ def rel(tid: int, p: Path) -> str:
 # WHAT IT MADE IS READ WHERE IT IS (the owner, 2026-11-15: he asked for a query to review, the agent saved it as a file, and the chat held only
 # "it is ready for you to review"): a file of a kind with no viewer of its own - a query, a script, a config - that is plain text reads as text.
 # By its bytes, never its name: no list of extensions decides what can be read
-# A SMALL TEXT FILE GOES INTO THE MESSAGE OF AN AI THAT CANNOT OPEN IT (design round 3, 2026-11-18): a two-line .py on his line reached an AI
-# card as its path alone, and its agent said "I could not open the attached totals.py from here". Whole, up to TEXT_EACH, all of them up to
-# TEXT_ALL; a file that is no text (reads_as_text) or too long is left to its path, as before
-TEXT_EACH, TEXT_ALL = 20_000, 60_000
-def texts(paths) -> str:
-    "The block of the small text files among `paths`, each whole under its name - '' where none is."
-    out, room = [], TEXT_ALL
-    for raw in dict.fromkeys(map(str, paths or [])):
-        p = Path(raw)
-        try:
-            if not p.is_file() or p.stat().st_size > min(TEXT_EACH, room) or not reads_as_text(p): continue
-            body = p.read_text(encoding='utf-8', errors='replace')
-        except OSError: continue
-        out.append(f'--- {_STAMPED.sub("", p.name) or p.name} ({p}) ---\n{body.rstrip()}'); room -= len(body)
-    return ('THE TEXT OF THE FILES ABOVE, whole:\n' + '\n'.join(out)) if out else ''
+def as_it_stands(read):
+    """WHAT A FILE'S BYTES SAY IS READ ONCE PER FILE AS IT STANDS (its size and stamp in the key): a list a page polls, and a task opened again,
+    never reads the same file twice (the real-data replay, 2026-12-09: every reopen of a task waited on a read of each picture and page shown in
+    it) - its row is drawn from a stat alone; one written since is read again."""
+    kept = lru_cache(maxsize=2048)(lambda p, size, mtime: read(p))
+    @functools.wraps(read)
+    def once(p):
+        try: st = os.stat(p)
+        except OSError: return read(p)
+        return kept(str(p), st.st_size, st.st_mtime_ns)
+    return once
 
-
-# ...AND WHAT AN AI WITH NO HANDS WRITES OUT AS A FILE IS ONE (capabilities.HANDS 'none'): asked for a spreadsheet, a card that takes no tools
-# answered with a CSV in its words and "no spreadsheet file anywhere". A fenced block whose first line names its file - ```csv file=quotes.csv -
-# is saved to the task's folder as the file a CLI would have written there (a .xlsx, .docx, .pdf or .pptx made real, officefiles), and named in its place
-_WRITTEN = re.compile(r'```[\w+.-]*[ \t]+file=([^\s`]+)[^\n]*\n(.*?)\n?```', re.S)
-def keep_written(tid: int, text: str) -> tuple:
-    "(`text` with each named fenced block saved to task `tid`'s folder and said as its name, the paths saved)."
-    from . import officefiles
-    saved = []
-    def save(m):
-        name = re.sub(r'[^\w .()-]', '_', Path(m.group(1)).name).strip(' .') or 'file.txt'
-        d = folder(tid); d.mkdir(parents=True, exist_ok=True)
-        p = d / name
-        try:
-            if officefiles.is_made(p): officefiles.write(p, m.group(2))
-            else: p.write_text(m.group(2) + '\n', encoding='utf-8')
-        except (OSError, ValueError): return m.group(0)
-        saved.append(str(p)); return f'**{name}** (in this task\'s files)'
-    return _WRITTEN.sub(save, str(text or '')), saved
-
-
-def reads_as_text(p: Path) -> bool:
-    try: st = p.stat()
-    except OSError: return False
-    return _reads_as_text(str(p), st.st_size, st.st_mtime_ns)
-
-@lru_cache(maxsize=2048)
-def _reads_as_text(p: str, size: int, mtime: int) -> bool:
-    "...once per file as it stands (its size and stamp in the key): a list a page polls never reads the same head twice."
+@as_it_stands
+def reads_as_text(p) -> bool:
     try:
         with open(p, 'rb') as f: head = f.read(4096)
     except OSError: return False
@@ -222,6 +208,7 @@ def preview_of(p: Path, name: str = ''):
 
 # A PICTURE DRAWS AT ITS OWN SHAPE (the owner, 2026-11-18: "images should be able to render however the agent wants it or make sense to
 # show"): the page reserves its real width and height before it loads, so nothing jumps - read here off the file's header, no imaging library
+@as_it_stands
 def pixels(p) -> list | None:
     """[width, height] of a PNG, GIF, JPEG, WebP or BMP picture, or of an MP4, MOV or WebM video, read off its header - None for anything else
     or a header it cannot read. A VIDEO TOO (the owner, 2026-11-23: an upright clip stood in a 16:9 frame the chat's whole width): its shape
@@ -284,16 +271,10 @@ def _track(f) -> list | None:
 # reserves its lines' room before it loads (taskOutputs.linesFit). Counted off the file's first 64 KB - its box is capped far below that
 # ...A WORKBOOK TOO (a recorded walk, 2026-12-07: a 4-row sheet stood in that fixed body, the rest of it blank): the rows its preview draws
 LINES_READ = 64 * 1024
+@as_it_stands
 def lines(p) -> int | None:
     """How many lines the preview of `p` draws, counted in its first 64 KB: a CSV's or a markdown file's lines, a workbook's first sheet's rows
     (and its row of tabs, where it has several sheets) - None for any other kind, or one that cannot be read."""
-    try: st = os.stat(p)
-    except OSError: return None
-    return _lines(str(p), st.st_size, st.st_mtime_ns)
-
-@lru_cache(maxsize=2048)
-def _lines(p: str, size: int, mtime: int) -> int | None:
-    "...once per file as it stands, as _reads_as_text: a list a page polls never opens the same book twice."
     name = Path(p).name
     if PREVIEW.get(Path(name).suffix.lower()) == 'sheet': return _sheet_lines(p)
     if not re.search(r'csv|markdown', content_type(name)): return None
@@ -322,7 +303,10 @@ def _sheet_lines(p) -> int | None:
 TEXT_INLINE = 8 * 1024
 def words(p, kind: str, size: int) -> str | None:
     "The words of plain-text file `p` where it is short (TEXT_INLINE) and reads as UTF-8 - None for any other."
-    if not kind.startswith('text/plain') or size > TEXT_INLINE: return None
+    return _words(p) if kind.startswith('text/plain') and size <= TEXT_INLINE else None
+
+@as_it_stands
+def _words(p) -> str | None:
     try: return Path(p).read_bytes().decode('utf-8')
     except (OSError, ValueError): return None
 
@@ -349,34 +333,49 @@ def turns_folder(tid: int) -> Path: return config.home() / 'scratch' / 'output-t
 def turn_folder(tid: int, turn: int) -> Path: return turns_folder(tid) / str(int(turn))
 
 
-def _kept_copy(tid: int, path: str, made: list):
-    "The newest copy an earlier turn kept of `path`, from turns_made's list - None where none was kept."
-    turn = next((t for t, ks in reversed(made) for k in ks if k['path'] == path and k.get('kept')), None)
-    return resolve(tid, path, turn_folder(tid, turn)) if turn is not None else None
-
-
 def _same(a, b) -> bool:
-    import filecmp
-    try: return bool(a and b) and filecmp.cmp(a, b, shallow=False)
+    "Do the two files say the same - compared once per pair as they stand (their sizes and stamps in the key), never again on a reopen."
+    try: return bool(a and b) and _same_as_they_stand(str(a), *_stamp(a), str(b), *_stamp(b))
     except OSError: return False
+def _stamp(p): st = os.stat(p); return st.st_size, st.st_mtime_ns
+@lru_cache(maxsize=2048)
+def _same_as_they_stand(a, sa, ta, b, sb, tb) -> bool:
+    import filecmp
+    return sa == sb and filecmp.cmp(a, b, shallow=False)
 
 
-def keep_turn(tid: int, turn: int, since: float) -> list:
-    """The files turn `turn` (its answer's CommentId) wrote - changed at or after `since`, its start - kept as it left them: [{path, size, mtime,
-    kept}]. A FILE WRITTEN BACK AS IT WAS IS NO CHANGE (the walk, 2026-11-18: an agent saved its posts file again each turn, word for word, and
-    the chat drew the whole file under every answer): its turn stays the one that last changed what it says."""
-    got, made = [], [(t, ks) for t, ks in turns_made(tid) if t != int(turn)]
+def _hash(p) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+
+def keep_turn(store, tid: int, turn: int, since: float) -> list:
+    """The files turn `turn` (its answer's CommentId) wrote, kept as it left them: [{path, size, mtime, kept}], and ONE ROW EACH (task_file) -
+    the stored fact of which turn made a file, read by every surface (turns_made). A file is the turn's where WHAT IT SAYS differs from what
+    the last turn to write it left (its row's Hash) - never by when it was last touched: touched later, or WRITTEN BACK AS IT WAS (the walk,
+    2026-11-18: an agent saved its posts file again each turn, word for word, and the chat drew the whole file under every answer), it stays
+    its turn's. One no turn ever recorded is this turn's only if written since its start (`since`)."""
+    got, was = [], {k['path']: (t, k) for t, ks in turns_made(store, tid) if t != int(turn) for k in ks}
     for r in listing(tid):
-        p = resolve(tid, r['path'])
-        if not p or (st := p.stat()).st_mtime < since or _same(_kept_copy(tid, r['path'], made), p): continue
+        if not (p := resolve(tid, r['path'])): continue
+        st, (t, k) = p.stat(), was.get(r['path'], (None, None))
+        if k and (k['size'], k['mtime']) == (st.st_size, st.st_mtime): continue
+        if not k and st.st_mtime < since: continue
+        h = _hash(p)
+        # ...an older build's record carries no Hash: its kept copy says whether the file changed
+        if k and (k['hash'] == h if k.get('hash') else _same(resolve(tid, r['path'], turn_folder(tid, t)) if k.get('kept') else None, p)):
+            store._exec('UPDATE task_file SET Size=?, Mtime=?, Hash=? WHERE TaskId=? AND Path=? AND Turn=?', (st.st_size, st.st_mtime, h, int(tid), r['path'], t))
+            continue
         kept = st.st_size <= TURN_COPY_MAX
         if kept:
             (dest := turn_folder(tid, turn).joinpath(*r['path'].split('/'))).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, dest)
+        store._exec('INSERT OR REPLACE INTO task_file (TaskId, Path, Turn, Size, Mtime, Hash, Kept) VALUES (?,?,?,?,?,?,?)',
+                    (int(tid), r['path'], int(turn), st.st_size, st.st_mtime, h, int(kept)))
         got.append({'path': r['path'], 'size': st.st_size, 'mtime': st.st_mtime, 'kept': kept})
-    if got:
-        turns_folder(tid).mkdir(parents=True, exist_ok=True)
-        (turns_folder(tid) / f'{int(turn)}.json').write_text(json.dumps(got), encoding='utf-8')
     return got
 
 
@@ -414,38 +413,54 @@ def sent(store, tid: int) -> set:
     return out
 
 
-def turns_made(tid: int) -> list:
-    "[(turn, [what keep_turn kept])], oldest turn first - [] for a task none kept."
-    base, out = turns_folder(tid), []
-    try: turns = sorted(int(f.stem) for f in base.glob('*.json') if f.stem.isdigit()) if base.is_dir() else []
+def turns_made(store, tid: int) -> list:
+    "[(turn, [{path, size, mtime, hash, kept}])], oldest turn first, off the task's task_file rows - [] for a task no turn wrote a file for."
+    out = {}
+    for r in store._rows('SELECT * FROM task_file WHERE TaskId=? ORDER BY Turn, Path', (int(tid),)) or _from_before(store, tid):
+        out.setdefault(r['Turn'], []).append({'path': r['Path'], 'size': r['Size'], 'mtime': r['Mtime'], 'hash': r['Hash'], 'kept': bool(r['Kept'])})
+    return list(out.items())
+def _from_before(store, tid: int) -> list:
+    "An older build kept each turn's files in a <turn>.json beside its copies: read once into the task's rows, and the files gone."
+    base = turns_folder(tid)
+    try: fs = sorted((f for f in base.glob('*.json') if f.stem.isdigit()), key=lambda f: int(f.stem)) if base.is_dir() else []
     except OSError: return []
-    for turn in turns:
-        try: out.append((turn, json.loads((base / f'{turn}.json').read_text(encoding='utf-8'))))
-        except (OSError, ValueError): continue
-    return out
+    for f in fs:
+        try: ks = json.loads(f.read_text(encoding='utf-8'))
+        except (OSError, ValueError): ks = []
+        for k in ks if isinstance(ks, list) else []:
+            store._exec('INSERT OR IGNORE INTO task_file (TaskId, Path, Turn, Size, Mtime, Kept) VALUES (?,?,?,?,?,?)',
+                        (int(tid), k['path'], int(f.stem), k.get('size'), k.get('mtime'), int(bool(k.get('kept')))))
+        f.unlink(missing_ok=True)
+    return store._rows('SELECT * FROM task_file WHERE TaskId=? ORDER BY Turn, Path', (int(tid),)) if fs else []
 
 
-def made_by(tid: int) -> dict:
+def made_by(store, tid: int) -> dict:
     "Each file's newest turn that wrote it: {path: 'comment-<id>'} - the turn the file as it is now belongs to."
-    return {k['path']: f'comment-{turn}' for turn, made in turns_made(tid) for k in made}
+    return {k['path']: f'comment-{turn}' for turn, made in turns_made(store, tid) for k in made}
 
 
-def turn_versions(tid: int) -> list:
+def turn_versions(store, tid: int) -> list:
     """Each turn's own version of a file a LATER turn changed, as `row` draws it, `turn` its answer ('comment-<id>'): its copy (`url` with
     ?turn=), else - too big to copy - the file as it is now, marked `later`. A file no turn changed since is its turn's version: no row."""
     from urllib.parse import quote
-    made_ = turns_made(tid)
+    made_ = turns_made(store, tid)
     if not made_: return []
-    now, out = {r['path']: r for r in listing(tid)}, []
+    # ...OFF THE FOLDER'S ONE LISTING (the owner's live app, 2026-12-09: a reopen resolved every file's path twice for every turn and compared each
+    # kept copy whole, 5-24 s): a file listing found is resolve's answer already (a walk that never follows a link), so it is a stat; a turn's
+    # copy is looked for only where the file changed since that turn, and each comparison is kept while both files stand as they are (_same)
+    now, out, base = {r['path']: r for r in listing(tid)}, [], folder(tid)
     for turn, made in made_:
         for k in made:
-            cur, p = now.get(k['path']), resolve(tid, k['path'])
+            cur = now.get(k['path']); p = base.joinpath(*k['path'].split('/')) if cur else None
+            try: st = p.stat() if p else None
+            except OSError: st = p = None
+            if st and (st.st_mtime, st.st_size) == (k['mtime'], k['size']): continue
             c = resolve(tid, k['path'], turn_folder(tid, turn)) if k.get('kept') else None
             # ...nor one written back since as it was (keep_turn): the file as it is now IS this turn's
-            if cur and p and ((p.stat().st_mtime, p.stat().st_size) == (k['mtime'], k['size']) or _same(c, p)): continue
+            if cur and p and _same(c, p): continue
             mine = {'id': f"output:{k['path']}@{turn}", 'turn': f'comment-{turn}', 'by': f'comment-{turn}'}
             if c:
-                out.append({**row(tid, c, k['path']), **mine, 'url': f"/api/task-outputs/{int(tid)}/{quote(k['path'])}?turn={turn}"})
+                out.append({**_row(tid, str(c), k['path'], *_stamp(c)), **mine, 'url': f"/api/task-outputs/{int(tid)}/{quote(k['path'])}?turn={turn}"})
             elif cur: out.append({**cur, **mine, 'later': True, 'note': 'Changed later - this opens its newest version.'})
     return out
 
@@ -466,12 +481,16 @@ def his(store, tid: int) -> set:
 
 def made(store, tid: int) -> list:
     "listing(tid) without what the owner attached (his) - unless a turn wrote it since (made_by): the files the work made."
-    mine, wrote = his(store, tid), made_by(tid)
+    mine, wrote = his(store, tid), made_by(store, tid)
     return [r for r in listing(tid) if r['path'] not in mine or r['path'] in wrote]
 
 
 def listing(tid: int) -> list:
-    "Every file in the task's outputs folder, newest first. Lock files and hidden files are not outputs; links are never followed."
+    """Every file in the task's outputs folder, newest first. Lock files and hidden files are not outputs; links are never followed. Walked once
+    for a whole page read (readonce: a chat's read walked it twice a poll), each file's row drawn once as it stands (_row)."""
+    from .readonce import kept
+    return kept(('outputs', int(tid)), lambda: _listing(tid))
+def _listing(tid: int) -> list:
     base = folder(tid)
     try:
         if not base.is_dir() or not _base_ok(base): return []
@@ -491,9 +510,14 @@ def listing(tid: int) -> list:
                 rel = pre + e.name
                 if e.is_dir(follow_symlinks=False):
                     if depth < MAX_DEPTH: stack.append((e.path, rel + '/', depth + 1))
-                elif e.is_file(follow_symlinks=False): out.append((e.stat(follow_symlinks=False).st_mtime, row(tid, Path(e.path), rel)))
+                elif e.is_file(follow_symlinks=False):
+                    st = e.stat(follow_symlinks=False); out.append((st.st_mtime, _row(tid, e.path, rel, st.st_size, st.st_mtime_ns)))
             except OSError: continue
     return [r for _, r in sorted(out, key=lambda x: -x[0])][:MAX_FILES]
+# ...A FILE'S ROW IS DRAWN ONCE AS IT STANDS (his profile, 2026-12-09: every poll of a chat drew every file's row again, four stats each): its size
+# and stamp in the key, so one written since is drawn again
+@lru_cache(maxsize=4096)
+def _row(tid: int, path: str, rel: str, size: int, mtime_ns: int) -> dict: return row(tid, Path(path), rel)
 def _reparse(e) -> bool: return bool(getattr(e.stat(follow_symlinks=False), 'st_file_attributes', 0) & 0x400)   # a junction: is_symlink misses it
 
 
@@ -532,6 +556,7 @@ def task_files(store, tid: int) -> list:
     `attachment` the id the agent and a Send name it by - then what its agent MADE (deliverables, newest first). The phone's Send files
     read the outputs folder alone and never offered the contract the task came with; the agent's turn read the attachments alone.
     `chrome`: a picture inline in a mail - a signature's logo, which the page draws as chrome (Attachments.jsx), not a file sent."""
+    from . import mailfiles
     came, seen = [], set()
     for m in (store.task_detail(int(tid)) or {}).get('messages') or []:
         for a in store.list_attachments(m['MessageId']) or []:
@@ -540,7 +565,7 @@ def task_files(store, tid: int) -> list:
             seen.add(k)
             came.append({'id': f"attachment:{a['AttachmentId']}", 'name': a.get('Name') or 'a file', 'path': a.get('Path') or '', 'kind': 'attachment',
                          'attachment': a['AttachmentId'], 'size': a.get('Size') or 0, 'saved': bool(a.get('Path')),
-                         'chrome': bool(a.get('Inline')) and m.get('Channel') == 'email'})
+                         'chrome': mailfiles.chrome(a, m)})
     try: made = deliverables(listing(int(tid)))
     except Exception: made = []
     return came + made

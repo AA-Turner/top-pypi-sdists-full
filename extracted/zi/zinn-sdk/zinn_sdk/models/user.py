@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.user_date_format import UserDateFormat
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="User")
@@ -36,6 +37,8 @@ class User:
             `locale_is_confirmed` draws, and needed for the same reason. The geo/locale chain re-runs on every request, so
             without this a client cannot tell a deliberate USD (picked by someone sitting in Berlin) from an inferred one,
             and one of the two always loses.
+        time_zone (str | Unset): IANA time zone this person reads dates in, or empty to follow the browser.
+        date_format (UserDateFormat | Unset): Date order, or empty to follow the language.
         analytics_opted_out (bool | Unset): Whether this person has asked NOT to have their use of the app measured.
 
             ⚖️ Owner ruling 2026-08-24: product analytics inside the signed-in app runs on legitimate interest, disclosed in
@@ -61,6 +64,8 @@ class User:
     locale_is_confirmed: bool | Unset = UNSET
     currency: str | Unset = UNSET
     currency_is_confirmed: bool | Unset = UNSET
+    time_zone: str | Unset = UNSET
+    date_format: UserDateFormat | Unset = UNSET
     analytics_opted_out: bool | Unset = UNSET
     marketing_opt_out: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -79,6 +84,12 @@ class User:
         currency = self.currency
 
         currency_is_confirmed = self.currency_is_confirmed
+
+        time_zone = self.time_zone
+
+        date_format: str | Unset = UNSET
+        if not isinstance(self.date_format, Unset):
+            date_format = self.date_format.value
 
         analytics_opted_out = self.analytics_opted_out
 
@@ -101,6 +112,10 @@ class User:
             field_dict["currency"] = currency
         if currency_is_confirmed is not UNSET:
             field_dict["currency_is_confirmed"] = currency_is_confirmed
+        if time_zone is not UNSET:
+            field_dict["time_zone"] = time_zone
+        if date_format is not UNSET:
+            field_dict["date_format"] = date_format
         if analytics_opted_out is not UNSET:
             field_dict["analytics_opted_out"] = analytics_opted_out
         if marketing_opt_out is not UNSET:
@@ -125,6 +140,15 @@ class User:
 
         currency_is_confirmed = d.pop("currency_is_confirmed", UNSET)
 
+        time_zone = d.pop("time_zone", UNSET)
+
+        _date_format = d.pop("date_format", UNSET)
+        date_format: UserDateFormat | Unset
+        if isinstance(_date_format, Unset):
+            date_format = UNSET
+        else:
+            date_format = UserDateFormat(_date_format)
+
         analytics_opted_out = d.pop("analytics_opted_out", UNSET)
 
         marketing_opt_out = d.pop("marketing_opt_out", UNSET)
@@ -137,6 +161,8 @@ class User:
             locale_is_confirmed=locale_is_confirmed,
             currency=currency,
             currency_is_confirmed=currency_is_confirmed,
+            time_zone=time_zone,
+            date_format=date_format,
             analytics_opted_out=analytics_opted_out,
             marketing_opt_out=marketing_opt_out,
         )

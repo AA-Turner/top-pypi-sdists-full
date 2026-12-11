@@ -42,7 +42,7 @@ use http2::{
 use mimalloc as _;
 use proxy::Proxy;
 use pyo3::{intern, prelude::*, types::PyDict, wrap_pymodule};
-use runtime::Runtime;
+use runtime::{Runtime, Scheduler};
 #[cfg(feature = "jemalloc")]
 use tikv_jemallocator as _;
 use tls::{
@@ -65,9 +65,13 @@ mod r#async {
     use pyo3::{prelude::*, pybacked::PyBackedStr, types::PyDict};
 
     use crate::{
-        client::Client,
+        client::{
+            Client,
+            req::{Request, WebSocketRequest},
+        },
         coroutine::{self, Coroutine},
         http::Method,
+        macros::reject_unknown_kwargs,
     };
 
     /// Make a GET request with the given parameters.
@@ -159,6 +163,7 @@ mod r#async {
     }
 
     /// Make a request with the given parameters.
+    /// Unknown keywords raise `TypeError` when this function is called.
     #[pyfunction]
     #[pyo3(signature = (method, url, **kwds))]
     pub fn request<'py>(
@@ -171,6 +176,7 @@ mod r#async {
     }
 
     /// Make a WebSocket connection with the given parameters.
+    /// Unknown keywords raise `TypeError` when this function is called.
     #[pyfunction]
     #[pyo3(signature = (url, **kwds))]
     pub fn websocket<'py>(
@@ -178,14 +184,13 @@ mod r#async {
         url: PyBackedStr,
         kwds: Option<Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, Coroutine>> {
-        let kwds = kwds.map(Bound::unbind);
+        let kwds = reject_unknown_kwargs(kwds, WebSocketRequest::FIELDS)?.map(Bound::unbind);
         coroutine::managed(py, "websocket", async move {
             Client::default().connect(url, kwds).await
         })
     }
 
-    /// Return a coroutine named `qualname` that sends a request with the default
-    /// client, created on first await so an unawaited call is inert.
+    /// Return a coroutine named `qualname`; the default client is created on first await.
     fn send<'py>(
         py: Python<'py>,
         qualname: &'static str,
@@ -193,7 +198,7 @@ mod r#async {
         url: PyBackedStr,
         kwds: Option<Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, Coroutine>> {
-        let kwds = kwds.map(Bound::unbind);
+        let kwds = reject_unknown_kwargs(kwds, Request::FIELDS)?.map(Bound::unbind);
         coroutine::managed(py, qualname, async move {
             Client::default().execute(method, url, kwds).await
         })
@@ -285,6 +290,7 @@ mod blocking {
     }
 
     /// Make a request with the given parameters (blocking).
+    /// Unknown keywords raise `TypeError` when this function is called.
     #[pyfunction]
     #[pyo3(signature = (method, url, **kwds))]
     pub fn request(
@@ -297,6 +303,7 @@ mod blocking {
     }
 
     /// Make a WebSocket connection with the given parameters (blocking).
+    /// Unknown keywords raise `TypeError` when this function is called.
     #[pyfunction]
     #[pyo3(signature = (url, **kwds))]
     pub fn websocket(
@@ -321,6 +328,8 @@ fn wreq(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Runtime>()?;
     m.add_class::<Response>()?;
     m.add_class::<WebSocket>()?;
+    coroutine::record_enters_self::<Response>(py)?;
+    coroutine::record_enters_self::<WebSocket>(py)?;
     m.add_class::<Streamer>()?;
     m.add_class::<Method>()?;
     m.add_class::<Version>()?;
@@ -396,6 +405,7 @@ fn proxy_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pymodule(gil_used = false, name = "runtime")]
 fn runtime_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Runtime>()?;
+    m.add_class::<Scheduler>()?;
     Ok(())
 }
 

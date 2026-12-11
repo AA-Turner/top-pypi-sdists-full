@@ -32,6 +32,7 @@ class SiteFileResult:
         backup (str | Unset): Where the previous file was copied
         versions (list[SiteFileResultVersionsItem] | Unset): The saved previous versions of one file, newest first
             (`listSiteFileVersions`).
+        mode (str | Unset): The permission now on disk
         version (str | Unset): The version a delete removed.
         restored_from (str | Unset): The version a restore put back.
     """
@@ -46,6 +47,7 @@ class SiteFileResult:
     sha256: str | Unset = UNSET
     backup: str | Unset = UNSET
     versions: list[SiteFileResultVersionsItem] | Unset = UNSET
+    mode: str | Unset = UNSET
     version: str | Unset = UNSET
     restored_from: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -81,6 +83,8 @@ class SiteFileResult:
                 versions_item = versions_item_data.to_dict()
                 versions.append(versions_item)
 
+        mode = self.mode
+
         version = self.version
 
         restored_from = self.restored_from
@@ -110,6 +114,8 @@ class SiteFileResult:
             field_dict["backup"] = backup
         if versions is not UNSET:
             field_dict["versions"] = versions
+        if mode is not UNSET:
+            field_dict["mode"] = mode
         if version is not UNSET:
             field_dict["version"] = version
         if restored_from is not UNSET:
@@ -157,6 +163,8 @@ class SiteFileResult:
 
                 versions.append(versions_item)
 
+        mode = d.pop("mode", UNSET)
+
         version = d.pop("version", UNSET)
 
         restored_from = d.pop("restored_from", UNSET)
@@ -172,6 +180,7 @@ class SiteFileResult:
             sha256=sha256,
             backup=backup,
             versions=versions,
+            mode=mode,
             version=version,
             restored_from=restored_from,
         )

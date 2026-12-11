@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import uuid
@@ -9,15 +10,20 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Union
 
+from google.protobuf import json_format
 from livekit.agents import Agent, AgentSession, RunContext, get_job_context
 from livekit.agents import llm as lk_llm
+from livekit.agents.simulation import SimulationContext
 from livekit.agents.testing import fake_job_context
+from livekit.agents.types import ATTRIBUTE_SIMULATOR_DISPATCH
+from livekit.agents.voice.events import CloseReason
 from livekit.agents.voice.run_result import (
     ChatMessageEvent,
     FunctionCallEvent,
     RunResult,
     mock_tools,
 )
+from livekit.protocol import agent_simulation
 
 from bitfab import subtree
 from bitfab.client import (
@@ -38,6 +44,12 @@ from bitfab.integration_fixture import (
 from bitfab.mock_matching import MATCHER
 from bitfab.mock_override import SpanNodeMeta
 from bitfab.stream_finalization import StreamFinalizationError
+from bitfab.unrecorded_tools import (
+    RECORDED_OR_PLACEHOLDER,
+    MockToolsOnReplay,
+    mocks_tool,
+    placeholder_when_unrecorded,
+)
 from bitfab.voice_turn import (
     most_recent_within_budget,
     parse_json,
@@ -56,6 +68,19 @@ USER_LATENCY_FIELDS = (
     "on_user_turn_completed_delay",
 )
 REPLY_LATENCY_FIELDS = ("llm_node_ttft", "tts_node_ttfb", "e2e_latency")
+RUN_CALL_SIMULATION_RUN_ID = "bitfab-run-call"
+SIMULATED_USER_SPAN_NAME = "simulated_user"
+HANG_UP_TOOL_NAME = "hang_up"
+CALL_STARTED_NOTE = "(The call has connected. You speak first.)"
+ENDED_BY_CLOSE_REASON = {
+    CloseReason.PARTICIPANT_DISCONNECTED: "user",
+    CloseReason.ERROR: "error",
+}
+SIMULATED_USER_PROMPT = """You are the other person in a conversation with a voice agent, in a test of that agent. Play this part:
+
+{instructions}
+
+Reply with only the words you say next, as you would say them aloud, with no labels, stage directions, or descriptions of tone. When the conversation is over for you, say any last words and call hang_up in the same reply. Do not hang up while you still have something to say."""
 
 TurnScope = list[tuple[ContextVar[Any], Any]]
 Builder = Callable[[], Union[Any, Awaitable[Any]]]
@@ -111,6 +136,39 @@ def _recorded_job() -> dict[str, str] | None:
     if job_context is None or _replay_context.get() is not None:
         return None
     return {"id": job_context.job.id, "metadata": job_context.job.metadata}
+
+
+def _simulation_metadata() -> dict[str, str]:
+    job_context = get_job_context(required=False)
+    simulation = job_context.simulation_context() if job_context is not None else None
+    if simulation is None:
+        return {}
+    run_id = simulation.simulation_run_id
+    values = {
+        "livekit.simulation_run_id": (
+            "" if run_id == RUN_CALL_SIMULATION_RUN_ID else run_id
+        ),
+        "livekit.scenario_id": simulation.scenario.id,
+        "livekit.scenario_label": simulation.scenario.label,
+    }
+    return {name: value for name, value in values.items() if value}
+
+
+def _recorded_scenario() -> dict[str, Any] | None:
+    job_context = get_job_context(required=False)
+    simulation = job_context.simulation_context() if job_context is not None else None
+    if simulation is None:
+        return None
+    scenario = simulation.scenario
+    values: dict[str, Any] = {
+        "id": scenario.id,
+        "label": scenario.label,
+        "instructions": scenario.instructions,
+        "agent_expectations": scenario.agent_expectations,
+        "tags": list(scenario.tags),
+        "userdata": simulation.userdata(),
+    }
+    return {name: value for name, value in values.items() if value}
 
 
 def _agent_name(agent: Agent) -> str:
@@ -279,17 +337,41 @@ class _Turn:
             self.done.set_result(None)
 
 
+@dataclass
+class _Call:
+    done: asyncio.Future[None]
+    task: asyncio.Task[Any] | None = None
+    transcript: list[dict[str, str]] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    turn_tasks: list[asyncio.Task[Any]] = field(default_factory=list)
+    ended_by: str = "agent"
+
+    def output(self) -> dict[str, Any]:
+        return {
+            "transcript": list(self.transcript),
+            "toolCalls": list(self.tool_calls),
+            "endedBy": self.ended_by,
+        }
+
+    def finish(self, ended_by: str) -> None:
+        if not self.done.done():
+            self.ended_by = ended_by
+            self.done.set_result(None)
+
+
 class _SessionRecorder:
     def __init__(self, integration: BitfabLiveKitIntegration, session: AgentSession):
         self._integration = integration
         self._session = session
         self._turn: _Turn | None = None
+        self._call: _Call | None = None
         self._turn_count = 0
         self._seen_user_messages: set[str] = set()
         self._tool_hooks: dict[type, dict[str, Callable[..., Any]]] = {}
         self._conversation_id: str | None = None
         self.replay_errors: list[BaseException] = []
         self.replay_user_turn_pending = False
+        self.live_tools = False
         session.on("conversation_item_added", self._on_item_added)
         session.on("function_tools_executed", self._on_tools_executed)
         session.on("error", self._on_error)
@@ -313,14 +395,31 @@ class _SessionRecorder:
             agent = kwargs.get("agent", args[0] if args else None)
             if isinstance(agent, Agent):
                 self.instrument_agent(agent)
+                if self._records_call():
+                    await self._open_call(agent)
             return await original_start(*args, **kwargs)
 
         def update_agent(agent: Agent) -> None:
             self.instrument_agent(agent)
             original_update_agent(agent)
 
+        original_aclose = session.aclose
+
+        async def aclose() -> None:
+            await original_aclose()
+            await self.wait_for_call()
+
         session.start = start  # type: ignore[method-assign]
         session.update_agent = update_agent  # type: ignore[method-assign]
+        session.aclose = aclose  # type: ignore[method-assign]
+
+    async def wait_for_call(self) -> None:
+        call = self._call
+        if call is None or call.task is None:
+            return
+        self.finish_turn()
+        call.finish("agent")
+        await asyncio.gather(call.task, return_exceptions=True)
 
     def instrument_agent(self, agent: Agent) -> None:
         if agent.__dict__.get(_RECORDER_ATTRIBUTE) is self:
@@ -376,9 +475,10 @@ class _SessionRecorder:
             self._adopt_turn_scope()
         if _active_trace_function_key() is None or not self._client._should_record():
             return await _call_tool(tool, args, kwargs)
-        should_mock = self._integration._should_mock(name)
+        should_mock = not self.live_tools and self._integration._should_mock(name)
         try:
-            self._integration._assert_replay_tool_call_is_safe(name, should_mock)
+            if not self.live_tools:
+                self._integration._assert_replay_tool_call_is_safe(name, should_mock)
         except RuntimeError as error:
             self.replay_errors.append(error)
             raise
@@ -391,6 +491,7 @@ class _SessionRecorder:
             mock_on_replay=should_mock,
             finalize=_encode_tool_output,
             instrumentation=INSTRUMENTATION,
+            placeholder_when_unrecorded=self._integration._placeholder_when_unrecorded(),
         )
         async def execute(_arguments: dict[str, Any]) -> Any:
             return await _call_tool(tool, args, kwargs)
@@ -555,6 +656,7 @@ class _SessionRecorder:
             type="agent",
             finalize=lambda _value: turn.recorded_output(),
             instrumentation=INSTRUMENTATION,
+            nests_as_own_trace=True,
         )
         async def turn_root(_user_input: str) -> None:
             self._record_root(agent, turn, history)
@@ -562,6 +664,8 @@ class _SessionRecorder:
             await turn.done
 
         turn.task = loop.create_task(turn_root(user_input))
+        if self._call is not None:
+            self._call.turn_tasks.append(turn.task)
         await asyncio.wait(
             {scope_ready, turn.task}, return_when=asyncio.FIRST_COMPLETED
         )
@@ -585,6 +689,7 @@ class _SessionRecorder:
                 "livekit.conversation_id": self._conversation(),
                 "livekit.turn_index": turn.index,
                 "livekit.agent": _agent_name(agent),
+                **_simulation_metadata(),
             }
         )
         root = _trace_root_span_context()
@@ -608,6 +713,57 @@ class _SessionRecorder:
             value["job"] = job
         CurrentSpan(root).add_context(create_integration_fixture_context(name, value))
 
+    def _records_call(self) -> bool:
+        key = self._integration._call_trace_function_key
+        return (
+            key is not None
+            and self._call is None
+            and _replay_context.get() is None
+            and _active_trace_function_key() != key
+        )
+
+    async def _open_call(self, agent: Agent) -> None:
+        loop = asyncio.get_running_loop()
+        call = _Call(done=loop.create_future())
+        self._call = call
+        key = self._integration._call_trace_function_key
+        scope_ready: asyncio.Future[TurnScope] = loop.create_future()
+
+        @self._client._integration_span(
+            key,
+            name=key,
+            type="agent",
+            finalize=lambda _value: call.output(),
+            instrumentation=INSTRUMENTATION,
+            nests_as_own_trace=True,
+        )
+        async def call_root(
+            _scenario: dict[str, Any] | None, _job: dict[str, str] | None
+        ) -> None:
+            trace = get_current_trace()
+            trace.set_session_id(self._conversation())
+            trace.set_name(f"LiveKit conversation {self._conversation()}")
+            trace.set_metadata(
+                {
+                    "livekit.conversation_id": self._conversation(),
+                    "livekit.agent": _agent_name(agent),
+                    **_simulation_metadata(),
+                }
+            )
+            scope_ready.set_result(_current_turn_scope())
+            await call.done
+            await asyncio.gather(*call.turn_tasks, return_exceptions=True)
+
+        call.task = loop.create_task(call_root(_recorded_scenario(), _recorded_job()))
+        with contextlib.suppress(RuntimeError):
+            get_job_context().add_shutdown_callback(self.wait_for_call)
+        await asyncio.wait(
+            {scope_ready, call.task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if scope_ready.done() and subtree.SUPPORTED:
+            for variable, value in scope_ready.result():
+                variable.set(value)
+
     def finish_turn(self) -> None:
         if self._turn is not None:
             self._turn.finish()
@@ -615,22 +771,34 @@ class _SessionRecorder:
 
     def _on_item_added(self, event: Any) -> None:
         item = event.item
+        if getattr(item, "type", None) != "message":
+            return
+        self._log_call_line(item)
         turn = self._turn
-        if turn is None or getattr(item, "type", None) != "message":
+        if turn is None:
             return
         if item.role == "assistant":
             turn.messages.append(item.text_content or "")
             turn.interrupted = turn.interrupted or bool(item.interrupted)
             turn.record_latency(item, REPLY_LATENCY_FIELDS)
 
-    def _on_tools_executed(self, event: Any) -> None:
-        turn = self._turn
-        if turn is None:
+    def _log_call_line(self, item: Any) -> None:
+        call = self._call
+        text = item.text_content or ""
+        if call is None or not text or item.role not in ("user", "assistant"):
             return
-        turn.tool_calls.extend(
+        role = "user" if item.role == "user" else "agent"
+        call.transcript.append({"role": role, "text": text})
+
+    def _on_tools_executed(self, event: Any) -> None:
+        tool_calls = [
             {"name": call.name, "arguments": parse_json(call.arguments)}
             for call in event.function_calls
-        )
+        ]
+        if self._call is not None:
+            self._call.tool_calls.extend(tool_calls)
+        if self._turn is not None:
+            self._turn.tool_calls.extend(tool_calls)
 
     def _on_error(self, event: Any) -> None:
         error = getattr(event, "error", None)
@@ -646,8 +814,11 @@ class _SessionRecorder:
         if self._turn is not None and self._turn.failure is None:
             self._turn.failure = description
 
-    def _on_close(self, _event: Any) -> None:
+    def _on_close(self, event: Any) -> None:
         self.finish_turn()
+        if self._call is not None:
+            reason = getattr(event, "reason", None)
+            self._call.finish(ENDED_BY_CLOSE_REASON.get(reason, "agent"))
 
 
 class BitfabLiveKitIntegration:
@@ -661,11 +832,13 @@ class BitfabLiveKitIntegration:
         *,
         client: Any,
         trace_function_key: str,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
+        call_trace_function_key: str | None = None,
     ) -> None:
         self._client = client
         self._trace_function_key = trace_function_key
         self._mock_tools_on_replay = mock_tools_on_replay
+        self._call_trace_function_key = call_trace_function_key
 
     def instrument(self, session: AgentSession) -> AgentSession:
         """Trace an ``AgentSession`` and return the same session.
@@ -679,6 +852,15 @@ class BitfabLiveKitIntegration:
         starts from the same history. Replies with no user input of their own
         (``say()``, the reply after a handoff) join the open turn; a greeting
         before the first user turn is not recorded.
+
+        With ``call_trace_function_key`` set, the whole call is also one trace
+        under that key, opened by ``session.start`` and closed when the session
+        closes. Its input is the LiveKit simulation scenario (``None`` outside
+        a simulation) and the job's ID and dispatch metadata; its output is
+        the call's ``transcript``, the agent's ``toolCalls``, and ``endedBy``
+        (``user`` when the caller left, ``error`` when the session failed,
+        ``agent`` otherwise). Each turn is still its own trace, and the call's
+        trace also holds each turn with its LLM and tool calls.
 
         Instrumenting the same session twice returns it unchanged.
 
@@ -710,7 +892,9 @@ class BitfabLiveKitIntegration:
         agent's current instructions, tools, ``llm_node`` and LLM produce a new
         reply. Tool calls return their recorded results without running
         (configure with ``mock_tools_on_replay``); a tool call with no
-        recording fails the replay item. The agent's ``on_enter`` does not run
+        recording fails the replay item, unless ``mock_tools_on_replay`` is
+        ``"recorded-or-placeholder"``, which answers it with a placeholder
+        result. The agent's ``on_enter`` does not run
         during a replay. A turn recorded inside a LiveKit job replays inside a
         stand-in job with the recorded job ID and dispatch metadata, so
         builders that read ``get_job_context().job.metadata`` get the same call
@@ -765,6 +949,197 @@ class BitfabLiveKitIntegration:
         replay_turn._bitfab_trace_function_key = self._trace_function_key  # type: ignore[attr-defined]
         return replay_turn
 
+    def run_call(
+        self,
+        *,
+        build_session: Builder,
+        build_agent: Builder,
+        build_user_llm: Builder,
+        max_user_turns: int = 30,
+        on_simulation_end: Callable[[SimulationContext], Any] | None = None,
+    ) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
+        """Build the replay registry entry point that runs a whole simulated call.
+
+        Register what it returns in a ``ReplayRegistry`` under the
+        integration's ``call_trace_function_key`` (its own key when that is
+        not set), and seed one Bitfab scenario per LiveKit scenario
+        with ``client.seed_scenario(key, kwargs={"scenario": scenario}, ...)``.
+        Each run builds a session and an agent with your own builders, starts
+        the session with no room (so ``on_enter`` runs and may greet), and has
+        an LLM play the other person from the scenario's ``instructions``: it
+        answers each agent reply until it hangs up, the agent's session closes
+        (for example through LiveKit's end-call tool), or ``max_user_turns``
+        is reached. The run happens inside a stand-in LiveKit job whose
+        ``simulation_context()`` carries the scenario, so code that reads
+        ``simulation_context().userdata()`` in a LiveKit simulation reads the
+        same values here.
+
+        Every run is a new conversation, so tools run live as your builders
+        configure them and are never answered from a recording; point the
+        builders at test backends. Outside a replay it opens its own trace
+        under that key, with the agent's LLM and tool calls beneath it. With a
+        ``call_trace_function_key`` set, each turn of the call is also its own
+        trace under the integration's key.
+
+        Args:
+            build_session: Returns the ``AgentSession`` (or an awaitable of
+                one) configured as in production. Called once per call.
+            build_agent: Returns the ``Agent`` (or an awaitable of one) the
+                call starts with. Called once per call.
+            build_user_llm: Returns the LiveKit ``llm.LLM`` (or an awaitable of
+                one) that plays the other person. Called once per call.
+            max_user_turns: How many times the other person speaks before the
+                call stops. Defaults to 30.
+            on_simulation_end: The same callback LiveKit's
+                ``on_simulation_end`` takes, called with the call's
+                ``SimulationContext`` after the call ends. When it calls
+                ``fail(reason)``, the output carries ``failedCheck`` with the
+                reason.
+
+        Returns:
+            An async function taking one LiveKit scenario (``instructions``,
+            and optionally ``label``, ``id``, ``agent_expectations``,
+            ``tags``, and ``userdata``) and optionally the job a recorded call
+            ran in (``id`` and dispatch ``metadata``, given to the stand-in
+            job), and returning the call's
+            ``transcript`` (``role`` ``agent`` or ``user``, and ``text``), the
+            agent's ``toolCalls``, ``endedBy`` (``agent``, ``user``, or
+            ``turn_limit``), and ``failedCheck`` when ``on_simulation_end``
+            failed the call.
+
+        Raises:
+            ValueError: When ``max_user_turns`` is below 1, or when the
+                scenario has no ``instructions``.
+        """
+        if max_user_turns < 1:
+            raise ValueError("run_call() needs max_user_turns of 1 or more.")
+        integration = self
+
+        call_key = self._call_key
+
+        async def simulate(
+            scenario: dict[str, Any], job: dict[str, str] | None = None
+        ) -> dict[str, Any]:
+            job_id = (job or {}).get("id") or f"bitfab-call-{uuid.uuid4()}"
+            with fake_job_context(
+                job_id=job_id, job_metadata=(job or {}).get("metadata") or ""
+            ) as job_context:
+                job_context.job.attributes[ATTRIBUTE_SIMULATOR_DISPATCH] = (
+                    _dispatch_attribute(scenario, job_id)
+                )
+                get_current_trace().set_metadata(_simulation_metadata())
+                return await integration._simulate_call(
+                    job_context.simulation_context(),
+                    build_session=build_session,
+                    build_agent=build_agent,
+                    build_user_llm=build_user_llm,
+                    max_user_turns=max_user_turns,
+                    on_simulation_end=on_simulation_end,
+                )
+
+        traced_simulate = self._client._integration_span(
+            call_key,
+            name=call_key,
+            type="agent",
+            instrumentation=INSTRUMENTATION,
+            nests_as_own_trace=True,
+        )(simulate)
+
+        async def call(
+            scenario: dict[str, Any], job: dict[str, str] | None = None
+        ) -> dict[str, Any]:
+            _scenario_instructions(scenario)
+            args = (scenario,) if job is None else (scenario, job)
+            if _active_trace_function_key() == call_key:
+                return await simulate(*args)
+            return await traced_simulate(*args)
+
+        call.__name__ = "run_call"
+        call._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
+        return call
+
+    async def _simulate_call(
+        self,
+        simulation: SimulationContext,
+        *,
+        build_session: Builder,
+        build_agent: Builder,
+        build_user_llm: Builder,
+        max_user_turns: int,
+        on_simulation_end: Callable[[SimulationContext], Any] | None,
+    ) -> dict[str, Any]:
+        session = self.instrument(await _built(build_session()))
+        agent = await _built(build_agent())
+        user_llm = await _built(build_user_llm())
+        recorder: _SessionRecorder = session.__dict__[_RECORDER_ATTRIBUTE]
+        recorder.live_tools = True
+        log = _CallLog()
+        instructions = simulation.scenario.instructions
+        ended_by = "turn_limit"
+        try:
+            log.add(await session.start(agent, capture_run=True))
+            user_turns = 0
+            while not _is_ending(session) and user_turns < max_user_turns:
+                reply = await self._simulated_user_reply(user_llm, instructions, log)
+                line = reply["text"]
+                if line:
+                    user_turns += 1
+                    log.transcript.append({"role": "user", "text": line})
+                    log.add(await session.run(user_input=line, input_modality="audio"))
+                if reply["hungUp"] or not line:
+                    ended_by = "user"
+                    break
+            if ended_by != "user" and _is_ending(session):
+                ended_by = "agent"
+        except Exception as error:
+            if recorder.replay_errors:
+                raise recorder.replay_errors[0] from error
+            raise
+        finally:
+            await session.aclose()
+        if recorder.replay_errors:
+            raise recorder.replay_errors[0]
+        output = log.output(ended_by)
+        if on_simulation_end is not None:
+            await _built(on_simulation_end(simulation))
+            if simulation.user_verdict is not None:
+                output["failedCheck"] = simulation.user_verdict.reason
+        return output
+
+    async def _simulated_user_reply(
+        self, user_llm: lk_llm.LLM, instructions: str, log: _CallLog
+    ) -> dict[str, Any]:
+        @self._client._integration_span(
+            self._call_key,
+            name=SIMULATED_USER_SPAN_NAME,
+            type="llm",
+            instrumentation=INSTRUMENTATION,
+        )
+        async def simulated_user(request: dict[str, Any]) -> dict[str, Any]:
+            text: list[str] = []
+            hung_up = False
+            async with user_llm.chat(
+                chat_ctx=_simulated_user_context(request),
+                tools=[_hang_up_tool()],
+            ) as stream:
+                async for chunk in stream:
+                    if chunk.delta is None:
+                        continue
+                    text.append(chunk.delta.content or "")
+                    hung_up = hung_up or any(
+                        call.name == HANG_UP_TOOL_NAME
+                        for call in chunk.delta.tool_calls
+                    )
+            return {"text": "".join(text).strip(), "hungUp": hung_up}
+
+        return await simulated_user(
+            {"instructions": instructions, "transcript": list(log.transcript)}
+        )
+
+    @property
+    def _call_key(self) -> str:
+        return self._call_trace_function_key or self._trace_function_key
+
     def _recorded_fixture(self) -> Any:
         replay_context = _replay_context.get()
         if replay_context is None:
@@ -808,9 +1183,10 @@ class BitfabLiveKitIntegration:
         await agent.update_chat_ctx(restored, exclude_invalid_function_calls=False)
 
     def _should_mock(self, tool_name: str) -> bool:
-        if isinstance(self._mock_tools_on_replay, bool):
-            return self._mock_tools_on_replay
-        return tool_name in self._mock_tools_on_replay
+        return mocks_tool(self._mock_tools_on_replay, tool_name)
+
+    def _placeholder_when_unrecorded(self) -> Callable[[], str] | None:
+        return placeholder_when_unrecorded(self._mock_tools_on_replay)
 
     def _recording_trace_function_key(self) -> str:
         session = subtree.current_session()
@@ -846,12 +1222,107 @@ class BitfabLiveKitIntegration:
         expects_recorded_output = replay_context.get("mock_strategy") == "all" or (
             replay_context.get("mock_strategy") == "marked" and should_mock
         )
-        if not has_matching_override and expects_recorded_output and not mock_entry:
+        if (
+            not has_matching_override
+            and expects_recorded_output
+            and not mock_entry
+            and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
+        ):
             raise RuntimeError(
                 f'No recorded LiveKit tool result for "{tool_name}" at call '
                 f"{call_index + 1}; refusing to run the live tool during replay."
             )
 
 
+def _is_ending(session: AgentSession) -> bool:
+    return bool(session._is_closing())
+
+
 async def _skip_on_enter() -> None:
     return None
+
+
+@dataclass
+class _CallLog:
+    transcript: list[dict[str, str]] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+    def add(self, result: RunResult | None) -> None:
+        if result is None:
+            return
+        for event in result.events:
+            if isinstance(event, ChatMessageEvent) and event.item.role == "assistant":
+                text = event.item.text_content or ""
+                if text:
+                    self.transcript.append({"role": "agent", "text": text})
+            elif isinstance(event, FunctionCallEvent):
+                self.tool_calls.append(
+                    {
+                        "name": event.item.name,
+                        "arguments": parse_json(event.item.arguments),
+                    }
+                )
+
+    def output(self, ended_by: str) -> dict[str, Any]:
+        return {
+            "transcript": list(self.transcript),
+            "toolCalls": list(self.tool_calls),
+            "endedBy": ended_by,
+        }
+
+
+def _scenario_instructions(scenario: Any) -> str:
+    instructions = scenario.get("instructions") if isinstance(scenario, dict) else None
+    if not isinstance(instructions, str) or not instructions.strip():
+        raise ValueError(
+            "run_call() takes a LiveKit scenario with instructions for the "
+            "simulated user, the same field scenarios.yaml uses."
+        )
+    return instructions
+
+
+def _dispatch_attribute(scenario: dict[str, Any], job_id: str) -> str:
+    userdata = scenario.get("userdata")
+    tags = scenario.get("tags")
+    dispatch = agent_simulation.SimulationDispatch(
+        simulation_run_id=RUN_CALL_SIMULATION_RUN_ID,
+        job_id=job_id,
+        scenario=agent_simulation.Scenario(
+            id=str(scenario.get("id") or ""),
+            label=str(scenario.get("label") or ""),
+            instructions=_scenario_instructions(scenario),
+            agent_expectations=str(scenario.get("agent_expectations") or ""),
+            tags=[str(tag) for tag in tags] if isinstance(tags, list) else [],
+            userdata=json.dumps(userdata) if userdata else "",
+        ),
+    )
+    return json_format.MessageToJson(dispatch)
+
+
+def _simulated_user_context(request: dict[str, Any]) -> lk_llm.ChatContext:
+    chat_ctx = lk_llm.ChatContext.empty()
+    chat_ctx.add_message(
+        role="system",
+        content=SIMULATED_USER_PROMPT.format(instructions=request["instructions"]),
+    )
+    transcript = request["transcript"]
+    if not transcript or transcript[0]["role"] == "user":
+        chat_ctx.add_message(role="user", content=CALL_STARTED_NOTE)
+    for line in transcript:
+        chat_ctx.add_message(
+            role="user" if line["role"] == "agent" else "assistant",
+            content=line["text"],
+        )
+    return chat_ctx
+
+
+async def _hang_up() -> None:
+    return None
+
+
+def _hang_up_tool() -> Any:
+    return lk_llm.function_tool(
+        _hang_up,
+        name=HANG_UP_TOOL_NAME,
+        description="End the conversation. Call it when you are done talking.",
+    )

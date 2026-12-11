@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar
 
@@ -7,11 +9,22 @@ from ._ast import *
 from ._lexer import tokenize
 from ._parser import Parser_
 from ._tokens import *
-from .exceptions import JSONPathRecursionError, JSONPathSyntaxError
+from .exceptions import (
+    JSONPathRecursionError,
+    JSONPathSyntaxError,
+    JSONPathValueError,
+)
 from .query import JSONPathQuery
 
 if TYPE_CHECKING:
     from ._environment import JSONPathEnvironment
+
+
+_RE_FLOAT = re.compile(
+    r"-?([1-9][0-9]*|0)\.[0-9]+(?:[eE][+-]?[0-9]+)?|-?([1-9][0-9]*|0)[eE]-[0-9]+"
+)
+
+_RE_INT = re.compile(r"-?([1-9][0-9]*|0)([eE]\+?[0-9]+)?")
 
 
 class StandardParser(Parser_):
@@ -121,7 +134,9 @@ class StandardParser(Parser_):
 
         if kind == TOKEN_WORD:
             token = self.next()
-            return ((NAME_SELECTOR, token, token_value(token, self.source)),), token
+            return (
+                (NAME_SELECTOR, token, token_value(token, self.source), True),
+            ), token
 
         if kind == TOKEN_ASTERISK:
             token = self.next()
@@ -138,14 +153,14 @@ class StandardParser(Parser_):
         selectors: list[Selector] = []
 
         while True:
-            self.skip(TOKEN_TRIVIA)
+            ws = self.skip(TOKEN_TRIVIA)
             kind = self.kind()
 
             if kind == TOKEN_RIGHT_BRACKET:
                 break
 
             if kind == TOKEN_INT:
-                selectors.append(self.parse_index_or_slice())
+                selectors.append(self.parse_index_or_slice(leading_ws=ws))
 
             elif kind in (
                 TOKEN_DOUBLE_QUOTED_STRING,
@@ -154,8 +169,14 @@ class StandardParser(Parser_):
                 TOKEN_SINGLE_QUOTED_ESC_STRING,
             ):
                 token = self.next()
+                singular_safe = not ws and self.kind() != TOKEN_TRIVIA
                 selectors.append(
-                    (NAME_SELECTOR, token, self.decode_string_literal(token))
+                    (
+                        NAME_SELECTOR,
+                        token,
+                        self.decode_string_literal(token),
+                        singular_safe,
+                    )
                 )
 
             elif kind == TOKEN_COLON:
@@ -215,14 +236,15 @@ class StandardParser(Parser_):
 
         return tuple(selectors), end_token
 
-    def parse_index_or_slice(self) -> Selector:
+    def parse_index_or_slice(self, *, leading_ws: bool) -> Selector:
         token = self.eat(TOKEN_INT)
         start_index = self.parse_i_json_int(token)
 
-        self.skip(TOKEN_TRIVIA)
+        ws = self.skip(TOKEN_TRIVIA)
 
         if self.kind() != TOKEN_COLON:
-            return (INDEX_SELECTOR, token, start_index)
+            singular_safe = not leading_ws and not ws
+            return (INDEX_SELECTOR, token, start_index, singular_safe)
 
         stop: int | None = None
         step: int | None = None
@@ -386,11 +408,26 @@ class StandardParser(Parser_):
     def parse_prefix_expression(self) -> Expression:
         token = self.eat(TOKEN_EXCLAMATION)
         expr = self.parse_filter_expression(precedence=self.PREC_PREFIX)
+        self.raise_for_not_compared(expr, expr[1])
+
+        if expr[0] not in (
+            ABSOLUTE_QUERY_EXPR,
+            RELATIVE_QUERY_EXPR,
+            GROUP_EXPR,
+            FUNCTION_EXPR,
+        ):
+            raise JSONPathSyntaxError(
+                "logical not op must be followed by a query, function or group expression",
+                token,
+                self.source,
+            )
+
         return (NOT_EXPR, span(token, expr[1]), expr)
 
     def parse_grouped_expression(self) -> Expression:
-        self.eat(TOKEN_LEFT_PAREN)
+        token = self.eat(TOKEN_LEFT_PAREN)
         expr = self.parse_filter_expression(precedence=self.PREC_LOWEST)
+        self.raise_for_not_compared(expr, expr[1])
         self.skip(TOKEN_TRIVIA)
 
         if self.kind() == TOKEN_EOI:
@@ -400,8 +437,7 @@ class StandardParser(Parser_):
                 self.source,
             )
 
-        self.eat(TOKEN_RIGHT_PAREN)
-        return expr
+        return (GROUP_EXPR, span(token, self.eat(TOKEN_RIGHT_PAREN)), expr)
 
     def parse_function_expression(self, name: str) -> FunctionExpression:
         name_token = self.next()
@@ -426,7 +462,8 @@ class StandardParser(Parser_):
         token = self.next()
         value = token_value(token, self.source)
 
-        if value.startswith("0") and len(value) > 1:
+        # Catch invalid integers here instead of the lexer for better error messages.
+        if not _RE_INT.fullmatch(value):
             raise JSONPathSyntaxError(
                 "invalid integer",
                 token,
@@ -435,16 +472,28 @@ class StandardParser(Parser_):
 
         if token[0] == TOKEN_INT:
             # TOKEN_INT does not have an exponent
-            return (INT_EXPR, token, int(value))
+            try:
+                return (INT_EXPR, token, int(value))
+            except ValueError as err:
+                raise JSONPathValueError(str(err), token, self.source) from err
 
         # TOKEN_INTEGER does have an exponent, so cast to float first.
-        return (INT_EXPR, token, int(float(value)))
+        f = float(value)
+        if math.isinf(f):
+            raise JSONPathValueError(
+                "cannot convert float infinity to integer",
+                token,
+                self.source,
+            )
+
+        return (INT_EXPR, token, int(f))
 
     def parse_float_literal(self) -> FloatExpression:
         token = self.next()
         value = token_value(token, self.source)
 
-        if value.startswith("0") and len(value.split(".")[0]) > 1:
+        # Catch invalid floats here instead of the lexer for better error messages.
+        if not _RE_FLOAT.fullmatch(value):
             raise JSONPathSyntaxError(
                 "invalid float",
                 token,

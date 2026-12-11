@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -78,10 +79,34 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         help="what fails the exit code: any difference (default), or only "
         "a verdict's (the case's, a condition's) and a case run by one side",
     )
-    parser.add_argument("--position-tolerance-m", type=float, default=1e-3)
-    parser.add_argument("--speed-tolerance-mps", type=float, default=1e-3)
-    parser.add_argument("--time-tolerance-s", type=float, default=0.025)
-    parser.add_argument("--metric-tolerance", type=float, default=1e-6)
+    defaults = Tolerances()
+    parser.add_argument(
+        "--position-tolerance-m",
+        type=float,
+        default=defaults.position_m,
+        help="metres an actor may move and be the same "
+        "(default: %(default)s, half the log's 1 mm resolution)",
+    )
+    parser.add_argument(
+        "--speed-tolerance-mps",
+        type=float,
+        default=defaults.speed_mps,
+        help="m/s an actor's speed may change and be the same "
+        "(default: %(default)s, half the log's 1 mm/s resolution)",
+    )
+    parser.add_argument(
+        "--time-tolerance-s",
+        type=float,
+        default=defaults.time_s,
+        help="seconds a time may move and be the same "
+        "(default: %(default)s, half a tick)",
+    )
+    parser.add_argument(
+        "--metric-tolerance",
+        type=float,
+        default=defaults.metric,
+        help="how far a metric may change and be the same (default: %(default)s)",
+    )
     parser.add_argument(
         "--timeout",
         type=float,
@@ -257,6 +282,15 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     parser = _parser(PROG)
     args = parser.parse_args(argv)
     _check_numbers(parser, args)
+    if (
+        args.json is not None
+        and args.markdown is not None
+        and os.path.realpath(args.json) == os.path.realpath(args.markdown)
+    ):
+        # The JSON was written over the Markdown report, silently (#3340), as
+        # scenario-gate's was (#3251). realpath, not Path.resolve: that raises
+        # on a symlink loop on Python 3.10-3.12.
+        parser.error(f"--json and --markdown name the same file ({args.json})")
     try:
         base = parse_side("base", args.base)
         candidate = parse_side("candidate", args.candidate)

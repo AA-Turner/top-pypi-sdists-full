@@ -1,40 +1,41 @@
 [build-system]
-requires = ["setuptools>=42.0", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.9.7,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "torch_checkpointing"
-version = "0.1.1"
+version = "0.1.2"
 description = "A high-performance, distributed-training-ready checkpointing library for PyTorch models"
 readme = "README.md"
-license = {file = "LICENSE"}
-authors = [
-    {name = "Meta Platforms, Inc."},
-]
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 keywords = [
     "pytorch",
     "checkpointing",
     "distributed-training",
-    "distributed-checkpointing"
+    "distributed-checkpointing",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "torch>=2.11.0",
-    "numpy",
+    "numpy>=1.23.2",
     "safetensors>=0.4.3",
     "typing_extensions>=4.6.0",
 ]
+
+[[project.authors]]
+name = "Meta Platforms, Inc."
 
 [project.urls]
 Homepage = "https://github.com/meta-pytorch/torch_checkpointing"
@@ -42,33 +43,68 @@ Repository = "https://github.com/meta-pytorch/torch_checkpointing"
 Issues = "https://github.com/meta-pytorch/torch_checkpointing/issues"
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "expecttest",
-    "black>=23.0.0",
-    "isort>=5.12.0",
-    "mypy>=1.5.0",
-]
+fsspec = ["fsspec>=2023.9.0,<2026.6.0"]
+
+[dependency-groups]
 test = [
-    "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "expecttest",
+    "pytest>=8.0",
+    "pytest-xdist>=3.5",
+    "pytest-github-actions-annotate-failures>=0.3",
+    "expecttest>=0.2.1",
+    "setuptools>=77.0.3",
+    "fsspec>=2023.9.0,<2026.6.0",
+]
+lint = ["ruff==0.15.4"]
+cuda = ["torch>=2.11.0"]
+cpu = ["torch>=2.11.0"]
+
+[[dependency-groups.dev]]
+include-group = "test"
+
+[[dependency-groups.dev]]
+include-group = "lint"
+
+[tool.uv]
+required-version = ">=0.9.7"
+default-groups = [
+    "dev",
+    "cuda",
+]
+conflicts = [[
+    { group = "cpu" },
+    { group = "cuda" },
+]]
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["torch_checkpointing*"]
-exclude = ["tests*"]
+[tool.uv.build-backend]
+module-root = ""
+source-include = ["tests/**"]
 
-[tool.setuptools.package-data]
-"torch_checkpointing" = ["py.typed"]
+[tool.uv.sources.torch]
+index = "pytorch-cpu"
+group = "cpu"
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
-# Pyright type checker configuration
 [tool.pyright]
-include = ["torch_checkpointing", "tests"]
-exclude = ["**/__pycache__", "**/.pytest_cache", "**/build", "**/dist", "**/*.egg-info"]
+include = [
+    "torch_checkpointing",
+    "tests",
+]
+exclude = [
+    "**/__pycache__",
+    "**/.pytest_cache",
+    "**/build",
+    "**/dist",
+    "**/*.egg-info",
+]
 pythonVersion = "3.12"
 pythonPlatform = "Linux"
 typeCheckingMode = "basic"
@@ -85,16 +121,27 @@ reportUnknownVariableType = "none"
 reportUnknownArgumentType = "none"
 reportIncompatibleMethodOverride = "warning"
 
-# pytest configuration
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "gpus_needed_1: requires 1 GPU",
+    "gpus_needed_2: requires 2 GPUs",
+    "gpus_needed_4: requires 4 GPUs",
+    "gpus_needed_8: requires 8 GPUs",
+    "no_pack: Never run this test file in one pytest process with other test files (Buildkite shard packing).",
+]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 src = []
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+]
 
 [tool.ruff.lint.isort]
 case-sensitive = false
@@ -102,3 +149,4 @@ combine-as-imports = true
 order-by-type = false
 
 [tool.test-selector.extra-deps]
+"torch_checkpointing/state_transformations.py" = ["tests/test_state_transformations.py"]

@@ -7,7 +7,7 @@ import threading
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import grpc.aio
-import orjson
+import meteorjson
 from langgraph.store.base import BaseStore, IndexConfig, Op, Result
 from langgraph.store.base.batch import AsyncBatchedBaseStore
 
@@ -107,7 +107,8 @@ class GrpcStore(AsyncBatchedBaseStore):
         request = store_pb2.BatchRequest(
             ops=proto_ops,
             encryption_context_json={
-                key: orjson.dumps(value) for key, value in encryption_context.items()
+                key: meteorjson.dumps(value)
+                for key, value in encryption_context.items()
             },
         )
         stub = self._get_stub()

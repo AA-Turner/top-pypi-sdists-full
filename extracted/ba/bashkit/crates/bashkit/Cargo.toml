@@ -25,7 +25,6 @@ tower = { workspace = true, optional = true }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
@@ -43,13 +42,7 @@ chrono-tz = { workspace = true, optional = true }
 encoding_rs = { workspace = true, optional = true }
 vt100 = { workspace = true, optional = true }
 
-# HTTP client (for curl/wget) - optional, enabled with http_client feature
-reqwest = { workspace = true, optional = true }
-# Direct rustls dep so we can install the crypto provider ourselves at runtime
-# (paired with reqwest's `rustls-no-provider` feature). Optional, gated under
-# http_client. The backend is chosen by the `ring` (default) / `aws-lc-rs`
-# features, not pinned here.
-rustls = { workspace = true, optional = true }
+# reqwest and rustls (HTTP client) are native-only: see the non-wasm section below.
 
 # SSH client (for ssh/scp/sftp) - optional, enabled with ssh feature
 russh = { workspace = true, optional = true }
@@ -92,6 +85,9 @@ bzip2 = { workspace = true }
 
 # Base64 encoding (for base64 builtin and HTTP basic auth)
 base64 = { workspace = true }
+
+# Error context for the ported mcpfs code (mcpfs feature only).
+anyhow = { workspace = true, optional = true }
 
 # Ed25519 signing for bot-auth request signing (optional)
 ed25519-dalek = { workspace = true, optional = true }
@@ -138,12 +134,12 @@ os_display = "0.1.3"
 # (`set_memory_probe`, pydantic/monty#740, and `set_checkpoint_hook`) plus its
 # own per-VM `MeteredAllocator` (src/python_meter.rs). The lib names stay
 # `monty`/`monty_types`; see knowledge/runtimes/python-builtin.md.
-monty = { package = "bashkit-monty", path = "../bashkit-monty", version = "0.23.0", optional = true }
-monty-types = { package = "bashkit-monty-types", path = "../bashkit-monty-types", version = "0.23.0", optional = true }
+monty = { package = "bashkit-monty", path = "../bashkit-monty", version = "0.24.0", optional = true }
+monty-types = { package = "bashkit-monty-types", path = "../bashkit-monty-types", version = "0.24.0", optional = true }
 
 # Real CPython 3.14 as a WASI guest, precompiled to Pulley (cpython feature).
 # See knowledge/runtimes/cpython-wasm.md.
-bashkit-cpython-wasm = { path = "../bashkit-cpython-wasm", version = "0.23.0", optional = true }
+bashkit-cpython-wasm = { path = "../bashkit-cpython-wasm", version = "0.24.0", optional = true }
 wasmtime = { workspace = true, optional = true, features = ["pooling-allocator"] }
 
 # Embedded TypeScript interpreter (optional)
@@ -235,6 +231,7 @@ jq = [
 ]
 # HTTP client (curl/wget) over rustls. Does NOT imply a crypto backend: pick
 # `ring` (on by default) or `aws-lc-rs`. Enabling neither is a compile error.
+# On wasm (no sockets) reqwest/rustls are not built: requests need `http_transport`.
 http_client = ["reqwest", "rustls"]
 # Crypto backend for the rustls-based HTTP client. Exactly one is used at
 # runtime; `ring` wins when both are on, which keeps Cargo's additive feature
@@ -307,6 +304,12 @@ markkit = ["dep:markkit", "dep:markkit-cli"]
 # knowledge/runtimes/markkit-fetchkit-builtins.md.
 # Usage: cargo build --features fetchkit
 fetchkit = ["http_client", "dep:fetchkit", "dep:fetchkit-cli", "dep:bytes"]
+# `mcpfs`: mount MCP servers as files with the openai/mcpfs interface (tools,
+# resources, skills, search), in process. Off by default (user, 2026-12-09).
+# Streamable HTTP servers need `http_client`; host `McpClient`s work without.
+# Native only for now. See knowledge/integrations/mcp-filesystem.md.
+# Usage: cargo build --features mcpfs,http_client
+mcpfs = ["dep:anyhow", "tokio/time"]
 # Enable RealFs backend for accessing host filesystem directories
 # WARNING: This intentionally breaks the sandbox boundary.
 # Usage: cargo build --features realfs
@@ -319,6 +322,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dev-dependencies]
+# Used by examples and doc-tests only; the bashkit library itself does not depend on anyhow.
+anyhow = { workspace = true }
 tokio-test = { workspace = true }
 pretty_assertions = { workspace = true }
 insta = { workspace = true }
@@ -415,6 +420,10 @@ name = "python_external_functions"
 required-features = ["python"]
 
 [[example]]
+name = "python_skill_imports"
+required-features = ["python"]
+
+[[example]]
 name = "python_startup"
 required-features = ["python", "cpython"]
 
@@ -454,9 +463,24 @@ required-features = ["sqlite"]
 name = "markkit_fetchkit"
 required-features = ["markkit", "fetchkit"]
 
+[[example]]
+name = "mcpfs_single"
+required-features = ["mcpfs"]
+
+[[example]]
+name = "mcpfs_multi"
+required-features = ["mcpfs"]
+
 # Additional tokio features needed only on native (not WASM)
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "fs"] }
+# HTTP client (for curl/wget) - optional, enabled with http_client feature
+reqwest = { workspace = true, optional = true }
+# Direct rustls dep so we can install the crypto provider ourselves at runtime
+# (paired with reqwest's `rustls-no-provider` feature). Optional, gated under
+# http_client. The backend is chosen by the `ring` (default) / `aws-lc-rs`
+# features, not pinned here.
+rustls = { workspace = true, optional = true }
 # Grows the native stack on demand while polling nested interpreter
 # futures, so deep (but limit-bounded) nesting cannot abort the process
 # (TM-DOS-142, interpreter/grow_stack.rs). Already in the tree via Monty.

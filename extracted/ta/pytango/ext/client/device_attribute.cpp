@@ -16,10 +16,9 @@
 #include "pyutils.h"
 #include "client/device_attribute.h"
 
-// Why am I storing 'type' as a python attribute with object::attr
-// instead of as a property calling DeviceAttribute::get_type here?
-// Because after 'extracting`, any call to get_type() will fail. Same
-// for "value" and "w_value". And for has_failed and is_empty...
+// "type", "value", "w_value", "has_failed" and "is_empty" are stored on the
+// Python instance instead of being read back from the C++ object: after
+// extracting, any call to DeviceAttribute::get_type() and friends will fail.
 
 namespace PyDeviceAttribute {
 
@@ -126,6 +125,17 @@ void reset(Tango::DeviceAttribute &self,
 }
 } // namespace PyDeviceAttribute
 
+namespace {
+// The read fields are exposed as properties so that the generated type stubs
+// declare them. A property is a data descriptor and takes precedence over the
+// instance dict, so the values themselves are kept under these private names.
+const char *const value_store_name = "_value";
+const char *const w_value_store_name = "_w_value";
+const char *const type_store_name = "_type";
+const char *const is_empty_store_name = "_is_empty";
+const char *const has_failed_store_name = "_has_failed";
+} // namespace
+
 void export_device_attribute(py::module &m) {
     py::class_<Tango::DeviceAttribute> DeviceAttribute(m,
                                                        "DeviceAttribute",
@@ -176,6 +186,72 @@ void export_device_attribute(py::module &m) {
         .def_property("nb_read", &Tango::DeviceAttribute::get_nb_read, nullptr)
         .def_property("nb_written", &Tango::DeviceAttribute::get_nb_written, nullptr)
         .def_property("data_format", &Tango::DeviceAttribute::get_data_format, nullptr)
+        .def_property(
+            value_attr_name,
+            [](const py::object &self) { return py::getattr(self, value_store_name, py::none()); },
+            [](const py::object &self, const py::object &value) { py::setattr(self, value_store_name, value); },
+            R"doc((:py:obj:`typing.Any`) The value read from the attribute.
+
+                Its Python type depends on the attribute data type and format, and on
+                the *extract_as* argument of the read call:
+
+                - SCALAR: :py:obj:`bool`, :py:obj:`int`, :py:obj:`float`, :py:obj:`str`
+                  or :py:obj:`~tango.DevState`. ``DevEnum`` gives an :py:obj:`int`, and
+                  ``DevEncoded`` a ``(format, data)`` :py:obj:`tuple`.
+                - SPECTRUM and IMAGE: a :py:class:`numpy.ndarray` by default, of shape
+                  ``(dim_y, dim_x)`` for an image, or a :py:obj:`tuple` of :py:obj:`str`
+                  for ``DevString``. Other :py:obj:`~tango.ExtractAs` values give a
+                  :py:obj:`tuple`, :py:obj:`list`, :py:obj:`bytes`, :py:obj:`bytearray`
+                  or :py:obj:`str` instead. Tuples and lists of an image hold one
+                  sequence per row.
+
+                :py:obj:`None` if the attribute has not been read, the read failed, its
+                quality is :py:obj:`~tango.AttrQuality.ATTR_INVALID`, or it was read
+                with :py:obj:`ExtractAs.Nothing <tango.ExtractAs.Nothing>`.
+
+                See :ref:`pytango-data-types` for the complete mapping.
+
+                The type is declared as :py:obj:`typing.Any` because it is only known
+                at runtime. To have a type checker verify how the value is used,
+                annotate the variable that receives it::
+
+                    temperature: float = proxy.read_attribute("temperature").value
+             )doc")
+        .def_property(
+            w_value_attr_name,
+            [](const py::object &self) { return py::getattr(self, w_value_store_name, py::none()); },
+            [](const py::object &self, const py::object &w_value) { py::setattr(self, w_value_store_name, w_value); },
+            R"doc((:py:obj:`typing.Any`) The write part of the attribute: the set point
+                last written to it.
+
+                It takes the same form as :py:attr:`~tango.DeviceAttribute.value`. For
+                an attribute that is not writable it is :py:obj:`None` if the attribute
+                is a scalar, and an empty sequence if it is a spectrum or an image.
+
+                :py:obj:`None` in the same cases as
+                :py:attr:`~tango.DeviceAttribute.value`.
+             )doc")
+        .def_property(
+            type_attr_name,
+            [](const py::object &self) {
+                return py::getattr(self, type_store_name, py::cast(Tango::DATA_TYPE_UNKNOWN)).cast<Tango::CmdArgType>();
+            },
+            [](const py::object &self, Tango::CmdArgType type) { py::setattr(self, type_store_name, py::cast(type)); },
+            R"doc((:py:obj:`~tango.CmdArgType`) The attribute data type.)doc")
+        .def_property(
+            is_empty_attr_name,
+            [](const py::object &self) { return py::getattr(self, is_empty_store_name, py::cast(true)).cast<bool>(); },
+            [](const py::object &self, bool is_empty) { py::setattr(self, is_empty_store_name, py::cast(is_empty)); },
+            R"doc((:py:obj:`bool`) True if the attribute carries no data.)doc")
+        .def_property(
+            has_failed_attr_name,
+            [](const py::object &self) {
+                return py::getattr(self, has_failed_store_name, py::cast(false)).cast<bool>();
+            },
+            [](const py::object &self, bool has_failed) {
+                py::setattr(self, has_failed_store_name, py::cast(has_failed));
+            },
+            R"doc((:py:obj:`bool`) True if the server reported an error for this attribute.)doc")
         .def("get_date",
              &Tango::DeviceAttribute::get_date,
              py::return_value_policy::reference_internal,

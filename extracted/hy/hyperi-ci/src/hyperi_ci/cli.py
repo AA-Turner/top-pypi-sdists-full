@@ -342,8 +342,9 @@ def lint_iac_cmd(
     (resolution and image pins), Helm charts (render per ci values, render
     twice, kubeconform -strict), kustomizations, plain manifests, kube-linter
     and Checkov (advisory), OpenTofu (fmt, init, validate per root), ansible
-    (galaxy install, ansible-lint, yamllint), and ``iac.generated`` entries
-    (regenerate and fail on a diff).
+    (galaxy install, ansible-lint, yamllint), ``iac.generated`` entries
+    (regenerate and fail on a diff), GitHub Actions workflows (actionlint), and
+    the org runner rules.
 
     Dimensions run one at a time with a per-tool timeout
     (``iac.timeout_seconds``). It never plans, applies, installs a chart or
@@ -1613,6 +1614,193 @@ def runner_sync_cmd(
     text, rc = sync(load_org_config().github_org, check=check)
     typer.echo(text, err=rc != 0)
     raise typer.Exit(rc)
+
+
+bench_app = typer.Typer(help="Benchmark tooling for Rust workspaces")
+app.add_typer(bench_app, name="bench")
+
+
+_BenchFeatures = Annotated[
+    list[str] | None,
+    typer.Option("--features", help="Bench features to enable (repeatable)"),
+]
+_BenchAllFeatures = Annotated[
+    bool, typer.Option("--all-features", help="Enable every feature")
+]
+
+
+def _feature_args(features: list[str] | None, all_features: bool) -> list[str]:
+    """Return cargo's feature flags for the bench verbs."""
+    if all_features:
+        return ["--all-features"]
+    return ["--features", ",".join(features)] if features else []
+
+
+@bench_app.command(name="install-runner")
+def bench_install_runner_cmd(
+    project_dir: ProjectDirOpt = None,
+    features: _BenchFeatures = None,
+    all_features: _BenchAllFeatures = False,
+    copy_to: Annotated[
+        Path | None,
+        typer.Option(
+            "--copy-to", help="Also copy the runner here, beside a bench binary"
+        ),
+    ] = None,
+) -> None:
+    """Install the gungraun-runner matching the workspace's gungraun version.
+
+    The version is what `cargo metadata` resolves with the bench features.
+    Each version installs under $CARGO_HOME/gungraun-runner/<version>, so a
+    match installs nothing, and GUNGRAUN_RUNNER is exported (to $GITHUB_ENV in
+    CI). No gungraun, or more than one version, fails.
+    """
+    from hyperi_ci.languages.rust.gungraun import install_runner
+
+    root = Path(project_dir) if project_dir else Path.cwd()
+    feature_args = _feature_args(features, all_features)
+    raise typer.Exit(install_runner(root, feature_args=feature_args, copy_to=copy_to))
+
+
+@bench_app.command(name="perf-stat")
+def bench_perf_stat_cmd(
+    project_dir: ProjectDirOpt = None,
+    package: Annotated[
+        list[str] | None,
+        typer.Option("--package", "-p", help="Only this package (repeatable)"),
+    ] = None,
+    bench: Annotated[
+        list[str] | None,
+        typer.Option("--bench", help="Only this bench target (repeatable)"),
+    ] = None,
+    features: _BenchFeatures = None,
+    all_features: _BenchAllFeatures = False,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Write the JSON here instead of stdout"),
+    ] = None,
+) -> None:
+    """Count each criterion benchmark's user-space instructions with perf stat.
+
+    Each benchmark runs once (criterion --test), so the count repeats and a PR
+    can be diffed against main. Writes a JSON list keyed package, target and
+    benchmark. An empty result, a failed listing, a missing requested target,
+    a duplicate id or an uncounted benchmark fails. Pin the CPU and hold the
+    bench host yourself.
+    """
+    from hyperi_ci.languages.rust.perf_bench import run
+
+    root = Path(project_dir) if project_dir else Path.cwd()
+    feature_args = _feature_args(features, all_features)
+    rc, text = run(root, package or [], bench or [], feature_args)
+    if out is not None:
+        out.write_text(text, encoding="utf-8", newline="\n")
+    elif text:
+        typer.echo(text, nl=False)
+    raise typer.Exit(rc)
+
+
+@bench_app.command(name="table")
+def bench_table_cmd(
+    out: Annotated[
+        Path | None, typer.Option("--out", help="The bundle directory to build")
+    ] = None,
+    reuse: Annotated[
+        Path | None, typer.Option("--reuse", help="Run a built bundle and compare")
+    ] = None,
+    project_dir: ProjectDirOpt = None,
+    before: Annotated[
+        str | None, typer.Option("--before", help="The baseline revision")
+    ] = None,
+    after: Annotated[
+        str | None, typer.Option("--after", help="The candidate revision")
+    ] = None,
+    build_only: Annotated[
+        bool, typer.Option("--build-only", help="Build both sides into --out")
+    ] = False,
+    allow_no_fingerprint: Annotated[
+        bool,
+        typer.Option(
+            "--allow-no-fingerprint",
+            help="Pass an arm a side reports no input fingerprint for",
+        ),
+    ] = False,
+    build_floor: Annotated[
+        bool,
+        typer.Option(
+            "--build-floor",
+            help="Also build the --before revision in two more paths",
+        ),
+    ] = False,
+    host_class: Annotated[
+        str,
+        typer.Option(
+            "--host-class", help="CPU class and arch for performance.tsv rows"
+        ),
+    ] = "",
+    drop: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--drop",
+            help="ID=REASON: a required arm the owner approved dropping (repeatable)",
+        ),
+    ] = None,
+    first_baseline: Annotated[
+        bool,
+        typer.Option(
+            "--first-baseline",
+            help="No baseline yet: require the AFTER side's static inventory",
+        ),
+    ] = False,
+) -> None:
+    """Build two revisions' benches the same way, into one bundle.
+
+    `--build-only` extracts each revision in turn into one directory, saves
+    its lockfile, bench: block and docs/performance.tsv, builds every bench
+    source with --locked and writes executables, runners, fixtures, a manifest
+    and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides in
+    three ABBA blocks under the caller's pin, and writes DIR/table.tsv: every
+    required arm of the BEFORE baseline with a status and verdict. A missing
+    arm, or an arm whose two sides report different input fingerprints, fails.
+    `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
+    `--first-baseline` requires the AFTER side's static inventory instead.
+    `--build-floor` adds two rebuilds of --before for each arm's build floor. A
+    clean comparison writes DIR/performance.tsv, the AFTER side as baseline
+    rows. Older gungraun on one side builds with an overlay that moves only the
+    gungraun crates.
+    """
+    if reuse is not None:
+        from hyperi_ci.languages.rust.bench_reuse import reuse as compare
+
+        drops: dict[str, str] = {}
+        for item in drop or []:
+            arm, sep, why = item.partition("=")
+            if not sep or not arm.strip() or not why.strip():
+                typer.echo(f"--drop needs ID=REASON, got {item!r}", err=True)
+                raise typer.Exit(2)
+            drops[arm.strip()] = why.strip()
+        rc, text = compare(
+            reuse,
+            allow_no_fingerprint=allow_no_fingerprint,
+            host_class=host_class,
+            drops=drops,
+            first_baseline=first_baseline,
+        )
+        if text:
+            (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
+            typer.echo(text, nl=False)
+        raise typer.Exit(rc)
+    from hyperi_ci.languages.rust.bench_bundle import build_only as build
+
+    if not build_only or not before or not after or out is None:
+        typer.echo(
+            "bench table needs --before, --after, --build-only and --out, "
+            "or --reuse DIR",
+            err=True,
+        )
+        raise typer.Exit(2)
+    root = Path(project_dir) if project_dir else Path.cwd()
+    raise typer.Exit(build(root, before, after, out, build_floor=build_floor))
 
 
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")

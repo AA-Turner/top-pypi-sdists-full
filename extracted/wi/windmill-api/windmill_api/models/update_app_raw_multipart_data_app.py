@@ -17,9 +17,10 @@ T = TypeVar("T", bound="UpdateAppRawMultipartDataApp")
 class UpdateAppRawMultipartDataApp:
     """
     Attributes:
+        value (Any): The new version's value. Required: js and css are stored under the version this update creates.
+            Change only metadata through updateApp.
         path (Union[Unset, str]):
         summary (Union[Unset, str]):
-        value (Union[Unset, Any]):
         policy (Union[Unset, UpdateAppRawMultipartDataAppPolicy]):
         deployment_message (Union[Unset, str]):
         custom_path (Union[Unset, str]):
@@ -33,9 +34,9 @@ class UpdateAppRawMultipartDataApp:
             Without it, deploying a value to an app of the other kind is refused so an app is never converted by accident.
     """
 
+    value: Any
     path: Union[Unset, str] = UNSET
     summary: Union[Unset, str] = UNSET
-    value: Union[Unset, Any] = UNSET
     policy: Union[Unset, "UpdateAppRawMultipartDataAppPolicy"] = UNSET
     deployment_message: Union[Unset, str] = UNSET
     custom_path: Union[Unset, str] = UNSET
@@ -47,9 +48,9 @@ class UpdateAppRawMultipartDataApp:
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
+        value = self.value
         path = self.path
         summary = self.summary
-        value = self.value
         policy: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.policy, Unset):
             policy = self.policy.to_dict()
@@ -70,13 +71,15 @@ class UpdateAppRawMultipartDataApp:
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update({})
+        field_dict.update(
+            {
+                "value": value,
+            }
+        )
         if path is not UNSET:
             field_dict["path"] = path
         if summary is not UNSET:
             field_dict["summary"] = summary
-        if value is not UNSET:
-            field_dict["value"] = value
         if policy is not UNSET:
             field_dict["policy"] = policy
         if deployment_message is not UNSET:
@@ -102,11 +105,11 @@ class UpdateAppRawMultipartDataApp:
         from ..models.update_app_raw_multipart_data_app_policy import UpdateAppRawMultipartDataAppPolicy
 
         d = src_dict.copy()
+        value = d.pop("value")
+
         path = d.pop("path", UNSET)
 
         summary = d.pop("summary", UNSET)
-
-        value = d.pop("value", UNSET)
 
         _policy = d.pop("policy", UNSET)
         policy: Union[Unset, UpdateAppRawMultipartDataAppPolicy]
@@ -137,9 +140,9 @@ class UpdateAppRawMultipartDataApp:
         allow_kind_change = d.pop("allow_kind_change", UNSET)
 
         update_app_raw_multipart_data_app = cls(
+            value=value,
             path=path,
             summary=summary,
-            value=value,
             policy=policy,
             deployment_message=deployment_message,
             custom_path=custom_path,

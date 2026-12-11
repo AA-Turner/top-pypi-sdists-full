@@ -55,6 +55,8 @@ if TYPE_CHECKING:
             self, bound_kernel: BoundKernel, args: Sequence[object], **kwargs: object
         ) -> BaseAutotuner: ...
 
+    _F = TypeVar("_F", bound=AutotunerFunction)
+
 
 DotPrecision = Literal["tf32", "tf32x3", "ieee", "default", "high", "highest"]
 PrecompileMode = Literal["spawn", "fork"] | None
@@ -66,6 +68,7 @@ AutotuneFp8Accuracy = Literal["ulp", "bitwise"]
 # dtype, also exchanged rounded to a 16-bit output dtype, or no split at all
 # (``Settings.split_k_reduction``).
 SplitKReduction = Literal["accumulator", "output", "none"]
+PreludeRegime = Literal["flush", "cycle"]
 _TRUE_LITERALS = frozenset({"1", "true", "yes", "on"})
 _FALSE_LITERALS = frozenset({"0", "false", "no", "off"})
 
@@ -357,6 +360,36 @@ def default_autotuner_fn(
     return cache_cls(autotuner_factory(), autotuner_factory=autotuner_factory)
 
 
+# The autotuner functions besides default_autotuner_fn that run its search
+# (register_default_search), compared by identity: an autotuner_fn need not
+# be hashable.
+_default_searches: list[AutotunerFunction] = []
+
+
+def register_default_search(autotuner_fn: _F) -> _F:
+    """Count ``autotuner_fn`` as ``default_autotuner_fn`` where a choice
+    depends on the search being the default one (``runs_default_search``):
+    for a function that runs that search elsewhere, as
+    ``helion.inductor.tuner.autotuner_fn`` does in another process. Returns
+    ``autotuner_fn``, for use as a decorator."""
+    if not runs_default_search(autotuner_fn):
+        _default_searches.append(autotuner_fn)
+    return autotuner_fn
+
+
+def runs_default_search(autotuner_fn: AutotunerFunction) -> bool:
+    """Whether ``autotuner_fn`` runs ``default_autotuner_fn``'s search: it is
+    that function or a registered one (``register_default_search``). Choices
+    made for the default search hold for such a function too: the CuTe
+    structural policy (``select_structural_policy``), the AOT bundle's search
+    surface, timing behind a benchmark prelude (helion.inductor's
+    ``kernel_sequence``). Any other function may not search the way they
+    assume."""
+    return autotuner_fn is default_autotuner_fn or any(
+        autotuner_fn is registered for registered in _default_searches
+    )
+
+
 def _get_autotune_random_seed() -> int:
     if (seed := _env_get_optional_int("HELION_AUTOTUNE_RANDOM_SEED")) is not None:
         return seed
@@ -371,16 +404,34 @@ def _get_ref_mode() -> RefMode:
     return RefMode.EAGER if interpret else RefMode.OFF
 
 
+def default_dot_precision(
+    backend: str, device: torch.device | int | None = None
+) -> DotPrecision:
+    """Return the static default ``dot_precision`` for ``backend`` on ``device``
+    (or the current host device), ignoring environment variable overrides."""
+    if backend == "pallas":
+        return "default"
+    if is_hip():
+        tf32_ok = (
+            supports_tf32_precision_on_amd()
+            if device is None
+            else supports_tf32_precision_on_amd(device)
+        )
+        return "tf32" if tf32_ok else "ieee"
+    return "tf32"
+
+
 def _get_dot_precision() -> DotPrecision:
     """
     Gets the dot precision setting from the TRITON_F32_DEFAULT environment variable.
     Defaults to 'tf32', 'ieee' if rocm and not CDNA.
     For Pallas, gets the precision setting from the JAX_DEFAULT_MATMUL_PRECISION environment variable, defaulting to 'default'.
     """
-    if _get_backend() == "pallas":
+    backend = _get_backend()
+    if backend == "pallas":
         return _env_get_literal(
             "JAX_DEFAULT_MATMUL_PRECISION",
-            cast("DotPrecision", "default"),
+            default_dot_precision(backend),
             mapping={
                 "default": "default",
                 "high": "high",
@@ -391,14 +442,9 @@ def _get_dot_precision() -> DotPrecision:
             },
         )
 
-    if is_hip():
-        default_precision = "tf32" if supports_tf32_precision_on_amd() else "ieee"
-    else:
-        default_precision = "tf32"
-
     return _env_get_literal(
         "TRITON_F32_DEFAULT",
-        cast("DotPrecision", default_precision),
+        default_dot_precision(backend),
         mapping={k: k for k in get_args(DotPrecision)},
     )
 
@@ -438,6 +484,9 @@ class _Settings:
     cute_rng_stream: Literal["auto", "word0", "philox4"] = "word0"
     fast_math: bool = dataclasses.field(
         default_factory=functools.partial(_env_get_bool, "HELION_FAST_MATH", False)
+    )
+    fp_contraction: bool = dataclasses.field(
+        default_factory=functools.partial(_env_get_bool, "HELION_FP_CONTRACTION", True)
     )
     split_k_reduction: SplitKReduction = dataclasses.field(
         default_factory=functools.partial(
@@ -654,6 +703,14 @@ class _Settings:
             _env_get_bool, "HELION_AUTOTUNE_L2_FLUSH_SWEEP", False
         )
     )
+    autotune_prelude_regime: PreludeRegime = dataclasses.field(
+        default_factory=functools.partial(
+            _env_get_literal,
+            "HELION_AUTOTUNE_PRELUDE_REGIME",
+            cast("PreludeRegime", "flush"),
+            mapping={k: k for k in get_args(PreludeRegime)},
+        )
+    )
     autotune_best_available_max_configs: int = dataclasses.field(
         default_factory=functools.partial(
             _env_get_int, "HELION_BEST_AVAILABLE_MAX_CONFIGS", 20
@@ -726,6 +783,11 @@ class _Settings:
             _env_get_bool, "HELION_CUTE_EXACT_DIVISION", False
         )
     )
+    cute_ptxas_opt_level: int | None = dataclasses.field(
+        default_factory=functools.partial(
+            _env_get_optional_int, "HELION_CUTE_PTXAS_OPT_LEVEL"
+        )
+    )
     cute_promote_half_atomic_outputs: bool = dataclasses.field(
         default_factory=functools.partial(
             _env_get_bool, "HELION_CUTE_PROMOTE_HALF_ATOMIC_OUTPUTS", False
@@ -762,6 +824,7 @@ class Settings(_Settings):
     # Not a dataclass field: public serialization, equality and existing cache
     # fingerprints continue to contain only the effective setting values.
     _cute_structural_origins: CuteStructuralOrigins
+    _host_default_dot_precision: DotPrecision
 
     __slots__ = {
         "backend": (
@@ -799,6 +862,22 @@ class Settings(_Settings):
             "flash-attention polynomial exp2 packets, and Inductor-level). "
             "May reduce numerical precision and change NaN/Inf behavior. "
             "Set HELION_FAST_MATH=1 to enable."
+        ),
+        "fp_contraction": (
+            "If True (the default), the backend compilers may contract a "
+            "floating-point multiply and the add or subtract that reads it into "
+            "one fused multiply-add (FMA), rounding once where the source rounds "
+            "twice. If False, every product and every sum the kernel writes "
+            "separately is rounded on its own: Triton compiles the kernel with "
+            "enable_fp_fusion=False and CuTe with libNVVM's -fma=0, and CuTe's "
+            "own FMA-forming rewrites skip it (its attention templates keep the "
+            "FMAs they write). An FMA the program asks for "
+            "(torch.addcmul, which Inductor lowers to one on CUDA and XPU; Metal "
+            "rounds its product) and the internal steps of math functions (exp, "
+            "erf, IEEE division) stay fused. Metal compiles the kernel under "
+            "#pragma clang fp contract(off) and its own FMA fusion skips it. "
+            "Triton, Gluon, CuTe and Metal only: other backends raise for "
+            "False. Set HELION_FP_CONTRACTION=0 to disable contraction."
         ),
         "split_k_reduction": (
             "The split-K reductions the compiler may introduce into a dot's K loop: "
@@ -884,8 +963,9 @@ class Settings(_Settings):
             "reference config is past it, the search stops with InvalidConfig "
             "where that config is the baseline (raise the timeout if the kernel's "
             "compile needs longer), and keeps the execution default's output "
-            "unchecked where the reference only checks a promoted default. A CuTe "
-            "render worker past it is given "
+            "unchecked where the reference only checks a promoted default. A "
+            "render worker (CuTe, Triton) that is still running this long after "
+            "its start, when the autotuner comes to its config, is given "
             "up and its config rendered in-process instead (never failed for the "
             "timeout alone). Also the benchmark worker's deadline for a candidate's "
             "compile and first call (the backend JIT; never below "
@@ -927,15 +1007,30 @@ class Settings(_Settings):
             "between configs. CuTe generates each candidate's code in forked "
             "workers ahead of its turn in 'fork' mode (its only mode; 'spawn' "
             "disables the workers), so the serial part per config is the "
-            "module load, the DSL JIT at first call and the timing."
+            "module load, the DSL JIT at first call and the timing. Triton "
+            "generates a batch's code in the same workers in 'fork' mode, "
+            "ahead of the precompiles, for kernels on NVIDIA GPUs (not ROCm "
+            "or XPU, nor the Gluon and TileIR backends, nor a backend derived "
+            "from Triton's through helion.backend_api); otherwise, and with "
+            "'spawn', it is generated serially. A single worker "
+            "(autotune_precompile_jobs=1, or one CPU per autotuning process) "
+            "renders nothing concurrently, so Triton then generates the code "
+            "serially; CuTe keeps its one worker."
         ),
         "autotune_precompile_jobs": (
             "Maximum concurrent Triton precompile processes, default to cpu "
-            "count. Also the number of CuTe render workers alive at once, "
-            "which default to the CPUs this process may run on, divided by "
+            "count. Also the number of render workers (CuTe, Triton) alive at "
+            "once, which default to the CPUs this process may run on, divided by "
             "the autotuning processes of the host (LOCAL_WORLD_SIZE or the "
-            "process group size), capped at 32. Does not affect results or "
-            "the autotune cache key."
+            "process group size), capped at 32; with 1 Triton has no render "
+            "workers and generates the code serially. Not part of the autotune "
+            "cache key. It can change how far a search with a budget gets "
+            "(autotune_budget_seconds), and on a kernel without static "
+            "shapes the number of render workers can change the code a "
+            "search times (KNOWN_GAPS.md, "
+            "to-code-specializes-sizes-for-later-configs). A render worker "
+            "that does not exit within a bounded wait after it was killed is "
+            "given up with a warning and no longer counts."
         ),
         "autotune_random_seed": "Seed used for autotuner random number generation. Defaults to HELION_AUTOTUNE_RANDOM_SEED or a time-based seed.",
         "autotune_best_of_k": (
@@ -1001,10 +1096,13 @@ class Settings(_Settings):
             "based on a quantile of initial compile times (with a lower bound). Lower bound and quantile "
             "are set by the effort profile. Set HELION_AUTOTUNE_ADAPTIVE_TIMEOUT=0 to disable. "
             "Applies only to a Triton-style precompile pool: CuTe render workers keep "
-            "the configured autotune_compile_timeout (a worker past it is rendered "
-            "in-process), and a timeout fitted on one shape's render times would be "
-            "shared by every shape of the kernel. The benchmark worker's compile "
-            "deadline follows the lowered setting."
+            "the configured autotune_compile_timeout (the config of a worker still "
+            "running past it is rendered in-process), and a timeout fitted on one "
+            "shape's render times would be shared by every shape of the kernel. "
+            "Triton's render workers follow the lowered setting like its "
+            "precompiles; the config of one still running past it is rendered "
+            "in-process, never failed. The benchmark worker's compile deadline "
+            "follows the lowered setting."
         ),
         "pallas_collective_id": (
             "Optional Pallas collective namespace override. Distributed kernels "
@@ -1088,6 +1186,15 @@ class Settings(_Settings):
             "HELION_CUTE_EXACT_DIVISION=1 to enable. A quotient that is "
             "truncated or floored is exact either way, and under fast_math an "
             "fp32 division is div.approx.ftz either way."
+        ),
+        "cute_ptxas_opt_level": (
+            "CuTe only. The optimization level ptxas assembles the kernel at "
+            "(0 to 3, its -O option); None (the default) keeps ptxas's own "
+            "default, -O3. Set HELION_CUTE_PTXAS_OPT_LEVEL to apply one to "
+            "every kernel. helion.inductor sets 2 on the kernels that store "
+            "the parts of a complex output: ptxas -O3 of CUDA 13.0 "
+            "miscompiles some configs of such kernels (KNOWN_GAPS.md, "
+            "cute-ptxas-o3-tile-loop-miscompile)."
         ),
         "cute_promote_half_atomic_outputs": (
             "If True, a fresh float16 allocation that the CuTe kernel only "
@@ -1241,6 +1348,23 @@ class Settings(_Settings):
             "Readings leave the sweep out as they leave the flush out. "
             "Default False. Set HELION_AUTOTUNE_L2_FLUSH_SWEEP=1 to enable."
         ),
+        "autotune_prelude_regime": (
+            "How a search timed behind a benchmark prelude (the kernel calls "
+            "before it in a sequence, ``benchmark_prelude.timed_behind``) times "
+            "its candidates. 'flush' (default): every timed call follows an L2 "
+            "flush and the prelude's work, and the reading leaves the work "
+            "out. 'cycle': back-to-back cycles over rotating copies of the "
+            "arguments, without a flush, the regime the kernels run in when "
+            "the sequence repeats: CUDA graphs of cycles of the work alone and "
+            "of the work and the candidate, and the reading is the time the "
+            "candidate adds to a cycle, which counts what it does to the next "
+            "cycle's work (the L2 lines it leaves, the release of a dependent "
+            "launch). Its winners get autotune cache keys of their own. Set "
+            "HELION_AUTOTUNE_PRELUDE_REGIME=cycle to enable. helion.inductor's "
+            "tune_in_sequence uses 'cycle' for kernels timed behind another "
+            "unless HELION_AUTOTUNE_PRELUDE_REGIME is set or "
+            "HELION_BENCHMARK_CUDAGRAPH is off."
+        ),
         "autotune_benchmark_fn": (
             "Custom benchmark function for rebenchmarking during autotuning. "
             "Should have the following signature: "
@@ -1328,6 +1452,7 @@ class Settings(_Settings):
         # pyrefly: ignore [bad-argument-type]
         super().__init__(**settings)
         self._cute_structural_origins = CuteStructuralOrigins(**origins)
+        self._host_default_dot_precision = default_dot_precision(self.backend)
 
         if self.backend == "tileir" and os.environ.get("ENABLE_TILE", "0") != "1":
             raise exc.MissingEnableTile
@@ -1338,6 +1463,13 @@ class Settings(_Settings):
         ):
             raise ValueError(
                 "autotune_benchmark_input_banks must be a positive integer"
+            )
+
+        if self.autotune_prelude_regime not in get_args(PreludeRegime):
+            raise ValueError(
+                "autotune_prelude_regime must be one of "
+                f"{', '.join(get_args(PreludeRegime))}, "
+                f"got {self.autotune_prelude_regime!r}"
             )
 
         if self.split_k_reduction not in get_args(SplitKReduction):
@@ -1388,6 +1520,11 @@ class Settings(_Settings):
                 "autotune_fp8_accuracy must be 'ulp' or 'bitwise', "
                 f"got {self.autotune_fp8_accuracy!r}"
             )
+        level = self.cute_ptxas_opt_level
+        if level is not None and (type(level) is not int or not 0 <= level <= 3):
+            raise ValueError(
+                f"cute_ptxas_opt_level must be None or 0 to 3, got {level!r}"
+            )
 
         self._check_ref_eager_mode_before_print_output_code()
 
@@ -1419,6 +1556,8 @@ class Settings(_Settings):
             self._cute_structural_origins = CuteStructuralOrigins().with_explicit(
                 *CUTE_STRUCTURAL_SETTINGS
             )
+        if "_host_default_dot_precision" not in self.__dict__:
+            self._host_default_dot_precision = default_dot_precision(self.backend)
 
     def copy(self, **overrides: object) -> Settings:
         """Copy values and origins, marking supplied structural overrides explicit.
@@ -1432,6 +1571,8 @@ class Settings(_Settings):
         result._cute_structural_origins = self._cute_structural_origins.with_explicit(
             *(name for name in CUTE_STRUCTURAL_SETTINGS if name in overrides)
         )
+        if "backend" not in overrides:
+            result._host_default_dot_precision = self._host_default_dot_precision
         return result
 
     @property

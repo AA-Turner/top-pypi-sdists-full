@@ -1,0 +1,653 @@
+//! Tests for [`super`] (soldr#4030).
+
+use super::*;
+
+#[test]
+fn standalone_closure_fingerprint_ignores_source_but_tracks_dependency_inputs() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = temp.path();
+    let library = root.join("one");
+    std::fs::create_dir_all(library.join("src")).unwrap();
+    let manifest = library.join(KEY_FILES[0]);
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"one\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        manifest.with_extension("lock"),
+        "version = 3\n[[package]]\nname = \"one\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let libraries = vec![library.clone()];
+    let before = closure_fingerprint(root, &libraries).unwrap();
+    std::fs::write(library.join("src/lib.rs"), "// changed\n").unwrap();
+    assert_eq!(Some(before.clone()), closure_fingerprint(root, &libraries));
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"one\"\nversion = \"0.2.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    assert_ne!(Some(before), closure_fingerprint(root, &libraries));
+    std::fs::create_dir_all(root.join(".cargo")).unwrap();
+    std::fs::write(
+        root.join(".cargo/config.toml"),
+        "include = ['extra.toml']\n",
+    )
+    .unwrap();
+    assert_eq!(None, closure_fingerprint(root, &libraries));
+}
+
+fn package(root: &Path, name: &str, version: &str, dependencies: &str) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), format!(
+        "[package]\nname = {name:?}\nversion = {version:?}\nedition = \"2021\"\n[dependencies]\n{dependencies}\n"
+    )).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "// fixture\n").unwrap();
+}
+
+fn workspace(root: &Path) {
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::write(root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"dylints/one\", \"lint-dep\", \"other\", \"leaf\"]\nresolver = \"2\"\n[workspace.metadata.dylint]\nlibraries = [{ path = \"dylints/*\" }]\n"
+    ).unwrap();
+    package(
+        &root.join("dylints/one"),
+        "one",
+        "0.1.0",
+        "lint-dep = { path = \"../../lint-dep\" }",
+    );
+    package(&root.join("lint-dep"), "lint-dep", "0.1.0", "");
+    package(
+        &root.join("other"),
+        "other",
+        "0.1.0",
+        "leaf = { path = \"../leaf\" }",
+    );
+    package(&root.join("leaf"), "leaf", "0.1.0", "");
+}
+
+#[test]
+fn two_worktrees_with_the_same_lints_share_one_store_dir() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let (a, b) = (tmp.path().join("wt a"), tmp.path().join("wt b"));
+    workspace(&a);
+    workspace(&b);
+    let store = tmp.path().join("store");
+    let dir_a = store_dir(&store, &a, "nightly-2026-08-15").unwrap();
+    assert_eq!(
+        Some(dir_a.clone()),
+        store_dir(&store, &b, "nightly-2026-08-15")
+    );
+    assert!(dir_a.starts_with(&store));
+
+    // A lint source edit rebuilds in place; it is not a new store entry.
+    std::fs::write(b.join("dylints/one/src/lib.rs"), "// v2\n").unwrap();
+    assert_eq!(
+        Some(dir_a.clone()),
+        store_dir(&store, &b, "nightly-2026-08-15")
+    );
+    // A dependency or toolchain change is.
+    assert_ne!(
+        Some(dir_a.clone()),
+        store_dir(&store, &b, "nightly-2026-09-01")
+    );
+    // v2 replaces raw lockfile bytes with resolved dependency identities.
+    package(&b.join("lint-dep"), "lint-dep", "0.2.0", "");
+    assert_ne!(Some(dir_a), store_dir(&store, &b, "nightly-2026-08-15"));
+}
+
+#[test]
+fn no_declared_libraries_means_no_store() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+    assert_eq!(
+        None,
+        store_dir(&tmp.path().join("s"), tmp.path(), "nightly-2026-08-15")
+    );
+}
+
+#[test]
+fn an_existing_per_worktree_build_moves_into_an_empty_store() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let target = tmp.path().join("target");
+    let local = target.join("dylint/libraries/tc/release");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("libone.so"), "built").unwrap();
+    let store = tmp.path().join("store/tc-key");
+
+    if link_libraries_dir(&target, &store).is_err() {
+        return; // host cannot create directory links (unprivileged Windows)
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(store.join("tc/release/libone.so")).unwrap(),
+        "built"
+    );
+    let link = target.join("dylint/libraries");
+    assert!(crate::platform::fs::links::is_link_or_reparse(
+        &std::fs::symlink_metadata(&link).unwrap()
+    ));
+    assert!(link.join("tc/release/libone.so").is_file());
+    // Idempotent.
+    link_libraries_dir(&target, &store).unwrap();
+}
+
+#[test]
+fn a_redundant_copy_is_dropped_when_the_store_is_populated() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = tmp.path().join("store/tc-key");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("shared"), "x").unwrap();
+    let target = tmp.path().join("target");
+    std::fs::create_dir_all(target.join("dylint/libraries/dup")).unwrap();
+
+    if link_libraries_dir(&target, &store).is_err() {
+        return;
+    }
+
+    let link = target.join("dylint/libraries");
+    assert!(link.join("shared").is_file());
+    assert!(!store.join("dup").exists());
+}
+
+#[test]
+fn unrelated_leaf_lockfile_change_keeps_key() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().join("workspace");
+    workspace(&root);
+    let store = tmp.path().join("store");
+    let before = store_dir(&store, &root, "nightly").unwrap();
+    let lock = std::fs::read(root.join("Cargo.lock")).unwrap();
+    package(&root.join("leaf"), "leaf", "0.2.0", "");
+    assert_eq!(Some(before), store_dir(&store, &root, "nightly"));
+    assert_ne!(lock, std::fs::read(root.join("Cargo.lock")).unwrap());
+}
+
+#[test]
+fn transitive_lint_dependency_change_changes_key() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().join("workspace");
+    workspace(&root);
+    let store = tmp.path().join("store");
+    let before = store_dir(&store, &root, "nightly").unwrap();
+    package(&root.join("lint-dep"), "lint-dep", "0.2.0", "");
+    assert_ne!(Some(before), store_dir(&store, &root, "nightly"));
+}
+
+#[test]
+fn target_aware_sharing_links_host_and_each_triple() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().join("workspace");
+    workspace(&root);
+    let paths = crate::core::SoldrPaths::with_root(tmp.path().join("soldr"));
+    let target = root.join("target");
+    let args = [
+        "dylint",
+        "--",
+        "--target",
+        "aarch64-unknown-linux-gnu",
+        "--target=x86_64-unknown-linux-musl",
+    ]
+    .map(str::to_string);
+    share_library_build(&paths, &root, Some(&target), "nightly", &args);
+    let store = paths.root.join("dylint/libraries").canonicalize().unwrap();
+    let host_store = store_dir(&store, &root, "nightly").unwrap();
+    assert_eq!(
+        target.join("dylint/libraries").canonicalize().unwrap(),
+        host_store
+    );
+    // Dylint lint libraries are host-native compiler plugins, so cross-target
+    // link directories all share the single host-triple library store
+    // (soldr#4519 P0.0 S3).
+    for triple in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl"] {
+        assert_eq!(
+            target
+                .join(triple)
+                .join("dylint/libraries")
+                .canonicalize()
+                .unwrap(),
+            host_store
+        );
+    }
+}
+
+#[test]
+fn closure_fingerprint_ignores_target_specific_env_vars() {
+    let _guard = crate::TEST_PROCESS_ENV_LOCK.lock();
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path();
+    let library = root.join("one");
+    std::fs::create_dir_all(library.join("src")).unwrap();
+    let manifest = library.join(KEY_FILES[0]);
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"one\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        manifest.with_extension("lock"),
+        "version = 3\n[[package]]\nname = \"one\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let libraries = vec![library];
+    let before = closure_fingerprint(root, &libraries).expect("fingerprint");
+
+    let _linker =
+        crate::EnvVarGuard::set("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER", "/bin/ld");
+    let _rustflags =
+        crate::EnvVarGuard::set("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
+    let _target = crate::EnvVarGuard::set("CARGO_BUILD_TARGET", "aarch64-unknown-linux-gnu");
+    let after = closure_fingerprint(root, &libraries).expect("fingerprint");
+
+    assert_eq!(before, after);
+}
+
+#[test]
+fn config_targets_are_used_unless_cli_overrides_them() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    std::fs::create_dir_all(tmp.path().join(".cargo")).unwrap();
+    std::fs::write(
+        tmp.path().join(".cargo/config.toml"),
+        "[build]\ntarget = [\"aarch64-unknown-linux-gnu\", \"x86_64-unknown-linux-musl\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        invocation_targets(tmp.path(), &[]).unwrap(),
+        ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
+    );
+    assert_eq!(
+        invocation_targets(tmp.path(), &["--target=wasm32-unknown-unknown".into()]).unwrap(),
+        ["wasm32-unknown-unknown"]
+    );
+}
+
+#[test]
+fn gc_keeps_newest_and_protects_live_links() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    for index in 0..6 {
+        let key = root.join(format!("key-{index}"));
+        let target = tmp.path().join(format!("target-{index}"));
+        link_libraries_dir(&target, &key).unwrap();
+        gc::register_link(&target, &key).unwrap();
+        kernal_api::fs::set_file_mtime(
+            &key.join(".last-used"),
+            kernal_api::fs::FileTime::from_unix_time(100 + index, 0),
+        )
+        .unwrap();
+        if index != 0 {
+            crate::platform::fs::links::remove(&target.join("dylint/libraries")).unwrap();
+        }
+    }
+    let preview = gc::prune(&root, 2, true).unwrap().unwrap();
+    assert_eq!(preview.len(), 3);
+    assert!(preview.iter().all(|p| p.exists()));
+    assert_eq!(gc::prune(&root, 2, false).unwrap().unwrap(), preview);
+    for index in [0, 4, 5] {
+        assert!(root.join(format!("key-{index}")).exists());
+    }
+    assert!(tmp.path().join("target-0/dylint/libraries").is_dir());
+    assert_eq!(gc::run(&["gc".into(), "--help".into()]).unwrap(), 0);
+}
+
+#[test]
+fn standalone_lint_workspace_is_resolved() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().join("workspace");
+    workspace(&root);
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = [\"other\", \"leaf\"]\nexclude = [\"dylints/one\", \"lint-dep\"]\n[workspace.metadata.dylint]\nlibraries = [{ path = \"dylints/*\" }]\n").unwrap();
+    let manifest = root.join("dylints/one/Cargo.toml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[workspace]\n");
+    std::fs::write(manifest, text).unwrap();
+    assert!(store_dir(&tmp.path().join("store"), &root, "nightly").is_some());
+}
+
+#[test]
+fn gc_reclaims_retargeted_and_deleted_targets_but_preserves_legacy_entries() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    let target = tmp.path().join("target");
+    for name in ["old", "new"] {
+        let key = root.join(name);
+        link_libraries_dir(&target, &key).unwrap();
+        gc::register_link(&target, &key).unwrap();
+        // Older than the recent-use grace, which would otherwise keep it.
+        kernal_api::fs::set_file_mtime(
+            &key.join(".last-used"),
+            kernal_api::fs::FileTime::from_unix_time(100, 0),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(root.join("legacy")).unwrap();
+    assert_eq!(
+        gc::prune(&root, 0, false).unwrap().unwrap(),
+        [root.join("old")]
+    );
+    assert!(root.join("new").is_dir());
+    crate::platform::fs::links::remove(&target.join("dylint/libraries")).unwrap();
+    assert_eq!(
+        gc::prune(&root, 0, false).unwrap().unwrap(),
+        [root.join("new")]
+    );
+    assert!(root.join("legacy").is_dir());
+}
+
+/// A worker whose checkout roots a subtree, or who exports the repo into a
+/// different directory layout, still has the same lint libraries at a
+/// different depth. The store key must ignore that leading path: the build
+/// tree depends on the dependency graph, not on where the checkout sits.
+#[test]
+fn a_subtree_checkout_at_a_different_depth_shares_the_same_store_dir() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let flat = tmp.path().join("flat");
+    workspace(&flat);
+
+    // The same workspace rooted one level deeper: every member path gains a
+    // "sub/" prefix and the declared library glob moves with it.
+    let nested = tmp.path().join("subtree/repo");
+    std::fs::create_dir_all(&nested).unwrap();
+    workspace(&nested.join("sub"));
+    std::fs::write(
+        nested.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"sub/dylints/one\", \"sub/lint-dep\", \"sub/other\", \"sub/leaf\"]\nresolver = \"2\"\n[workspace.metadata.dylint]\nlibraries = [{ path = \"sub/dylints/*\" }]\n",
+    )
+    .unwrap();
+
+    let store = tmp.path().join("store");
+    assert_eq!(
+        store_dir(&store, &flat, "nightly-2026-08-15"),
+        store_dir(&store, &nested, "nightly-2026-08-15"),
+        "the same lint set at a different checkout depth must reuse one build tree"
+    );
+}
+
+/// soldr#4318: holding one key's lock never blocks linking a different key.
+#[test]
+fn per_key_lock_lets_different_keys_proceed() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    let held = gc::lock_key(&root.join("key-a")).unwrap();
+    let begun = std::time::Instant::now();
+    let other = root.join("key-b");
+    let _lock = gc::lock_key(&other).unwrap();
+    let target = tmp.path().join("target-b");
+    link_libraries_dir(&target, &other).unwrap();
+    gc::register_link(&target, &other).unwrap();
+    assert!(begun.elapsed() < std::time::Duration::from_secs(5));
+    drop(held);
+}
+
+/// soldr#4318: contention on the same key waits for the holder instead of
+/// erroring (which used to trigger the full local rebuild fallback).
+#[test]
+fn same_key_contention_waits_instead_of_failing() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    let key = root.join("key-a");
+    let held = gc::lock_key(&key).unwrap();
+    let waiter_key = key.clone();
+    let waiter = std::thread::spawn(move || {
+        let begun = std::time::Instant::now();
+        gc::lock_key(&waiter_key).map(|_| begun.elapsed())
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!waiter.is_finished(), "same-key linker must wait");
+    drop(held);
+    let waited = waiter
+        .join()
+        .unwrap()
+        .expect("waiter acquires after release");
+    assert!(waited >= std::time::Duration::from_millis(250));
+}
+
+/// soldr#4318: prune skips when the store-wide lock is busy, and never
+/// deletes a key whose lock a linker holds.
+#[test]
+fn prune_skips_when_busy_and_spares_keys_being_linked() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    let target = tmp.path().join("target");
+    let key = root.join("key-a");
+    link_libraries_dir(&target, &key).unwrap();
+    gc::register_link(&target, &key).unwrap();
+    kernal_api::fs::set_file_mtime(
+        &key.join(".last-used"),
+        kernal_api::fs::FileTime::from_unix_time(100, 0),
+    )
+    .unwrap();
+    crate::platform::fs::links::remove(&target.join("dylint/libraries")).unwrap();
+
+    let store_lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".lock"))
+        .unwrap();
+    kernal_api::fs_try_lock_exclusive(&store_lock).unwrap();
+    let begun = std::time::Instant::now();
+    assert_eq!(gc::prune(&root, 0, false).unwrap(), None);
+    assert!(begun.elapsed() < std::time::Duration::from_secs(5));
+    drop(store_lock);
+
+    let key_lock = gc::lock_key(&key).unwrap();
+    assert_eq!(gc::prune(&root, 0, false).unwrap(), Some(Vec::new()));
+    assert!(key.is_dir(), "a key being linked must survive prune");
+    drop(key_lock);
+    assert_eq!(gc::prune(&root, 0, false).unwrap(), Some(vec![key.clone()]));
+    assert!(!key.exists());
+}
+
+/// soldr#4488: the normal Soldr Dylint entry point (`share_library_build`
+/// without `--no-build`) retains its per-key lock across the full build,
+/// post-build copy, and load lifecycle so a second contender on the same key
+/// waits until release while an unrelated key proceeds immediately.
+#[test]
+fn share_library_build_holds_per_key_lease_for_publication_and_loading() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root_a = tmp.path().join("ws-a");
+    let root_b = tmp.path().join("ws-b");
+    let root_other = tmp.path().join("ws-other");
+    workspace(&root_a);
+    workspace(&root_b);
+    workspace(&root_other);
+    package(&root_other.join("lint-dep"), "lint-dep", "0.2.0", "");
+
+    let paths = crate::core::SoldrPaths::with_root(tmp.path().join("soldr"));
+    let target_a = tmp.path().join("target-a");
+    let target_b = tmp.path().join("target-b");
+    let target_other = tmp.path().join("target-other");
+    let args = vec!["dylint".to_string(), "--all".to_string()];
+
+    let Some(lease_a) = share_library_build(&paths, &root_a, Some(&target_a), "nightly", &args)
+    else {
+        return; // host cannot create directory links (unprivileged Windows)
+    };
+    let store_a = lease_a.store().to_path_buf();
+
+    // Unrelated key proceeds without blocking on `lease_a`.
+    let started_other = std::time::Instant::now();
+    let lease_other =
+        share_library_build(&paths, &root_other, Some(&target_other), "nightly", &args)
+            .expect("unrelated key acquires independently");
+    assert_ne!(lease_other.store(), store_a.as_path());
+    assert!(started_other.elapsed() < std::time::Duration::from_secs(5));
+    drop(lease_other);
+
+    // Same-key contender waits until `lease_a` drops.
+    let paths_b = crate::core::SoldrPaths::with_root(tmp.path().join("soldr"));
+    let args_b = args.clone();
+    let waiter = std::thread::spawn(move || {
+        let begun = std::time::Instant::now();
+        let lease_b = share_library_build(&paths_b, &root_b, Some(&target_b), "nightly", &args_b)
+            .expect("second contender acquires after release");
+        assert_eq!(lease_b.store(), store_a.as_path());
+        begun.elapsed()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    assert!(
+        !waiter.is_finished(),
+        "same-key Dylint invocation must wait while another holds the publication/load lease"
+    );
+    drop(lease_a);
+    let waited = waiter.join().unwrap();
+    assert!(waited >= std::time::Duration::from_millis(200));
+}
+
+/// soldr#4488: `--no-build` Dylint runs only load libraries and therefore hold
+/// a shared per-key lease: two readers run concurrently while a publisher or
+/// `gc::prune` is still excluded until readers finish.
+#[test]
+fn no_build_dylint_runs_share_per_key_reader_lease() {
+    assert!(dylint_args_skip_library_build(&[
+        "dylint".into(),
+        "--no-build".into(),
+        "--".into(),
+        "--workspace".into(),
+    ]));
+    assert!(!dylint_args_skip_library_build(&[
+        "dylint".into(),
+        "--all".into(),
+        "--".into(),
+        "--no-build".into(),
+    ]));
+
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root_a = tmp.path().join("ws-a");
+    let root_b = tmp.path().join("ws-b");
+    workspace(&root_a);
+    workspace(&root_b);
+    let paths = crate::core::SoldrPaths::with_root(tmp.path().join("soldr"));
+    let target_a = tmp.path().join("target-a");
+    let target_b = tmp.path().join("target-b");
+    let args = vec![
+        "dylint".to_string(),
+        "--all".to_string(),
+        "--no-build".to_string(),
+    ];
+
+    let Some(lease_a) = share_library_build(&paths, &root_a, Some(&target_a), "nightly", &args)
+    else {
+        return; // host cannot create directory links
+    };
+    let store = lease_a.store().to_path_buf();
+
+    // A second shared reader on the same key acquires immediately without waiting.
+    let shared_b = gc::lock_key_shared(&store).expect("second reader acquires shared lock");
+    // An exclusive publisher must wait until both readers drop.
+    let store_pub = store.clone();
+    let publisher = std::thread::spawn(move || {
+        let begun = std::time::Instant::now();
+        let _pub_lock = gc::lock_key(&store_pub).expect("publisher acquires after readers");
+        begun.elapsed()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!publisher.is_finished(), "publisher must wait for readers");
+    drop(lease_a);
+    drop(shared_b);
+    let waited = publisher.join().unwrap();
+    assert!(waited >= std::time::Duration::from_millis(150));
+
+    // Confirm second workspace can also acquire a `--no-build` lease cleanly.
+    let lease_b = share_library_build(&paths, &root_b, Some(&target_b), "nightly", &args)
+        .expect("second workspace acquires shared lease");
+    assert_eq!(lease_b.store(), store.as_path());
+}
+
+#[test]
+fn relinking_never_leaves_the_link_path_missing() {
+    // soldr#4400: remove-then-create left `<target>/dylint/libraries` absent,
+    // and a concurrent cargo-dylint failed with ENOENT.
+    if !crate::platform::fs::links::REPLACE_IS_ATOMIC {
+        return;
+    }
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let target = root.join("target");
+    let stores = [root.join("store/a"), root.join("store/b")];
+    link_libraries_dir(&target, &stores[0]).unwrap();
+    let link = target.join("dylint/libraries");
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (link, done) = (link.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut missing = 0usize;
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                if std::fs::symlink_metadata(&link).is_err() {
+                    missing += 1;
+                }
+            }
+            missing
+        })
+    };
+    for round in 0..2000 {
+        link_libraries_dir(&target, &stores[(round + 1) % 2]).unwrap();
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(watcher.join().unwrap(), 0, "link path disappeared");
+    assert_eq!(link.canonicalize().unwrap(), stores[0]);
+}
+
+#[test]
+fn gc_keeps_recently_used_keys_whose_link_moved_away() {
+    // soldr#4400: a run reading key-N keeps reading it after another run
+    // relinks the shared target dir, so no backlink protects it any more.
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("store");
+    let now = kernal_api::fs::FileTime::now().unix_seconds();
+    for (index, used) in [(0, 100), (1, now - 2), (2, now - 1)] {
+        let key = root.join(format!("key-{index}"));
+        let target = tmp.path().join(format!("target-{index}"));
+        link_libraries_dir(&target, &key).unwrap();
+        gc::register_link(&target, &key).unwrap();
+        kernal_api::fs::set_file_mtime(
+            &key.join(".last-used"),
+            kernal_api::fs::FileTime::from_unix_time(used, 0),
+        )
+        .unwrap();
+        crate::platform::fs::links::remove(&target.join("dylint/libraries")).unwrap();
+    }
+    assert_eq!(
+        gc::prune(&root, 0, false).unwrap().unwrap(),
+        [root.join("key-0")]
+    );
+    assert!(root.join("key-1").is_dir() && root.join("key-2").is_dir());
+}
+
+#[test]
+fn closure_cache_is_shared_through_the_store_root_not_the_target_dir() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let root = temp.path().join("ws");
+    let library = root.join("dylints/one");
+    std::fs::create_dir_all(library.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = []\nexclude = [\"dylints/one\"]\n[workspace.metadata.dylint]\nlibraries = [{ path = \"dylints/*\" }]\n",
+    )
+    .unwrap();
+    let manifest = library.join(KEY_FILES[0]);
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"one\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        manifest.with_extension("lock"),
+        "version = 3\n[[package]]\nname = \"one\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let libraries = crate::dylint_libraries::library_directories(&root).unwrap();
+    let fingerprint = closure_fingerprint(&root, &libraries).expect("fingerprint");
+    let store_root = temp.path().join("store");
+    let cache_dir = store_root.join(CLOSURE_CACHE_DIR);
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    // A sentinel closure proves the hit path never ran `cargo metadata`.
+    std::fs::write(
+        cache_dir.join(format!("{fingerprint}.json")),
+        serde_json::json!({"fingerprint": fingerprint, "closure": "sentinel"}).to_string(),
+    )
+    .unwrap();
+    let inputs = StoreInputs::resolve_cached(&root, &store_root).expect("inputs");
+    assert_eq!(inputs.closure, "sentinel");
+}

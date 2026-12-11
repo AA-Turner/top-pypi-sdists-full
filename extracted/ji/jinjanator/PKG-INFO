@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jinjanator
-Version: 26.3.0
+Version: 26.4.0
 Summary: Command-line interface to Jinja2 for templating in shell scripts.
 Project-URL: Bug Tracker, https://github.com/kpfleming/jinjanator/issues
 Project-URL: Homepage, https://github.com/kpfleming/jinjanator
@@ -565,11 +565,10 @@ def extra_tests():
 ```
 
 ## Release Information
-### Changes
+### Fixes
 
-- Version and plugin information is now printed only when `--version` is requested,
-  instead of before each template render. The `--quiet` flag remains accepted.
-  [[#64](https://github.com/kpfleming/jinjanator/issues/64)](https://github.com/kpfleming/jinjanator/issues/64)
+- Read the data file and write the output file (`-o`) as UTF-8, like the template, instead of in the locale encoding, which broke non-ASCII text on Windows.
+  
 
 ---
 

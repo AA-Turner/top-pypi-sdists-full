@@ -220,6 +220,98 @@ class MonitorServiceTests(TestCase):
         self.assertFalse(result)
         mock_sleep.assert_not_called()
 
+    def _run_and_status_responses(self, *statuses: dict) -> list[Box]:
+        return [
+            Box(
+                {
+                    "run_monitor": {
+                        "success": True,
+                        "manual_monitor_execution_uuid": "exec-uuid-123",
+                    }
+                }
+            ),
+            *(Box({"get_manual_monitor_execution_status": status}) for status in statuses),
+        ]
+
+    @patch("pycarlo.features.monitor.service.time.sleep")
+    def test_run_and_poll_raises_when_the_execution_did_not_succeed(self, mock_sleep: Mock) -> None:
+        """A completed run that did not succeed scored nothing, even if it reports a breach."""
+        for status in ("FAILED", "TIMEOUT"):
+            for breached in (False, True):
+                with self.subTest(status=status, breached=breached):
+                    self._mock_client.side_effect = self._run_and_status_responses(
+                        {"status": status, "breached": breached, "completed": True}
+                    )
+
+                    with self.assertRaisesRegex(ValueError, f"exec-uuid-123.*{status}"):
+                        self._service.run_and_poll(
+                            monitor_uuid="monitor-uuid-456",
+                            poll_interval_seconds=1,
+                        )
+
+                    mock_sleep.assert_not_called()
+
+    @patch("pycarlo.features.monitor.service.time.sleep")
+    def test_run_and_poll_raises_at_once_when_the_execution_was_cancelled(
+        self, mock_sleep: Mock
+    ) -> None:
+        """The backend reports a cancelled run as not completed, so it must not be polled."""
+        for completed in (False, True):
+            with self.subTest(completed=completed):
+                self._mock_client.side_effect = self._run_and_status_responses(
+                    {"status": "CANCELLED", "breached": None, "completed": completed}
+                )
+
+                with self.assertRaisesRegex(ValueError, "exec-uuid-123.*CANCELLED"):
+                    self._service.run_and_poll(
+                        monitor_uuid="monitor-uuid-456",
+                        poll_interval_seconds=1,
+                    )
+
+                mock_sleep.assert_not_called()
+
+    @patch("pycarlo.features.monitor.service.time.sleep")
+    def test_run_and_poll_waits_for_the_breach_result_of_a_successful_run(
+        self, mock_sleep: Mock
+    ) -> None:
+        """A successful run with no breach result yet is polled until the result arrives."""
+        for breached in (False, True):
+            with self.subTest(breached=breached):
+                mock_sleep.reset_mock()
+                self._mock_client.side_effect = self._run_and_status_responses(
+                    {"status": "SUCCESS", "breached": None, "completed": True},
+                    {"status": "SUCCESS", "breached": breached, "completed": True},
+                )
+
+                result = self._service.run_and_poll(
+                    monitor_uuid="monitor-uuid-456",
+                    poll_interval_seconds=1,
+                )
+
+                self.assertIs(result, breached)
+                mock_sleep.assert_called_once_with(1)
+
+    @patch("pycarlo.features.monitor.service.time.sleep")
+    @patch("pycarlo.features.monitor.service.time.time")
+    def test_run_and_poll_times_out_when_a_successful_run_never_gets_a_breach_result(
+        self, mock_time: Mock, mock_sleep: Mock
+    ) -> None:
+        """A successful run whose breach result never arrives is not a pass."""
+        mock_time.side_effect = [0, 0, 700]  # Start, check, timeout exceeded
+        self._mock_client.side_effect = self._run_and_status_responses(
+            {"status": "SUCCESS", "breached": None, "completed": True}
+        )
+
+        with self.assertRaisesRegex(TimeoutError, "exec-uuid-123.*no breach result") as raised:
+            self._service.run_and_poll(
+                monitor_uuid="monitor-uuid-456",
+                timeout_in_minutes=10,
+            )
+
+        self.assertIn("metric monitor", str(raised.exception))
+
+        mock_sleep.assert_called_once()
+
     @patch("pycarlo.features.monitor.service.time.time")
     def test_run_and_poll_timeout(self, mock_time: Mock) -> None:
         """Test run_and_poll raises TimeoutError on timeout."""
@@ -245,13 +337,11 @@ class MonitorServiceTests(TestCase):
             ),
         ]
 
-        with self.assertRaises(TimeoutError) as context:
+        with self.assertRaisesRegex(TimeoutError, "exec-uuid-123 timed out after 10 minutes"):
             self._service.run_and_poll(
                 monitor_uuid="monitor-uuid-456",
                 timeout_in_minutes=10,
             )
-
-        self.assertIn("timed out", str(context.exception))
 
     def test_get_agent_monitor_config_success(self) -> None:
         """Test get_agent_monitor_config returns AgentMonitorConfig with agent span filters."""

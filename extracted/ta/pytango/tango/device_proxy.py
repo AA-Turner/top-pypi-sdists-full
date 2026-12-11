@@ -102,12 +102,16 @@ def get_device_proxy(*args, green_mode=None, executor=None, threadpool=None, asy
                       green_mode (check :func:`~tango.get_green_mode` and
                       :func:`~tango.set_green_mode`)
     :type green_mode: :py:obj:`~tango.GreenMode`
-    :param wait: whether or not to wait for result. If green_mode
-                 Ignored when green_mode is Synchronous (always waits).
+    :param wait: whether or not to wait for the result. Defaults to False if
+                 green_mode is Asyncio, and to True otherwise. If green_mode is
+                 Asyncio, True cannot be used inside a running event loop.
+                 If green_mode is Synchronous, it always waits, and False is
+                 not supported.
     :type wait: :py:obj:`bool`
     :param timeout: The number of seconds to wait for the result.
                     If None, then there is no limit on the wait time.
-                    Ignored when green_mode is Synchronous or wait is False.
+                    Ignored when wait is False, except if green_mode is Asyncio.
+                    Not supported if green_mode is Synchronous.
     :type timeout: :py:obj:`float`
 
     :returns:
@@ -122,13 +126,15 @@ def get_device_proxy(*args, green_mode=None, executor=None, threadpool=None, asy
     :throws: :obj:`~tango.DevFailed` if green_mode is Synchronous or wait is True
                 and there is an error creating the device.
              :obj:`concurrent.futures.TimeoutError` if green_mode is Futures,
-                wait is False, timeout is not None and the time to create the device
+                wait is True, timeout is not None and the time to create the device
                 has expired.
-             :obj:`gevent.timeout.Timeout` if green_mode is Gevent, wait is False,
+             :obj:`gevent.timeout.Timeout` if green_mode is Gevent, wait is True,
                 timeout is not None and the time to create the device has expired.
-             :obj:`asyncio.TimeoutError` if green_mode is Asyncio,
-                wait is False, timeout is not None and the time to create the device
-                has expired.
+             :obj:`asyncio.TimeoutError` if green_mode is Asyncio, timeout is not
+                None and the time to create the device has expired. If wait is
+                False, it is raised by awaiting the returned future.
+             :obj:`RuntimeError` if green_mode is Asyncio and wait is True inside
+                a running event loop.
 
     .. versionadded:: 8.1.0
     """
@@ -416,11 +422,43 @@ def __get_command_func(dp, cmd_info, name):
     return f
 
 
+def __build_int_enum(attr_name, names):
+    """Return the IntEnum, or None if Python refuses or silently skips any of the names."""
+    try:
+        # (name, value) pairs keep each name verbatim, whitespace included
+        enum_class = enum.IntEnum(attr_name, [(name, value) for value, name in enumerate(names)])
+    except (ValueError, TypeError):
+        return None
+    # Enum silently skips some special names, e.g. __dunder__, instead of raising
+    return enum_class if [member.name for member in enum_class] == names else None
+
+
+def __make_dev_enum_class(attr_name, labels):
+    enum_class = __build_int_enum(attr_name, labels)
+    if enum_class is not None:
+        return enum_class
+
+    names = list(labels)
+    for value, label in enumerate(labels):
+        if __build_int_enum(attr_name, [label]) is None:
+            name = label + "_"
+            while name in names or __build_int_enum(attr_name, [name]) is None:
+                name += "_"
+            names[value] = name
+    warn_once(
+        f"Enum labels {labels} of attribute {attr_name!r} cannot all be Python enum member names, "
+        f"so the high-level API names the members {names}",
+        key=("tango.device_proxy:enum_labels", attr_name, tuple(labels)),
+        category=PyTangoUserWarning,
+    )
+    return enum.IntEnum(attr_name, [(name, value) for value, name in enumerate(names)])
+
+
 def __make_enum_class(attr_info):
     enum_class = None
     if attr_info.data_type == CmdArgType.DevEnum:
         if attr_info.enum_labels:
-            enum_class = enum.IntEnum(attr_info.name, " ".join(attr_info.enum_labels), start=0)
+            enum_class = __make_dev_enum_class(attr_info.name, list(attr_info.enum_labels))
     elif attr_info.data_type == CmdArgType.DevState:
         enum_class = DevState
     return enum_class

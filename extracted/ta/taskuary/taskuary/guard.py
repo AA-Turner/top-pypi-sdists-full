@@ -44,8 +44,8 @@ import re
 import secrets as _secrets
 from loguru import logger
 
-AGENT_ENV = 'TASKUARY_TOKEN'          # what a session carries; the CLI reads it for --note/--done
-TASK_ENV, TASK_HDR = 'TASKUARY_TASK_TOKEN', 'X-Taskuary-Task-Token'   # ...and the proof of WHICH task it is on
+AGENT_ENV = 'TASKUARY_TOKEN'          # what a session carries, bound to its task (task_proof); the CLI reads it for --note/--done
+TASK_HDR = 'X-Taskuary-Task-Token'    # ...a proof beside the shared token: an older session's, or one riding the owner's token (scope_of)
 OWNER, AGENT, ANON, STRANGER = 'owner', 'agent', 'anon', 'stranger'
 
 # ── THE DENY LIST ───────────────────────────────────────────────────────────────────────
@@ -55,7 +55,7 @@ OWNER, AGENT, ANON, STRANGER = 'owner', 'agent', 'anon', 'stranger'
 DENIED = (
     (r'POST', r'^/api/tasks/\d+/resume$', 'resuming previous work is the owner\'s choice'),
     # an agent never answers its own question - and an answer now lets a held ask go (reasonnet ask_user)
-    (r'POST', r'^/api/tasks/\d+/worker/(answer|answers|release)$', 'answering an agent\'s question is the owner\'s'),
+    (r'POST', r'^/api/tasks/\d+/worker/(answer|answers)$', 'answering an agent\'s question is the owner\'s'),
     (r'POST', r'^/api/tasks/\d+/view-answer$', "his pick on a view the agent showed is his press (viewspec.answer)"),
     # a chat bound to an agent is a door other people talk through, and the agent's words leave by it (agentchannels.py)
     (r'POST|DELETE', r'^/api/agent-channels(/\d+)?$', "which chats reach an agent - and hear it - is the owner's to open and close"),
@@ -124,14 +124,13 @@ DENIED = (
 # review.approve, setting.set and task.handoff - the very acts DENIED names - under a path it did
 # not, and PUT /api/reviews/<rid>/envelope re-addressed any task's pending reply (audit 2026-10-05).
 # So a WRITE from an agent is refused unless it is HERE. Each entry is a door a session is actually
-# handed - by hooks.py, cli.py or concierge.tools_block - and nothing more.
+# handed - by hooks.py, cli.py or agenttools - and nothing more.
 AGENT_WRITES = (
     (r'POST', r'^/api/hooks/[a-z]+$', 'a CLI hook reporting its own session (hooks.command)'),
     (r'POST', r'^/api/hooks/claude/ask$', 'the ask hook - it shows the question; the owner answers it'),
     (r'POST', r'^/api/hooks/claude/(floor|permit)$', "a stranger's session asking the floor, or the owner, before a tool call"),
     (r'POST', r'^/api/hooks/claude/reason$', "the Reason Network hook - a message to someone untrusted is refused, an approval goes to the owner"),
     (r'POST', r'^/api/hooks/claude/browser$', "the browser hook - an act that can't be undone is held for the owner (browsergate)"),
-    (r'POST', r'^/api/hooks/claude/safety$', "Claude's own permission ask - brought to the owner's card, never answered for him (presspolicy)"),
     (r'POST', r'^/api/agent/gate$', "a browser or desktop command asking before it runs (gate) - a press that can't be undone is held for the owner"),
     (r'POST', r'^/api/agent/host-cli$', "a connected card's CLI line, judged as its shell line, run with the card's sign-in (shellgate.host_run)"),
     (r'POST', r'^/api/agent/(reply|done|draft|item|tick|waiting|not-needed|withdraw-draft|check-back|todos|remind|remember|new-task|hand-over)$',
@@ -151,7 +150,7 @@ AGENT_WRITES = (
     (r'POST', r'^/api/(hub|handbook)(/\d+/(comment|vote|retire|restore))?$',
      "the Hub - post, correct, vote, retire what is no longer true; gated again by the card's hub_write scope"),
     (r'POST', r'^/api/tools/run$', 'a data tool, gated per card by scopes.require - and a send waits as a proposal (scopes.reaches)'),
-    (r'POST', r'^/api/reports/\d+/rerun$', 'a report run as its schedule would run it (concierge.tools_block) - no configuration changes'),
+    (r'POST', r'^/api/reports/\d+/rerun$', 'a report run as its schedule would run it - no configuration changes'),
 )
 
 # ── THE READS A SESSION IS HANDED, NAMED ────────────────────────────────────────────────
@@ -176,6 +175,7 @@ OWNER_ONLY = (
     (r'POST', r'^/api/tasks/\d+/page/open$', "Open the page on a page step's card - his press brings back the step's run and browser, never an agent's"),
     # the browser view's own bar and a chat link (2026-12-01): his Back/Forward/Reload/tabs, and a link he pressed - the agent drives its tab itself
     (r'POST', r'^/api/terminals/[^/]+/browser/nav$', "Back, Forward, Reload and the tabs on the browser view's bar - his press, never an agent's"),
+    (r'POST', r'^/api/terminals/[^/]+/browser/hide$', "Hide on the browser beside the chat, or his chip that shows it again - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/runs/[^/]+/stop$', "Stop on a long-running command the task holds - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/browser/open$', "A web link he pressed in the chat, opened in the task's browser - his press, never an agent's"),
     (r'POST', r'^/api/reviews/\d+/via-browser$', "Post via the browser on a post card - his press, never an agent's"),
@@ -186,8 +186,8 @@ OWNER_ONLY = (
     (r'POST', r'^/api/suggest$', "suggestions under the owner's own prompt box as he types - the page's, not an agent's"),
     # New's box, the one start from the owner's words (F1): an agent starts new work by its own new_task, which checks the owner asked
     (r'POST', r'^/api/start$', "a new task from the owner's own words is the owner's - an agent's is new_task"),
-    # a bulk card's press does every act on it, and its Stop ends the rest (bulkcard.py): his alone, as each act's own press is
-    (r'POST', r'^/api/reviews/batch/[0-9a-f]+/(run|cancel)$', "a bulk card's press does every act on it - that is the owner's"),
+    # a bulk card's press does every act on it, its Stop ends the rest, its Dismiss says no to all (bulkcard.py): his alone, as each act's own press is
+    (r'POST', r'^/api/reviews/batch/[0-9a-f]+/(run|cancel|dismiss)$', "a bulk card's press does every act on it - that is the owner's"),
     # the first thing a cornered model would do is mark the send tool it was denied as one that does not send (sendfilter)
     (r'POST', r'^/api/sendfilter/(correct|scan)$', "which of the owner's own MCP tools count as sends is the owner's word"),
     # the router's rules, a judgement's correction and a step up to the strong model are the owner's (the router, 2026-10-25)
@@ -294,17 +294,24 @@ def file_key(server: dict) -> str:
 _PROOF = re.compile(r'p1\.(\d{1,12})\.[0-9a-f]{32}')
 
 def task_proof(server: dict, tid) -> str:
-    """What a session on task `tid` carries (terminal.session_env) to show the task is its own: the agent token is one secret every
-    session shares, so alone it cannot tell a session drafting its own reply from one rewriting a neighbour's. It names its task, so a
-    call proves WHICH task it speaks for (proof_tid). '' with no key - there is then no agent scope to narrow."""
+    """What a session on task `tid` carries as its TASKUARY_TOKEN (terminal.session_env), the shape a stranger's carries (stranger_token):
+    THE APP'S TOKEN IS IN NO SESSION (the owner, 2026-12-10: refused its task, an agent retried with the shared agent token from its env
+    and called the API past its tools). It names its task, so a call proves WHICH task it speaks for (proof_tid), and opens no other.
+    '' with no key - there is then no agent scope to narrow."""
     k = _key(server, 'task proof')
     return f'p1.{int(tid)}.' + hmac.new(k, f'task:{int(tid)}'.encode(), hashlib.sha256).hexdigest()[:32] if k else ''
 
 
+def _bound(server: dict, presented, rx, make) -> int | None:
+    "The task a token of `rx`'s shape names, when `make` - the server's own - made it; else None. Constant-time, through token_matches."
+    m = rx.fullmatch(str(presented or ''))
+    return int(m[1]) if m and token_matches(presented, make(server, int(m[1]))) else None
+
 def proof_tid(server: dict, headers) -> int | None:
-    "The task a call's proof names, when the proof is the server's own; else None. Constant-time, through token_matches."
-    p = str((headers or {}).get(TASK_HDR) or '')
-    return int(m[1]) if (m := _PROOF.fullmatch(p)) and token_matches(p, task_proof(server, int(m[1]))) else None
+    "The task a call's proof names: its token's, else an older session's proof header's."
+    h = headers or {}
+    t = _bound(server, h.get('X-Taskuary-Token'), _PROOF, task_proof)
+    return t if t is not None else _bound(server, h.get(TASK_HDR), _PROOF, task_proof)
 
 
 def owns_task(server: dict, headers, tid) -> bool:
@@ -323,7 +330,7 @@ def session_tid(server: dict, headers) -> int | None:
 
 
 NO_PROOF = ("a session's call proves which task it is on, and this one carries no proof Taskuary made - make it from the session working "
-            "that task, whose `taskuary` command and tools send its TASKUARY_TASK_TOKEN")
+            "that task, whose `taskuary` command and tools send its TASKUARY_TOKEN")
 
 def unproven(server: dict, headers, method: str, path: str) -> str:
     """'' when an agent-scope call may go on without a task proof, else why not: every write but a CLI hook reporting its own session
@@ -346,11 +353,12 @@ def stranger_token(server: dict, tid) -> str:
     return f's1.{int(tid)}.' + hmac.new(k, f'stranger:{int(tid)}'.encode(), hashlib.sha256).hexdigest()[:32] if k else ''
 
 def stranger_tid(server: dict, presented) -> int | None:
-    "The task a presented stranger token is bound to, or None. Constant-time, through token_matches."
-    m = _STRANGER_TOK.fullmatch(str(presented or ''))
-    if not m: return None
-    tid = int(m[1])
-    return tid if token_matches(presented, stranger_token(server, tid)) else None
+    "The task a presented stranger token is bound to, or None."
+    return _bound(server, presented, _STRANGER_TOK, stranger_token)
+
+def known(server: dict, presented) -> bool:
+    "A session's token of the server's making, the owner's or the stranger's kind - bound to its task either way."
+    return stranger_tid(server, presented) is not None or _bound(server, presented, _PROOF, task_proof) is not None
 
 # Writes a stranger's session is handed - its session-file hooks, the user-scope event hook, and `taskuary --reply/--done/
 # --draft/--item/--tick`, whose task id owns_task checks in the handler - and `taskuary --note`, whose note the board door pins to
@@ -440,11 +448,11 @@ def token_matches(got, *want) -> bool:
 
 
 def scope_of(cfg: dict, headers) -> str:
-    """Who is calling. The agent token is the only thing that says 'agent'; everything else is
+    """Who is calling. The agent token (the hooks') and a session's task-bound one say 'agent'; everything else is
     treated as the owner, which is the honest description of a localhost app - see the module
     docstring on what that does and does not buy."""
     tok = str(headers.get('X-Taskuary-Token') or '')
-    if token_matches(tok, cfg.get('agent_token')): return AGENT
+    if token_matches(tok, cfg.get('agent_token')) or _bound(cfg, tok, _PROOF, task_proof) is not None: return AGENT
     if stranger_tid(cfg, tok) is not None: return STRANGER   # before the open no-token case: a stranger is never the owner
     owner = str(cfg.get('token') or '')
     if not owner: return OWNER                     # no token configured: the old, open behaviour

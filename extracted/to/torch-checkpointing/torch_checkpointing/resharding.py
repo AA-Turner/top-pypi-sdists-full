@@ -8,40 +8,45 @@
 Resharding APIs for checkpoint loading across different distributed configurations.
 
 This module provides the abstract base class for customizing resharding logic
-during checkpoint loading. Implementations control how data from source checkpoints
-are mapped to target tensors when distributed configurations differ.
+during checkpoint loading. Implementations plan how data from source checkpoints
+maps to target tensors when distributed configurations differ; a
+``LoadPlanExecutor`` then reads the planned data.
 """
 
 import abc
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
+
+import torch
+from torch.distributed.tensor import DTensor
 
 from .distributed_metadata import (
     DistributedItemMetadata,
     ShardingMetadata,
 )
-from .storage.base_storage import Storage
-from .types import NestedPath
+from .types import CheckpointPath, NestedPath
+from .walk_utils import walk_checkpoint_structure
 
 
-@dataclass
+@dataclass(frozen=True)
 class LoadPlan:
-    """
-    Describes how to fill a chunk of a target tensor with data from a source checkpoint.
+    """Describe a copy between chunks without naming either tensor.
 
-    This dataclass contains the coordinates needed to read data from source checkpoints
-    and copy it to the correct location in the target tensor.
+    The plan specifies a source rank and local tensor coordinates. The default
+    executor uses the enclosing path to find the bound target tensor and the
+    same-named source tensor in the checkpoint file.
 
     Attributes:
-        offsets: Position of the chunk inside the target tensor.
-        sizes: Shape of the chunk inside the target tensor.
+        offsets: Position of the chunk inside the target tensor that
+            ``ReshardingInfo.nested_path_to_target_tensors`` binds to the plan's path.
+        sizes: Shape of the chunk inside that target tensor.
         src_rank: Source rank identifying which checkpoint file to read from.
-        src_fqn: Fully qualified name of the source tensor to read.
         src_offsets: Position of the chunk inside the source tensor.
         src_sizes: Shape of the chunk inside the source tensor.
         src_dtype: Canonical source tensor dtype, such as ``torch.float16``.
-        transpose_dims: Transpose to apply to source chunk to match target layout.
+        transpose_dims: Permutation of the source chunk's dimensions to apply
+            before copying it into the target; empty means none.
     """
 
     # Target chunk info
@@ -50,7 +55,6 @@ class LoadPlan:
 
     # Source chunk info
     src_rank: int
-    src_fqn: str
     src_offsets: tuple[int, ...]
     src_sizes: tuple[int, ...]
 
@@ -68,16 +72,34 @@ class LoadPlan:
 @dataclass
 class ReshardingInfo:
     """
-    Container for resharding information generated during checkpoint loading.
+    The load plans for one checkpoint item, bound to the tensors they fill.
 
     Attributes:
-        nested_path_to_load_plans: Dictionary mapping NestedPaths to lists of LoadPlan
-            objects describing how to load and reshard from source to target.
+        nested_path_to_load_plans: Ordered plans for each target path. The default
+            executor also derives the source tensor's FQN from that path. Built-in
+            resharders use tuples; executors treat all sequences as read-only.
         non_reshardable_paths: List of NestedPaths that could not be resharded.
+        nested_path_to_target_tensors: The tensor each planned path loads into; plan
+            coordinates are in its shape. Every path of
+            ``nested_path_to_load_plans`` must have one. Paths without plans may
+            have one too, and are not written.
     """
 
-    nested_path_to_load_plans: dict[NestedPath, list[LoadPlan]]
+    nested_path_to_load_plans: Mapping[NestedPath, Sequence[LoadPlan]]
     non_reshardable_paths: list[NestedPath]
+    # Left out of repr and ==: printing tensors dumps their data, and comparing
+    # them is elementwise rather than a bool.
+    nested_path_to_target_tensors: dict[NestedPath, torch.Tensor] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        unbound = (
+            self.nested_path_to_load_plans.keys()
+            - self.nested_path_to_target_tensors.keys()
+        )
+        if unbound:
+            raise ValueError(f"Planned paths have no target tensor: {list(unbound)}")
 
 
 class Resharder(abc.ABC):
@@ -229,32 +251,72 @@ class Resharder(abc.ABC):
 
         return False
 
-    @abc.abstractmethod
-    def load(
+    def resolve_targets(
         self,
-        source_path: Path,
         item_key: str,
-        target_metadata: dict[NestedPath, ShardingMetadata],
-        source_metadata: DistributedItemMetadata,
         target: Any,
-        storage: Storage,
-    ) -> list[NestedPath]:
+    ) -> dict[NestedPath, torch.Tensor]:
         """
-        Load and reshard checkpoint data into target.
+        Return the local tensor that each tensor leaf of ``target`` loads into.
 
-        This method combines load plan generation and execution into a single call,
-        allowing flexible resharding strategies. Implementations can generate load
-        plans internally or implement custom loading logic.
+        Load plans address these tensors, so ``generate_load_plans`` binds them
+        into the ``ReshardingInfo`` it returns. The default returns every tensor
+        leaf, with each ``DTensor`` replaced by its local shard. Override it for
+        leaves that wrap their local tensor in another type.
+
+        A returned tensor must share storage with the live target, so that
+        writing into it updates the target: return the tensor itself or a view of
+        it, never a copy (``clone()``, ``contiguous()``, or a ``reshape`` that
+        copies). Views need not be contiguous. Load plan coordinates are in the
+        returned tensor's own shape, not in the shape of the tensor it views.
 
         Args:
-            source_path: Base path to the source checkpoint directory
-            item_key: The checkpoint item key being loaded (e.g., "model")
-            target_metadata: This rank's target sharding (from extract_sharding_metadata)
-            source_metadata: Source checkpoint's distributed metadata for this item
-            target: Target object to load data into (modified in-place)
-            storage: Storage backend for reading checkpoint files
+            item_key: The checkpoint item key (e.g., "model", "optimizer")
+            target: The item's live value, which loaded data is written into.
 
         Returns:
-            List of NestedPaths that could not be resharded.
+            Dictionary mapping the NestedPath of each tensor leaf to its local
+            tensor.
+        """
+        tensors: dict[NestedPath, torch.Tensor] = {}
+
+        def _collect(path: CheckpointPath, obj: Any, _: Any) -> None:
+            if isinstance(obj, torch.Tensor):
+                local = obj._local_tensor if isinstance(obj, DTensor) else obj
+                tensors[path.nested_path] = local
+
+        walk_checkpoint_structure(
+            item_key=item_key,
+            source=target,
+            target=None,
+            leaf_fn=_collect,
+        )
+        return tensors
+
+    @abc.abstractmethod
+    def generate_load_plans(
+        self,
+        item_key: str,
+        target: Any,
+        target_metadata: dict[NestedPath, ShardingMetadata],
+        source_metadata: DistributedItemMetadata,
+    ) -> ReshardingInfo:
+        """
+        Plan which saved chunks fill each target tensor of a checkpoint item.
+
+        Planning reads no checkpoint data and does not modify ``target``: the
+        reader's ``LoadPlanExecutor`` performs the planned reads afterwards.
+        Bind each planned path to the tensor that its plans address, normally
+        with ``resolve_targets``.
+
+        Args:
+            item_key: The checkpoint item key being loaded (e.g., "model")
+            target: The item's live value, which loaded data is written into.
+            target_metadata: This rank's target sharding (from extract_sharding_metadata)
+            source_metadata: Source checkpoint's distributed metadata for this item
+
+        Returns:
+            The item's load plans, bound to the target tensors they fill, and
+            the paths that could not be planned.
         """
         ...

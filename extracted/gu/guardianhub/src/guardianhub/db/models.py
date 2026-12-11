@@ -848,71 +848,6 @@ class Embedding(Base, BaseMixinNameOptional):
 # ASHTADHYAYI & IRE LEXICON REGISTRIES
 # =====================================================================
 
-class AshtadhyayiLexiconEntry(Base, BaseMixin):
-    __tablename__ = "ashtadhyayi_lexicon"
-
-    root_key: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    sanskrit_diacritic: Mapped[str] = mapped_column(String(255), nullable=False)
-    lexicon_category: Mapped[str] = mapped_column(String(255), nullable=False, default="general",
-                                                  server_default="general")
-    product_identifier: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    devanagari_label: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    synonyms: Mapped[List[str]] = mapped_column(JSONB, nullable=False, default=list)
-
-    directive: Mapped[str] = mapped_column(String(255), nullable=False)
-    bound_tool: Mapped[str] = mapped_column(String(255), nullable=False)
-    default_args: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
-    karaka_role: Mapped[str] = mapped_column(String(50), nullable=False, default="karma")
-    subsequent_root: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    hierarchy_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-
-    status: Mapped[str] = mapped_column(String(50), nullable=False, default="PENDING_VALIDATION")
-    require_human_verification: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    user_feedback: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
-    compilation_status: Mapped[Optional[str]] = mapped_column(String(255), nullable=True,
-                                                              default="PAYLOAD_MAPPED_AND_CONVERGED")
-    engine_version: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, default="2.6.0-alpha")
-    domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    target_ci_class: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    paninian_compilation: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
-    execution_governance: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
-
-    __table_args__ = (
-        UniqueConstraint('root_key', name='_ashtadhyayi_lexicon_root_key_uc'),
-    )
-
-    async def to_dict(self) -> Dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "name": self.name,
-            "title": self.title,
-            "description": self.description,
-            "root_key": self.root_key,
-            "sanskrit_diacritic": self.sanskrit_diacritic,
-            "lexicon_category": self.lexicon_category,
-            "product_identifier": self.product_identifier,
-            "devanagari_label": self.devanagari_label,
-            "synonyms": self.synonyms or [],
-            "directive": self.directive,
-            "bound_tool": self.bound_tool,
-            "default_args": self.default_args or {},
-            "karaka_role": self.karaka_role,
-            "subsequent_root": self.subsequent_root,
-            "hierarchy_path": self.hierarchy_path,
-            "compilation_status": self.compilation_status,
-            "engine_version": self.engine_version,
-            "domain": self.domain,
-            "target_ci_class": self.target_ci_class,
-            "paninian_compilation": self.paninian_compilation or {},
-            "execution_governance": self.execution_governance or {},
-            "status": self.status,
-            "require_human_verification": self.require_human_verification,
-            "user_feedback": self.user_feedback or {},
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
-        }
-
-
 paninian_pattern_association = Table(
     "paninian_pattern_association",
     Base.metadata,
@@ -1325,32 +1260,6 @@ class QuestionProfile(Base, BaseMixin):
         }
 
 
-class GanasLexiconEntry(Base, BaseMixin):
-    __tablename__ = "ganas_lexicon"
-
-    devanagari_label: Mapped[str] = mapped_column(String(255), nullable=False)
-    sanskrit_transliteration: Mapped[str] = mapped_column(String(255), nullable=False)
-    default_severity: Mapped[str] = mapped_column(String(50), nullable=False, default="HIGH")
-    governing_sutra: Mapped[str] = mapped_column(String(255), nullable=False)
-    associated_dhatu: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-
-    async def to_dict(self) -> Dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "gana_key": self.name,
-            "name": self.name,
-            "title": self.title or self.devanagari_label,
-            "devanagari_label": self.devanagari_label,
-            "sanskrit_transliteration": self.sanskrit_transliteration,
-            "description": self.description,
-            "default_severity": self.default_severity,
-            "governing_sutra": self.governing_sutra,
-            "associated_dhatu": self.associated_dhatu,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
-        }
-
-
 # --- Association Table for Many-to-Many Relationships ---
 dhatu_sutra_association = Table(
     "dhatu_sutra_association",
@@ -1378,6 +1287,16 @@ class AshtadhyayiGana(Base, BaseMixin):
         doc="Additional functional metadata or execution rule parameters for this Gaṇa"
     )
 
+    parent_id: Mapped[Optional[PG_UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_ganas.id", ondelete="SET NULL"), nullable=True, index=True,
+        doc="The wider gaṇa this one belongs to: ganas form the code type's subtype tree (CA compliance -> GST)"
+    )
+
+    code_type: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, index=True,
+        doc="The code type whose subtypes this gaṇa groups (SAMJNA_CODE_TYPES), or empty for a CI family"
+    )
+
     nampadas: Mapped[List["AshtadhyayiNampada"]] = relationship(
         "AshtadhyayiNampada", back_populates="gana", lazy="selectin"
     )
@@ -1388,7 +1307,9 @@ class AshtadhyayiGana(Base, BaseMixin):
             **base_dict,
             "gana_key": self.name,
             "governance_tier": self.governance_tier,
-            "gana_metadata": self.gana_metadata or {}
+            "gana_metadata": self.gana_metadata or {},
+            "parent_id": str(self.parent_id) if self.parent_id else None,
+            "code_type": self.code_type,
         }
 
 
@@ -1416,11 +1337,33 @@ class AshtadhyayiGuna(Base, BaseMixin):
         }
 
 
+# The code object (docs: 02-principles/foundation/unified-code-lexicon.md). Every code the platform classifies into
+# is a samjñā with a type; gaṇa (subtype), dhātu (action), nāmpada (object), guṇa (qualities) and sūtra (rule) describe
+# it. Only VERIFIED codes are offered to classifiers and agents.
+SAMJNA_CODE_TYPES = ("PURPOSE", "FAULT", "LEAD", "SKIP", "DOCUMENT")
+SAMJNA_STATUSES = ("PROPOSED", "VERIFIED", "PUBLISHED", "RETIRED")
+SAMJNA_ORIGINS = ("seed", "cnn", "llm", "admin", "corpus", "migration")
+SAMJNA_NEW_CODE = "UNCLASSIFIED_NEW"   # reserved, one per code type: what no known or SKIP code matched
+
+samjna_guna_association = Table(
+    "samjna_guna",
+    Base.metadata,
+    Column("samjna_id", PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_samjnas.id", ondelete="CASCADE"),
+           primary_key=True),
+    Column("guna_id", PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_gunas.id", ondelete="CASCADE"),
+           primary_key=True),
+)
+
+
 class AshtadhyayiSamjna(Base, BaseMixin):
     """
-    Samjñā Table: Stores formal grammatical terms, technical definitions
+    Samjñā Table: Stores formal grammatical terms, technical definitions — and, with `code` and `code_type` set, a
+    code the platform classifies into (a DPDP purpose, an AIOps fault, a lead, a SKIP pattern, a document type).
     """
     __tablename__ = "ashtadhyayi_samjnas"
+    __table_args__ = (
+        UniqueConstraint("code_type", "code", name="_ashtadhyayi_samjna_type_code_uc"),
+    )
 
     pada: Mapped[str] = mapped_column(
         String(100), nullable=False,
@@ -1442,6 +1385,46 @@ class AshtadhyayiSamjna(Base, BaseMixin):
         doc="Array of structural definitions containing sutra_id, defn breakdown, and execution rules"
     )
 
+    # --- The code object. Links are plain foreign keys (no relationships: a gaṇa eagerly loads its nāmpadas).
+    code: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, index=True,
+        doc="Stable code, unique within its type (CA_GST_RECONCILIATION_FILING, SAMARTHYA_KSHAYA); a PURPOSE code "
+            "equals its dpdp_purposes.purpose_code"
+    )
+    code_type: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, index=True, doc="SAMJNA_CODE_TYPES; empty for a pure grammar term"
+    )
+    gana_id: Mapped[Optional[PG_UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_ganas.id", ondelete="SET NULL"), nullable=True, index=True,
+        doc="The subtype (gaṇa); its governance tier applies"
+    )
+    dhatu_id: Mapped[Optional[PG_UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_dhatus.id", ondelete="SET NULL"), nullable=True,
+        doc="The action (dhātu) and its bound tool"
+    )
+    nampada_id: Mapped[Optional[PG_UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_nampadas.id", ondelete="SET NULL"), nullable=True,
+        doc="The object acted on (nāmpada): a CI class, data category or document type"
+    )
+    triggers: Mapped[List[str]] = mapped_column(
+        JSONB, nullable=False, default=list, doc="Words and patterns the rule tier matches"
+    )
+    examples: Mapped[List[str]] = mapped_column(
+        JSONB, nullable=False, default=list,
+        doc="Reviewed example texts, stored masked (never raw, never PII): what the classifier retrains from"
+    )
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="PROPOSED", index=True, doc="SAMJNA_STATUSES"
+    )
+    origin: Mapped[str] = mapped_column(String(20), nullable=False, default="seed", doc="SAMJNA_ORIGINS")
+    verified_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lexicon_key: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, index=True, doc="Stable key across tenants, for the shared lexicon"
+    )
+    lexicon_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
     # 🟢 Add this back_populates relationship to link Samjñā to DPDP Purposes
     purposes: Mapped[List["DpdpPurpose"]] = relationship(
         "DpdpPurpose", back_populates="samjna", lazy="selectin"
@@ -1455,7 +1438,45 @@ class AshtadhyayiSamjna(Base, BaseMixin):
             "pada": self.pada,
             "primary_sutra_id": self.primary_sutra_id,
             "defns": self.definitions_payload or [],
+            "code": self.code,
+            "code_type": self.code_type,
+            "gana_id": str(self.gana_id) if self.gana_id else None,
+            "dhatu_id": str(self.dhatu_id) if self.dhatu_id else None,
+            "nampada_id": str(self.nampada_id) if self.nampada_id else None,
+            "triggers": self.triggers or [],
+            "examples": self.examples or [],
+            "weight": self.weight,
+            "status": self.status,
+            "origin": self.origin,
+            "verified_by": self.verified_by,
+            "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "lexicon_key": self.lexicon_key,
+            "lexicon_version": self.lexicon_version,
         }
+
+
+class SamjnaAuditLog(Base, BaseMixinNameOptional):
+    """Every lifecycle change of a code (proposed, completed, verified, published, retired, merged): who, when, why."""
+    __tablename__ = "samjna_audit_logs"
+
+    samjna_id: Mapped[Optional[PG_UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("ashtadhyayi_samjnas.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    code: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    code_type: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    details: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    async def to_dict(self) -> Dict[str, Any]:
+        base_dict = await super().to_dict()
+        return {**base_dict, "samjna_id": str(self.samjna_id) if self.samjna_id else None, "code": self.code,
+                "code_type": self.code_type, "action": self.action, "from_status": self.from_status,
+                "to_status": self.to_status, "actor_id": self.actor_id, "reason": self.reason,
+                "details": self.details or {}}
 
 
 class AshtadhyayiNampada(Base, BaseMixin):

@@ -7,7 +7,7 @@ include(cmake/prelude.cmake)
 
 project(
     pytango
-    VERSION 10.3.2
+    VERSION 10.3.3
     DESCRIPTION "Python bindings for the Tango distributed control system"
     HOMEPAGE_URL "https://pytango.readthedocs.io/"
     LANGUAGES CXX
@@ -40,7 +40,7 @@ if (DEFINED ENV{PYTHON_ROOT})
     set(Python_ROOT_DIR "$ENV{PYTHON_ROOT}" CACHE STRING "Python root installation path")
     set(Python_FIND_STRATEGY LOCATION)
 endif()
-find_package (Python 3.10 COMPONENTS Interpreter Development.Module NumPy)
+find_package (Python 3.11 COMPONENTS Interpreter Development.Module NumPy)
 message(STATUS "    Python version:  ${Python_VERSION}")
 message(STATUS "      - intepreter:  ${Python_EXECUTABLE}")
 message(STATUS "     - include dir:  ${Python_INCLUDE_DIRS}")

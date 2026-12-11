@@ -23,13 +23,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .markus_import import IMAGE_CONTENT_TYPES, media_id_for
+from .picture_limits import MAX_PICTURE_BYTES
 from .markus_renderer.content_markup import _ATTR_RE, _IMAGE_DIRECTIVE_RE
 from .record_helpers import to_aws_json
 from .projection.stored import FRONT_MATTER_IMAGE_KEYS
 from .renditions import media_key_for_source
 
-#: The editor's limit (``MAX_IMAGE_BYTES``).
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+#: The editor's limit: the one picture limit (``picture_limits.py``).
+MAX_IMAGE_BYTES = MAX_PICTURE_BYTES
 #: Light and dark files may differ in aspect ratio by at most this fraction (the renderer's own tolerance).
 DARK_ASPECT_TOLERANCE = 0.005
 ALLOWED_TYPES_TEXT = "PNG, JPEG, GIF, WebP, AVIF or SVG"
@@ -651,7 +652,7 @@ def plan_lines(plan: StoryImagePlan, item_id: str) -> list[str]:
     lines += light_only_figure_lines(plan)
     lines += [
         f"stories\tsave-version\tfigure-embedded-text\t{image.ref}\tnote: this figure holds {image.figure['textLabels']} piece(s) of text, which a translation shows in this "
-        "language unless someone makes a variant (optional: `papyrus figures localize`). Prefer marks, or move the words into the caption."
+        "language unless someone makes a variant (optional: `papyrus figures variants create`). Prefer marks, or move the words into the caption."
         for image in plan.images if image.role == "light" and image.figure and image.figure.get("embeddedText")
     ]
     return lines

@@ -143,6 +143,7 @@ struct Ni8HostParams {  // Ni8Params
     const int* pool_map;
     const float* rel_r;
     const float* rel_p;
+    const uint32_t* rel_pt;
     int rel_e;
     int sink_tok;
     const int* sp_cnt;

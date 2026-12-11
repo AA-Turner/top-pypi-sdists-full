@@ -13,7 +13,9 @@ from crosshair.behavior_compare import (
     CallSpec,
     SkipReason,
     compare_returns,
+    containers_with_same_contents,
     flexible_equal,
+    probe_container_behavior,
     run_differential,
     run_symbolic_pinned,
     safe_deep_realize,
@@ -52,8 +54,10 @@ def test_flexible_equal():
 
     ordered_dict_1 = {1: 2, 3: 4}
     ordered_dict_2 = {3: 4, 1: 2}
-    assert list(ordered_dict_1.items()) != list(ordered_dict_2.items())
-    assert flexible_equal(ordered_dict_1, ordered_dict_2)
+    assert ordered_dict_1 == ordered_dict_2
+    assert not flexible_equal(ordered_dict_1, ordered_dict_2)
+
+    assert flexible_equal({float("nan"): 1, 2: 3}, {float("nan"): 1, 2: 3})
 
 
 def test_summarize_execution_realizes_post_args_on_exception():
@@ -205,6 +209,11 @@ def _raise_internal_symbolically(a):
         raise CrossHairInternal("boom")
 
 
+def _exhaust_stack_symbolically(a):
+    if optional_context_statespace() is not None:
+        raise RecursionError
+
+
 _OPAQUE = object()
 _COUNTER = itertools.count()
 
@@ -213,6 +222,7 @@ _COUNTER = itertools.count()
     "fn,reason",
     [
         (_raise_internal_symbolically, SkipReason.ERRORED),
+        (_exhaust_stack_symbolically, SkipReason.EXHAUSTED),
         (lambda a: next(_COUNTER), SkipReason.NONDETERMINISTIC),
         (lambda a: _OPAQUE, SkipReason.OPAQUE),
     ],
@@ -288,6 +298,16 @@ def test_run_differential_records_tolerated_probe_divergence(monkeypatch):
     assert result.tolerated_probe_divergences == {"repr"}
 
 
+def test_probe_container_behavior_ignores_set_order():
+    resized = {-5, 5, -10}.symmetric_difference([8, 5, 4])
+    fresh = {8, -5, 4, -10}
+    assert repr(resized) != repr(fresh)
+    comparands = containers_with_same_contents(fresh)
+    assert probe_container_behavior(resized, comparands) == probe_container_behavior(
+        fresh, comparands
+    )
+
+
 def test_run_differential_probes_only_container_results():
     call = CallSpec(abs, "abs(a)", ("a",), {}, 0)
     result = run_differential(call, [(-1,)])
@@ -351,3 +371,16 @@ def test_run_differential_float_tolerance_by_model(
     assert (result.divergence is not None) == diverges
     if diverges:
         assert "PreciseIeeeSymbolicFloat" in result.divergence.describe()
+
+
+def test_run_differential_runs_floats_under_given_models_only(monkeypatch):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare,
+        "run_symbolic_pinned",
+        _pinned_with_float_error(REAL_FLOAT_MODEL),
+    )
+    result = run_differential(_ADD_FLOAT, [(0.2,)], float_models=(IEEE_FLOAT_MODEL,))
+    assert result.divergence is None
+    assert result.checked == 1

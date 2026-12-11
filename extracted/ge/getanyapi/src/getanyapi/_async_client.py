@@ -111,6 +111,7 @@ class AsyncAnyAPI:
         self._idempotency = idempotency
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self._user_agent = _transport.user_agent(self._http)
         self._namespaces: dict[str, Any] = {}
         self.requests = _AsyncRequests(
             self._get_request, self._wait_request_raw, self._timeout
@@ -162,6 +163,7 @@ class AsyncAnyAPI:
             if opt_wait is not None:
                 in_progress_wait = float(opt_wait)
         request = build_request(
+            user_agent=self._user_agent,
             base_url=self._base_url,
             slug=slug,
             input=input,
@@ -319,6 +321,7 @@ class AsyncAnyAPI:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Accept": "application/json",
+            "User-Agent": self._user_agent,
         }
         retry = RetryState(self._max_retries)
         while True:

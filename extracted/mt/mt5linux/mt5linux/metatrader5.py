@@ -1,4 +1,74 @@
+from pathlib import Path
+
+from dotenv import dotenv_values
+
 from mt5linux._container_manager import ContainerManager
+from mt5linux._docker_lookup import resolve_server_name
+
+_DEFAULTS = {
+    "host": "localhost",
+    "port": 18812,
+    "timeout": 300,
+    "engine": "auto",
+    "image_tag": "latest",
+    "vnc_port": None,
+    "search_on_init": True,
+    "materialized": True,
+    "autostart": False,
+}
+_INTEGER_PARAMETERS = {"port", "timeout", "ui_port", "vnc_port"}
+_BOOLEAN_PARAMETERS = {"search_on_init", "materialized", "autostart"}
+
+
+def _parse_env_value(name, value):
+    if name in _INTEGER_PARAMETERS:
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid {name.upper()} value in .env: expected an integer"
+            ) from exc
+
+    if name in _BOOLEAN_PARAMETERS:
+        normalized = value.strip().casefold()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+        raise ValueError(
+            f"Invalid {name.upper()} value in .env: expected a boolean "
+            "(true/false, yes/no, on/off, or 1/0)"
+        )
+
+    return value
+
+
+def _resolve_config(parameters):
+    """Resolve constructor values, then .env values, then built-in defaults."""
+    env_path = Path.cwd() / ".env"
+    env_values = (
+        dotenv_values(dotenv_path=env_path, interpolate=False)
+        if env_path.is_file()
+        else {}
+    )
+
+    # Map legacy UI_HOST to host for backward compatibility
+    if "UI_HOST" in env_values and "HOST" not in env_values:
+        env_values["HOST"] = env_values["UI_HOST"]
+
+    resolved = {}
+    for name, value in parameters.items():
+        if value is not None:
+            resolved[name] = value
+            continue
+
+        env_value = env_values.get(name.upper())
+        if env_value is not None:
+            resolved[name] = _parse_env_value(name, env_value)
+        else:
+            resolved[name] = _DEFAULTS.get(name)
+
+    return resolved
 
 
 class MetaTrader5(object):
@@ -6,32 +76,44 @@ class MetaTrader5(object):
 
     def __init__(
         self,
-        host="localhost",
-        port=18812,
-        timeout=300,
-        engine="auto",
-        image_tag: str = "latest",
-        mt5_login: str = None,
-        mt5_password: str = None,
-        mt5_server: str = None,
-        ui_port: int = None,
-        ui_password: str = None,
-        ui_host: str = "localhost",
-        vnc_port: int = 5901,
-        search_on_init: bool = True,
+        host: str | None = None,
+        port: int | None = None,
+        timeout: int | None = None,
+        engine: str | None = None,
+        image_tag: str | None = None,
+        mt5_login: str | None = None,
+        mt5_password: str | None = None,
+        mt5_server: str | None = None,
+        ui_port: int | None = None,
+        ui_password: str | None = None,
+        vnc_port: int | None = None,
+        search_on_init: bool | None = None,
+        materialized: bool | None = None,
+        autostart: bool | None = None,
     ):
         """
         MetaTrader5 client for Linux.
 
+        A non-None argument takes precedence over its uppercase key in the
+        `.env` file in the current working directory. Built-in defaults are
+        applied after `.env` values for parameters that define defaults.
+
         Args:
             host: str
-                Host to connect to. Default = localhost
+                Host to connect to. Default = localhost.
+                If a managed container name is provided and port is not explicitly set,
+                the container's published RPyC port and search_on_init setting are
+                resolved automatically from Docker metadata.
+                This host is also used for UI (noVNC) binding.
             port: int
-                Port for RPyC connection. Default = 18812
+                Port for RPyC connection. Default = 18812.
+                When host is a managed container name, this is resolved automatically
+                unless explicitly provided.
             timeout: int
                 Sync request timeout. Default = 300
             engine: str
-                Container engine to use: 'auto', 'docker', or 'udocker'.
+                Container engine to use when autostart=True: 'auto', 'docker',
+                or 'udocker'.
                 'auto' uses docker if available, otherwise udocker.
                 Default = 'auto'
             image_tag: str
@@ -48,27 +130,95 @@ class MetaTrader5(object):
                 Default = None (auto-select)
             ui_password: str, optional
                 UI password for the container. Default = None (no password)
-            ui_host: str
-                UI (noVNC) host. Default = localhost
-            vnc_port: int
-                VNC port. Default = 5901
+            vnc_port: int, optional
+                Published VNC/WebSocket host port. Default = None (auto-select)
             search_on_init: bool
-                Whether to search for server on initialize. Default = True
+                Whether to search for the configured or initialize() server
+                before initialization. Default = True
+            materialized: bool
+                Whether to reconstruct MT5 result objects into typed dataclasses
+                from mt5linux.types (TerminalInfo, AccountInfo, SymbolInfo, etc.).
+                When True (default), results are returned as typed frozen dataclasses
+                with _asdict() / _fields compatibility, solving issue #57
+                (RPyC cannot pickle MT5 C-extension namedtuples). When False,
+                results are returned as plain dicts / netrefs — the old behaviour
+                before issue #57 was addressed. Default = True
+            autostart: bool
+                Whether to start a managed container automatically. When False,
+                connect to an already-running server without starting a container.
+                Default = False
         """
-        self._search_on_init = search_on_init
+        # Check if host is a managed container name (server-name lookup)
+        # Only apply when host is provided but port is not explicitly set
+        resolved_port = port
+        resolved_search_on_init = search_on_init
+        resolved_mt5_login = mt5_login
+        resolved_mt5_password = mt5_password
+        resolved_mt5_server = mt5_server
+
+        if host is not None and port is None:
+            # Potential server-name lookup: host provided without explicit port
+            docker_info = resolve_server_name(host)
+            if docker_info is not None:
+                # Found a managed container with this name
+                # Use Docker metadata for host/port
+                host = docker_info["host"]
+                port = docker_info["port"]
+                # Use Docker metadata for search_on_init if not explicitly provided
+                if search_on_init is None:
+                    resolved_search_on_init = docker_info["search_on_init"]
+                # Use Docker metadata for MT5 credentials if not explicitly provided
+                if mt5_login is None:
+                    resolved_mt5_login = docker_info.get("mt5_login")
+                if mt5_password is None:
+                    resolved_mt5_password = docker_info.get("mt5_password")
+                if mt5_server is None:
+                    resolved_mt5_server = docker_info.get("mt5_server")
+
+        # Pass original host/port (which may be None) to _resolve_config
+        # _resolve_config will apply .env values and defaults
+        config = _resolve_config(
+            {
+                "host": host,
+                "port": port,
+                "timeout": timeout,
+                "engine": engine,
+                "image_tag": image_tag,
+                "mt5_login": resolved_mt5_login,
+                "mt5_password": resolved_mt5_password,
+                "mt5_server": resolved_mt5_server,
+                "ui_port": ui_port,
+                "ui_password": ui_password,
+                "ui_host": None,  # Will be set from resolved host below
+                "vnc_port": vnc_port,
+                "search_on_init": resolved_search_on_init,
+                "materialized": materialized,
+                "autostart": autostart,
+            }
+        )
+        # ui_host defaults to resolved host value (or "localhost")
+        config["ui_host"] = config["host"]
+        self._mt5_login = config["mt5_login"]
+        self._mt5_password = config["mt5_password"]
+        self._mt5_server = config["mt5_server"]
+        self._search_on_init = config["search_on_init"]
+        self._materialized = config["materialized"]
+        self._autostart = config["autostart"]
         self._container = ContainerManager(
-            engine=engine,
-            host=host,
-            port=port,
-            timeout=timeout,
-            image_tag=image_tag,
-            mt5_login=mt5_login,
-            mt5_password=mt5_password,
-            mt5_server=mt5_server,
-            ui_port=ui_port,
-            ui_password=ui_password,
-            ui_host=ui_host,
-            vnc_port=vnc_port,
+            engine=config["engine"],
+            host=config["host"],
+            port=config["port"],
+            timeout=config["timeout"],
+            image_tag=config["image_tag"],
+            mt5_login=config["mt5_login"],
+            mt5_password=config["mt5_password"],
+            mt5_server=config["mt5_server"],
+            ui_port=config["ui_port"],
+            ui_password=config["ui_password"],
+            ui_host=config["ui_host"],
+            vnc_port=config["vnc_port"],
+            materialized=config["materialized"],
+            autostart=config["autostart"],
         )
 
         self._container.execute("import sys; sys.path.append('C:\\\\mt5libs')")
@@ -80,8 +230,33 @@ class MetaTrader5(object):
         """Get the container manager for this MetaTrader5 instance."""
         return self._container
 
+    @property
+    def autostart(self) -> bool:
+        """Whether this client automatically starts a managed container."""
+        return self._autostart
+
     def __del__(self):
-        pass
+        """Clean up container when instance is destroyed."""
+        if getattr(self, "_autostart", False) and hasattr(self, "_container"):
+            try:
+                self._container.stop()
+                self._container.remove()
+            except Exception:
+                pass  # Ignore errors during cleanup
+
+    def __enter__(self):
+        """Support for context manager pattern: with MetaTrader5(...) as mt5:"""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Clean up on context exit."""
+        if self._autostart and hasattr(self, "_container"):
+            try:
+                self._container.stop()
+                self._container.remove()
+            except Exception:
+                pass
+        return False
 
     def initialize(self, *args, **kwargs):
         r"""
@@ -175,15 +350,27 @@ class MetaTrader5(object):
         ## See also
 
             `shutdown`, `terminal_info`, `version`
+
+        If constructor credentials were provided, `initialize()` uses them as
+        defaults for `login`, `password`, and `server`. When `search_on_init` is
+        enabled, it searches for the selected server before initializing.
         """
-        code = f"mt5.initialize(*{args},**{kwargs})"
-        if self._search_on_init and "server" in kwargs:
-            for _ in range(3):
-                try:
-                    self._container.ui.search_server(kwargs["server"])
-                    return self._container.eval(code)
-                except:
-                    continue
+        initialize_kwargs = dict(kwargs)
+        constructor_credentials = {
+            "login": self._mt5_login,
+            "password": self._mt5_password,
+            "server": self._mt5_server,
+        }
+        for name, value in constructor_credentials.items():
+            if initialize_kwargs.get(name) is None and value is not None:
+                if name == "login" and isinstance(value, str) and value.isdecimal():
+                    value = int(value)
+                initialize_kwargs[name] = value
+
+        code = f"mt5.initialize(*{args},**{initialize_kwargs})"
+        server = initialize_kwargs.get("server")
+        if self._search_on_init and server:
+            self._container.ui.search_server(server)
         return self._container.eval(code)
 
     def login(self, *args, **kwargs):
@@ -356,7 +543,15 @@ class MetaTrader5(object):
 
         """
         code = f"mt5.shutdown(*{args},**{kwargs})"
-        return self._container.eval(code)
+        result = self._container.eval(code)
+        # If we autostarted the container, stop and remove it on shutdown
+        if self._autostart and hasattr(self, "_container"):
+            try:
+                self._container.stop()
+                self._container.remove()
+            except Exception:
+                pass  # Ignore errors during cleanup
+        return result
 
     def version(self, *args, **kwargs):
         r"""

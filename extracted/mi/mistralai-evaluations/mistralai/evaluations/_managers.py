@@ -9,7 +9,7 @@ import os
 import urllib.parse
 import uuid
 import warnings
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -1326,14 +1326,16 @@ class _EvaluationManager:
             log_event="Patched failed output records batch",
             redaction=redaction,
         )
-        await execute_evaluation_in_place(
-            retry_run,
-            on_record_complete=uploader.callback(),
-            max_concurrency=max_concurrency,
-            # A patched record replaces the failed one whole, its metadata included.
-            record_metadata=record_metadata,
+        await _execute_then_flush(
+            execute_evaluation_in_place(
+                retry_run,
+                on_record_complete=uploader.callback(),
+                max_concurrency=max_concurrency,
+                # A patched record replaces the failed one whole, its metadata included.
+                record_metadata=record_metadata,
+            ),
+            uploader,
         )
-        await uploader.flush_remaining()
 
         run_scores_recomputed = False
         if retry_run_evaluators and redaction is not None:
@@ -1432,13 +1434,14 @@ class _EvaluationManager:
             async def on_retried_record(retry_index: int, record: EvaluationRunRecord) -> None:
                 await report_record(indices[retry_index], record)
 
-        await execute_evaluation_in_place(
-            retry_run,
-            on_record_complete=_then(uploader.callback() if uploader is not None else None, on_retried_record),
-            max_concurrency=max_concurrency,
+        await _execute_then_flush(
+            execute_evaluation_in_place(
+                retry_run,
+                on_record_complete=_then(uploader.callback() if uploader is not None else None, on_retried_record),
+                max_concurrency=max_concurrency,
+            ),
+            uploader,
         )
-        if uploader is not None:
-            await uploader.flush_remaining()
 
         for retried, index in zip(retry_run.output_records, indices, strict=True):
             run.output_records[index] = retried
@@ -1841,13 +1844,15 @@ class _EvaluationManager:
             batch_size=upload_batch_size,
             redaction=redaction,
         )
-        await execute_evaluation_in_place(
-            evaluation_run,
-            on_record_complete=_then(uploader.callback(), on_record),
-            max_concurrency=max_concurrency,
-            record_metadata=record_metadata,
+        await _execute_then_flush(
+            execute_evaluation_in_place(
+                evaluation_run,
+                on_record_complete=_then(uploader.callback(), on_record),
+                max_concurrency=max_concurrency,
+                record_metadata=record_metadata,
+            ),
+            uploader,
         )
-        await uploader.flush_remaining()
 
         # Finalize backend statistics from the persisted raw scores: exact percentiles, and rows for
         # explicitly-declared evaluators even when every score was null/failed (so e.g. a declared
@@ -2315,6 +2320,17 @@ async def _run_locally(
         await run_callbacks.run_failed(error)
         raise
     await run_callbacks.run_ended(evaluation_run)
+
+
+async def _execute_then_flush(execute: Awaitable[None], uploader: _StreamingUploader | None) -> None:
+    """Run ``execute``, then upload the records still pending. The uploader's timer stops on every exit."""
+    try:
+        await execute
+        if uploader is not None:
+            await uploader.flush_remaining()
+    finally:
+        if uploader is not None:
+            await uploader.aclose()
 
 
 def _then(first: OnRecordComplete | None, second: OnRecordComplete | None) -> OnRecordComplete | None:

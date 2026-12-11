@@ -1,0 +1,871 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/languages/rust/bench_reuse.py
+# Purpose:   Run a bench bundle's sides and write one row an arm
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+"""Run a bundle ``table --build-only`` wrote, interleaved, and compare by arm.
+
+The sides run in ABBA blocks (before, after, after, before, then any floor
+rebuilds), three blocks by default, so each side gets six reads. Rows join by
+id. The arms that must be present come from the BEFORE revision's committed
+``docs/performance.tsv``, never the candidate's, so a candidate can add arms
+but drops one only on the owner's approval. Both sides of an arm must report
+the same input fingerprint, so a speed change is never two different corpora.
+Pinning, the lease and the load check stay with the caller.
+"""
+
+import csv
+import io
+import json
+import os
+import statistics
+from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from hyperi_ci.common import error, info, run_cmd, success
+from hyperi_ci.config import CIConfig
+from hyperi_ci.languages.rust import bench_tsv, gungraun
+from hyperi_ci.languages.rust.bench_bundle import (
+    BASELINE_TSV,
+    FLOOR_SIDES,
+    MANIFEST,
+    SIDES,
+    check_sums,
+)
+from hyperi_ci.languages.rust.bench_config import (
+    ROW_PREFIX,
+    BenchBlock,
+    BenchConfigError,
+    load_block,
+    parse_record,
+)
+
+REPEATS = 3
+ABBA = ("before", "after", "after", "before")
+GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
+INVENTORY = "instr-inventory.jsonl"
+# Regression thresholds on the per-repeat delta range, in percent (standard section 5).
+REGRESSION_PASS = 2.0
+REGRESSION_REWORK = 5.0
+# An arm with a noise or build floor over this, in percent, is ungated (section 5).
+GATE_FLOOR = 1.0
+SPLIT = "inconclusive (halves split, rerun)"
+COLUMNS = (
+    "id",
+    "status",
+    "verdict",
+    "gate",
+    "unit",
+    "n",
+    "b",
+    "before",
+    "after",
+    "delta_pct",
+    "delta_min",
+    "delta_max",
+    "pairs",
+    "sink_arm",
+    "sink_before",
+    "sink_after",
+    "gross_before",
+    "gross_after",
+    "gross_delta_pct",
+    "noise_floor",
+    "build_floor",
+    "net_floor",
+    "fingerprint",
+    "before_revision",
+    "after_revision",
+    "runner_before",
+    "runner_after",
+    "overlay",
+)
+
+
+class ReuseError(RuntimeError):
+    """The bundle can't be compared."""
+
+
+@dataclass(slots=True)
+class SideRun:
+    """One run of one side.
+
+    Attributes:
+        values: Value an operation per row id.
+        fingerprints: Input fingerprint per row id.
+        meta: Every record's fields per row id, and the source that made it.
+        inventory: The ids the static inventory lists.
+        observed: The ids teardown or a metric reported.
+
+    """
+
+    values: dict[str, float] = field(default_factory=dict)
+    fingerprints: dict[str, str] = field(default_factory=dict)
+    meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    inventory: set[str] = field(default_factory=set)
+    observed: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True, slots=True)
+class Arm:
+    """One required arm.
+
+    Attributes:
+        id: The arm id.
+        unit: What one operation is.
+
+    """
+
+    id: str
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
+class Deltas:
+    """One arm's deltas from its ABBA reads, in percent.
+
+    Attributes:
+        pairs: The pair deltas in run order, two a block.
+        split: The first and second pairs' medians differ by more than the
+            noise floor.
+
+    """
+
+    pairs: tuple[float, ...]
+    split: bool
+
+    @property
+    def median(self) -> float:
+        """Return the pair deltas' median, the middle two's mean when even."""
+        return statistics.median(self.pairs)
+
+
+def required_arms(side_dir: Path) -> list[Arm]:
+    """Return the required arms the side's committed baseline TSV lists."""
+    path = side_dir / BASELINE_TSV
+    if not path.is_file():
+        raise ReuseError(
+            f"{side_dir.name} has no committed {BASELINE_TSV} "
+            "(--first-baseline builds the first one)"
+        )
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    arms = {
+        r["id"]: Arm(r["id"], r.get("unit", ""))
+        for r in rows
+        if r.get("required", "").lower() == "true"
+        and not (r.get("dropped_reason") or "").strip()
+    }
+    if not arms:
+        raise ReuseError(f"{side_dir.name}'s {BASELINE_TSV} marks no arm required")
+    return sorted(arms.values(), key=lambda a: a.id)
+
+
+def _block(side_dir: Path) -> BenchBlock:
+    raw = (
+        yaml.safe_load((side_dir / ".hyperi-ci.yaml").read_text(encoding="utf-8")) or {}
+    )
+    block = load_block(CIConfig(_raw=raw))
+    if block is None:
+        raise ReuseError(f"{side_dir.name} has no bench: block")
+    return block
+
+
+def bench_key(summary: Mapping[str, object]) -> str:
+    """Return the row id gungraun's summary names: ``module_path::id``.
+
+    gungraun-runner writes the benchmark's own id beside its module path, and a
+    benchmark with no id has the module path alone.
+    """
+    path = str(summary.get("module_path") or "")
+    bench_id = summary.get("id")
+    if bench_id is None:
+        return path
+    return f"{path}::{bench_id}" if path else str(bench_id)
+
+
+def records(
+    lines: Iterator[str] | Sequence[str],
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield (record kind, fields) for every BENCH_ROW line, each one validated."""
+    for line in lines:
+        if line.startswith(ROW_PREFIX):
+            yield parse_record(line)
+
+
+def fingerprints(output: str) -> dict[str, str]:
+    """Return the input fingerprint per id from observed and result BENCH_ROW lines."""
+    return {
+        str(data["id"]): str(data["fingerprint"])
+        for kind, data in records(output.splitlines())
+        if kind in ("observed", "result") and data.get("fingerprint") is not None
+    }
+
+
+def gungraun_counts(output: str, n_of: Mapping[str, int]) -> dict[str, float]:
+    """Return instructions an operation per bench id from gungraun's perf JSON lines."""
+    counts: dict[str, float] = {}
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            continue
+        summary = json.loads(line)
+        total = 0.0
+        for profile in summary.get("profiles", []):
+            if profile.get("tool") != "Perf":
+                continue
+            for part in profile["data"]["parts"]:
+                for event, got in part["metrics"].items():
+                    if "instructions" in event:
+                        total += got["values"]["new"]["value"]
+        bench_id = bench_key(summary)
+        counts[bench_id] = total / n_of.get(bench_id, 1)
+    return counts
+
+
+def inventory_lines(path: Path) -> list[str]:
+    """Return the inventory file's lines as BENCH_ROW lines of record ``inventory``.
+
+    The file holds inventory records only, so a line may leave out the prefix
+    and the record field.
+
+    Raises:
+        BenchConfigError: A line is not a JSON object.
+
+    """
+    lines = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            data = json.loads(raw.removeprefix(ROW_PREFIX))
+        except json.JSONDecodeError as exc:
+            raise BenchConfigError([f"{path.name}: not JSON: {exc.msg}"]) from exc
+        if not isinstance(data, dict):
+            raise BenchConfigError([f"{path.name}: a line is not a JSON object"])
+        data.setdefault("record", "inventory")
+        lines.append(ROW_PREFIX + json.dumps(data))
+    return lines
+
+
+def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
+    for kind, data in records(lines):
+        row_id = str(data["id"])
+        meta = run.meta.setdefault(row_id, {"source": source})
+        meta.update({k: v for k, v in data.items() if k not in ("record", "value")})
+        if kind == "inventory":
+            run.inventory.add(row_id)
+            continue
+        run.observed.add(row_id)
+        if kind == "result":
+            run.values[row_id] = float(data["value"])
+        if data.get("fingerprint") is not None:
+            run.fingerprints[row_id] = str(data["fingerprint"])
+
+
+def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
+    """Run every source of one side once."""
+    run = SideRun()
+    runner_dir = side_dir / "runner"
+    env = {
+        "PATH": f"{runner_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        gungraun.RUNNER_ENV: str(runner_dir / gungraun.RUNNER),
+    }
+    for source in block.sources:
+        if source.kind == "command":
+            result = run_cmd(
+                list(source.run),
+                check=False,
+                capture=True,
+                cwd=side_dir / "cmd" / source.name,
+            )
+            if result.returncode != 0:
+                raise ReuseError(
+                    f"{side_dir.name}/{source.name}: run exited {result.returncode}"
+                )
+            _collect(run, source.name, (result.stdout or "").splitlines())
+            continue
+        home = side_dir / "gungraun-home" / source.name
+        home.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            str(side_dir / "bin" / source.name),
+            *GUNGRAUN_ARGS,
+            "--home",
+            str(home),
+            "--workspace-root",
+            str(side_dir),
+        ]
+        result = run_cmd(cmd, check=False, capture=True, env=env)
+        if result.returncode != 0:
+            raise ReuseError(
+                f"{side_dir.name}/{source.name}: gungraun exited {result.returncode}"
+            )
+        inventory = home / INVENTORY
+        if inventory.is_file():
+            _collect(run, source.name, inventory_lines(inventory))
+        _collect(run, source.name, (result.stdout or "").splitlines())
+        n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
+        for row_id, value in gungraun_counts(result.stdout or "", n_of).items():
+            run.values[row_id] = value
+            run.observed.add(row_id)
+            run.meta.setdefault(row_id, {"source": source.name})
+    return run
+
+
+def fingerprint_check(
+    seen: Mapping[str, set[str]], allow_missing: bool
+) -> tuple[str, bool, str]:
+    """Return the status, whether it fails, and the fingerprint for one arm.
+
+    Args:
+        seen: The fingerprints each side reported over its repeats.
+        allow_missing: Pass an arm a side reported no fingerprint for.
+
+    """
+    for side, prints in seen.items():
+        if len(prints) > 1:
+            return f"fingerprint changes between repeats on {side}", True, ""
+    missing = [side for side, prints in seen.items() if not prints]
+    if missing:
+        where = " and ".join(missing)
+        if allow_missing:
+            return f"ok (no fingerprint on {where})", False, ""
+        return f"no fingerprint on {where}", True, ""
+    found = {side: next(iter(prints)) for side, prints in seen.items()}
+    if len(set(found.values())) > 1:
+        status = (
+            f"fingerprint differs (before {found['before']}, after {found['after']})"
+        )
+        return status, True, ""
+    return "ok", False, next(iter(found.values()))
+
+
+def spread_pct(values: Sequence[float]) -> float | None:
+    """Return ``100 x (max - min) / median``, None when the median is zero."""
+    middle = statistics.median(values)
+    return 100 * (max(values) - min(values)) / middle if middle else None
+
+
+def _change(before: float, after: float) -> float:
+    if not before:
+        raise ValueError("a before read is zero")
+    return 100 * (after - before) / before
+
+
+def abba_deltas(
+    before: Sequence[float], after: Sequence[float], noise: float
+) -> Deltas:
+    """Return one arm's deltas from reads taken in ABBA blocks.
+
+    Reads ``2k`` and ``2k + 1`` of each side come from block ``k``, so its pairs
+    are the first A with the first B and the second B with the second A. Drift
+    and interference on one read a block both move those halves apart, and the
+    reads can't tell which, so halves more than the noise floor apart are split.
+
+    Raises:
+        ValueError: The sides differ in read count, the count is odd, or a
+            before read is zero.
+
+    """
+    if len(before) != len(after) or len(before) % 2:
+        raise ValueError(f"{len(before)} before and {len(after)} after reads")
+    first: list[float] = []
+    second: list[float] = []
+    pairs: list[float] = []
+    for k in range(0, len(before), 2):
+        first.append(_change(before[k], after[k]))
+        second.append(_change(before[k + 1], after[k + 1]))
+        pairs += [first[-1], second[-1]]
+    split = abs(statistics.median(first) - statistics.median(second)) > noise
+    return Deltas(tuple(pairs), split)
+
+
+def verdict(pairs: Sequence[float], noise: float, build: float | None) -> str:
+    """Return the standard's verdict on one arm's per-repeat deltas, in percent.
+
+    A win needs the whole range below zero by more than the larger of the noise
+    and build floors, so with no build floor measured it stays unproven.
+    """
+    low, high = min(pairs), max(pairs)
+    if high < -max(noise, build or 0.0):
+        return "win" if build is not None else "pass, win unproven (no build floor)"
+    if high < REGRESSION_PASS:
+        return "pass"
+    if low > REGRESSION_REWORK:
+        return "rework"
+    if low >= REGRESSION_PASS and high <= REGRESSION_REWORK:
+        return "owner's call"
+    return "inconclusive"
+
+
+def gate(noise: float | None, build: float | None, net: float | None = None) -> str:
+    """Return whether one arm is gated, and the floors that ungate it.
+
+    A net row (an arm less its sink arm) is gated on its net floor alone.
+    """
+    if net is not None:
+        if net > GATE_FLOOR:
+            return f"ungated (net floor {net:.3f}% over {GATE_FLOOR:g}%)"
+        return "gated" if build is not None else "gated (no build floor)"
+    floors = (("noise", noise), ("build", build))
+    over = [
+        f"{name} floor {value:.3f}%"
+        for name, value in floors
+        if value is not None and value > GATE_FLOOR
+    ]
+    if over:
+        return f"ungated ({' and '.join(over)} over {GATE_FLOOR:g}%)"
+    if noise is None:
+        return "ungated (no noise floor)"
+    return "gated" if build is not None else "gated (no build floor)"
+
+
+def less_sink(
+    reads: Mapping[str, Sequence[float]],
+    sink: Mapping[str, Sequence[float]],
+    sink_arm: str,
+) -> dict[str, list[float]]:
+    """Return each side's reads less the sink-only arm's read from the same run.
+
+    A fixed sink cost shrinks a percentage, so an arm whose output the sink
+    drops is judged on what it adds over the sink alone.
+
+    Raises:
+        ValueError: The sink-only arm has a different read count on a side, or
+            a read is at or below the sink's.
+
+    """
+    net: dict[str, list[float]] = {}
+    for side, got in reads.items():
+        if not got:
+            net[side] = []
+            continue
+        floor = sink.get(side, ())
+        if len(floor) != len(got):
+            raise ValueError(
+                f"sink arm {sink_arm} has {len(floor)} of {len(got)} reads on {side}"
+            )
+        net[side] = [value - s for value, s in zip(got, floor, strict=True)]
+        if any(value <= 0 for value in net[side]):
+            raise ValueError(f"{side} reads at or below sink arm {sink_arm}")
+    return net
+
+
+def _manifest(side_dir: Path) -> dict[str, Any]:
+    return json.loads((side_dir / MANIFEST).read_text(encoding="utf-8"))
+
+
+def _pct(value: float | None) -> str:
+    return "" if value is None else f"{value:.3f}"
+
+
+@dataclass(slots=True)
+class _Runs:
+    values: dict[str, dict[str, list[float]]]
+    prints: dict[str, dict[str, set[str]]]
+    meta: dict[str, dict[str, dict[str, Any]]]
+    inventory: dict[str, set[str]]
+    observed: dict[str, set[str]]
+
+
+def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
+    blocks = {side: _block(out / side) for side in sides}
+    floors = [side for side in sides if side not in SIDES]
+    runs = _Runs(
+        values={side: defaultdict(list) for side in sides},
+        prints={side: defaultdict(set) for side in sides},
+        meta={side: {} for side in sides},
+        inventory={side: set() for side in sides},
+        observed={side: set() for side in sides},
+    )
+    for _ in range(repeats):
+        for side in (*ABBA, *floors):
+            run = run_side(out / side, blocks[side])
+            for row_id, value in run.values.items():
+                runs.values[side][row_id].append(value)
+            for row_id, fingerprint in run.fingerprints.items():
+                runs.prints[side][row_id].add(fingerprint)
+            for row_id, meta in run.meta.items():
+                runs.meta[side].setdefault(row_id, {}).update(meta)
+            runs.inventory[side] |= run.inventory
+            runs.observed[side] |= run.observed
+    return runs
+
+
+def _reads(side: str, repeats: int) -> int:
+    return repeats * ABBA.count(side) if side in SIDES else repeats
+
+
+def _control_ids(out: Path, runs: _Runs) -> set[str]:
+    ids = {i for i, m in runs.meta["after"].items() if m.get("control") is True}
+    control = _block(out / "before").control_arm
+    return ids | ({control} if control else set())
+
+
+def _first_baseline(runs: _Runs) -> tuple[list[Arm], list[dict[str, str]]]:
+    """Return the inventory's observed arms, and a failed row for each mismatch."""
+    inventory, observed = runs.inventory["after"], runs.observed["after"]
+    if not inventory:
+        raise ReuseError("the after side reports an empty static inventory")
+    problems = [
+        {"id": i, "status": "in the static inventory, never observed"}
+        for i in sorted(inventory - observed)
+    ]
+    problems += [
+        {"id": i, "status": "observed, not in the static inventory"}
+        for i in sorted(observed - inventory)
+    ]
+    arms = [
+        Arm(i, str(runs.meta["after"].get(i, {}).get("unit", "")))
+        for i in sorted(inventory & observed)
+    ]
+    return arms, problems
+
+
+@dataclass(frozen=True, slots=True)
+class _Compared:
+    line: dict[str, str]
+    failed: bool
+    baseline: bench_tsv.Arm | None = None
+
+
+def _compare(
+    arm: Arm,
+    runs: _Runs,
+    floors: Sequence[str],
+    repeats: int,
+    *,
+    controls: set[str],
+    allow_no_fingerprint: bool,
+    first: bool,
+) -> _Compared:
+    """Compare one arm, or on a first baseline read the AFTER side alone."""
+    sides = (*SIDES, *floors)
+    got = {side: runs.values[side].get(arm.id, []) for side in sides}
+    needed = ("after",) if first else sides
+    missing = [side for side in needed if not got[side]]
+    short = [
+        f"{side} ({len(got[side])} of {_reads(side, repeats)})"
+        for side in needed
+        if got[side] and len(got[side]) != _reads(side, repeats)
+    ]
+    if missing or short:
+        status = (
+            f"missing on {' and '.join(missing)}"
+            if missing
+            else f"short reads on {', '.join(short)}"
+        )
+        return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
+    meta = runs.meta["after"].get(arm.id, {})
+    gross = got
+    try:
+        got, sink_columns, sink_reads = _take_sink(meta, got, runs, controls)
+    except ValueError as exc:
+        return _Compared({"id": arm.id, "status": str(exc), "unit": arm.unit}, True)
+    noise, build = _floors(gross, floors, repeats)
+    net = None
+    judge_noise, judge_build = noise, build
+    if sink_reads is not None:
+        net = _net_floor(gross, sink_reads, got, floors, repeats)
+        judge_noise, judge_build = net, (net if build is not None else None)
+    compared_sides = ("after",) if first else SIDES
+    status, failed, fingerprint = fingerprint_check(
+        {side: runs.prints[side].get(arm.id, set()) for side in compared_sides},
+        allow_no_fingerprint,
+    )
+    line = {
+        "id": arm.id,
+        "status": f"{status} (first baseline)" if first and not failed else status,
+        "gate": gate(noise, build, net),
+        "unit": arm.unit,
+        "n": str(meta.get("n", "")),
+        "b": str(meta.get("b", "")),
+        "after": f"{statistics.median(got['after']):.1f}",
+        "noise_floor": _pct(noise),
+        "build_floor": _pct(build),
+        "net_floor": _pct(net),
+        "fingerprint": fingerprint,
+        **sink_columns,
+    }
+    if not first:
+        try:
+            line |= _delta_columns(
+                got,
+                gross if sink_reads is not None else None,
+                judge_noise,
+                judge_build,
+            )
+        except ValueError as exc:
+            line["status"] = str(exc)
+            return _Compared(line, True)
+    baseline = bench_tsv.Arm(
+        id=arm.id,
+        values=gross["after"],
+        meta=meta,
+        required=bool(meta.get("required", True)) if first else True,
+        noise_floor=_pct(noise),
+        build_floor=_pct(build),
+    )
+    return _Compared(line, failed, baseline)
+
+
+def _median(values: Sequence[float]) -> str:
+    return f"{statistics.median(values):.1f}" if values else ""
+
+
+def _take_sink(
+    meta: Mapping[str, Any],
+    got: dict[str, list[float]],
+    runs: _Runs,
+    controls: set[str],
+) -> tuple[dict[str, list[float]], dict[str, str], dict[str, list[float]] | None]:
+    """Return the reads to judge, the sink columns, and the reads taken off.
+
+    An instruction row is judged less its sink-only arm. Any other row, such as
+    CPU time, is judged whole with the sink-only arm's medians beside it, and
+    nothing is taken off.
+
+    Raises:
+        ValueError: The sink-only arm is a control, or can't be taken off.
+
+    """
+    sink = str(meta.get("sink_arm") or "")
+    if not sink:
+        return got, {}, None
+    if sink in controls:
+        raise ValueError(f"sink arm {sink} is the workload's control")
+    sink_reads = {side: runs.values[side].get(sink, []) for side in got}
+    columns = {
+        "sink_arm": sink,
+        "sink_before": _median(sink_reads["before"]),
+        "sink_after": _median(sink_reads["after"]),
+    }
+    if "instructions" not in str(meta.get("metric") or "instructions"):
+        return got, columns, None
+    columns |= {
+        "gross_before": _median(got["before"]),
+        "gross_after": _median(got["after"]),
+    }
+    return less_sink(got, sink_reads, sink), columns, sink_reads
+
+
+def net_floor(
+    arm_floors: Sequence[float | None],
+    sink_floors: Sequence[float | None],
+    arm_count: float,
+    sink_count: float,
+    net_count: float,
+) -> float | None:
+    """Return a net row's floor, in percent of the net count.
+
+    Each arm's larger floor is converted to instructions and the two summed: a
+    200-instruction arm and a 100-instruction sink, each at 0.5%, give 1.5
+    instructions on a net of 100, a 1.5% floor. None when either arm has no floor.
+    """
+    arm = [f for f in arm_floors if f is not None]
+    sink = [f for f in sink_floors if f is not None]
+    if not arm or not sink:
+        return None
+    return (max(arm) * arm_count + max(sink) * sink_count) / net_count
+
+
+def _net_floor(
+    gross: Mapping[str, Sequence[float]],
+    sink: Mapping[str, Sequence[float]],
+    net: Mapping[str, Sequence[float]],
+    floors: Sequence[str],
+    repeats: int,
+) -> float | None:
+    """Return a net row's floor from both arms' floors and their after medians."""
+    return net_floor(
+        _floors(gross, floors, repeats),
+        _floors(sink, floors, repeats),
+        statistics.median(gross["after"]),
+        statistics.median(sink["after"]),
+        statistics.median(net["after"]),
+    )
+
+
+def _floors(
+    got: Mapping[str, Sequence[float]], floors: Sequence[str], repeats: int
+) -> tuple[float | None, float | None]:
+    """Return the noise floor of the after reads and the build floor, if rebuilt."""
+    rebuilt = ("before", *floors)
+    build = (
+        spread_pct([statistics.median(got[side]) for side in rebuilt])
+        if floors and all(len(got[s]) == _reads(s, repeats) for s in rebuilt)
+        else None
+    )
+    return spread_pct(got["after"]), build
+
+
+def _delta_columns(
+    got: Mapping[str, Sequence[float]],
+    gross: Mapping[str, Sequence[float]] | None,
+    noise: float | None,
+    build: float | None,
+) -> dict[str, str]:
+    """Return the judged columns, and the gross delta when a sink was taken off.
+
+    Raises:
+        ValueError: The reads don't pair (see ``abba_deltas``).
+
+    """
+    deltas = abba_deltas(got["before"], got["after"], noise or 0.0)
+    columns = {
+        "verdict": (
+            SPLIT if deltas.split else verdict(deltas.pairs, noise or 0.0, build)
+        ),
+        "before": f"{statistics.median(got['before']):.1f}",
+        "delta_pct": _pct(deltas.median),
+        "delta_min": _pct(min(deltas.pairs)),
+        "delta_max": _pct(max(deltas.pairs)),
+        "pairs": ",".join(f"{p:.3f}" for p in deltas.pairs),
+    }
+    if gross is not None:
+        gross_pairs = abba_deltas(gross["before"], gross["after"], 0.0).pairs
+        columns |= {
+            "gross_before": f"{statistics.median(gross['before']):.1f}",
+            "gross_delta_pct": _pct(statistics.median(gross_pairs)),
+        }
+    return columns
+
+
+def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
+    unknown = sorted(set(drops) - {a.id for a in arms})
+    if unknown:
+        raise ReuseError(
+            f"an approved drop names no required arm: {', '.join(unknown)}"
+        )
+    empty = sorted(i for i, why in drops.items() if not why.strip())
+    if empty:
+        raise ReuseError(f"an approved drop needs its reason: {', '.join(empty)}")
+    return [a for a in arms if a.id not in drops]
+
+
+def reuse(
+    out: Path,
+    repeats: int = REPEATS,
+    *,
+    allow_no_fingerprint: bool = False,
+    host_class: str = "",
+    drops: Mapping[str, str] | None = None,
+    first_baseline: bool = False,
+) -> tuple[int, str]:
+    """Run the bundle in ``out`` and return the exit code and the comparison TSV.
+
+    Any missing required arm, failed checksum, failed run, invalid record or
+    fingerprint mismatch fails the comparison, and every required arm prints
+    with a status. ``allow_no_fingerprint`` passes an arm a side reports no
+    fingerprint for, never one whose fingerprints differ. ``drops`` maps each
+    required arm the owner approved dropping to the reason, which reports it as
+    dropped and writes the reason to its baseline row. ``first_baseline`` takes
+    the required set from the AFTER side's static inventory when the BEFORE
+    revision has no baseline, and fails each arm the two disagree on. When the
+    bundle holds the floor rebuilds, each arm's build floor is their spread. An
+    arm naming a ``sink_arm`` is judged on its reads less that arm's. A
+    comparison with no failure writes ``out/performance.tsv``: the AFTER side as
+    baseline rows for the owner to commit.
+    """
+    drops = dict(drops or {})
+    floors = tuple(name for name in FLOOR_SIDES if (out / name).is_dir())
+    sides = (*SIDES, *floors)
+    bad = [name for side in sides for name in check_sums(out / side)]
+    if bad:
+        error(f"  bench table: the bundle fails its MD5SUMS: {', '.join(bad)}")
+        return 1, ""
+    load_1m = os.getloadavg()[0]
+    lines: list[dict[str, str]] = []
+    arms: list[Arm] = []
+    try:
+        if first_baseline and drops:
+            raise ReuseError("a first baseline has no required arm to drop")
+        if first_baseline and (out / "before" / BASELINE_TSV).is_file():
+            raise ReuseError(f"before has a {BASELINE_TSV}: not a first baseline")
+        if not first_baseline:
+            arms = _drop(required_arms(out / "before"), drops)
+        runs = _run_all(out, sides, repeats)
+        controls = _control_ids(out, runs)
+        if first_baseline:
+            arms, lines = _first_baseline(runs)
+    except (ReuseError, BenchConfigError, OSError, ValueError, KeyError) as exc:
+        error(f"  bench table: {exc}")
+        return 1, ""
+    manifests = {side: _manifest(out / side) for side in SIDES}
+    failed = len(lines)
+    baseline: list[bench_tsv.Arm] = []
+    for arm in arms:
+        compared = _compare(
+            arm,
+            runs,
+            floors,
+            repeats,
+            controls=controls,
+            allow_no_fingerprint=allow_no_fingerprint,
+            first=first_baseline,
+        )
+        lines.append(compared.line)
+        failed += compared.failed
+        if compared.baseline is not None:
+            baseline.append(compared.baseline)
+    lines += [
+        {"id": i, "status": f"dropped (approved: {why})"}
+        for i, why in sorted(drops.items())
+    ]
+    drifted = [
+        line["id"]
+        for line in lines
+        if line["id"] in controls
+        and line.get("delta_pct")
+        and abs(float(line["delta_pct"])) > float(line.get("noise_floor") or 0)
+    ]
+    for line in lines:
+        if drifted and line.get("verdict"):
+            line["verdict"] = f"inconclusive (control {drifted[0]} drifted)"
+    if not first_baseline:
+        known = {a.id for a in arms} | set(drops)
+        extra = sorted(set(runs.values["after"]) - known)
+        lines += [{"id": i, "status": "new arm (not in the baseline)"} for i in extra]
+        baseline += [
+            bench_tsv.Arm(
+                id=i,
+                values=runs.values["after"][i],
+                meta=runs.meta["after"].get(i, {}),
+                noise_floor=_pct(spread_pct(runs.values["after"][i])),
+            )
+            for i in extra
+        ]
+    overlay = " / ".join(
+        f"{side}: {m['overlay']}" for side, m in manifests.items() if m.get("overlay")
+    )
+    for line in lines:
+        line["before_revision"] = manifests["before"]["commit"][:12]
+        line["after_revision"] = manifests["after"]["commit"][:12]
+        line["runner_before"] = manifests["before"]["runner"]
+        line["runner_after"] = manifests["after"]["runner"]
+        line["overlay"] = overlay
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=COLUMNS, delimiter="\t", lineterminator="\n", restval=""
+    )
+    writer.writeheader()
+    writer.writerows(lines)
+    if failed:
+        error(f"  bench table: {failed} required arm(s) missing or failed")
+        return 1, buffer.getvalue()
+    host = bench_tsv.Host(host_class=host_class, load_1m=load_1m)
+    rows = [bench_tsv.row(a, manifests["after"], host) for a in baseline]
+    before_tsv = out / "before" / BASELINE_TSV
+    rows += bench_tsv.dropped_rows(before_tsv) + bench_tsv.drop_rows(before_tsv, drops)
+    (out / "performance.tsv").write_text(
+        bench_tsv.render(rows), encoding="utf-8", newline="\n"
+    )
+    info(f"  bench table: {len(arms)} required arm(s), {repeats} ABBA blocks")
+    success("  bench table: every required arm compared")
+    return 0, buffer.getvalue()

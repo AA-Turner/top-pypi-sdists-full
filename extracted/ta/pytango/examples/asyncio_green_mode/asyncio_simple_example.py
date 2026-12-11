@@ -15,7 +15,7 @@ async def asyncio_example():
     print(await dev["long_scalar"])
     print(await getattr(dev, "long_scalar"))
 
-    # while write executed sync
+    # while a write cannot be awaited: it is only started, and its errors are not reported
     dev.long_scalar = 1
 
     # for low-level API both read_attribute and write_attribute have to be awaited

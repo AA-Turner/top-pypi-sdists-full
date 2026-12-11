@@ -97,7 +97,7 @@ def _beside(ours, theirs):
                 {"__module__": ours.__module__, "__doc__": ours.__doc__, "__reduce__": reduce})
 
 
-__version__ = "2026.12.4"
+__version__ = "2026.12.5"
 
 def set_num_threads(n):
     """Cap the threads a kernel uses at `n`, the caller's included; ``0`` lifts the cap. At ``1`` no thread is
@@ -1506,7 +1506,7 @@ def expm(A):
         numerical.Tensor([[1.0, 1.0],
                           [0.0, 1.0]], dtype=float64)
     """
-    return _expm(A)
+    return _borrowed("expm", _expm, A)
 
 
 def expm_multiply(A, B, start=None, stop=None, num=None, endpoint=None, traceA=None):

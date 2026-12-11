@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import TYPE_CHECKING
 from typing import Callable
@@ -16,9 +17,12 @@ from typing import Union
 from jsonpath.function_extensions.filter_function import ExpressionType
 from jsonpath.function_extensions.filter_function import FilterFunction
 
+from .exceptions import JSONPathIndexError
+from .exceptions import JSONPathNameError
 from .exceptions import JSONPathRecursionError
 from .exceptions import JSONPathSyntaxError
 from .exceptions import JSONPathTypeError
+from .exceptions import JSONPathValueError
 from .filter import CURRENT_KEY
 from .filter import FALSE
 from .filter import NIL
@@ -31,6 +35,7 @@ from .filter import FilterExpressionLiteral
 from .filter import FilterQuery
 from .filter import FloatLiteral
 from .filter import FunctionExtension
+from .filter import GroupExpression
 from .filter import InfixExpression
 from .filter import IntegerLiteral
 from .filter import ListLiteral
@@ -147,6 +152,12 @@ INVALID_NAME_SELECTOR_CHARS = [
     "\x1e",
     "\x1f",
 ]
+
+_RE_FLOAT = re.compile(
+    r"-?([1-9][0-9]*|0)\.[0-9]+(?:[eE][+-]?[0-9]+)?|-?([1-9][0-9]*|0)[eE]-[0-9]+"
+)
+
+_RE_INT = re.compile(r"-?([1-9][0-9]*|0)([eE]\+?[0-9]+)?")
 
 
 class Parser:
@@ -396,6 +407,7 @@ class Parser:
                 env=self.env,
                 token=token,
                 name=token.value,
+                singular=True,
             )
 
         if token.kind == TOKEN_KEY_NAME:
@@ -431,7 +443,7 @@ class Parser:
         selectors: List[JSONPathSelector] = []
 
         while True:
-            stream.skip_whitespace()
+            ws = stream.skip_whitespace()
             token = stream.current()
 
             if token.kind == TOKEN_RBRACKET:
@@ -445,11 +457,13 @@ class Parser:
                     selectors.append(self.parse_slice(stream))
                 else:
                     self._raise_for_leading_zero(token)
+                    singular = not ws and stream.peek().kind != TOKEN_WHITESPACE
                     selectors.append(
                         IndexSelector(
                             env=self.env,
                             token=token,
-                            index=int(token.value),
+                            index=self.parse_i_json_int(token),
+                            singular=singular,
                         )
                     )
                     stream.next()
@@ -457,11 +471,13 @@ class Parser:
                 TOKEN_DOUBLE_QUOTE_STRING,
                 TOKEN_SINGLE_QUOTE_STRING,
             ):
+                singular = not ws and stream.peek().kind != TOKEN_WHITESPACE
                 selectors.append(
                     NameSelector(
                         env=self.env,
                         token=token,
                         name=self._decode_string_literal(token),
+                        singular=singular,
                     ),
                 )
                 stream.next()
@@ -541,7 +557,7 @@ class Parser:
 
         # 1: or :
         if _maybe_index(stream.current()):
-            start = int(stream.current().value)
+            start = self.parse_i_json_int(stream.current())
             stream.next()
 
         stream.skip_whitespace()
@@ -551,7 +567,7 @@ class Parser:
 
         # 1 or 1: or : or ?
         if _maybe_index(stream.current()):
-            stop = int(stream.current().value)
+            stop = self.parse_i_json_int(stream.current())
             stream.next()
             stream.skip_whitespace()
             if stream.current().kind == TOKEN_COLON:
@@ -563,7 +579,7 @@ class Parser:
         # 1 or ?
         stream.skip_whitespace()
         if _maybe_index(stream.current()):
-            step = int(stream.current().value)
+            step = self.parse_i_json_int(stream.current())
             stream.next()
 
         return SliceSelector(
@@ -621,34 +637,66 @@ class Parser:
     def parse_string_literal(self, stream: TokenStream) -> BaseExpression:
         return StringLiteral(value=self._decode_string_literal(stream.next()))
 
+    def parse_i_json_int(self, token: Token) -> int:
+        value = token.value
+
+        if len(value) > 1 and value.startswith(("0", "-0")):
+            raise JSONPathIndexError(
+                f"invalid index {value!r}",
+                token=token,
+            )
+
+        try:
+            n = int(value)
+        except ValueError as err:
+            raise JSONPathValueError(str(err), token=token) from err
+
+        if n < self.env.min_int_index or n > self.env.max_int_index:
+            raise JSONPathIndexError(f"index out of range {n}", token=token)
+
+        return n
+
     def parse_integer_literal(self, stream: TokenStream) -> BaseExpression:
         token = stream.next()
         value = token.value
 
-        if self.env.strict and value.startswith("0") and len(value) > 1:
+        if self.env.strict and not _RE_INT.fullmatch(value):
             raise JSONPathSyntaxError("invalid integer literal", token=token)
 
         # Convert to float first to handle scientific notation.
-        return IntegerLiteral(value=int(float(value)))
+        f = float(value)
+        if math.isinf(f):
+            raise JSONPathValueError("cannot convert float infinity to integer", token)
+
+        return IntegerLiteral(value=int(f))
 
     def parse_float_literal(self, stream: TokenStream) -> BaseExpression:
         token = stream.next()
         value = token.value
 
-        if value.startswith("0") and len(value.split(".")[0]) > 1:
+        if self.env.strict and not _RE_FLOAT.fullmatch(value):
             raise JSONPathSyntaxError("invalid float literal", token=token)
 
         return FloatLiteral(value=float(value))
 
     def parse_prefix_expression(self, stream: TokenStream) -> BaseExpression:
-        token = stream.next()
-        assert token.kind == TOKEN_NOT
-        return PrefixExpression(
-            operator="!",
-            right=self.parse_filter_expression(
-                stream, precedence=self.PRECEDENCE_PREFIX
-            ),
-        )
+        stream.eat(TOKEN_NOT)
+        token = stream.current()
+        expr = self.parse_filter_expression(stream, precedence=self.PRECEDENCE_PREFIX)
+
+        if self.env.well_typed:
+            self._raise_for_not_compared(expr, token)
+
+        if self.env.strict and not isinstance(
+            expr, (FilterQuery, GroupExpression, FunctionExtension)
+        ):
+            raise JSONPathSyntaxError(
+                "logical not must  be followed by a query, "
+                "function or group expression",
+                token=token,
+            )
+
+        return PrefixExpression(operator="!", right=expr)
 
     def parse_infix_expression(
         self, stream: TokenStream, left: BaseExpression
@@ -680,6 +728,7 @@ class Parser:
 
     def parse_grouped_expression(self, stream: TokenStream) -> BaseExpression:
         _token = stream.eat(TOKEN_LPAREN)
+        expr_token = stream.current()
         expr = self.parse_filter_expression(stream)
 
         while stream.current().kind != TOKEN_RPAREN:
@@ -689,8 +738,11 @@ class Parser:
 
             expr = self.parse_infix_expression(stream, expr)
 
+        if self.env.well_typed:
+            self._raise_for_not_compared(expr, token=expr_token)
+
         stream.eat(TOKEN_RPAREN)
-        return expr
+        return GroupExpression(expr)
 
     def parse_absolute_query(self, stream: TokenStream) -> BaseExpression:
         root = stream.next()  # Could be TOKEN_ROOT or TOKEN_PSEUDO_ROOT
@@ -873,8 +925,12 @@ class Parser:
     def _raise_for_non_comparable_function(
         self, expr: BaseExpression, token: Token
     ) -> None:
-        if isinstance(expr, FilterQuery) and not expr.path.singular_query():
-            raise JSONPathTypeError("non-singular query is not comparable", token=token)
+        if isinstance(expr, FilterQuery):
+            if not expr.path.singular_query():
+                raise JSONPathTypeError(
+                    "non-singular query is not comparable", token=token
+                )
+            return
 
         if isinstance(expr, FunctionExtension):
             func = self.env.function_extensions.get(expr.name)
@@ -885,9 +941,38 @@ class Parser:
                 raise JSONPathTypeError(
                     f"result of {expr.name}() is not comparable", token
                 )
+            return
+
+        if isinstance(expr, GroupExpression):
+            raise JSONPathTypeError("expression is not comparable", token)
 
     def _raise_for_leading_zero(self, token: Token) -> None:
         if (
             len(token.value) > 1 and token.value.startswith("0")
         ) or token.value.startswith("-0"):
             raise JSONPathSyntaxError("leading zero in index selector", token=token)
+
+    def _raise_for_not_compared(self, expr: BaseExpression, token: Token) -> None:
+        if isinstance(expr, FilterExpressionLiteral):
+            raise JSONPathSyntaxError(
+                "filter expression literals must be compared",
+                token=token,
+            )
+
+        if isinstance(expr, FunctionExtension):
+            func = self.env.function_extensions.get(expr.name)
+
+            if not func:
+                raise JSONPathNameError(
+                    f"unknown function {expr.name!r}",
+                    token=token,
+                )
+
+            if (
+                isinstance(func, FilterFunction)
+                and func.return_type == ExpressionType.VALUE
+            ):
+                raise JSONPathTypeError(
+                    f"result of {expr.name!r} must be compared",
+                    token=token,
+                )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autumn-sdk
-Version: 1.3.126
+Version: 1.3.129
 Summary: Python SDK for the Autumn billing API
 Author: Autumn
 License: Apache-2.0
@@ -378,6 +378,18 @@ Use this to permanently remove a feature. Note: features that are used in produc
 
 * [search](docs/sdks/logs/README.md#search) - Search API requests and incoming Stripe webhooks for your organization and environment.
 
+### [Migrations](docs/sdks/migrations/README.md)
+
+* [create](docs/sdks/migrations/README.md#create) - Creates a migration: a saved change to apply to many existing customers at once, such as moving everyone on a plan to its latest version or changing their price or items. `filter` picks the customers and `operations` says what to change. Creating it changes nothing: preview it with a dry run, then start it with `migrations.run`. Needs the `migrations:write` scope.
+* [get](docs/sdks/migrations/README.md#get) - Gets one migration by ID. Needs the `migrations:read` scope.
+* [list](docs/sdks/migrations/README.md#list) - Lists the environment's migrations with each one's status, how many customers its filter matches now, and a summary of its latest runs. Needs the `migrations:read` scope.
+* [update](docs/sdks/migrations/README.md#update) - Updates a migration's ID, filter, operations or billing behaviour, or archives it. Only the fields in `updates` change. A migration that is running for every matched customer can't have what it runs on changed until that run ends or is canceled. Needs the `migrations:write` scope.
+* [delete](docs/sdks/migrations/README.md#delete) - Deletes a migration and its run history. Changes it already made to customers stay. Needs the `migrations:write` scope.
+* [run](docs/sdks/migrations/README.md#run) - Starts a run of a migration in the background and returns its `run_id` at once. Use `dry_run` to preview what would change without touching any customer, and `limit` or `only` to try it on a few customers first. A run without `limit` or `only` applies the migration to every matched customer. One live run per environment is in progress at a time: another waits its turn. A customer an earlier live run already processed is left alone unless `retry_item_statuses` names its result. Keys issued to an OAuth app, such as an AI agent, can dry-run and run named customers live, but a live run over every matched customer must come from a regular secret key or the dashboard. Follow progress with `migrations.runs.list` and per-customer results with `migrations.item_events.list`. Needs the `migrations:write` scope.
+* [cancel_run](docs/sdks/migrations/README.md#cancel_run) - Cancels the migration's active run. Customers in progress finish, and no new ones start. Fails when the migration has no active run. Needs the `migrations:write` scope.
+* [list_runs](docs/sdks/migrations/README.md#list_runs) - Lists a migration's runs, newest first, with how many customers each one has processed, and the migration's status. Needs the `migrations:read` scope.
+* [list_item_events](docs/sdks/migrations/README.md#list_item_events) - Lists what each run did to each customer: whether it succeeded, was skipped or failed, and the changes made (or, for a dry run, the changes it would make). Returns up to 1,000 events, newest first; narrow them with `migration_run_id` or `item_ids`. Needs the `migrations:read` scope.
+
 ### [Plans](docs/sdks/plans/README.md)
 
 * [create](docs/sdks/plans/README.md#create) - Create a plan
@@ -537,10 +549,10 @@ with Autumn(
 
 
 **Inherit from [`AutumnError`](./src/autumn_sdk/errors/autumnerror.py)**:
-* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 109 methods.*
-* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 109 methods.*
-* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 109 methods.*
-* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 109 methods.*
+* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 118 methods.*
+* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 118 methods.*
+* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 118 methods.*
+* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 118 methods.*
 * [`ResponseValidationError`](./src/autumn_sdk/errors/responsevalidationerror.py): Type mismatch between the response data and the expected Pydantic model. Provides access to the Pydantic validation error via the `cause` attribute.
 
 </details>

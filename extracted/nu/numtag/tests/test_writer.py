@@ -698,7 +698,12 @@ class TestRoundTrip(unittest.TestCase):
         failures = []
         for lang in FRACTION_WRITERS:
             for value, allowed in (("31/3", {"10", "1/3", "31/3"}), ("32/3", {"10", "2/3", "32/3"})):
-                text = spell(value, lang)[0].text
+                try:
+                    text = spell(value, lang)[0].text
+                except writer_module.UnsupportedFormError:
+                    if lang not in ("he", "fy"):
+                        raise
+                    continue  # he writes the counts 2 to 10 over 3 and no count of 31 or 32; fy writes the counts 1 to 19 (#796)
                 values = [m.value for m in tag_numbers(text, lang)]
                 if not values or set(values) - allowed:
                     failures.append((lang, value, text, values))
@@ -784,7 +789,12 @@ class TestRoundTrip(unittest.TestCase):
             for number in self.numbers(lang, "ordinal"):
                 if number == 0:
                     continue
-                words = spell(str(number), lang, form=SpokenForm.ORDINAL)[0].text
+                try:
+                    words = spell(str(number), lang, form=SpokenForm.ORDINAL)[0].text
+                except writer_module.UnsupportedFormError:
+                    if (lang, number) != ("he", 2):
+                        raise
+                    continue  # he: the masculine ordinal 2 reads as a cardinal (#782)
                 found = [(m.text, m.value, m.kind) for m in tag_numbers(words, lang)]
                 # Wright §330: Arabic ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal
                 kind = Kind.CARDINAL if lang == "ar" and number >= 20 and number % 10 == 0 else Kind.ORDINAL
@@ -2022,29 +2032,37 @@ class TestMirandese(unittest.TestCase):
     "7 - Siête", "9 - Nuôbe", "21 - Bint'i un, Bint'i ũa", "28 - Bint' uito", "100 - Cien", "200 - Duziêntos",
     "400 - Quatro ciêntos", "500 - Cinco ciêntos / Quenhiêntos", "1 000 - Mil", "1 000 000 - Milhon". The forms
     "ciento i un" and "mil duzientos i trinta i quatro" come from a test that a native speaker reviewed. The
-    feminine of a hundred and the scale words past "milhon" are SILVER."""
+    feminine of a hundred and the scale words past "milhon" are SILVER. The block writes the spelling of the Adenda,
+    with no circumflex on "ie" and "uo": M. B. Ferreira, "Resposta a uma recensão crítica", Revista de Filoloxía
+    Asturiana 3-4 (2003), printed page 341: "foi criada uma Adenda que eliminava o acento circunflexo dos ditongos iê
+    e uô". The one word "nuobecientos" is SILVER."""
 
     def say(self, value: str, **kw) -> list[str]:
         return [s.text for s in spell(value, "mwl", **kw)]
 
     def test_the_printed_table_from_zero_to_thirty(self):
         self.assertEqual([self.say(str(n))[0] for n in range(31)],
-                         ["zero", "un", "dous", "trés", "quatro", "cinco", "seis", "siête", "uito", "nuôbe", "dieç",
-                          "onze", "doze", "treze", "catorze", "quinze", "dezasseis", "dezassiête", "dezuito",
-                          "dezanuôbe", "binte", "bint'i un", "bint'i dous", "bint'i trés", "bint'i quatro",
-                          "bint'i cinco", "bint'i seis", "bint'i siête", "bint' uito", "bint'i nuôbe", "trinta"])
+                         ["zero", "un", "dous", "trés", "quatro", "cinco", "seis", "siete", "uito", "nuobe", "dieç",
+                          "onze", "doze", "treze", "catorze", "quinze", "dezasseis", "dezassiete", "dezuito",
+                          "dezanuobe", "binte", "bint'i un", "bint'i dous", "bint'i trés", "bint'i quatro",
+                          "bint'i cinco", "bint'i seis", "bint'i siete", "bint' uito", "bint'i nuobe", "trinta"])
 
     def test_the_printed_tens_and_hundreds(self):
         self.assertEqual([self.say(n)[0] for n in ("40", "50", "60", "70", "80", "90", "100")],
                          ["quarenta", "cinquenta", "sessenta", "setenta", "uitenta", "nobenta", "cien"])
         self.assertEqual([self.say(n)[0] for n in ("200", "300", "400", "500", "600", "700", "800", "900")],
-                         ["duziêntos", "treziêntos", "quatro ciêntos", "cinco ciêntos", "seis ciêntos",
-                          "siête ciêntos", "uito ciêntos", "nuôbe ciêntos"])
+                         ["duzientos", "trezientos", "quatrocientos", "quenhientos", "seicientos",
+                          "sietecientos", "uitocientos", "nuobecientos"])
         self.assertEqual([self.say(n) for n in ("1000", "1000000")], [["mil"], ["un milhon"]])
 
-    def test_five_hundred_has_two_printed_spellings(self):
-        self.assertEqual(self.say("500"), ["cinco ciêntos", "quenhiêntos"])
-        self.assertEqual(self.say("1500"), ["mil cinco ciêntos", "mil quenhiêntos"])
+    def test_the_hundreds_from_400_are_one_word(self):
+        rows = {"400": "quatrocientos", "434": "quatrocientos i trinta i quatro", "500": "quenhientos",
+                "600": "seicientos", "607": "seicientos i siete", "700": "sietecientos", "777": "sietecientos i setenta i siete",
+                "800": "uitocientos", "828": "uitocientos i bint' uito", "1500": "mil quenhientos",
+                "2600000": "dous milhones i seicientos mil"}
+        self.assertEqual({n: self.say(n) for n in rows}, {n: [t] for n, t in rows.items()})
+        self.assertEqual([self.say(n, gender="feminine")[0] for n in ("300", "400", "500", "600", "700", "800")],
+                         ["trezientas", "quatrocientas", "quenhientas", "seicientas", "sietecientas", "uitocientas"])
 
     def test_the_masculine_and_the_feminine(self):
         self.assertEqual([self.say(n, gender="masculine") for n in ("1", "2", "21", "22")],
@@ -2052,19 +2070,50 @@ class TestMirandese(unittest.TestCase):
         self.assertEqual([self.say(n, gender="feminine") for n in ("1", "2", "21", "22")],
                          [["ũa", "ua"], ["dues"], ["bint'i ũa", "bint'i ua"], ["bint'i dues"]])
         self.assertEqual(self.say("1", gender="neuter"), ["un"])
-        self.assertEqual(self.say("200", gender="feminine"), ["dues ciêntas"])
+        self.assertEqual(self.say("200", gender="feminine"), ["duzientas"])
+
+    def test_the_feminine_hundreds_200_and_300_are_one_word(self):
+        """SILVER: unattested in the corpora checked; by analogy with duzientos, trezientos and nuobecientas."""
+        rows = {"200": "duzientas", "300": "trezientas", "250": "duzientas i cinquenta", "312": "trezientas i doze"}
+        self.assertEqual({n: self.say(n, gender="feminine")[0] for n in rows}, rows)
+        for n, text in rows.items():
+            with self.subTest(text=text):
+                self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "mwl")], [(text, n)])
+        for text, n in (("dues cientas", "200"), ("trés cientas", "300"), ("dues cientas i cinquenta", "250")):
+            with self.subTest(text=text):
+                self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "mwl")], [(text, n)])
+
+    def test_the_adenda_spelling_has_no_circumflex(self):
+        rows = {"9": "nuobe", "19": "dezanuobe", "29": "bint'i nuobe", "900": "nuobecientos",
+                "909": "nuobecientos i nuobe"}
+        self.assertEqual({n: self.say(n)[0] for n in rows}, rows)
+        self.assertEqual(self.say("900", gender="feminine"), ["nuobecientas"])
+
+    def test_the_1999_and_the_adenda_forms_both_read(self):
+        for old, new, value in (("nuôbe", "nuobe", "9"), ("dezanuôbe", "dezanuobe", "19"),
+                                ("bint'i nuôbe", "bint'i nuobe", "29"), ("siête", "siete", "7"),
+                                ("duziêntos", "duzientos", "200"), ("quenhiêntos", "quenhientos", "500"),
+                                ("nuôbe ciêntos", "nuobecientos", "900"), ("nuôbe ciêntas", "nuobecientas", "900"),
+                                ("quatro ciêntos", "quatro cientos", "400"), ("quatro cientos", "quatrocientos", "400"),
+                                ("seis cientos", "seicientos", "600"), ("siete cientos", "sietecientos", "700"),
+                                ("uito cientos", "uitocientos", "800"), ("quatro cientas", "quatrocientas", "400"),
+                                ("cinco cientos", "quenhientos", "500")):
+            for text in (old, new):
+                with self.subTest(text=text):
+                    self.assertEqual([m.value for m in tag_numbers(f"a las {text} de la nuite", "mwl")], [value])
+        self.assertEqual(tag_numbers("La casa nuoba i ls nuobos tiempos.", "mwl"), [])
 
     def test_the_joiner(self):
         self.assertEqual([self.say(n)[0] for n in ("34", "101", "234", "1001", "1234", "2000500")],
-                         ["trinta i quatro", "ciento i un", "duziêntos i trinta i quatro", "mil i un",
-                          "mil duziêntos i trinta i quatro", "dous milhones i cinco ciêntos"])
+                         ["trinta i quatro", "ciento i un", "duzientos i trinta i quatro", "mil i un",
+                          "mil duzientos i trinta i quatro", "dous milhones i quenhientos"])
 
     def test_the_long_scale(self):
         self.assertEqual([self.say(n)[0] for n in ("2000000", "1000000000", "1000000000000", "2000000000000")],
                          ["dous milhones", "mil milhones", "un bilion", "dous biliones"])
 
     def test_the_maximum(self):
-        group = "nuôbe ciêntos i nobenta i nuôbe"
+        group = "nuobecientos i nobenta i nuobe"
         self.assertEqual(self.say("9" * 18),
                          [f"{group} mil {group} biliones i {group} mil {group} milhones i {group} mil {group}"])
         with self.assertRaises(ValueError):
@@ -2698,7 +2747,7 @@ class TestPortugueseScales(unittest.TestCase):
 class TestExtends(unittest.TestCase):
     def test_a_null_writer_drops_the_writer_of_the_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 24, "extends": "id", "writer": None})
+        variants.write("variant", {"format_version": 25, "extends": "id", "writer": None})
         with self.assertRaises(UnsupportedLanguageError):
             spell("2", "variant")
 
@@ -2712,13 +2761,13 @@ class TestExtends(unittest.TestCase):
 
     def test_a_lexicon_with_no_writer_inherits_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 24, "extends": "id"})
+        variants.write("variant", {"format_version": 25, "extends": "id"})
         self.assertEqual(spell("21", "variant")[0].text, "dua puluh satu")
         self.assertEqual(writer_module.writer_block("variant"), _file("id")["writer"])
 
     def test_a_writer_of_the_file_replaces_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 24, "extends": "id", "writer": _file("ms")["writer"]})
+        variants.write("variant", {"format_version": 25, "extends": "id", "writer": _file("ms")["writer"]})
         self.assertEqual(spell("0", "variant")[0].text, "sifar")
 
 
@@ -2863,7 +2912,7 @@ class TestSpell(unittest.TestCase):
 
     def test_a_language_with_no_writer_raises_unsupported_language(self):
         with self.assertRaises(UnsupportedLanguageError):
-            spell("1", "fi")
+            spell("1", "mt")
         with self.assertRaises(UnsupportedLanguageError):
             spell("1", "xx")
 
@@ -3026,8 +3075,15 @@ class TestNamedDenominator(unittest.TestCase):
 
 class TestZeroFraction(unittest.TestCase):
     def test_a_fraction_of_a_zero_numerator_has_no_minus_word(self):
-        self.assertEqual([spell("-0/5", lang)[0].text for lang in FRACTION_WRITERS],
-                         [spell("0/5", lang)[0].text for lang in FRACTION_WRITERS])
+        def written(value, lang):
+            try:
+                return spell(value, lang)[0].text
+            except writer_module.UnsupportedFormError:
+                if lang not in ("he", "fy") or value not in ("0/3", "-0/3"):
+                    raise
+                return None  # he writes no fraction with the count 0 (#787); fy writes none either (#797)
+
+        self.assertEqual([written("-0/3", lang) for lang in FRACTION_WRITERS], [written("0/3", lang) for lang in FRACTION_WRITERS])
 
 
 class TestMention(unittest.TestCase):
@@ -3454,9 +3510,27 @@ class TestAzerbaijani(unittest.TestCase):
         self.assertEqual(self.say("999999999999"),
                          ["doqquz yüz doxsan doqquz milyard doqquz yüz doxsan doqquz milyon doqquz yüz doxsan doqquz min "
                           "doqquz yüz doxsan doqquz"])
+
+    def test_trilyon_and_katrilyon_take_a_count(self):
+        """Wikibooks \"Cardinal numbers\" 1000+ prints trilyon (10^12) and katrilyon (10^15); az.wikipedia \"Trilyon\":
+        \"Min milyarda bərabər ədəd\"; the languagesandnumbers page prints \"bir trilyon\"."""
+        self.assertEqual([self.say(n)[0] for n in (10 ** 12, 2 * 10 ** 12, 10 ** 15, 3 * 10 ** 15)],
+                         ["bir trilyon", "iki trilyon", "bir katrilyon", "üç katrilyon"])
+        self.assertEqual(self.say("9694130896505"),
+                         ["doqquz trilyon altı yüz doxsan dörd milyard yüz otuz milyon səkkiz yüz doxsan altı min beş yüz beş"])
+        self.assertEqual(self.say("1000000000001"), ["bir trilyon bir"])
+        self.assertEqual(self.say("999999999999999999"),
+                         ["doqquz yüz doxsan doqquz katrilyon doqquz yüz doxsan doqquz trilyon doqquz yüz doxsan doqquz milyard "
+                          "doqquz yüz doxsan doqquz milyon doqquz yüz doxsan doqquz min doqquz yüz doxsan doqquz"])
+
+    def test_the_ordinal_goes_on_the_scale_word(self):
+        self.assertEqual([self.ordinal(n)[0] for n in (10 ** 12, 2 * 10 ** 12, 10 ** 15, 10 ** 12 + 60)],
+                         ["bir trilyonuncu", "iki trilyonuncu", "bir katrilyonuncu", "bir trilyon altmışıncı"])
+
+    def test_the_writer_stops_below_10_18(self):
         for form in (SpokenForm.CARDINAL, SpokenForm.ORDINAL):
             with self.assertRaises(ValueError):
-                spell("1000000000000", "az", form=form)
+                spell("1000000000000000000", "az", form=form)
 
     def test_the_ordinals_of_the_headwords(self):
         self.assertEqual([self.ordinal(n)[0] for n in range(1, 11)],
@@ -3479,7 +3553,7 @@ class TestAzerbaijani(unittest.TestCase):
 
     def test_every_spelling_reads_back(self):
         for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
-            values = list(range(2200)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999]
+            values = list(range(2200)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999, 10 ** 12, 9694130896505, 10 ** 15, 999999999999999999]
             for value in values:
                 for text in self.say(value, form):
                     with self.subTest(form=form, value=value, text=text):
@@ -4015,4 +4089,947 @@ class TestSlovak(unittest.TestCase):
                             continue  # #757, the xfail above
                         if [(m.text, m.value, m.kind) for m in tag_numbers(text, "sk")] != [(text, str(value), kind)]:
                             failures.append((form.value, gender, value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestHungarian(unittest.TestCase):
+    """Hungarian (hu). The values are typed by hand from A magyar helyesírás szabályai, 12th ed., 2015 (AkH), saved in
+    Papers/Languages/Uralic/Hungarian/; the online edition prints the point number and no page. Point 291:
+    tizennégy, nyolcszázkilencvenhat, ezerhétszázhetvenkettő, ötvenháromezer, hatvankétmillió,
+    nyolcszázkilencvenhatodik, hatmilliomodik, kétezer-egy, háromezer-tizenhat, negyvenhétezer-ötszázhatvanhárom,
+    hétmillió-négyszázkilencvenezer-ötszázharminc, négyezer-hatszázötödik, kétezertizennégy (a year). Point 293: egy negyed, két harmad,
+    harmincnyolc egész egy tized. English Wiktionary, Hungarian entries «második» (tizenkettedik, huszonkettedik,
+    ezerkettedik, mínusz kettedik), «fél» (half, 1/2), «század» (1/100)."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "hu", form=form, **options)]
+
+    def ordinal(self, value) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#761: «nulla ötöd» reads as the cardinal 0 only")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers(self.say("0/5")[0], "hu")], [("nulla ötöd", "0")])
+
+    def test_the_ordinal_of_0_reads_back(self):
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("nulladik", "hu")], [("nulladik", "0", Kind.ORDINAL)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#237: a hyphen inside a part word splits it")
+    def test_a_part_word_with_a_hyphen_reads_back(self):
+        # the writer refuses 1/4605 until the reader reads «négyezer-hatszázötöd»; AkH 291: «négyezer-hatszázötödik»
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("egy négyezer-hatszázötöd", "hu")],
+                         [("egy négyezer-hatszázötöd", "1/4605")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#808: a count of 1000 or more before a part word reads no fraction")
+    def test_a_count_of_1000_or_more_before_a_part_word_reads_back(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers(self.say("1001/3")[0], "hu")],
+                         [("ezeregy harmad", "1001/3")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#763: «egész ötszázhatvannyolc» reads as two cardinals")
+    def test_the_decimals_as_one_number_read_back(self):
+        text = self.say("1234.568", decimals="number")[0]
+        self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "hu")], [(text, "1234.568")])
+
+    def test_up_to_2000_a_number_is_one_word(self):
+        # AkH 291: «tizennégy, nyolcszázkilencvenhat, ezerhétszázhetvenkettő»
+        self.assertEqual([self.say(n)[0] for n in (14, 896, 1772)],
+                         ["tizennégy", "nyolcszázkilencvenhat", "ezerhétszázhetvenkettő"])
+
+    def test_round_thousands_and_millions_are_one_word(self):
+        # AkH 291: «ötvenháromezer, hatvankétmillió»
+        self.assertEqual([self.say(n)[0] for n in (53000, 62000000)], ["ötvenháromezer", "hatvankétmillió"])
+
+    def test_above_2000_a_hyphen_separates_the_groups(self):
+        # AkH 291: «kétezer-egy háromezer-tizenhat negyvenhétezer-ötszázhatvanhárom
+        # hétmillió-négyszázkilencvenezer-ötszázharminc»
+        self.assertEqual([self.say(n)[0] for n in (2001, 3016, 47563, 7490530)],
+                         ["kétezer-egy", "háromezer-tizenhat", "negyvenhétezer-ötszázhatvanhárom",
+                          "hétmillió-négyszázkilencvenezer-ötszázharminc"])
+
+    def test_a_year_above_2000_is_one_word(self):
+        # AkH 291: «Kétezren felül (kivéve az évszámokat)», «de: kétezertizennégy májusában»
+        year = {"form": SpokenForm.YEAR}
+        self.assertEqual([self.say(n, **year) for n in (2014, 2026, 1999, 2000)],
+                         [["kétezertizennégy"], ["kétezerhuszonhat"], ["ezerkilencszázkilencvenkilenc"], ["kétezer"]])
+        self.assertEqual(self.say(2026), ["kétezer-huszonhat"])
+
+    def test_every_year_to_9999_reads_back(self):
+        failures = []
+        for value in range(1, 10000):
+            for text in self.say(value, SpokenForm.YEAR):
+                if [(m.text, m.value) for m in tag_numbers(text, "hu")] != [(text, str(value))]:
+                    failures.append((value, text))
+        self.assertEqual(failures[:5], [])
+        # «kétezres» (of the 2000s) is an adjective, not a year
+        self.assertEqual(tag_numbers("a kétezres évek", "hu"), [])
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("kétezertizennégy májusában", "hu")],
+                         [("kétezertizennégy", "2014")])
+
+    def test_két_is_only_a_count(self):
+        # Singer 1882, p. 29, footnote: «Kettő if standing by itself, and két if followed by a substantive»
+        self.assertEqual([self.say(n) for n in (2, 22)], [["kettő"], ["huszonkettő"]])
+        # AkH 293: «két harmad»
+        self.assertEqual([self.say(v)[0] for v in ("2/3", "22.2")], ["két harmad", "huszonkét egész két tized"])
+        self.assertEqual(self.say("2.25", decimals="digits"), ["két egész kettő öt"])
+        self.assertEqual(self.say("2.002", decimals="digits"), ["két egész nulla nulla kettő"])
+        self.assertEqual(self.say("22.2", decimals="digits"), ["huszonkét egész kettő"])
+
+    def test_the_ordinals(self):
+        # AkH 291: «nyolcszázkilencvenhatodik, hatmilliomodik», «négyezer-hatszázötödik»
+        self.assertEqual([self.ordinal(n)[0] for n in (896, 6000000, 4605)],
+                         ["nyolcszázkilencvenhatodik", "hatmilliomodik", "négyezer-hatszázötödik"])
+
+    def test_kettedik_in_compounds_and_negatives(self):
+        # Wiktionary «második»: «tizenkettedik, huszonkettedik, ezerkettedik», «mínusz kettedik»
+        self.assertEqual([self.ordinal(n)[0] for n in (2, 12, 22, 1002, -2)],
+                         ["második", "tizenkettedik", "huszonkettedik", "ezerkettedik", "mínusz kettedik"])
+
+    def test_the_fractions(self):
+        # AkH 293: «egy negyed, két harmad»; Wiktionary «fél»: «half (1/2)»; «század»: «one hundredth (1/100)»
+        self.assertEqual([self.say(f)[0] for f in ("1/4", "2/3", "1/2", "1/100")],
+                         ["egy negyed", "két harmad", "fél", "egy század"])
+
+    def test_the_odd_halves(self):
+        # Wiktionary «másfél»: "one and a half"; Beszéd és szöveg 2024: «összesen kettő és fél», «négy és fél órát»
+        self.assertEqual([self.say(f)[0] for f in ("3/2", "5/2", "7/2", "9/2", "199/2", "-3/2", "-5/2")],
+                         ["másfél", "kettő és fél", "három és fél", "négy és fél", "kilencvenkilenc és fél",
+                          "mínusz másfél", "mínusz kettő és fél"])
+        self.assertIn("kettő és fél", self.say("2.5"))
+        self.assertIn("másfél", self.say("1.5"))
+
+    def test_the_odd_halves_of_a_large_whole(self):
+        # SILVER: the pattern «négy és fél» (Beszéd és szöveg 2024) with a whole part of any size; typed by hand
+        self.assertEqual([self.say(f)[0] for f in (
+            "201/2", "1001/2", "1000000000001/2", "-201/2", "-1001/2", "-1000000000001/2", "2000001/2", "999999999999999999/2")],
+            ["száz és fél", "ötszáz és fél", "ötszázmilliárd és fél", "mínusz száz és fél", "mínusz ötszáz és fél",
+             "mínusz ötszázmilliárd és fél", "egymillió és fél",
+             "négyszázkilencvenkilencbilliárd-kilencszázkilencvenkilencbillió-kilencszázkilencvenkilencmilliárd-"
+             "kilencszázkilencvenkilencmillió-kilencszázkilencvenkilencezer-kilencszázkilencvenkilenc és fél"])
+
+    def test_the_odd_halves_of_a_large_whole_read_back(self):
+        for fraction, value in (("201/2", "100.5"), ("1001/2", "500.5"), ("1000000000001/2", "500000000000.5"),
+                                ("-201/2", "-100.5"), ("-1000000000001/2", "-500000000000.5"),
+                                ("999999999999999999/2", "499999999999999999.5")):
+            self.assertEqual([m.value for m in tag_numbers(self.say(fraction)[0], "hu")], [value])
+
+    def test_the_odd_halves_read_back(self):
+        for fraction, value in (("3/2", "1.5"), ("5/2", "2.5"), ("7/2", "3.5"), ("199/2", "99.5"), ("-5/2", "-2.5")):
+            self.assertEqual([m.value for m in tag_numbers(self.say(fraction)[0], "hu")], [value])
+        for text, value in (("két és fél", "2.5"), ("másfél", "1.5"), ("három és fél", "3.5")):
+            self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "hu")], [(text, value)])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        # «fél» is the only part word of 2; a hyphen group inside a part word does not read back (#237)
+        for fraction in ("2/2", "4/2", "202/2", "1/4605", "1/1001000000", "1/1500000"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "hu")
+
+    def test_the_ordinal_of_0(self):
+        # Wiktionary, Module:number list/data/hu, numbers[0]: ordinal = "nulladik"
+        self.assertEqual(self.ordinal(0), ["nulladik"])
+        self.assertEqual(self.ordinal(10), ["tizedik"])
+
+    def test_the_ordinals_of_the_scale_words(self):
+        # Wiktionary, Module:number list/data/hu: ordinal = "milliárdodik" (10^9), "billiomodik" (10^12),
+        # "billiárdodik" (10^15); the count stands before the scale word, as in AkH 291 «hatmilliomodik»
+        self.assertEqual([self.ordinal(n)[0] for n in (10 ** 9, 10 ** 12, 10 ** 15, 2 * 10 ** 9, 6 * 10 ** 12, 10 ** 10)],
+                         ["egymilliárdodik", "egybilliomodik", "egybilliárdodik", "kétmilliárdodik", "hatbilliomodik",
+                          "tízmilliárdodik"])
+
+    def test_an_ordinal_with_a_rest_after_a_scale_word_takes_a_hyphen(self):
+        # AkH 291: «hétmillió-négyszázkilencvenezer-ötszázharminc», «négyezer-hatszázötödik» (SILVER above 10^9)
+        self.assertEqual([self.ordinal(n)[0] for n in (10 ** 9 + 1, 10 ** 9 + 10 ** 6, 3 * 10 ** 9 + 5)],
+                         ["egymilliárd-egyedik", "egymilliárd-egymilliomodik", "hárommilliárd-ötödik"])
+        self.assertEqual(self.ordinal(999999999999999999)[0], "kilencszázkilencvenkilencbilliárd-"
+                         "kilencszázkilencvenkilencbillió-kilencszázkilencvenkilencmilliárd-kilencszázkilencvenkilencmillió-"
+                         "kilencszázkilencvenkilencezer-kilencszázkilencvenkilencedik")
+
+    def test_the_part_words_above_10(self):
+        # Wiktionary, Module:number list/data/hu, fractional: 11 «tizenegyed», 12 «tizenketted», 20 «huszad»,
+        # 21 «huszonegyed», 30 «harmincad», 90 «kilencvened», 200 «kétszázad», 2000 «kétezred»;
+        # AkH 12 point 27: «huszad»
+        self.assertEqual([self.say(f)[0] for f in ("1/11", "1/12", "1/20", "1/21", "1/30", "1/90", "1/200", "1/2000")],
+                         ["egy tizenegyed", "egy tizenketted", "egy huszad", "egy huszonegyed", "egy harmincad",
+                          "egy kilencvened", "egy kétszázad", "egy kétezred"])
+        self.assertEqual(self.say("2/11"), ["két tizenegyed"])
+
+    def test_the_part_words_of_the_scale_words(self):
+        # Wiktionary, Module:number list/data/hu, fractional: 10000 «tízezred», 100000 «százezred», 10^6 «milliomod»,
+        # 10^9 «milliárdod», 10^12 «billiomod», 10^15 «billiárdod»
+        self.assertEqual([self.say(f)[0] for f in ("1/10000", "1/100000", "1/1000000", "1/1000000000", "1/1000000000000",
+                                                     "1/1000000000000000")],
+                         ["egy tízezred", "egy százezred", "egy milliomod", "egy milliárdod", "egy billiomod",
+                          "egy billiárdod"])
+
+    def test_a_part_word_of_a_compound_denominator(self):
+        # SILVER: the ordinal with no -ik; AkH 291 «nyolcszázkilencvenhatodik»
+        self.assertEqual([self.say(f)[0] for f in ("1/101", "1/231", "1/1001", "3/896")],
+                         ["egy százegyed", "egy kétszázharmincegyed", "egy ezeregyed", "három nyolcszázkilencvenhatod"])
+
+    def test_the_decimals_over_a_large_power_of_ten(self):
+        # AkH 274: «egy egész huszonhárom század»; Module fractional: 10000 «tízezred», 100000 «százezred»
+        self.assertEqual(self.say("0.00001")[0], "nulla egész egy százezred")
+        self.assertEqual(self.say("3.0001", places=4)[0], "három egész egy tízezred")
+        self.assertEqual(self.say("0.000001")[0], "nulla egész egy milliomod")
+
+    def test_the_decimal(self):
+        # AkH 293: «harmincnyolc egész egy tized»
+        self.assertEqual(self.say("38.1")[0], "harmincnyolc egész egy tized")
+        # AkH 274: «38,6 (= harmincnyolc egész hat tized); 1,23 (= egy egész huszonhárom század)»
+        self.assertEqual([self.say(v)[0] for v in ("38.6", "1.23")], ["harmincnyolc egész hat tized", "egy egész huszonhárom század"])
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(1, 1001)) + [2001, 10 ** 5, 123456, 10 ** 6, 1001500, 3500000, 21 * 10 ** 6, 999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 9), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for value in values:
+                for text in self.say(value, form):
+                    if [(m.text, m.value, m.kind) for m in tag_numbers(text, "hu")] != [(text, str(value), kind)]:
+                        failures.append((form.value, value, text))
+        big = random.Random(7).sample(range(10 ** 9, 10 ** 18), 100)
+        for value in big:
+            for text in self.say(value):
+                if [(m.text, m.value) for m in tag_numbers(text, "hu")] != [(text, str(value))]:
+                    failures.append(("cardinal", value, text))
+        self.assertEqual(failures[:5], [])
+
+    def test_the_big_ordinals_and_the_part_words_read_back(self):
+        failures = []
+        ordinals = [0, *(m * 10 ** e for e in (9, 10, 11, 12, 13, 14, 15, 16, 17) for m in (1, 2, 5)), 10 ** 9 + 1,
+                    10 ** 12 + 10 ** 6, 999999999999999999]
+        for value in ordinals:
+            for text in self.ordinal(value):
+                if [(m.text, m.value, m.kind) for m in tag_numbers(text, "hu")] != [(text, str(value), Kind.ORDINAL)]:
+                    failures.append(("ordinal", value, text))
+        for denominator in [*range(3, 260), 999, 1000, 1001, 1999, 2000, 3000, 10000, 20000, 100000, 10 ** 6, 3 * 10 ** 7,
+                            10 ** 9, 10 ** 12, 10 ** 15]:
+            for numerator in (1, 3):
+                value = f"{numerator}/{denominator}"
+                for text in self.say(value):
+                    if [(m.text, Fraction(m.value)) for m in tag_numbers(text, "hu")] != [(text, Fraction(value))]:
+                        failures.append((value, text))
+        for value in ("0.00001", "0.000001", "0.0000001", "3.0001", "2.00001"):
+            for text in self.say(value, places=7)[:1]:
+                if [(m.text, Fraction(m.value)) for m in tag_numbers(text, "hu")] != [(text, Fraction(value))]:
+                    failures.append((value, text))
+        self.assertEqual(failures[:5], [])
+
+    def test_a_denominator_word_reads_in_a_sentence(self):
+        # Module fractional: «harmincad», «tizenegyed»; no 1/1 reading of the name «Egyed»
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("Egy harmincad része elveszett.", "hu")],
+                         [("Egy harmincad", "1/30")])
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("Három tizenegyed rész.", "hu")], [("Három tizenegyed", "3/11")])
+        self.assertEqual(tag_numbers("Egyed Péter megérkezett.", "hu"), [])
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("egy huszonegyed", "hu")], [("egy huszonegyed", "1/21")])
+
+    def test_the_noun_egyed_is_no_part_word(self):
+        # «egyed» (individual) and «ketted» read only inside «huszonegyed», «huszonketted»: the spans and scores of
+        # the reader before the part-word stems
+        for text, span, value, score in (("A populációban két egyed maradt.", "két", "2", 1.0),
+                                         ("Egy egyed sem maradt életben.", "Egy", "1", 0.3)):
+            self.assertEqual([(m.text, m.value, m.confidence) for m in tag_numbers(text, "hu")], [(span, value, score)])
+
+
+class TestFinnish(unittest.TestCase):
+    """Finnish (fi). The values are typed by hand from Kotus, Kielitoimiston ohjepankki, saved in
+    Papers/Languages/Uralic/Finnish/; the web pages print the section heading and no page. «Luvut ja numerot:
+    peruslukujen taivuttaminen», Tiesitkö?: kaksikymmentäkuusi, viisisataaviisi. «Luvut ja numerot: pitkät luvut ääneen
+    luettaessa», Koko ohje: kaksikymmentäyhdeksäntuhatta sataviisikymmentäkolme(en), kolmetuhatta
+    neljäsataa(kuudessakymmenessä), kolmastuhannes neljässadas, kolmeatuhattakuutta. «Luvut ja numerot: järjestysluvut»:
+    toinen, neljäskymmeneskuudes, sadaskolmaskymmeneskolmas, neljäs, kolmastoista, yhdestoista, ensimmäinen,
+    kahdeskymmenesensimmäinen ~ kahdeskymmenesyhdes, kolmaskymmenestoinen ~ kolmaskymmeneskahdes. «Luvut ja numerot:
+    murtoluvut», Ohje lyhyesti: puoli, kolme neljäsosaa. «Luvut ja numerot: desimaaliluvut», Koko ohje: 18,4:ään
+    [kahdeksaantoista pilkku neljään]. English Wikipedia, «Finnish numerals»: kolmekymmentäkaksi miljoonaa
+    viisisataakolmekymmentäneljätuhatta seitsemänsataaviisikymmentäkuusi and its ordinal."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "fi", form=form, **options)]
+
+    def ordinal(self, value) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    def read(self, text) -> list[tuple]:
+        return [(m.text, m.value) for m in tag_numbers(text, "fi")]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#771: «nolla viidesosaa» reads as the cardinal 0 only")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual(self.read(self.say("0/5")[0]), [("nolla viidesosaa", "0")])
+
+    def test_below_a_thousand_a_number_is_one_word(self):
+        # Kotus, peruslukujen taivuttaminen, Tiesitkö?: «kaksikymmentäkuusi (26) viisisataaviisi (505)»
+        self.assertEqual([self.say(n) for n in (26, 505)], [["kaksikymmentäkuusi"], ["viisisataaviisi"]])
+
+    def test_a_space_follows_the_thousands(self):
+        # Kotus, pitkät luvut: «kaksikymmentäyhdeksäntuhatta sataviisikymmentäkolmeen», «kolmetuhatta neljäsataa…»;
+        # «3 006:ta [kolmeatuhattakuutta]» writes one word, the variant
+        self.assertEqual(self.say(29153)[0], "kaksikymmentäyhdeksäntuhatta sataviisikymmentäkolme")
+        self.assertEqual(self.say(3400)[0], "kolmetuhatta neljäsataa")
+        self.assertEqual(self.say(3006), ["kolmetuhatta kuusi", "kolmetuhattakuusi"])
+
+    def test_millions_are_separate_words(self):
+        # Wikipedia, «Finnish numerals»: «kolme-kymmentä-kaksi miljoonaa viisi-sataa-kolme-kymmentä-neljä-tuhatta
+        # seitsemän-sataa-viisi-kymmentä-kuusi» (no dashes); Kotus: «yli viisi miljoonaa»
+        self.assertEqual(self.say(32534756)[0], "kolmekymmentäkaksi miljoonaa viisisataakolmekymmentäneljätuhatta "
+                                                "seitsemänsataaviisikymmentäkuusi")
+        self.assertEqual(self.say(5000000), ["viisi miljoonaa"])
+
+    def test_the_ordinals(self):
+        # Kotus, järjestysluvut: «2. [toinen]», «46. [neljäskymmeneskuudes]», «133. [sadaskolmaskymmeneskolmas]»,
+        # «4:s [neljäs]», «13:s [kolmastoista]», «11:s. [yhdestoista]», «1:nen [ensimmäinen]»
+        self.assertEqual([self.ordinal(n)[0] for n in (2, 46, 133, 4, 13, 11, 1)],
+                         ["toinen", "neljäskymmeneskuudes", "sadaskolmaskymmeneskolmas", "neljäs", "kolmastoista",
+                          "yhdestoista", "ensimmäinen"])
+        # Kotus, pitkät luvut: «3 400. [kolmastuhannes neljässadas]»
+        self.assertEqual(self.ordinal(3400)[0], "kolmastuhannes neljässadas")
+
+    def test_yhdes_and_kahdes_are_variants(self):
+        # Kotus, järjestysluvut: «kahdeskymmenesyhdes, kolmaskymmeneskahdes, mutta tavallisempia ovat kuitenkin
+        # vaihtoehdot kahdeskymmenesensimmäinen, kolmaskymmenestoinen»
+        self.assertEqual(self.ordinal(21), ["kahdeskymmenesensimmäinen", "kahdeskymmenesyhdes"])
+        self.assertEqual(self.ordinal(32), ["kolmaskymmenestoinen", "kolmaskymmeneskahdes"])
+
+    def test_a_long_ordinal(self):
+        # Wikipedia, «Finnish numerals»: «kolmas-kymmenes-kahdes miljoonas viides-sadas-kolmas-kymmenes-neljäs-tuhannes
+        # seitsemäs-sadas-viides-kymmenes-kuudes» (no dashes)
+        self.assertEqual(self.ordinal(32534756)[0], "kolmaskymmeneskahdes miljoonas viidessadaskolmaskymmenesneljästuhannes "
+                                                    "seitsemässadasviideskymmeneskuudes")
+
+    def test_the_fractions(self):
+        # Kotus, murtoluvut: «Murtoluku ½ luetaan tavallisesti sanana puoli», «kolme neljännestä ~ kolme neljäsosaa»
+        self.assertEqual([self.say(f)[0] for f in ("1/2", "3/4")], ["puoli", "kolme neljäsosaa"])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/11", "1/20", "1/200", "2/2", "3/2"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "fi")
+
+    def test_the_decimal(self):
+        # Kotus, desimaaliluvut: «18,4:ään. [kahdeksaantoista pilkku neljään]», in the nominative
+        self.assertEqual(self.say("18.4"), ["kahdeksantoista pilkku neljä"])
+
+    def test_the_minus_word(self):
+        # CLDR RBNF fi, %spellout-cardinal «-x: miinus >>;»
+        self.assertEqual(self.say(-7), ["miinus seitsemän"])
+
+    def test_number_words_in_sentences(self):
+        self.assertEqual(self.read("Hänellä on kaksi miljoonaa euroa ja kolmetuhatta neljäsataa kirjaa."),
+                         [("kaksi miljoonaa", "2000000"), ("kolmetuhatta neljäsataa", "3400")])
+        self.assertEqual(self.read("Hän tuli maaliin neljäskymmeneskuudes."), [("neljäskymmeneskuudes", "46")])
+        self.assertEqual(self.read("Kolme neljäsosaa jäsenistä äänesti."), [("Kolme neljäsosaa", "0.75")])
+        self.assertEqual(self.read("Kannatus laski kahdeksantoista pilkku neljä prosenttiin."),
+                         [("kahdeksantoista pilkku neljä", "18.4")])
+
+    def test_homographs_get_the_low_score(self):
+        # «toinen» is also «other» and «puoli» also «side»: docs/confidence-and-homographs.md gives such a word 0.4
+        for sentence, word in (("Joku toinen voi tehdä sen.", "toinen"), ("Se on hyvä puoli asiassa.", "puoli")):
+            self.assertEqual([(m.text, m.confidence) for m in tag_numbers(sentence, "fi")], [(word, 0.4)])
+        self.assertEqual([m.confidence for m in tag_numbers("kaksi miljoonaa ja neljäskymmeneskuudes", "fi")], [1.0, 1.0])
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(0, 1001)) + [2001, 3006, 10 ** 5, 123456, 10 ** 6, 1001500, 3500000, 21 * 10 ** 6, 999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 9), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for value in values:
+                for text in self.say(value, form):
+                    if [(m.text, m.value, m.kind) for m in tag_numbers(text, "fi")] != [(text, str(value), kind)]:
+                        failures.append((form.value, value, text))
+        for value in random.Random(7).sample(range(10 ** 9, 10 ** 18), 100):
+            for text in self.say(value):
+                if self.read(text) != [(text, str(value))]:
+                    failures.append(("cardinal", value, text))
+        for top in range(1, 30):
+            for bottom in (2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 1000):
+                if (top, bottom) == (1, 2) or bottom != 2:
+                    text = self.say(f"{top}/{bottom}")[0]
+                    if [str(Fraction(m.value)) for m in tag_numbers(text, "fi")] != [str(Fraction(top, bottom))]:
+                        failures.append(("fraction", f"{top}/{bottom}", text))
+        for value in ("0.5", "3.05", "-2.25", "12.345"):
+            for text in self.say(value):
+                if self.read(text) != [(text, value)]:
+                    failures.append(("decimal", value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestEstonian(unittest.TestCase):
+    """Estonian (et). The values are typed by hand from the saved EKI texts in Papers/Languages/Uralic/Estonian/.
+    Eesti keele käsiraamat (EKK) 2020, O 43, p. 103: kakskümmend viis, kakssada, viissada kakskümmend üks tuhat
+    nelisada üheksakümmend kaks, kuus miljonit, kaks miljardit kaheksasada kolmkümmend seitse tuhat, tuhande
+    üheksasaja viiekümne üheksas. ÕS 2018: sada kaks, tuhat kakssada, kolmsada üksteist, kolmesaja kümnes, kaks
+    kolmandikku. Rehemaa, Arvukirjutus 2020: kahekümne viies, kolmekümnes, kolmeteistkümnes, üks tuhat ükssada
+    viiskümmend, kaks viiendikku. EKI teatmik, Arvsõnade käänamine: viie tuhande kolmesaja kaheksakümne neljas, kahe
+    tuhande kahekümne neljas."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "et", form=form, **options)]
+
+    def ordinal(self, value) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    def read(self, text) -> list[tuple]:
+        return [(m.text, m.value) for m in tag_numbers(text, "et")]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#773: «kaks viiendikku» reads as the cardinal 2 only")
+    def test_a_part_word_from_five_on_reads_back(self):
+        # Rehemaa, Arvukirjutus, p. 45: «Nt üks kolmandik, kaks viiendikku, viis kaheteistkümnendikku.»
+        self.assertEqual(self.read("kaks viiendikku"), [("kaks viiendikku", "0.4")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#774: «null kolmandikku» reads as the cardinal 0 only")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual(self.read(self.say("0/3")[0]), [("null kolmandikku", "0")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#264: «miljones» reads no number")
+    def test_the_ordinal_of_a_whole_million_reads_back(self):
+        # EKK O 43, p. 103: «kolm miljonit kolmemiljones, kolmemiljondik, kolmemiljoni(li)ne ~ kolme miljones»
+        self.assertEqual(self.read("kolme miljones"), [("kolme miljones", "3000000")])
+
+    def test_the_ordinal_of_a_million_is_out_of_range(self):
+        with self.assertRaises(writer_module.OutOfRangeError):
+            spell("3000000", "et", form=SpokenForm.ORDINAL)
+
+    def test_the_count_stays_apart_after_kymmend_and_sada(self):
+        # EKK O 43: «nelikümmend kolm, viis tuhat, kuus miljonit», «kakssada, üheksasada»; ÕS: «Kakskümmend üks»
+        self.assertEqual([self.say(n)[0] for n in (21, 43, 5000, 6000000, 200, 900)],
+                         ["kakskümmend üks", "nelikümmend kolm", "viis tuhat", "kuus miljonit", "kakssada",
+                          "üheksasada"])
+
+    def test_the_teens_are_one_word(self):
+        # EKK O 43: «kolmteist, seitseteistkümmend»; ÕS «üksteist»: «Kolmsada üksteist»; Arvukirjutus: «kuusteist»
+        self.assertEqual([self.say(n)[0] for n in (13, 16, 311)], ["kolmteist", "kuusteist", "kolmsada üksteist"])
+
+    def test_a_long_number(self):
+        # EKK O 43: «viissada kakskümmend üks tuhat nelisada üheksakümmend kaks», «kaks miljardit kaheksasada
+        # kolmkümmend seitse tuhat»
+        self.assertEqual(self.say(521492)[0], "viissada kakskümmend üks tuhat nelisada üheksakümmend kaks")
+        self.assertEqual(self.say(2000837000)[0], "kaks miljardit kaheksasada kolmkümmend seitse tuhat")
+
+    def test_one_hundred_and_one_thousand(self):
+        # ÕS «sada»: «Sada kaks»; ÕS «tuhat»: «Tuhat kakssada v 1200», «Sada tuhat v 100 000»; Arvukirjutus, p. 43:
+        # «tuhat ~ üks tuhat ükssada viiskümmend eurot»
+        self.assertEqual([self.say(n)[0] for n in (102, 1200, 100000)], ["sada kaks", "tuhat kakssada", "sada tuhat"])
+        self.assertEqual(self.say(1150), ["tuhat sada viiskümmend", "üks tuhat ükssada viiskümmend"])
+        self.assertEqual(self.say(1000), ["tuhat", "üks tuhat"])
+
+    def test_the_scale_words_take_the_partitive_after_a_count(self):
+        # CLDR RBNF et: «1000000: << miljon[ >>];», «2000000: << miljonit[ >>];»
+        self.assertEqual([self.say(n)[0] for n in (1000000, 2000000, 2000000000, 10 ** 12)],
+                         ["üks miljon", "kaks miljonit", "kaks miljardit", "üks biljon"])
+        self.assertEqual(self.say(10 ** 15)[0], "tuhat biljonit")
+
+    def test_the_ordinals(self):
+        # Arvukirjutus, p. 20: «kahekümne viies», «kolmekümnes», «kolmeteistkümnes»; EKK O 43: «tuhande üheksasaja
+        # viiekümne üheksas»; ÕS «kümnes»: «Kolmesaja kümnes»; ÕS «sajas»: «kahe+sajas»; Teatmik: «teine, viiekümnes»
+        self.assertEqual([self.ordinal(n)[0] for n in (25, 30, 13, 1959, 310, 200, 2, 50)],
+                         ["kahekümne viies", "kolmekümnes", "kolmeteistkümnes", "tuhande üheksasaja viiekümne üheksas",
+                          "kolmesaja kümnes", "kahesajas", "teine", "viiekümnes"])
+
+    def test_the_ordinals_of_the_thousands(self):
+        # Teatmik, Tabel 3: «viie tuhande kolmesaja kaheksakümne neljas»; «kahe tuhande kahekümne neljas»; EKK O 43:
+        # «kahe tuhandes»
+        self.assertEqual([self.ordinal(n)[0] for n in (5384, 2024, 2000)],
+                         ["viie tuhande kolmesaja kaheksakümne neljas", "kahe tuhande kahekümne neljas",
+                          "kahe tuhandes"])
+
+    def test_the_fractions(self):
+        # Arvukirjutus, p. 45: «üks kolmandik»; ÕS «kolmandik»: «kaks kolmandikku»; ÕS «veerand»: «veerand ... neljandik»
+        self.assertEqual([self.say(f)[0] for f in ("1/3", "2/3", "3/4", "1/2")],
+                         ["üks kolmandik", "kaks kolmandikku", "kolm neljandikku", "pool"])
+        self.assertEqual(self.say("3/4")[1], "kolm veerandit")
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/5", "1/10", "3/2", "2/2", "1/100"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "et")
+
+    def test_the_decimal_and_the_minus(self):
+        # CLDR RBNF et: «x.x: << koma >>;», «-x: miinus >>;»
+        self.assertEqual(self.say("2.5"), ["kaks koma viis"])
+        self.assertEqual(self.say(-5), ["miinus viis"])
+
+    def test_number_words_in_sentences(self):
+        self.assertEqual(self.read("Tal on kaks miljonit eurot ja kakskümmend üks raamatut."),
+                         [("kaks miljonit", "2000000"), ("kakskümmend üks", "21")])
+        self.assertEqual(self.read("Iga kahekümne viies noor tuli."), [("kahekümne viies", "25")])
+        self.assertEqual(self.read("Ta ostis kolm neljandikku kilo."), [("kolm neljandikku", "0.75")])
+
+    def test_homographs_get_the_low_score(self):
+        # «teine» is also «other» and «pool» also «side»: docs/confidence-and-homographs.md gives such a word 0.4
+        for sentence, word in (("Joku teine voi seda teha.", "teine"), ("See on hea pool asjas.", "pool")):
+            self.assertEqual([(m.text, m.confidence) for m in tag_numbers(sentence, "et")], [(word, 0.4)])
+        self.assertEqual([m.confidence for m in tag_numbers("kaks miljonit ja kahekümne viies", "et")], [1.0, 1.0])
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(0, 1101)) + [2001, 3006, 10 ** 5, 123456, 10 ** 6, 1001500, 3500000, 21 * 10 ** 6, 999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 9), 300)
+        failures = []
+        for value in values:
+            for text in self.say(value):
+                if [(m.text, m.value, m.kind) for m in tag_numbers(text, "et")] != [(text, str(value), Kind.CARDINAL)]:
+                    failures.append(("cardinal", value, text))
+        for value in list(range(1, 1101)) + random.Random(7).sample(range(1101, 10 ** 6), 300) + [999999]:
+            for text in self.ordinal(value):
+                if [(m.text, m.value, m.kind) for m in tag_numbers(text, "et")] != [(text, str(value), Kind.ORDINAL)]:
+                    failures.append(("ordinal", value, text))
+        for value in random.Random(7).sample(range(10 ** 9, 10 ** 18), 100):
+            for text in self.say(value):
+                if self.read(text) != [(text, str(value))]:
+                    failures.append(("cardinal", value, text))
+        for top in range(1, 30):
+            for bottom in (3, 4):
+                for text in self.say(f"{top}/{bottom}"):
+                    if [str(Fraction(m.value)) for m in tag_numbers(text, "et")] != [str(Fraction(top, bottom))]:
+                        failures.append(("fraction", f"{top}/{bottom}", text))
+        for value in ("0.5", "3.05", "-2.25", "12.345"):
+            for text in self.say(value):
+                if self.read(text) != [(text, value)]:
+                    failures.append(("decimal", value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestPersian(unittest.TestCase):
+    """Persian (fa). The values are typed by hand from the saved texts in Papers/Languages/Iranian/Persian/.
+    Farhangestan, Dastur-e khatt-e farsi, rule 10, p. 65-66: بیست و یک, …, هزار و دویست و شصت و سه, بیست و سوم, سی و یکمین,
+    سه چهارم, دوپنجم. Mace, Persian Grammar, p. 169-174: hezar o devist o si o panj, panzdahom, do sal o nim.
+    CLDR RBNF fa: صد و بیست و سه, یک میلیون, دو هزار میلیارد, منفی پنج, سه ممیز پنج."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "fa", form=form, **options)]
+
+    def ordinal(self, value) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    def read(self, text) -> list[tuple]:
+        return [(m.text, m.value) for m in tag_numbers(text, "fa")]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#776: «دو هزارم» reads as the fraction 2/1000")
+    def test_the_ordinal_of_a_round_thousand_reads_back(self):
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("دو هزارم", "fa")],
+                         [("دو هزارم", "2000", Kind.ORDINAL)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#777: «هزار هزار میلیارد» reads as two numbers")
+    def test_a_count_of_thousands_before_the_scale_word_reads_back(self):
+        # CLDR RBNF fa: «1000000000000: << هزار میلیارد[ و >>];»
+        self.assertEqual(self.read("هزار هزار میلیارد"), [("هزار هزار میلیارد", "1000000000000000")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#778: «صفر سوم» reads as 0 and the ordinal 3")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual(self.read(self.say("0/3")[0]), [("صفر سوم", "0")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#779: «اولین» reads no number")
+    def test_the_ordinal_avvalin_reads_back(self):
+        # English Wiktionary, entry «اولین»: adjective «first»
+        self.assertEqual(self.read("اولین"), [("اولین", "1")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#780: the half-space spelling reads no number")
+    def test_the_half_space_spelling_reads_back(self):
+        # Farhangestan, rule 10, p. 65: «یک‌میلیون»; Virastaran: «بیست‌ویکم»
+        self.assertEqual(self.read("یک‌میلیون"), [("یک‌میلیون", "1000000")])
+
+    def test_the_ordinal_of_a_round_thousand_is_out_of_range(self):
+        with self.assertRaises(writer_module.OutOfRangeError):
+            spell("2000", "fa", form=SpokenForm.ORDINAL)
+
+    def test_a_count_of_thousands_before_the_scale_word_is_out_of_range(self):
+        with self.assertRaises(writer_module.OutOfRangeError):
+            spell(str(10 ** 15), "fa")
+
+    def test_the_parts_are_joined_with_va(self):
+        # Academy p. 65: «بیست و یک، نود و پنج، … هزار و دویست و شصت و سه»; Mace p. 171: hezar o devist o si o panj
+        self.assertEqual([self.say(n)[0] for n in (21, 95, 1263, 1235)],
+                         ["بیست و یک", "نود و پنج", "هزار و دویست و شصت و سه", "هزار و دویست و سی و پنج"])
+
+    def test_the_hundreds_and_the_teens(self):
+        # Mace p. 170: devist, pansad; CLDR: «300: سیصد», «600: ششصد»; Wiktionary: شانزده, هفده, هجده
+        self.assertEqual([self.say(n)[0] for n in (200, 300, 500, 600, 900, 15, 16, 17, 18, 19)],
+                         ["دویست", "سیصد", "پانصد", "ششصد", "نهصد", "پانزده", "شانزده", "هفده", "هجده", "نوزده"])
+
+    def test_the_variant_counts_the_one(self):
+        # Academy p. 65: «یکصد و پنجاه و نه»; CLDR: «1000: << هزار[ و >>];»; Mace p. 171: «hezar» alone
+        self.assertEqual(self.say(159), ["صد و پنجاه و نه", "یکصد و پنجاه و نه"])
+        self.assertEqual(self.say(1000), ["هزار", "یک هزار"])
+
+    def test_the_scale_words_have_a_count(self):
+        # CLDR: «1000000: << میلیون[ و >>];», «1000000000000: << هزار میلیارد[ و >>];»
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 2 * 10 ** 9, 2 * 10 ** 12, 10 ** 12 + 1)],
+                         ["یک میلیون", "دو میلیارد", "دو هزار میلیارد", "یک هزار میلیارد و یک"])
+
+    def test_the_ordinals(self):
+        # Academy p. 66: «بیست و سوم، سی و یکمین»; Mace p. 172: panzdahom, «bist o yekom»; Academy p. 59: «سی‌ام»
+        self.assertEqual([self.ordinal(n)[0] for n in (23, 15, 21, 30, 2, 3, 1999)],
+                         ["بیست و سوم", "پانزدهم", "بیست و یکم", "سی‌ام", "دوم", "سوم",
+                          "هزار و نهصد و نود و نهم"])
+        self.assertEqual(self.ordinal(31), ["سی و یکم", "سی و یکمین"])
+
+    def test_the_first_is_avval_and_yekom_inside_a_number(self):
+        # Wiktionary «یکم»: «اول ... is the standard word for "first"», «Compound numbers, however, are always formed with یکم»
+        self.assertEqual(self.ordinal(1), ["اول", "یکم", "یکمین"])
+
+    def test_the_fractions(self):
+        # Academy p. 66: «یک‌چهارم، دوپنجم، چهارششم، هفت‌دهم»; Mace p. 174: «do sal o nim»
+        self.assertEqual([self.say(f)[0] for f in ("1/4", "2/5", "4/6", "7/10", "3/4", "1/2", "3/2")],
+                         ["یک چهارم", "دو پنجم", "چهار ششم", "هفت دهم", "سه چهارم", "نیم", "یک و نیم"])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/11", "3/20", "1/1"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "fa")
+
+    def test_the_decimal_and_the_minus(self):
+        # CLDR: «x.x: << ممیز >>;», «-x: منفی >>;»
+        self.assertEqual(self.say("3.5"), ["سه ممیز پنج", "سه و نیم"])
+        self.assertEqual(self.say(-5), ["منفی پنج"])
+
+    def test_number_words_in_sentences(self):
+        self.assertEqual(self.read("بیست و یک کتاب و یک میلیون تومان"),
+                         [("بیست و یک", "21"), ("یک میلیون", "1000000")])
+        self.assertEqual(self.read("روز سی‌ام"), [("سی‌ام", "30")])
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(0, 1301)) + [2000, 3006, 10 ** 5, 123456, 10 ** 6, 1001500, 10 ** 9, 10 ** 12, 10 ** 15 - 1]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 12), 300)
+        values += random.Random(8).sample(range(10 ** 12, 10 ** 15), 100)
+        failures = []
+        for value in values:
+            for text in self.say(value):
+                if [(m.text, m.value, m.kind) for m in tag_numbers(text, "fa")] != [(text, str(value), Kind.CARDINAL)]:
+                    failures.append(("cardinal", value, text))
+        for value in range(1, 2000):
+            for text in self.ordinal(value):
+                if [(m.text, m.value, m.kind) for m in tag_numbers(text, "fa")] != [(text, str(value), Kind.ORDINAL)]:
+                    failures.append(("ordinal", value, text))
+        for top in range(1, 30):
+            for bottom in (2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 1000):
+                for text in self.say(f"{top}/{bottom}"):
+                    if [str(Fraction(m.value)) for m in tag_numbers(text, "fa")] != [str(Fraction(top, bottom))]:
+                        failures.append(("fraction", f"{top}/{bottom}", text))
+        for value in ("0.5", "3.05", "-2.25", "12.345"):
+            for text in self.say(value):
+                if self.read(text) != [(text, value)]:
+                    failures.append(("decimal", value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestHebrew(unittest.TestCase):
+    """Hebrew (he). The values are typed by hand from the saved texts in Papers/Languages/Semitic/Hebrew/.
+    Hebrew Wikipedia «שמות מספרים»: «אחת, שתיים, שלוש, ארבע» (the count with no noun is feminine), «שלושת אלפים, ארבעת אלפים, עשרת אלפים»,
+    «אחד עשר אלף, עשרים אלף», «שני רבעים, שלושה רבעים, שני שלישים», «שלוש חמישיות», «שלושה וחצי». Meir, EHLL 2013: «חמישים ושלוש»,
+    5,653 «חמשת אלפים שש מאות חמישים ושלוש». English Wiktionary «מאה»: «מאה ועשרים». CLDR RBNF he: «אחת עשרה», «מאתיים», «אלפיים»,
+    «שני מיליון», «מיליארד», «ביליון», «מינוס חמש», «שלוש נקודה חמש», ordinals «ראשון» to «עשירי»."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "he", form=form, **options)]
+
+    def masculine(self, value) -> list[str]:
+        return self.say(value, gender="masculine")
+
+    def ordinal(self, value, **options) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL, **options)
+
+    def read(self, text) -> list[tuple]:
+        return [(m.text, m.value) for m in tag_numbers(text, "he")]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#782: «שני» reads as the cardinal 2")
+    def test_the_masculine_ordinal_second_reads_back(self):
+        # CLDR RBNF he: «2: שני;»
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("שני", "he")], [("שני", "2", Kind.ORDINAL)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#783: «שלוש תשיעיות» reads as the count only")
+    def test_the_plural_of_a_ninth_reads_back(self):
+        # Hebrew Wikipedia: «כאשר המכנה מעל 4, יבוא המונה והמכנה בנקבה כמו חמישית, שלוש חמישיות»; the entry «תשיעית» is a part word
+        self.assertEqual([(m.text, Fraction(m.value)) for m in tag_numbers("שלוש תשיעיות", "he")], [("שלוש תשיעיות", Fraction(1, 3))])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#784: «שלוש אלפיות» reads as the count only")
+    def test_the_plural_of_a_thousandth_reads_back(self):
+        self.assertEqual([(m.text, Fraction(m.value)) for m in tag_numbers("שלוש אלפיות", "he")], [("שלוש אלפיות", Fraction(3, 1000))])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#785: «חלקי» reads as two numbers")
+    def test_a_fraction_with_chelek_reads_back(self):
+        # Hebrew Wikipedia: «שְתֵּים עֶשְׂרֵה חלקי שֵׁשׁ עֶשְׂרֵה»
+        self.assertEqual([(m.text, Fraction(m.value)) for m in tag_numbers("שתים עשרה חלקי שש עשרה", "he")],
+                         [("שתים עשרה חלקי שש עשרה", Fraction(3, 4))])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#786: «חמישית» reads as the ordinal 5")
+    def test_the_bare_part_word_reads_as_a_fraction(self):
+        # Hebrew Wikipedia: «חמישית, שלוש חמישיות»; English Wiktionary «חמישית»: «חלק אחד מבין חמישה חלקים שווים»
+        self.assertEqual([(m.text, m.kind) for m in tag_numbers("חמישית", "he")], [("חמישית", Kind.FRACTION)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#787: «אפס חמישיות» reads as the cardinal 0 only")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual(self.read("אפס חמישיות"), [("אפס חמישיות", "0")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#788: decimals read as a number with hundreds read as two numbers")
+    def test_decimals_read_as_a_number_with_hundreds_read_back(self):
+        # CLDR RBNF he: «x.x: << נקודה >>;»
+        self.assertEqual(self.read("שלוש נקודה חמש מאות שישים ושמונה"), [("שלוש נקודה חמש מאות שישים ושמונה", "3.568")])
+
+    def test_the_masculine_ordinal_second_is_refused(self):
+        with self.assertRaises(writer_module.UnsupportedFormError):
+            spell("2", "he", form=SpokenForm.ORDINAL)
+
+    def test_an_ordinal_above_ten_is_out_of_range(self):
+        # Hebrew Wikipedia: «מ־11 ומעלה, חוזרים להשתמש במספר היסודי»; English Wikipedia: «For ordinal numbers greater than ten, the cardinal is used»
+        with self.assertRaises(writer_module.OutOfRangeError):
+            spell("11", "he", form=SpokenForm.ORDINAL)
+
+    def test_a_cardinal_above_the_maximum_is_out_of_range(self):
+        with self.assertRaises(writer_module.OutOfRangeError):
+            spell(str(10 ** 15), "he")
+
+    def test_the_count_with_no_noun_is_feminine(self):
+        # Hebrew Wikipedia: «אחת, שתיים, שלוש, ארבע»; CLDR: «שלושה» is the masculine count
+        self.assertEqual([self.say(n)[0] for n in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)],
+                         ["אפס", "אחת", "שתיים", "שלוש", "ארבע", "חמש", "שש", "שבע", "שמונה", "תשע", "עשר"])
+        self.assertEqual([self.masculine(n)[0] for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)],
+                         ["אחד", "שניים", "שלושה", "ארבעה", "חמישה", "שישה", "שבעה", "שמונה", "תשעה", "עשרה"])
+
+    def test_the_vav_goes_before_the_last_part(self):
+        # Meir: «5,653 … חמישים ושלוש»; English Wiktionary «מאה»: «מאה ועשרים»; the variant is CLDR «מאה עשרים»
+        self.assertEqual(self.say(21), ["עשרים ואחת"])
+        self.assertEqual(self.say(120), ["מאה ועשרים", "מאה עשרים"])
+        self.assertEqual(self.say(5653), ["חמשת אלפים שש מאות חמישים ושלוש"])
+        self.assertEqual(self.masculine(21), ["עשרים ואחד"])
+
+    def test_the_teens(self):
+        # Hebrew Wikipedia: «אחת עשרה, שתים עשרה, שלוש עשרה»; Meir: «שנים עשר, שלושה עשר»; CLDR: «12: שניים עשר;»
+        self.assertEqual([self.say(n)[0] for n in (11, 12, 13, 19)], ["אחת עשרה", "שתים עשרה", "שלוש עשרה", "תשע עשרה"])
+        self.assertEqual(self.masculine(12), ["שנים עשר", "שניים עשר"])
+        self.assertEqual(self.masculine(13), ["שלושה עשר"])
+
+    def test_the_hundreds_and_the_thousands(self):
+        # CLDR: «200: מאתיים», «300: … מאות», «2000: אלפיים»; Hebrew Wikipedia: «שלושת אלפים, ארבעת אלפים, עשרת אלפים», «אחד עשר אלף, עשרים אלף»
+        self.assertEqual([self.say(n)[0] for n in (100, 200, 300, 900, 1000, 2000, 3000, 4000, 10000, 11000, 20000)],
+                         ["מאה", "מאתיים", "שלוש מאות", "תשע מאות", "אלף", "אלפיים", "שלושת אלפים", "ארבעת אלפים", "עשרת אלפים",
+                          "אחד עשר אלף", "עשרים אלף"])
+        self.assertEqual(self.say(1100), ["אלף ומאה", "אלף מאה"])
+
+    def test_the_scale_words(self):
+        # CLDR: «2000000: שני מיליון», «1000000000: מיליארד», «1000000000000: ביליון»
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 2 * 10 ** 6, 10 ** 9, 10 ** 12, 10 ** 6 + 1)],
+                         ["מיליון", "שני מיליון", "מיליארד", "ביליון", "מיליון ואחת"])
+
+    def test_the_ordinals(self):
+        # CLDR: «1: ראשון; 3: שלישי; 10: עשירי; 1: ראשונה; 3: שלישית; 2: שניה;»; English Wikipedia: the feminine 2 is «שנייה»
+        self.assertEqual([self.ordinal(n)[0] for n in (1, 3, 4, 5, 6, 7, 8, 9, 10)],
+                         ["ראשון", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני", "תשיעי", "עשירי"])
+        self.assertEqual([self.ordinal(n, gender="feminine")[0] for n in (1, 2, 3, 10)], ["ראשונה", "שנייה", "שלישית", "עשירית"])
+        self.assertEqual(self.ordinal(2, gender="feminine"), ["שנייה", "שניה"])
+
+    def test_the_fractions(self):
+        # Hebrew Wikipedia: «רבע, שני רבעים, שלושה רבעים, שני שלישים», «שלוש חמישיות», «שלושה וחצי»
+        self.assertEqual([self.say(f)[0] for f in ("1/2", "1/3", "1/4", "2/3", "3/4", "3/5", "7/2", "3/2", "2/5", "1/5", "7/10", "3/100")],
+                         ["חצי", "שליש", "רבע", "שני שלישים", "שלושה רבעים", "שלוש חמישיות", "שלושה וחצי", "אחד וחצי", "שתי חמישיות",
+                          "אחת חמישית", "שבע עשיריות", "שלוש מאיות"])
+
+    def test_a_fraction_with_no_part_word_is_refused(self):
+        for fraction in ("1/11", "2/9", "3/1000", "0/5", "4/2", "11/3", "1/1"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "he")
+
+    def test_the_decimal_and_the_minus(self):
+        # CLDR: «x.x: << נקודה >>;», «-x: מינוס >>;»
+        self.assertEqual(self.say("3.14"), ["שלוש נקודה אחת ארבע"])
+        self.assertEqual(self.say("0.5"), ["אפס נקודה חמש", "חצי"])
+        self.assertEqual(self.say(-5), ["מינוס חמש"])
+        self.assertEqual(self.say(-5, gender="masculine"), ["מינוס חמישה"])
+
+    def test_number_words_in_sentences(self):
+        self.assertEqual(self.read("עשרים ואחת ילדים ושלושה רבעים"), [("עשרים ואחת", "21"), ("שלושה רבעים", "0.75")])
+        self.assertEqual(self.read("מקום שלישי"), [("שלישי", "3")])
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(0, 1301)) + [2000, 3006, 10 ** 5, 123456, 10 ** 6, 1001500, 10 ** 9, 10 ** 12, 10 ** 15 - 1]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 12), 300)
+        values += random.Random(8).sample(range(10 ** 12, 10 ** 15), 100)
+        failures = []
+        for gender in ("feminine", "masculine"):
+            for value in values:
+                for text in self.say(value, gender=gender):
+                    if [(m.text, m.value, m.kind) for m in tag_numbers(text, "he")] != [(text, str(value), Kind.CARDINAL)]:
+                        failures.append(("cardinal", gender, value, text))
+        for gender in ("feminine", "masculine"):
+            for value in range(1, 11):
+                if gender == "masculine" and value == 2:
+                    continue
+                for text in self.ordinal(value, gender=gender):
+                    if [(m.text, m.value, m.kind) for m in tag_numbers(text, "he")] != [(text, str(value), Kind.ORDINAL)]:
+                        failures.append(("ordinal", gender, value, text))
+        for top in range(1, 30):
+            for bottom in (2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 1000):
+                try:
+                    texts = self.say(f"{top}/{bottom}")
+                except ValueError:
+                    continue
+                for text in texts:
+                    if [str(Fraction(m.value)) for m in tag_numbers(text, "he")] != [str(Fraction(top, bottom))]:
+                        failures.append(("fraction", f"{top}/{bottom}", text))
+        for value in ("0.5", "3.05", "-2.25", "12.345"):
+            for text in self.say(value):
+                if self.read(text) != [(text, value)]:
+                    failures.append(("decimal", value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestFrisian(unittest.TestCase):
+    """West Frisian (fy). The values are typed by hand from the Taalportaal pages in Papers/Languages/Germanic/Frisian/.
+    «Cardinal numbers», Table 2: «ien», «tolve», «alve», «trettjin», «tritich», «tweintich», «ienentweintich», «twaentweintich»,
+    «hûndert», «tûzen», «miljoen», «miljard»; the text: «fiifentweintich», «trijehûndert», «seistûzen», «fjouwer miljoen»,
+    «biljoen», «hûndertienentachtich», «sech(s)tjin», «sech(s)tich», «trije-en-sech(s)tich». «Ordinal numbers», Table 1:
+    «earste», «twadde», «tredde», «fjirde», «fiifde (also fyfte)», «sechde (also sechste)», «alfde», «tolfde», «hûndert-ste»,
+    «tûzen-ste», «hûndert-fjirtich-ste». «Fractions»: «ien sânde», «trije fjirde», «in heal», «in kwart», «twa komma sân»,
+    «fjouwerentritich komma ien acht ien», «fjouwerentritich komma hûndertienentachtich»."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "fy", form=form, **options)]
+
+    def ordinal(self, value) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    def read(self, text) -> list[tuple]:
+        return [(m.text, m.value, m.kind.name) for m in tag_numbers(text, "fy")]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#790: «sechtich» reads no number")
+    def test_the_printed_sixty_without_s_reads_back(self):
+        # Taalportaal «Cardinal numbers», Table 2: "60 sechtich"
+        self.assertEqual(self.read("sechtich"), [("sechtich", "60", "CARDINAL")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#791: «fiifde» reads no number")
+    def test_the_printed_fifth_reads_back(self):
+        # Taalportaal «Ordinal numbers»: "fiifde fifth (also fyfte and fyfste )"
+        self.assertEqual(self.read("fiifde"), [("fiifde", "5", "ORDINAL")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#792: «ien alfde» reads as two numbers")
+    def test_a_fraction_above_a_tenth_reads_back(self):
+        # Taalportaal «Fractions»: a definite cardinal and a definite ordinal, "ien sânde one seventh 1/7"
+        self.assertEqual(self.read("ien alfde"), [("ien alfde", "1/11", "FRACTION")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#793: «miljoenste» reads no number")
+    def test_the_ordinal_of_a_million_reads_back(self):
+        # Taalportaal «Ordinal numbers», Table 1: "1.000.000 miljoen-ste"
+        self.assertEqual(self.read("miljoenste"), [("miljoenste", "1000000", "ORDINAL")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#794: «hûndert en earste» reads as two numbers")
+    def test_the_conjunction_after_a_hundred_reads_back(self):
+        # Taalportaal «Ordinal numbers»: "hûndert en earste one hundred first"
+        self.assertEqual(self.read("hûndert en earste"), [("hûndert en earste", "101", "ORDINAL")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#796: «tweintich tredde» reads as the ordinal 23")
+    def test_a_round_numerator_before_a_part_word_reads_back(self):
+        # Taalportaal «Fractions»: a definite cardinal and a definite ordinal, no limit on the cardinal
+        self.assertEqual(self.read("tweintich tredde"), [("tweintich tredde", "20/3", "FRACTION")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#797: «nul fyfte» reads as the ordinal 5")
+    def test_a_part_word_after_nul_reads_back(self):
+        # Taalportaal «Fractions»: a definite cardinal and a definite ordinal
+        self.assertEqual(self.read("nul fyfte"), [("nul fyfte", "0", "FRACTION")])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#795: decimals of 200 or more read as two numbers")
+    def test_decimals_read_as_one_number_of_200_or_more_read_back(self):
+        # Taalportaal «Fractions»: the decimals as one number, "fjouwerentritich komma hûndertienentachtich (= 34.181)"
+        self.assertEqual(self.read("ien komma twahûndertien"), [("ien komma twahûndertien", "1.201", "DECIMAL")])
+
+    def test_the_units_and_teens(self):
+        self.assertEqual([self.say(n)[0] for n in range(20)],
+                         "nul ien twa trije fjouwer fiif seis sân acht njoggen tsien alve tolve trettjin fjirtjin "
+                         "fyftjin sechstjin santjin achttjin njoggentjin".split())
+
+    def test_the_tens(self):
+        self.assertEqual([self.say(n)[0] for n in range(20, 100, 10)],
+                         "tweintich tritich fjirtich fyftich sechstich santich tachtich njoggentich".split())
+
+    def test_a_unit_stands_before_en_and_the_ten(self):
+        # Table 2: «ienentweintich», «twaentweintich»; the text: «fiifentweintich», «ienentritich», «fjouwerentritich»
+        for value, words in ((21, "ienentweintich"), (22, "twaentweintich"), (25, "fiifentweintich"), (31, "ienentritich"),
+                             (34, "fjouwerentritich"), (63, "trijeensechstich")):
+            self.assertEqual(self.say(value), [words], value)
+
+    def test_a_hundred_has_no_count_alone_and_joins_its_count_and_its_rest(self):
+        # «Hûndert … can be used without a preceding numeral»; «trijehûndert»; «hûndertienentachtich»; «trijehûnderttrije-en-sechtich»
+        self.assertEqual([self.say(n)[0] for n in (100, 200, 300, 400, 181, 363)],
+                         ["hûndert", "twahûndert", "trijehûndert", "fjouwerhûndert", "hûndertienentachtich",
+                          "trijehûnderttrijeensechstich"])
+
+    def test_a_thousand_has_no_count_alone_and_a_space_before_its_rest(self):
+        # «tûzen», «seistûzen», «tûzen fjouwerhûndert ienentweintich»
+        self.assertEqual([self.say(n)[0] for n in (1000, 6000, 1421)],
+                         ["tûzen", "seistûzen", "tûzen fjouwerhûndertienentweintich"])
+
+    def test_a_million_and_a_milliard_stand_apart_with_a_count(self):
+        # «fjouwer miljoen / miljard boeken»; «fjouwerentritich-miljoen»; «biljoen ten to the power twelve»
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 4 * 10 ** 6, 34 * 10 ** 6, 10 ** 9, 10 ** 12)],
+                         ["ien miljoen", "fjouwer miljoen", "fjouwerentritich miljoen", "ien miljard", "ien biljoen"])
+
+    def test_the_cardinal_ends_below_a_quadrillion(self):
+        self.assertEqual(self.say("999999999999999")[0].split()[-1], "njoggenhûndertnjoggenennjoggentich")
+        with pytest.raises(ValueError):
+            self.say(10 ** 15)
+
+    def test_the_ordinals_below_20(self):
+        # Table 1 and the text
+        self.assertEqual([self.ordinal(n)[0] for n in range(1, 13)],
+                         "earste twadde tredde fjirde fyfte sechste sânde achtste njoggende tsiende alfde tolfde".split())
+
+    def test_the_ordinals_above_19_take_ste(self):
+        self.assertEqual([self.ordinal(n)[0] for n in (20, 30, 40, 50, 60, 70, 80, 90, 100, 140, 1000)],
+                         "tweintichste tritichste fjirtichste fyftichste sechstichste santichste tachtichste "
+                         "njoggentichste hûndertste hûndertfjirtichste tûzenste".split())
+
+    def test_the_ordinal_takes_the_ending_on_the_last_word_only(self):
+        # «hûndert-fjirtich-ste 140th vs. *hûnderste-fjirtich»; «ienentwintich-ste» (the writer spells «tweintich»)
+        self.assertEqual([self.ordinal(n)[0] for n in (21, 101, 14)], ["ienentweintichste", "hûndertearste", "fjirtjinde"])
+
+    def test_a_fraction_is_a_cardinal_and_an_ordinal(self):
+        # «ien sânde», «trije fjirde»; the cardinal has no limit
+        self.assertEqual([self.say(v)[0] for v in ("1/7", "3/4", "2/3", "3/8", "9/8")],
+                         ["ien sânde", "trije fjirde", "twa tredde", "trije achtste", "njoggen achtste"])
+
+    def test_a_half_and_a_quarter_have_their_special_forms(self):
+        # «heal half» and «in kwart a quarter»; «twa en in heal»
+        self.assertEqual([self.say("1/2")[0], self.say("1/4")[0]], ["in heal", "in kwart"])
+
+    def test_a_decimal_reads_each_digit_after_komma(self):
+        # «twa komma sân», «fjouwerentritich komma ien acht ien»
+        self.assertEqual([self.say("2.7")[0], self.say("34.181")[0]],
+                         ["twa komma sân", "fjouwerentritich komma ien acht ien"])
+
+    def test_the_decimals_read_as_one_number_when_the_call_asks(self):
+        # «fjouwerentritich komma hûndertienentachtich»
+        self.assertEqual(self.say("34.181", decimals="number"), ["fjouwerentritich komma hûndertienentachtich"])
+
+    def test_a_negative_number_has_min(self):
+        # SILVER: no saved text prints a negative number
+        self.assertEqual(self.say("-5"), ["min fiif"])
+
+    def test_what_the_reader_does_not_read_is_refused(self):
+        for call in (lambda: self.say("1/11"), lambda: self.say("3/2"), lambda: self.say("1/100"), lambda: self.say("20/3"), lambda: self.say("0/5"), lambda: self.ordinal(0),
+                     lambda: self.ordinal(10 ** 6), lambda: self.ordinal(-1)):
+            with pytest.raises(ValueError):
+                call()
+
+    def test_every_spelling_reads_back(self):
+        failures = []
+        for number in [*range(1000), *range(1000, 100000, 997), 10 ** 6, 4 * 10 ** 6, 10 ** 9, 10 ** 12, 10 ** 15 - 1]:
+            text = self.say(number)[0]
+            if self.read(text) != [(text, str(number), "CARDINAL")]:
+                failures.append(("cardinal", number, text))
+            if number:
+                negative = self.say(-number)[0]
+                if self.read(negative) != [(negative, str(-number), "CARDINAL")]:
+                    failures.append(("negative", number, negative))
+        for number in [*range(1, 1000), *range(1000, 999999, 991), 999999]:
+            text = self.ordinal(number)[0]
+            if self.read(text) != [(text, str(number), "ORDINAL")]:
+                failures.append(("ordinal", number, text))
+        for top in range(1, 20):
+            for bottom in range(3, 11):
+                value = Fraction(top, bottom)
+                text = self.say(f"{top}/{bottom}")[0]
+                found = tag_numbers(text, "fy")
+                if len(found) != 1 or found[0].text != text or Fraction(found[0].value) != value:
+                    failures.append(("fraction", f"{top}/{bottom}", text))
+        for value in ("0.5", "3.14", "2.05", "1.5", "0.007", "34.181", "-3.5"):
+            text = self.say(value)[0]
+            found = tag_numbers(text, "fy")
+            if len(found) != 1 or found[0].text != text or Fraction(found[0].value) != Fraction(value):
+                failures.append(("decimal", value, text))
         self.assertEqual(failures[:5], [])

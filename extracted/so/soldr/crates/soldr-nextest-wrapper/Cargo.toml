@@ -1,0 +1,22 @@
+[package]
+name = "soldr-nextest-wrapper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Native Nextest run-wrapper for soldr ci-test (soldr#3453)"
+publish = false
+
+[[bin]]
+name = "soldr-nextest-wrapper"
+path = "src/main.rs"
+
+[dependencies]
+kernal-api = { workspace = true, features = ["hash-sha256"] }
+soldr-core = { path = "../soldr-core" }
+soldr-platform = { path = "../soldr-platform" }
+
+[lints]
+workspace = true

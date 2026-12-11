@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal, TypedDict, Union
 import pytest
 from serpyco_rs import SchemaValidationError, Serializer
 from serpyco_rs._impl import ErrorItem
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength
+from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength, Pattern
 
 
 def _check_errors(s: Serializer, value: Any, expected_errors: list[ErrorItem]):
@@ -73,6 +73,86 @@ def test_string_validation__inclusive_boundary():
     s = Serializer(Annotated[str, MinLength(6), MaxLength(8)])
     assert s.load('abcdef') == 'abcdef'
     assert s.load('abcdefgh') == 'abcdefgh'
+
+
+def test_string_pattern__match():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    assert s.load('abc') == 'abc'
+
+
+def test_string_pattern__mismatch():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    _check_errors(s, 'abc1', [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__is_unanchored_search():
+    s = Serializer(Annotated[str, Pattern('[0-9]')])
+    assert s.load('abc1def') == 'abc1def'
+
+
+def test_string_pattern__combined_with_length():
+    s = Serializer(Annotated[str, MinLength(2), Pattern('^[a-z]+$')])
+    _check_errors(s, 'a', [ErrorItem(message='"a" is shorter than 2 characters', instance_path='')])
+    _check_errors(s, 'a1', [ErrorItem(message='"a1" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__field_path():
+    @dataclass
+    class Foo:
+        name: Annotated[str, Pattern('^[a-z]+$')]
+
+    s = Serializer(Foo)
+    _check_errors(s, {'name': 'A'}, [ErrorItem(message='"A" does not match "^[a-z]+$"', instance_path='name')])
+
+
+def test_string_pattern__dict_key():
+    s = Serializer(dict[Annotated[str, Pattern('^[a-z]+$')], int])
+    assert s.load({'ab': 1}) == {'ab': 1}
+    _check_errors(s, {'A1': 1}, [ErrorItem(message='"A1" does not match "^[a-z]+$"', instance_path='A1')])
+
+
+@pytest.mark.parametrize('pattern', ['(', r'^[a-z]+\Z'])
+def test_string_pattern__invalid_regex(pattern):
+    with pytest.raises(ValueError, match='Invalid Pattern'):
+        Serializer(Annotated[str, Pattern(pattern)])
+
+
+def test_string_pattern__dollar_rejects_trailing_newline():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    _check_errors(s, 'abc\n', [ErrorItem(message='"abc\n" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__lookahead():
+    s = Serializer(Annotated[str, Pattern(r'^(?=.*\d)[a-z\d]+$')])
+    assert s.load('abc1') == 'abc1'
+    with pytest.raises(SchemaValidationError):
+        s.load('abc')
+
+
+def test_string_pattern__unicode_property():
+    s = Serializer(Annotated[str, Pattern(r'^\p{L}+$')])
+    assert s.load('привет') == 'привет'
+
+
+def test_string_pattern__lone_surrogate():
+    s = Serializer(Annotated[str, Pattern('^a')])
+    assert s.load('a\ud800') == 'a\ud800'
+
+
+def test_string_pattern__on_non_str():
+    with pytest.raises(RuntimeError, match='Pattern applies only to `str`'):
+        Serializer(Annotated[int, Pattern('^1$')])
+
+
+def test_string_pattern__on_optional_str():
+    with pytest.raises(RuntimeError, match='Pattern applies only to `str`'):
+        Serializer(Annotated[str | None, Pattern('^a$')])
+
+
+def test_string_pattern__optional_with_annotated_str():
+    s = Serializer(Annotated[str, Pattern('^a$')] | None)
+    assert s.load(None) is None
+    assert s.load('a') == 'a'
 
 
 def test_string_validation__invalid_type():
@@ -367,6 +447,37 @@ def test_tuple_validation__invalid_length():
         s.load([1, 'foo', 3])
 
     assert e.value.errors == [ErrorItem(message="[1, 'foo', 3] has more than 2 items", instance_path='')]
+
+
+def test_dict_validation__too_few_properties():
+    s = Serializer(Annotated[dict[str, int], MinLength(2)])
+    _check_errors(s, {'a': 1}, [ErrorItem(message="{'a': 1} has less than 2 properties", instance_path='')])
+
+
+def test_dict_validation__too_many_properties():
+    s = Serializer(Annotated[dict[str, int], MaxLength(1)])
+    _check_errors(
+        s, {'a': 1, 'b': 2}, [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='')]
+    )
+
+
+def test_dict_validation__instance_path():
+    @dataclass
+    class Holder:
+        values: Annotated[dict[str, int], MaxLength(1)]
+
+    s = Serializer(Holder)
+    _check_errors(
+        s,
+        {'values': {'a': 1, 'b': 2}},
+        [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='values')],
+    )
+
+
+def test_dict_validation__inclusive_boundary():
+    s = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(2)])
+    assert s.load({'a': 1}) == {'a': 1}
+    assert s.load({'a': 1, 'b': 2}) == {'a': 1, 'b': 2}
 
 
 def test_bytes_validation__invalid_type():

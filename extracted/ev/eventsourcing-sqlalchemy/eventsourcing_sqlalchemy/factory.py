@@ -1,7 +1,6 @@
-# -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from typing import Optional, cast
+from typing import TYPE_CHECKING
 
 from eventsourcing.persistence import (
     AggregateRecorder,
@@ -10,7 +9,6 @@ from eventsourcing.persistence import (
     ProcessRecorder,
 )
 from eventsourcing.utils import Environment, resolve_topic, strtobool
-from sqlalchemy.orm import scoped_session
 
 from eventsourcing_sqlalchemy.datastore import SQLAlchemyDatastore
 from eventsourcing_sqlalchemy.recorders import (
@@ -18,8 +16,12 @@ from eventsourcing_sqlalchemy.recorders import (
     SQLAlchemyApplicationRecorder,
     SQLAlchemyProcessRecorder,
     SQLAlchemyTrackingRecorder,
-    TSQLAlchemyTrackingRecorder,
 )
+
+if TYPE_CHECKING:
+    from types import TracebackType
+
+    from sqlalchemy.orm import Session, scoped_session
 
 
 class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
@@ -39,9 +41,8 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
     def __init__(self, env: Environment):
         super().__init__(env)
 
-        self._schema_name = self.env.get(self.SQLALCHEMY_SCHEMA)
         get_scoped_session_topic = self.env.get(self.SQLALCHEMY_SCOPED_SESSION_TOPIC)
-        session: Optional[scoped_session] = None
+        session: scoped_session[Session] | None = None
         if get_scoped_session_topic:
             get_scoped_session = resolve_topic(get_scoped_session_topic)
             session = get_scoped_session()
@@ -56,6 +57,8 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
         #         f"{', '.join(self.env.create_keys(self.SQLALCHEMY_URL))!r}"
         #     )
 
+        schema = self.env.get(self.SQLALCHEMY_SCHEMA)
+
         kwargs = {}
 
         creator_topic = self.env.get(self.SQLALCHEMY_CONNECTION_CREATOR_TOPIC)
@@ -63,7 +66,11 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
             kwargs["creator"] = resolve_topic(creator_topic)
 
         self.datastore = self.datastore_class(
-            session=session, url=db_url, autoflush=autoflush, **kwargs
+            session=session,
+            url=db_url,
+            autoflush=autoflush,
+            schema=schema,
+            **kwargs,
         )
 
     def aggregate_recorder(self, purpose: str = "events") -> AggregateRecorder:
@@ -73,7 +80,6 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
         recorder = self.aggregate_recorder_class(
             datastore=self.datastore,
             events_table_name=events_table_name,
-            schema_name=self._schema_name,
             for_snapshots=for_snapshots,
         )
         if self.env_create_table():
@@ -86,15 +92,14 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
         recorder = self.application_recorder_class(
             datastore=self.datastore,
             events_table_name=events_table_name,
-            schema_name=self._schema_name,
         )
         if self.env_create_table() and recorder.datastore.engine is not None:
             recorder.create_table()
         return recorder
 
     def tracking_recorder(
-        self, tracking_recorder_class: type[TSQLAlchemyTrackingRecorder] | None = None
-    ) -> TSQLAlchemyTrackingRecorder:
+        self, tracking_recorder_class: type[SQLAlchemyTrackingRecorder] | None = None
+    ) -> SQLAlchemyTrackingRecorder:
         prefix = self.env.name.lower() or "notification"
         tracking_table_name = prefix + "_tracking"
         if tracking_recorder_class is None:
@@ -102,16 +107,12 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
             if tracking_recorder_topic:
                 tracking_recorder_class = resolve_topic(tracking_recorder_topic)
             else:
-                tracking_recorder_class = cast(
-                    "type[TSQLAlchemyTrackingRecorder]",
-                    type(self).tracking_recorder_class,
-                )
+                tracking_recorder_class = self.tracking_recorder_class
         assert tracking_recorder_class is not None
         assert issubclass(tracking_recorder_class, SQLAlchemyTrackingRecorder)
         recorder = tracking_recorder_class(
             datastore=self.datastore,
             tracking_table_name=tracking_table_name,
-            schema_name=self._schema_name,
         )
         if self.env_create_table():
             recorder.create_table()
@@ -126,7 +127,6 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
             datastore=self.datastore,
             events_table_name=events_table_name,
             tracking_table_name=tracking_table_name,
-            schema_name=self._schema_name,
         )
         if self.env_create_table():
             recorder.create_table()
@@ -134,7 +134,19 @@ class SQLAlchemyFactory(InfrastructureFactory[SQLAlchemyTrackingRecorder]):
 
     def env_create_table(self) -> bool:
         default = "yes"
-        return bool(strtobool(self.env.get(self.CREATE_TABLE) or default))
+        return strtobool(self.env.get(self.CREATE_TABLE) or default)
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
+        super().__exit__(exc_type, exc_val, exc_tb)
+
+    def close(self) -> None:
+        self.datastore.close()
 
 
 Factory = SQLAlchemyFactory

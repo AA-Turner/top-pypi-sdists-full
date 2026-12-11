@@ -1,0 +1,1 @@
+import{r as e}from"./empty-state-B6LbG39n.js";import{O as t,h as n}from"./label-DPRbkih7.js";var r=e();function i({className:e,...i}){return(0,r.jsx)(`div`,{className:t(n.card,`p-4`,e),...i})}export{i as t};

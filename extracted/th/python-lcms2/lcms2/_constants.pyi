@@ -44,13 +44,13 @@ class Flag(IntFlag):
     def parse(cls, value: Flag | int | str | None) -> Flag: ...
 
 class DeviceClass(str, Enum):
-    INPUT = 'input'
-    DISPLAY = 'display'
-    OUTPUT = 'output'
-    LINK = 'link'
-    ABSTRACT = 'abstract'
-    COLOR_SPACE = 'colorspace'
-    NAMED_COLOR = 'named color'
+    INPUT = "input"
+    DISPLAY = "display"
+    OUTPUT = "output"
+    LINK = "link"
+    ABSTRACT = "abstract"
+    COLOR_SPACE = "colorspace"
+    NAMED_COLOR = "named color"
 
     def __str__(self) -> str: ...
     @property
@@ -59,21 +59,21 @@ class DeviceClass(str, Enum):
     def from_signature(cls, sig: str) -> DeviceClass | str: ...
 
 class ColorSpaceSignature(str, Enum):
-    XYZ = 'XYZ'
-    LAB = 'Lab'
-    LUV = 'Luv'
-    YCBCR = 'YCbr'
-    YXY = 'Yxy'
-    RGB = 'RGB'
-    GRAY = 'GRAY'
-    HSV = 'HSV'
-    HLS = 'HLS'
-    CMYK = 'CMYK'
-    CMY = 'CMY'
-    MCH5 = '5CLR'
-    MCH6 = '6CLR'
-    MCH7 = '7CLR'
-    MCH8 = '8CLR'
+    XYZ = "XYZ"
+    LAB = "Lab"
+    LUV = "Luv"
+    YCBCR = "YCbr"
+    YXY = "Yxy"
+    RGB = "RGB"
+    GRAY = "GRAY"
+    HSV = "HSV"
+    HLS = "HLS"
+    CMYK = "CMYK"
+    CMY = "CMY"
+    MCH5 = "5CLR"
+    MCH6 = "6CLR"
+    MCH7 = "7CLR"
+    MCH8 = "8CLR"
 
     def __str__(self) -> str: ...
     @classmethod

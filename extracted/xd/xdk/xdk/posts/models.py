@@ -17,12 +17,16 @@ from pydantic import BaseModel, Field, ConfigDict, RootModel
 
 from .. import schemas
 
-# Response model for search_recent
-SearchRecentResponse = schemas.SearchPostsRecentResponse
+# Response model for get_by_ids
+GetByIdsResponse = schemas.GetPostsByIdsResponse
 
 
-# Response model for get_reposted_by
-GetRepostedByResponse = schemas.GetPostsRepostedByResponse
+# Request model for create
+CreateRequest = schemas.CreatePostsRequest
+
+
+# Response model for create
+CreateResponse = schemas.CreatePostsResponse
 
 
 # Response model for get_by_id
@@ -33,28 +37,12 @@ GetByIdResponse = schemas.GetPostsByIdResponse
 DeleteResponse = schemas.DeletePostsResponse
 
 
-# Response model for get_post_drafts
-GetPostDraftsResponse = schemas.GetPostDraftsResponse
-
-
-# Request model for create_post_draft
-CreatePostDraftRequest = schemas.CreatePostDraftRequest
-
-
-# Response model for create_post_draft
-CreatePostDraftResponse = schemas.CreatePostDraftResponse
-
-
-# Response model for delete_post_draft
-DeletePostDraftResponse = schemas.DeletePostDraftResponse
-
-
-# Response model for get_counts_recent
-GetCountsRecentResponse = schemas.GetPostsCountsRecentResponse
-
-
 # Response model for get_analytics
 GetAnalyticsResponse = schemas.GetPostsAnalyticsResponse
+
+
+# Response model for get_counts_all
+GetCountsAllResponse = schemas.GetPostsCountsAllResponse
 
 
 # Response model for get_quoted
@@ -69,29 +57,41 @@ HideReplyRequest = schemas.HidePostsReplyRequest
 HideReplyResponse = schemas.HidePostsReplyResponse
 
 
-# Response model for search_all
-SearchAllResponse = schemas.SearchPostsAllResponse
-
-
-# Response model for get_by_ids
-GetByIdsResponse = schemas.GetPostsByIdsResponse
-
-
-# Request model for create
-CreateRequest = schemas.CreatePostsRequest
-
-
-# Response model for create
-CreateResponse = schemas.CreatePostsResponse
-
-
-# Response model for get_reposts
-GetRepostsResponse = schemas.GetPostsRepostsResponse
+# Response model for get_reposted_by
+GetRepostedByResponse = schemas.GetPostsRepostedByResponse
 
 
 # Response model for get_liking_users
 GetLikingUsersResponse = schemas.GetPostsLikingUsersResponse
 
 
-# Response model for get_counts_all
-GetCountsAllResponse = schemas.GetPostsCountsAllResponse
+# Response model for get_reposts
+GetRepostsResponse = schemas.GetPostsRepostsResponse
+
+
+# Response model for search_all
+SearchAllResponse = schemas.SearchPostsAllResponse
+
+
+# Response model for delete_post_draft
+DeletePostDraftResponse = schemas.DeletePostDraftResponse
+
+
+# Response model for get_counts_recent
+GetCountsRecentResponse = schemas.GetPostsCountsRecentResponse
+
+
+# Response model for get_post_drafts
+GetPostDraftsResponse = schemas.GetPostDraftsResponse
+
+
+# Request model for create_post_draft
+CreatePostDraftRequest = schemas.CreatePostDraftRequest
+
+
+# Response model for create_post_draft
+CreatePostDraftResponse = schemas.CreatePostDraftResponse
+
+
+# Response model for search_recent
+SearchRecentResponse = schemas.SearchPostsRecentResponse

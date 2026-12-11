@@ -4,7 +4,9 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+import pickle
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 import torch
@@ -12,16 +14,18 @@ import torch.distributed as dist
 from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.tensor import DTensor, Shard
 from torch.testing._internal.distributed.fake_pg import FakeStore
+from torch_checkpointing._metadata_exchange import merge_metadata, prepare_metadata
 from torch_checkpointing.checkpoint_base import CheckpointInfo
 from torch_checkpointing.checkpoint_layout import (
     LayoutInfo,
     TorchSerialization,
 )
-from torch_checkpointing.default_metadata import DefaultShardingMetadata
 from torch_checkpointing.distributed_metadata import (
     DistributedItemMetadata,
     DistributedMetadata,
     GlobalObjectMetadata,
+    ShardingMetadata,
+    UnannotatedTensorShardingMetadata,
 )
 from torch_checkpointing.dtensor_metadata import (
     DeviceMeshSpec,
@@ -37,104 +41,84 @@ from torch_checkpointing.types import CheckpointPath, NestedPath, RankInfo
 from .resharding_test_utils import CustomTensorObject, make_checkpoint_item
 
 
-def test_default_sharding_metadata_serialization_round_trip() -> None:
-    metadata = DefaultShardingMetadata(
-        global_shape=(8, 6),
-        global_offsets=((0, 1), (4, 1)),
-        local_offsets=((1, 0), (5, 0)),
-        local_sizes=((4, 5), (4, 5)),
-        dtype="torch.float32",
+class _PlainMetadata(ShardingMetadata, type_name="_plain_test_v1"):
+    """A subclass that is not a dataclass and defines no ``__eq__``/``__hash__``."""
+
+    def __init__(self, shape: tuple[int, ...]) -> None:
+        self.shape = shape
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"shape": list(self.shape)}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "_PlainMetadata":
+        return cls(tuple(d["shape"]))
+
+    @property
+    def equivalent_ranks(self) -> tuple[int, ...] | None:
+        return None
+
+
+def test_plain_subclass_gets_value_equality_and_hash_from_pack() -> None:
+    first, second, other = (
+        _PlainMetadata((2, 3)),
+        _PlainMetadata((2, 3)),
+        _PlainMetadata((3, 2)),
     )
-    object_metadata = GlobalObjectMetadata(
-        sharding_metadata=metadata,
-        ranks=(3,),
+
+    assert first == second and hash(first) == hash(second)
+    assert first != other
+    assert len({first: 0, second: 1, other: 2}) == 2
+
+
+def test_v2_pickle_reuses_group_lists_across_paths_and_items() -> None:
+    weight = GlobalObjectMetadata(_PlainMetadata((2, 3)), (0,))
+    other = GlobalObjectMetadata(_PlainMetadata((3, 2)), (0,))
+    shared = [weight]
+    source = DistributedMetadata(
+        {
+            "model": DistributedItemMetadata(
+                {("a",): shared, ("b",): shared}, {0: None}
+            ),
+            "optimizer": DistributedItemMetadata(
+                {("slot",): shared, ("other",): [other]}, {0: None}
+            ),
+        },
+        world_size=1,
     )
 
-    serialized = object_metadata.to_dict()
-    restored = GlobalObjectMetadata.from_dict(serialized)
+    wire = pickle.loads(pickle.dumps(source.to_dict()))
+    restored = DistributedMetadata.from_dict(wire)
 
-    assert serialized["sharding_metadata"]["type"] == "default_tensor_v1"
-    assert serialized["sharding_metadata"]["data"] == {
-        "global_shape": [8, 6],
-        "global_offsets": [[0, 1], [4, 1]],
-        "local_offsets": [[1, 0], [5, 0]],
-        "local_sizes": [[4, 5], [4, 5]],
-        "dtype": "torch.float32",
-    }
-    assert restored == object_metadata
-    assert restored.sharding_metadata.equivalent_ranks is None
+    assert wire["version"] == "2.0"
+    model = wire["metadata"]["model"]["nested_path_to_metadata"]
+    optimizer = wire["metadata"]["optimizer"]["nested_path_to_metadata"]
+    assert model['["a"]'] is model['["b"]'] is optimizer['["slot"]']
+    assert model['["a"]'] == [weight.to_dict()]
+    assert restored == source
+    paths = restored.metadata["model"].nested_path_to_metadata
+    slots = restored.metadata["optimizer"].nested_path_to_metadata
+    assert paths[("a",)] is paths[("b",)] is slots[("slot",)]
+    assert slots[("slot",)] is not slots[("other",)]
 
 
-@pytest.mark.parametrize(
-    (
-        "global_shape",
-        "global_offsets",
-        "local_offsets",
-        "local_sizes",
-        "error_match",
-    ),
-    [
-        pytest.param(
-            (8,),
-            ((0,),),
-            (),
-            ((4,),),
-            "same number of shards",
-            id="mismatched-shard-count",
-        ),
-        pytest.param(
-            (8, 4),
-            ((0,),),
-            ((0, 0),),
-            ((4, 4),),
-            "must have 2 dimensions",
-            id="mismatched-dimensions",
-        ),
-        pytest.param(
-            (8,),
-            ((6,),),
-            ((0,),),
-            ((4,),),
-            "extends beyond the logical global tensor",
-            id="shard-exceeds-global-shape",
-        ),
-    ],
-)
-def test_default_sharding_metadata_rejects_invalid_geometry(
-    global_shape: tuple[int, ...],
-    global_offsets: tuple[tuple[int, ...], ...],
-    local_offsets: tuple[tuple[int, ...], ...],
-    local_sizes: tuple[tuple[int, ...], ...],
-    error_match: str,
-) -> None:
-    with pytest.raises(ValueError, match=error_match):
-        DefaultShardingMetadata(
-            global_shape=global_shape,
-            global_offsets=global_offsets,
-            local_offsets=local_offsets,
-            local_sizes=local_sizes,
-            dtype="torch.float32",
+def test_unpickled_device_mesh_spec_is_the_interned_spec() -> None:
+    spec = get_device_mesh_spec("cpu", (2, 2), (0, 2, 1, 3), ("dp", "tp"))
+    hash(spec)
+
+    blob = pickle.dumps(spec)
+
+    assert b"_hash" not in blob
+    assert pickle.loads(blob) is spec
+    assert (
+        get_device_mesh_spec(
+            device_type="cpu",
+            mesh_shape=(2, 2),
+            mesh_data=(0, 2, 1, 3),
+            mesh_dim_names=("dp", "tp"),
         )
-
-
-def test_default_sharding_metadata_allows_scalar_and_empty_shards() -> None:
-    scalar = DefaultShardingMetadata(
-        global_shape=(),
-        global_offsets=((),),
-        local_offsets=((),),
-        local_sizes=((),),
-        dtype="torch.float32",
+        is spec
     )
-    empty = DefaultShardingMetadata(
-        global_shape=(0, 3),
-        global_offsets=((0, 0),),
-        local_offsets=((2, 1),),
-        local_sizes=((0, 2),),
-        dtype="torch.float32",
-    )
-
-    assert scalar.local_sizes == ((),)
-    assert empty.local_sizes == ((0, 2),)
 
 
 def test_missing_rank_layout_uses_default_torch_rank_path() -> None:
@@ -170,9 +154,8 @@ def test_to_and_from_dict():
             global_rank=0, global_world_size=1, role_rank=0, role_world_size=1
         ),
     )
-    md_result = manager.compute_metadata(checkpoint_info)
-    assert md_result is not None, "Expected fresh metadata computation"
-    md = md_result.distributed_metadata
+    manager.compute_distributed_metadata(checkpoint_info)
+    md = manager.get_computed_metadata().distributed_metadata
 
     # Convert to dictionary
     metadata_dict = md.to_dict()
@@ -819,3 +802,48 @@ def test_from_dtensor_keeps_specs_of_different_meshes_apart(
         (0, 1),
         ("tp",),
     )
+
+
+def test_unannotated_tensor_metadata_records_exactly_the_ranks_that_save_it() -> None:
+    metadata = UnannotatedTensorShardingMetadata.from_tensor(
+        torch.zeros(2, 3, dtype=torch.bfloat16)
+    )
+    assert metadata == UnannotatedTensorShardingMetadata((2, 3), "torch.bfloat16")
+    assert metadata.equivalent_ranks is None
+    assert metadata._pack() == {
+        "type": "unannotated_tensor_v1",
+        "data": {"global_shape": [2, 3], "dtype": "torch.bfloat16"},
+    }
+
+    # Ranks 1 and 3 save the tensor; ranks 0 and 2 do not.
+    manager = DefaultMetadataManager(RankInfo(1, 4, 1, 4))
+    try:
+        local = {"model": {("weight",): metadata}}
+        assert manager._compact(local) == local
+        reports = {0: {}, 1: local, 2: {}, 3: local}
+        prepared = {
+            rank: prepare_metadata(report, report) for rank, report in reports.items()
+        }
+        headers = {rank: header for rank, (header, _) in prepared.items()}
+        blobs = {
+            key: value
+            for _, (_, held) in prepared.items()
+            for key, value in held.items()
+        }
+        merged = merge_metadata(headers, blobs)
+    finally:
+        manager.close()
+    item = DistributedItemMetadata(
+        nested_path_to_metadata=merged["model"],
+        rank_to_layout_info=dict.fromkeys(range(4)),
+    )
+    restored = DistributedMetadata.from_dict(
+        pickle.loads(
+            pickle.dumps(
+                DistributedMetadata(metadata={"model": item}, world_size=4).to_dict()
+            )
+        )
+    )
+
+    [group] = restored.metadata["model"].nested_path_to_metadata[("weight",)]
+    assert group == GlobalObjectMetadata(sharding_metadata=metadata, ranks=(1, 3))

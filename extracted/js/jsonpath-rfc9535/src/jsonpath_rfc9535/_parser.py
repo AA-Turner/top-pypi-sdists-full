@@ -13,6 +13,7 @@ from .exceptions import (
     JSONPathRecursionError,
     JSONPathSyntaxError,
     JSONPathTypeError,
+    JSONPathValueError,
 )
 from .functions import LOGICAL_TYPE, NODES_TYPE, VALUE_TYPE, ExpressionType
 from .query import JSONPathQuery
@@ -152,29 +153,38 @@ class Parser_(ABC):
             )
 
     def raise_for_not_comparable(self, expr: Expression, token: Token) -> None:
-        if self.is_query_expression(expr) and not self.is_singular_query(expr):
-            raise JSONPathTypeError(
-                "non-singular query is not comparable",
-                token,
-                self.source,
-            )
-
-        if expr[0] != FUNCTION_EXPR:
+        if self.is_query_expression(expr):
+            if not self.is_singular_query(expr):
+                raise JSONPathTypeError(
+                    "non-singular query is not comparable",
+                    token,
+                    self.source,
+                )
             return
 
-        name = expr[2]
-        func = self.env.functions.get(name)
+        if expr[0] == FUNCTION_EXPR:
+            name = expr[2]
+            func = self.env.functions.get(name)
 
-        if not func:
-            raise JSONPathNameError(
-                f"unknown function {name!r}",
-                token,
-                self.source,
-            )
+            if not func:
+                raise JSONPathNameError(
+                    f"unknown function {name!r}",
+                    token,
+                    self.source,
+                )
 
-        if func.return_type != VALUE_TYPE:
-            raise JSONPathTypeError(
-                f"result of {name!r} is not comparable",
+            if func.return_type != VALUE_TYPE:
+                raise JSONPathTypeError(
+                    f"result of {name!r} is not comparable",
+                    token,
+                    self.source,
+                )
+
+            return
+
+        if not self.is_literal_expression(expr):
+            raise JSONPathSyntaxError(
+                "expression is not comparable",
                 token,
                 self.source,
             )
@@ -237,7 +247,10 @@ class Parser_(ABC):
                 self.source,
             )
 
-        n = int(value)
+        try:
+            n = int(value)
+        except ValueError as err:
+            raise JSONPathValueError(str(err), token, self.source)
 
         if n < self.env.min_index or n > self.env.max_index:
             raise JSONPathIndexError(
@@ -425,7 +438,9 @@ class Parser_(ABC):
             if len(selectors) > 1:
                 return False
 
-            if selectors[0][0] in (NAME_SELECTOR, INDEX_SELECTOR):  # pyright: ignore[reportGeneralTypeIssues]
+            # The third item in IndexSelector and NameSelector is a flag indicating that
+            # the selector is safe for use in a singular query.
+            if selectors[0][0] in (NAME_SELECTOR, INDEX_SELECTOR) and selectors[0][3]:  # pyright: ignore[reportGeneralTypeIssues]
                 continue
 
             return False

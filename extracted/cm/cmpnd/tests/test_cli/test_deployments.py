@@ -105,6 +105,19 @@ class TestArchive:
         deployments.handle_list(mock_client, args)
         assert mock_client.get.call_args[1]["params"]["archived"] == "true"
 
+    def test_list_sends_its_order(self, mock_client):
+        mock_client.get.return_value = {"deployments": []}
+        args = _build_parser().parse_args(["deployments", "list", "--order-by", "model", "--order", "desc"])
+        deployments.handle_list(mock_client, args)
+        params = mock_client.get.call_args[1]["params"]
+        assert (params["order_by"], params["order_direction"]) == ("model", "desc")
+
+    def test_list_sends_no_order_unless_asked(self, mock_client):
+        mock_client.get.return_value = {"deployments": []}
+        args = _build_parser().parse_args(["deployments", "list"])
+        deployments.handle_list(mock_client, args)
+        assert not {"order_by", "order_direction"} & set(mock_client.get.call_args[1]["params"])
+
     def test_list_archived_names_a_server_that_ignores_the_filter(self, mock_client):
         mock_client.get.return_value = {"deployments": [{"deployment_id": "d_live00000001"}]}
         args = _build_parser().parse_args(["deployments", "list", "--archived"])

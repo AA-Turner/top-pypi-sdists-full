@@ -276,7 +276,7 @@ fn spread_value(arg: &JValue) -> JValue {
             // one single-key object per entry, preserving insertion order
             let mut result: Vec<JValue> = Vec::with_capacity(o.len());
             for (k, v) in o.iter() {
-                let mut obj = Object::new();
+                let mut obj = Object::default();
                 obj.insert(k.clone(), v.clone());
                 result.push(JValue::object(obj));
             }
@@ -298,7 +298,7 @@ pub fn merge(args: &[JValue]) -> JResult<JValue> {
     if arg.is_undefined() {
         return Ok(JValue::Undefined);
     }
-    let mut result = Object::new();
+    let mut result = Object::default();
     // Java iterates `List arg`; the `a` signature coerces a single object to a
     // 1-element array, so arg is an array of objects here.
     match &arg {

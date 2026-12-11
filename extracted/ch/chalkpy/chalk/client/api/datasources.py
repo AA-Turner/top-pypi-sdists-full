@@ -25,46 +25,97 @@ if TYPE_CHECKING:
 
 class IntegrationKind(str, Enum):
     ATHENA = "ATHENA"
+    AWS = "AWS"
     BIGQUERY = "BIGQUERY"
     CLICKHOUSE = "CLICKHOUSE"
+    COHERE = "COHERE"
     DATABRICKS = "DATABRICKS"
     DYNAMODB = "DYNAMODB"
+    GCP = "GCP"
+    HUGGINGFACE = "HUGGINGFACE"
+    ICEBERG = "ICEBERG"
     KAFKA = "KAFKA"
     KINESIS = "KINESIS"
+    LINEAR = "LINEAR"
     MSSQL = "MSSQL"
     MYSQL = "MYSQL"
+    OPENAI = "OPENAI"
     POSTGRESQL = "POSTGRESQL"
     PUBSUB = "PUBSUB"
     REDSHIFT = "REDSHIFT"
+    SALESFORCE = "SALESFORCE"
     SNOWFLAKE = "SNOWFLAKE"
     SPANNER = "SPANNER"
     TRINO = "TRINO"
+    TURBOPUFFER = "TURBOPUFFER"
+    UNKNOWN = "UNKNOWN"
+    UNSPECIFIED = "UNSPECIFIED"
 
 
-# Map from IntegrationKind -> proto enum name
-_KIND_TO_PROTO: Dict[IntegrationKind, str] = {kind: f"INTEGRATION_KIND_{kind.value}" for kind in IntegrationKind}
+_PROTO_TO_KIND: Dict[str, IntegrationKind] = {
+    f"INTEGRATION_KIND_{kind.value}": kind for kind in IntegrationKind if kind is not IntegrationKind.UNKNOWN
+}
 
-# Map from proto enum name -> IntegrationKind
-_PROTO_TO_KIND: Dict[str, IntegrationKind] = {v: k for k, v in _KIND_TO_PROTO.items()}
+_CREATABLE_KINDS = frozenset(
+    {
+        IntegrationKind.ATHENA,
+        IntegrationKind.BIGQUERY,
+        IntegrationKind.CLICKHOUSE,
+        IntegrationKind.DATABRICKS,
+        IntegrationKind.DYNAMODB,
+        IntegrationKind.ICEBERG,
+        IntegrationKind.KAFKA,
+        IntegrationKind.KINESIS,
+        IntegrationKind.LINEAR,
+        IntegrationKind.MSSQL,
+        IntegrationKind.MYSQL,
+        IntegrationKind.POSTGRESQL,
+        IntegrationKind.PUBSUB,
+        IntegrationKind.REDSHIFT,
+        IntegrationKind.SALESFORCE,
+        IntegrationKind.SNOWFLAKE,
+        IntegrationKind.SPANNER,
+        IntegrationKind.TRINO,
+        IntegrationKind.TURBOPUFFER,
+    }
+)
+
+_CREDENTIAL_KINDS = frozenset(
+    {
+        IntegrationKind.AWS,
+        IntegrationKind.COHERE,
+        IntegrationKind.GCP,
+        IntegrationKind.HUGGINGFACE,
+        IntegrationKind.OPENAI,
+    }
+)
+
+_KIND_TO_PROTO: Dict[str, str] = {kind.value: name for name, kind in _PROTO_TO_KIND.items() if kind in _CREATABLE_KINDS}
 
 
 def _resolve_integration_kind(kind: str | IntegrationKind) -> str:
-    if isinstance(kind, IntegrationKind):
-        return _KIND_TO_PROTO[kind]
     normalized = kind.upper().strip()
-    try:
-        return _KIND_TO_PROTO[IntegrationKind(normalized)]
-    except ValueError:
-        valid_kinds = ", ".join(sorted(k.value.lower() for k in IntegrationKind))
-        raise ValueError(f"Unknown integration kind: {kind!r}. Valid kinds: {valid_kinds}")
+    valid_kinds = ", ".join(sorted(k.lower() for k in _KIND_TO_PROTO))
+    if normalized in _CREDENTIAL_KINDS:
+        raise ValueError(
+            f"{normalized.lower()} is a credential integration. "
+            + "Configure credential integrations in the Chalk dashboard. "
+            + f"Valid kinds: {valid_kinds}"
+        )
+    proto_name = _KIND_TO_PROTO.get(normalized)
+    if proto_name is not None:
+        return proto_name
+    if normalized == IntegrationKind.UNSPECIFIED.value:
+        raise ValueError("Unspecified integration kind. Choose a specific kind to create a datasource.")
+    raise ValueError(f"Unknown integration kind: {kind!r}. Valid kinds: {valid_kinds}")
 
 
 def _proto_kind_to_integration_kind(kind: int) -> IntegrationKind:
-    name = IntegrationKindProto.Name(kind)
-    ik = _PROTO_TO_KIND.get(name)
-    if ik is not None:
-        return ik
-    raise ValueError(f"Unknown proto integration kind: {name}")
+    try:
+        name = IntegrationKindProto.Name(kind)
+    except ValueError:
+        return IntegrationKind.UNKNOWN
+    return _PROTO_TO_KIND.get(name, IntegrationKind.UNKNOWN)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -155,6 +206,8 @@ class DatasourceAPI:
         resp = self._stub_refresher.call_integrations_stub(
             lambda stub: stub.GetIntegration(GetIntegrationRequest(integration_id=id))
         )
+        if not resp.HasField("integration_with_secrets"):
+            raise LookupError(f"Datasource {id!r} not found")
         return Datasource.from_proto(resp.integration_with_secrets.integration)
 
     def create(
@@ -168,8 +221,10 @@ class DatasourceAPI:
         Parameters
         ----------
         kind
-            The type of data source. Can be an ``IntegrationKind`` enum or a string
-            (e.g. ``"snowflake"``, ``"postgresql"``, ``"bigquery"``, ``"kafka"``).
+            The type of data source. Only data-source members of ``IntegrationKind``
+            can be created; credential integrations must be configured in the Chalk
+            dashboard. Can be an enum member or a string (e.g. ``"snowflake"``,
+            ``"postgresql"``, ``"bigquery"``, ``"kafka"``).
         name
             A name for this data source integration. Must only contain letters,
             numbers, and underscores.

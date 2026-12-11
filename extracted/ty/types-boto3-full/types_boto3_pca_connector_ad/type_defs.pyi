@@ -154,16 +154,16 @@ __all__ = (
 )
 
 class AccessRightsTypeDef(TypedDict):
-    AutoEnroll: NotRequired[AccessRightType]
     Enroll: NotRequired[AccessRightType]
+    AutoEnroll: NotRequired[AccessRightType]
 
 class ApplicationPolicyTypeDef(TypedDict):
-    PolicyObjectIdentifier: NotRequired[str]
     PolicyType: NotRequired[ApplicationPolicyTypeType]
+    PolicyObjectIdentifier: NotRequired[str]
 
 class ValidityPeriodTypeDef(TypedDict):
-    Period: int
     PeriodType: ValidityPeriodTypeType
+    Period: int
 
 class VpcInformationOutputTypeDef(TypedDict):
     SecurityGroupIds: list[str]
@@ -182,8 +182,8 @@ class CreateDirectoryRegistrationRequestTypeDef(TypedDict):
     Tags: NotRequired[Mapping[str, str]]
 
 class CreateServicePrincipalNameRequestTypeDef(TypedDict):
-    ConnectorArn: str
     DirectoryRegistrationArn: str
+    ConnectorArn: str
     ClientToken: NotRequired[str]
 
 class DeleteConnectorRequestTypeDef(TypedDict):
@@ -193,52 +193,52 @@ class DeleteDirectoryRegistrationRequestTypeDef(TypedDict):
     DirectoryRegistrationArn: str
 
 class DeleteServicePrincipalNameRequestTypeDef(TypedDict):
-    ConnectorArn: str
     DirectoryRegistrationArn: str
+    ConnectorArn: str
 
 class DeleteTemplateGroupAccessControlEntryRequestTypeDef(TypedDict):
-    GroupSecurityIdentifier: str
     TemplateArn: str
+    GroupSecurityIdentifier: str
 
 class DeleteTemplateRequestTypeDef(TypedDict):
     TemplateArn: str
 
 class DirectoryRegistrationSummaryTypeDef(TypedDict):
     Arn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryId: NotRequired[str]
     Status: NotRequired[DirectoryRegistrationStatusType]
     StatusReason: NotRequired[DirectoryRegistrationStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class DirectoryRegistrationTypeDef(TypedDict):
     Arn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryId: NotRequired[str]
     Status: NotRequired[DirectoryRegistrationStatusType]
     StatusReason: NotRequired[DirectoryRegistrationStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class EnrollmentFlagsV2TypeDef(TypedDict):
-    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
     IncludeSymmetricAlgorithms: NotRequired[bool]
-    NoSecurityExtension: NotRequired[bool]
-    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
     UserInteractionRequired: NotRequired[bool]
+    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
+    NoSecurityExtension: NotRequired[bool]
+    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
 
 class EnrollmentFlagsV3TypeDef(TypedDict):
-    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
     IncludeSymmetricAlgorithms: NotRequired[bool]
-    NoSecurityExtension: NotRequired[bool]
-    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
     UserInteractionRequired: NotRequired[bool]
+    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
+    NoSecurityExtension: NotRequired[bool]
+    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
 
 class EnrollmentFlagsV4TypeDef(TypedDict):
-    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
     IncludeSymmetricAlgorithms: NotRequired[bool]
-    NoSecurityExtension: NotRequired[bool]
-    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
     UserInteractionRequired: NotRequired[bool]
+    RemoveInvalidCertificateFromPersonalStore: NotRequired[bool]
+    NoSecurityExtension: NotRequired[bool]
+    EnableKeyReuseOnNtTokenKeysetStorageFull: NotRequired[bool]
 
 class GeneralFlagsV2TypeDef(TypedDict):
     AutoEnrollment: NotRequired[bool]
@@ -259,30 +259,30 @@ class GetDirectoryRegistrationRequestTypeDef(TypedDict):
     DirectoryRegistrationArn: str
 
 class GetServicePrincipalNameRequestTypeDef(TypedDict):
-    ConnectorArn: str
     DirectoryRegistrationArn: str
+    ConnectorArn: str
 
 class ServicePrincipalNameTypeDef(TypedDict):
-    ConnectorArn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryRegistrationArn: NotRequired[str]
+    ConnectorArn: NotRequired[str]
     Status: NotRequired[ServicePrincipalNameStatusType]
     StatusReason: NotRequired[ServicePrincipalNameStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class GetTemplateGroupAccessControlEntryRequestTypeDef(TypedDict):
-    GroupSecurityIdentifier: str
     TemplateArn: str
+    GroupSecurityIdentifier: str
 
 class GetTemplateRequestTypeDef(TypedDict):
     TemplateArn: str
 
 class KeyUsageFlagsTypeDef(TypedDict):
-    DataEncipherment: NotRequired[bool]
     DigitalSignature: NotRequired[bool]
-    KeyAgreement: NotRequired[bool]
-    KeyEncipherment: NotRequired[bool]
     NonRepudiation: NotRequired[bool]
+    KeyEncipherment: NotRequired[bool]
+    DataEncipherment: NotRequired[bool]
+    KeyAgreement: NotRequired[bool]
 
 class KeyUsagePropertyFlagsTypeDef(TypedDict):
     Decrypt: NotRequired[bool]
@@ -308,11 +308,11 @@ class ListServicePrincipalNamesRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 class ServicePrincipalNameSummaryTypeDef(TypedDict):
-    ConnectorArn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryRegistrationArn: NotRequired[str]
+    ConnectorArn: NotRequired[str]
     Status: NotRequired[ServicePrincipalNameStatusType]
     StatusReason: NotRequired[ServicePrincipalNameStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class ListTagsForResourceRequestTypeDef(TypedDict):
@@ -329,13 +329,13 @@ class ListTemplatesRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 class PrivateKeyAttributesV2OutputTypeDef(TypedDict):
-    KeySpec: KeySpecType
     MinimalKeyLength: int
+    KeySpec: KeySpecType
     CryptoProviders: NotRequired[list[str]]
 
 class PrivateKeyAttributesV2TypeDef(TypedDict):
-    KeySpec: KeySpecType
     MinimalKeyLength: int
+    KeySpec: KeySpecType
     CryptoProviders: NotRequired[Sequence[str]]
 
 class PrivateKeyFlagsV2TypeDef(TypedDict):
@@ -346,52 +346,52 @@ class PrivateKeyFlagsV2TypeDef(TypedDict):
 class PrivateKeyFlagsV3TypeDef(TypedDict):
     ClientVersion: ClientCompatibilityV3Type
     ExportableKey: NotRequired[bool]
-    RequireAlternateSignatureAlgorithm: NotRequired[bool]
     StrongKeyProtectionRequired: NotRequired[bool]
+    RequireAlternateSignatureAlgorithm: NotRequired[bool]
 
 class PrivateKeyFlagsV4TypeDef(TypedDict):
     ClientVersion: ClientCompatibilityV4Type
     ExportableKey: NotRequired[bool]
+    StrongKeyProtectionRequired: NotRequired[bool]
     RequireAlternateSignatureAlgorithm: NotRequired[bool]
     RequireSameKeyRenewal: NotRequired[bool]
-    StrongKeyProtectionRequired: NotRequired[bool]
     UseLegacyProvider: NotRequired[bool]
 
 class SubjectNameFlagsV2TypeDef(TypedDict):
-    RequireCommonName: NotRequired[bool]
-    RequireDirectoryPath: NotRequired[bool]
+    SanRequireDomainDns: NotRequired[bool]
+    SanRequireSpn: NotRequired[bool]
+    SanRequireDirectoryGuid: NotRequired[bool]
+    SanRequireUpn: NotRequired[bool]
+    SanRequireEmail: NotRequired[bool]
+    SanRequireDns: NotRequired[bool]
     RequireDnsAsCn: NotRequired[bool]
     RequireEmail: NotRequired[bool]
-    SanRequireDirectoryGuid: NotRequired[bool]
-    SanRequireDns: NotRequired[bool]
-    SanRequireDomainDns: NotRequired[bool]
-    SanRequireEmail: NotRequired[bool]
-    SanRequireSpn: NotRequired[bool]
-    SanRequireUpn: NotRequired[bool]
+    RequireCommonName: NotRequired[bool]
+    RequireDirectoryPath: NotRequired[bool]
 
 class SubjectNameFlagsV3TypeDef(TypedDict):
-    RequireCommonName: NotRequired[bool]
-    RequireDirectoryPath: NotRequired[bool]
+    SanRequireDomainDns: NotRequired[bool]
+    SanRequireSpn: NotRequired[bool]
+    SanRequireDirectoryGuid: NotRequired[bool]
+    SanRequireUpn: NotRequired[bool]
+    SanRequireEmail: NotRequired[bool]
+    SanRequireDns: NotRequired[bool]
     RequireDnsAsCn: NotRequired[bool]
     RequireEmail: NotRequired[bool]
-    SanRequireDirectoryGuid: NotRequired[bool]
-    SanRequireDns: NotRequired[bool]
-    SanRequireDomainDns: NotRequired[bool]
-    SanRequireEmail: NotRequired[bool]
-    SanRequireSpn: NotRequired[bool]
-    SanRequireUpn: NotRequired[bool]
+    RequireCommonName: NotRequired[bool]
+    RequireDirectoryPath: NotRequired[bool]
 
 class SubjectNameFlagsV4TypeDef(TypedDict):
-    RequireCommonName: NotRequired[bool]
-    RequireDirectoryPath: NotRequired[bool]
+    SanRequireDomainDns: NotRequired[bool]
+    SanRequireSpn: NotRequired[bool]
+    SanRequireDirectoryGuid: NotRequired[bool]
+    SanRequireUpn: NotRequired[bool]
+    SanRequireEmail: NotRequired[bool]
+    SanRequireDns: NotRequired[bool]
     RequireDnsAsCn: NotRequired[bool]
     RequireEmail: NotRequired[bool]
-    SanRequireDirectoryGuid: NotRequired[bool]
-    SanRequireDns: NotRequired[bool]
-    SanRequireDomainDns: NotRequired[bool]
-    SanRequireEmail: NotRequired[bool]
-    SanRequireSpn: NotRequired[bool]
-    SanRequireUpn: NotRequired[bool]
+    RequireCommonName: NotRequired[bool]
+    RequireDirectoryPath: NotRequired[bool]
 
 class TagResourceRequestTypeDef(TypedDict):
     ResourceArn: str
@@ -410,33 +410,33 @@ class VpcInformationTypeDef(TypedDict):
     IpAddressType: NotRequired[IpAddressTypeType]
 
 class AccessControlEntrySummaryTypeDef(TypedDict):
-    AccessRights: NotRequired[AccessRightsTypeDef]
-    CreatedAt: NotRequired[datetime]
     GroupDisplayName: NotRequired[str]
     GroupSecurityIdentifier: NotRequired[str]
+    AccessRights: NotRequired[AccessRightsTypeDef]
     TemplateArn: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class AccessControlEntryTypeDef(TypedDict):
-    AccessRights: NotRequired[AccessRightsTypeDef]
-    CreatedAt: NotRequired[datetime]
     GroupDisplayName: NotRequired[str]
     GroupSecurityIdentifier: NotRequired[str]
+    AccessRights: NotRequired[AccessRightsTypeDef]
     TemplateArn: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class CreateTemplateGroupAccessControlEntryRequestTypeDef(TypedDict):
-    AccessRights: AccessRightsTypeDef
-    GroupDisplayName: str
-    GroupSecurityIdentifier: str
     TemplateArn: str
+    GroupSecurityIdentifier: str
+    GroupDisplayName: str
+    AccessRights: AccessRightsTypeDef
     ClientToken: NotRequired[str]
 
 class UpdateTemplateGroupAccessControlEntryRequestTypeDef(TypedDict):
-    GroupSecurityIdentifier: str
     TemplateArn: str
-    AccessRights: NotRequired[AccessRightsTypeDef]
+    GroupSecurityIdentifier: str
     GroupDisplayName: NotRequired[str]
+    AccessRights: NotRequired[AccessRightsTypeDef]
 
 class ApplicationPoliciesOutputTypeDef(TypedDict):
     Policies: list[ApplicationPolicyTypeDef]
@@ -447,30 +447,30 @@ class ApplicationPoliciesTypeDef(TypedDict):
     Critical: NotRequired[bool]
 
 class CertificateValidityTypeDef(TypedDict):
-    RenewalPeriod: ValidityPeriodTypeDef
     ValidityPeriod: ValidityPeriodTypeDef
+    RenewalPeriod: ValidityPeriodTypeDef
 
 class ConnectorSummaryTypeDef(TypedDict):
     Arn: NotRequired[str]
     CertificateAuthorityArn: NotRequired[str]
     CertificateEnrollmentPolicyServerEndpoint: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryId: NotRequired[str]
+    VpcInformation: NotRequired[VpcInformationOutputTypeDef]
     Status: NotRequired[ConnectorStatusType]
     StatusReason: NotRequired[ConnectorStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
-    VpcInformation: NotRequired[VpcInformationOutputTypeDef]
 
 class ConnectorTypeDef(TypedDict):
     Arn: NotRequired[str]
     CertificateAuthorityArn: NotRequired[str]
     CertificateEnrollmentPolicyServerEndpoint: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     DirectoryId: NotRequired[str]
+    VpcInformation: NotRequired[VpcInformationOutputTypeDef]
     Status: NotRequired[ConnectorStatusType]
     StatusReason: NotRequired[ConnectorStatusReasonType]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
-    VpcInformation: NotRequired[VpcInformationOutputTypeDef]
 
 class CreateConnectorResponseTypeDef(TypedDict):
     ConnectorArn: str
@@ -509,8 +509,8 @@ class KeyUsageTypeDef(TypedDict):
     Critical: NotRequired[bool]
 
 class KeyUsagePropertyTypeDef(TypedDict):
-    PropertyFlags: NotRequired[KeyUsagePropertyFlagsTypeDef]
     PropertyType: NotRequired[Literal["ALL"]]
+    PropertyFlags: NotRequired[KeyUsagePropertyFlagsTypeDef]
 
 class ListConnectorsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -580,103 +580,103 @@ class ExtensionsV4TypeDef(TypedDict):
     ApplicationPolicies: NotRequired[ApplicationPoliciesTypeDef]
 
 class PrivateKeyAttributesV3OutputTypeDef(TypedDict):
-    Algorithm: PrivateKeyAlgorithmType
+    MinimalKeyLength: int
     KeySpec: KeySpecType
     KeyUsageProperty: KeyUsagePropertyTypeDef
-    MinimalKeyLength: int
+    Algorithm: PrivateKeyAlgorithmType
     CryptoProviders: NotRequired[list[str]]
 
 class PrivateKeyAttributesV3TypeDef(TypedDict):
-    Algorithm: PrivateKeyAlgorithmType
+    MinimalKeyLength: int
     KeySpec: KeySpecType
     KeyUsageProperty: KeyUsagePropertyTypeDef
-    MinimalKeyLength: int
+    Algorithm: PrivateKeyAlgorithmType
     CryptoProviders: NotRequired[Sequence[str]]
 
 class PrivateKeyAttributesV4OutputTypeDef(TypedDict):
-    KeySpec: KeySpecType
     MinimalKeyLength: int
-    Algorithm: NotRequired[PrivateKeyAlgorithmType]
+    KeySpec: KeySpecType
     CryptoProviders: NotRequired[list[str]]
     KeyUsageProperty: NotRequired[KeyUsagePropertyTypeDef]
+    Algorithm: NotRequired[PrivateKeyAlgorithmType]
 
 class PrivateKeyAttributesV4TypeDef(TypedDict):
-    KeySpec: KeySpecType
     MinimalKeyLength: int
-    Algorithm: NotRequired[PrivateKeyAlgorithmType]
+    KeySpec: KeySpecType
     CryptoProviders: NotRequired[Sequence[str]]
     KeyUsageProperty: NotRequired[KeyUsagePropertyTypeDef]
+    Algorithm: NotRequired[PrivateKeyAlgorithmType]
 
 class CreateConnectorRequestTypeDef(TypedDict):
-    CertificateAuthorityArn: str
     DirectoryId: str
+    CertificateAuthorityArn: str
     VpcInformation: VpcInformationUnionTypeDef
     ClientToken: NotRequired[str]
     Tags: NotRequired[Mapping[str, str]]
 
 class TemplateV2OutputTypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV2TypeDef
-    Extensions: ExtensionsV2OutputTypeDef
-    GeneralFlags: GeneralFlagsV2TypeDef
     PrivateKeyAttributes: PrivateKeyAttributesV2OutputTypeDef
     PrivateKeyFlags: PrivateKeyFlagsV2TypeDef
+    EnrollmentFlags: EnrollmentFlagsV2TypeDef
     SubjectNameFlags: SubjectNameFlagsV2TypeDef
+    GeneralFlags: GeneralFlagsV2TypeDef
+    Extensions: ExtensionsV2OutputTypeDef
     SupersededTemplates: NotRequired[list[str]]
 
 class TemplateV2TypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV2TypeDef
-    Extensions: ExtensionsV2TypeDef
-    GeneralFlags: GeneralFlagsV2TypeDef
     PrivateKeyAttributes: PrivateKeyAttributesV2TypeDef
     PrivateKeyFlags: PrivateKeyFlagsV2TypeDef
+    EnrollmentFlags: EnrollmentFlagsV2TypeDef
     SubjectNameFlags: SubjectNameFlagsV2TypeDef
+    GeneralFlags: GeneralFlagsV2TypeDef
+    Extensions: ExtensionsV2TypeDef
     SupersededTemplates: NotRequired[Sequence[str]]
 
 class TemplateV3OutputTypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV3TypeDef
-    Extensions: ExtensionsV3OutputTypeDef
-    GeneralFlags: GeneralFlagsV3TypeDef
-    HashAlgorithm: HashAlgorithmType
     PrivateKeyAttributes: PrivateKeyAttributesV3OutputTypeDef
     PrivateKeyFlags: PrivateKeyFlagsV3TypeDef
+    EnrollmentFlags: EnrollmentFlagsV3TypeDef
     SubjectNameFlags: SubjectNameFlagsV3TypeDef
+    GeneralFlags: GeneralFlagsV3TypeDef
+    HashAlgorithm: HashAlgorithmType
+    Extensions: ExtensionsV3OutputTypeDef
     SupersededTemplates: NotRequired[list[str]]
 
 class TemplateV3TypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV3TypeDef
-    Extensions: ExtensionsV3TypeDef
-    GeneralFlags: GeneralFlagsV3TypeDef
-    HashAlgorithm: HashAlgorithmType
     PrivateKeyAttributes: PrivateKeyAttributesV3TypeDef
     PrivateKeyFlags: PrivateKeyFlagsV3TypeDef
+    EnrollmentFlags: EnrollmentFlagsV3TypeDef
     SubjectNameFlags: SubjectNameFlagsV3TypeDef
+    GeneralFlags: GeneralFlagsV3TypeDef
+    HashAlgorithm: HashAlgorithmType
+    Extensions: ExtensionsV3TypeDef
     SupersededTemplates: NotRequired[Sequence[str]]
 
 class TemplateV4OutputTypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV4TypeDef
-    Extensions: ExtensionsV4OutputTypeDef
-    GeneralFlags: GeneralFlagsV4TypeDef
     PrivateKeyAttributes: PrivateKeyAttributesV4OutputTypeDef
     PrivateKeyFlags: PrivateKeyFlagsV4TypeDef
+    EnrollmentFlags: EnrollmentFlagsV4TypeDef
     SubjectNameFlags: SubjectNameFlagsV4TypeDef
-    HashAlgorithm: NotRequired[HashAlgorithmType]
+    GeneralFlags: GeneralFlagsV4TypeDef
+    Extensions: ExtensionsV4OutputTypeDef
     SupersededTemplates: NotRequired[list[str]]
+    HashAlgorithm: NotRequired[HashAlgorithmType]
 
 class TemplateV4TypeDef(TypedDict):
     CertificateValidity: CertificateValidityTypeDef
-    EnrollmentFlags: EnrollmentFlagsV4TypeDef
-    Extensions: ExtensionsV4TypeDef
-    GeneralFlags: GeneralFlagsV4TypeDef
     PrivateKeyAttributes: PrivateKeyAttributesV4TypeDef
     PrivateKeyFlags: PrivateKeyFlagsV4TypeDef
+    EnrollmentFlags: EnrollmentFlagsV4TypeDef
     SubjectNameFlags: SubjectNameFlagsV4TypeDef
-    HashAlgorithm: NotRequired[HashAlgorithmType]
+    GeneralFlags: GeneralFlagsV4TypeDef
+    Extensions: ExtensionsV4TypeDef
     SupersededTemplates: NotRequired[Sequence[str]]
+    HashAlgorithm: NotRequired[HashAlgorithmType]
 
 class TemplateDefinitionOutputTypeDef(TypedDict):
     TemplateV2: NotRequired[TemplateV2OutputTypeDef]
@@ -691,25 +691,25 @@ class TemplateDefinitionTypeDef(TypedDict):
 class TemplateSummaryTypeDef(TypedDict):
     Arn: NotRequired[str]
     ConnectorArn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     Definition: NotRequired[TemplateDefinitionOutputTypeDef]
     Name: NotRequired[str]
     ObjectIdentifier: NotRequired[str]
     PolicySchema: NotRequired[int]
-    Revision: NotRequired[TemplateRevisionTypeDef]
     Status: NotRequired[TemplateStatusType]
+    Revision: NotRequired[TemplateRevisionTypeDef]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 class TemplateTypeDef(TypedDict):
     Arn: NotRequired[str]
     ConnectorArn: NotRequired[str]
-    CreatedAt: NotRequired[datetime]
     Definition: NotRequired[TemplateDefinitionOutputTypeDef]
     Name: NotRequired[str]
     ObjectIdentifier: NotRequired[str]
     PolicySchema: NotRequired[int]
-    Revision: NotRequired[TemplateRevisionTypeDef]
     Status: NotRequired[TemplateStatusType]
+    Revision: NotRequired[TemplateRevisionTypeDef]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
 TemplateDefinitionUnionTypeDef = Union[TemplateDefinitionTypeDef, TemplateDefinitionOutputTypeDef]
@@ -725,8 +725,8 @@ class GetTemplateResponseTypeDef(TypedDict):
 
 class CreateTemplateRequestTypeDef(TypedDict):
     ConnectorArn: str
-    Definition: TemplateDefinitionUnionTypeDef
     Name: str
+    Definition: TemplateDefinitionUnionTypeDef
     ClientToken: NotRequired[str]
     Tags: NotRequired[Mapping[str, str]]
 

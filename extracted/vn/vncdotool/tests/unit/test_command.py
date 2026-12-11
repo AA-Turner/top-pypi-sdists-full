@@ -1,16 +1,26 @@
+import argparse
+import contextlib
+import io
+import logging
 import os
 import socket
 import tempfile
 import unittest
+from struct import pack
 from unittest import mock, skipUnless
 
+from twisted.internet.defer import Deferred
 from twisted.internet.error import ConnectionDone, ConnectionRefusedError, DNSLookupError
+from twisted.internet.task import Clock
 from twisted.python.failure import Failure
 
-from vncdotool import command
-from vncdotool.client import AuthenticationError, ProtocolError
+from vncdotool import command, pixelformat, websocket
+from vncdotool.client import AuthenticationError, ProtocolError, RegionError
+from vncdotool.const import AuthTypes
+from vncdotool.cursor import CursorMode
 from vncdotool.loggingproxy import VNCLoggingServerProxy
 from vncdotool.replay import Capture
+from vncdotool.security import SecurityError
 
 
 class TestBuildCommandList(unittest.TestCase):
@@ -70,6 +80,11 @@ class TestBuildCommandList(unittest.TestCase):
         for key in 'foobar':
             call.assert_any_call(self.client.keyPress, key)
 
+    def test_type_sends_newline_and_tab_as_their_keys(self) -> None:
+        command.build_command_list(self.factory, ['type', 'a\tb\r\n-'])
+        keys = [c.args[1] for c in self.deferred.addCallback.call_args_list]
+        self.assertEqual(keys, ['a', 'tab', 'b', 'enter', 'minus'])
+
     def test_type_missing(self) -> None:
         pass
 
@@ -92,6 +107,60 @@ class TestBuildCommandList(unittest.TestCase):
     def test_expect(self) -> None:
         self.call_build_commands_list('expect foo.png 10')
         self.assertCalled(self.client.expectScreen, 'foo.png', 10)
+
+    def test_expect_without_a_fuzz(self) -> None:
+        self.call_build_commands_list('expect foo.png')
+        self.assertCalled(self.client.expectScreen, 'foo.png', None)
+
+    def test_expect_without_a_fuzz_before_another_command(self) -> None:
+        self.call_build_commands_list('expect foo.png key enter')
+        call = self.factory.deferred.addCallback
+        call.assert_any_call(self.client.expectScreen, 'foo.png', None)
+        call.assert_any_call(self.client.keyPress, 'enter')
+
+    def test_rexpect(self) -> None:
+        self.call_build_commands_list('rexpect foo.png 10 20 30')
+        self.assertCalled(self.client.expectRegion, 'foo.png', 10, 20, 30)
+
+    def test_rexpect_without_a_fuzz(self) -> None:
+        self.call_build_commands_list('rexpect foo.png 10 20')
+        self.assertCalled(self.client.expectRegion, 'foo.png', 10, 20, None)
+
+    def test_expect_rejects_a_fractional_fuzz(self) -> None:
+        with self.assertRaises(command.CommandParseError):
+            self.call_build_commands_list('expect foo.png 0.5')
+
+    def test_expect_rejects_a_fuzz_off_the_scale(self) -> None:
+        for fuzz in ('-1', '256'):
+            with self.subTest(fuzz=fuzz):
+                with self.assertRaises(command.CommandParseError):
+                    self.call_build_commands_list(f'expect foo.png {fuzz}')
+
+    def test_stable(self) -> None:
+        self.call_build_commands_list('stable 1.5 10')
+        self.assertCalled(self.client.stableScreen, 1.5, 10)
+
+    def test_stable_without_a_fuzz(self) -> None:
+        self.call_build_commands_list('stable 1.5')
+        self.assertCalled(self.client.stableScreen, 1.5, None)
+
+    def test_stable_without_a_fuzz_before_another_command(self) -> None:
+        self.call_build_commands_list('stable 1.5 key enter')
+        call = self.factory.deferred.addCallback
+        call.assert_any_call(self.client.stableScreen, 1.5, None)
+        call.assert_any_call(self.client.keyPress, 'enter')
+
+    def test_rstable(self) -> None:
+        self.call_build_commands_list('rstable 1.5 100 200 400 250 10')
+        self.assertCalled(self.client.stableRegion, 1.5, 100, 200, 400, 250, 10)
+
+    def test_rstable_without_a_fuzz(self) -> None:
+        self.call_build_commands_list('rstable 1.5 100 200 400 250')
+        self.assertCalled(self.client.stableRegion, 1.5, 100, 200, 400, 250, None)
+
+    def test_stable_rejects_a_fuzz_off_the_scale(self) -> None:
+        with self.assertRaises(command.CommandParseError):
+            self.call_build_commands_list('stable 1.5 256')
 
     def test_expect_not_png(self) -> None:
         pass
@@ -143,6 +212,18 @@ class TestBuildCommandList(unittest.TestCase):
     def test_drag(self) -> None:
         self.call_build_commands_list('drag 100 200')
         self.assertCalled(self.client.mouseDrag, 100, 200)
+
+    def test_resize(self) -> None:
+        self.call_build_commands_list('resize 800 600')
+        self.assertCalled(self.client.resizeScreen, 800, 600)
+
+    def test_drag_rejects_a_prefix_of_itself(self) -> None:
+        with self.assertRaises(command.CommandParseError):
+            self.call_build_commands_list('dra 100 200')
+
+    def test_drag_rejects_an_infix_of_itself(self) -> None:
+        with self.assertRaises(command.CommandParseError):
+            self.call_build_commands_list('ra 100 200')
 
     def test_insert_delay(self) -> None:
         self.call_build_commands_list('click 1 key a', delay=100)
@@ -277,6 +358,37 @@ class TestParseServer(unittest.TestCase):
         assert host == 'localhost'
         assert port == 5900
 
+    def test_websocket_url_keeps_path_and_query(self) -> None:
+        family, host, port = command.parse_server(
+            "ws://localhost:4444/vnc/c2ec57a?password=selenoid"
+        )
+        assert family == websocket.WEBSOCKET
+        assert host == "ws://localhost:4444/vnc/c2ec57a?password=selenoid"
+        assert port == 4444
+
+    def test_websocket_url_default_port(self) -> None:
+        family, host, port = command.parse_server("ws://example.com/websockify")
+        assert family == websocket.WEBSOCKET
+        assert host == "ws://example.com:80/websockify"
+        assert port == 80
+
+    def test_secure_websocket_url_default_port(self) -> None:
+        family, host, port = command.parse_server("wss://example.com")
+        assert family == websocket.WEBSOCKET
+        assert host == "wss://example.com:443/"
+        assert port == 443
+
+
+class TestFormatAddress(unittest.TestCase):
+
+    def test_host_and_port(self) -> None:
+        assert command.format_address("10.11.12.13", 5900) == "10.11.12.13:5900"
+
+    def test_websocket_url_query_is_hidden(self) -> None:
+        formatted = command.format_address("ws://h:4444/vnc/s?password=secret", 4444)
+        assert "secret" not in formatted
+        assert formatted == "ws://h:4444/vnc/s?<redacted>"
+
 
 class TestVNCDoCLIClient(unittest.TestCase):
 
@@ -284,17 +396,102 @@ class TestVNCDoCLIClient(unittest.TestCase):
         self.client = command.VNCDoCLIClient()
         self.client.factory = mock.Mock()
 
+    @mock.patch('sys.stdin', new_callable=io.StringIO)
+    @mock.patch('vncdotool.command.has_terminal', return_value=True)
     @mock.patch('getpass.getpass')
-    def test_vncRequestPassword_prompt(self, getpass):
-        cli = self.client
-        cli.factory.password = None
-        cli.sendPassword = mock.Mock()
-        cli.vncRequestPassword()
+    def test_vncRequestPassword_prompts_on_the_terminal_whatever_stdin_is(self, getpass, has_terminal, stdin):
+        client = self.client
+        client.factory.password = None
+        client.sendPassword = mock.Mock()
+        client.vncRequestPassword()
 
         password = command.getpass.getpass.return_value
         assert command.getpass.getpass.called
-        assert cli.factory.password == password
-        cli.sendPassword.assert_called_once_with(password)
+        assert client.factory.password == password
+        client.sendPassword.assert_called_once_with(password)
+
+    @mock.patch('vncdotool.command.has_terminal', return_value=False)
+    @mock.patch('getpass.getpass')
+    def test_vncRequestPassword_without_a_terminal_fails_naming_the_options(self, getpass, has_terminal):
+        client = self.client
+        client.transport = mock.Mock()
+        client.factory.password = None
+        client.sendPassword = mock.Mock()
+        client.vncRequestPassword()
+
+        getpass.assert_not_called()
+        client.sendPassword.assert_not_called()
+        client.transport.loseConnection.assert_called_once()
+        (_, reason), _ = client.factory.clientConnectionFailed.call_args
+        assert reason.check(AuthenticationError)
+        assert '-p/--password' in reason.getErrorMessage()
+        assert 'VNCDOTOOL_PASSWORD' in reason.getErrorMessage()
+
+    @mock.patch('vncdotool.command.has_terminal', return_value=False)
+    def test_vncRequestPassword_given_a_password_needs_no_terminal(self, has_terminal):
+        client = self.client
+        client.factory.password = 'sekrit'
+        client.sendPassword = mock.Mock()
+        client.vncRequestPassword()
+
+        client.sendPassword.assert_called_once_with('sekrit')
+        client.factory.clientConnectionFailed.assert_not_called()
+
+    @mock.patch('vncdotool.command.has_terminal', return_value=True)
+    def test_ardRequestCredentials_prompts_on_the_terminal(self, has_terminal):
+        client = self.client
+        client.factory.username = None
+        client.factory.password = None
+        with (
+            mock.patch('builtins.input', return_value='alice') as input_,
+            mock.patch('getpass.getpass', return_value='secret'),
+        ):
+            client.ardRequestCredentials()
+
+        input_.assert_called_once()
+        assert client.factory.username == 'alice'
+        assert client.factory.password == 'secret'
+
+    @mock.patch('vncdotool.command.has_terminal', return_value=False)
+    def test_ardRequestCredentials_without_a_terminal_fails_naming_the_options(self, has_terminal):
+        client = self.client
+        client.transport = mock.Mock()
+        client.factory.username = 'alice'
+        client.factory.password = None
+        with (
+            mock.patch('builtins.input') as input_,
+            mock.patch('getpass.getpass') as getpass_,
+            self.assertRaises(SecurityError),
+        ):
+            client.ardRequestCredentials()
+
+        input_.assert_not_called()
+        getpass_.assert_not_called()
+        (_, reason), _ = client.factory.clientConnectionFailed.call_args
+        assert reason.check(AuthenticationError)
+        for named in ('-u/--username', '-p/--password', 'VNCDOTOOL_USERNAME', 'VNCDOTOOL_PASSWORD'):
+            assert named in reason.getErrorMessage(), named
+
+    @mock.patch('vncdotool.command.has_terminal', return_value=False)
+    def test_ardRequestCredentials_given_both_needs_no_terminal(self, has_terminal):
+        client = self.client
+        client.factory.username = 'alice'
+        client.factory.password = 'secret'
+        client.ardRequestCredentials()
+
+        client.factory.clientConnectionFailed.assert_not_called()
+
+
+class TestHasTerminal(unittest.TestCase):
+
+    @mock.patch('builtins.open', new_callable=mock.mock_open)
+    def test_an_openable_terminal(self, open_) -> None:
+        assert command.has_terminal()
+        open_.assert_called_once_with(command.TERMINAL, 'rb')
+
+    @mock.patch('builtins.open', side_effect=OSError(6, 'Device not configured'))
+    def test_no_controlling_terminal(self, open_) -> None:
+        assert not command.has_terminal()
 
 
 class TestExitStatus(unittest.TestCase):
@@ -314,84 +511,119 @@ class TestExitStatus(unittest.TestCase):
         }
 
 
-class FakeReactor:
-    """Records the exit status instead of stopping the real reactor.
-
-    A bare Mock would report an auto-created attribute for exit_status, which
-    the factory reads as an outcome having already been decided.
-    """
-
-    def __init__(self) -> None:
-        self.exit_status = None
-
-    def callLater(self, delay, fn, *args, **kwargs) -> None:
-        pass
-
-    def stop(self) -> None:
-        pass
-
-
-@mock.patch('vncdotool.command.reactor', new_callable=FakeReactor)
+@mock.patch('vncdotool.command.reactor', new_callable=mock.Mock)
 class TestVNCDoCLIFactory(unittest.TestCase):
 
     def setUp(self) -> None:
         self.factory = command.VNCDoCLIFactory()
+        self.stderr = io.StringIO()
+        patcher = mock.patch('sys.stderr', self.stderr)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_auth_failure(self, reactor) -> None:
         self.factory.clientConnectionFailed(
             None, Failure(AuthenticationError('Authentication failure'))
         )
 
-        assert reactor.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
+        assert self.factory.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
 
     def test_protocol_error(self, reactor) -> None:
         self.factory.clientConnectionFailed(
             None, Failure(ProtocolError('unknown encoding received'))
         )
 
-        assert reactor.exit_status == command.ExitStatus.PROTOCOL_ERROR
+        assert self.factory.exit_status == command.ExitStatus.PROTOCOL_ERROR
 
     def test_connection_refused(self, reactor) -> None:
         self.factory.clientConnectionFailed(None, Failure(ConnectionRefusedError()))
 
-        assert reactor.exit_status == command.ExitStatus.CONNECTION_FAILED
+        assert self.factory.exit_status == command.ExitStatus.CONNECTION_FAILED
 
     def test_dns_lookup_failure(self, reactor) -> None:
         self.factory.clientConnectionFailed(None, Failure(DNSLookupError()))
 
-        assert reactor.exit_status == command.ExitStatus.CONNECTION_FAILED
+        assert self.factory.exit_status == command.ExitStatus.CONNECTION_FAILED
 
     def test_clean_close_before_commands_run(self, reactor) -> None:
         # the server hanging up cleanly is not evidence the commands ran
         self.factory.clientConnectionLost(None, Failure(ConnectionDone()))
 
-        assert reactor.exit_status == command.ExitStatus.CONNECTION_LOST
+        assert self.factory.exit_status == command.ExitStatus.CONNECTION_LOST
 
     def test_command_failure(self, reactor) -> None:
         self.factory.error(Failure(IOError('cannot write capture')))
 
-        assert reactor.exit_status == command.ExitStatus.COMMAND_FAILED
+        assert self.factory.exit_status == command.ExitStatus.COMMAND_FAILED
+
+    def test_region_off_the_screen(self, reactor) -> None:
+        self.factory.error(Failure(RegionError('region (0, 0, 1, 1) is not inside the 0x0 screen')))
+
+        assert self.factory.exit_status == command.ExitStatus.COMMAND_FAILED
 
     def test_timeout(self, reactor) -> None:
         self.factory.error(Failure(command.TimeoutError('TIMEOUT Exceeded (5s)')))
 
-        assert reactor.exit_status == command.ExitStatus.TIMEOUT
+        assert self.factory.exit_status == command.ExitStatus.TIMEOUT
 
     def test_clean_close_after_commands_run_keeps_success(self, reactor) -> None:
         self.factory.done(command.ExitStatus.SUCCESS)
         self.factory.clientConnectionLost(None, Failure(ConnectionDone()))
 
-        assert reactor.exit_status == command.ExitStatus.SUCCESS
+        assert self.factory.exit_status == command.ExitStatus.SUCCESS
+
+    def test_failure_is_reported_as_a_cli_error(self, reactor) -> None:
+        self.factory.clientConnectionFailed(None, Failure(ConnectionRefusedError()))
+
+        self.assertEqual(self.stderr.getvalue().strip(), str(ConnectionRefusedError()))
+
+    def test_failure_traceback_is_a_verbose_diagnostic(self, reactor) -> None:
+        with self.assertLogs(command.log, logging.DEBUG) as logged:
+            self.factory.error(Failure(IOError('cannot write capture')))
+
+        self.assertIn('Traceback', '\n'.join(logged.output))
+        self.assertEqual([r.levelno for r in logged.records], [logging.DEBUG])
 
     def test_first_outcome_wins(self, reactor) -> None:
         self.factory.error(Failure(AuthenticationError('denied')))
         self.factory.done(command.ExitStatus.SUCCESS)
 
-        assert reactor.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
+        assert self.factory.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
+
+
+@mock.patch('vncdotool.command.has_terminal', return_value=False)
+@mock.patch('vncdotool.command.reactor', new_callable=mock.Mock)
+class TestNoTerminalExitStatus(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.client = command.VNCDoCLIClient()
+        self.client.transport = mock.Mock()
+        self.factory = self.client.factory = command.VNCDoCLIFactory()
+        self.stderr = io.StringIO()
+        patcher = mock.patch('sys.stderr', self.stderr)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_vnc_authentication_exits_3(self, reactor, has_terminal) -> None:
+        self.client.dataReceived(b'RFB 003.008\n')
+        self.client.dataReceived(pack('!BB', 1, AuthTypes.VNC_AUTHENTICATION))
+        self.client.dataReceived(bytes(16))
+
+        assert self.factory.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
+        assert 'VNCDOTOOL_PASSWORD' in self.stderr.getvalue()
+
+    def test_apple_remote_desktop_exits_3_not_as_a_protocol_error(self, reactor, has_terminal) -> None:
+        self.client.dataReceived(b'RFB 003.008\n')
+        self.client.dataReceived(pack('!BB', 1, AuthTypes.DIFFIE_HELLMAN))
+        self.client.dataReceived(pack('!HH', 2, 1))
+        self.client.dataReceived(b'\x17\x05')
+
+        assert self.factory.exit_status == command.ExitStatus.AUTHENTICATION_FAILED
+        assert 'VNCDOTOOL_USERNAME' in self.stderr.getvalue()
 
 
 @mock.patch('vncdotool.command.factory_connect')
-@mock.patch('vncdotool.command.reactor', new_callable=FakeReactor)
+@mock.patch('vncdotool.command.reactor', new_callable=mock.Mock)
 class TestBuildTool(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -403,14 +635,13 @@ class TestBuildTool(unittest.TestCase):
             host='127.0.0.1',
             port=5900,
             address_family=socket.AF_INET,
+            timeout=0,
         )
 
     def test_undecided_exit_status_starts_none(self, reactor, connect) -> None:
-        reactor.exit_status = 'left over from an earlier run'
+        factory = command.build_tool(self.options, [])
 
-        command.build_tool(self.options, [])
-
-        assert reactor.exit_status is None
+        assert factory.exit_status is None
 
     def test_completed_commands_close_connection_and_exit_zero(
         self, reactor, connect
@@ -421,14 +652,14 @@ class TestBuildTool(unittest.TestCase):
         factory.deferred.callback(client)
 
         client.transport.loseConnection.assert_called_once_with()
-        assert reactor.exit_status == command.ExitStatus.SUCCESS
+        assert factory.exit_status == command.ExitStatus.SUCCESS
 
     def test_failed_command_exits_command_failed(self, reactor, connect) -> None:
         factory = command.build_tool(self.options, [])
 
         factory.deferred.errback(Failure(IOError('cannot write capture')))
 
-        assert reactor.exit_status == command.ExitStatus.COMMAND_FAILED
+        assert factory.exit_status == command.ExitStatus.COMMAND_FAILED
 
     def test_unparsable_command_exits_usage(self, reactor, connect) -> None:
         with self.assertRaises(SystemExit) as raised:
@@ -436,11 +667,23 @@ class TestBuildTool(unittest.TestCase):
 
         assert raised.exception.code == command.ExitStatus.USAGE
 
+    def test_missing_command_argument_exits_usage(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            command.build_tool(self.options, ['key'])
+
+        assert raised.exception.code == command.ExitStatus.USAGE
+
+    def test_invalid_command_argument_exits_usage(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            command.build_tool(self.options, ['click', 'notabutton'])
+
+        assert raised.exception.code == command.ExitStatus.USAGE
+
 
 @mock.patch('vncdotool.command.factory_connect')
-@mock.patch('vncdotool.command.reactor', new_callable=FakeReactor)
+@mock.patch('vncdotool.command.reactor', new_callable=mock.Mock)
 class TestVncdoArgvParameter(unittest.TestCase):
-    """vncdo(argv) must feed optparse instead of mutating sys.argv, so a
+    """vncdo(argv) must feed the parser instead of mutating sys.argv, so a
     caller like _replay_client can build a synthetic invocation directly."""
 
     def test_argv_parameter_is_what_gets_parsed(self, reactor, connect) -> None:
@@ -449,9 +692,117 @@ class TestVncdoArgvParameter(unittest.TestCase):
 
         assert raised.exception.code == command.ExitStatus.USAGE
 
+    def test_a_leading_option_looking_number_is_a_usage_error(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            command.vncdo(['-10', '20'])
+
+        assert raised.exception.code == command.ExitStatus.USAGE
+
     def test_no_argv_reports_missing_command(self, reactor, connect) -> None:
         with self.assertRaises(SystemExit) as raised:
             command.vncdo([])
+
+        assert raised.exception.code == command.ExitStatus.USAGE
+
+
+@mock.patch('vncdotool.command.factory_connect')
+@mock.patch('vncdotool.command.reactor', new_callable=mock.MagicMock)
+class TestVncdoPixelFormatOption(unittest.TestCase):
+
+    def test_pixel_format_option_sets_factory_pixel_format(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--pixel-format', 'rgb565', 'key', 'a'])
+
+        factory = connect.call_args.args[0]
+        assert factory.pixel_format == pixelformat.PIXEL_FORMATS['rgb565']
+
+
+@mock.patch('vncdotool.command.factory_connect')
+@mock.patch('vncdotool.command.reactor', new_callable=mock.MagicMock)
+class TestVncdoJpegQualityOption(unittest.TestCase):
+
+    def test_a_level_reaches_the_factory(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--encodings', 'tight',
+                           '--jpeg-quality', '9', 'key', 'a'])
+
+        assert connect.call_args.args[0].jpeg_quality == 9
+
+    def test_a_level_without_tight_is_a_usage_error(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            command.vncdo(['-s', '127.0.0.1::5900', '--encodings', 'zrle',
+                           '--jpeg-quality', '9', 'key', 'a'])
+
+        assert raised.exception.code == command.ExitStatus.USAGE
+
+    def test_a_level_needs_no_encodings_flag(self, reactor, connect) -> None:
+        """Tight is on the default list, so --jpeg-quality alone applies."""
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--jpeg-quality', '9', 'key', 'a'])
+
+        assert connect.call_args.args[0].jpeg_quality == 9
+
+    def test_without_the_flag_no_level_is_offered(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', 'key', 'a'])
+
+        assert connect.call_args.args[0].jpeg_quality is None
+
+    def test_a_level_outside_the_ten_is_a_usage_error(self, reactor, connect) -> None:
+        for level in ('-1', '10'):
+            with self.subTest(level=level):
+                with self.assertRaises(SystemExit) as raised:
+                    command.vncdo(['-s', '127.0.0.1::5900', '--jpeg-quality', level, 'key', 'a'])
+
+                assert raised.exception.code == command.ExitStatus.USAGE
+
+
+@mock.patch('vncdotool.command.factory_connect')
+@mock.patch('vncdotool.command.reactor', new_callable=mock.MagicMock)
+class TestVncdoExpectOptions(unittest.TestCase):
+
+    def test_both_reach_the_factory(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--fuzz', '64',
+                           '--blur', '2', 'key', 'a'])
+
+        factory = connect.call_args.args[0]
+        assert factory.fuzz == 64
+        assert factory.blur == 2
+
+    def test_without_the_flags_the_format_decides(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', 'key', 'a'])
+
+        factory = connect.call_args.args[0]
+        assert factory.fuzz is None
+        assert factory.blur == 0
+
+    def test_a_jpeg_quality_blurs_without_being_asked(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--encodings', 'tight',
+                           '--jpeg-quality', '5', 'key', 'a'])
+
+        assert connect.call_args.args[0].blur == command.LOSSY_BLUR
+
+    def test_an_explicit_blur_beats_the_jpeg_default(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit):
+            command.vncdo(['-s', '127.0.0.1::5900', '--encodings', 'tight',
+                           '--jpeg-quality', '5', '--blur', '0', 'key', 'a'])
+
+        assert connect.call_args.args[0].blur == 0
+
+    def test_a_fuzz_off_the_scale_is_a_usage_error(self, reactor, connect) -> None:
+        for fuzz in ('-1', '256'):
+            with self.subTest(fuzz=fuzz):
+                with self.assertRaises(SystemExit) as raised:
+                    command.vncdo(['-s', '127.0.0.1::5900', '--fuzz', fuzz, 'key', 'a'])
+
+                assert raised.exception.code == command.ExitStatus.USAGE
+
+    def test_a_negative_blur_is_a_usage_error(self, reactor, connect) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            command.vncdo(['-s', '127.0.0.1::5900', '--blur', '-1', 'key', 'a'])
 
         assert raised.exception.code == command.ExitStatus.USAGE
 
@@ -535,3 +886,483 @@ class TestReplayClient(unittest.TestCase):
         command._replay_client(self.op, self.options, capture, 'archive.zip', [])
 
         assert not log.warning.called
+
+
+class CLIParsingTestCase(unittest.TestCase):
+    """Base for tests that watch what a parser produced.
+
+    Every entry point ends in sys.exit(), so the helpers swallow SystemExit
+    and report the parse. The reactor is a stand-in throughout: no test here
+    may start one.
+    """
+
+    def patch(self, target, *args, **kwargs):
+        patcher = mock.patch(target, *args, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.patch('vncdotool.command.reactor', new_callable=mock.MagicMock)
+        self.patch('vncdotool.command.setup_logging')
+
+    def assertUsageError(self, call) -> str:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                call()
+        assert raised.exception.code == command.ExitStatus.USAGE, stderr.getvalue()
+        return stderr.getvalue()
+
+
+class TestVncdoArgumentParsing(CLIParsingTestCase):
+    """Where `vncdo` stops reading options and starts reading commands.
+
+    The trailing command list may hold anything a command takes -- negative
+    coordinates, a bare `-`, a word starting with `--` -- so the boundary is
+    part of the CLI contract rather than an accident of the parser.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.build_tool = self.patch('vncdotool.command.build_tool')
+
+    def parse(self, argv):
+        with self.assertRaises(SystemExit):
+            command.vncdo(argv)
+        return self.build_tool.call_args.args
+
+    def usage_error(self, argv) -> str:
+        return self.assertUsageError(lambda: command.vncdo(argv))
+
+    def output_of(self, argv) -> str:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as raised:
+                command.vncdo(argv)
+        assert raised.exception.code == 0
+        return stdout.getvalue()
+
+    def test_commands_reach_build_tool(self) -> None:
+        options, args = self.parse(['key', 'ctrl-c'])
+        assert args == ['key', 'ctrl-c']
+
+    def test_options_before_the_commands_are_parsed(self) -> None:
+        options, args = self.parse(['-v', '-v', '-s', '1.2.3.4', 'key', 'a'])
+        assert options.verbose == 2
+        assert options.server == '1.2.3.4'
+        assert args == ['key', 'a']
+
+    def test_options_after_the_first_command_are_command_arguments(self) -> None:
+        options, args = self.parse(['key', 'a', '-v'])
+        assert args == ['key', 'a', '-v']
+        assert options.verbose == 0
+
+    def test_double_dash_is_dropped_before_the_command_list(self) -> None:
+        options, args = self.parse(['-v', '--', 'key', 'a'])
+        assert args == ['key', 'a']
+
+    def test_double_dash_after_a_command_is_a_command_argument(self) -> None:
+        options, args = self.parse(['key', '--', 'a'])
+        assert args == ['key', '--', 'a']
+
+    def test_negative_coordinates_are_command_arguments(self) -> None:
+        options, args = self.parse(['move', '-10', '20'])
+        assert args == ['move', '-10', '20']
+
+    def test_a_bare_dash_names_stdin(self) -> None:
+        options, args = self.parse(['-'])
+        assert args == ['-']
+
+    def test_password_short_and_long(self) -> None:
+        for argv in (['-p', 'sekrit', 'key', 'a'], ['--password', 'sekrit', 'key', 'a']):
+            self.build_tool.reset_mock()
+            options, args = self.parse(argv)
+            assert options.password == 'sekrit'
+            assert args == ['key', 'a']
+
+    def test_a_password_starting_with_a_dash_needs_the_attached_form(self) -> None:
+        """optparse took `-p -dash`; argparse reads a separate argument that
+        looks like an option as one, so the value has to be attached."""
+        for argv in (['-p-dash', 'key', 'a'], ['--password=-dash', 'key', 'a']):
+            self.build_tool.reset_mock()
+            options, args = self.parse(argv)
+            assert options.password == '-dash', argv
+            assert args == ['key', 'a']
+
+        assert '--password' in self.usage_error(['-p', '-dash', 'key', 'a'])
+
+    def test_a_password_that_is_a_negative_number(self) -> None:
+        options, args = self.parse(['-p', '-123', 'key', 'a'])
+        assert options.password == '-123'
+
+    def test_numeric_options_are_converted(self) -> None:
+        options, args = self.parse(['--delay', '25', '-w', '2.5', '-t', '1.5', 'key', 'a'])
+        assert options.delay == 25
+        assert options.warp == 2.5
+        assert options.timeout == 1.5
+
+    def test_the_delay_default_comes_from_the_environment(self) -> None:
+        with mock.patch.dict(os.environ, {'VNCDOTOOL_DELAY': '25'}):
+            options, args = self.parse(['key', 'a'])
+        assert options.delay == 25
+
+    def test_the_timeout_defaults_to_a_minute(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop('VNCDOTOOL_TIMEOUT', None)
+            options, args = self.parse(['key', 'a'])
+        assert options.timeout == 60
+
+    def test_the_timeout_default_comes_from_the_environment(self) -> None:
+        with mock.patch.dict(os.environ, {'VNCDOTOOL_TIMEOUT': '2.5'}):
+            options, args = self.parse(['key', 'a'])
+        assert options.timeout == 2.5
+
+    def test_a_zero_timeout_is_accepted(self) -> None:
+        options, args = self.parse(['-t', '0', 'key', 'a'])
+        assert options.timeout == 0
+
+    def test_a_negative_timeout_is_a_usage_error(self) -> None:
+        assert '--timeout' in self.usage_error(['-t', '-1', 'key', 'a'])
+
+    def test_credentials_and_server_default_from_the_environment(self) -> None:
+        env = {
+            'VNCDOTOOL_PASSWORD': 'sekrit',
+            'VNCDOTOOL_USERNAME': 'alice',
+            'VNCDOTOOL_SERVER': '1.2.3.4::5901',
+        }
+        with mock.patch.dict(os.environ, env):
+            options, args = self.parse(['key', 'a'])
+        assert options.password == 'sekrit'
+        assert options.username == 'alice'
+        assert options.server == '1.2.3.4::5901'
+
+    def test_options_override_the_environment(self) -> None:
+        env = {
+            'VNCDOTOOL_PASSWORD': 'sekrit',
+            'VNCDOTOOL_USERNAME': 'alice',
+            'VNCDOTOOL_SERVER': '1.2.3.4::5901',
+        }
+        with mock.patch.dict(os.environ, env):
+            options, args = self.parse(['-p', 'other', '-u', 'bob', '-s', '5.6.7.8', 'key', 'a'])
+        assert options.password == 'other'
+        assert options.username == 'bob'
+        assert options.server == '5.6.7.8'
+
+    def test_server_defaults_to_loopback(self) -> None:
+        options, args = self.parse(['key', 'a'])
+        assert options.server == '127.0.0.1'
+
+    def test_flags_default_off(self) -> None:
+        options, args = self.parse(['key', 'a'])
+        assert not options.force_caps
+        assert not options.localcursor
+        assert not options.nocursor
+        assert not options.disable_desktop_resizing
+        assert not options.incremental_refreshes
+
+    def test_no_command_is_a_usage_error(self) -> None:
+        assert 'no command provided' in self.usage_error([])
+
+    def test_unknown_option_is_a_usage_error(self) -> None:
+        assert '--nope' in self.usage_error(['--nope', 'key', 'a'])
+
+    def test_a_non_numeric_delay_is_a_usage_error(self) -> None:
+        assert '--delay' in self.usage_error(['--delay', 'soon', 'key', 'a'])
+
+    def test_an_unknown_pixel_format_is_a_usage_error(self) -> None:
+        assert 'rgb999' in self.usage_error(['--pixel-format', 'rgb999', 'key', 'a'])
+
+    def test_help_lists_the_command_vocabulary(self) -> None:
+        help_text = self.output_of(['--help'])
+        assert 'Common Commands (CMD):' in help_text
+        assert 'key KEY' in help_text
+        assert 'rstable SECONDS X Y W H [FUZZ]' in help_text
+
+    def test_help_expands_every_placeholder(self) -> None:
+        help_text = self.output_of(['--help'])
+        assert '[options] CMD CMDARGS|-|filename' in help_text
+        for unexpanded in ('%prog', '%default', '%(prog)s', '%(default)s'):
+            assert unexpanded not in help_text, unexpanded
+
+    def test_version_is_reported(self) -> None:
+        from vncdotool import __version__
+        assert __version__ in self.output_of(['--version'])
+
+
+class TestVnclogArgumentParsing(CLIParsingTestCase):
+    """`vnclog`'s option checks, including the ones that turn a ValueError
+    from check_capture_target into a usage error."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.build_proxy = self.patch('vncdotool.command.build_proxy')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def parse(self, argv):
+        self.patch('sys.argv', ['vnclog'] + argv)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                command.vnclog()
+        return self.build_proxy.call_args.args[0]
+
+    def usage_error(self, argv) -> str:
+        self.patch('sys.argv', ['vnclog'] + argv)
+        return self.assertUsageError(command.vnclog)
+
+    def test_output_and_options_reach_the_proxy(self) -> None:
+        options = self.parse(['--listen', '5910', '-s', '1.2.3.4', '-'])
+        assert options.listen == 5910
+        assert options.host == '1.2.3.4'
+
+    def test_missing_output_is_a_usage_error(self) -> None:
+        assert 'incorrect number of arguments' in self.usage_error([])
+
+    def test_a_second_output_is_a_usage_error(self) -> None:
+        assert 'incorrect number of arguments' in self.usage_error(['one.vdo', 'two.vdo'])
+
+    def test_capture_raw_target_must_end_in_zip(self) -> None:
+        target = os.path.join(self.tmp, 'capture.tar')
+        assert 'must end in .zip' in self.usage_error(['--capture-raw', target])
+
+    def test_capture_raw_target_directory_must_exist(self) -> None:
+        target = os.path.join(self.tmp, 'nowhere', 'capture.zip')
+        assert 'does not exist' in self.usage_error(['--capture-raw', target])
+
+    def test_capture_raw_takes_no_output(self) -> None:
+        target = os.path.join(self.tmp, 'capture.zip')
+        assert 'OUTPUT is implied' in self.usage_error(['--capture-raw', target, 'out.vdo'])
+
+    def test_one_shot_and_file_per_client_conflict(self) -> None:
+        assert '--file-per-client' in self.usage_error(['--one-shot', '--file-per-client', 'out'])
+
+    def test_capture_raw_unsafe_alone_is_a_usage_error(self) -> None:
+        assert '--capture-raw-unsafe' in self.usage_error(['--capture-raw-unsafe', 'out.vdo'])
+
+    def test_a_non_numeric_listen_port_is_a_usage_error(self) -> None:
+        assert '--listen' in self.usage_error(['--listen', 'soon', 'out.vdo'])
+
+
+class TestVncdoReplayArgumentParsing(CLIParsingTestCase):
+    """`vncdo-replay` reads options on either side of the archive, but the
+    command list has to run straight on from it: the functional suite starts
+    it as `--server ARCHIVE --listen PORT --forever`, and docs/capture.md
+    drives it as `ARCHIVE CMD ARGS...`."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.capture = Capture(s2c=b'', session_vdo=b'key a\n', meta=None)
+        self.patch('vncdotool.replay.load_capture', return_value=self.capture)
+        self.factory = self.patch('vncdotool.replay.ReplayFactory')
+        self.replay_client = self.patch('vncdotool.command._replay_client')
+
+    def run_replay(self, argv) -> None:
+        self.patch('sys.argv', ['vncdo-replay'] + argv)
+        command.vncdo_replay()
+
+    def usage_error(self, argv) -> str:
+        self.patch('sys.argv', ['vncdo-replay'] + argv)
+        return self.assertUsageError(command.vncdo_replay)
+
+    def test_server_options_follow_the_archive(self) -> None:
+        self.run_replay(['--server', 'capture.zip', '--listen', '5999', '--forever'])
+        options = self.factory.call_args.kwargs
+        assert options['forever'] is True
+        assert command.reactor.listenTCP.call_args.args[0] == 5999
+
+    def test_commands_follow_the_archive(self) -> None:
+        self.run_replay(['-s', '127.0.0.1::5999', 'capture.zip', 'capture', 'out.png'])
+        archive, extra = self.replay_client.call_args.args[3:]
+        assert archive == 'capture.zip'
+        assert extra == ['capture', 'out.png']
+
+    def test_an_option_between_the_archive_and_the_commands_is_a_usage_error(self) -> None:
+        """optparse read the commands past the option; argparse matches one
+        contiguous run of positionals, so the commands go unmatched."""
+        assert 'unrecognized arguments: capture out.png' in self.usage_error(
+            ['capture.zip', '-v', 'capture', 'out.png']
+        )
+
+    def test_no_archive_is_a_usage_error(self) -> None:
+        assert 'no capture archive' in self.usage_error([])
+
+    def test_server_mode_refuses_commands(self) -> None:
+        assert 'takes no commands' in self.usage_error(['--server', 'capture.zip', 'key', 'a'])
+
+
+class TestResolveCursorMode(unittest.TestCase):
+    """--cursor and the two flags it replaced, which stay accepted."""
+
+    def resolve(self, cursor=None, localcursor=False, nocursor=False):
+        options = argparse.Namespace(
+            cursor=cursor, localcursor=localcursor, nocursor=nocursor
+        )
+        return command.resolve_cursor_mode(argparse.ArgumentParser(), options)
+
+    def usage_error(self, **kwargs) -> str:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit):
+                self.resolve(**kwargs)
+        return stderr.getvalue()
+
+    def test_the_default_omits_the_pointer(self) -> None:
+        assert self.resolve() is CursorMode.OMIT
+
+    def test_each_mode_survives(self) -> None:
+        for mode in CursorMode:
+            assert self.resolve(cursor=mode) is mode
+
+    def test_localcursor_still_means_local(self) -> None:
+        assert self.resolve(localcursor=True) is CursorMode.LOCAL
+
+    def test_nocursor_still_means_none(self) -> None:
+        assert self.resolve(nocursor=True) is CursorMode.OMIT
+
+    def test_an_alias_agreeing_with_cursor_is_accepted(self) -> None:
+        assert self.resolve(cursor=CursorMode.LOCAL, localcursor=True) is CursorMode.LOCAL
+
+    def test_the_two_aliases_cannot_both_be_given(self) -> None:
+        assert 'contradict' in self.usage_error(localcursor=True, nocursor=True)
+
+    def test_an_alias_contradicting_cursor_is_a_usage_error(self) -> None:
+        error = self.usage_error(cursor=CursorMode.SERVER, localcursor=True)
+        assert '--cursor server contradicts --localcursor' in error
+
+    def test_an_alias_contradicting_explicit_cursor_none_is_a_usage_error(self) -> None:
+        """--cursor none looks like the default (OMIT) but was still typed --
+        an alias disagreeing with it must error like any other contradiction,
+        not be mistaken for --cursor never having been given at all.
+        """
+        error = self.usage_error(cursor=CursorMode.OMIT, localcursor=True)
+        assert '--cursor none contradicts --localcursor' in error
+
+
+class ClockReactor(Clock):
+    def stop(self) -> None:
+        pass
+
+
+class TestPerWaitTimeout(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.reactor = ClockReactor()
+        patcher = mock.patch('vncdotool.command.reactor', self.reactor)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.stderr = io.StringIO()
+        redirect = contextlib.redirect_stderr(self.stderr)
+        redirect.__enter__()
+        self.addCleanup(redirect.__exit__, None, None, None)
+        self.factory = command.VNCDoCLIFactory()
+        self.client = mock.Mock()
+        self.waits: list[Deferred] = []
+
+    def pending(self, *args) -> Deferred:
+        d: Deferred = Deferred()
+        self.waits.append(d)
+        return d
+
+    def build(self, args, timeout=60) -> None:
+        with mock.patch.object(command.VNCDoCLIClient, 'expectScreen', self.pending), \
+                mock.patch.object(command.VNCDoCLIClient, 'stableScreen', self.pending), \
+                mock.patch.object(command.VNCDoCLIClient, 'resizeScreen', self.pending), \
+                mock.patch.object(command.VNCDoCLIClient, 'captureScreen', self.pending), \
+                mock.patch.object(command.VNCDoCLIClient, 'pause', self.pending):
+            command.build_command_list(self.factory, args, timeout=timeout)
+        self.factory.deferred.callback(self.client)
+
+    def test_a_wait_that_never_finishes_exits_timeout_naming_the_step(self) -> None:
+        self.build(['expect', 'login.png'])
+
+        self.reactor.advance(60)
+
+        assert self.factory.exit_status == command.ExitStatus.TIMEOUT
+        assert 'expect login.png: no match within 60s' in self.stderr.getvalue()
+
+    def assertTimesOut(self, args, step, after=60) -> None:
+        self.build(args)
+        self.reactor.advance(after)
+        assert self.factory.exit_status == command.ExitStatus.TIMEOUT
+        assert f'{step} within {after}s' in self.stderr.getvalue()
+
+    def test_a_stable_that_never_settles_times_out_past_its_window(self) -> None:
+        self.assertTimesOut(['stable', '90'], 'stable 90: screen never settled', after=150)
+
+    def test_a_stable_window_longer_than_the_timeout_is_waited_out(self) -> None:
+        self.build(['stable', '90'])
+
+        self.reactor.advance(149)
+
+        assert self.factory.exit_status is None
+
+    def test_a_resize_never_answered_times_out(self) -> None:
+        self.assertTimesOut(['resize', '800', '600'], 'resize 800 600: no answer')
+
+    def test_a_capture_never_updated_times_out(self) -> None:
+        self.assertTimesOut(['capture', 'shot.png'], 'capture shot.png: no screen update')
+
+    def test_waits_that_each_finish_in_time_never_add_up_to_a_timeout(self) -> None:
+        self.build(['expect', 'a.png', 'expect', 'b.png'])
+
+        self.reactor.advance(40)
+        self.waits[0].callback(self.client)
+        self.reactor.advance(40)
+        self.waits[1].callback(self.client)
+        self.reactor.advance(60)
+
+        assert self.factory.exit_status is None
+        assert not self.reactor.getDelayedCalls()
+
+    def test_a_pause_is_not_bounded(self) -> None:
+        self.build(['pause', '120'])
+
+        self.reactor.advance(121)
+
+        assert self.factory.exit_status is None
+
+    def test_a_zero_timeout_bounds_nothing(self) -> None:
+        self.build(['expect', 'login.png'], timeout=0)
+
+        self.reactor.advance(3600)
+
+        assert self.factory.exit_status is None
+
+
+@mock.patch('vncdotool.command.factory_connect')
+class TestHandshakeTimeout(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.reactor = ClockReactor()
+        patcher = mock.patch('vncdotool.command.reactor', self.reactor)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.options = mock.Mock(
+            verbose=False,
+            delay=None,
+            warp=1.0,
+            incremental_refreshes=0,
+            host='10.0.0.5',
+            port=5900,
+            address_family=socket.AF_INET,
+            timeout=60,
+        )
+
+    def test_a_server_that_never_finishes_the_handshake_exits_timeout(self, connect) -> None:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            factory = command.build_tool(self.options, ['key', 'a'])
+            self.reactor.advance(60)
+
+        assert factory.exit_status == command.ExitStatus.TIMEOUT
+        assert 'connect to 10.0.0.5:5900: no handshake within 60s' in stderr.getvalue()
+
+    def test_connecting_in_time_disarms_the_handshake_bound(self, connect) -> None:
+        factory = command.build_tool(self.options, [])
+
+        self.reactor.advance(59)
+        factory.deferred.callback(mock.Mock())
+
+        assert not [c for c in self.reactor.getDelayedCalls() if c.func != self.reactor.stop]

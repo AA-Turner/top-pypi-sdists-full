@@ -1,9 +1,11 @@
+use crate::column_types::models::ColumnType;
 use crate::files_source::constants::LOADER_COLUMNS;
 use crate::files_source::main::constant_columns::constant_columns;
 use crate::files_source::main::path_template::path_template;
 use crate::files_source::main::text_charset::text_charset;
 use crate::files_source::models::{
     AfterLoad, Compression, CsvQuote, FilePattern, FilesOrder, OnEmpty, RecordShape, SourceFormat,
+    UnmatchedPaths,
 };
 use crate::http_source::main::http_connection_problems::http_connection_problems;
 use crate::http_source::models::ConnectionLimits;
@@ -25,6 +27,7 @@ use crate::sheets_source::main::a1_range::a1_range;
 use crate::store_paths::main::resolve_location::resolve_location;
 use crate::store_paths::models::{Location, StoreKind};
 use crate::table_options::main::option_problems::option_problems;
+use sqlload_auth::auth::models::Secret;
 
 /// Problems with names one section uses to refer to another, and with how each table's options combine.
 pub(crate) fn reference_problems(project: &ProjectConfig) -> Vec<String> {
@@ -57,6 +60,7 @@ pub(crate) fn reference_problems(project: &ProjectConfig) -> Vec<String> {
                 "[connections.{name}] profile is empty; omit it to use AWS_PROFILE, else default"
             ));
         }
+        problems.extend(s3_key_problems(name, connection));
         if let ConnectionConfig::Http {
             auth,
             rate_limit,
@@ -92,6 +96,48 @@ pub(crate) fn reference_problems(project: &ProjectConfig) -> Vec<String> {
     }
     problems.extend(option_problems(project));
     problems
+}
+
+/// Why an `s3` connection's own keys cannot sign in: none may be empty (an unset variable's leftover); `access_key_id` and `secret_access_key` go together, `session_token` goes with them, and they replace `profile` rather than join it.
+fn s3_key_problems(name: &str, connection: &ConnectionConfig) -> Vec<String> {
+    let ConnectionConfig::S3 {
+        profile,
+        access_key_id,
+        secret_access_key,
+        session_token,
+        ..
+    } = connection
+    else {
+        return Vec::new();
+    };
+    let paired = access_key_id.is_some() && secret_access_key.is_some();
+    let place = format!("[connections.{name}]");
+    let empty = [
+        ("access_key_id", access_key_id.as_deref()),
+        (
+            "secret_access_key",
+            secret_access_key.as_ref().map(Secret::expose),
+        ),
+        ("session_token", session_token.as_ref().map(Secret::expose)),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_some_and(str::is_empty))
+    .map(|(key, _)| format!("{place} {key} is empty; check the variable it reads"));
+    [
+        (access_key_id.is_some() != secret_access_key.is_some()).then(|| format!(
+            "{place} access_key_id and secret_access_key go together: set both to sign in with them, or neither to use the environment's keys, a profile or the instance role"
+        )),
+        (session_token.is_some() && !paired).then(|| format!(
+            "{place} session_token goes with access_key_id and secret_access_key"
+        )),
+        (paired && profile.is_some()).then(|| format!(
+            "{place} sets both its own keys and profile; keep one"
+        )),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(empty)
+    .collect()
 }
 
 /// Why an `odbc` connection cannot connect: it needs exactly one of `connection_string` and `dsn`; `user` and `password` go with `dsn`; and `dsn` and `user` are written unbraced, as driver managers read them, so they cannot hold `;`, `{` or `}`.
@@ -446,13 +492,14 @@ fn files_only_problems(place: &str, source: &SourceConfig) -> Vec<String> {
         || !source.partition_columns.is_empty()
         || source.path_columns.is_some()
         || source.unmatched_paths.is_some()
+        || source.relative_path_column.is_some()
         || source.copy_to_internal_stage
         || source.after_load != AfterLoad::Keep
         || source.order != FilesOrder::default()
         || source.on_empty != OnEmpty::default()
     {
         problems.push(format!(
-            "{place} path, partition_columns, path_columns, unmatched_paths, copy_to_internal_stage, after_load, order and on_empty are for kind = \"files\""
+            "{place} path, partition_columns, path_columns, unmatched_paths, relative_path_column, copy_to_internal_stage, after_load, order and on_empty are for kind = \"files\""
         ));
     }
     if source.format != SourceFormat::Parquet
@@ -666,7 +713,7 @@ fn sheets_problems(place: &str, source: &SourceConfig) -> Vec<String> {
     problems
 }
 
-/// A files source's `path_columns` and `constant_columns` that do not parse, and a column any two of them and `partition_columns` both fill.
+/// A files source's `path_columns` and `constant_columns` that do not parse, a `relative_path_column` named like SQLLoad's own columns, and a column any two of them and `partition_columns` both fill.
 fn path_value_problems(place: &str, source: &SourceConfig) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
     let mut names: Vec<(String, &str)> = source
@@ -683,13 +730,24 @@ fn path_value_problems(place: &str, source: &SourceConfig) -> Vec<String> {
             "{place} unmatched_paths is for path_columns, which is not set"
         )),
         None => {}
-        Some(Ok(template)) => names.extend(
-            template
-                .captures
-                .into_iter()
-                .map(|(name, _)| (name, "path_columns")),
-        ),
+        Some(Ok(template)) => {
+            problems.extend(null_cursor_problem(place, source, &template.captures));
+            names.extend(
+                template
+                    .captures
+                    .into_iter()
+                    .map(|(name, _)| (name, "path_columns")),
+            );
+        }
         Some(Err(problem)) => problems.push(format!("{place} {problem}")),
+    }
+    if let Some(name) = &source.relative_path_column {
+        if name.to_ascii_lowercase().starts_with(SQLLOAD_PREFIX) {
+            problems.push(format!(
+                "{place} relative_path_column {name}: names starting with {SQLLOAD_PREFIX} are SQLLoad's own"
+            ));
+        }
+        names.push((name.clone(), "relative_path_column"));
     }
     if let Some(record) = &source.files_encoding().record {
         names.push((record.clone(), "record_column"));
@@ -709,6 +767,31 @@ fn path_value_problems(place: &str, source: &SourceConfig) -> Vec<String> {
         problems.extend(clashes(place, &named, filled));
     }
     problems
+}
+
+/// With `unmatched_paths = "null"`, a cursor on a captured column: a file whose path doesn't match would have no cursor value to place it in a window.
+fn null_cursor_problem(
+    place: &str,
+    source: &SourceConfig,
+    captures: &[(String, ColumnType)],
+) -> Option<String> {
+    if source.unmatched_paths != Some(UnmatchedPaths::Null) {
+        return None;
+    }
+    let cursor = sheet_settings(source)
+        .filter_map(|settings| settings.cursor_column.as_ref())
+        .flatten()
+        .find(|column| is_captured(column, captures))?;
+    Some(format!(
+        "{place} cursor_column {cursor} is captured by path_columns, so unmatched_paths = \"null\" would leave a file without a cursor value; use \"skip\" or \"fail\""
+    ))
+}
+
+/// Whether `column` is one of `captures`, ignoring case.
+fn is_captured(column: &str, captures: &[(String, ColumnType)]) -> bool {
+    captures
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(column))
 }
 
 /// A problem for each of `names` from `from` on that an earlier one also fills, ignoring case.

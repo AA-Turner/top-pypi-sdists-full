@@ -189,6 +189,16 @@ workspace_connection_execution:
   org_id: wildcard
   ws_id: wildcard
   env: wildcard
+folder_connection:
+  # One connection in a folder (Default = `null`). Workspace-wide checks stay on workspace_connection*.
+  # r: env=*. w, d: sandbox AND live (settings are shared). execute, credentials: per env.
+  org_id: wildcard
+  ws_id: wildcard
+  flow_folder_id: wildcard
+  env: wildcard
+  additional_actions:
+    - execute
+    - credentials
 workspace_trigger:
   # read: can view the workspace's Triggers and their trigger events
   # write: can create and change Triggers, including their signing keys and schedules

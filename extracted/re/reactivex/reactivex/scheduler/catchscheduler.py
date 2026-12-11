@@ -2,6 +2,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TypeVar, cast
 
+from typing_extensions import override
+
 from reactivex import abc, typing
 from reactivex.abc.scheduler import SchedulerBase
 from reactivex.disposable import Disposable, SingleAssignmentDisposable
@@ -33,6 +35,7 @@ class CatchScheduler(PeriodicScheduler):
         self._recursive_wrapper: CatchScheduler | None = None
 
     @property
+    @override
     def now(self) -> datetime:
         """Represents a notion of time for this scheduler. Tasks being
         scheduled on a scheduler will adhere to the time denoted by this
@@ -103,6 +106,7 @@ class CatchScheduler(PeriodicScheduler):
         action = self._wrap(action)
         return self._scheduler.schedule_absolute(duetime, action, state=state)
 
+    @override
     def schedule_periodic(
         self,
         period: typing.RelativeTime,
@@ -123,7 +127,7 @@ class CatchScheduler(PeriodicScheduler):
             recurring action (best effort).
         """
 
-        schedule_periodic = getattr(self._scheduler, "schedule_periodic")
+        schedule_periodic = getattr(self._scheduler, "schedule_periodic")  # noqa: B009
         if not callable(schedule_periodic):
             raise NotImplementedError
 
@@ -168,11 +172,15 @@ class CatchScheduler(PeriodicScheduler):
         return wrapped_action
 
     def _get_recursive_wrapper(self, scheduler: SchedulerBase) -> "CatchScheduler":
-        if self._recursive_wrapper is None or self._recursive_original != scheduler:
-            self._recursive_original = scheduler
-            wrapper = self._clone(scheduler)
-            wrapper._recursive_original = scheduler
-            wrapper._recursive_wrapper = wrapper
-            self._recursive_wrapper = wrapper
+        if (
+            self._recursive_wrapper is not None
+            and self._recursive_original == scheduler
+        ):
+            return self._recursive_wrapper
 
-        return self._recursive_wrapper
+        self._recursive_original = scheduler
+        wrapper = self._clone(scheduler)
+        wrapper._recursive_original = scheduler
+        wrapper._recursive_wrapper = wrapper
+        self._recursive_wrapper = wrapper
+        return wrapper

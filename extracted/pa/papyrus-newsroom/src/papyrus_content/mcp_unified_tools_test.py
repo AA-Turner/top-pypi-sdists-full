@@ -115,6 +115,8 @@ def test_each_verb_calls_the_same_handler_with_the_same_arguments_through_the_to
     tool = "papyrus" if verb.access == "read" else "papyrus_write"
     answer = run(unified, tool, command=verb.examples[0], **({"body": "Story text"} if verb.body else {}))
     run_command(PRINCIPAL, verb, arguments, staff=direct)
+    answer = {key: value for key, value in answer.items() if key != "hints"}   # hints are advice beside the result
+    answer["result"].pop("receipt", None)   # a guidance read adds its receipt (hints/receipts.py)
     assert answer == {"ok": True, "result": {"handled": verb.command.handler}}
     assert unified.calls == direct.calls == [(verb.command.handler, arguments)]
 
@@ -219,7 +221,7 @@ def test_system_read_is_forbidden_for_an_editor_and_names_the_admin_group():
 
 def test_system_read_runs_for_an_admin_on_papyrus_only():
     staff = Recorder()
-    assert run(staff, "papyrus", command="system deployments status --limit 3") == {"ok": True, "result": {"handled": "system_deployments_status"}}
+    assert run(staff, "papyrus", command="system deployments show --limit 3") == {"ok": True, "result": {"handled": "system_deployments_status"}}
     assert staff.calls == [("system_deployments_status", {"limit": 3})]
     refused = run(staff, "papyrus_write", command="system config show")
     assert refused["error"]["code"] == "wrong_tool" and refused["error"]["message"] == "papyrus system config show reads. Run it with papyrus."
@@ -234,7 +236,7 @@ def test_system_group_is_hidden_from_an_editors_help():
     admin = Recorder()
     assert "  system " in run(admin, "papyrus", command="help")["result"]["text"]
     text = run(admin, "papyrus", command="system --help")["result"]["text"]
-    assert "deployments status" in text and "pages rerender" not in text   # the operator commands are never offered over the tools
+    assert "deployments show" in text and "pages rerender" not in text   # the operator commands are never offered over the tools
 
 
 def test_operator_verbs_are_cli_only():
@@ -253,7 +255,7 @@ def test_hosted_unavailable_verbs_are_unavailable():
     assert run(staff, "papyrus_write", command="images generate --use cover --brief x")["error"]["code"] == "unavailable"
     assert run(staff, "papyrus", command="figures render ./folder")["error"]["code"] == "unavailable"
     text = run(staff, "papyrus", command="images --help")["result"]["text"]
-    assert "show-candidate" in text and "generate" not in text and "apply" not in text
+    assert "candidates" in text and "generate" not in text and "apply" in text
     assert "check" in run(staff, "papyrus", command="figures --help")["result"]["text"]
     assert "check-files" not in run(staff, "papyrus", command="guidelines --help")["result"]["text"]
     assert staff.calls == []
@@ -277,15 +279,15 @@ def test_a_staff_call_to_a_removed_named_tool_is_forbidden_and_names_the_two_too
         call_tool(PRINCIPAL, "stories_show", {"lineageId": "s1"}, staff=Recorder())
 
 
-def test_meta_carries_the_runnable_card_commands_for_stories_show_and_references_show_only():
-    from .mcp_tools import CARD_COMMANDS
+def test_meta_names_the_view_and_carries_the_runnable_view_commands_for_the_verbs_that_name_one():
+    from .mcp_tools import VIEW_COMMAND_WORDS
 
     staff = Recorder()
-    for command in ("stories show s1", "references show r1"):
+    for command, view in (("stories show s1", "story"), ("references show r1", "reference"), ("today", "queue"), ("reviews list --subject-type story --subject-id s1", "queue")):
         meta = {}
-        assert call_tool(PRINCIPAL, "papyrus", {"command": command}, staff=staff, meta=meta)["ok"] is True
-        assert meta == {"papyrus": {"availableCommands": list(CARD_COMMANDS)}}
-    for command in ("stories list-evidence s1", "stories list-versions s1", "help"):
+        assert call_tool(PRINCIPAL, "papyrus", {"command": command}, staff=staff, meta=meta)["ok"] is True, command
+        assert meta == {"papyrus": {"view": view, "availableCommands": list(VIEW_COMMAND_WORDS)}}, command
+    for command in ("stories evidence list s1", "stories versions list s1", "help"):
         meta = {}
         call_tool(PRINCIPAL, "papyrus", {"command": command}, staff=staff, meta=meta)
         assert meta == {}, command
@@ -296,11 +298,11 @@ def test_meta_carries_the_runnable_card_commands_for_stories_show_and_references
 
 def test_the_card_commands_list_only_what_the_site_runs():
     staff = Recorder()
-    staff.available_commands = frozenset(staff.available_commands - {"references approve", "reviews answer", "stories list-evidence"})
+    staff.available_commands = frozenset(staff.available_commands - {"references approve", "reviews answer", "stories evidence list"})
     meta = {}
     call_tool(PRINCIPAL, "papyrus", {"command": "stories show s1"}, staff=staff, meta=meta)
     offered = meta["papyrus"]["availableCommands"]
-    assert "references approve" not in offered and "reviews answer" not in offered and "stories list-evidence" not in offered
+    assert "references approve" not in offered and "reviews answer" not in offered and "stories evidence list" not in offered
     assert {"stories show", "references reject", "stories set-rating"} <= set(offered)
 
 
@@ -327,7 +329,8 @@ def test_the_write_tools_description_names_only_verbs_that_exist_and_write():
     assert all(BY_PATH[tuple(words.split())].access == "write" for words in examples)
 
 
-def test_a_card_command_is_a_verb_marked_card():
-    from .mcp_tools import CARD_COMMANDS
+def test_a_verb_that_names_a_view_names_one_the_registry_serves():
+    from .mcp_tools import VIEW_COMMANDS, VIEW_VERBS
 
-    assert CARD_COMMANDS == tuple(verb.words for verb in GRAMMAR if verb.card) and len(CARD_COMMANDS) == 11
+    assert {" ".join(path): view for path, view in VIEW_VERBS.items()} == {"stories show": "story", "references show": "reference", "today": "queue", "reviews list": "queue"}
+    assert set(VIEW_VERBS.values()) == set(VIEW_COMMANDS)

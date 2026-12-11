@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: turbo-attn
-Version: 0.102.1
+Version: 0.103.0
 Summary: Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression.
 Author-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
 Maintainer-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>

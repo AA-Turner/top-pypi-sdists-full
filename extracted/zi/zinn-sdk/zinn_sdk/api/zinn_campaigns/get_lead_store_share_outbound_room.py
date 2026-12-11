@@ -86,9 +86,11 @@ def sync_detailed(
 
      Signed exactly like `/v1/leadstore/share/outbound/status` (no body). Per pool, on today's UTC day:
     the healthy house boxes, their summed prospect limit (the warm-up ramp, the spam-rate gate and the
-    pool target, as the sender reads them), the mail they sent today, `room` (limit less sent, never
-    below 0, and 0 while the pool is paused) and the project's rows still `queued`. Read-only; the
-    caller paces its pushes with it.
+    pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
+    never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
+    midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
+    less `backlog_today`, never below 0: the NEW rows the pool can still send today) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -127,9 +129,11 @@ def sync(
 
      Signed exactly like `/v1/leadstore/share/outbound/status` (no body). Per pool, on today's UTC day:
     the healthy house boxes, their summed prospect limit (the warm-up ramp, the spam-rate gate and the
-    pool target, as the sender reads them), the mail they sent today, `room` (limit less sent, never
-    below 0, and 0 while the pool is paused) and the project's rows still `queued`. Read-only; the
-    caller paces its pushes with it.
+    pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
+    never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
+    midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
+    less `backlog_today`, never below 0: the NEW rows the pool can still send today) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -163,9 +167,11 @@ async def asyncio_detailed(
 
      Signed exactly like `/v1/leadstore/share/outbound/status` (no body). Per pool, on today's UTC day:
     the healthy house boxes, their summed prospect limit (the warm-up ramp, the spam-rate gate and the
-    pool target, as the sender reads them), the mail they sent today, `room` (limit less sent, never
-    below 0, and 0 while the pool is paused) and the project's rows still `queued`. Read-only; the
-    caller paces its pushes with it.
+    pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
+    never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
+    midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
+    less `backlog_today`, never below 0: the NEW rows the pool can still send today) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -202,9 +208,11 @@ async def asyncio(
 
      Signed exactly like `/v1/leadstore/share/outbound/status` (no body). Per pool, on today's UTC day:
     the healthy house boxes, their summed prospect limit (the warm-up ramp, the spam-rate gate and the
-    pool target, as the sender reads them), the mail they sent today, `room` (limit less sent, never
-    below 0, and 0 while the pool is paused) and the project's rows still `queued`. Read-only; the
-    caller paces its pushes with it.
+    pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
+    never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
+    midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
+    less `backlog_today`, never below 0: the NEW rows the pool can still send today) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):

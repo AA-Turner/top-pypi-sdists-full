@@ -11,6 +11,12 @@ api_key_sandbox/org_id,ws_id:
     - w:workspace_sandbox_job_trigger/org_id,ws_id
     - w:workspace_test_job_trigger/org_id,ws_id
     - w:workspace_connection_secret/org_id,ws_id
+    # secrets and tenants in both envs, no config edit
+    - credentials:folder_connection/org_id,ws_id,*,{env=sandbox}
+    - credentials:folder_connection/org_id,ws_id,*,{env=live}
+    # Use in both envs, as today
+    - execute:folder_connection/org_id,ws_id,*,{env=sandbox}
+    - execute:folder_connection/org_id,ws_id,*,{env=live}
     - r+w:workspace_file/org_id,ws_id,{env=sandbox}
     - r+w:workspace_review_case/org_id,ws_id,{env=sandbox}
     - r+w:workspace_case/org_id,ws_id
@@ -28,6 +34,12 @@ api_key_production/org_id,ws_id:
     - r+w+d:workspace_connection_tenant/org_id,ws_id
     - w:workspace_live_job_trigger/org_id,ws_id
     - w:workspace_connection_secret/org_id,ws_id
+    # secrets and tenants in both envs, no config edit
+    - credentials:folder_connection/org_id,ws_id,*,{env=sandbox}
+    - credentials:folder_connection/org_id,ws_id,*,{env=live}
+    # Use in both envs, as today
+    - execute:folder_connection/org_id,ws_id,*,{env=sandbox}
+    - execute:folder_connection/org_id,ws_id,*,{env=live}
     - r+w:workspace_case/org_id,ws_id
     - r+w:workspace_case_queue/org_id,ws_id
     - api_key_wizard/org_id,ws_id

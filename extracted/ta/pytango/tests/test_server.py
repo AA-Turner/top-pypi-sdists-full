@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 import asyncio
 import inspect
+import io
 import multiprocessing
 import os
 import re
@@ -47,8 +48,19 @@ from tango import (
     LatestDeviceImpl,
     LockerLanguage,
 )
+from tango.asyncio_executor import AsyncioExecutor
 from tango.pyutil import parse_args
-from tango.server import BaseDevice, Device, __to_callback, attribute, class_property, command, device_property
+from tango.server import (
+    BaseDevice,
+    Device,
+    __to_callback,
+    attribute,
+    class_property,
+    command,
+    device_property,
+    run,
+    server_run,
+)
 from tango.test_utils import (
     DEVICE_SERVER_ARGUMENTS,
     BadEnumDuplicates,
@@ -1412,10 +1424,14 @@ def test_deprecation_warning_for_standard_methods_in_asyncio_device(method):
 
         exec(async_code.replace(f"async def {method}", f"def {method}"))
 
-    with pytest.warns(DeprecationWarning, match=method), DeviceTestContext(TestDevice) as proxy:
+    # the executor warns about the sync call too, so collect everything and
+    # look for the message the server emits at init time
+    with pytest.warns(DeprecationWarning) as record, DeviceTestContext(TestDevice) as proxy:
         _ = proxy.state()
         _ = proxy.status()
         _ = proxy.attr
+
+    assert any(f"{method} is sync" in str(warning.message) for warning in record)
 
 
 @pytest.mark.skip(
@@ -2029,3 +2045,61 @@ def test_polling_configuration():
         assert not proxy.is_attribute_polled("attr")
         proxy.stop_poll_command("cmd")
         assert not proxy.is_command_polled("cmd")
+
+
+@pytest.mark.parametrize("run_function", [run, server_run])
+def test_run_reports_errors_to_err_stream(run_function):
+    err_stream = io.StringIO()
+
+    # an empty class list fails before any Util is created
+    run_function([], err_stream=err_stream)
+
+    assert "No device classes specified" in err_stream.getvalue()
+
+
+def test_tango_class_name_declared_in_class_body_is_kept():
+    class RenamedDevice(Device):
+        TangoClassName = "CustomTangoClass"
+
+    class ChildDevice(RenamedDevice):
+        pass
+
+    class DefaultDevice(Device):
+        pass
+
+    assert RenamedDevice.TangoClassName == "CustomTangoClass"
+    # the declaration applies to that class only, a subclass gets its own name
+    assert ChildDevice.TangoClassName == "ChildDevice"
+    assert DefaultDevice.TangoClassName == "DefaultDevice"
+
+
+def test_command_signature_shows_devvoid_defaults():
+    parameters = inspect.signature(command).parameters
+
+    assert repr(parameters["dtype_in"].default) == "DevVoid"
+    assert repr(parameters["dtype_out"].default) == "DevVoid"
+
+
+def test_standard_device_method_async_helpers_are_distinct(monkeypatch):
+    # In asyncio mode the standard methods inherited from BaseDevice are
+    # delegated through a coroutine helper named after the method.
+    helpers = {}
+    original_execute = AsyncioExecutor.execute
+
+    def execute(self, fn, *args, **kwargs):
+        if inspect.iscoroutinefunction(fn) and fn.__qualname__.startswith("BaseDevice."):
+            helpers.setdefault(fn.__qualname__, set()).add(id(fn))
+        return original_execute(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncioExecutor, "execute", execute)
+
+    class TestDevice(Device):
+        green_mode = GreenMode.Asyncio
+
+    with DeviceTestContext(TestDevice) as proxy:
+        proxy.state()
+        proxy.status()
+
+    assert {"BaseDevice.init_device", "BaseDevice.dev_state", "BaseDevice.dev_status"} <= helpers.keys()
+    helper_ids = [helper_id for ids in helpers.values() for helper_id in ids]
+    assert len(set(helper_ids)) == len(helper_ids), "a helper object is shared between standard methods"

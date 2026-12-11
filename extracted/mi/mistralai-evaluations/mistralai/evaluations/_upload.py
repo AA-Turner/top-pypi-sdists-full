@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -34,6 +36,11 @@ from mistralai.evaluations.utils import serialize_for_json
 logger = structlog.get_logger(__name__)
 
 DEFAULT_UPLOAD_BATCH_SIZE = 10
+# A finished record waits at most this long before it is uploaded, even when its batch is not full,
+# so a run of slow records shows progress in AI Studio. Fast runs fill their batch first and never
+# reach it, which caps the extra uploads (each one re-reads the run's scores server-side) to one per
+# this delay, per slow run.
+UPLOAD_MAX_WAIT_SECONDS = 30.0
 OUTPUT_RECORD_CONFLICT_ERROR_CODE = "EVALUATION_RUN_OUTPUT_RECORD_CONFLICT"
 RETRY_CONFLICT_ERROR_CODE = "EVALUATION_RUN_RETRY_CONFLICT"
 MAX_UPLOAD_BATCH_SIZE = 500  # Server-side limit on BulkCreateOutputRecordsRequest
@@ -210,6 +217,12 @@ class _StreamingUploader:
     the batch was already written. Batch writes are atomic and a batch is re-sent
     as-is, so that conflict on a re-send after an unknown outcome (timeout, lost
     response) proves the earlier send committed the whole batch.
+
+    A record also leaves once it has waited ``max_wait`` seconds, even when its
+    batch is not full: a background timer uploads every pending record then. An
+    error it hits is kept like any other and raised from the next callback or from
+    `flush_remaining`. `flush_remaining` lets an upload in flight finish before
+    stopping the timer; `aclose` stops it at once, for a run that ends on an error.
     """
 
     def __init__(
@@ -223,6 +236,7 @@ class _StreamingUploader:
         conflict_error_code: str = OUTPUT_RECORD_CONFLICT_ERROR_CODE,
         log_event: str = "Uploaded output records batch",
         redaction: Redaction | None = None,
+        max_wait: float = UPLOAD_MAX_WAIT_SECONDS,
     ) -> None:
         self._endpoints = endpoints
         self._run_id = run_id
@@ -238,17 +252,33 @@ class _StreamingUploader:
         self._upload_lock = asyncio.Lock()
         self._fatal_error: Exception | None = None
         self._max_failed_attempts = _upload_max_failed_attempts()
+        self._max_wait = max_wait
+        # When each pending record was queued (monotonic clock), by record index.
+        self._queued_at: dict[int, float] = {}
+        self._timer: asyncio.Task[None] | None = None
+        self._closed = False
+        self._wake = asyncio.Event()
+        # Set when the timer hit the fatal error: no callback has raised it yet.
+        self._fatal_error_unreported = False
+        # When the last upload failed transiently (monotonic clock).
+        self._last_failure_at = 0.0
         self.uploaded_record_count = 0
 
     def callback(self) -> OnRecordComplete:
         async def _on_record_complete(index: int, record: EvaluationRunRecord) -> None:
             if self._fatal_error is not None:
+                if self._fatal_error_unreported:
+                    # The timer hit it: this callback is the first chance to stop the run.
+                    self._fatal_error_unreported = False
+                    raise self._fatal_error
                 # The run is already failing with that error; raising it again from a
                 # concurrent sibling would only duplicate it in the task group.
                 return
             if self._redaction is not None:
                 record = await redacted_record(record, self._redaction)
             self._pending.append((index, record))
+            self._queued_at[index] = time.monotonic()
+            self._start_timer()
             if len(self._pending) < self._batch_size:
                 return
             if self._upload_lock.locked():
@@ -260,6 +290,7 @@ class _StreamingUploader:
         return _on_record_complete
 
     async def flush_remaining(self) -> None:
+        await self._stop_timer()
         if self._fatal_error is not None:
             raise self._fatal_error
         async with self._upload_lock:
@@ -269,20 +300,79 @@ class _StreamingUploader:
                 await self._send_final(self._retry_batches[0])
                 self._retry_batches.pop(0)
 
-    async def _upload_ready_batches(self) -> None:
+    async def aclose(self) -> None:
+        """Stop the timer at once, without uploading. For a run that ends on an error or is cancelled."""
+        self._closed = True
+        self._wake.set()
+        timer, self._timer = self._timer, None
+        if timer is None or timer.done():
+            return
+        timer.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await timer
+
+    async def _stop_timer(self) -> None:
+        """Stop the timer, letting an upload it has in flight finish."""
+        self._closed = True
+        self._wake.set()
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            await timer
+
+    def _start_timer(self) -> None:
+        if self._closed or (self._timer is not None and not self._timer.done()):
+            return
+        self._timer = asyncio.create_task(self._upload_stale_records())
+
+    async def _upload_stale_records(self) -> None:
+        """Upload every pending record once the oldest one has waited ``max_wait`` seconds.
+
+        Runs while records are pending or a failed batch waits for its retry. After
+        a failed upload it waits ``max_wait`` again before the next attempt.
+        """
+        while (self._pending or self._retry_batches) and not self._closed and self._fatal_error is None:
+            # A failed batch, and the records behind it, wait ``max_wait`` after the failure.
+            due_at = self._last_failure_at + self._max_wait
+            if self._pending:
+                due_at = max(due_at, self._queued_at[self._pending[0][0]] + self._max_wait)
+            wait = due_at - time.monotonic()
+            if wait > 0:
+                await self._sleep(wait)
+                continue
+            async with self._upload_lock:
+                if self._closed:
+                    return
+                try:
+                    await self._upload_ready_batches(include_partial=True)
+                except Exception:
+                    # `_try_send` logged it and kept it as the fatal error.
+                    self._fatal_error_unreported = True
+                    return
+
+    async def _sleep(self, seconds: float) -> None:
+        """Sleep, or return early once the uploader closes."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._wake.wait(), seconds)
+
+    async def _upload_ready_batches(self, *, include_partial: bool = False) -> None:
         """Retry failed batches oldest first, then upload new full batches.
 
-        Called when a full batch is queued. A failing batch is attempted once per
-        call and does not hold back the new batches. A new batch that fails stops
-        the loop and is retried on the next call.
+        Called when a full batch is queued, or by the timer with ``include_partial``
+        to also upload the last, partial batch. A failing batch is attempted once
+        per call and does not hold back the new batches. A new batch that fails
+        stops the loop and is retried on the next call. Timer failures do not count
+        toward the failed-attempts limit: the timer retries every ``max_wait``, so
+        counting them would abort a slow run after a short network outage.
         """
+        count_failure = not include_partial
         for batch in list(self._retry_batches):
-            if not await self._try_send(batch):
+            if not await self._try_send(batch, count_failure=count_failure):
                 break
             self._retry_batches.pop(0)
-        while len(self._pending) >= self._batch_size:
+        min_pending = 1 if include_partial else self._batch_size
+        while len(self._pending) >= min_pending:
             batch = self._form_batch()
-            if not await self._try_send(batch):
+            if not await self._try_send(batch, count_failure=count_failure):
                 self._retry_batches.append(batch)
                 return
 
@@ -303,16 +393,19 @@ class _StreamingUploader:
             batch_bytes += record_bytes
         batch = _PendingBatch(entries=self._pending[:count])
         self._pending = self._pending[count:]
+        for index, _ in batch.entries:
+            self._queued_at.pop(index, None)
         return batch
 
     def _record_request_bytes(self, index: int, record: EvaluationRunRecord) -> int:
         (request,) = build_output_record_requests([record], [self._record_ids[index]], self._evaluator_name_to_id)
         return len(request.model_dump_json().encode())
 
-    async def _try_send(self, batch: _PendingBatch) -> bool:
+    async def _try_send(self, batch: _PendingBatch, *, count_failure: bool = True) -> bool:
         """Upload one batch. Returns False if it failed transiently (the caller keeps it for a retry).
 
-        Raises on a permanent rejection, or once the batch has failed too many times.
+        Raises on a permanent rejection, or once the batch has failed too many times
+        (only failures with ``count_failure`` count).
         """
         try:
             await self._send(batch)
@@ -327,7 +420,9 @@ class _StreamingUploader:
                 )
                 self._fatal_error = error
                 raise
-            batch.failed_attempts += 1
+            self._last_failure_at = time.monotonic()
+            if count_failure:
+                batch.failed_attempts += 1
             # An unknown outcome may already be committed: only the final flush's re-send can decide it.
             if not batch.outcome_unknown and batch.failed_attempts >= self._max_failed_attempts:
                 logger.error(

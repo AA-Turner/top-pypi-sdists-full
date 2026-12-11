@@ -1,17 +1,12 @@
-from __future__ import absolute_import, print_function, division
-
-
-import itertools
 import collections
+import itertools
 import operator
-from petl.compat import next, text_type
 
-
-from petl.errors import ArgumentError
 from petl.comparison import Comparable, comparable_itemgetter
-from petl.util.base import Table, rowgetter, values, itervalues, \
-    data, asindices
+from petl.compat import text_type
+from petl.errors import ArgumentError
 from petl.transform.sorts import sort
+from petl.util.base import Table, asindices, data, itervalues, rowgetter, values
 
 
 def melt(table, key=None, variables=None, variablefield='variable',
@@ -304,7 +299,7 @@ class RecastView(Table):
         self.valuefield = valuefield
         self.samplesize = samplesize
         if reducers is None:
-            self.reducers = dict()
+            self.reducers = {}
         else:
             self.reducers = reducers
         self.missing = missing
@@ -316,7 +311,7 @@ class RecastView(Table):
                           self.missing, self._cache)
 
 
-class _RecastSource(object):
+class _RecastSource:
 
     def __init__(self, source):
         self.source = source
@@ -546,7 +541,8 @@ def itertranspose(source):
 def _transpose_columns(source, hdr):
     its = [iter(source) for _ in hdr]
     for i in range(len(hdr)):
-        yield tuple(row[i] for row in its[i])
+        # a short row lacks its trailing cells; read them as None
+        yield tuple(row[i] if i < len(row) else None for row in its[i])
 
 
 def pivot(table, f1, f2, f3, aggfun, missing=None,
@@ -652,6 +648,9 @@ def iterpivot(source, f1, f2, f3, aggfun, missing):
     f1i = flds.index(f1)
     f2i = flds.index(f2)
     f3i = flds.index(f3)
+    # a short row lacks its trailing cells; read them as None, as the first
+    # pass and the sort do
+    it = (tuple(row) + (None,) * (len(hdr) - len(row)) for row in it)
     for v1, v1rows in itertools.groupby(it, key=operator.itemgetter(f1i)):
         outrow = [v1] + [missing] * len(f2vals)
         # Comparable can order distinct categories as ties (e.g., Enum
@@ -784,7 +783,7 @@ class UnflattenView(Table):
         yield outhdr
 
         # generate data rows
-        row = list()
+        row = []
         for v in inpt:
             row.append(v)
             if len(row) == len(outhdr):

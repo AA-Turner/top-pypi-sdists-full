@@ -46,7 +46,7 @@ DeviceProxy.__doc__ = """
         else:
             :class:`concurrent.futures.Future`
     :throws: :obj:`~tango.DevFailed` if wait is True and there is an error creating the device. \n
-             :obj:`concurrent.futures.TimeoutError` if wait is False, timeout is not None
+             :obj:`concurrent.futures.TimeoutError` if wait is True, timeout is not None
                                                     and the time to create the device has expired.
 
     .. versionadded:: 8.1.0
@@ -82,7 +82,7 @@ AttributeProxy.__doc__ = """
         else:
             :class:`concurrent.futures.Future`
     :throws: :obj:`~tango.DevFailed` if wait is True  and there is an error creating the attribute. \n
-             :obj:`concurrent.futures.TimeoutError` if wait is False, timeout is not None
+             :obj:`concurrent.futures.TimeoutError` if wait is True, timeout is not None
                                                     and the time to create the attribute has expired.
 
     .. versionadded:: 8.1.0

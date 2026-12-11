@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: niquests
-Version: 3.21.3
+Version: 3.21.5
 Summary: Niquests is a simple, yet elegant, HTTP library. It is a drop-in replacement for Requests, which is under feature freeze.
 Project-URL: Changelog, https://github.com/jawah/niquests/blob/main/HISTORY.md
 Project-URL: Documentation, https://niquests.readthedocs.io
@@ -44,7 +44,7 @@ Requires-Dist: wassima<3,>=1.0.1; sys_platform != 'emscripten'
 Provides-Extra: brotli
 Requires-Dist: urllib3-future[brotli]; extra == 'brotli'
 Provides-Extra: full
-Requires-Dist: orjson<4,>=3; extra == 'full'
+Requires-Dist: meteorjson<4,>=3; extra == 'full'
 Requires-Dist: urllib3-future[brotli,rtls,socks,ws,zstd]; extra == 'full'
 Provides-Extra: http3
 Requires-Dist: urllib3-future[qh3]; extra == 'http3'
@@ -55,7 +55,7 @@ Requires-Dist: urllib3-future[rtls]; extra == 'rtls'
 Provides-Extra: socks
 Requires-Dist: urllib3-future[socks]; extra == 'socks'
 Provides-Extra: speedups
-Requires-Dist: orjson<4,>=3; extra == 'speedups'
+Requires-Dist: meteorjson<4,>=3; extra == 'speedups'
 Requires-Dist: urllib3-future[brotli,zstd]; extra == 'speedups'
 Provides-Extra: utls
 Requires-Dist: urllib3-future[utls]; extra == 'utls'

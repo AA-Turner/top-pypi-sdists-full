@@ -12,6 +12,9 @@ classifiers = [
 ]
 dynamic = ["version"]
 
+[project.optional-dependencies]
+dev = ["pytest"]
+
 [tool.maturin]
 features = ["pyo3/extension-module"]
 manifest-path = "pyo3/Cargo.toml"

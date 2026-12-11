@@ -53,6 +53,8 @@ flink_runtimes.for_each((runtime) => {
 integ.IntegTest(app, "ApplicationTest",
     test_cases=[stack]
 )
+
+app.synth()
 ```
 
 The `code` property can use `fromAsset` as shown above to reference a local jar

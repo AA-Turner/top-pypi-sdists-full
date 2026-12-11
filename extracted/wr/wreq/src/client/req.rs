@@ -1,11 +1,15 @@
 use std::{
+    future::Future,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    pin::{Pin, pin},
     time::Duration,
 };
 
+use derive_deftly::Deftly;
 use futures_util::TryFutureExt;
 use http::header::COOKIE;
-use pyo3::{PyResult, exceptions::asyncio::CancelledError, prelude::*, pybacked::PyBackedStr};
+use pyo3::{PyResult, exceptions::asyncio::CancelledError, pybacked::PyBackedStr};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     client::{
@@ -25,9 +29,41 @@ use crate::{
 };
 
 /// The parameters for a request.
-#[derive(Default)]
+#[derive(Default, Deftly)]
+#[derive_deftly(ExtractOptions)]
+#[deftly(deny_unknown)]
 #[non_exhaustive]
 pub struct Request {
+    /// The JSON body to use for the request.
+    json: Option<Json>,
+
+    /// The form parameters to use for the request.
+    form: Option<Form>,
+
+    /// The query parameters to use for the request.
+    query: Option<Query>,
+
+    /// The headers to use for the request.
+    headers: Option<HeaderMap>,
+
+    /// The timeout to use for the request.
+    timeout: Option<Duration>,
+
+    /// The read timeout to use for the request.
+    read_timeout: Option<Duration>,
+
+    /// The cookies to use for the request.
+    cookies: Option<Cookies>,
+
+    /// The authentication to use for the request.
+    auth: Option<PyBackedStr>,
+
+    /// The bearer authentication to use for the request.
+    bearer_auth: Option<PyBackedStr>,
+
+    /// The basic authentication to use for the request.
+    basic_auth: Option<(PyBackedStr, Option<PyBackedStr>)>,
+
     /// The Emulation settings for the request.
     emulation: Option<EmulationLike>,
 
@@ -43,26 +79,14 @@ pub struct Request {
     /// Bind to an interface by `SO_BINDTODEVICE`.
     interface: Option<String>,
 
-    /// The timeout to use for the request.
-    timeout: Option<Duration>,
-
-    /// The read timeout to use for the request.
-    read_timeout: Option<Duration>,
-
     /// The HTTP version to use for the request.
     version: Option<Version>,
-
-    /// The headers to use for the request.
-    headers: Option<HeaderMap>,
 
     /// The original headers to use for the request.
     orig_headers: Option<OrigHeaderMap>,
 
     /// The option enables default headers.
     default_headers: Option<bool>,
-
-    /// The cookies to use for the request.
-    cookies: Option<Cookies>,
 
     /// The redirect policy to use for the request.
     redirect: Option<redirect::Policy>,
@@ -82,33 +106,19 @@ pub struct Request {
     /// Sets zstd as an accepted encoding.
     zstd: Option<bool>,
 
-    /// The authentication to use for the request.
-    auth: Option<PyBackedStr>,
-
-    /// The bearer authentication to use for the request.
-    bearer_auth: Option<PyBackedStr>,
-
-    /// The basic authentication to use for the request.
-    basic_auth: Option<(PyBackedStr, Option<PyBackedStr>)>,
-
-    /// The query parameters to use for the request.
-    query: Option<Query>,
-
-    /// The form parameters to use for the request.
-    form: Option<Form>,
-
-    /// The JSON body to use for the request.
-    json: Option<Json>,
+    /// The body to use for the request.
+    #[deftly(extract_last)]
+    body: Option<Body>,
 
     /// The multipart form to use for the request.
+    #[deftly(extract_last)]
     multipart: Option<Multipart>,
-
-    /// The body to use for the request.
-    body: Option<Body>,
 }
 
 /// The parameters for a WebSocket request.
-#[derive(Default)]
+#[derive(Default, Deftly)]
+#[derive_deftly(ExtractOptions)]
+#[deftly(deny_unknown)]
 #[non_exhaustive]
 pub struct WebSocketRequest {
     /// The Emulation settings for the request.
@@ -126,6 +136,9 @@ pub struct WebSocketRequest {
     /// Bind to an interface by `SO_BINDTODEVICE`.
     interface: Option<String>,
 
+    /// The HTTP version to use for the request.
+    version: Option<Version>,
+
     /// The headers to use for the request.
     headers: Option<HeaderMap>,
 
@@ -140,9 +153,6 @@ pub struct WebSocketRequest {
 
     /// The protocols to use for the request.
     protocols: Option<Vec<String>>,
-
-    /// The HTTP version to use for the request.
-    version: Option<Version>,
 
     /// The authentication to use for the request.
     auth: Option<PyBackedStr>,
@@ -179,81 +189,6 @@ pub struct WebSocketRequest {
     accept_unmasked_frames: Option<bool>,
 }
 
-// ===== impl Request =====
-
-impl FromPyObject<'_, '_> for Request {
-    type Error = PyErr;
-
-    fn extract(ob: Borrowed<PyAny>) -> PyResult<Request> {
-        let mut request = Self::default();
-        extract_option!(ob, request, emulation);
-        extract_option!(ob, request, proxy);
-        extract_option!(ob, request, local_address);
-        extract_option!(ob, request, local_addresses);
-        extract_option!(ob, request, interface);
-
-        extract_option!(ob, request, timeout);
-        extract_option!(ob, request, read_timeout);
-
-        extract_option!(ob, request, version);
-        extract_option!(ob, request, headers);
-        extract_option!(ob, request, orig_headers);
-        extract_option!(ob, request, default_headers);
-        extract_option!(ob, request, cookies);
-        extract_option!(ob, request, redirect);
-        extract_option!(ob, request, cookie_provider);
-        extract_option!(ob, request, auth);
-        extract_option!(ob, request, bearer_auth);
-        extract_option!(ob, request, basic_auth);
-        extract_option!(ob, request, query);
-        extract_option!(ob, request, form);
-        extract_option!(ob, request, json);
-        extract_option!(ob, request, body);
-        extract_option!(ob, request, multipart);
-
-        extract_option!(ob, request, gzip);
-        extract_option!(ob, request, brotli);
-        extract_option!(ob, request, deflate);
-        extract_option!(ob, request, zstd);
-
-        Ok(request)
-    }
-}
-
-// ===== impl WebSocketRequest =====
-
-impl FromPyObject<'_, '_> for WebSocketRequest {
-    type Error = PyErr;
-
-    fn extract(ob: Borrowed<PyAny>) -> PyResult<Self> {
-        let mut params = Self::default();
-        extract_option!(ob, params, emulation);
-        extract_option!(ob, params, proxy);
-        extract_option!(ob, params, local_address);
-        extract_option!(ob, params, local_addresses);
-        extract_option!(ob, params, interface);
-
-        extract_option!(ob, params, version);
-        extract_option!(ob, params, headers);
-        extract_option!(ob, params, orig_headers);
-        extract_option!(ob, params, default_headers);
-        extract_option!(ob, params, cookies);
-        extract_option!(ob, params, protocols);
-        extract_option!(ob, params, auth);
-        extract_option!(ob, params, bearer_auth);
-        extract_option!(ob, params, basic_auth);
-        extract_option!(ob, params, query);
-
-        extract_option!(ob, params, read_buffer_size);
-        extract_option!(ob, params, write_buffer_size);
-        extract_option!(ob, params, max_write_buffer_size);
-        extract_option!(ob, params, max_message_size);
-        extract_option!(ob, params, max_frame_size);
-        extract_option!(ob, params, accept_unmasked_frames);
-        Ok(params)
-    }
-}
-
 /// Build and send a request with `client`, failing with `CancelledError` once the client is
 /// closed. Callers run it on the client's runtime.
 pub async fn execute_request<U>(
@@ -265,7 +200,7 @@ pub async fn execute_request<U>(
 where
     U: AsRef<str>,
 {
-    let future = async {
+    let future = pin!(async {
         // Create the request builder.
         let mut builder = client.inner.request(method.into_ffi(), url.as_ref());
 
@@ -366,12 +301,9 @@ where
             // Body options.
             apply_option!(set_if_some_ref, builder, request.form, form);
             apply_option!(set_if_some_ref, builder, request.json, json);
-            apply_option!(
-                set_if_some,
-                builder,
-                request.multipart.and_then(|form| form.form),
-                multipart
-            );
+            if let Some(multipart) = request.multipart {
+                builder = builder.multipart(multipart.into_form().await?);
+            }
             apply_option!(
                 set_if_some_map_try,
                 builder,
@@ -395,13 +327,9 @@ where
             .map(|response| Response::new(response, client.runtime.clone()))
             .map_err(Error::Library)
             .map_err(Into::into)
-    };
+    });
 
-    tokio::select! {
-        biased;
-        _ = client.cancel.cancelled() => Err(CancelledError::new_err("Operation was cancelled: client has been closed")),
-        result = future => result,
-    }
+    until_closed(&client.cancel, future).await
 }
 
 /// Like [`execute_request`], opening a WebSocket.
@@ -413,7 +341,7 @@ pub async fn execute_websocket_request<U>(
 where
     U: AsRef<str>,
 {
-    let future = async {
+    let future = pin!(async {
         // Create the WebSocket builder.
         let mut builder = client.inner.websocket(url.as_ref());
 
@@ -533,11 +461,20 @@ where
             .await
             .map_err(Error::Library)
             .map_err(Into::into)
-    };
+    });
 
+    until_closed(&client.cancel, future).await
+}
+
+/// Run `future` unless the client is closed first; a closed client never polls it. Taking
+/// it pinned keeps the request future stored once, in the caller.
+async fn until_closed<T>(
+    cancel: &CancellationToken,
+    future: Pin<&mut impl Future<Output = PyResult<T>>>,
+) -> PyResult<T> {
     tokio::select! {
         biased;
-        _ = client.cancel.cancelled() => Err(CancelledError::new_err("Operation was cancelled: client has been closed")),
+        _ = cancel.cancelled() => Err(CancelledError::new_err("Operation was cancelled: client has been closed")),
         result = future => result,
     }
 }

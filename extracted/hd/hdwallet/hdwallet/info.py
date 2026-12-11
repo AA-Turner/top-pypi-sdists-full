@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
 from typing import List
 
 __name__: str = "hdwallet"
-__version__: str = "v3.6.1"
+__version__: str = "v3.7.0"
 __license__: str = "MIT"
 __author__: str = "Meheret Tesfaye Batu"
 __email__: str = "meherett.batu@gmail.com"
-__documentation__: str = "https://hdwallet.readthedocs.com"
+__documentation__: str = "https://hdwallet.readthedocs.io"
 __description__: str = "Python-based library implementing a Hierarchical Deterministic (HD) Wallet generator for 200+ cryptocurrencies."
 __url__: str = "https://hdwallet.io"
 __source__: str = "https://github.com/hdwallet-io/python-hdwallet"

@@ -12,7 +12,7 @@ requires = [
     #      redistributors can do this by installing the numpy version they like
     #      and disabling build isolation.
     #   3. The <3 upper bound is to pre-empt problems with the next major release.
-    "numpy>=2.0.0rc1,<3",
+    "numpy>=2.0,<3",
 
     "pybind11-stubgen",
     "ruff",
@@ -28,10 +28,10 @@ changelog = "https://gitlab.com/tango-controls/pytango/-/releases"
 
 [project]
 name = "pytango"
-version = "10.3.2"
+version = "10.3.3"
 description = "Python bindings for the cppTango library; part of the Tango Distributed Control System toolkit"
 readme = "README.rst"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     {'name' = "Coutinho"}]
 maintainers = [
@@ -50,7 +50,6 @@ classifiers = [
         "Operating System :: Unix",
         "Programming Language :: C",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
@@ -79,7 +78,7 @@ telemetry = [
     "opentelemetry-exporter-otlp-proto-http",
 ]
 tests = [
-    "gevent >= 20.0",
+    "gevent >= 21.1.0",
     # pytest 9.2 broke pytest-forked, which every DeviceTestContext test relies on
     "pytest <9.2",
     "pytest-asyncio >=0.24",
@@ -93,7 +92,7 @@ tests = [
 cmake.version = "CMakeLists.txt"
 minimum-version = "build-system.requires"
 build.verbose = true
-wheel.packages = ["tango", "tango._internal", "tango.utils", "tango.databaseds", "tango.databaseds.db_access", "PyTango"]
+wheel.packages = ["tango", "tango._internal", "tango.server", "tango.utils", "tango.databaseds", "tango.databaseds.db_access", "PyTango"]
 install.strip = false
 sdist.include = ["*.pyi"] # .pyi files are not included in sdist (they are generated in build step) this option is using to include .pyi in binary dits
 

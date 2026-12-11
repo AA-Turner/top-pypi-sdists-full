@@ -33,6 +33,38 @@ class TestOrgMembers:
         mock_client.post.assert_called_once_with("/api/v1/org/members/u_xyz/reject")
         assert result == {"rejected": "u_xyz"}
 
+    def test_list_reads_a_page_of_members(self, mock_client):
+        mock_client.get.return_value = {"members": [], "next_cursor": None}
+        result = org.handle_members_list(mock_client, Namespace(limit=50, cursor=None))
+        mock_client.get.assert_called_once_with("/api/v1/org/members", params={"limit": "50"})
+        assert result["next_cursor"] is None
+
+    def test_list_resumes_after_the_cursor(self, mock_client):
+        mock_client.get.return_value = {"members": [], "next_cursor": None}
+        org.handle_members_list(mock_client, Namespace(limit=2, cursor="0.1.m_x"))
+        mock_client.get.assert_called_once_with("/api/v1/org/members", params={"limit": "2", "cursor": "0.1.m_x"})
+
+    def test_remove_deletes_the_member_and_confirms(self, mock_client):
+        mock_client.delete.return_value = None  # 204 No Content
+        result = org.handle_members_remove(mock_client, Namespace(user_id="u_gone"))
+        mock_client.delete.assert_called_once_with("/api/v1/org/members/u_gone")
+        assert result == {"removed": "u_gone"}
+
+    def test_remove_quotes_the_user_id(self, mock_client):
+        mock_client.delete.return_value = None
+        org.handle_members_remove(mock_client, Namespace(user_id="u/x"))
+        mock_client.delete.assert_called_once_with("/api/v1/org/members/u%2Fx")
+
+    def test_the_parser_reaches_list_and_remove(self):
+        import argparse
+
+        parser = argparse.ArgumentParser()
+        org.register(parser.add_subparsers())
+        args = parser.parse_args(["org", "members", "remove", "u_1"])
+        assert args.func is org.handle_members_remove and args.user_id == "u_1"
+        args = parser.parse_args(["org", "members", "list"])
+        assert args.func is org.handle_members_list
+
     def test_invite_posts_email_and_returns_url(self, mock_client):
         # The server response carries the single-use invite_url; the handler
         # passes it straight through for the owner to copy.
@@ -103,9 +135,33 @@ EP = "https://example.com"
 
 MEMBERSHIPS = {
     "organizations": [
-        {"id": "o_own", "name": "Own", "slug": "own", "role": "owner", "approved": True, "key_org": True},
-        {"id": "o_acme", "name": "Acme", "slug": "acme", "role": "member", "approved": True, "key_org": False},
-        {"id": "o_beta", "name": "Beta", "slug": "beta", "role": "member", "approved": True, "key_org": False},
+        {
+            "id": "o_own",
+            "name": "Own",
+            "slug": "own",
+            "role": "owner",
+            "approved": True,
+            "key_org": True,
+            "is_default": False,
+        },
+        {
+            "id": "o_acme",
+            "name": "Acme",
+            "slug": "acme",
+            "role": "member",
+            "approved": True,
+            "key_org": False,
+            "is_default": True,
+        },
+        {
+            "id": "o_beta",
+            "name": "Beta",
+            "slug": "beta",
+            "role": "member",
+            "approved": True,
+            "key_org": False,
+            "is_default": False,
+        },
     ],
     "total": 3,
 }
@@ -365,6 +421,50 @@ class TestOrgLeave:
         assert credentials.load(EP) == "cmpnd_own"
 
 
+class TestOrgDefault:
+    MEMBERSHIPS = {"organizations": [{"id": "o_own", "slug": "own"}, {"id": "o_acme", "slug": "acme"}]}
+
+    def test_default_resolves_a_slug_and_posts_the_org_id(self, config_dir):
+        credentials.save(EP, "cmpnd_own", org_id="o_own")
+        client = _client_for("cmpnd_own")
+        client.get.return_value = self.MEMBERSHIPS
+        answer = {"default": {"id": "o_acme", "name": "Acme", "slug": "acme"}}
+        client.post.return_value = answer
+
+        assert org.handle_default(client, Namespace(org="acme")) == answer
+
+        client.get.assert_called_once_with("/api/v1/auth/organizations")
+        client.post.assert_called_once_with("/api/v1/auth/organizations/o_acme/default")
+        # Moving the default changes no stored key.
+        assert credentials.load(EP) == "cmpnd_own"
+
+    def test_default_takes_an_org_id(self, config_dir):
+        client = _client_for("cmpnd_own")
+        client.get.return_value = self.MEMBERSHIPS
+        client.post.return_value = {"default": {"id": "o_acme"}}
+
+        org.handle_default(client, Namespace(org="o_acme"))
+
+        client.post.assert_called_once_with("/api/v1/auth/organizations/o_acme/default")
+
+    def test_default_sends_an_unknown_org_as_given_and_quoted(self, config_dir):
+        client = _client_for("cmpnd_own")
+        client.get.return_value = self.MEMBERSHIPS
+        client.post.return_value = {"default": {"id": "o_x"}}
+
+        org.handle_default(client, Namespace(org="a/b"))
+
+        client.post.assert_called_once_with("/api/v1/auth/organizations/a%2Fb/default")
+
+    def test_refused_default_raises(self, config_dir):
+        client = _client_for("cmpnd_own")
+        client.get.return_value = self.MEMBERSHIPS
+        client.post.side_effect = CliError("your membership in Globex is awaiting approval", status_code=403)
+
+        with pytest.raises(CliError, match="awaiting approval"):
+            org.handle_default(client, Namespace(org="globex"))
+
+
 class TestLeaveWithALegacyKey:
     def test_legacy_key_for_the_left_org_is_learned_then_dropped(self, config_dir, capsys):
         _write_legacy("cmpnd_legacy")
@@ -455,6 +555,8 @@ class TestOrgList:
 
         client.get.assert_called_once_with("/api/v1/auth/organizations")
         rows = {r["slug"]: r for r in result["organizations"]}
+        assert rows["own"]["is_default"] is False
+        assert rows["acme"]["is_default"] is True
         assert (rows["own"]["key_stored"], rows["own"]["active"]) == (True, True)
         assert (rows["acme"]["key_stored"], rows["acme"]["active"]) == (True, False)
         assert (rows["beta"]["key_stored"], rows["beta"]["active"]) == (False, False)

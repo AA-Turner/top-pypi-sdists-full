@@ -11,7 +11,12 @@ from opensearchpy.helpers import bulk as os_bulk
 
 from ..constants import CLIENT_NAME
 from ..exceptions import IngestConnectionError
-from ..utils.metrics import compute_errors_count, count_standalone_log_errors
+from ..utils.metrics import (
+    compute_errors_count,
+    count_scraper_spider_error_logs,
+    count_standalone_log_errors,
+    request_counts_as_error,
+)
 from ..utils.serialization import json_safe
 from ..utils.time import get_current_datetime
 
@@ -66,9 +71,11 @@ class SearchClient:
         return int(resp.get("count") or 0) > 0
 
     def sample_document(self, index: str):
-        hits = self._search(index, {"size": 1, "query": {"match_all": {}}}).get(
-            "hits", {}
-        ).get("hits", [])
+        hits = (
+            self._search(index, {"size": 1, "query": {"match_all": {}}})
+            .get("hits", {})
+            .get("hits", [])
+        )
         if not hits:
             return None
         return hits[0].get("_source")
@@ -115,19 +122,53 @@ class SearchClient:
 
     @staticmethod
     def _should(field, value):
-        return {"bool": {"should": [{"term": {field: value}}, {"term": {f"{field}.keyword": value}}], "minimum_should_match": 1}}
+        return {
+            "bool": {
+                "should": [
+                    {"term": {field: value}},
+                    {"term": {f"{field}.keyword": value}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
 
     @staticmethod
     def _wildcard(field, needle):
         pat = f"*{needle}*"
-        return {"bool": {"should": [{"wildcard": {field: pat}}, {"wildcard": {f"{field}.keyword": pat}}], "minimum_should_match": 1}}
+        return {
+            "bool": {
+                "should": [
+                    {"wildcard": {field: pat}},
+                    {"wildcard": {f"{field}.keyword": pat}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+
+    @staticmethod
+    def _job_id_prefix_query(prefix: str) -> dict:
+        """Match ``spider_id/`` job ids on mapped ``keyword`` or legacy ``.keyword`` subfield."""
+        return {
+            "bool": {
+                "should": [
+                    {"prefix": {"job_id": prefix}},
+                    {"prefix": {"job_id.keyword": prefix}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
 
     def next_sequence_id(self, index: str) -> int:
         self.ensure_index(index)
         try:
-            val = self._search(index, {"size": 0, "aggs": {"max_id": {"max": {"field": "id"}}}}).get(
-                "aggregations", {}
-            ).get("max_id", {}).get("value")
+            val = (
+                self._search(
+                    index, {"size": 0, "aggs": {"max_id": {"max": {"field": "id"}}}}
+                )
+                .get("aggregations", {})
+                .get("max_id", {})
+                .get("value")
+            )
             if val is not None:
                 return int(val) + 1
         except NotFoundError:
@@ -143,27 +184,47 @@ class SearchClient:
         return list(range(start, start + count))
 
     def find_spider_by_name(self, index: str, name: str):
-        hits = self._search(index, {"size": 1, "query": self._should("name", name)}).get("hits", {}).get("hits", [])
+        hits = (
+            self._search(index, {"size": 1, "query": self._should("name", name)})
+            .get("hits", {})
+            .get("hits", [])
+        )
         return hits[0].get("_source") if hits else None
 
     def spider_ids_for_filter(self, index: str, needle: str) -> list[int]:
-        hits = self._search(
-            index,
-            {"size": 500, "_source": ["id"], "query": self._wildcard("name", needle)},
-        ).get("hits", {}).get("hits", [])
-        return [int(h["_source"]["id"]) for h in hits if h.get("_source", {}).get("id") is not None]
+        hits = (
+            self._search(
+                index,
+                {
+                    "size": 500,
+                    "_source": ["id"],
+                    "query": self._wildcard("name", needle),
+                },
+            )
+            .get("hits", {})
+            .get("hits", [])
+        )
+        return [
+            int(h["_source"]["id"])
+            for h in hits
+            if h.get("_source", {}).get("id") is not None
+        ]
 
     def spider_names_by_id(self, index: str, spider_ids: set[int]) -> dict[int, str]:
         ids = [int(x) for x in spider_ids if x is not None]
         if not ids:
             return {}
-        hits = self._search(index, {"size": len(ids), "query": {"terms": {"id": ids}}}).get("hits", {}).get(
-            "hits", []
+        hits = (
+            self._search(index, {"size": len(ids), "query": {"terms": {"id": ids}}})
+            .get("hits", {})
+            .get("hits", [])
         )
         return {
             int(src["id"]): src["name"]
             for h in hits
-            if (src := h.get("_source")) and src.get("id") is not None and src.get("name")
+            if (src := h.get("_source"))
+            and src.get("id") is not None
+            and src.get("name")
         }
 
     def get_document(self, index, doc_id):
@@ -185,7 +246,10 @@ class SearchClient:
             "sort": [{sort_field: {"order": "desc", "unmapped_type": "date"}}],
             "query": query,
         }
-        return [hit["_source"] for hit in self._search(index, body).get("hits", {}).get("hits", [])]
+        return [
+            hit["_source"]
+            for hit in self._search(index, body).get("hits", {}).get("hits", [])
+        ]
 
     @staticmethod
     def _iso(value):
@@ -235,20 +299,27 @@ class SearchClient:
         index = settings.db_jobs_table
         self.ensure_index(index)
         prefix = f"{spider_id}/"
-        body = {"size": 500, "query": {"prefix": {"job_id.keyword": prefix}}, "_source": ["job_id"]}
+        body = {
+            "size": 500,
+            "query": self._job_id_prefix_query(prefix),
+            "_source": ["job_id"],
+        }
         try:
             hits = self._search(index, body).get("hits", {}).get("hits", [])
         except Exception:
-            try:
-                hits = self._search(
-                    index, {"size": 500, "query": {"wildcard": {"job_id": f"{prefix}*"}}, "_source": ["job_id"]}
-                ).get("hits", {}).get("hits", [])
-            except Exception:
-                return 1
-        best = max(
-            (r for h in hits if (r := parse_job_run((h.get("_source") or {}).get("job_id") or h.get("_id") or "", spider_id)) is not None),
-            default=0,
-        )
+            logger.warning(
+                "Could not list existing job ids for spider_id=%s; next run starts at 1",
+                spider_id,
+                exc_info=True,
+            )
+            hits = []
+        best = 0
+        for hit in hits:
+            src = hit.get("_source") or {}
+            external = src.get("job_id") or hit.get("_id") or ""
+            run = parse_job_run(str(external), spider_id)
+            if run is not None:
+                best = max(best, run)
         return best + 1
 
     def iter_documents(
@@ -288,12 +359,12 @@ class SearchWriter:
         self._counts = {
             "items_count": 0,
             "requests_count": 0,
-            "success_requests": 0,
-            "failed_requests": 0,
             "logs_count": 0,
             "errors_count": 0,
         }
         self._standalone_log_errors = 0
+        self._error_requests = 0
+        self._scraper_spider_error_logs = 0
         self._started_at = None
         self._external_job_id = None
         self._job_pk = None
@@ -310,18 +381,26 @@ class SearchWriter:
     _iso = staticmethod(SearchClient._iso)
 
     def start_job(self, external_job_id, spider, job_pk=None):
-        from .search_documents import collect_job_meta_from_spider, job_meta_row, job_row
+        from .search_documents import (
+            collect_job_meta_from_spider,
+            job_meta_row,
+            job_row,
+        )
 
         self._started_at = get_current_datetime(self.settings)
         self._counts = {key: 0 for key in self._counts}
         self._standalone_log_errors = 0
+        self._error_requests = 0
+        self._scraper_spider_error_logs = 0
         self._external_job_id = external_job_id
         self._spider_id = self.client.ensure_spider(self.settings, spider)
         spider._ingest_spider_id = self._spider_id
         self._spider_args, self._crawl_settings = collect_job_meta_from_spider(spider)
         jobs = self.settings.db_jobs_table
         meta = self.settings.db_job_meta_table
-        self._job_pk = int(job_pk) if job_pk is not None else self.client.next_sequence_id(jobs)
+        self._job_pk = (
+            int(job_pk) if job_pk is not None else self.client.next_sequence_id(jobs)
+        )
         self._meta_pk = self.client.next_sequence_id(meta)
         now = self._iso(self._started_at)
         self._status = "running"
@@ -363,34 +442,42 @@ class SearchWriter:
         raw_logs = data.get("logs") or []
         item_docs = [
             item_row(row_id=rid, job_id=job_pk, item=item, created_at=stamp)
-            for rid, item in zip(self.client.allocate_ids(self.settings.db_items_table, len(raw_items)), raw_items)
+            for rid, item in zip(
+                self.client.allocate_ids(self.settings.db_items_table, len(raw_items)),
+                raw_items,
+            )
         ]
         request_docs = [
             request_row_from(rid, job_pk, req, stamp)
             for rid, req in zip(
-                self.client.allocate_ids(self.settings.db_requests_table, len(raw_requests)), raw_requests
+                self.client.allocate_ids(
+                    self.settings.db_requests_table, len(raw_requests)
+                ),
+                raw_requests,
             )
         ]
         log_docs = [
             log_row_from(rid, job_pk, entry, self._iso)
-            for rid, entry in zip(self.client.allocate_ids(self.settings.db_logs_table, len(raw_logs)), raw_logs)
+            for rid, entry in zip(
+                self.client.allocate_ids(self.settings.db_logs_table, len(raw_logs)),
+                raw_logs,
+            )
         ]
         self.client.bulk(self.settings.db_items_table, item_docs)
         self.client.bulk(self.settings.db_requests_table, request_docs)
         self.client.bulk(self.settings.db_logs_table, log_docs)
         self._counts["items_count"] += len(item_docs)
         self._counts["requests_count"] += len(request_docs)
-        self._counts["success_requests"] += sum(
-            1 for req in request_docs if req.get("success")
-        )
-        self._counts["failed_requests"] += sum(
-            1 for req in request_docs if req.get("success") is False
-        )
         self._counts["logs_count"] += len(log_docs)
         self._standalone_log_errors += count_standalone_log_errors(log_docs)
+        self._scraper_spider_error_logs += count_scraper_spider_error_logs(log_docs)
+        self._error_requests += sum(
+            1 for req in raw_requests if request_counts_as_error(req)
+        )
         self._counts["errors_count"] = compute_errors_count(
-            self._counts["failed_requests"],
+            self._error_requests,
             self._standalone_log_errors,
+            self._scraper_spider_error_logs,
         )
         if not self._spider_args and request_docs:
             url = request_docs[0].get("url")
@@ -408,7 +495,9 @@ class SearchWriter:
             return 0.0, 0.0
         return round(elapsed, 2), round(self._counts["items_count"] / elapsed * 60, 2)
 
-    def _save_job(self, end_time=None, *, status=None, finished_at=None, finish_reason=None):
+    def _save_job(
+        self, end_time=None, *, status=None, finished_at=None, finish_reason=None
+    ):
         from .search_documents import job_row
 
         if self._job_pk is None or not self._external_job_id:

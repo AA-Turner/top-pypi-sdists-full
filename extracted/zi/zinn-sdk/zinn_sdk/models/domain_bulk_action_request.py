@@ -11,6 +11,7 @@ from ..models.domain_bulk_action_request_action import DomainBulkActionRequestAc
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.dns_record_write import DnsRecordWrite
     from ..models.domain_contact import DomainContact
 
 
@@ -28,6 +29,10 @@ class DomainBulkActionRequest:
         force (bool | Unset): For `nameservers`, the override for the empty-apex refusal (see `setNameservers`).
         contact (DomainContact | Unset): An ICANN registrant contact. Every field is required on write — a registrant
             change is one record, not a set of independently patchable fields.
+        record (DnsRecordWrite | Unset): Create/replace a DNS record. Priority is required for MX/SRV/SVCB/HTTPS and
+            rejected otherwise. The value of a structured type (SRV, CAA, TLSA, PTR, SVCB, HTTPS) must fit its grammar (see
+            `DnsRecordType`) or the write is a `422` naming the field; it is stored in the canonical spelling. A value the
+            provider itself refuses is a `422` (`refusal.dns.recordRejected`).
     """
 
     action: DomainBulkActionRequestAction
@@ -35,6 +40,7 @@ class DomainBulkActionRequest:
     nameservers: list[str] | Unset = UNSET
     force: bool | Unset = UNSET
     contact: DomainContact | Unset = UNSET
+    record: DnsRecordWrite | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +61,10 @@ class DomainBulkActionRequest:
         if not isinstance(self.contact, Unset):
             contact = self.contact.to_dict()
 
+        record: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.record, Unset):
+            record = self.record.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -69,11 +79,14 @@ class DomainBulkActionRequest:
             field_dict["force"] = force
         if contact is not UNSET:
             field_dict["contact"] = contact
+        if record is not UNSET:
+            field_dict["record"] = record
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.dns_record_write import DnsRecordWrite  # noqa: PLC0415
         from ..models.domain_contact import DomainContact  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -97,12 +110,20 @@ class DomainBulkActionRequest:
         else:
             contact = DomainContact.from_dict(_contact)
 
+        _record = d.pop("record", UNSET)
+        record: DnsRecordWrite | Unset
+        if isinstance(_record, Unset):
+            record = UNSET
+        else:
+            record = DnsRecordWrite.from_dict(_record)
+
         domain_bulk_action_request = cls(
             action=action,
             domain_ids=domain_ids,
             nameservers=nameservers,
             force=force,
             contact=contact,
+            record=record,
         )
 
         domain_bulk_action_request.additional_properties = d

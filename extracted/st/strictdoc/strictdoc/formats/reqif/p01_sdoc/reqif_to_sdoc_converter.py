@@ -3,9 +3,8 @@
 """
 
 import re
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
-from reqif.models.reqif_data_type import ReqIFDataTypeDefinitionEnumeration
 from reqif.models.reqif_spec_object import ReqIFSpecObject
 from reqif.models.reqif_spec_object_type import (
     ReqIFSpecObjectType,
@@ -50,6 +49,9 @@ from strictdoc.helpers.string import (
     ensure_newline,
     unescape,
 )
+
+if TYPE_CHECKING:
+    from reqif.models.reqif_data_type import ReqIFDataTypeDefinitionEnumeration
 
 
 class P01_ReqIFToSDocBuildContext:
@@ -355,9 +357,7 @@ class P01_ReqIFToSDocConverter:
         context: P01_ReqIFToSDocBuildContext,
     ) -> SDocDocument:
         document_config = DocumentConfig.default_config(None)
-        document_config.enable_mid = (
-            context.enable_mid if context.enable_mid else None
-        )
+        document_config.enable_mid = context.enable_mid or None
         document_title = (
             specification.long_name
             if specification.long_name is not None

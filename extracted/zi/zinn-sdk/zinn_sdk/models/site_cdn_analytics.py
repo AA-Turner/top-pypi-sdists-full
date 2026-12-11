@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -22,14 +22,20 @@ class SiteCdnAnalytics:
         supported (bool):  Example: True.
         days (list[CdnTrafficDay]): Most recent first.
         total_requests (int):  Example: 14154.
-        total_threats (int):  Example: 29.
+        total_threats (int | None): `null` when the site's CDN does not count threats for every day in the window.
+            Example: 29.
+        total_bytes (int): Bytes the edge served in the window. Example: 40211988.
+        cache_hit_ratio (float | None): Share of requests answered from the edge cache, 0 to 1. `null` when the CDN did
+            not report cached requests for every day, or there were no requests. Example: 0.77.
     """
 
     site_id: UUID
     supported: bool
     days: list[CdnTrafficDay]
     total_requests: int
-    total_threats: int
+    total_threats: int | None
+    total_bytes: int
+    cache_hit_ratio: float | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,7 +50,13 @@ class SiteCdnAnalytics:
 
         total_requests = self.total_requests
 
+        total_threats: int | None
         total_threats = self.total_threats
+
+        total_bytes = self.total_bytes
+
+        cache_hit_ratio: float | None
+        cache_hit_ratio = self.cache_hit_ratio
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -55,6 +67,8 @@ class SiteCdnAnalytics:
                 "days": days,
                 "total_requests": total_requests,
                 "total_threats": total_threats,
+                "total_bytes": total_bytes,
+                "cache_hit_ratio": cache_hit_ratio,
             }
         )
 
@@ -78,7 +92,21 @@ class SiteCdnAnalytics:
 
         total_requests = d.pop("total_requests")
 
-        total_threats = d.pop("total_threats")
+        def _parse_total_threats(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        total_threats = _parse_total_threats(d.pop("total_threats"))
+
+        total_bytes = d.pop("total_bytes")
+
+        def _parse_cache_hit_ratio(data: object) -> float | None:
+            if data is None:
+                return data
+            return cast(float | None, data)
+
+        cache_hit_ratio = _parse_cache_hit_ratio(d.pop("cache_hit_ratio"))
 
         site_cdn_analytics = cls(
             site_id=site_id,
@@ -86,6 +114,8 @@ class SiteCdnAnalytics:
             days=days,
             total_requests=total_requests,
             total_threats=total_threats,
+            total_bytes=total_bytes,
+            cache_hit_ratio=cache_hit_ratio,
         )
 
         site_cdn_analytics.additional_properties = d

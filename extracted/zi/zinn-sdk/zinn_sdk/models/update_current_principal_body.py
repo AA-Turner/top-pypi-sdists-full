@@ -6,6 +6,7 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.update_current_principal_body_date_format import UpdateCurrentPrincipalBodyDateFormat
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="UpdateCurrentPrincipalBody")
@@ -29,12 +30,18 @@ class UpdateCurrentPrincipalBody:
             (soft opt-in, PECR reg. 22(3)). `true` opts this person out of marketing from every organisation they belong to,
             writing the same suppression a one-click unsubscribe writes, so every campaign and lifecycle sequence honours
             it; `false` opts back in. The app sends it straight after a self-registration and from account settings.
+        time_zone (str | Unset): An IANA time zone (`Europe/London`) the dashboard shows dates in, or an empty string to
+            follow the browser. Anything `zoneinfo` does not know is refused with 422.
+        date_format (UpdateCurrentPrincipalBodyDateFormat | Unset): How the day, month and year are ordered when dates
+            are shown: day-month-year, month-day-year, year-month-day, or empty to follow the language.
     """
 
     locale: str | Unset = UNSET
     currency: str | Unset = UNSET
     analytics_opted_out: bool | Unset = UNSET
     marketing_opt_out: bool | Unset = UNSET
+    time_zone: str | Unset = UNSET
+    date_format: UpdateCurrentPrincipalBodyDateFormat | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +52,12 @@ class UpdateCurrentPrincipalBody:
         analytics_opted_out = self.analytics_opted_out
 
         marketing_opt_out = self.marketing_opt_out
+
+        time_zone = self.time_zone
+
+        date_format: str | Unset = UNSET
+        if not isinstance(self.date_format, Unset):
+            date_format = self.date_format.value
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -57,6 +70,10 @@ class UpdateCurrentPrincipalBody:
             field_dict["analytics_opted_out"] = analytics_opted_out
         if marketing_opt_out is not UNSET:
             field_dict["marketing_opt_out"] = marketing_opt_out
+        if time_zone is not UNSET:
+            field_dict["time_zone"] = time_zone
+        if date_format is not UNSET:
+            field_dict["date_format"] = date_format
 
         return field_dict
 
@@ -71,11 +88,22 @@ class UpdateCurrentPrincipalBody:
 
         marketing_opt_out = d.pop("marketing_opt_out", UNSET)
 
+        time_zone = d.pop("time_zone", UNSET)
+
+        _date_format = d.pop("date_format", UNSET)
+        date_format: UpdateCurrentPrincipalBodyDateFormat | Unset
+        if isinstance(_date_format, Unset):
+            date_format = UNSET
+        else:
+            date_format = UpdateCurrentPrincipalBodyDateFormat(_date_format)
+
         update_current_principal_body = cls(
             locale=locale,
             currency=currency,
             analytics_opted_out=analytics_opted_out,
             marketing_opt_out=marketing_opt_out,
+            time_zone=time_zone,
+            date_format=date_format,
         )
 
         update_current_principal_body.additional_properties = d

@@ -15,7 +15,7 @@ import signal
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import meteorjson
 import structlog
 
 if TYPE_CHECKING:
@@ -101,8 +101,8 @@ class Program:
                 )
                 continue
             try:
-                event = orjson.loads(line[len(MARKER) :])
-            except orjson.JSONDecodeError:
+                event = meteorjson.loads(line[len(MARKER) :])
+            except meteorjson.JSONDecodeError:
                 logger.warning("Dropping a harness event that isn't JSON")
                 continue
             if event.get("type") == "parked":

@@ -20,6 +20,7 @@ from mistralai.workflows.core.execution.workflow_run_config import RECORD_WORKFL
 from mistralai.workflows.core.sandbox import get_sandbox_restrictions
 from mistralai.workflows.core.task import task
 from mistralai.workflows.core.temporal.context_handler_interceptor import ContextHandlerInterceptor
+from mistralai.workflows.core.tracing._temporal_tracing_interceptor import TraceDataSerializer
 from mistralai.workflows.core.utils.contextvars import unwrap_contextual_result
 from mistralai.workflows.core.workflow import workflow
 from mistralai.workflows.protocol.v1.events import WorkflowEvent, WorkflowEventCategory, WorkflowEventType
@@ -195,6 +196,40 @@ class TestTaskReplayDeterminism:
                 await replayer.replay_workflow(history)
 
         assert len(replay_events) == 0, "No events should be published during replay"
+
+    @pytest.mark.asyncio
+    async def test_replay_does_not_serialize_task_state_previews(self, temporal_env: WorkflowEnvironment) -> None:
+        serialized_states: list[Any] = []
+        serialize = TraceDataSerializer.serialize
+
+        def recording_serialize(self: TraceDataSerializer, obj: Any) -> str:
+            # The sandbox imports its own copy of this module, so its TaskState is another class object.
+            if type(obj).__name__ == TaskState.__name__:
+                serialized_states.append(obj)
+            return serialize(self, obj)
+
+        with patch.object(TraceDataSerializer, "serialize", recording_serialize):
+            async with EventContext(create_capturing_mock_event_publisher([])):
+                async with create_test_worker_with_events(
+                    temporal_env, workflows=[TaskWithActivitiesWorkflow], activities=[do_step]
+                ):
+                    handle = await temporal_env.client.start_workflow(
+                        "replay_test_task_workflow", id="replay-test-state-previews", task_queue="test-task-queue"
+                    )
+                    await handle.result()
+                    history = await handle.fetch_history()
+            assert serialized_states, "A live run previews the task state in its spans"
+
+            serialized_states.clear()
+            async with EventContext(create_capturing_mock_event_publisher([])):
+                with prepare_workflows([TaskWithActivitiesWorkflow], replay_only=True) as prepared:
+                    await Replayer(
+                        workflows=prepared,
+                        interceptors=[EventInterceptor()],
+                        workflow_runner=SandboxedWorkflowRunner(restrictions=get_sandbox_restrictions()),
+                    ).replay_workflow(history)
+
+        assert serialized_states == []
 
     @pytest.mark.asyncio
     async def test_replay_determinism_with_span_context_persistence(self, temporal_env: WorkflowEnvironment) -> None:

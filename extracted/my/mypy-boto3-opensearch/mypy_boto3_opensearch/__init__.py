@@ -12,6 +12,8 @@ Usage::
     from mypy_boto3_opensearch import (
         Client,
         ListApplicationsPaginator,
+        ListIngestionJobsPaginator,
+        ListIngestionStreamsPaginator,
         OpenSearchServiceClient,
     )
 
@@ -19,13 +21,25 @@ Usage::
     client: OpenSearchServiceClient = session.client("opensearch")
 
     list_applications_paginator: ListApplicationsPaginator = client.get_paginator("list_applications")
+    list_ingestion_jobs_paginator: ListIngestionJobsPaginator = client.get_paginator("list_ingestion_jobs")
+    list_ingestion_streams_paginator: ListIngestionStreamsPaginator = client.get_paginator("list_ingestion_streams")
     ```
 """
 
 from .client import OpenSearchServiceClient
-from .paginator import ListApplicationsPaginator
+from .paginator import (
+    ListApplicationsPaginator,
+    ListIngestionJobsPaginator,
+    ListIngestionStreamsPaginator,
+)
 
 Client = OpenSearchServiceClient
 
 
-__all__ = ("Client", "ListApplicationsPaginator", "OpenSearchServiceClient")
+__all__ = (
+    "Client",
+    "ListApplicationsPaginator",
+    "ListIngestionJobsPaginator",
+    "ListIngestionStreamsPaginator",
+    "OpenSearchServiceClient",
+)

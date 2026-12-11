@@ -8,6 +8,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ComputeServerSite")
 
 
@@ -25,6 +27,11 @@ class ComputeServerSite:
         php_version (None | str):
         created_at (datetime.datetime | None):
         can_move_back (bool): Inside the hold of its move onto this server; `rollbackSiteOwnVps` moves it back.
+        application (None | str | Unset): The fleet application the site was built as (`strapi`, `joomla`, …); `null`
+            for a base stack (WordPress, PHP, static, your own Node.js or Python app).
+        application_name (None | str | Unset): The application's product name (`Strapi`), shown instead of the stack
+            key.
+        runtime (None | str | Unset): The runtime the site is served with (`php`, `node`, `python`, `dotnet`, `static`).
     """
 
     id: UUID
@@ -36,6 +43,9 @@ class ComputeServerSite:
     php_version: None | str
     created_at: datetime.datetime | None
     can_move_back: bool
+    application: None | str | Unset = UNSET
+    application_name: None | str | Unset = UNSET
+    runtime: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +72,24 @@ class ComputeServerSite:
 
         can_move_back = self.can_move_back
 
+        application: None | str | Unset
+        if isinstance(self.application, Unset):
+            application = UNSET
+        else:
+            application = self.application
+
+        application_name: None | str | Unset
+        if isinstance(self.application_name, Unset):
+            application_name = UNSET
+        else:
+            application_name = self.application_name
+
+        runtime: None | str | Unset
+        if isinstance(self.runtime, Unset):
+            runtime = UNSET
+        else:
+            runtime = self.runtime
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -77,6 +105,12 @@ class ComputeServerSite:
                 "can_move_back": can_move_back,
             }
         )
+        if application is not UNSET:
+            field_dict["application"] = application
+        if application_name is not UNSET:
+            field_dict["application_name"] = application_name
+        if runtime is not UNSET:
+            field_dict["runtime"] = runtime
 
         return field_dict
 
@@ -119,6 +153,33 @@ class ComputeServerSite:
 
         can_move_back = d.pop("can_move_back")
 
+        def _parse_application(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        application = _parse_application(d.pop("application", UNSET))
+
+        def _parse_application_name(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        application_name = _parse_application_name(d.pop("application_name", UNSET))
+
+        def _parse_runtime(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        runtime = _parse_runtime(d.pop("runtime", UNSET))
+
         compute_server_site = cls(
             id=id,
             primary_domain=primary_domain,
@@ -129,6 +190,9 @@ class ComputeServerSite:
             php_version=php_version,
             created_at=created_at,
             can_move_back=can_move_back,
+            application=application,
+            application_name=application_name,
+            runtime=runtime,
         )
 
         compute_server_site.additional_properties = d

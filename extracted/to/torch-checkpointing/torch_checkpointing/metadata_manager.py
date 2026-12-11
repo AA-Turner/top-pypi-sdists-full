@@ -10,16 +10,18 @@ that can extract, process, and coordinate metadata from state dictionaries
 for distributed tensor checkpointing.
 """
 
+import functools
 import logging
 import pickle
 from abc import ABC, abstractmethod
-from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 import torch
 import torch.distributed as dist
 from torch.distributed import ProcessGroup
+from torch.distributed.distributed_c10d import _get_object_coll_device
 
+from ._metadata_exchange import exchange_metadata
 from .checkpoint_base import CheckpointInfo
 from .checkpoint_layout import LayoutInfo
 from .distributed_metadata import (
@@ -36,36 +38,45 @@ from .types import NestedPath, RankInfo
 logger = logging.getLogger(__name__)
 
 
+def _collective_device(process_group: ProcessGroup | None) -> torch.device:
+    """
+    Device for the tensors of a collective on ``process_group``.
+
+    Uses the rule of torch's object collectives, via the private
+    ``torch.distributed.distributed_c10d._get_object_coll_device``: CPU if the
+    group has a CPU backend (e.g. Gloo, alone or next to NCCL), otherwise its
+    accelerator.
+    """
+    return torch.device(_get_object_coll_device(process_group))
+
+
+def _resharded_item_layouts(
+    checkpoint_info: CheckpointInfo,
+) -> dict[str, LayoutInfo | None]:
+    """This rank's layouts of the items that the distributed metadata describes."""
+    return {
+        key: item.layout
+        for key, item in checkpoint_info.checkpoint_items.items()
+        if item.resharder is not None
+    }
+
+
 class MetadataManager(ABC):
     """
     Abstract base class for metadata managers in distributed checkpointing.
 
-    A metadata manager is responsible for:
-    1. Extracting metadata from state dictionaries
-    2. Providing utilities for metadata aggregation, validation and consumption.
+    A metadata manager extracts sharding metadata from checkpoint items and
+    aggregates it across ranks into the global view that a checkpoint records.
+
+    Only ``compute_distributed_metadata`` issues collectives, and every rank must
+    call it. It caches its result, which the ``get_*`` methods return on any
+    single rank without communicating or checking it against later state: after
+    changing the structure or sharding of a resharded item, call
+    ``invalidate_computed_metadata`` on every rank.
 
     This ABC enables composable metadata management that can be plugged
     into different checkpointer implementations.
     """
-
-    @abstractmethod
-    def compute_metadata(
-        self,
-        checkpoint_info: CheckpointInfo,
-    ) -> CheckpointMetadata | None:
-        """
-        Compute complete distributed metadata from checkpoint info.
-
-        This is the main method that orchestrates metadata extraction,
-        distributed coordination, and metadata construction.
-
-        Args:
-            checkpoint_info: CheckpointInfo containing state_dict and layout_info_mappings
-
-        Returns:
-            Complete DistributedMetadata structure if distributed metadata isn't computed yet.
-            None if distributed metadata is already computed and local metadata cached.
-        """
 
     @abstractmethod
     def extract_object_metadata(
@@ -90,6 +101,68 @@ class MetadataManager(ABC):
         """
 
     @abstractmethod
+    def compute_distributed_metadata(
+        self,
+        checkpoint_info: CheckpointInfo,
+    ) -> None:
+        """
+        Compute the global metadata for ``checkpoint_info`` and cache it.
+
+        Issues collectives, so every rank must call it, each with its own items.
+        It does not assume the structure is unchanged since the previous call: it
+        keeps the cache only if every rank's metadata and layouts still match it,
+        and otherwise recomputes and replaces it.
+
+        Args:
+            checkpoint_info: CheckpointInfo containing checkpoint items
+        """
+
+    @abstractmethod
+    def has_computed_metadata(self) -> bool:
+        """Whether computed metadata is cached. No collectives."""
+
+    @abstractmethod
+    def computed_metadata_matches(self, checkpoint_info: CheckpointInfo) -> bool:
+        """
+        Whether this rank's part of ``checkpoint_info`` still matches the cached
+        metadata. False if nothing is cached.
+
+        No collectives, so it says nothing about other ranks.
+        """
+
+    @abstractmethod
+    def get_computed_metadata(self) -> CheckpointMetadata:
+        """
+        Return the metadata cached by ``compute_distributed_metadata``.
+
+        No collectives. The metadata is not checked against the current state.
+
+        Raises:
+            RuntimeError: If nothing has been computed since construction or the
+                last ``invalidate_computed_metadata``.
+        """
+
+    @abstractmethod
+    def get_serialized_computed_metadata(self) -> bytes:
+        """
+        Return the global part of ``get_computed_metadata()`` serialized as the
+        checkpoint's metadata file. No collectives.
+
+        Raises:
+            RuntimeError: If ``get_computed_metadata`` would raise.
+        """
+
+    @abstractmethod
+    def invalidate_computed_metadata(self) -> None:
+        """
+        Drop the cached metadata, if any.
+
+        Issues no collectives, but call it on every rank: savers call
+        ``compute_distributed_metadata`` when ``has_computed_metadata()`` is
+        False, and a rank that skips that collective hangs the others.
+        """
+
+    @abstractmethod
     def close(self) -> None:
         """Release resources used by the metadata manager."""
 
@@ -98,14 +171,14 @@ class DefaultMetadataManager(MetadataManager):
     """
     Provides a basic implementation suitable for most use cases that aggregates
     metadata from all ranks and validates consistency with distributed coordination using standard PyTorch distributed primitives.
+
+    Not thread-safe: call it from one thread.
     """
 
     def __init__(
         self,
         rank_info: RankInfo,
         process_group: ProcessGroup | None = None,
-        should_cache_metadata: bool = True,
-        enable_serialization: bool = True,
     ):
         """
         Initialize the default metadata manager.
@@ -113,83 +186,34 @@ class DefaultMetadataManager(MetadataManager):
         Args:
             rank_info: Information about current rank and world size
             process_group: The process group to use for distributed coordination. If None, uses the default process group.
-            should_cache_metadata: Whether to cache computed metadata for reuse across checkpoints.
-                Note: Caching metadata assumes that the state_dict does not change between
-                intermediate checkpoints. If the state_dict is modified, cached metadata may become invalid
-            enable_serialization: Whether to kick off async serialization of metadata after
-                first compute. Only async savers consume the serialized bytes.
         """
         self._rank_info = rank_info
         self._process_group = process_group
-        self._should_cache_metadata = should_cache_metadata
-        self._enable_serialization = enable_serialization
-        self._cached_local_metadata: (
-            dict[str, dict[NestedPath, ShardingMetadata]] | None
-        ) = None
-
-        # Async metadata serialization state
-        self._metadata_executor = ThreadPoolExecutor(max_workers=1)
-        self._serialization_future: Future[bytes] | None = None
-        self._cached_serialized_metadata: bytes | None = None
-
-    def _async_serialize_distributed_metadata(
-        self,
-        distributed_metadata: DistributedMetadata,
-    ) -> None:
-        """
-        Trigger async serialization of distributed metadata.
-
-        Only serializes once. Starts in background thread to overlap with other work.
-        This is called automatically after the first compute_metadata() call.
-        """
-        if (
-            not self._enable_serialization
-            or self._serialization_future is not None
-            or self._cached_serialized_metadata is not None
-        ):
-            return  # Serialization disabled, already serializing, or already serialized
-
-        def serialize() -> bytes:
-            event_logger = EventLogger()
-            serialized_dist_metadata = pickle.dumps(distributed_metadata.to_dict())
-            logger.info(
-                "Serialized distributed metadata",
-                extra=event_logger(
-                    EventType.LOG_METRIC,
-                    metric_name="train.checkpoint_metadata.serialize.latency_ms",
-                ),
-            )
-            return serialized_dist_metadata
-
-        self._serialization_future = self._metadata_executor.submit(serialize)
-
-    def get_serialized_metadata(self) -> bytes | None:
-        """
-        Get serialized metadata bytes, waiting for serialization to complete if needed.
-
-        Returns:
-            Serialized metadata bytes if available, None if no metadata has been computed.
-        """
-        # Wait for serialization to complete if in progress
-        if self._serialization_future is not None:
-            self._cached_serialized_metadata = self._serialization_future.result()
-            self._serialization_future = None
-
-        return self._cached_serialized_metadata
+        self._computed_metadata: CheckpointMetadata | None = None
+        # This rank's layouts of the resharded items the computed metadata was
+        # built from; with the local metadata, they decide whether it still holds.
+        self._computed_layout_info: dict[str, LayoutInfo | None] | None = None
+        self._serialized_metadata: bytes | None = None
 
     def close(self) -> None:
         """Release resources used by the metadata manager."""
-        self._metadata_executor.shutdown(wait=False, cancel_futures=False)
 
-    def compute_metadata(
+    def compute_distributed_metadata(
         self,
         checkpoint_info: CheckpointInfo,
-    ) -> CheckpointMetadata | None:
-        """Compute complete distributed metadata from checkpoint info. Return None if cache is valid."""
-
+    ) -> None:
         event_logger = EventLogger()
 
-        local_metadata = self.extract_object_metadata(checkpoint_info)
+        # Extraction can reject a local layout. Agree on the outcome before
+        # any rank enters the metadata exchange, using the existing cache vote.
+        extraction_error: Exception | None = None
+        try:
+            local_metadata = self.extract_object_metadata(checkpoint_info)
+        except Exception as error:
+            if not self._is_distributed():
+                raise
+            local_metadata = {}
+            extraction_error = error
 
         logger.info(
             f"MetadataManager: extracted metadata for {len(local_metadata)} paths",
@@ -199,21 +223,24 @@ class DefaultMetadataManager(MetadataManager):
             ),
         )
 
-        # Return None if cache is valid
-        if self._should_cache_metadata and self._cached_local_metadata is not None:
-            if local_metadata != self._cached_local_metadata:
-                raise RuntimeError(
-                    "State dictionary has changed since last checkpoint. Cached metadata is no longer valid.",
-                )
-            return None
+        layout_info = _resharded_item_layouts(checkpoint_info)
+        cache_matches = extraction_error is None and self._cache_matches(
+            local_metadata, layout_info
+        )
+        if self._agree_metadata_cache(cache_matches, extraction_error):
+            logger.info("MetadataManager: computed metadata is unchanged; keeping it")
+            return
 
-        # Compute fresh metadata
+        # A failed aggregation must not leave the old metadata in place.
+        self.invalidate_computed_metadata()
         distributed_metadata = self._aggregate_metadata(
             local_metadata, checkpoint_info.layout_info_mappings
         )
-
-        if self._should_cache_metadata:
-            self._cached_local_metadata = local_metadata
+        self._computed_metadata = CheckpointMetadata(
+            distributed_metadata=distributed_metadata,
+            local_metadata=local_metadata,
+        )
+        self._computed_layout_info = layout_info
 
         logger.info(
             f"MetadataManager: computed metadata for {len(distributed_metadata.metadata)} paths",
@@ -224,15 +251,53 @@ class DefaultMetadataManager(MetadataManager):
             ),
         )
 
-        result = CheckpointMetadata(
-            distributed_metadata=distributed_metadata,
-            local_metadata=local_metadata,
+    def has_computed_metadata(self) -> bool:
+        return self._computed_metadata is not None
+
+    def computed_metadata_matches(self, checkpoint_info: CheckpointInfo) -> bool:
+        return self._cache_matches(
+            self.extract_object_metadata(checkpoint_info),
+            _resharded_item_layouts(checkpoint_info),
         )
 
-        # Kick off async serialization immediately after first compute
-        self._async_serialize_distributed_metadata(distributed_metadata)
+    def _cache_matches(
+        self,
+        local_metadata: LocalMetadata,
+        layout_info: dict[str, LayoutInfo | None],
+    ) -> bool:
+        return (
+            self._computed_metadata is not None
+            and self._computed_metadata.local_metadata == local_metadata
+            and self._computed_layout_info == layout_info
+        )
 
-        return result
+    def get_computed_metadata(self) -> CheckpointMetadata:
+        if self._computed_metadata is None:
+            raise RuntimeError(
+                "No computed metadata: call compute_distributed_metadata() on "
+                "every rank first."
+            )
+        return self._computed_metadata
+
+    def get_serialized_computed_metadata(self) -> bytes:
+        if self._serialized_metadata is None:
+            event_logger = EventLogger()
+            self._serialized_metadata = pickle.dumps(
+                self.get_computed_metadata().distributed_metadata.to_dict()
+            )
+            logger.info(
+                "Serialized distributed metadata",
+                extra=event_logger(
+                    EventType.LOG_METRIC,
+                    metric_name="train.checkpoint_metadata.serialize.latency_ms",
+                ),
+            )
+        return self._serialized_metadata
+
+    def invalidate_computed_metadata(self) -> None:
+        self._computed_metadata = None
+        self._computed_layout_info = None
+        self._serialized_metadata = None
 
     def extract_object_metadata(
         self,
@@ -291,7 +356,10 @@ class DefaultMetadataManager(MetadataManager):
         Returns:
             Compacted metadata dict with non-representative entries removed
         """
-        compacted: dict[str, dict[NestedPath, ShardingMetadata]] = {}
+        compacted: LocalMetadata = {}
+        # Pickle shares references, not equal values. Intern across this rank's
+        # items, but only for the descriptors that will actually be sent.
+        canonical: dict[ShardingMetadata, ShardingMetadata] = {}
         current_rank = self._rank_info.global_rank
 
         for item_key, nested_path_to_metadata in item_to_metadata.items():
@@ -303,12 +371,53 @@ class DefaultMetadataManager(MetadataManager):
                     representative = min(equiv_ranks)
                     if current_rank != representative:
                         continue
-                item_compacted[nested_path] = sharding_metadata
+                item_compacted[nested_path] = canonical.setdefault(
+                    sharding_metadata, sharding_metadata
+                )
 
             if item_compacted:
                 compacted[item_key] = item_compacted
 
         return compacted
+
+    def _is_distributed(self) -> bool:
+        return self._rank_info.global_world_size > 1 and dist.is_initialized()
+
+    def _agree_metadata_cache(
+        self, cache_matches: bool, extraction_error: Exception | None
+    ) -> bool:
+        """Keep the cache only if every rank matches; report extraction errors first."""
+        if not self._is_distributed():
+            return cache_matches
+
+        # A failed extraction takes precedence over a cache miss. The normal
+        # path still uses a single MIN reduction, including when every rank hits.
+        local_status = (
+            0 if extraction_error is not None else (2 if cache_matches else 1)
+        )
+        status = torch.tensor(
+            [local_status],
+            dtype=torch.int32,
+            device=_collective_device(self._process_group),
+        )
+        dist.all_reduce(status, op=dist.ReduceOp.MIN, group=self._process_group)
+        agreed_status = int(status.item())
+        if agreed_status != 0:
+            return agreed_status == 2
+
+        self.invalidate_computed_metadata()
+        message = None if extraction_error is None else str(extraction_error)
+        errors = self._all_gather_pickled_data(
+            message, process_group=self._process_group
+        )
+        if extraction_error is not None:
+            raise extraction_error
+        rank, message = next(
+            (rank, msg) for rank, msg in errors.items() if msg is not None
+        )
+        raise ValueError(
+            f"Rank {rank} could not extract checkpoint metadata: {message}"
+        )
 
     def _aggregate_metadata(
         self,
@@ -326,7 +435,7 @@ class DefaultMetadataManager(MetadataManager):
             Final DistributedMetadata after aggregation across all ranks
         """
         rank_info = self._rank_info
-        if rank_info.global_world_size == 1 or not dist.is_initialized():
+        if not self._is_distributed():
             # For single rank, create metadata directly
             metadata: dict[str, DistributedItemMetadata] = {}
             for item_key, nested_path_to_metadata in item_to_metadata.items():
@@ -402,6 +511,7 @@ class DefaultMetadataManager(MetadataManager):
             Dict mapping rank to deserialized data from that rank
         """
         world_size = dist.get_world_size(process_group)
+        device = _collective_device(process_group)
 
         # Step 1: Serialize local data using pickle
         data_bytes = pickle.dumps(data)
@@ -413,13 +523,13 @@ class DefaultMetadataManager(MetadataManager):
 
         # Use all_reduce with max operation to find the maximum total size across all ranks
         total_size = len(prefixed_data)
-        max_size_tensor = torch.tensor([total_size], dtype=torch.int64, device="cuda")
+        max_size_tensor = torch.tensor([total_size], dtype=torch.int64, device=device)
         dist.all_reduce(max_size_tensor, op=dist.ReduceOp.MAX, group=process_group)
         max_size = int(max_size_tensor.item())
 
         # Pad prefixed data and convert to tensor
         padded_bytes = prefixed_data + b"\0" * (max_size - len(prefixed_data))
-        data_tensor = torch.frombuffer(padded_bytes, dtype=torch.uint8).cuda()
+        data_tensor = torch.frombuffer(padded_bytes, dtype=torch.uint8).to(device)
 
         # All-gather data tensors
         all_data_tensors = [torch.zeros_like(data_tensor) for _ in range(world_size)]
@@ -447,50 +557,22 @@ class DefaultMetadataManager(MetadataManager):
         process_group: ProcessGroup | None = None,
     ) -> dict[str, dict[NestedPath, list[GlobalObjectMetadata]]]:
         """
-        Perform single-level metadata aggregation using specified process group.
+        Merge every rank's compacted metadata over ``process_group``.
 
         Returns:
-            metadata: dict mapping item_key to dict of NestedPath to list of GlobalObjectMetadata
-                      with ranks field set for deduplication.
+            For each item and path, the groups of ranks with equal metadata.
+            Groups of compacted metadata hold its ``equivalent_ranks``.
         """
         event_logger = EventLogger()
 
-        # Count original paths
-        original_path_count = sum(
-            len(nested_paths) for nested_paths in item_to_metadata.values()
-        )
-
-        # Compact metadata - only representative ranks send entries with equivalent_ranks
-        compacted_metadata = self._compact(item_to_metadata)
-
-        compacted_path_count = sum(
-            len(nested_paths) for nested_paths in compacted_metadata.values()
-        )
-
-        logger.info(
-            f"Metadata aggregation: original_paths={original_path_count}, "
-            f"compacted_paths={compacted_path_count}",
-            extra=event_logger(
-                EventType.LOG_METRIC,
-                metric_name="train.checkpoint_metadata.compact.latency_ms",
+        merged_metadata = exchange_metadata(
+            item_to_metadata,
+            self._compact,
+            dist.get_rank(process_group),
+            functools.partial(
+                self._all_gather_pickled_data, process_group=process_group
             ),
         )
-
-        # Gather metadata from all ranks (now with compacted payload)
-        all_ranks_metadata = self._all_gather_pickled_data(
-            compacted_metadata, process_group
-        )
-
-        logger.info(
-            f"Metadata aggregation: gathered_ranks={len(all_ranks_metadata)}",
-            extra=event_logger(
-                EventType.LOG_METRIC,
-                metric_name="train.checkpoint_metadata.all_gather.latency_ms",
-            ),
-        )
-
-        # Merge and deduplicate to create global view
-        merged_metadata = self._merge_object_metadata_from_ranks(all_ranks_metadata)
 
         merged_path_count = sum(
             len(nested_paths) for nested_paths in merged_metadata.values()
@@ -499,104 +581,11 @@ class DefaultMetadataManager(MetadataManager):
             f"Metadata aggregation: merged_items={len(merged_metadata)}, merged_paths={merged_path_count}",
             extra=event_logger(
                 EventType.LOG_METRIC,
-                metric_name="train.checkpoint_metadata.merge.latency_ms",
+                metric_name="train.checkpoint_metadata.exchange.latency_ms",
             ),
         )
 
         return merged_metadata
-
-    def _merge_object_metadata_from_ranks(
-        self,
-        all_ranks_metadata: dict[int, dict[str, dict[NestedPath, ShardingMetadata]]],
-    ) -> dict[str, dict[NestedPath, list[GlobalObjectMetadata]]]:
-        """
-        Merge per-path metadata from all ranks, grouping by ShardingMetadata hash.
-
-        Optimized for large-scale scenarios (300k+ ranks) by using ShardingMetadata's
-        cached hash for efficient deduplication. This is more efficient than
-        per-item grouping because:
-        1. ShardingMetadata subclasses can implement __hash__ with caching
-        2. Direct hash comparison avoids serialization overhead
-        3. Per-path granularity is simpler and easier to reason about
-
-        Args:
-            all_ranks_metadata: Dict mapping rank_id to dict[item_key, dict[NestedPath, ShardingMetadata]]
-
-        Returns:
-            Dict mapping item_key to dict of NestedPath to list of GlobalObjectMetadata.
-            In the common case (FSDP/DP), each path has a single entry with all ranks.
-        """
-        event_logger = EventLogger()
-
-        # Collect all item_keys and their nested paths
-        all_items: dict[str, set[NestedPath]] = {}
-        for rank_metadata in all_ranks_metadata.values():
-            for item_key, nested_paths in rank_metadata.items():
-                if item_key not in all_items:
-                    all_items[item_key] = set()
-                all_items[item_key].update(nested_paths.keys())
-
-        # For each item and nested path, group ranks by their ShardingMetadata
-        result: dict[str, dict[NestedPath, list[GlobalObjectMetadata]]] = {}
-
-        for item_key, nested_paths in all_items.items():
-            result[item_key] = {}
-
-            for nested_path in nested_paths:
-                # Group ranks by their ShardingMetadata for this path
-                # Use ShardingMetadata._pack() string as key since ShardingMetadata may not be hashable
-                metadata_to_ranks: dict[str, tuple[ShardingMetadata, list[int]]] = {}
-
-                for rank, rank_metadata in all_ranks_metadata.items():
-                    if item_key not in rank_metadata:
-                        continue
-                    item_metadata = rank_metadata[item_key]
-                    if nested_path not in item_metadata:
-                        continue
-
-                    sharding_meta = item_metadata[nested_path]
-
-                    # Create hashable key from ShardingMetadata
-                    meta_key = str(sharding_meta._pack())
-
-                    if meta_key in metadata_to_ranks:
-                        metadata_to_ranks[meta_key][1].append(rank)
-                    else:
-                        metadata_to_ranks[meta_key] = (sharding_meta, [rank])
-
-                # Build GlobalObjectMetadata list for this path
-                result[item_key][nested_path] = []
-                for _meta_key, (sharding_meta, ranks_list) in metadata_to_ranks.items():
-                    # Determine which ranks hold this data.
-                    # If equivalent_ranks is set (e.g. DTensor), compaction means
-                    # only the representative rank sent metadata, so ranks_list
-                    # is incomplete — use equivalent_ranks for the full set.
-                    # If None, every rank sent its own metadata, so
-                    # ranks_list is already complete.
-                    equiv_ranks = sharding_meta.equivalent_ranks
-                    final_ranks = (
-                        tuple(sorted(equiv_ranks))
-                        if equiv_ranks is not None
-                        else tuple(ranks_list)
-                    )
-
-                    result[item_key][nested_path].append(
-                        GlobalObjectMetadata(
-                            sharding_metadata=sharding_meta,
-                            ranks=final_ranks,
-                        )
-                    )
-
-        total_paths = sum(len(nested_paths) for nested_paths in result.values())
-        logger.info(
-            f"Metadata aggregation: merged_items={len(result)}, merged_paths={total_paths}",
-            extra=event_logger(
-                EventType.LOG_METRIC,
-                metric_name="train.checkpoint_metadata.merge.group.latency_ms",
-            ),
-        )
-
-        return result
 
     def _aggregate_layout_info_across_ranks(
         self,

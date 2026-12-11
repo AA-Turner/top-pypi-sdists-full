@@ -1,18 +1,22 @@
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from typing_extensions import override
 
 from reactivex import Notification, Observable, abc
 from reactivex.disposable import CompositeDisposable, Disposable
-from reactivex.scheduler import VirtualTimeScheduler
 
 from .recorded import Recorded
 from .subscription import Subscription
+
+if TYPE_CHECKING:
+    from .testscheduler import TestScheduler
 
 _T = TypeVar("_T")
 
 
 class ColdObservable(Observable[_T]):
     def __init__(
-        self, scheduler: VirtualTimeScheduler, messages: list[Recorded[_T]]
+        self, scheduler: "TestScheduler", messages: list[Recorded[_T]]
     ) -> None:
         super().__init__()
 
@@ -20,6 +24,7 @@ class ColdObservable(Observable[_T]):
         self.messages = messages
         self.subscriptions: list[Subscription] = []
 
+    @override
     def _subscribe_core(
         self,
         observer: abc.ObserverBase[_T] | None = None,

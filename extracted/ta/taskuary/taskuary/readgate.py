@@ -93,9 +93,25 @@ def own(store, tid, cwd: str = '', wrote: bool = True) -> list:
         # the brief it had handed over was gone from its scratch, and its kept copy was Taskuary's data to it)
         ms = store._rows('SELECT m.MessageId, a.Path FROM message m LEFT JOIN attachment a ON a.MessageId=m.MessageId WHERE m.TaskId=? '
                          "UNION ALL SELECT NULL, Path FROM task_artifact WHERE TaskId=? AND Kind='shown' ORDER BY 1, 2", (int(tid), int(tid)))
-        rs += [m['Path'] for m in ms if m.get('Path')] + [config.home() / 'attachments' / str(int(m)) for m in dict.fromkeys(m['MessageId'] for m in ms) if m is not None]
+        # ...each message's folder spelled under its parent resolved once, never resolved a message (a 1,500-line task resolved 1,500 at every
+        # open - the disk asked a row, slow on Windows; his live app, 2026-12-10): Taskuary makes them, plain folders, never links
+        att = _n(config.home() / 'attachments')
+        rs += [m['Path'] for m in ms if m.get('Path')]
+        mine = [att + os.sep + str(int(m)) for m in dict.fromkeys(m['MessageId'] for m in ms) if m is not None]
+    else: mine = []
     rs += sorted(WROTE.get(int(tid), ())) if wrote and str(tid or '').isdigit() else []
-    return [_n(r) for r in dict.fromkeys(map(str, rs + checkouts(store) + named(store, tid))) if r]
+    return list(dict.fromkeys([_n(r) for r in dict.fromkeys(map(str, rs + named(store, tid))) if r] + mine + _checkouts(store)))
+
+
+def _checkouts(store) -> list:
+    "Every checkout (checkouts), resolved - once a page read: the same for every task, never worked out again for each one the rail cards."
+    from .readonce import kept
+    return kept(('readgate.checkouts', id(store)), lambda: [_n(r) for r in dict.fromkeys(map(str, checkouts(store))) if r])
+def _never() -> list:
+    "The never-places (floor.kept_secret), resolved - once a page read."
+    from . import floor
+    from .readonce import kept
+    return kept(('readgate.never',), lambda: [_n(x) for x in floor.kept_secret()])
 
 
 # A FOLDER THE OWNER NAMES IS HIS GO-AHEAD (design round 3, 2026-11-18: "fix the rounding bug - my checkout is at <path>" from New, and the
@@ -106,11 +122,10 @@ _PATHISH = re.compile(r'(?<![\w/\\])(?:[A-Za-z]:[\\/]|~[\\/]|/(?=\w))')
 def named(store, tid) -> list:
     "The folders the owner named in his own words on task `tid` that exist here."
     if store is None or not str(tid or '').isdigit(): return []
-    from . import floor, general
-    t = store.get_task(int(tid)) or {}
-    said = [str(t.get('Summary') or '')] if t.get('OriginBase') == 'owner' else []
+    from . import floor, general, ownwork
+    said = [ownwork.his(store, store.get_task(int(tid)) or {})]
     said += [str(c.get('Body') or '') for c in store.list_comments(int(tid), internal=True) if c.get('ActorType') == general.USER_TYPE and not general.is_brief(c)]
-    nev, out = [_n(p) for p in floor.kept_secret()], []
+    nev, out = _never(), []
     for text in said:
         for line in text.splitlines():
             for m in _PATHISH.finditer(line):
@@ -169,7 +184,17 @@ def _sids(store, tid) -> list:
     except Exception: return [kept] if kept else []
 
 
+_PLACES: dict = {}
 def _open() -> list:
+    """The open places (_places), resolved once for the places they are: programs' and the system's folders, the same for every task and
+    every read - resolved again only where one of them is spelled otherwise (a setting, the environment). Resolving asks the disk: a task's
+    open resolved the same 25 folders four times over (his live app, 2026-12-10)."""
+    k = tuple(map(str, _places()))
+    if k not in _PLACES:
+        if len(_PLACES) > 8: _PLACES.clear()
+        _PLACES[k] = [_n(r) for r in k]
+    return list(_PLACES[k])
+def _places() -> list:
     """The temp folder, where a CLI keeps its scratchpad, and installed programs' folders - nobody's files: reading a library or a tool
     there is not reading the owner's things. Judged after the never-list: Taskuary's home in a temp folder is still Taskuary's."""
     rs = [tempfile.gettempdir(), sys.base_prefix, sys.prefix, *(os.environ.get(v) for v in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'SystemRoot'))]
@@ -183,7 +208,7 @@ def _open() -> list:
     # settings in the same home stay on the never-list (floor.kept_secret), judged before this
     from .climodels import claude_home, codex_home
     rs += [Path(h) / d for h in (claude_home(), codex_home(), Path.home() / '.agents') for d in ('skills', 'plugins', 'agents', 'commands')]
-    return [_n(r) for r in rs if r]
+    return [r for r in rs if r]
 
 
 # ...AND WHERE PROGRAMS INSTALLED FOR THE WHOLE MACHINE KEEP THEIR OWN FILES (%ProgramData%: a package manager's bin, a tool's shims), ITS NAMES
@@ -204,9 +229,8 @@ def _roots(store, tid, cwd: str) -> tuple:
     a task open worked them out for each held read it had - its mail's files, the folders he named, every checkout - 3 s on a 1,700-row task
     with 20 such cards, and the card pass behind it as much again (2026-12-04). Once a page read (readonce); else kept for a beat while nothing
     they are read from was written (the processing generation: its mail, files, lines and sessions; the files its agent wrote)."""
-    from . import floor
     from .readonce import kept, _ONCE
-    make = lambda: (own(store, tid, cwd) + _open(), [_n(x) for x in floor.kept_secret()])
+    make = lambda: (own(store, tid, cwd) + _open(), _never())
     if _ONCE.get() is not None: return kept(('readgate.roots', id(store), str(tid), cwd), make)
     try: gen = (store._one('SELECT DirtyGeneration AS g FROM processing_reconcile_state WHERE Singleton=1') or {}).get('g')
     except Exception: return make()
@@ -220,7 +244,7 @@ def opened(store, tid, p: dict) -> bool:
     """A held step that was only reads the gate lets through now (`p` a shell_act payload): never his to answer, so never drawn (the owner,
     2026-11-17: "Read craft-floor.md in reference · Dismissed" stood after the CLI's own skills were opened - "it told you to get rid of it").
     His own Approve is no opening here: a folder he let in stays his press, on its card."""
-    from . import floor, shellgate
+    from . import shellgate
     if p.get('action') != 'shell_act' or not p.get('reads'): return False
     cwd = p.get('cwd') or ''
     from .readonce import kept
@@ -228,9 +252,10 @@ def opened(store, tid, p: dict) -> bool:
     # ...THE TASK'S ROOTS ONCE FOR A PAGE READ (readonce), never once a card: a task open worked them out for each held read it had - its mail's
     # files, the folders he named, every checkout - 3 s on a 1,700-row task with 20 such cards (2026-12-04)
     ok, nev = _roots(store, tid, cwd)
-    # ...each read resolved once, not once a root: resolving asks the disk, and a task's roots are dozens (every mail's files) - a held card's
-    # check was a thousand of them on every read of its task (his live app, 2026-12-02)
-    return all(not any(_in(f, r) for r in nev) and any(_in(f, r) for r in ok) for f in map(_n, p['reads']))
+    # ...AND ITS READS AS THE GATE WROTE THEM, never resolved again: each is the folder judge resolved as it held the step (shellgate.check), so
+    # only its case is folded here - resolving asks the disk, a card at a time on every read of its task and on every task the rail cards
+    # (his live app, 2026-12-10: 30% of an 11.6 s open in realpath, on Windows)
+    return all(not any(_in(f, r) for r in nev) and any(_in(f, r) for r in ok) for f in map(os.path.normcase, map(str, p['reads'])))
 
 
 def granted(store, tid) -> list:
@@ -260,7 +285,7 @@ def judge(store, tid, paths, cwd: str = '', write: bool = False, unread=(), repl
     is returned as held."""
     if not paths: return [], ''
     from . import floor
-    mine, nev, sids = own(store, tid, cwd, wrote=not replaces), [_n(p) for p in floor.kept_secret()], () if write else _sids(store, tid)
+    mine, nev, sids = own(store, tid, cwd, wrote=not replaces), _never(), () if write else _sids(store, tid)
     made = FILES.get(int(tid), set()) if replaces and str(tid or '').isdigit() else set()
     ok = granted(store, tid) + ([_n(tempfile.gettempdir())] if write else _open())
     verb = 'write' if write else 'read'
@@ -277,7 +302,9 @@ def judge(store, tid, paths, cwd: str = '', write: bool = False, unread=(), repl
         # is a folder that holds one (red team #3: `grep -r token /`, `tar c ~`, `find / -exec cat` read config.toml past the never-list)
         sec = [r for r in nev if _in(p, r) or (_reaches(pat, r) if pat != p else _in(r, p) and not isinstance(raw, Listed))]
         if any(_in(p, r) and (not sec or any(_in(r, n) for n in sec)) for r in mine) or (not sec and (fetched(p, cwd, sids) or p in made)): continue
-        if sec: return [], pp.wall_of([pp.act('own_skills' if _in(p, _n(skills_folder())) else 'secret', f'{verb} {raw}')])[0]
+        if sec:
+            why = pp.wall_of([pp.act('own_skills' if _in(p, _n(skills_folder())) else 'secret', f'{verb} {raw}')])[0]
+            return [], why if any(_in(p, r) for r in sec) else Holds(why, _cut(str(raw)), verb, _under(p, mine + granted(store, tid), sec))
         if any(_in(p, r) for r in ok) or (not write and (_proc_free(p) or isinstance(raw, Listed) and any(_in(p, r) for r in _listable()))): continue
         p = resolved(os.path.expanduser(_cut(str(raw))))     # ...said as the owner's own spelling of it, never case-folded
         folder = p if os.path.isdir(p) else os.path.dirname(p)
@@ -295,6 +322,22 @@ def judge(store, tid, paths, cwd: str = '', write: bool = False, unread=(), repl
     if blind: out.append(pp.act('unknown' if write else pp.outside(store, 'read'),f'{verb} files at a path it builds from a variable' + (f' ({named})' if named else ''),
                                 tool=verb, where='', folder='', **({'why': UNKNOWN} if write else {})))
     return (out if every else pp.held(out)), ''           # every: what it touches outside, run or not (its tests read the parser so)
+
+
+# A FOLDER THAT ONLY HOLDS A NEVER-PLACE IS WALLED WHOLE, AND SAYS WHAT IN IT IS OPEN (the real loop, 2026-12-09: a search over the folder above
+# the task's checkouts was refused in the words of a read of the sign-ins themselves - "go on with the task from what it holds" - so the agent gave
+# up on code it could have searched one folder down). The rule's why as ever, and the way on that is true of THIS path: the task's folders in it
+class Holds(str):
+    "judge's `never` for a path that holds a never-place: the rule's why, with its own way on (`instead` - gate.instead says it on every road)."
+    def __new__(cls, why, path, verb, opens):
+        o = super().__new__(cls, why)
+        o.instead = (f"{path} holds such a place, so it is not {'written' if verb == 'write' else 'read'} whole. "
+                     + (f"Open in it, each by its own path: {', '.join(opens)}." if opens else 'A folder inside it is taken by its own path.'))
+        return o
+def _under(p: str, roots: list, nev: list, most: int = 6) -> list:
+    "The folders of `roots` inside `p` that are outside every never-place - the outermost of them, in the roots' own order."
+    rs = [r for r in dict.fromkeys(roots) if r != p and _in(r, p) and not any(_in(r, n) for n in nev) and os.path.isdir(r)]
+    return [r for r in rs if not any(o != r and _in(r, o) for o in rs)][:most]
 
 
 def ask(folder: str, names: list, write: bool, kind: str) -> dict:
@@ -327,6 +370,8 @@ def refused(store, tid, sid, out, write: bool = False, waits: bool = False, cmd:
     what is there by that name in its shell's folder; else no folder is known, and none is named."""
     from . import sandbox, sandboxsetup, shellgate
     if store is None or not str(tid or '').isdigit() or not sandbox.on() or not (said := wall_refused(out)): return {}
+    from . import gate
+    if gate.theirs(store, tid): return {}             # ...a stranger's task opens no folder of his to the agents: no card whose yes would (gate._floor)
     if not os.path.isabs(p := os.path.expanduser(said)):
         ws, tail = [], os.sep + os.path.normcase(os.path.normpath(p))
         rs = command_paths(cmd, cwd, env_for(store, tid, cwd), writes=ws) if cmd else []

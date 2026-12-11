@@ -24,12 +24,12 @@ from .. import schemas
 if TYPE_CHECKING:
     from ..client import Client
 from .models import (
-    GetSubscriptionsResponse,
+    DeleteSubscriptionResponse,
     GetSubscriptionCountResponse,
     ValidateSubscriptionResponse,
     CreateSubscriptionRequest,
     CreateSubscriptionResponse,
-    DeleteSubscriptionResponse,
+    GetSubscriptionsResponse,
 )
 
 
@@ -41,22 +41,24 @@ class AccountActivityClient:
         self.client = client
 
 
-    def get_subscriptions(
-        self, webhook_id: schemas.WebhookConfigId
-    ) -> GetSubscriptionsResponse:
+    def delete_subscription(
+        self, webhook_id: schemas.WebhookConfigId, user_id: schemas.UserId
+    ) -> DeleteSubscriptionResponse:
         """
-        Get Subscriptions
-        Retrieves a list of all active subscriptions for a given webhook.
+        Delete Subscription
+        Deletes an Account Activity subscription for the given webhook and user ID.
         Args:
             webhook_id: webhook_id
+            user_id: user_id
             Returns:
-            GetSubscriptionsResponse: Response data
+            DeleteSubscriptionResponse: Response data
         """
         url = (
             self.client.base_url
-            + "/2/account_activity/webhooks/{webhook_id}/subscriptions/all/list"
+            + "/2/account_activity/webhooks/{webhook_id}/subscriptions/{user_id}/all"
         )
         url = url.replace("{webhook_id}", urllib.parse.quote(str(webhook_id), safe=""))
+        url = url.replace("{user_id}", urllib.parse.quote(str(user_id), safe=""))
         # Per-request authentication headers are built dynamically below without mutating session.headers
         params = {}
         headers = {}
@@ -88,7 +90,7 @@ class AccountActivityClient:
                 selected_auth = "oauth1"
         # Multiple schemes acceptable - use priority based on operation type
         elif len(acceptable_schemes) > 1:
-            is_write_operation = "GET" in ["POST", "PUT", "DELETE", "PATCH"]
+            is_write_operation = "DELETE" in ["POST", "PUT", "DELETE", "PATCH"]
             if is_write_operation:
                 # Priority for write operations: OAuth1 > OAuth2 User Token > Bearer Token
                 if "UserToken" in acceptable_schemes and available_oauth1:
@@ -119,7 +121,7 @@ class AccountActivityClient:
                     query_string = urllib.parse.urlencode(params)
                     full_url = f"{url}?{query_string}" if query_string else url
                 req_headers["Authorization"] = self.client.auth.build_request_header(
-                    method="GET",
+                    method="DELETE",
                     url=full_url,
                     body="",
                 )
@@ -141,13 +143,13 @@ class AccountActivityClient:
         # Make the request
         if self.client.timeout is not None or self.client.max_retries > 0:
             response = self.client._send_with_retry(
-                "get",
+                "delete",
                 url,
                 params=params,
                 headers_factory=_build_request_headers,
             )
         else:
-            response = self.client.session.get(
+            response = self.client.session.delete(
                 url,
                 params=params,
                 headers=_build_request_headers(),
@@ -157,7 +159,7 @@ class AccountActivityClient:
         # Parse the response data
         response_data = response.json()
         # Convert to Pydantic model if applicable
-        return GetSubscriptionsResponse.model_validate(response_data)
+        return DeleteSubscriptionResponse.model_validate(response_data)
 
 
     def get_subscription_count(
@@ -523,24 +525,22 @@ class AccountActivityClient:
         return CreateSubscriptionResponse.model_validate(response_data)
 
 
-    def delete_subscription(
-        self, webhook_id: schemas.WebhookConfigId, user_id: schemas.UserId
-    ) -> DeleteSubscriptionResponse:
+    def get_subscriptions(
+        self, webhook_id: schemas.WebhookConfigId
+    ) -> GetSubscriptionsResponse:
         """
-        Delete Subscription
-        Deletes an Account Activity subscription for the given webhook and user ID.
+        Get Subscriptions
+        Retrieves a list of all active subscriptions for a given webhook.
         Args:
             webhook_id: webhook_id
-            user_id: user_id
             Returns:
-            DeleteSubscriptionResponse: Response data
+            GetSubscriptionsResponse: Response data
         """
         url = (
             self.client.base_url
-            + "/2/account_activity/webhooks/{webhook_id}/subscriptions/{user_id}/all"
+            + "/2/account_activity/webhooks/{webhook_id}/subscriptions/all/list"
         )
         url = url.replace("{webhook_id}", urllib.parse.quote(str(webhook_id), safe=""))
-        url = url.replace("{user_id}", urllib.parse.quote(str(user_id), safe=""))
         # Per-request authentication headers are built dynamically below without mutating session.headers
         params = {}
         headers = {}
@@ -572,7 +572,7 @@ class AccountActivityClient:
                 selected_auth = "oauth1"
         # Multiple schemes acceptable - use priority based on operation type
         elif len(acceptable_schemes) > 1:
-            is_write_operation = "DELETE" in ["POST", "PUT", "DELETE", "PATCH"]
+            is_write_operation = "GET" in ["POST", "PUT", "DELETE", "PATCH"]
             if is_write_operation:
                 # Priority for write operations: OAuth1 > OAuth2 User Token > Bearer Token
                 if "UserToken" in acceptable_schemes and available_oauth1:
@@ -603,7 +603,7 @@ class AccountActivityClient:
                     query_string = urllib.parse.urlencode(params)
                     full_url = f"{url}?{query_string}" if query_string else url
                 req_headers["Authorization"] = self.client.auth.build_request_header(
-                    method="DELETE",
+                    method="GET",
                     url=full_url,
                     body="",
                 )
@@ -625,13 +625,13 @@ class AccountActivityClient:
         # Make the request
         if self.client.timeout is not None or self.client.max_retries > 0:
             response = self.client._send_with_retry(
-                "delete",
+                "get",
                 url,
                 params=params,
                 headers_factory=_build_request_headers,
             )
         else:
-            response = self.client.session.delete(
+            response = self.client.session.get(
                 url,
                 params=params,
                 headers=_build_request_headers(),
@@ -641,4 +641,4 @@ class AccountActivityClient:
         # Parse the response data
         response_data = response.json()
         # Convert to Pydantic model if applicable
-        return DeleteSubscriptionResponse.model_validate(response_data)
+        return GetSubscriptionsResponse.model_validate(response_data)

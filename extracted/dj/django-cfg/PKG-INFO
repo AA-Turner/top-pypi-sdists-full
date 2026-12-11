@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.211
+Version: 2.4.212
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai

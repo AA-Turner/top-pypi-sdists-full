@@ -51,8 +51,9 @@ from muxtower.sessions.models import CreateSession
 METHOD_SINCE = {
     "owner_input": 3, "resolve_held_input": 3, "send_if_no_dialog": 3,
     "account_logins": 4, "start_account_login": 4, "account_login_screen": 4, "account_login_input": 4,
+    "resolve_unsent": 5,
 }  # fmt: skip
-PROTOCOL = 4
+PROTOCOL = 5
 assert PROTOCOL == max(METHOD_SINCE.values())
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -67,6 +68,7 @@ METHODS = frozenset({
     "settings", "set_settings", "mint_token", "revoke_token", "names", "default_folder", "ended_bridges",
     "carries", "attachment", "place", "claude_conversation", "shared", "media", "owner_input", "resolve_held_input",
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
+    "resolve_unsent",
 })  # fmt: skip
 
 
@@ -84,9 +86,10 @@ def supports(version: int, method: str) -> bool:
 
 # What a node may ask of its hub (protocol 2): one of its sessions calls a team tool.
 # chip_groups, project_order, project_colours: the app's groups, order and colours of projects (`chips/`);
-# triggers: their list and `muxtower trigger` (`triggers/`); inbox: the owner's Inbox (`inbox/`)
+# triggers: their list and `muxtower trigger` (`triggers/`); inbox: the owner's Inbox (`inbox/`);
+# slash_commands: the slash commands the owner sent, to suggest again (`slash/`)
 HUB_METHODS = frozenset(
-    {"team_tool", "chip_groups", "project_order", "project_colours", "playbook", "triggers", "inbox"}
+    {"team_tool", "chip_groups", "project_order", "project_colours", "playbook", "triggers", "inbox", "slash_commands"}
 )
 TEAM_TOOLS = frozenset({"my_team", "set_role", "set_project", "send_task", "read_playbook"})
 # An agent's own triggers (`triggers/tools.py`), kept on the hub.

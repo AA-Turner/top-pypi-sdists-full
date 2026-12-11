@@ -126,7 +126,9 @@ def sync_detailed(
     machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
     name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
     as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
-    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`). Idempotent: repeating the cancel on
+    an order this path already closed answers the same `202` with the server, with no second audit row
+    and no supplier call.
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -186,7 +188,9 @@ def sync(
     machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
     name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
     as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
-    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`). Idempotent: repeating the cancel on
+    an order this path already closed answers the same `202` with the server, with no second audit row
+    and no supplier call.
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -241,7 +245,9 @@ async def asyncio_detailed(
     machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
     name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
     as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
-    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`). Idempotent: repeating the cancel on
+    an order this path already closed answers the same `202` with the server, with no second audit row
+    and no supplier call.
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
@@ -299,7 +305,9 @@ async def asyncio(
     machine (its vendor id answers not-found, or with no vendor id no live machine carries the order's
     name), is closed instead: the row moves to `terminated` with no supplier write and no money, audited
     as `compute.server.close_failed`, and the answer is `202` with the server. An unreadable supplier
-    refuses with `422` (`refusal.compute.voidSupplierUnreadable`).
+    refuses with `422` (`refusal.compute.voidSupplierUnreadable`). Idempotent: repeating the cancel on
+    an order this path already closed answers the same `202` with the server, with no second audit row
+    and no supplier call.
 
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,

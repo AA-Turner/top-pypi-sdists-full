@@ -16,7 +16,7 @@ def last_or_default_async(
     def subscribe(
         observer: abc.ObserverBase[_T | None],
         scheduler: abc.SchedulerBase | None = None,
-    ):
+    ) -> abc.DisposableBase:
         value = [default_value]
         seen_value = [False]
 
@@ -24,7 +24,7 @@ def last_or_default_async(
             value[0] = x
             seen_value[0] = True
 
-        def on_completed():
+        def on_completed() -> None:
             if not seen_value[0] and not has_default:
                 observer.on_error(SequenceContainsNoElementsError())
             else:
@@ -61,7 +61,9 @@ def last_or_default(
                 ops.last_or_default(default_value),
             )
 
-        return last_or_default_async(source, True, default_value)
+        return last_or_default_async(
+            source, has_default=True, default_value=default_value
+        )
 
     return last_or_default
 

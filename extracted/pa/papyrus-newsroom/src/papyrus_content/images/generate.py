@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = Path(__file__).resolve().parent
 CLI_SPEC = PACKAGE / "cli_generated.py"
 TS_TYPES = REPO_ROOT / "lib" / "images" / "operations.generated.ts"
-SKILL = REPO_ROOT / "skills" / "image-work" / "SKILL.md"
+SKILL = REPO_ROOT / "src" / "papyrus_content" / "data" / "skills" / "image-work" / "SKILL.md"
 DOCS = REPO_ROOT / "docs" / "images.md"
 
 SOURCE = "src/papyrus_content/images/operations.py"
@@ -213,9 +213,9 @@ def render_ts() -> str:
         out.append(f"  {item.name}: {{ effect: {json.dumps(item.effect)}, agentAllowed: {json.dumps(item.agent_allowed)}, agentRung: {json.dumps(item.agent_rung)}, agentRefusal: {json.dumps(item.agent_refusal)}, group: {json.dumps(item.group)}, "
                    f"command: {json.dumps(item.command)} }},")
     out += ["} as const;", "",
-            "/** `group` says which door: images go through imageRead and imageWrite, guidelines through guidelinesRead and guidelinesWrite; announcements, ratings, handoffs and translations have no door yet (the console reads and writes their models directly); agents go through agentPolicyChange (pause, resume, pauses) and agentWake (wake). */",
+            "/** `group` says which door: images go through imageRead and imageWrite, guidelines through guidelinesRead and guidelinesWrite; announcements, ratings, handoffs, translations and stories and references have no door yet (the console reads and writes their models directly); agents go through agentPolicyChange (pause, resume, pauses) and agentWake (wake). */",
             "export type ImageTransport = (request: {", "  op: ImageOperationName;", "  input: unknown;", "  effect: \"read\" | \"write\" | \"spend\";",
-            "  group: \"images\" | \"guidelines\" | \"announcements\" | \"ratings\" | \"handoffs\" | \"agents\" | \"translations\";", "}) => Promise<unknown>;", "",
+            "  group: \"images\" | \"guidelines\" | \"announcements\" | \"ratings\" | \"handoffs\" | \"agents\" | \"translations\" | \"stories\" | \"references\";", "}) => Promise<unknown>;", "",
             "export async function callImageOperation<Name extends ImageOperationName>(",
             "  name: Name,", "  input: ImageOperations[Name][\"input\"],", "  send: ImageTransport,",
             "): Promise<ImageEnvelope<ImageOperations[Name][\"result\"]>> {",
@@ -235,11 +235,17 @@ def error_table() -> list[str]:
 
 def skill_block() -> str:
     lines = [f"<!-- Generated from {SOURCE}. Do not edit by hand; run scripts/generate-image-operations.py. -->", "", "## Reference: the operations", "",
-             "Each operation is a command and a tool with the same input and the same JSON result. Each operation names the lowest rung of the site's agent policy that lets an agent call it; below that rung the gate answers an agent `human_required`, and a person-only operation answers `human_required` or `blocked` at every rung.", "",
-             "| Operation (MCP tool) | Command | What it does | Agent may call | Errors it can return |", "| --- | --- | --- | --- | --- |"]
+             "Each command gives the same input and the same JSON result on the command line and on the papyrus tools; one the hosted tools do not run says (command line only). Each names the lowest rung of the site's agent policy that lets an agent call it; below that rung the gate answers an agent `human_required`, and a person-only command answers `human_required` or `blocked` at every rung.", "",
+             "| Command | What it does | Agent may call | Errors it can return |", "| --- | --- | --- | --- |"]
+    from ..guidance_checks import MARK, served_anywhere
+
     for item in IMAGE_OPERATIONS:
+        if not item.command.startswith("papyrus ") or "(" in item.command:   # an operation no command offers yet is not something an agent can do
+            continue
         errors = ", ".join(f"`{code}`" for code in item.errors) or "only the common ones"
-        lines.append(f"| `{item.name}` | `{item.command}` | {cell(item.summary)} | {agent_words(item)} | {errors} |")
+        words = item.command.removeprefix("papyrus ").split(" --")[0]
+        mark = "" if words in served_anywhere() else f" {MARK}"
+        lines.append(f"| `{item.command}`{mark} | {cell(item.summary)} | {agent_words(item)} | {errors} |")
     lines += ["", f"Every operation may also return: {', '.join(f'`{code}`' for code in COMMON_ERRORS)}.", "", "### Every result", "",
               "Success: `{\"ok\": true, \"op\": \"...\", \"publication\": \"...\", \"result\": {...}, \"warnings\": []}`. "
               "Failure: `{\"ok\": false, \"op\": \"...\", \"error\": {\"code\": \"...\", \"message\": \"...\", \"retryable\": false, \"details\": {}}}`. "
@@ -275,7 +281,7 @@ def docs_block() -> str:
               "The commands print the envelope as JSON and exit 0 on success and 2 on any error. `--dry-run` on a write or spend command checks the input and "
               "prints it back as `{\"dryRun\": true, \"input\": ...}` in the result without calling anything. `--input-file PATH` gives the whole input as JSON; flags override it. "
               "A command is run as an agent unless there is positive evidence of a person: an interactive terminal on standard input, no `PAPYRUS_ACTOR_KIND=agent`, and none of the markers a coding-agent runtime sets (`src/papyrus_content/actor_identity.py`). A script, a CI step, a pipe or an agent's shell is an agent, so an agent that says nothing is still one; an agent may not call person-only operations and gets one picture, not a set.", "",
-              "**Applying a picture.** `apply` requires `--alt`, written by someone who has seen the picture. A generation brief is an instruction to the image model, not a description, so alt text that is empty, equal to the brief or containing it is refused with `checks_failed`, and the Story checklist's `illustration` step stays open for a cover whose alt text is the brief. `apply` never marks a picture `human-verified` on its own: only `--reviewed`, said by a person who looked at the picture, does that (recorded with who and when). An agent passing `--reviewed` is refused with `human_required`; every other apply leaves the picture `unreviewed` and opens a review request. `images review --decision keep` is the other way, and only a person may.", "",
+              "**Applying a picture.** `apply` requires `--alt`, written by someone who has seen the picture. A generation brief is an instruction to the image model, not a description, so alt text that is empty, equal to the brief or containing it is refused with `checks_failed`, and the Story checklist's `illustration` step stays open for a cover whose alt text is the brief. `apply` never marks a picture `human-verified` on its own: only `--reviewed`, said by a person who looked at the picture, does that (recorded with who and when). An agent passing `--reviewed` is refused with `human_required`; every other apply leaves the picture `unreviewed`, with the site's `imageReview` setting recorded on its row. `images review --decision keep` is the other way, and only a person may.", "",
               f"Every operation may return {', '.join(f'`{code}`' for code in COMMON_ERRORS)}.", "", *error_table(), ""]
     for item in IMAGE_OPERATIONS:
         lines += [f"## {item.name}", "", item.summary, "", f"- Command: `{item.command}`", f"- MCP tool: `{item.name}`", f"- Effect: {item.effect}",

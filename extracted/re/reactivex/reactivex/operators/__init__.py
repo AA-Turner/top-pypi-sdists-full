@@ -1,8 +1,5 @@
-# pylint: disable=too-many-lines,redefined-builtin,import-outside-toplevel
-
-
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -34,6 +31,9 @@ from reactivex.typing import (
     PredicateIndexed,
 )
 
+_A = TypeVar("_A")
+_B = TypeVar("_B")
+_C = TypeVar("_C")
 _T = TypeVar("_T")
 _T1 = TypeVar("_T1")
 _T2 = TypeVar("_T2")
@@ -337,9 +337,9 @@ def buffer_with_time_or_count(
 
     Examples:
         >>> # 5s or 50 items in an array
-        >>> res = source._buffer_with_time_or_count(5.0, 50)
+        >>> res = buffer_with_time_or_count(5.0, 50)
         >>> # 5s or 50 items in an array
-        >>> res = source._buffer_with_time_or_count(5.0, 50, Scheduler.timeout)
+        >>> res = buffer_with_time_or_count(5.0, 50, TimeoutScheduler())
 
     Args:
         timespan: Maximum time length of a buffer.
@@ -392,9 +392,33 @@ def catch(
     return catch_(handler)
 
 
+@overload
+def combine_latest(
+    __a: Observable[_A],
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A]]]: ...
+
+
+@overload
+def combine_latest(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B]]]: ...
+
+
+@overload
+def combine_latest(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B, _C]]]: ...
+
+
+@overload
 def combine_latest(
     *others: Observable[Any],
-) -> Callable[[Observable[Any]], Observable[Any]]:
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]: ...
+
+
+def combine_latest(
+    *others: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]:
     """Merges the specified observable sequences into one observable
     sequence by creating a tuple whenever any of the
     observable sequences produces an element.
@@ -419,6 +443,30 @@ def combine_latest(
     from ._combinelatest import combine_latest_
 
     return combine_latest_(*others)
+
+
+@overload
+def zip_latest(
+    __a: Observable[_A],
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A]]]: ...
+
+
+@overload
+def zip_latest(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B]]]: ...
+
+
+@overload
+def zip_latest(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B, _C]]]: ...
+
+
+@overload
+def zip_latest(
+    *others: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]: ...
 
 
 def zip_latest(
@@ -724,8 +772,8 @@ def delay_with_mapper(
         >>> res = source.delay_with_mapper(lambda x: reactivex.timer(5.0))
         >>> # with delay and mapper
         >>> res = source.delay_with_mapper(
-            reactivex.timer(2.0), lambda x: reactivex.timer(x)
-        )
+        ...     reactivex.timer(2.0), lambda x: reactivex.timer(x)
+        ... )
 
     Args:
         subscription_delay: [Optional] Sequence indicating the delay
@@ -988,7 +1036,7 @@ def element_at(index: int) -> Callable[[Observable[_T]], Observable[_T]]:
     """
     from ._elementatordefault import element_at_or_default_
 
-    return element_at_or_default_(index, False)
+    return element_at_or_default_(index, has_default=False)
 
 
 def element_at_or_default(
@@ -1021,7 +1069,7 @@ def element_at_or_default(
     """
     from ._elementatordefault import element_at_or_default_
 
-    return element_at_or_default_(index, True, default_value)
+    return element_at_or_default_(index, has_default=True, default_value=default_value)
 
 
 def exclusive() -> Callable[[Observable[Observable[_T]]], Observable[_T]]:
@@ -1140,7 +1188,7 @@ def finally_action(action: typing.Action) -> Callable[[Observable[_T]], Observab
         --1--2--3--4--6-7-|
 
     Example:
-        >>> res = finally_action(lambda: print('sequence ended')
+        >>> res = finally_action(lambda: print('sequence ended'))
 
     Args:
         action: Action to invoke after the source observable sequence
@@ -1184,7 +1232,7 @@ def find(
 
     return cast(
         Callable[[Observable[_T]], Observable[_T | None]],
-        find_value_(predicate, False),
+        find_value_(predicate, yield_index=False),
     )
 
 
@@ -1217,7 +1265,7 @@ def find_index(
 
     return cast(
         Callable[[Observable[_T]], Observable[int | None]],
-        find_value_(predicate, True),
+        find_value_(predicate, yield_index=True),
     )
 
 
@@ -1355,7 +1403,7 @@ def flat_map(
     sequences into one observable sequence.
 
     Example:
-        >>> flat_map(Observable.of(1, 2, 3))
+        >>> flat_map(reactivex.of(1, 2, 3))
 
     Args:
         mapper: A transform function to apply to each element or an
@@ -1423,7 +1471,7 @@ def flat_map_indexed(
     sequences into one observable sequence.
 
     Example:
-        >>> source.flat_map_indexed(Observable.of(1, 2, 3))
+        >>> source.flat_map_indexed(reactivex.of(1, 2, 3))
 
     Args:
         mapper_indexed: [Optional] A transform function to apply to
@@ -1466,6 +1514,30 @@ def flat_map_latest(
     from ._flatmap import flat_map_latest_
 
     return flat_map_latest_(mapper)
+
+
+@overload
+def fork_join(
+    __a: Observable[_A],
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A]]]: ...
+
+
+@overload
+def fork_join(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B]]]: ...
+
+
+@overload
+def fork_join(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B, _C]]]: ...
+
+
+@overload
+def fork_join(
+    *others: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]: ...
 
 
 def fork_join(
@@ -1539,12 +1611,39 @@ def group_by(
     return group_by_(key_mapper, element_mapper, subject_mapper)
 
 
+@overload
+def group_by_until(
+    key_mapper: Mapper[_T, _TKey],
+    element_mapper: None,
+    duration_mapper: Callable[[GroupedObservable[_TKey, _T]], Observable[Any]],
+    subject_mapper: Callable[[], Subject[_T]] | None = None,
+) -> Callable[[Observable[_T]], Observable[GroupedObservable[_TKey, _T]]]: ...
+
+
+@overload
+def group_by_until(
+    key_mapper: Mapper[_T, _TKey],
+    element_mapper: Mapper[_T, _TValue],
+    duration_mapper: Callable[[GroupedObservable[_TKey, _TValue]], Observable[Any]],
+    subject_mapper: Callable[[], Subject[_TValue]] | None = None,
+) -> Callable[[Observable[_T]], Observable[GroupedObservable[_TKey, _TValue]]]: ...
+
+
+@overload
 def group_by_until(
     key_mapper: Mapper[_T, _TKey],
     element_mapper: Mapper[_T, _TValue] | None,
     duration_mapper: Callable[[GroupedObservable[_TKey, _TValue]], Observable[Any]],
     subject_mapper: Callable[[], Subject[_TValue]] | None = None,
-) -> Callable[[Observable[_T]], Observable[GroupedObservable[_TKey, _TValue]]]:
+) -> Callable[[Observable[_T]], Observable[GroupedObservable[_TKey, _TValue]]]: ...
+
+
+def group_by_until(
+    key_mapper: Mapper[_T, _TKey],
+    element_mapper: Mapper[_T, Any] | None,
+    duration_mapper: Callable[[GroupedObservable[_TKey, Any]], Observable[Any]],
+    subject_mapper: Callable[[], Subject[Any]] | None = None,
+) -> Callable[[Observable[_T]], Observable[GroupedObservable[_TKey, Any]]]:
     """Groups the elements of an observable sequence according to a
     specified key mapper function. A duration mapper function is used
     to control the lifetime of groups. When a group expires, it
@@ -1564,14 +1663,14 @@ def group_by_until(
     Examples:
         >>> group_by_until(lambda x: x.id, None, lambda : reactivex.never())
         >>> group_by_until(
-            lambda x: x.id, lambda x: x.name, lambda grp: reactivex.never()
-        )
+        ...     lambda x: x.id, lambda x: x.name, lambda grp: reactivex.never()
+        ... )
         >>> group_by_until(
-            lambda x: x.id,
-            lambda x: x.name,
-            lambda grp: reactivex.never(),
-            lambda: ReplaySubject()
-        )
+        ...     lambda x: x.id,
+        ...     lambda x: x.name,
+        ...     lambda grp: reactivex.never(),
+        ...     lambda: ReplaySubject()
+        ... )
 
     Args:
         key_mapper: A function to extract the key for each element.
@@ -2069,10 +2168,6 @@ def min_by(
 
 
 @overload
-def multicast() -> Callable[[Observable[_T]], ConnectableObservable[_T]]: ...
-
-
-@overload
 def multicast(
     subject: abc.SubjectBase[_T],
 ) -> Callable[[Observable[_T]], ConnectableObservable[_T]]: ...
@@ -2103,8 +2198,8 @@ def multicast(
     Examples:
         >>> res = multicast(observable)
         >>> res = multicast(
-            subject_factory=lambda scheduler: Subject(), mapper=lambda x: x
-        )
+        ...     subject_factory=lambda scheduler: Subject(), mapper=lambda x: x
+        ... )
 
     Args:
         subject_factory: Factory function to create an intermediate
@@ -2270,7 +2365,7 @@ def partition_indexed(
 
 def pluck(
     key: _TKey,
-) -> Callable[[Observable[dict[_TKey, _TValue]]], Observable[_TValue]]:
+) -> Callable[[Observable[Mapping[_TKey, _TValue]]], Observable[_TValue]]:
     """Retrieves the value of a specified key using dict-like access (as in
     element[key]) from all elements in the Observable sequence.
 
@@ -2483,6 +2578,7 @@ def repeat(
     Examples:
         >>> repeated = repeat()
         >>> repeated = repeat(42)
+
     Args:
         repeat_count: Number of times to repeat the sequence. If not
         provided, repeats the sequence indefinitely.
@@ -2536,8 +2632,7 @@ def replay(
     Examples:
         >>> res = replay(buffer_size=3)
         >>> res = replay(buffer_size=3, window=0.5)
-        >>> res = replay(None, 3, 0.5)
-        >>> res = replay(lambda x: x.take(6).repeat(), 3, 0.5)
+        >>> res = replay(mapper=lambda x: x.take(6).repeat(), buffer_size=3, window=0.5)
 
     Args:
         mapper: [Optional] Selector function which can use the
@@ -2685,7 +2780,8 @@ def sequence_equal(
         >>> res = sequence_equal([{ "value": 42 }], lambda x, y: x.value == y.value)
         >>> res = sequence_equal(reactivex.return_value(42))
         >>> res = sequence_equal(
-            reactivex.return_value({ "value": 42 }), lambda x, y: x.value == y.value)
+        ...     reactivex.return_value({ "value": 42 }), lambda x, y: x.value == y.value
+        ... )
 
     Args:
         second: Second observable sequence or iterable to compare.
@@ -2952,7 +3048,7 @@ def skip_until_with_time(
         ------------3--4-------|
 
     Examples:
-        >>> res = skip_until_with_time(datetime())
+        >>> res = skip_until_with_time(datetime(2024, 1, 1))
         >>> res = skip_until_with_time(5.0)
 
     Args:
@@ -3238,7 +3334,9 @@ def starmap_indexed(
     """
 
     def starred(indexed_values: tuple[*_Ts, int]) -> _T:
-        return mapper(*indexed_values)
+        # Pyrefly cannot match a variadic tuple with a trailing fixed element
+        # against the mapper's `*args` signature.
+        return mapper(*indexed_values)  # pyrefly: ignore[bad-argument-type]
 
     return compose(map(starred))
 
@@ -3621,8 +3719,9 @@ def take_until_with_time(
         -----1--2--3-----------|
 
     Examples:
-        >>> res = take_until_with_time(dt, [optional scheduler])
-        >>> res = take_until_with_time(5.0, [optional scheduler])
+        >>> res = take_until_with_time(datetime(2024, 1, 1))
+        >>> res = take_until_with_time(5.0)
+        >>> res = take_until_with_time(5.0, scheduler)
 
     Args:
         end_time: Time to stop taking elements from the source
@@ -3876,8 +3975,8 @@ def timeout(
 
     Examples:
         >>> res = timeout(5.0)
-        >>> res = timeout(datetime(), return_value(42))
-        >>> res = timeout(5.0, return_value(42))
+        >>> res = timeout(datetime(2024, 1, 1), reactivex.return_value(42))
+        >>> res = timeout(5.0, reactivex.return_value(42))
 
     Args:
         duetime: Absolute (specified as a datetime object) or relative time
@@ -3908,13 +4007,13 @@ def timeout_with_mapper(
     Examples:
         >>> res = timeout_with_mapper(reactivex.timer(0.5))
         >>> res = timeout_with_mapper(
-            reactivex.timer(0.5), lambda x: reactivex.timer(0.2)
-        )
+        ...     reactivex.timer(0.5), lambda x: reactivex.timer(0.2)
+        ... )
         >>> res = timeout_with_mapper(
-            reactivex.timer(0.5),
-            lambda x: reactivex.timer(0.2),
-            reactivex.return_value(42)
-        )
+        ...     reactivex.timer(0.5),
+        ...     lambda x: reactivex.timer(0.2),
+        ...     reactivex.return_value(42)
+        ... )
 
     Args:
         first_timeout: [Optional] Observable sequence that represents
@@ -4169,7 +4268,7 @@ def window_toggle(
                        +5--6--7|
            +1-|
 
-    >>> res = window(reactivex.interval(0.5), lambda i: reactivex.timer(i))
+    >>> res = window_toggle(reactivex.interval(0.5), lambda i: reactivex.timer(i))
 
     Args:
         openings: Observable sequence whose elements denote the
@@ -4261,9 +4360,33 @@ def window_with_time_or_count(
     return window_with_time_or_count_(timespan, count, scheduler)
 
 
+@overload
+def with_latest_from(
+    __a: Observable[_A],
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A]]]: ...
+
+
+@overload
+def with_latest_from(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B]]]: ...
+
+
+@overload
+def with_latest_from(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B, _C]]]: ...
+
+
+@overload
 def with_latest_from(
     *sources: Observable[Any],
-) -> Callable[[Observable[Any]], Observable[Any]]:
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]: ...
+
+
+def with_latest_from(
+    *sources: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]:
     """The `with_latest_from` operator.
 
     Merges the specified observable sequences into one observable
@@ -4293,7 +4416,33 @@ def with_latest_from(
     return with_latest_from_(*sources)
 
 
-def zip(*args: Observable[Any]) -> Callable[[Observable[Any]], Observable[Any]]:
+@overload
+def zip(
+    __a: Observable[_A],
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A]]]: ...
+
+
+@overload
+def zip(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B]]]: ...
+
+
+@overload
+def zip(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Callable[[Observable[_T]], Observable[tuple[_T, _A, _B, _C]]]: ...
+
+
+@overload
+def zip(
+    *args: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]: ...
+
+
+def zip(
+    *args: Observable[Any],
+) -> Callable[[Observable[Any]], Observable[tuple[Any, ...]]]:
     """Merges the specified observable sequences into one observable
     sequence by creating a tuple whenever all of the
     observable sequences have produced an element at a corresponding
@@ -4363,8 +4512,8 @@ __all__ = [
     "as_observable",
     "average",
     "buffer",
-    "buffer_when",
     "buffer_toggle",
+    "buffer_when",
     "buffer_with_count",
     "buffer_with_time",
     "buffer_with_time_or_count",
@@ -4376,12 +4525,11 @@ __all__ = [
     "contains",
     "count",
     "debounce",
-    "throttle_with_timeout",
     "default_if_empty",
+    "delay",
     "delay_subscription",
     "delay_with_mapper",
     "dematerialize",
-    "delay",
     "distinct",
     "distinct_until_changed",
     "do",
@@ -4471,10 +4619,11 @@ __all__ = [
     "tap",
     "throttle_first",
     "throttle_with_mapper",
-    "timestamp",
+    "throttle_with_timeout",
+    "time_interval",
     "timeout",
     "timeout_with_mapper",
-    "time_interval",
+    "timestamp",
     "to_dict",
     "to_future",
     "to_iterable",
@@ -4483,15 +4632,14 @@ __all__ = [
     "to_set",
     "while_do",
     "window",
-    "window_when",
     "window_toggle",
+    "window_when",
     "window_with_count",
     "window_with_time",
     "window_with_time_or_count",
     "with_latest_from",
     "zip",
     "zip_latest",
-    "zip_with_list",
     "zip_with_iterable",
     "zip_with_list",
 ]

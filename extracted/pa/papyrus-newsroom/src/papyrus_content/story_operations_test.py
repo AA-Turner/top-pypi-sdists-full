@@ -44,8 +44,17 @@ class FakeDynamo:
         table = self.client.tables["Item"]
         staged = copy.deepcopy(table)
         events = dict(self.client.tables.get("StoryActivity", {}))
+        media = copy.deepcopy(self.client.tables.get("MediaAsset", {}))
         for item in TransactItems:
             kind, body = next(iter(item.items()))
+            if body["TableName"] == "MediaAsset":
+                row = {key: _decode(value) for key, value in body["Item"].items()}
+                if row["id"] in media:
+                    raise ClientError({"Error": {"Code": "TransactionCanceledException", "Message": "cancelled"}, "CancellationReasons": [{"Code": "ConditionalCheckFailed"}]}, "TransactWriteItems")
+                if isinstance(row.get("metadata"), (dict, list)):
+                    row["metadata"] = json.dumps(row["metadata"], default=float)
+                media[row["id"]] = row
+                continue
             if body["TableName"] == "StoryActivity":
                 event = {key: _decode(value) for key, value in body["Item"].items()}
                 event_key = (event["storyKey"], event["eventKey"])
@@ -89,6 +98,7 @@ class FakeDynamo:
                 for name in (removes.group(1).split(", ") if removes else []):
                     row.pop(names[name], None)
         self.client.tables["StoryActivity"] = events
+        self.client.tables["MediaAsset"] = media
         table.clear()
         table.update(staged)
 
@@ -138,7 +148,7 @@ class World:
         self.recorder = Recorder()
         self.s3 = FakeS3()
         self.dynamo = FakeDynamo(self.client)
-        self.services = Services(publish=self.recorder.publish, unpublish=self.recorder.unpublish, dynamodb=self.dynamo, item_table="Item", activity_table="StoryActivity", media_bucket="media", s3=self.s3,
+        self.services = Services(publish=self.recorder.publish, unpublish=self.recorder.unpublish, dynamodb=self.dynamo, item_table="Item", activity_table="StoryActivity", media_table="MediaAsset", media_bucket="media", s3=self.s3,
                                  project=lambda client, item_id: {"projected": True, "item": item_id}, clock=lambda: NOW, **services)
 
     @property
@@ -509,7 +519,7 @@ def test_a_story_never_saved_is_read_by_show_and_next_steps():
     principal = Principal("staff", "cli")
     shown = staff._story_current(principal, lineageId=created["lineageId"])
     assert shown["story"]["id"] == row["id"]
-    assert staff.story_next_steps(principal, lineageId=created["lineageId"])["procedure"]["steps"]
+    assert staff.story_procedure_show(principal, lineageId=created["lineageId"])["procedure"]["steps"]
 
 
 def test_a_draft_beside_a_current_version_is_never_the_working_record():
@@ -529,8 +539,10 @@ def test_create_and_move_stage_bring_the_checklist_up_to_date_and_name_the_next_
     lineage = created["lineageId"]
     assert read_steps(world.client, lineage), "create makes the Story's checklist"
     steps = created["nextSteps"]
-    assert steps["stage"] == "idea" and steps["next"]["key"] and steps["suggest"], steps
-    assert all(suggestion["command"].startswith("papyrus ") for suggestion in steps["suggest"])
+    from .hints import Facts, select
+
+    assert steps["stage"] == "idea" and steps["next"]["key"] and steps["versionId"] and "suggest" not in steps, steps
+    assert all(hint["command"].startswith("papyrus ") for hint in select(Facts("stories create", result=created)))
     seen = []
     from . import story_checklist
 
@@ -541,9 +553,10 @@ def test_create_and_move_stage_bring_the_checklist_up_to_date_and_name_the_next_
     finally:
         story_checklist.sync_quietly = original
     assert seen and set(seen) == {lineage}, "a move brings the stored checklist up to date"
-    assert moved["nextSteps"]["stage"] == "assignment" and any("stories move-stage" in suggestion["command"] for suggestion in moved["nextSteps"]["suggest"]), moved["nextSteps"]
-    quoted = [suggestion["command"] for suggestion in moved["nextSteps"]["suggest"] if "move-stage" in suggestion["command"]][0]
-    assert f"--version-id {row['id']}" in quoted
+    from .hints.conditions import next_stage_named
+
+    move = next_stage_named(Facts("stories set-stage", result=moved))   # the facts of the set-stage hint (an answer shows at most three hints, required and recommended first)
+    assert moved["nextSteps"]["stage"] == "assignment" and move["stage"] == "reporting" and move["version"] == row["id"], moved["nextSteps"]
 
 
 def test_a_failing_reminder_never_fails_the_write(monkeypatch):

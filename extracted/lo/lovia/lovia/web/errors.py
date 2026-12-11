@@ -53,6 +53,7 @@ ErrorCode = Literal[
     "schedule_not_found",
     "model_not_found",
     "mcp_server_not_found",
+    "extension_not_found",
     "file_not_found",
     "version_not_found",
     "turn_not_found",
@@ -88,6 +89,7 @@ ErrorCode = Literal[
     "version_damaged",
     "file_moved",
     "file_changing",
+    "extension_busy",
     "attachment_io_error",
     "launch_failed",
     "file_too_large",
@@ -135,6 +137,13 @@ class WebError(HTTPException):
             message, hint = str(exc), None
         # A message-less exception (a bare ConnectError) names its class.
         return cls(status_code, code, message or type(exc).__name__, hint=hint)
+
+
+def workspace_locked(lock: str, message: str) -> WebError:
+    """The refusal of a change the way ``lovia web`` was started rules out;
+    ``lock`` is ``Deployment.workspace_lock()``'s answer."""
+    flag = {"no_workspace": "--no-workspace", "readonly": "--readonly"}[lock]
+    return WebError(403, "workspace_locked", message, hint=f"started with {flag}")
 
 
 def task_chat_read_only() -> WebError:

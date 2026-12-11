@@ -2222,6 +2222,8 @@ class ChalkGRPCClient:
         max_samples: Optional[int],
         env_overrides: Optional[Mapping[str, str]],
         unload_resolvers: Optional[list[dict]] = None,
+        *,
+        branch: str | None | types.EllipsisType = ...,
     ) -> ManualTriggerScheduledQueryResponseDataclass:
         """
         Manually trigger a scheduled query request.
@@ -2240,6 +2242,9 @@ class ChalkGRPCClient:
             The maximum number of samples to compute.
         env_overrides:
             A dictionary of environment values to override during this specific triggered query.
+        branch
+            The branch whose scheduled query to run, on that branch's latest deployment.
+            Omit it to use the client's branch, or pass `None` to run the mainline deployment's.
 
         Other Parameters
         ----------------
@@ -2259,8 +2264,11 @@ class ChalkGRPCClient:
         ...     name="my_scheduled_query",
         ... )
         """
+        branch = self._branch if branch is ... else branch
+        metadata = _canonicalize_headers({CHALK_BRANCH_ID_HEADER: branch} if branch else None)
         proto_resp = self._stub_refresher.call_scheduled_query_stub(
             lambda x: x.ManualTriggerScheduledQuery(
+                metadata=metadata,
                 request=ManualTriggerScheduledQueryRequest(
                     cron_query_name=name,
                     planner_options=planner_options or {},

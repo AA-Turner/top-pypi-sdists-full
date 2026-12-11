@@ -10,14 +10,18 @@ from typing import Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
 
 
-Match2TypedDict = TypeAliasType("Match2TypedDict", Union[str, float, bool])
+CreditDimensionInputMatch2TypedDict = TypeAliasType(
+    "CreditDimensionInputMatch2TypedDict", Union[str, float, bool]
+)
 
 
-Match2 = TypeAliasType("Match2", Union[str, float, bool])
+CreditDimensionInputMatch2 = TypeAliasType(
+    "CreditDimensionInputMatch2", Union[str, float, bool]
+)
 
 
 class CreditDimensionInput2TypedDict(TypedDict):
-    match: Dict[str, Match2TypedDict]
+    match: Dict[str, CreditDimensionInputMatch2TypedDict]
     r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
     credit_cost: float
     r"""Credits consumed per billing-unit group when this dimension matches."""
@@ -26,7 +30,7 @@ class CreditDimensionInput2TypedDict(TypedDict):
 
 
 class CreditDimensionInput2(BaseModel):
-    match: Dict[str, Match2]
+    match: Dict[str, CreditDimensionInputMatch2]
     r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
 
     credit_cost: float
@@ -52,10 +56,14 @@ class CreditDimensionInput2(BaseModel):
         return m
 
 
-Match1TypedDict = TypeAliasType("Match1TypedDict", Union[str, float, bool])
+CreditDimensionInputMatch1TypedDict = TypeAliasType(
+    "CreditDimensionInputMatch1TypedDict", Union[str, float, bool]
+)
 
 
-Match1 = TypeAliasType("Match1", Union[str, float, bool])
+CreditDimensionInputMatch1 = TypeAliasType(
+    "CreditDimensionInputMatch1", Union[str, float, bool]
+)
 
 
 CreditDimensionInputToEnum = Literal["inf",]
@@ -89,7 +97,7 @@ class CreditDimensionInputTier(BaseModel):
 
 
 class CreditDimensionInput1TypedDict(TypedDict):
-    match: Dict[str, Match1TypedDict]
+    match: Dict[str, CreditDimensionInputMatch1TypedDict]
     r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
     tiers: List[CreditDimensionInputTierTypedDict]
     priority: NotRequired[int]
@@ -98,7 +106,7 @@ class CreditDimensionInput1TypedDict(TypedDict):
 
 
 class CreditDimensionInput1(BaseModel):
-    match: Dict[str, Match1]
+    match: Dict[str, CreditDimensionInputMatch1]
     r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
 
     tiers: List[CreditDimensionInputTier]

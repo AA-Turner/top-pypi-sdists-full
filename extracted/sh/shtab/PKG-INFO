@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: shtab
-Version: 1.14.1
+Version: 1.14.2
 Summary: Automagic shell tab completion for Python CLI applications
 Author-email: Casper da Costa-Luis <casper.dcl@physics.org>
-Maintainer-email: tqdm developers <devs@tqdm.ml>
+Maintainer-email: tqdm developers <tqdm@cdcl.ml>
 License: MPL-2.0
 Project-URL: documentation, https://tqdm.github.io/shtab
 Project-URL: repository, https://github.com/tqdm/shtab

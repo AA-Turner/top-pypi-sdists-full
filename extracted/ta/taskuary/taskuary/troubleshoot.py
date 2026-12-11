@@ -166,7 +166,7 @@ def agent_cli(name: str) -> str:
 def agent_start(name: str, n: int = 0) -> dict:
     "Whether this CLI's agents start through its installed connector - and the card that installs it when they do not."
     from . import acpadapter, clis
-    st, label = acpadapter.state(name), next((k['label'] for k in clis.KNOWN if k['name'] == name), name)
+    st, label = acpadapter.state(name, wait=True), next((k['label'] for k in clis.KNOWN if k['name'] == name), name)
     have, want, s = st.get('have'), st.get('want'), st.get('status')
     card = {'label': 'Update the connector' if s in ('update', 'other') else 'Install the connector', 'href': '#cli-agents'}
     why = {'installed': f"{label}'s agent connector {want} is installed, so agents start without fetching it - a slow first turn is the "
@@ -178,8 +178,8 @@ def agent_start(name: str, n: int = 0) -> dict:
                      "npx instead. Update, on its card, replaces it",
            'other': f"{label}'s agent connector {have} is not the {want} this Taskuary runs, so every start fetches {want} through npx "
                     "instead. Install, on its card, puts the right one in",
-           'no_npm': f"there is no npm on this computer, so {label}'s agents start the CLI directly, without its connector. Installing "
-                     "Node.js, then the connector on its card, makes the start quicker"}.get(s, f'{label} needs no agent connector')
+           'no_npm': f"there is no npm (Node.js) on this computer, so {label}'s agents cannot start - they run only through its connector. "
+                     "Install Node.js, then the connector on its card"}.get(s, f'{label} needs no agent connector')
     ok = s in ('installed', 'installing') or not st
     return {'name': label, 'type': '', 'cid': None, 'ok': ok, 'why': why, 'repair': '', 'fix': None if ok else card, 'log': [],
             'steps': [step(n + 1, 'read', f"Checked {label}'s agent connector: {s.replace('_', ' ') if s else 'none needed'}", why, ok=ok)]}

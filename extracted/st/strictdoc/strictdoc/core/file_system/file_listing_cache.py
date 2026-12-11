@@ -31,6 +31,7 @@ import pickle
 import stat
 import tempfile
 import time
+from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from strictdoc.helpers.file_system import is_binary_file
@@ -106,7 +107,7 @@ class FileListingCache:
         if cached_folder is None:
             return None
         try:
-            folder_mtime_ns = os.stat(folder_path).st_mtime_ns
+            folder_mtime_ns = Path(folder_path).stat().st_mtime_ns
         except OSError:
             return None
         if folder_mtime_ns != cached_folder.mtime_ns:
@@ -129,7 +130,7 @@ class FileListingCache:
         if not self.has_recent_folders and self.new_folders == self.folders:
             return
         path_to_cache_dir = os.path.dirname(self.path_to_cache)
-        os.makedirs(path_to_cache_dir, exist_ok=True)
+        Path(path_to_cache_dir).mkdir(parents=True, exist_ok=True)
         content = {
             "key": self.key,
             "written_ns": time.time_ns(),
@@ -143,9 +144,9 @@ class FileListingCache:
         try:
             with os.fdopen(file_descriptor, "wb") as cache_file:
                 pickle.dump(content, cache_file, pickle.HIGHEST_PROTOCOL)
-            os.replace(path_to_tmp_file, self.path_to_cache)
+            Path(path_to_tmp_file).replace(self.path_to_cache)
         except BaseException:
-            os.unlink(path_to_tmp_file)
+            Path(path_to_tmp_file).unlink()
             raise
 
     def _load(self) -> None:
@@ -173,7 +174,7 @@ class FileListingCache:
         for index_, file_ in enumerate(cached_folder.files):
             full_file_path = os.path.join(folder_path, file_.name)
             try:
-                file_stat = os.stat(full_file_path)
+                file_stat = Path(full_file_path).stat()
             except OSError:
                 return None
             if not stat.S_ISREG(file_stat.st_mode):

@@ -1,0 +1,131 @@
+use std::io;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kernal_api::crypto::hmac::Sha256Key;
+
+use super::snapshot::digest;
+
+const LAUNCH_WINDOW_SECONDS: u64 = 900;
+pub(super) const SESSION_WINDOW_SECONDS: u64 = 4 * 60 * 60;
+
+#[derive(Clone)]
+pub(super) enum RunnerAuth {
+    Tunnel(String),
+    Forge(Sha256Key),
+}
+
+impl RunnerAuth {
+    pub(super) fn tunnel(token: &str) -> Self {
+        Self::Tunnel(digest(format!("Bearer {token}").as_bytes()))
+    }
+
+    pub(super) fn forge(path: &Path) -> io::Result<Self> {
+        let contents = std::fs::read_to_string(path)?;
+        let key = contents.trim_end_matches(['\r', '\n']).as_bytes();
+        if key.len() < 32 {
+            return Err(io::Error::other(
+                "Forge CI worker key must be at least 32 bytes.",
+            ));
+        }
+        Ok(Self::Forge(Sha256Key::new(key)))
+    }
+
+    pub(super) fn authorized(&self, header: &[u8], starts_session: bool) -> bool {
+        match self {
+            Self::Tunnel(expected) => digest(header) == *expected,
+            Self::Forge(key) => {
+                let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+                    return false;
+                };
+                std::str::from_utf8(header)
+                    .ok()
+                    .and_then(|value| value.strip_prefix("Bearer "))
+                    .is_some_and(|token| valid_grant(key, token, now.as_secs(), starts_session))
+            }
+        }
+    }
+}
+
+fn valid_grant(key: &Sha256Key, token: &str, now: u64, starts_session: bool) -> bool {
+    let Some((claims, signature)) = token.rsplit_once('.') else {
+        return false;
+    };
+    let mut parts = claims.split('.');
+    let (Some("w1"), Some(account), Some(expiry), Some(nonce), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let Ok(expiry) = expiry.parse::<u64>() else {
+        return false;
+    };
+    if !account.parse::<u64>().is_ok_and(|id| id > 0)
+        || nonce.len() != 43
+        || expiry > now.saturating_add(LAUNCH_WINDOW_SECONDS)
+        || now
+            >= expiry.saturating_add(if starts_session {
+                0
+            } else {
+                SESSION_WINDOW_SECONDS
+            })
+    {
+        return false;
+    }
+    decode_signature(signature).is_some_and(|tag| key.verify(claims.as_bytes(), &tag))
+}
+
+fn decode_signature(signature: &str) -> Option<[u8; 32]> {
+    let encoded: &[u8; 64] = signature.as_bytes().try_into().ok()?;
+    let mut tag = [0; 32];
+    for (byte, &[high, low]) in tag.iter_mut().zip(encoded.as_chunks::<2>().0) {
+        let high = char::from(high).to_digit(16)? as u8;
+        let low = char::from(low).to_digit(16)? as u8;
+        *byte = (high << 4) | low;
+    }
+    Some(tag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_worker_grant_has_a_short_launch_window_and_bounded_download_window() {
+        let key = Sha256Key::new(&[7; 32]);
+        let expiry = 1_000;
+        let nonce = "a".repeat(43);
+        let claims = format!("w1.42.{expiry}.{nonce}");
+        let tag = crate::core::hex_lower(&key.sign(claims.as_bytes()));
+        let grant = format!("{claims}.{tag}");
+        assert!(valid_grant(&key, &grant, expiry - 1, true));
+        let uppercase = format!("{claims}.{}", tag.to_uppercase());
+        assert!(valid_grant(&key, &uppercase, expiry - 1, true));
+        assert!(decode_signature(&tag[..63]).is_none());
+        assert!(decode_signature(&format!("+{}", &tag[1..])).is_none());
+        assert!(!valid_grant(&key, &grant, expiry, true));
+        assert!(valid_grant(&key, &grant, expiry, false));
+        assert!(!valid_grant(
+            &key,
+            &grant,
+            expiry + SESSION_WINDOW_SECONDS,
+            false
+        ));
+        assert!(!valid_grant(
+            &key,
+            &grant.replace(".42.", ".43."),
+            expiry - 1,
+            true
+        ));
+        assert!(!valid_grant(
+            &key,
+            &grant.replace("w1.", "v1."),
+            expiry - 1,
+            true
+        ));
+    }
+}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: meteostat
-Version: 2.2.4
+Version: 2.3.0
 Summary: Access and analyze historical weather and climate data with Python.
 License-File: LICENSE
 Author: Meteostat
@@ -12,6 +12,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: pandas (>=2.3.0,<4.0.0)
+Requires-Dist: pyarrow (>=10.0.1)
 Requires-Dist: pytz (>=2023.3.post1,<2024.0)
 Requires-Dist: requests (>=2.31.0,<3.0.0)
 Description-Content-Type: text/markdown
@@ -76,7 +77,7 @@ START = date(2018, 1, 1)
 END = date(2018, 12, 31)
 
 # Get nearby weather stations
-stations = ms.stations.nearby(POINT, limit=4)
+stations = ms.nearby(POINT, limit=4)
 
 # Get daily data & perform interpolation
 ts = ms.daily(stations, START, END)

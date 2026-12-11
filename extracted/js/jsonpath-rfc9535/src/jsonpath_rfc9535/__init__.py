@@ -22,6 +22,7 @@ from .exceptions import (
     JSONPathRecursionError,
     JSONPathSyntaxError,
     JSONPathTypeError,
+    JSONPathValueError,
 )
 from .functions import (
     LOGICAL_TYPE,
@@ -53,6 +54,7 @@ __all__ = (
     "JSONPathRecursionError",
     "JSONPathSyntaxError",
     "JSONPathTypeError",
+    "JSONPathValueError",
     "Node",
     "NodeList",
     "Parser",

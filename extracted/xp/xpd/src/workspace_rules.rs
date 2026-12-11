@@ -245,16 +245,11 @@ pub(crate) fn run(
         return Ok(WorkspacePass::default());
     };
     let has_dir = paths.iter().any(|path| root.join(path).is_dir());
-    let (entries, by_shown) = collect_workspace_entries(files, sources);
+    let (entries, by_shown) = collect_workspace_entries(root, files, sources);
     if entries.is_empty() {
         return Ok(WorkspacePass::default());
     }
     if !has_dir {
-        if !active_rules.contains_key("default-argument")
-            && !active_rules.contains_key("duplicate-definition")
-        {
-            return Ok(WorkspacePass::default());
-        }
         return run_file_local_entries(
             root,
             pack,
@@ -412,7 +407,7 @@ pub(crate) fn run_in_memory(
     let Some((pack, active_rules)) = active_untangle_rules(catalog) else {
         return Ok(WorkspacePass::default());
     };
-    let (entries, by_shown) = collect_workspace_entries(files, sources);
+    let (entries, by_shown) = collect_workspace_entries(root, files, sources);
     if entries.is_empty() {
         return Ok(WorkspacePass::default());
     }
@@ -501,8 +496,13 @@ fn run_file_local_entries(
             )
         })
         .collect();
-    let diagnostics =
-        untangle::evaluate_file_local(&local_inputs, defaults_mode, allowed_duplicates)?;
+    let diagnostics = if active_rules.contains_key("default-argument")
+        || active_rules.contains_key("duplicate-definition")
+    {
+        untangle::evaluate_file_local(&local_inputs, defaults_mode, allowed_duplicates)?
+    } else {
+        Vec::new()
+    };
     let issue_ctx = WorkspaceIssueCtx {
         root,
         pack,
@@ -512,7 +512,21 @@ fn run_file_local_entries(
         sources,
         by_shown,
     };
-    let (mut issues, consumed_suppressions) = build_workspace_issues(&issue_ctx, diagnostics);
+    let (mut issues, mut consumed_suppressions) = build_workspace_issues(&issue_ctx, diagnostics);
+    let active_names: Vec<&str> = active_rules.keys().copied().collect();
+    for entry in entries {
+        if !entry.text.contains("ast-grep-ignore") {
+            continue;
+        }
+        let sup = FileSuppressions::parse(entry.text, source::language_of(entry.path));
+        let deferred_lines = sup.cross_file_untangle_lines(&active_names);
+        if !deferred_lines.is_empty() {
+            consumed_suppressions
+                .entry(entry.path.clone())
+                .or_default()
+                .extend(deferred_lines);
+        }
+    }
     sort_workspace_issues(&mut issues);
     Ok(WorkspacePass {
         issues,
@@ -521,9 +535,11 @@ fn run_file_local_entries(
 }
 
 fn collect_workspace_entries<'a>(
+    root: &Path,
     files: &'a [PathBuf],
     sources: &'a [Option<String>],
 ) -> (Vec<WorkspaceEntry<'a>>, HashMap<String, usize>) {
+    let canonical_root = fs::canonicalize(root).ok();
     let raw: Vec<(usize, WorkspaceEntry<'a>)> = files
         .par_iter()
         .zip(sources.par_iter())
@@ -533,7 +549,20 @@ fn collect_workspace_entries<'a>(
             if is_generated_content(path, text) || is_minified_js(path, text) {
                 return None;
             }
-            let shown = path.to_string_lossy().replace('\\', "/");
+            let rel = path
+                .strip_prefix(root)
+                .ok()
+                .or_else(|| {
+                    canonical_root
+                        .as_deref()
+                        .and_then(|canon| path.strip_prefix(canon).ok())
+                })
+                .unwrap_or(path);
+            let raw_shown = rel.to_string_lossy().replace('\\', "/");
+            let shown = raw_shown
+                .strip_prefix("./")
+                .unwrap_or(&raw_shown)
+                .to_owned();
             let key = file_fact_key(&shown, text);
             Some((
                 idx,
@@ -712,25 +741,35 @@ fn build_workspace_issues(
             continue;
         };
         let primary_path = &ctx.files[file_idx];
-        if let Some(text) = ctx.sources[file_idx].as_deref()
-            && text.contains("ast-grep-ignore")
-        {
-            let sup = suppressions_cache.entry(file_idx).or_insert_with(|| {
-                FileSuppressions::parse(text, source::language_of(primary_path))
-            });
-            let matched_line = match primary_line {
-                Some(line) => sup
-                    .matching_directive_line(*line, &rule.id)
-                    .or_else(|| sup.matching_file_directive_line(&rule.id)),
-                None => sup.matching_file_directive_line(&rule.id),
-            };
-            if let Some(dir_line) = matched_line {
-                consumed_suppressions
-                    .entry(primary_path.clone())
-                    .or_default()
-                    .insert(dir_line);
+        let mut suppressed = false;
+        for (place_shown, place_line) in &diagnostic.places {
+            let Some(&place_idx) = ctx.by_shown.get(place_shown.as_str()) else {
                 continue;
+            };
+            let place_path = &ctx.files[place_idx];
+            if let Some(text) = ctx.sources[place_idx].as_deref()
+                && text.contains("ast-grep-ignore")
+            {
+                let sup = suppressions_cache.entry(place_idx).or_insert_with(|| {
+                    FileSuppressions::parse(text, source::language_of(place_path))
+                });
+                let matched_line = match place_line {
+                    Some(line) => sup
+                        .matching_directive_line(*line, &rule.id)
+                        .or_else(|| sup.matching_file_directive_line(&rule.id)),
+                    None => sup.matching_file_directive_line(&rule.id),
+                };
+                if let Some(dir_line) = matched_line {
+                    consumed_suppressions
+                        .entry(place_path.clone())
+                        .or_default()
+                        .insert(dir_line);
+                    suppressed = true;
+                }
             }
+        }
+        if suppressed {
+            continue;
         }
         let related: Vec<RelatedLocation> = diagnostic
             .places

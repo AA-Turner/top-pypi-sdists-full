@@ -1,0 +1,6 @@
+from collections.abc import Iterable
+
+__all__ = ["check_channel_names", "default_channel_names"]
+
+def default_channel_names(signature: bytes | str | None, n_channels: int) -> tuple[str, ...]: ...
+def check_channel_names(names: Iterable[str], n_channels: int | None = None) -> tuple[str, ...]: ...

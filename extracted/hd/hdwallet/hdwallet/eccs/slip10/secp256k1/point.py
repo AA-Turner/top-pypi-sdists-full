@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -11,7 +11,10 @@ from ecdsa.ellipticcurve import (
 )
 from ecdsa import keys
 
-import coincurve
+try:
+    import coincurve
+except ImportError:  # optional, installed with `pip install hdwallet[coincurve]`
+    coincurve = None
 
 from ....consts import SLIP10_SECP256K1_CONST
 from ...iecc import IPoint
@@ -22,9 +25,9 @@ from ....utils import (
 
 class SLIP10Secp256k1PointCoincurve(IPoint):
 
-    public_key: coincurve.PublicKey
+    public_key: "coincurve.PublicKey"
 
-    def __init__(self, public_key: coincurve.PublicKey) -> None:
+    def __init__(self, public_key: "coincurve.PublicKey") -> None:
         """
         Initialize the SLIP10Secp256k1PublicKey instance with a given public key.
 
@@ -379,6 +382,10 @@ class SLIP10Secp256k1PointECDSA(IPoint):
 
 
 if SLIP10_SECP256K1_CONST.USE == "coincurve":
+    if coincurve is None:
+        raise ImportError(
+            "SLIP10-Secp256k1 use 'coincurve' requires the coincurve package, install it with: pip install hdwallet[coincurve]"
+        )
     SLIP10Secp256k1Point = SLIP10Secp256k1PointCoincurve
 elif SLIP10_SECP256K1_CONST.USE == "ecdsa":
     SLIP10Secp256k1Point = SLIP10Secp256k1PointECDSA

@@ -15,9 +15,9 @@ import serpyco_rs
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength
+from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
-from tests._codecs import dump_any, load_any, parametrize_codec
+from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
 
 class Color(Enum):
@@ -1544,3 +1544,156 @@ def test_int_enum_from_string_is_unaffected(codec):
     assert serializer.load(dump_any(codec, 1)) is Numbers.ONE
     with pytest.raises(SchemaValidationError):
         serializer.load(dump_any(codec, 'nope'))
+
+
+# JSON Schema tells booleans from numbers (`enum: [false]` rejects `0`), while a
+# Python dict lookup does not (`0 == False`); load must follow the schema.
+
+
+def _wire(codec: Optional[serpyco_rs.Codec], value: Any) -> Any:
+    return value if codec is None else dump_any(codec, value)
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('value', [0, 0.0])
+def test_literal_false_rejects_zero(codec, value):
+    serializer = Serializer(Literal[False], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, value))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('value', [1, 1.0])
+def test_literal_true_rejects_one(codec, value):
+    serializer = Serializer(Literal[True], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, value))
+
+
+@parametrize_codec_or_dict
+def test_literal_one_rejects_true(codec):
+    serializer = Serializer(Literal[1], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_literal_one_accepts_float_one(codec):
+    # JSON Schema treats 1 and 1.0 as equal, so only bool is singled out.
+    serializer = Serializer(Literal[1], codec=codec)
+    result = serializer.load(_wire(codec, 1.0))
+    assert result == 1
+    assert type(result) is int
+
+
+@parametrize_codec_or_dict
+def test_literal_zero_and_false_load_to_their_own_member(codec):
+    serializer = Serializer(Literal[0, False], codec=codec)
+    zero = serializer.load(_wire(codec, 0))
+    assert zero == 0
+    assert type(zero) is int
+    assert serializer.load(_wire(codec, False)) is False
+
+
+@parametrize_codec_or_dict
+def test_literal_int_enum_member_rejects_true(codec):
+    class Numbers(IntEnum):
+        ONE = 1
+
+    serializer = Serializer(Literal[Numbers.ONE], codec=codec)
+    assert serializer.load(_wire(codec, 1)) is Numbers.ONE
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_int_enum_rejects_true(codec):
+    class Numbers(IntEnum):
+        ONE = 1
+
+    serializer = Serializer(Numbers, codec=codec)
+    assert serializer.load(_wire(codec, 1)) is Numbers.ONE
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_enum_with_bool_value_rejects_one(codec):
+    class Flag(Enum):
+        ON = True
+
+    serializer = Serializer(Flag, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Flag.ON
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, 1))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('bool_first', [True, False])
+def test_enum_bool_member_does_not_collide_with_tuple_member(codec, bool_first):
+    # `(1, None) == (True, None)`, so a bool member must not be keyed by a tuple.
+    members = [('BOOL', True), ('TUPLE', (1, None))]
+    Mixed = Enum('Mixed', members if bool_first else members[::-1])
+
+    serializer = Serializer(Mixed, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Mixed.BOOL
+    if codec is None:
+        assert serializer.load(serializer.dump(Mixed.TUPLE)) is Mixed.TUPLE
+
+
+@parametrize_codec
+def test_load_codec_dict_too_few_properties(codec):
+    s = Serializer(Annotated[dict[str, int], MinLength(2)], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'a': 1}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1} has less than 2 properties", instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_too_many_properties(codec):
+    s = Serializer(Annotated[dict[str, int], MaxLength(1)], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'a': 1, 'b': 2}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_length_inclusive_boundary(codec):
+    s = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(2)], codec=codec)
+    assert s.load(dump_any(codec, {'a': 1})) == {'a': 1}
+    assert s.load(dump_any(codec, {'a': 1, 'b': 2})) == {'a': 1, 'b': 2}
+
+
+@parametrize_codec
+def test_load_codec_dict_length_instance_path(codec):
+    @dataclass
+    class Holder:
+        values: Annotated[dict[str, int], MaxLength(1)]
+
+    s = Serializer(Holder, codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'values': {'a': 1, 'b': 2}}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='values')]
+
+
+@parametrize_codec
+def test_load_codec_string_pattern_match(codec):
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')], codec=codec)
+    assert s.load(dump_any(codec, 'abc')) == 'abc'
+
+
+@parametrize_codec
+def test_load_codec_string_pattern_mismatch(codec):
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, 'abc1'))
+    assert e.value.errors == [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_key_pattern(codec):
+    s = Serializer(dict[Annotated[str, Pattern('^[a-z]+$')], int], codec=codec)
+    assert s.load(dump_any(codec, {'ab': 1})) == {'ab': 1}
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'ab': 1, 'A1': 2}))
+    assert e.value.errors[0].message == '"A1" does not match "^[a-z]+$"'

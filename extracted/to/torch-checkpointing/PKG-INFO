@@ -1,70 +1,31 @@
 Metadata-Version: 2.4
 Name: torch_checkpointing
-Version: 0.1.1
+Version: 0.1.2
 Summary: A high-performance, distributed-training-ready checkpointing library for PyTorch models
-Author: Meta Platforms, Inc.
-License: BSD 3-Clause License
-        
-        Copyright (c) Meta Platforms, Inc. and affiliates.
-        All rights reserved.
-        
-        Redistribution and use in source and binary forms, with or without
-        modification, are permitted provided that the following conditions are met:
-        
-        * Redistributions of source code must retain the above copyright notice, this
-          list of conditions and the following disclaimer.
-        
-        * Redistributions in binary form must reproduce the above copyright notice,
-          this list of conditions and the following disclaimer in the documentation
-          and/or other materials provided with the distribution.
-        
-        * Neither the name of the copyright holder nor the names of its
-          contributors may be used to endorse or promote products derived from
-          this software without specific prior written permission.
-        
-        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-        AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-        IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-        DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-        FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-        DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-        SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-        CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-        OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-        
-Project-URL: Homepage, https://github.com/meta-pytorch/torch_checkpointing
-Project-URL: Repository, https://github.com/meta-pytorch/torch_checkpointing
-Project-URL: Issues, https://github.com/meta-pytorch/torch_checkpointing/issues
 Keywords: pytorch,checkpointing,distributed-training,distributed-checkpointing
+Author: Meta Platforms, Inc.
+License-Expression: BSD-3-Clause
+License-File: LICENSE
 Classifier: Development Status :: 3 - Alpha
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
-Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: >=3.10
-Description-Content-Type: text/markdown
-License-File: LICENSE
 Requires-Dist: torch>=2.11.0
-Requires-Dist: numpy
+Requires-Dist: numpy>=1.23.2
 Requires-Dist: safetensors>=0.4.3
-Requires-Dist: typing_extensions>=4.6.0
-Provides-Extra: dev
-Requires-Dist: pytest>=7.0.0; extra == "dev"
-Requires-Dist: pytest-cov>=4.0.0; extra == "dev"
-Requires-Dist: expecttest; extra == "dev"
-Requires-Dist: black>=23.0.0; extra == "dev"
-Requires-Dist: isort>=5.12.0; extra == "dev"
-Requires-Dist: mypy>=1.5.0; extra == "dev"
-Provides-Extra: test
-Requires-Dist: pytest>=7.0.0; extra == "test"
-Requires-Dist: pytest-cov>=4.0.0; extra == "test"
-Requires-Dist: expecttest; extra == "test"
-Dynamic: license-file
+Requires-Dist: typing-extensions>=4.6.0
+Requires-Dist: fsspec>=2023.9.0,<2026.6.0 ; extra == 'fsspec'
+Requires-Python: >=3.11
+Project-URL: Homepage, https://github.com/meta-pytorch/torch_checkpointing
+Project-URL: Repository, https://github.com/meta-pytorch/torch_checkpointing
+Project-URL: Issues, https://github.com/meta-pytorch/torch_checkpointing/issues
+Provides-Extra: fsspec
+Description-Content-Type: text/markdown
 
 # `torch_checkpointing`
 
@@ -91,7 +52,7 @@ resharders, cross-rank coordination — through the
 pip install torch_checkpointing
 ```
 
-Requires Python >= 3.10 and torch >= 2.11.
+Requires Python >= 3.11 and torch >= 2.11.
 
 Saving is asynchronous by default. The optimized async staging defaults
 currently require CUDA; CPU-only users should use the explicit configuration in
@@ -103,13 +64,14 @@ currently require CUDA; CPU-only users should use the explicit configuration in
 - One high-level `CheckpointManager` for both save and load, with auto-detected rank, storage, and metadata.
 - Plain-dict payloads: `save(id, {...})` / `load(id, into={...})` — tensors restored in place (identity preserved), scalars and JSON/bytes are first-class top-level items.
 - Resharding on load across different distributed layouts (mesh / placement changes), wired automatically when an item declares a resharder.
-- Pluggable storage behind the `Storage` / `StorageConfig` interface; a local filesystem backend ships in the package.
+- Pluggable storage behind the `Storage` / `StorageConfig` interface; a local filesystem backend and an fsspec backend (for remote stores such as Google Cloud Storage) ship in the package.
 
 ## Documentation
 
 **Getting started**
 
 - [Tutorial](./docs/tutorials.md) — checkpoint and resume a complete training loop.
+- [Examples](./examples/) — runnable training scripts to start from, such as distributed training with FSDP2.
 - [Overview](./docs/index.md) — what the library does and how the pieces fit together.
 - [Key concepts](./docs/key_concepts.md) — the `CheckpointManager`, the payload/`into=` model, and how async save and load work.
 - [Configuring checkpoints](./docs/configuring_checkpoints.md) — per-item `layout`, `requires_copy`, and `resharder` via `ItemSpec`.

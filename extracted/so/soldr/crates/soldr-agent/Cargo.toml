@@ -1,0 +1,25 @@
+[package]
+name = "soldr-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+readme = "README.md"
+
+[dependencies]
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+soldr-fetch = { path = "../soldr-fetch" }
+kernal-api = { workspace = true, features = ["crypto", "encoding", "p2p", "rt"] }
+soldr-platform = { path = "../soldr-platform" }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+toml.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+kernal-api = { workspace = true, features = ["rt-test-util"] }
+
+[lints]
+workspace = true

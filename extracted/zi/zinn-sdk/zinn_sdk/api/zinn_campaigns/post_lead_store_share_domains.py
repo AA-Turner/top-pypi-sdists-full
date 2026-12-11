@@ -97,7 +97,7 @@ def sync_detailed(
     checking a domain.
 
      **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub and LAUNCH). `lookup`
+    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
     answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
     scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
     company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
@@ -144,7 +144,7 @@ def sync(
     checking a domain.
 
      **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub and LAUNCH). `lookup`
+    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
     answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
     scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
     company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
@@ -186,7 +186,7 @@ async def asyncio_detailed(
     checking a domain.
 
      **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub and LAUNCH). `lookup`
+    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
     answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
     scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
     company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
@@ -231,7 +231,7 @@ async def asyncio(
     checking a domain.
 
      **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub and LAUNCH). `lookup`
+    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
     answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
     scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
     company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain

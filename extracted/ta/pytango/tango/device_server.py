@@ -71,6 +71,9 @@ __docformat__ = "restructuredtext"
 __all__ = (
     "MultiAttrProp",
     "device_server_init",
+    "get_worker",
+    "run_in_executor",
+    "set_worker",
 )
 
 # Worker access
@@ -79,16 +82,32 @@ _WORKER = get_executor()
 
 
 def set_worker(worker):
+    """Replace the executor returned by :func:`get_worker`.
+
+    Device servers set it when they start, so the user code of a device
+    runs under the executor of the server green mode. Call it yourself
+    only to run device code under an executor of your own.
+    """
     global _WORKER
     _WORKER = worker
 
 
 def get_worker():
+    """Return the executor that runs the user code of device servers in this process.
+
+    It is the executor of the server green mode once a server has started, and the
+    synchronous executor before that. Use ``get_worker().execute(fn, *args)`` to run
+    ``fn`` in the context of that executor, for example from a thread of your own.
+    """
     return _WORKER
 
 
-# patcher for methods
 def run_in_executor(fn):
+    """Decorate ``fn`` so that it always runs through the executor of :func:`get_worker`.
+
+    The decorated function then executes in the context of the device server green
+    mode, whichever thread calls it. Decorating a function twice has no further effect.
+    """
     if not hasattr(fn, "wrapped_with_executor"):
 
         @functools.wraps(fn)

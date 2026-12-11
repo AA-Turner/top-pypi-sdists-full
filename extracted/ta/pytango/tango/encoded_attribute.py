@@ -440,7 +440,7 @@ def __EncodedAttribute_decode_gray8(self, da, extract_as=ExtractAs.Numpy):
             enc = tango.EncodedAttribute()
             data = enc.decode_gray8(da)
     """
-    if hasattr(da, "value"):
+    if da.value is not None:
         raise TypeError(
             "DeviceAttribute argument must have been obtained from a call which doesn't extract the contents"
         )
@@ -477,7 +477,7 @@ def __EncodedAttribute_decode_gray16(self, da, extract_as=ExtractAs.Numpy):
             enc = tango.EncodedAttribute()
             data = enc.decode_gray16(da)
     """
-    if hasattr(da, "value"):
+    if da.value is not None:
         raise TypeError(
             "DeviceAttribute argument must have been obtained from a call which doesn't extract the contents"
         )
@@ -514,7 +514,7 @@ def __EncodedAttribute_decode_rgb32(self, da, extract_as=ExtractAs.Numpy):
             enc = tango.EncodedAttribute()
             data = enc.decode_rgb32(da)
     """
-    if hasattr(da, "value"):
+    if da.value is not None:
         raise TypeError(
             "DeviceAttribute argument must have been obtained from a call which doesn't extract the contents"
         )

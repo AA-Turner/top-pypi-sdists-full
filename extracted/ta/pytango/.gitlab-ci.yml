@@ -34,12 +34,16 @@ include:
     file: 'ArchiveWithSubmodules.gitlab-ci.yml'
 
 variables:
-  CPP_TANGO_VERSION: "10.3.4"
-  CPP_TANGO_VERSION_TAG: "10.3.4"
-  LINUX_WHEEL_DOCKER_IMAGE_VERSION: "2.3.4-1"
+  CPP_TANGO_VERSION: "10.3.5"
+  CPP_TANGO_VERSION_TAG: "10.3.5"
+  LINUX_WHEEL_DOCKER_IMAGE_VERSION: "2.3.5"
   TANGO_TEST_VERSION: "3.14"
   PYTHONUNBUFFERED: "1"
   FF_USE_WINDOWS_JOB_OBJECT: 1
+  # PIXI_VERSION is used both as docker image tag and by the install.sh script
+  # docker tag shouldn't start with a "v"
+  # install.sh supports both
+  PIXI_VERSION: "0.85.0"
 
 .manual-on-branch-push:
   rules:
@@ -121,6 +125,27 @@ variables:
     - when: manual
       allow_failure: true
 
+.pixi-build:
+  stage: build
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+  parallel:
+    matrix:
+      # No need to test on more versions for now
+      - PYTHON_VERSION: ['3.15']
+  script:
+    - pixi publish --variant python=$PYTHON_VERSION --target-channel ./pkg
+  dependencies: [ ]
+  artifacts:
+    paths:
+      - pkg/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - when: manual
+      allow_failure: true
+
 run-triage:
   stage: check
   image: ruby:3.3-slim
@@ -156,7 +181,7 @@ run-prek:
 test-docs:
   # official build is on https://readthedocs.org/projects/pytango/ but we test doc generation
   stage: test
-  image: ghcr.io/prefix-dev/pixi:0.82.1
+  image: ghcr.io/prefix-dev/pixi:${PIXI_VERSION}
   tags:
     - linux
     - docker

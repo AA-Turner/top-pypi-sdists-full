@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: torch_remat
-Version: 0.2.2
+Version: 0.2.3
 Summary: Explicit activation rematerialization helpers for PyTorch
 Author: Meta Platforms, Inc.
 License: BSD-3-Clause

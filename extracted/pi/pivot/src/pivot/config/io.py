@@ -9,12 +9,15 @@ import secrets
 import stat
 import warnings
 from collections.abc import Generator, Iterable
-from typing import TYPE_CHECKING, Any, NamedTuple, cast, get_origin
+from typing import TYPE_CHECKING, Any, NamedTuple, cast, get_origin, override
 
 import pydantic
 import ruamel.yaml
 import ruamel.yaml.comments
+import ruamel.yaml.emitter
 import ruamel.yaml.error
+import ruamel.yaml.events
+import ruamel.yaml.nodes
 import ruamel.yaml.representer
 
 from pivot import config_files, display, exceptions, project
@@ -48,10 +51,71 @@ _MAPPING_FIELDS = tuple(
 
 
 class _ConfigRepresenter(ruamel.yaml.representer.RoundTripRepresenter):
-    """Write pairs as lists with aliases intact for the read-back kind check."""
+    """Preserve set members and aliases; write pairs as lists for the read-back kind check."""
+
+    @override
+    def represent_set(self, setting: Any) -> ruamel.yaml.nodes.MappingNode:
+        flow_style = setting.fa.flow_style(False)
+        try:
+            anchor = setting.yaml_anchor()
+        except AttributeError:
+            anchor = None
+        value = list[tuple[ruamel.yaml.nodes.Node, ruamel.yaml.nodes.Node]]()
+        node = ruamel.yaml.nodes.MappingNode(
+            "tag:yaml.org,2002:set", value, flow_style=flow_style, anchor=anchor
+        )
+        if self.alias_key is not None:
+            self.represented_objects[self.alias_key] = node
+        try:
+            comment = getattr(setting, ruamel.yaml.comments.comment_attrib)
+            node.comment = comment.comment
+            if node.comment and node.comment[1]:
+                for token in node.comment[1]:
+                    token.reset()
+            item_comments = comment.items
+            for item_comment in item_comments.values():
+                if item_comment and item_comment[1]:
+                    for token in item_comment[1]:
+                        token.reset()
+            with contextlib.suppress(AttributeError):
+                node.comment.append(comment.end)
+        except AttributeError:
+            item_comments = dict[Any, Any]()
+        for item_key in setting.odict:
+            node_key = self.represent_key(item_key)
+            node_value = self.represent_data(None)
+            item_comment = item_comments[item_key] if item_key in item_comments else None
+            if item_comment:
+                assert node_key.comment is None
+                node_key.comment = item_comment[:2]
+            # ruamel 0.19.1 assigns style to SequenceNode, which has no style slot.
+            # Probe: uv run pytest packages/pivot/tests/cli/test_config_list_set_members.py
+            if isinstance(node_key, ruamel.yaml.nodes.ScalarNode):
+                node_key.style = "?"
+            node_value.style = "-" if flow_style else "?"
+            value.append((node_key, node_value))
+        return node
 
 
 _ConfigRepresenter.add_representer(config_files.Pairs, _ConfigRepresenter.represent_list)
+_ConfigRepresenter.add_representer(
+    ruamel.yaml.comments.CommentedSet, _ConfigRepresenter.represent_set
+)
+
+
+class _ExplicitKeyEmitter(ruamel.yaml.emitter.RoundTripEmitter):
+    """YAML implicit keys must occupy one line of at most 1,024 characters.
+
+    ruamel treats flow collections as implicit keys regardless of their length and moves a
+    commented collection key's value colon outside its mapping. Explicit collection keys permit
+    wrapping and keep the colon inside the mapping."""
+
+    @override
+    def check_simple_key(self) -> bool:
+        return (
+            not isinstance(self.event, ruamel.yaml.events.CollectionStartEvent)
+            and super().check_simple_key()
+        )
 
 
 def get_local_config_path(root: pathlib.Path | None = None) -> pathlib.Path:
@@ -103,39 +167,50 @@ def parse_config_yaml(raw: bytes, source: str) -> object:
     return config_files.parse_yaml(raw, source, as_dict=False)
 
 
-def _written_text(path: pathlib.Path, data: dict[str, Any], header: str) -> str:
-    """``header`` then ``data`` as YAML, the text a save of ``data`` writes to the config file
-    ``path``, once that whole text reads back through ``config_files.parse_yaml`` as ``data``
-    means (``round_trip.same_meaning``). Text that the read refuses, or reads as other data, is
-    refused with ``Cannot write <path> without changing what it means; the file is unchanged``:
-    ruamel writes an alias used as a key of a flow mapping as an alias of another name
-    (``{*k: 2}``, the alias ``k:``). So is text the writer, the read or the comparison cannot
-    walk within Python's recursion limit: the writer writes a mapping key or list key whole, each
-    alias in it expanded, so a key that aliases nest about 1,000 levels deep passes it. Pairs
-    (``!!pairs``, ``config_files.Pairs``) are written as lists with aliases intact, so the
-    read-back check refuses their changed YAML kind, even when empty, without expanding a shared
-    graph into ruamel's error text. The read back warns of nothing: the read of the file gave
-    each warning for an anchor given twice, which the text gives again."""
+def _yaml_text(
+    data: dict[str, Any], header: str, emitter: type[ruamel.yaml.emitter.RoundTripEmitter]
+) -> str:
     yaml = ruamel.yaml.YAML(typ="rt")
     yaml.Representer = _ConfigRepresenter
+    yaml.Emitter = emitter
     yaml.default_flow_style = False
     stream = io.StringIO()
     stream.write(header)
-    try:
-        yaml.dump(data, stream)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ruamel.yaml.error.ReusedAnchorWarning)
-            written = config_files.parse_yaml(stream.getvalue(), path, as_dict=False)
-        reads_back = round_trip.same_meaning(data, written)
-    except (ruamel.yaml.YAMLError, exceptions.ConfigError, RecursionError):
-        reads_back = False
-    # Raised after the `try` statement, so neither ruamel's error nor the read's, whose text can
-    # hold a value of the file, is the refusal's cause or context
-    if not reads_back:
-        raise exceptions.ConfigError(
-            f"Cannot write {path} without changing what it means; the file is unchanged"
-        )
+    yaml.dump(data, stream)
     return stream.getvalue()
+
+
+def _read_back(text: str, path: pathlib.Path) -> object:
+    """The file's original read already reported each reused-anchor warning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ruamel.yaml.error.ReusedAnchorWarning)
+        return config_files.parse_yaml(text, path, as_dict=False)
+
+
+def _written_text(path: pathlib.Path, data: dict[str, Any], header: str) -> str:
+    """Serialize config data only when its YAML meaning survives a read-back.
+
+    ruamel spells an alias used as a flow-mapping key as another alias name (``{*k: 2}`` uses
+    alias ``k:``), even with explicit collection keys. Its representer expands aliases inside
+    collection keys, so key chains can exceed Python's recursion limit. Pairs (``!!pairs``,
+    ``config_files.Pairs``) are written as lists with aliases intact, so the read-back check
+    refuses their changed YAML kind, even when empty, without expanding a shared graph into
+    ruamel's error text."""
+    # Serializer, reader and comparator failures can expose config values. At this boundary,
+    # every Exception becomes the same value-free refusal, before any file is written.
+    with contextlib.suppress(Exception):
+        for emitter in (ruamel.yaml.emitter.RoundTripEmitter, _ExplicitKeyEmitter):
+            text = _yaml_text(data, header, emitter)
+            try:
+                written = _read_back(text, path)
+            except exceptions.ConfigError:
+                continue
+            if round_trip.same_meaning(data, written):
+                return text
+    # Raised after the `with` statement, so no failure becomes the refusal's cause or context.
+    raise exceptions.ConfigError(
+        f"Cannot write {path} without changing what it means; the file is unchanged"
+    )
 
 
 def _save_config(path: pathlib.Path, data: dict[str, Any], *, header: str = "") -> None:
@@ -521,8 +596,9 @@ def _invalid_entries(field: str, mapping: dict[object, object]) -> list[_Refusal
 
     The value refused is the error's input, except for a field validator's error (located at
     ``(field,)``), whose value refused is the entry's value. An error of the entry's key, which
-    pydantic locates at ``(field, <the key's text>, "[key]")``, refuses the key itself, its
-    input. The rule is ``_model_rule``'s.
+    pydantic locates at ``(field, <the key's text>, "[key]")``, refuses the entry's original
+    key, not the validation token ``PivotConfig.bound_key_locations`` supplies. The rule is
+    ``_model_rule``'s.
     """
     invalid = list[_Refusal]()
     for key, value in mapping.items():
@@ -531,12 +607,11 @@ def _invalid_entries(field: str, mapping: dict[object, object]) -> list[_Refusal
         except pydantic.ValidationError as error:
             for detail in error.errors():
                 location = detail["loc"]
-                # A field validator's error is located at the field, and its input is the whole
-                # mapping: the entry's own value is the one refused
-                refused = value if location == (field,) else detail["input"]
-                invalid.append(
-                    _Refusal((field, key), refused, _model_rule(detail), location[2:] == ("[key]",))
-                )
+                is_key = location[2:] == ("[key]",)
+                # A field validator's error refuses the entry's value; a key error restores
+                # the original key rather than the model's bounded validation token.
+                refused = key if is_key else value if location == (field,) else detail["input"]
+                invalid.append(_Refusal((field, key), refused, _model_rule(detail), is_key))
     return invalid
 
 
@@ -600,9 +675,11 @@ def _format_config_validation_error(
     other value that is a tagged scalar, one tagged ``!!str`` included, or holds one at any depth
     (``display.holds_a_tagged_value``), shows by its kind alone (``display.remote_value_kind``):
     its text can hold a password the free-text rule misses, and its tag can be a URL. So does
-    any other value that holds one list or mapping more than once
-    (``display.holds_a_container_twice``), as aliases share one: its text writes the shared one
-    each time. A value that repeats only a scalar does not, and shows it at each alias. Any
+    any other value whose text writes one list or mapping more than once, as aliases share one
+    (``display.holds_a_container_twice`` with ``as_shown``): its values and items count, and each
+    key in it that shows in full; a key holding a list or mapping twice shows by its kind
+    (``display.config_key_kind``), so nothing in it counts. A value
+    that repeats only a scalar does not, and shows it at each alias. Any
     other value shows as ``display.config_value_repr`` gives it. A refused value or key too deep
     to show on Python's stack is refused by ``config_files.refusing_too_deep``, naming the
     selected file and its own recorded start line. If merging lost that record, the selected
@@ -638,7 +715,9 @@ def _format_config_validation_error(
                 shown = display.remote_value_kind(value)
             elif is_key:
                 shown = display.config_key_repr(value)
-            elif display.holds_a_tagged_value(value) or display.holds_a_container_twice(value):
+            elif display.holds_a_tagged_value(value) or display.holds_a_container_twice(
+                value, as_shown=True
+            ):
                 shown = display.remote_value_kind(value)
             else:
                 shown = display.config_value_repr(value)
@@ -1201,12 +1280,15 @@ def refuse_workspace_paths_in_cache(
             )
     if refused:
         raise exceptions.ConfigError(
-            f"The cache directory {cache_dir} holds paths Pivot reads or writes in the "
-            + "workspace:\n"
-            + "\n".join(refused)
-            + "\nA cache directory in the project is kept out of git as a whole, so these would "
-            + "be hidden too. Give the cache a directory of its own (cache.dir, or "
-            + "PIVOT_CACHE_DIR)."
+            display.compose(
+                "The cache directory {cache_dir} holds paths Pivot reads or writes in the "
+                + "workspace:\n{refused}\n"
+                + "A cache directory in the project is kept out of git as a whole, so these would "
+                + "be hidden too. Give the cache a directory of its own (cache.dir, or "
+                + "PIVOT_CACHE_DIR).",
+                cache_dir=cache_dir,
+                refused=display.join("\n", refused),
+            )
         )
 
 

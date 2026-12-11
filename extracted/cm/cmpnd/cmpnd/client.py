@@ -1790,7 +1790,11 @@ class Client:
         )
 
     def cancel_eval(self, run: Any) -> program_evals.EvalRun:
-        """Cancel an eval run, from its ``EvalRun`` or id."""
+        """Cancel an eval run, from its ``EvalRun`` or id.
+
+        A run already cancelled returns cancelled again. A run that already completed or
+        failed raises the refusal ``eval_run_settled``, which names its status.
+        """
         self._check_active()
         return program_evals.cancel(
             _http.ApiClient(self._config.api_key, self._config.endpoint), getattr(run, "id", run)

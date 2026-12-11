@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: reactivex
-Version: 6.1.1
+Version: 6.1.2
 Summary: ReactiveX (Rx) for Python
 Project-URL: Homepage, http://reactivex.io
 Project-URL: Repository, https://github.com/ReactiveX/RxPY
@@ -128,6 +128,10 @@ Read the `documentation
 the principles of ReactiveX and get the complete reference of the available
 operators.
 
+Coding agents and anyone in a hurry can start with the `quick guide
+<https://rxpy.readthedocs.io/en/latest/agents.html>`_ and the `llms.txt
+<https://rxpy.readthedocs.io/en/latest/llms.txt>`_ index.
+
 If you need to migrate code from RxPY v1.x, v3.x, or v4.x, read the `migration
 <https://rxpy.readthedocs.io/en/latest/migration.html>`_ section.
 
@@ -184,7 +188,7 @@ Development
 This project is managed using `uv <https://docs.astral.sh/uv/>`_, with common commands
 defined in `just <https://just.systems/>`_. Code is formatted using
 `Ruff <https://github.com/astral-sh/ruff>`_ and statically type checked using
-`pyright <https://github.com/microsoft/pyright>`_.
+`Pyrefly <https://pyrefly.org>`_.
 
 After cloning the repository, install dependencies with the uv-backed Justfile:
 

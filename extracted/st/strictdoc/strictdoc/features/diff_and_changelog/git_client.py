@@ -5,7 +5,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, ClassVar, Dict, Iterator, List, Optional
 
 fcntl: Optional[Any]
 try:  # pragma: no cover
@@ -18,11 +18,11 @@ from strictdoc.helpers.timing import measure_performance
 
 
 class GitClient:
-    _fallback_locks: Dict[str, threading.Lock] = {}
+    _fallback_locks: ClassVar[Dict[str, threading.Lock]] = {}
     _fallback_locks_guard = threading.Lock()
 
     def __init__(self, path_to_git_root: str) -> None:
-        assert os.path.isdir(path_to_git_root)
+        assert Path(path_to_git_root).is_dir()
         self.path_to_git_root: str = path_to_git_root
 
     @staticmethod
@@ -30,10 +30,10 @@ class GitClient:
         revision: str, project_config: ProjectConfig
     ) -> "GitClient":
         with measure_performance(f"Copy Git repo: {revision}"):
-            path_to_cwd = os.getcwd()
+            path_to_cwd = str(Path.cwd())
             if revision == "HEAD+":
                 path_to_project_git_dir = os.path.join(path_to_cwd, ".git")
-                assert os.path.isdir(path_to_project_git_dir)
+                assert Path(path_to_project_git_dir).is_dir()
                 return GitClient(path_to_cwd)
 
             path_to_sandbox = os.path.join(
@@ -89,10 +89,10 @@ class GitClient:
         revision: str, project_config: ProjectConfig
     ) -> Iterator["GitClient"]:
         with measure_performance(f"Copy unique Git repo: {revision}"):
-            path_to_cwd = os.getcwd()
+            path_to_cwd = str(Path.cwd())
             if revision == "HEAD+":
                 path_to_project_git_dir = os.path.join(path_to_cwd, ".git")
-                assert os.path.isdir(path_to_project_git_dir)
+                assert Path(path_to_project_git_dir).is_dir()
                 yield GitClient(path_to_cwd)
                 return
 
@@ -156,7 +156,7 @@ class GitClient:
         revision: str, project_config: ProjectConfig
     ) -> Iterator["GitClient"]:
         if revision == "HEAD+":
-            path_to_cwd = os.getcwd()
+            path_to_cwd = str(Path.cwd())
             snapshot_revision = GitClient._create_head_plus_snapshot_revision(
                 path_to_cwd
             )
@@ -167,7 +167,7 @@ class GitClient:
             return
 
         with measure_performance(f"Copy/reuse cached Git repo: {revision}"):
-            path_to_cwd = os.getcwd()
+            path_to_cwd = str(Path.cwd())
             path_to_git_cache_root = os.path.join(
                 project_config.get_path_to_cache_dir(), "git"
             )
@@ -294,7 +294,7 @@ class GitClient:
             )
         finally:
             if os.path.exists(temp_index_path):
-                os.remove(temp_index_path)
+                Path(temp_index_path).unlink()
 
     @staticmethod
     @contextmanager
@@ -340,7 +340,7 @@ class GitClient:
     def _is_cached_worktree_ready(worktree_path: str, revision: str) -> bool:
         git_dir_path = os.path.join(worktree_path, ".git")
         ready_marker_path = GitClient._get_ready_marker_path(worktree_path)
-        if not os.path.isdir(worktree_path) or not os.path.exists(git_dir_path):
+        if not Path(worktree_path).is_dir() or not os.path.exists(git_dir_path):
             return False
         if not os.path.isfile(ready_marker_path):
             return False

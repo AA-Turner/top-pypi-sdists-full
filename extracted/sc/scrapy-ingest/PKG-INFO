@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapy-ingest
-Version: 2.2.0
+Version: 2.3.0
 Summary: One pipeline. Full crawl observability in SQL or Elasticsearch.
 Home-page: https://github.com/fawadss1/scrapy-ingest
 Author: Fawad Ali
@@ -235,7 +235,7 @@ Indexes are created on first write if they do not exist.
 | `ingest_spiders`  | One row per spider name: integer `id`, `class_path`, timestamps                                                                                                                                                                                                                      |
 | `ingest_jobs`     | One row per crawl: `id`, unique `job_id` string (e.g. `3/328`), `spider_id` → spiders, status, start/finish, counts, items/min. `errors_count` = failed requests + standalone ERROR/CRITICAL logs (not double-counted from `scrapy.core.scraper` when the request is already failed) |
 | `ingest_job_meta` | Per job: `spider_args`, ingest-related settings snapshot, Scrapy `stats` at finish (`job_id` → `ingest_jobs.id`, CASCADE)                                                                                                                                                            |
-| `ingest_items`    | JSON items (`crawled_at` added). `job_id` → `ingest_jobs.id` (`fk_ingest_items_job_id`, ON DELETE CASCADE)                                                                                                                                                                           |
+| `ingest_items`    | JSON items as scraped (no ingest-added fields). `job_id` → `ingest_jobs.id` (`fk_ingest_items_job_id`, ON DELETE CASCADE)                                                                                                                                                            |
 | `ingest_requests` | url, parent_url, parent_id, status, response_time_secs, fingerprint, error, success (download errors, HTTP 4xx/5xx, spider callback tracebacks). FKs: `job_id` → jobs, `parent_id` → self                                                                                            |
 | `ingest_logs`     | time, logger, level, message, exception; `job_id` → jobs (CASCADE)                                                                                                                                                                                                                   |
 
@@ -364,7 +364,7 @@ scrapy-ingest dashboard --no-browser
 python -m ingest_dashboard --db-url "sqlite:///./ingest.db"
 ```
 
-Open `http://127.0.0.1:8765` (browser opens automatically unless `--no-browser`). **Home:** summary cards, jobs table with elapsed time, spider/status filters, 5s auto-refresh. **Job detail:** overview, stats, paginated items (JSON modal), requests, logs — hash routes like `#/job/<job_id>?tab=items`. Dark/light theme and a connection popover show where data is read from.
+Open `http://127.0.0.1:8765` (browser opens automatically unless `--no-browser`). **Home:** summary cards, jobs table with elapsed time, spider/status filters, live WebSocket updates (~1s server poll, push on change). **Job detail:** overview, stats, paginated items (JSON modal), requests, logs — hash routes like `#/job/<job_id>?tab=items`. Dark/light theme and a connection popover show where data is read from.
 
 Typical workflow:
 
@@ -448,7 +448,7 @@ Full comparison, methodology, and production tuning: [docs/benchmarks.rst](docs/
 ## Links
 
 - Docs: https://scrapy-ingest.readthedocs.io/
-- Changelog: [docs/development/changelog.rst](docs/development/changelog.rst) — **[2.2.0](docs/development/changelog.rst)** search index mappings, `check-config` layout checks, and `spider_id/run` doc examples; **[2.1.0](docs/development/changelog.rst)** spider registry and SQL-aligned search docs; **[2.0.0](docs/development/changelog.rst)** web dashboard and `[dashboard]` extra
+- Changelog: [docs/development/changelog.rst](docs/development/changelog.rst) — **[2.3.0](docs/development/changelog.rst)** dashboard WebSocket live updates, job metrics UI, and search job id sequencing; **[2.2.0](docs/development/changelog.rst)** search index mappings, `check-config` layout checks, and `spider_id/run` doc examples; **[2.1.0](docs/development/changelog.rst)** spider registry and SQL-aligned search docs; **[2.0.0](docs/development/changelog.rst)** web dashboard and `[dashboard]` extra
 - Issues: https://github.com/fawadss1/scrapy-ingest/issues
 
 ## License

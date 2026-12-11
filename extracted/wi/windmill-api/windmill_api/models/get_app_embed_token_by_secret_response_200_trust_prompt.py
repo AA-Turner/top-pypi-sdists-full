@@ -8,7 +8,7 @@ T = TypeVar("T", bound="GetAppEmbedTokenBySecretResponse200TrustPrompt")
 
 @_attrs_define
 class GetAppEmbedTokenBySecretResponse200TrustPrompt:
-    """Set when the app runs with this viewer's session and the viewer did not deploy its live version: 1.906.0 its code
+    """Set when the app runs with this viewer's session and the viewer did not deploy its live version: 1.908.0 its code
     runs, or to open it isolated.
 
         Attributes:

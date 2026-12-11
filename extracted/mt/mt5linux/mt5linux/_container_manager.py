@@ -1,8 +1,31 @@
-import rpyc
-from typing import Optional, Literal
+import time
+from pickle import PicklingError
+from typing import Literal
 
-from mt5linux.ui import UI
+import rpyc
+
 from mt5linux._runtime import create_runtime
+from mt5linux.types import MT5_TYPE_TAG, materialize
+from mt5linux.ui import UI
+
+HELPER_CODE = '''
+def _mt5linux_to_plain(obj):
+    """Convert MT5 result objects (recursively) into pickle-friendly
+    structures, tagging each with its original class name."""
+    if hasattr(obj, "_asdict"):
+        plain = {"__TAG__": type(obj).__name__}
+        for key, value in obj._asdict().items():
+            plain[key] = _mt5linux_to_plain(value)
+        return plain
+    if isinstance(obj, dict):
+        return {key: _mt5linux_to_plain(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_mt5linux_to_plain(item) for item in obj)
+    return obj
+'''.replace("__TAG__", MT5_TYPE_TAG)
+
+ALGO_TRADING_TOGGLE_TIMEOUT = 5.0
+ALGO_TRADING_POLL_INTERVAL = 0.1
 
 
 class ContainerManager:
@@ -24,14 +47,17 @@ class ContainerManager:
         mt5_server: str = None,
         ui_port: int = None,
         ui_password: str = None,
-        ui_host: str = "localhost",
-        vnc_port: int = 5901,
+        ui_host: str = "0.0.0.0",
+        vnc_port: int | None = None,
+        materialized: bool = True,
+        autostart: bool = False,
     ):
         """
-        Initialize ContainerManager and start container if needed.
+        Initialize ContainerManager and optionally start a container.
 
         Args:
-            engine: Container engine to use: 'auto', 'docker', or 'udocker'.
+            engine: Container engine to use when autostart=True: 'auto',
+                'docker', or 'udocker'.
                 'auto' uses docker if available, otherwise udocker.
                 Default = 'auto'
             host: Host to connect to. Default = 0.0.0.0
@@ -43,11 +69,22 @@ class ContainerManager:
             mt5_server: MT5 trade server for auto-login
             ui_port: UI (noVNC) port. If not provided, finds first available.
             ui_password: UI password for the container. Default = None (no password)
-            ui_host: UI (noVNC) host. Default = 'localhost'
-            vnc_port: VNC port. Default = 5901
+            ui_host: UI (noVNC) host. Default = '0.0.0.0'
+            vnc_port: Published VNC/WebSocket host port. Default = None (auto-select)
+            materialized: bool
+                When True (default), MT5 result objects are reconstructed into
+                typed frozen dataclasses from mt5linux.types, solving issue #57.
+                When False, results are returned as plain dicts / netrefs
+                without any reconstruction.
+            autostart: Whether to start a managed container automatically.
+                When False, attach to the given host and port without creating
+                or starting a container. Default = False
         """
         self._engine = engine
         self._host = host
+        self._port = port
+        self._ui_port = ui_port
+        self._container_name = None
         self._timeout = timeout
         self._image = f"lprett/mt5linux:{image_tag}"
         self._mt5_login = mt5_login
@@ -56,24 +93,31 @@ class ContainerManager:
         self._ui_password = ui_password
         self._ui_host = ui_host
         self._vnc_port = vnc_port
+        self._materialized = materialized
 
-        self._runtime = create_runtime(engine)
-
-        self._runtime.start_container(
-            host=host,
-            port=port,
-            image=self._image,
-            mt5_login=mt5_login,
-            mt5_password=mt5_password,
-            mt5_server=mt5_server,
-            ui_port=ui_port,
-            ui_password=ui_password,
-            ui_host=ui_host,
-            vnc_port=vnc_port,
-        )
+        self._runtime = None
+        if autostart:
+            self._runtime = create_runtime(engine)
+            self._runtime.start_container(
+                host=host,
+                port=port,
+                image=self._image,
+                mt5_login=mt5_login,
+                mt5_password=mt5_password,
+                mt5_server=mt5_server,
+                ui_port=ui_port,
+                ui_password=ui_password,
+                ui_host=ui_host,
+                vnc_port=vnc_port,
+            )
+            self._container_name = self._runtime.container_name
+            self._port = self._runtime.port
+            self._ui_port = self._runtime.ui_port
+            self._vnc_port = self._runtime.vnc_port
 
         self._ui = None
         self.__conn = self._connect(timeout=self._timeout)
+        self.__to_plain = self._install_conversion_helper() if materialized else None
 
     def _connect(self, timeout: int = 60, retry_interval: int = 2) -> rpyc.Connection:
         """
@@ -111,9 +155,31 @@ class ContainerManager:
             f"after {timeout} seconds. Last error: {last_error}"
         )
 
+    def _install_conversion_helper(self):
+        """Install the server-side result conversion helper (issue #57).
+
+        The helper converts MetaTrader5 result objects into plain tagged
+        structures in a single round trip, so large results (e.g.
+        symbols_get()) do not require per-item requests. Returns the helper
+        as a netref, or None when the server does not accept it.
+        """
+        try:
+            self.__conn.execute(HELPER_CODE)
+            return self.__conn.eval("_mt5linux_to_plain")
+        except Exception:  # noqa: BLE001
+            return None
+
     def eval(self, code: str):
         """
-        Evaluate code in the container and return the result using rpyc.classic.obtain.
+        Evaluate code in the container and return the result.
+
+        When materialized=True (default), results that cannot cross RPyC
+        (MetaTrader5 C-extension result objects, issue #57) are converted
+        server-side into plain tagged structures and reconstructed into the
+        typed classes from mt5linux.types.
+
+        When materialized=False, results are returned as-is from obtain()
+        (plain dicts / netrefs — the pre-fix behaviour).
 
         Args:
             code: Python code to evaluate
@@ -121,7 +187,19 @@ class ContainerManager:
         Returns:
             Result of the evaluation
         """
-        return rpyc.classic.obtain(self.__conn.eval(code))
+        raw = self.__conn.eval(code)
+        try:
+            return rpyc.classic.obtain(raw)
+        except PicklingError:
+            if not self._materialized:
+                raise
+        if self.__to_plain is None:
+            return raw
+        try:
+            plain = rpyc.classic.obtain(self.__to_plain(raw))
+        except Exception:  # noqa: BLE001
+            return raw
+        return materialize(plain)
 
     def execute(self, code: str):
         """
@@ -138,14 +216,14 @@ class ContainerManager:
         return self._engine
 
     @property
-    def runtime(self) -> Optional[Literal["docker", "udocker"]]:
+    def runtime(self) -> Literal["docker", "udocker"] | None:
         """Get the actual runtime being used ('docker' or 'udocker')."""
-        return self._runtime.name
+        return self._runtime.name if self._runtime is not None else None
 
     @property
-    def name(self) -> str:
+    def name(self) -> str | None:
         """Get the container name."""
-        return self._runtime.container_name
+        return self._container_name
 
     @property
     def host(self) -> str:
@@ -155,19 +233,61 @@ class ContainerManager:
     @property
     def port(self) -> int:
         """Get the RPyC port."""
-        return self._runtime.port
+        return self._port
 
     @property
-    def ui_port(self) -> int:
+    def ui_port(self) -> int | None:
         """Get the UI (noVNC) port."""
-        return self._runtime.ui_port
+        return self._ui_port
 
     @property
-    def ui(self) -> int:
+    def vnc_port(self) -> int | None:
+        """Get the published VNC/WebSocket host port."""
+        return self._vnc_port
+
+    @property
+    def ui(self) -> UI:
         """Get control over the UI."""
         return self._ui
 
-    def get_runtime(self) -> Optional[Literal["docker", "udocker"]]:
+    @property
+    def algo_trading(self) -> bool:
+        """Read Algo Trading state; setting it requires the Docker automation."""
+        trade_allowed = self.eval(
+            "getattr(mt5.terminal_info(), 'trade_allowed', None)"
+        )
+        if trade_allowed is None:
+            raise RuntimeError(
+                "Could not read Algo Trading state; call mt5.initialize() "
+                "successfully first"
+            )
+        if not isinstance(trade_allowed, bool):
+            raise TypeError(
+                "Could not read Algo Trading state from terminal_info()"
+            )
+        return trade_allowed
+
+    @algo_trading.setter
+    def algo_trading(self, enabled: bool) -> None:
+        if not isinstance(enabled, bool):
+            raise TypeError("algo_trading must be set to a bool")
+
+        if self.algo_trading == enabled:
+            return
+
+        self.ui.toggle_algo_trading()
+        deadline = time.monotonic() + ALGO_TRADING_TOGGLE_TIMEOUT
+        while time.monotonic() < deadline:
+            if self.algo_trading == enabled:
+                return
+            time.sleep(ALGO_TRADING_POLL_INTERVAL)
+
+        raise TimeoutError(
+            f"Algo Trading did not become {'enabled' if enabled else 'disabled'} "
+            f"within {ALGO_TRADING_TOGGLE_TIMEOUT:g} seconds"
+        )
+
+    def get_runtime(self) -> Literal["docker", "udocker"] | None:
         """Get the container runtime."""
         return self._runtime
 
@@ -175,9 +295,9 @@ class ContainerManager:
         self,
         port: int,
         image_tag: str = "latest",
-        mt5_login: Optional[str] = None,
-        mt5_password: Optional[str] = None,
-        mt5_server: Optional[str] = None,
+        mt5_login: str | None = None,
+        mt5_password: str | None = None,
+        mt5_server: str | None = None,
         vnc_password: str = None,
         novnc_port: int = None,
     ) -> bool:
@@ -196,9 +316,12 @@ class ContainerManager:
         Returns:
             True if container started successfully, False otherwise
         """
-        return self._runtime.run(
+        if self._runtime is None:
+            self._runtime = create_runtime(self._engine)
+        name = self._container_name or f"mt5linux-{port}"
+        started = self._runtime.run(
             port=port,
-            name=self._name,
+            name=name,
             image=f"lprett/mt5linux:{image_tag}",
             mt5_login=mt5_login,
             mt5_password=mt5_password,
@@ -206,6 +329,11 @@ class ContainerManager:
             vnc_password=vnc_password,
             novnc_port=novnc_port,
         )
+        if started:
+            self._container_name = name
+            self._port = port
+            self._ui_port = novnc_port
+        return started
 
     def stop(self) -> bool:
         """
@@ -214,7 +342,9 @@ class ContainerManager:
         Returns:
             True if stopped successfully, False otherwise
         """
-        return self._runtime.stop(self._name)
+        if self._runtime is None or self._container_name is None:
+            return False
+        return self._runtime.stop(self._container_name)
 
     def remove(self) -> bool:
         """
@@ -223,16 +353,21 @@ class ContainerManager:
         Returns:
             True if removed successfully, False otherwise
         """
-        return self._runtime.remove(self._name)
+        if self._runtime is None or self._container_name is None:
+            return False
+        return self._runtime.remove(self._container_name)
 
     def status(self) -> str:
         """
         Get the current status of the container.
 
         Returns:
-            Container status: 'running', 'exited', 'not found', etc.
+            Container status ('running', 'exited', 'not found', etc.), or
+            'not managed' when autostart is disabled.
         """
-        return self._runtime.status(self._name)
+        if self._runtime is None or self._container_name is None:
+            return "not managed"
+        return self._runtime.status(self._container_name)
 
     def is_running(self) -> bool:
         """Check if the container is currently running."""

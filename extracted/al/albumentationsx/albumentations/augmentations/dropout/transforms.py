@@ -54,9 +54,7 @@ def _pixel_dropout_reference(view: TargetView) -> np.ndarray:
 
 
 def _pixel_dropout_is_empty(view: TargetView) -> bool:
-    if view.canonical_type in {"volumes", "masks3d"}:
-        return view.value.shape[0] == 0 or view.value.shape[1] == 0
-    return view.canonical_type in {"images", "volume", "masks", "mask3d"} and view.value.shape[0] == 0
+    return 0 in view.value.shape
 
 
 def _pixel_dropout_group_key(view: TargetView) -> tuple[Any, ...]:
@@ -114,9 +112,10 @@ class BaseDropout(DualTransform):
     Examples:
         >>> import numpy as np
         >>> import albumentations as A
+        >>> from albumentations.augmentations.dropout.transforms import BaseDropout
         >>>
         >>> # Example of a custom dropout transform inheriting from BaseDropout
-        >>> class CustomDropout(A.BaseDropout):
+        >>> class CustomDropout(BaseDropout):
         ...     def __init__(self, num_holes_range=(4, 8), hole_size_range=(10, 20), *args, **kwargs):
         ...         super().__init__(*args, **kwargs)
         ...         self.num_holes_range = num_holes_range
@@ -149,7 +148,7 @@ class BaseDropout(DualTransform):
         >>> # Prepare sample data
         >>> image = np.random.randint(0, 256, (100, 100, 3), dtype=np.uint8)
         >>> mask = np.random.randint(0, 2, (100, 100), dtype=np.uint8)
-        >>> bboxes = np.array([[0.1, 0.1, 0.4, 0.4], [0.6, 0.6, 0.9, 0.9]])
+        >>> bboxes = np.array([[0.25, 0.25, 0.3, 0.3], [0.75, 0.75, 0.3, 0.3]])
         >>>
         >>> # Create a transform with custom dropout
         >>> transform = A.Compose([
@@ -160,7 +159,7 @@ class BaseDropout(DualTransform):
         ...         fill_mask=1,                  # Fill mask holes with 1
         ...         p=1.0                         # Always apply for this example
         ...     )
-        ... ], bbox_params=A.BboxParams(format='yolo', min_visibility=0.3))
+        ... ], bbox_params=A.BboxParams(coord_format='yolo', min_visibility=0.3))
         >>>
         >>> # Apply the transform
         >>> transformed = transform(image=image, mask=mask, bboxes=bboxes)
@@ -188,14 +187,6 @@ class BaseDropout(DualTransform):
         self.fill = fill
         self.fill_mask = fill_mask
 
-    def _validate_fill_channel_count(
-        self, data: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32] | VolumeType, channel_ndims: set[int]
-    ) -> None:
-        num_channels = data.shape[-1] if data.ndim in channel_ndims else 1
-
-        if self.fill in {"inpaint_telea", "inpaint_ns"} and num_channels not in {1, 3}:
-            raise ValueError("Inpainting works only for 1 or 3 channel images")
-
     def apply(
         self,
         img: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
@@ -205,7 +196,6 @@ class BaseDropout(DualTransform):
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
         if holes.size == 0:
             return img
-        self._validate_fill_channel_count(img, {2, 3})
         return cutout(img, holes, self.fill, np.random.default_rng(seed))
 
     def apply_to_images(
@@ -217,7 +207,6 @@ class BaseDropout(DualTransform):
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
         if holes.size == 0:
             return images
-        self._validate_fill_channel_count(images, {4})
         # Images (N, H, W, C) have the same structure as a volume (D, H, W, C)
         return cutout_on_volume(images, holes, self.fill, np.random.default_rng(seed))
 
@@ -428,11 +417,11 @@ class PixelDropout(DualTransform):
             return bboxes
 
         image_shape = shape[:2]
-
+        # Without per_channel every channel drops the same pixels, so one plane describes them all.
         denormalized_bboxes = denormalize_bboxes(bboxes, image_shape)
         result = fdropout.mask_dropout_bboxes(
             denormalized_bboxes,
-            drop_mask,
+            drop_mask[..., 0],
             image_shape,
             processor.params.min_area,
             processor.params.min_visibility,

@@ -101,6 +101,7 @@ QUEUE_HOURS = 3
 RUNNER_HOURS = 2
 WORKFLOW_RUN_HOURS = 3
 NEW_HEAD_HOURS = 24
+BODY_EDIT_HOURS = 3
 OTHER_REPOSITORY_HOURS = 72
 PULL_HOURS = 24 * 7
 HOLD_HOURS = 24 * 7
@@ -125,9 +126,22 @@ RULES: Mapping[Tag, Rule] = {
     ),
     Tag.RULING_STEPS: then_do(Verb.STEPS_DONE, *WORKED),
     Tag.RULING_OWNER: owned(ESCALATED, Tag.RULING_OWNER),
-    Tag.NO_SECTIONS: then_do(Verb.PUSH, Tag.NO_SECTIONS, *WORKED),
+    # pitboss#694: a push cannot add a section to a body; the agent edits it. The event
+    # is read from the body itself (the next parse); past the bound it is OVERDUE.
+    Tag.NO_SECTIONS: waits(
+        Awaited.BODY_EDIT, BODY_EDIT_HOURS, Tag.NO_SECTIONS, *WORKED
+    ),
     Tag.RELOCK: then_do(Verb.MERGE_RELOCK),
     Tag.RELOCK_UNGATED: then_do(Verb.GATE_RELOCK),
+    # pitboss#702: only the relock's next run, not a merge or a push, moves its head.
+    Tag.RELOCK_RED: waits(
+        Awaited.NEW_HEAD,
+        NEW_HEAD_HOURS,
+        Tag.RELOCK_RED,
+        Tag.CHECKS_PENDING,
+        Tag.RELOCK,
+        Tag.RELOCK_UNGATED,
+    ),
     Tag.CONFLICT: then_do(Verb.UPDATE_BRANCH, *WORKED),
     Tag.BEHIND: then_do(Verb.UPDATE_BRANCH, *WORKED),
     Tag.CROSS_REPO: waits(
@@ -201,6 +215,7 @@ RULES: Mapping[Tag, Rule] = {
         Awaited.ITEMS, ITEMS_HOURS, Tag.TICKET_BLOCKED, Tag.TICKET_NEEDS_PR
     ),
     Tag.BRANCH_STALE: then_do(Verb.DELETE_BRANCH),
+    Tag.WORKTREE_STALE: then_do(Verb.REMOVE_WORKTREE),
     Tag.PRESSURE_QUEUE: waits(Awaited.RUNNERS, RUNNER_HOURS, Tag.PRESSURE_QUEUE),
     Tag.PRESSURE_BACKLOG: waits(Awaited.RUNNERS, RUNNER_HOURS, Tag.PRESSURE_BACKLOG),
     # A run GitHub never started (keyword: never-started) leaves by a new head or a
@@ -233,6 +248,8 @@ RULES: Mapping[Tag, Rule] = {
     Tag.RECHECK_SKIPPED: waits(Awaited.NEW_HEAD, NEW_HEAD_HOURS, Tag.RECHECK_SKIPPED),
     Tag.OVERDUE: then_do(Verb.STALLED, Tag.OVERDUE),
     Tag.UNPARSEABLE: then_do(Verb.FILE_BUG, Tag.UNPARSEABLE),
+    # pitboss#690: a read gh refused is no parse bug.
+    Tag.UNREAD: then_do(Verb.READ_REFUSED, Tag.UNREAD),
 }
 
 # The merge gate (keyword: check-ready): whether a PR's state, read without its CI,
@@ -269,6 +286,7 @@ MERGE_READY: Mapping[Tag, bool] = {
     Tag.HELD: False,
     Tag.RELOCK: True,
     Tag.RELOCK_UNGATED: False,
+    Tag.RELOCK_RED: False,
     Tag.CHECKS_PENDING: True,
     Tag.RECHECK_MISSING: True,
     Tag.RECHECK_READY: True,
@@ -276,6 +294,7 @@ MERGE_READY: Mapping[Tag, bool] = {
     Tag.QUEUEABLE: True,
     Tag.QUEUED: True,
     Tag.UNPARSEABLE: False,
+    Tag.UNREAD: False,
 }
 
 
@@ -297,6 +316,7 @@ PRESSING: Mapping[Tag, bool] = {
     Tag.PRESSURE_QUEUE: True,
     Tag.PRESSURE_BACKLOG: True,
     Tag.UNPARSEABLE: False,
+    Tag.UNREAD: False,
 }
 PRESSURE_HOLDS = frozenset(
     {

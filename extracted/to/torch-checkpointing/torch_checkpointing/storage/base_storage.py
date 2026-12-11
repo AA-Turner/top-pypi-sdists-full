@@ -4,14 +4,51 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+import errno
 import fnmatch
 import io
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from typing_extensions import Buffer
+
+
+def _occupied_destination_error(
+    src_path: Path, dst_path: Path, error_number: int = errno.ENOTEMPTY
+) -> FileExistsError:
+    """The error for a destination a rename is not allowed to consume.
+
+    ``error_number`` is carried over from the syscall that refused, so the errno
+    still says which way it was occupied (``ENOTEMPTY`` a populated directory,
+    ``EISDIR`` a directory where a file was going, ``ENOTDIR`` the reverse).
+    """
+    return FileExistsError(
+        error_number,
+        f"Refusing to rename {src_path} onto {dst_path}: the destination is "
+        "occupied, and a rename commits onto unoccupied space rather than "
+        "overwriting it. Delete it explicitly if it is meant to be replaced.",
+    )
+
+
+class MmapLike(Protocol):
+    """Buffer-exporting, seekable object used like an anonymous mmap."""
+
+    def __len__(self) -> int: ...
+
+    def seek(self, offset: int, whence: int = 0) -> int: ...
+
+    def read(self, size: int = -1) -> bytes: ...
+
+    def close(self) -> None: ...
+
+
+# The callback allocates a private mmap-compatible object, fills it
+# synchronously, and publishes it only after all workers have joined.
+MmapFill = Callable[[int, Path, int, int], MmapLike]
 
 
 @dataclass
@@ -55,6 +92,11 @@ class Storage(ABC):
     """
     Abstract base class for storage backends.
     """
+
+    @property
+    def mmap_fill(self) -> MmapFill | None:
+        """Optional full-file fill; publish a private mapping only after completion."""
+        return None
 
     @property
     def mmap_fill_workers(self) -> int | None:
@@ -204,6 +246,23 @@ class Storage(ABC):
     def exists(self, path: Path) -> bool:
         """Check if a file or directory exists."""
         pass
+
+    def file_exists(self, path: Path) -> bool:
+        """Check if a file exists, for a path that can only name a non-empty file.
+
+        Use it for a name that is a non-empty file whenever it is present,
+        such as a manifest. The default asks ``exists``. A backend overrides
+        it when it can answer for a file with less work than ``exists``, which
+        also has to recognize a directory: an object store can answer with one
+        metadata request and no listing.
+
+        Do not use it for a directory or for an empty marker. An object store
+        can record a directory as an empty object, so one metadata request
+        may not tell an empty marker from a directory. A backend that can
+        tell answers False for a directory; the default answers ``exists``.
+        Use ``isdir`` for a directory and ``exists`` for an empty marker.
+        """
+        return self.exists(path)
 
     @abstractmethod
     def getsize(self, path: Path) -> int:

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from enum import StrEnum, auto, unique
@@ -49,6 +49,7 @@ from sybil_extras.evaluators.shell_evaluator.result_transformer import (
     PyconResultTransformer,
 )
 from sybil_extras.evaluators.shell_evaluator.source_preparer import (
+    NOOP_SOURCE_PREPARER,
     PyconSourcePreparer,
 )
 from sybil_extras.languages import (
@@ -85,17 +86,20 @@ class _TempFilePathMaker:
         self,
         *,
         prefix: str,
+        root: Path | None,
         suffix: str,
         template: str,
     ) -> None:
-        """Initialize with the prefix, suffix, and template.
+        """Initialize with the root and naming options.
 
         Args:
             prefix: The prefix for the temporary file name.
+            root: Override the parent directory for temporary packages.
             suffix: The suffix (extension) for the temporary file.
             template: The template for the temporary file name.
         """
         self._prefix = prefix
+        self._root = root
         self._suffix = suffix
         self._template = template
         self._lock = Lock()
@@ -108,9 +112,9 @@ class _TempFilePathMaker:
     ) -> Path:
         """Create a temporary file path for an example.
 
-        Each example's file is placed in its own unique directory
-        (a sibling of the source file) rather than directly alongside
-        the source file. When ``doccmd`` runs examples in parallel,
+        Each example's file is placed in its own unique directory.
+        By default, that directory is a sibling of the source file.
+        When ``doccmd`` runs examples in parallel,
         commands that scan a directory for files (for example
         ``pyright`` with no ``include``) would otherwise enumerate, and
         then race the deletion of, another concurrently-running worker's
@@ -157,7 +161,8 @@ class _TempFilePathMaker:
         # The directory name keeps the prefix so that linter
         # per-file-ignore patterns such as ``*doccmd_*`` continue to
         # match the temporary file's path.
-        directory = source_path.parent / f"{self._prefix}_{uuid4().hex}"
+        root = source_path.parent if self._root is None else self._root
+        directory = root / f"{self._prefix}_{uuid4().hex}"
         directory.mkdir(parents=True, exist_ok=True)
         # Make the directory a regular package so that the temporary
         # file is not treated as part of an implicit namespace package.
@@ -215,7 +220,9 @@ class _LogCommandEvaluator:
         """
         self._args = args
 
-    def __call__(self, example: Example) -> None:
+    # Vulture reports this method as unused when self is positional-only.
+    # https://github.com/jendrikseipp/vulture/pull/444
+    def __call__(self, example: Example, /) -> None:  # noqa: V103
         """Log the command before running it."""
         command_str = shlex.join(
             split_command=[str(object=item) for item in self._args],
@@ -232,6 +239,7 @@ def _validate_file_extension(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str,
+    /,
 ) -> str:
     """Validate that the input string starts with a dot."""
     if not value.startswith("."):
@@ -245,11 +253,12 @@ def _validate_file_extension_or_none(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str | None,
+    /,
 ) -> str | None:
     """Validate that the input string starts with a dot."""
     if value is None:
         return value
-    return _validate_file_extension(ctx=ctx, param=param, value=value)
+    return _validate_file_extension(ctx, param, value)
 
 
 @beartype
@@ -257,6 +266,7 @@ def _validate_temporary_file_name_prefix(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str,
+    /,
 ) -> str:
     """Require the temporary-file prefix to be one path component."""
     posix_path = PurePosixPath(value)
@@ -279,6 +289,7 @@ def _validate_template(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str,
+    /,
 ) -> str:
     """Validate that the template is valid and contains required
     placeholders.
@@ -388,6 +399,7 @@ def _validate_no_empty_string(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str,
+    /,
 ) -> str:
     """Validate that the input strings are not empty."""
     if value == "":
@@ -401,6 +413,7 @@ def _validate_command(
     ctx: click.Context | None,
     param: click.Parameter | None,
     value: str,
+    /,
 ) -> str:
     """Validate that the command is not empty and is well-formed."""
     try:
@@ -512,7 +525,7 @@ def _get_file_paths(
 
                 file_paths[new_file_path] = True
 
-    return tuple(file_paths.keys())
+    return list(file_paths)
 
 
 @beartype
@@ -548,6 +561,7 @@ class _UsePty(StrEnum):
     NO = auto()
     DETECT = auto()
 
+    @override
     def __repr__(self) -> str:
         """String representation used by ``sphinx-click``."""
         return self.value
@@ -563,28 +577,28 @@ class _UsePty(StrEnum):
 
 
 @beartype
-def _log_info(message: str) -> None:
+def _log_info(*, message: str) -> None:
     """Log an info message."""
     styled_message = click.style(text=message, fg="green")
     click.echo(message=styled_message, err=True)
 
 
 @beartype
-def _log_warning(message: str) -> None:
+def _log_warning(*, message: str) -> None:
     """Log an error message."""
     styled_message = click.style(text=message, fg="yellow")
     click.echo(message=styled_message, err=True)
 
 
 @beartype
-def _log_error(message: str) -> None:
+def _log_error(*, message: str) -> None:
     """Log an error message."""
     styled_message = click.style(text=message, fg="red")
     click.echo(message=styled_message, err=True)
 
 
 @beartype
-def _detect_newline(content: str) -> str | None:
+def _detect_newline(*, content: str) -> str | None:
     """Detect the newline character used in the content."""
     for newline in ("\r\n", "\n", "\r"):
         if newline in content:
@@ -612,7 +626,7 @@ def _map_languages_to_suffix() -> dict[str, str]:
 
 
 @beartype
-def _get_group_directives(markers: Iterable[str]) -> Sequence[str]:
+def _get_group_directives(*, markers: Iterable[str]) -> Sequence[str]:
     """Group directives based on the provided markers."""
     directives: list[str] = []
 
@@ -623,7 +637,7 @@ def _get_group_directives(markers: Iterable[str]) -> Sequence[str]:
 
 
 @beartype
-def _get_skip_directives(markers: Iterable[str]) -> Iterable[str]:
+def _get_skip_directives(*, markers: Iterable[str]) -> Iterable[str]:
     """Skip directives based on the provided markers."""
     directives: list[str] = []
 
@@ -647,13 +661,22 @@ def _get_temporary_file_extension(
     return given_file_extension
 
 
+@dataclass(frozen=True, kw_only=True)
+class WorkerDetection:
+    """CPU detection supplied by a caller invoking the CLI."""
+
+    cpu_count: Callable[[], int | None]
+
+
 @beartype
-def _resolve_workers(*, requested_workers: int) -> int:
+def _resolve_workers(
+    *, requested_workers: int, cpu_count: Callable[[], int | None]
+) -> int:
     """Resolve the input worker count, auto-detecting CPUs when zero."""
     if requested_workers != 0:
         return requested_workers
 
-    detected_cpus = os.cpu_count()
+    detected_cpus = cpu_count()
     if detected_cpus is None or detected_cpus < 1:
         return 1
     return detected_cpus
@@ -700,8 +723,9 @@ class _GroupModifiedError(Exception):
     @override
     def __str__(self) -> str:
         """Get the string representation of the error."""
+        original_source = NOOP_SOURCE_PREPARER(example=self._example)
         unified_diff = difflib.unified_diff(
-            a=str(object=self._example.parsed).lstrip().splitlines(),
+            a=original_source.lstrip().splitlines(),
             b=self._modified_example_content.lstrip().splitlines(),
             fromfile="original",
             tofile="modified",
@@ -737,7 +761,7 @@ class _FatalProcessingError(Exception):
     immediately.
     """
 
-    def __init__(self, exit_code: int) -> None:
+    def __init__(self, *, exit_code: int) -> None:
         """Capture the exit code doccmd should terminate with."""
         self.exit_code = exit_code
         super().__init__()
@@ -771,6 +795,7 @@ def _process_file_path(
     pad_groups: bool,
     temporary_file_name_prefix: str,
     temporary_file_name_template: str,
+    temporary_root: Path | None,
     given_temporary_file_extension: str | None,
     skip_directives: Iterable[str],
     group_markers: Iterable[str],
@@ -827,6 +852,7 @@ def _process_file_path(
             temporary_file_extension=temporary_file_extension,
             temporary_file_name_prefix=temporary_file_name_prefix,
             temporary_file_name_template=temporary_file_name_template,
+            temporary_root=temporary_root,
             skip_directives=skip_directives,
             group_markers=group_markers,
             group_file=group_file,
@@ -857,6 +883,7 @@ def _process_file_path(
             temporary_file_extension=temporary_file_extension,
             temporary_file_name_prefix=temporary_file_name_prefix,
             temporary_file_name_template=temporary_file_name_template,
+            temporary_root=temporary_root,
             skip_directives=skip_directives,
             group_markers=group_markers,
             group_file=group_file,
@@ -1040,9 +1067,11 @@ class _DetectingPyconEvaluator:
         self._pycon_evaluator = pycon_evaluator
         self._regular_evaluator = regular_evaluator
 
-    def __call__(self, example: Example) -> str | None:
+    # Vulture reports this method as unused when self is positional-only.
+    # https://github.com/jendrikseipp/vulture/pull/444
+    def __call__(self, example: Example, /) -> str | None:  # noqa: V103
         """Run the appropriate evaluator based on content detection."""
-        source = str(object=example.parsed)
+        source = NOOP_SOURCE_PREPARER(example=example)
         if _is_pycon_source(source=source):
             return self._pycon_evaluator(example=example)
         return self._regular_evaluator(example=example)
@@ -1059,6 +1088,7 @@ def _get_sybil(
     temporary_file_extension: str,
     temporary_file_name_prefix: str,
     temporary_file_name_template: str,
+    temporary_root: Path | None,
     pad_temporary_file: bool,
     write_to_file: bool,
     pad_groups: bool,
@@ -1073,6 +1103,29 @@ def _get_sybil(
     parse_sphinx_jinja2: bool,
 ) -> _SybilWithTempFileMaker:
     """Get a Sybil for running commands on the given file.
+
+    Args:
+        encoding: Encoding of the documentation and temporary files.
+        args: Command and arguments used to evaluate each example.
+        code_block_languages: Code block languages to evaluate.
+        pycon_languages: Languages treated as Python console examples.
+        detect_pycon_languages: Languages in which to detect console prompts.
+        temporary_file_extension: Suffix for each temporary source file.
+        temporary_file_name_prefix: Prefix for each temporary source file.
+        temporary_file_name_template: Template for temporary source names.
+        temporary_root: Override the parent directory for temporary packages.
+        pad_temporary_file: Preserve source line numbers in temporary files.
+        write_to_file: Write command output back to the source document.
+        pad_groups: Preserve line positions when joining grouped blocks.
+        skip_directives: Directives that mark examples to skip.
+        group_markers: Markers that identify grouped blocks.
+        group_file: Evaluate matching blocks as one example per file.
+        group_mdx_by_attribute: MDX attribute that identifies groups.
+        use_pty: Run the evaluator command in a pseudo-terminal.
+        markup_language: Parser family for the documentation source.
+        log_command_evaluators: Evaluators used to log commands.
+        newline: Newline sequence to use, if specified.
+        parse_sphinx_jinja2: Parse Sphinx Jinja2 directives.
 
     Returns:
         The Sybil and the temporary-file-path maker it uses. The maker
@@ -1095,6 +1148,7 @@ def _get_sybil(
 
     temp_file_path_maker = _TempFilePathMaker(
         prefix=temporary_file_name_prefix,
+        root=temporary_root,
         suffix=temporary_file_extension,
         template=temporary_file_name_template,
     )
@@ -1478,6 +1532,19 @@ def _get_sybil(
 @cloup.option_group(
     "Temporary file options",
     cloup.option(
+        "--temporary-root",
+        type=click.Path(
+            exists=True,
+            file_okay=False,
+            resolve_path=True,
+            path_type=Path,
+        ),
+        help=(
+            "An existing directory in which to create temporary packages. "
+            "By default, each package is created beside its source document."
+        ),
+    ),
+    cloup.option(
         "temporary_file_extension",
         "--temporary-file-extension",
         type=str,
@@ -1781,6 +1848,7 @@ def main(
     temporary_file_extension: str | None,
     temporary_file_name_prefix: str,
     temporary_file_name_template: str,
+    temporary_root: Path | None,
     pad_file: bool,
     write_to_file: bool,
     pad_groups: bool,
@@ -1813,8 +1881,16 @@ def main(
     """
     args = shlex.split(s=command)
     use_pty = use_pty_option.use_pty()
-    example_workers = _resolve_workers(requested_workers=example_workers)
-    document_workers = _resolve_workers(requested_workers=document_workers)
+    detection = click.get_current_context().find_object(
+        object_type=WorkerDetection
+    )
+    cpu_count = detection.cpu_count if detection is not None else os.cpu_count
+    example_workers = _resolve_workers(
+        requested_workers=example_workers, cpu_count=cpu_count
+    )
+    document_workers = _resolve_workers(
+        requested_workers=document_workers, cpu_count=cpu_count
+    )
 
     suffix_groups: Mapping[MarkupLanguage, Sequence[str]] = {
         replace(MYST_PARSER, name="MyST"): myst_suffixes,
@@ -1894,6 +1970,7 @@ def main(
                         pad_groups=pad_groups,
                         temporary_file_name_prefix=temporary_file_name_prefix,
                         temporary_file_name_template=temporary_file_name_template,
+                        temporary_root=temporary_root,
                         given_temporary_file_extension=given_temporary_file_extension,
                         skip_directives=skip_directives,
                         group_markers=group_markers,
@@ -1927,6 +2004,7 @@ def main(
                     pad_groups=pad_groups,
                     temporary_file_name_prefix=temporary_file_name_prefix,
                     temporary_file_name_template=temporary_file_name_template,
+                    temporary_root=temporary_root,
                     given_temporary_file_extension=given_temporary_file_extension,
                     skip_directives=skip_directives,
                     group_markers=group_markers,

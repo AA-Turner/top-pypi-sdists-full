@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast, overload
 
 from reactivex import abc, typing
 
@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from reactivex.observable import Observable
 
 _T = TypeVar("_T", covariant=True)
+_U = TypeVar("_U")
 
 
 class FilteringMixin(Generic[_T]):
@@ -32,7 +33,7 @@ class FilteringMixin(Generic[_T]):
         """
         return cast("Observable[_T]", self)
 
-    def filter(self, predicate: typing.Predicate[Any]) -> Observable[Any]:
+    def filter(self, predicate: typing.Predicate[_T]) -> Observable[_T]:
         """Filter elements based on a predicate.
 
         Filters the elements of an observable sequence based on a predicate function.
@@ -62,7 +63,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.filter(predicate))
 
-    def take(self, count: int) -> Observable[Any]:
+    def take(self, count: int) -> Observable[_T]:
         """Return a specified number of contiguous elements from the start.
 
         Takes the first `count` elements from the observable sequence and ignores
@@ -94,7 +95,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.take(count))
 
-    def skip(self, count: int) -> Observable[Any]:
+    def skip(self, count: int) -> Observable[_T]:
         """Skip a specified number of elements from the start.
 
         Bypasses the first `count` elements in the observable sequence and returns
@@ -126,7 +127,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.skip(count))
 
-    def first(self, predicate: typing.Predicate[Any] | None = None) -> Observable[Any]:
+    def first(self, predicate: typing.Predicate[_T] | None = None) -> Observable[_T]:
         """Return the first element, optionally that satisfies a condition.
 
         Returns the first element of an observable sequence that satisfies the
@@ -161,7 +162,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.first(predicate))
 
-    def last(self, predicate: typing.Predicate[Any] | None = None) -> Observable[Any]:
+    def last(self, predicate: typing.Predicate[_T] | None = None) -> Observable[_T]:
         """Return the last element, optionally that satisfies a condition.
 
         Returns the last element of an observable sequence that satisfies the
@@ -196,7 +197,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.last(predicate))
 
-    def take_last(self, count: int) -> Observable[Any]:
+    def take_last(self, count: int) -> Observable[_T]:
         """Take a specified number of elements from the end.
 
         Returns a specified number of contiguous elements from the end of an
@@ -226,7 +227,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.take_last(count))
 
-    def skip_last(self, count: int) -> Observable[Any]:
+    def skip_last(self, count: int) -> Observable[_T]:
         """Skip a specified number of elements from the end.
 
         Bypasses a specified number of elements at the end of an observable
@@ -258,9 +259,9 @@ class FilteringMixin(Generic[_T]):
 
     def distinct(
         self,
-        key_mapper: typing.Mapper[Any, Any] | None = None,
+        key_mapper: typing.Mapper[_T, Any] | None = None,
         comparer: typing.Comparer[Any] | None = None,
-    ) -> Observable[Any]:
+    ) -> Observable[_T]:
         """Return distinct elements based on a key selector and comparer.
 
         Returns an observable sequence that contains only distinct elements according
@@ -293,9 +294,9 @@ class FilteringMixin(Generic[_T]):
 
     def distinct_until_changed(
         self,
-        key_mapper: typing.Mapper[Any, Any] | None = None,
+        key_mapper: typing.Mapper[_T, Any] | None = None,
         comparer: typing.Comparer[Any] | None = None,
-    ) -> Observable[Any]:
+    ) -> Observable[_T]:
         """Return elements with distinct contiguous values.
 
         Returns an observable sequence that contains only distinct contiguous
@@ -330,8 +331,8 @@ class FilteringMixin(Generic[_T]):
         )
 
     def take_while(
-        self, predicate: typing.Predicate[Any], inclusive: bool = False
-    ) -> Observable[Any]:
+        self, predicate: typing.Predicate[_T], inclusive: bool = False
+    ) -> Observable[_T]:
         """Take elements while predicate is true.
 
         Returns elements from an observable sequence as long as a specified
@@ -363,7 +364,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.take_while(predicate, inclusive))
 
-    def skip_while(self, predicate: typing.Predicate[Any]) -> Observable[Any]:
+    def skip_while(self, predicate: typing.Predicate[_T]) -> Observable[_T]:
         """Skip elements while predicate is true.
 
         Bypasses elements in an observable sequence as long as a specified
@@ -394,7 +395,9 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.skip_while(predicate))
 
-    def take_until(self, other: Observable[Any]) -> Observable[Any]:
+    def take_until(
+        self, other: Observable[Any] | typing.AnyFuture[Any]
+    ) -> Observable[_T]:
         """Take elements until other observable emits.
 
         Returns the values from the source observable sequence until the other
@@ -425,7 +428,9 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.take_until(other))
 
-    def skip_until(self, other: Observable[Any]) -> Observable[Any]:
+    def skip_until(
+        self, other: Observable[Any] | typing.AnyFuture[Any]
+    ) -> Observable[_T]:
         """Skip elements until other observable emits.
 
         Returns the values from the source observable sequence only after the
@@ -456,7 +461,7 @@ class FilteringMixin(Generic[_T]):
 
         return self._as_observable().pipe(ops.skip_until(other))
 
-    def element_at(self, index: int) -> Observable[Any]:
+    def element_at(self, index: int) -> Observable[_T]:
         """Get the element at a specified index.
 
         Returns the element at a specified index in a sequence.
@@ -489,8 +494,8 @@ class FilteringMixin(Generic[_T]):
         return self._as_observable().pipe(ops.element_at(index))
 
     def filter_indexed(
-        self, predicate_indexed: typing.PredicateIndexed[Any]
-    ) -> Observable[Any]:
+        self, predicate_indexed: typing.PredicateIndexed[_T]
+    ) -> Observable[_T]:
         """Filter elements based on a predicate with index.
 
         Filters the elements of an observable sequence based on a predicate function
@@ -522,8 +527,8 @@ class FilteringMixin(Generic[_T]):
         return self._as_observable().pipe(ops.filter_indexed(predicate_indexed))
 
     def take_while_indexed(
-        self, predicate_indexed: typing.PredicateIndexed[Any], inclusive: bool = False
-    ) -> Observable[Any]:
+        self, predicate_indexed: typing.PredicateIndexed[_T], inclusive: bool = False
+    ) -> Observable[_T]:
         """Take elements while predicate is true, with index.
 
         Returns elements from an observable sequence as long as a specified
@@ -560,8 +565,8 @@ class FilteringMixin(Generic[_T]):
         )
 
     def skip_while_indexed(
-        self, predicate_indexed: typing.PredicateIndexed[Any]
-    ) -> Observable[Any]:
+        self, predicate_indexed: typing.PredicateIndexed[_T]
+    ) -> Observable[_T]:
         """Skip elements while predicate is true, with index.
 
         Bypasses elements in an observable sequence as long as a specified
@@ -790,6 +795,20 @@ class FilteringMixin(Generic[_T]):
         return self._as_observable().pipe(
             ops.first_or_default(predicate, default_value)
         )
+
+    @overload
+    def last_or_default(
+        self,
+        default_value: None = None,
+        predicate: typing.Predicate[_T] | None = None,
+    ) -> Observable[_T | None]: ...
+
+    @overload
+    def last_or_default(
+        self,
+        default_value: _U,
+        predicate: typing.Predicate[_T] | None = None,
+    ) -> Observable[_T | _U]: ...
 
     def last_or_default(
         self,

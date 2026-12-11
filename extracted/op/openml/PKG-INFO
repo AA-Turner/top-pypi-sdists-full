@@ -1,6 +1,6 @@
-Metadata-Version: 2.2
+Metadata-Version: 2.4
 Name: openml
-Version: 0.15.1
+Version: 0.15.2
 Summary: Python API for OpenML
 Author: Jan van Rijn, Arlind Kadra, Pieter Gijsbers, Neeratyoy Mallik, Sahithya Ravi, Andreas Müller, Joaquin Vanschoren , Frank Hutter
 Author-email: Matthias Feurer <feurerm@informatik.uni-freiburg.de>
@@ -136,6 +136,7 @@ Requires-Dist: sphinx>=3; extra == "docs"
 Requires-Dist: sphinx-gallery; extra == "docs"
 Requires-Dist: sphinx_bootstrap_theme; extra == "docs"
 Requires-Dist: numpydoc; extra == "docs"
+Dynamic: license-file
 
 
 

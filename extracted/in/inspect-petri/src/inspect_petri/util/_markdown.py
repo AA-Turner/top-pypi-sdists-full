@@ -108,9 +108,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         raise ValueError("Unclosed front matter")
 
     try:
-        loaded: object = yaml.safe_load(text[opening.end() : closing.start()]) or {}
+        loaded: object = yaml.safe_load(text[opening.end() : closing.start()])
     except yaml.YAMLError as ex:
         raise ValueError(f"Malformed front matter YAML ({ex})") from None
+    if loaded is None:
+        # empty front matter (or only comments) parses to None
+        loaded = {}
     if not isinstance(loaded, dict):
         raise ValueError(
             f"Front matter must be a YAML mapping, got {type(loaded).__name__}"
@@ -177,10 +180,25 @@ def write_markdown_directory(
         clear: If ``True``, remove existing ``*.md`` files in the
             directory first so deleted docs don't linger.
     """
-    out = Path(directory)
+    out = Path(directory).resolve()
+    destinations: list[tuple[MarkdownDoc, Path]] = []
+    for doc in docs:
+        # `Path.name` drops directories and "."; ".." and "\\" survive it on POSIX.
+        if (
+            not doc.id
+            or doc.id == ".."
+            or "\\" in doc.id
+            or Path(doc.id).name != doc.id
+        ):
+            raise ValueError(f"Document id must be a filename stem: {doc.id!r}")
+        destination = (out / f"{doc.id}.md").resolve()
+        if destination.parent != out:
+            raise ValueError(f"Document path escapes output directory: {doc.id!r}")
+        destinations.append((doc, destination))
+
     out.mkdir(parents=True, exist_ok=True)
     if clear:
         for existing in out.glob("*.md"):
             existing.unlink()
-    for doc in docs:
-        doc.save(out / f"{doc.id}.md")
+    for doc, destination in destinations:
+        doc.save(destination)

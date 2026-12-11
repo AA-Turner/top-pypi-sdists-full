@@ -92,15 +92,17 @@ def sync_detailed(
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
     `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`,
     `subdomain_needs_parent_zone` (DAY-1062: a subdomain of a domain no CDN account of ours holds, on a
-    CDN tier that places a zone; create it on the main domain), `app_needs_runtime`,
-    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`, `licence_key_required`,
-    `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
-    `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    (P3-016) builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site
-    keeps its line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on
-    this server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`;
-    `404` for a server that is not the caller's.
+    CDN tier that places a zone; create it on the main domain, or send `cdn_tier: off`), `bad_cdn_tier`
+    (P3-017: `cdn_tier` other than `off`, or on `footprint_free`), `app_needs_runtime`,
+    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`,
+    `strapi_needs_4gb_memory`, `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken`,
+    `licence_store_unavailable`, `licence_source_invalid`, `licence_from_us_and_own_key`,
+    `licence_from_us_unavailable`, `licence_from_us_sold_out`) and, where one input is at fault,
+    `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,15 +141,17 @@ def sync(
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
     `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`,
     `subdomain_needs_parent_zone` (DAY-1062: a subdomain of a domain no CDN account of ours holds, on a
-    CDN tier that places a zone; create it on the main domain), `app_needs_runtime`,
-    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`, `licence_key_required`,
-    `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
-    `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    (P3-016) builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site
-    keeps its line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on
-    this server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`;
-    `404` for a server that is not the caller's.
+    CDN tier that places a zone; create it on the main domain, or send `cdn_tier: off`), `bad_cdn_tier`
+    (P3-017: `cdn_tier` other than `off`, or on `footprint_free`), `app_needs_runtime`,
+    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`,
+    `strapi_needs_4gb_memory`, `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken`,
+    `licence_store_unavailable`, `licence_source_invalid`, `licence_from_us_and_own_key`,
+    `licence_from_us_unavailable`, `licence_from_us_sold_out`) and, where one input is at fault,
+    `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,15 +185,17 @@ async def asyncio_detailed(
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
     `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`,
     `subdomain_needs_parent_zone` (DAY-1062: a subdomain of a domain no CDN account of ours holds, on a
-    CDN tier that places a zone; create it on the main domain), `app_needs_runtime`,
-    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`, `licence_key_required`,
-    `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
-    `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    (P3-016) builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site
-    keeps its line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on
-    this server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`;
-    `404` for a server that is not the caller's.
+    CDN tier that places a zone; create it on the main domain, or send `cdn_tier: off`), `bad_cdn_tier`
+    (P3-017: `cdn_tier` other than `off`, or on `footprint_free`), `app_needs_runtime`,
+    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`,
+    `strapi_needs_4gb_memory`, `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken`,
+    `licence_store_unavailable`, `licence_source_invalid`, `licence_from_us_and_own_key`,
+    `licence_from_us_unavailable`, `licence_from_us_sold_out`) and, where one input is at fault,
+    `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -226,15 +232,17 @@ async def asyncio(
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
     `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`,
     `subdomain_needs_parent_zone` (DAY-1062: a subdomain of a domain no CDN account of ours holds, on a
-    CDN tier that places a zone; create it on the main domain), `app_needs_runtime`,
-    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`, `licence_key_required`,
-    `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
-    `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    (P3-016) builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site
-    keeps its line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on
-    this server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`;
-    `404` for a server that is not the caller's.
+    CDN tier that places a zone; create it on the main domain, or send `cdn_tier: off`), `bad_cdn_tier`
+    (P3-017: `cdn_tier` other than `off`, or on `footprint_free`), `app_needs_runtime`,
+    `app_needs_magento_pool`, `app_needs_more_memory`, `app_needs_4gb_memory`,
+    `strapi_needs_4gb_memory`, `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken`,
+    `licence_store_unavailable`, `licence_source_invalid`, `licence_from_us_and_own_key`,
+    `licence_from_us_unavailable`, `licence_from_us_sold_out`) and, where one input is at fault,
+    `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

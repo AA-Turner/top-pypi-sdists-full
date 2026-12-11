@@ -5,6 +5,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .queryable_column_schema import QueryableColumnSchema
+from .table_index_schema import TableIndexSchema
 
 
 class QueryableTableSchema(UniversalBaseModel):
@@ -18,6 +19,7 @@ class QueryableTableSchema(UniversalBaseModel):
     semantic_category: typing.Optional[str] = None
     is_parser: typing.Optional[bool] = None
     columns: typing.List[QueryableColumnSchema]
+    indexes: typing.Optional[typing.List[TableIndexSchema]] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

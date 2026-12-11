@@ -1,7 +1,6 @@
-try:
-    from urllib.parse import quote
-except ImportError:
-    from urllib import quote
+from urllib.parse import quote
+
+from oidc_provider.lib.utils.common import add_params_to_uri
 
 
 class RedirectUriError(Exception):
@@ -43,6 +42,25 @@ class TokenIntrospectionError(Exception):
     pass
 
 
+class ClientRegistrationError(Exception):
+    """
+    Specific to the dynamic client registration endpoint.
+    See https://datatracker.ietf.org/doc/html/rfc7591#section-3.2.2
+    """
+
+    def __init__(self, error, description="", status=400):
+        self.error = error
+        self.description = description
+        self.status = status
+        super().__init__(error, description)
+
+    def create_dict(self):
+        dic = {"error": self.error}
+        if self.description:
+            dic["error_description"] = self.description
+        return dic
+
+
 class AuthorizeError(Exception):
     _errors = {
         # Oauth2 errors.
@@ -78,27 +96,24 @@ class AuthorizeError(Exception):
         "the registration parameter",
     }
 
-    def __init__(self, redirect_uri, error, grant_type):
+    def __init__(self, redirect_uri, error, grant_type, description=None):
         self.error = error
-        self.description = self._errors.get(error)
+        self.description = description or self._errors.get(error)
         self.redirect_uri = redirect_uri
         self.grant_type = grant_type
 
     def create_uri(self, redirect_uri, state):
-        description = quote(self.description)
+        params = {"error": self.error, "error_description": self.description}
+        if state:
+            params["state"] = state
 
-        # See:
-        # http://openid.net/specs/openid-connect-core-1_0.html#ImplicitAuthError
-        hash_or_question = "#" if self.grant_type == "implicit" else "?"
-
-        uri = "{0}{1}error={2}&error_description={3}".format(
-            redirect_uri, hash_or_question, self.error, description
+        # Implicit and Hybrid Flow errors go in the fragment (OIDC Core 3.2.2.6, 3.3.2.6).
+        return add_params_to_uri(
+            redirect_uri,
+            params,
+            fragment=self.grant_type in ("implicit", "hybrid"),
+            quote_via=quote,
         )
-
-        # Add state if present.
-        uri = uri + ("&state={0}".format(state) if state else "")
-
-        return uri
 
 
 class TokenError(Exception):

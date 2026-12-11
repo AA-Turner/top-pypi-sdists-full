@@ -1,6 +1,7 @@
 import ipaddress
 import json
 import logging
+import os
 import socket
 import threading
 import time
@@ -21,6 +22,32 @@ from adp_operator.c2c.peer_registry import PeerRegistry
 from adp_operator.c2c.protocol import read_json_response, send_json
 from adp_operator.c2c.socket_channel import read_json_response_line
 from adp_operator.c2c.state import RuntimeState
+
+
+def resolve_advertise_ip(network: Optional[str]) -> Optional[str]:
+    """Choose the local address used to reach the broadcast network."""
+    if c2c_debug_local_only() or (network and network.startswith("127.")):
+        return "127.0.0.1"
+    configured = os.getenv("C2C_ADVERTISE_IP") or os.getenv("POD_IP")
+    if configured:
+        address = ipaddress.IPv4Address(configured)
+        if address.is_unspecified or address.is_multicast or str(address) == "255.255.255.255":
+            raise ValueError("C2C_ADVERTISE_IP 必须是可连接的 IPv4 地址")
+        return str(address)
+    target = (
+        str(ipaddress.IPv4Network(network, strict=False).broadcast_address)
+        if network else "255.255.255.255"
+    )
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            probe.connect((target, BROADCAST_BASE_PORT))
+            address = probe.getsockname()[0]
+        if address != "0.0.0.0":
+            return address
+    except OSError as error:
+        logging.warning("[广播] 无法确定通告地址，回退到 UDP 源地址: %s", error)
+    return None
 
 
 
@@ -118,6 +145,7 @@ def _announce_message(
             "instance_id": instance_id,
             "operator_name": operator_name,
             "service_port": state.service_port,
+            "advertise_ip": state.advertise_ip,
             "broadcast_port": state.broadcast_port,
             "started_at": state.started_at,
             "observer_exempt": state.observer_exempt,
@@ -229,7 +257,17 @@ def listen_broadcast(
             peer_instance_id = message.get("instance_id")
             if peer_id == node_id and peer_instance_id == instance_id:
                 continue
-            peer_ip = address[0]
+            advertised_ip = message.get("advertise_ip")
+            try:
+                advertised_ip = str(ipaddress.IPv4Address(advertised_ip))
+                if (
+                    advertised_ip in {"0.0.0.0", "255.255.255.255"}
+                    or ipaddress.IPv4Address(advertised_ip).is_multicast
+                ):
+                    advertised_ip = None
+            except (ipaddress.AddressValueError, TypeError):
+                advertised_ip = None
+            peer_ip = advertised_ip or address[0]
             if message["type"] == "leave":
                 leaving_instance_id = message.get("instance_id")
                 if not isinstance(leaving_instance_id, str) or not leaving_instance_id:
@@ -405,6 +443,7 @@ def announce_leave(
             "node_id": current_node_id or node_id,
             "instance_id": instance_id,
             "broadcast_port": state.broadcast_port,
+            "advertise_ip": state.advertise_ip,
             "observer_generation": registry.observer_generation,
             "observer_instances": list(registry.observer_instances),
         }

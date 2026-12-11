@@ -5,13 +5,14 @@ A pull request that changes shipped source adds one bump file under
 first line is the release note. The version is a function of main's first-parent
 history (``version_at``): a commit's version is its first parent's, raised once by the
 largest bump among the bump files it adds, and a commit that adds none keeps its
-parent's version and releases nothing. Counting starts at the nearest ancestor an
-``sdk-v*`` tag names or whose committed ``pyproject.toml`` set the number, as every
-commit did before bump files.
+parent's version and releases nothing. Counting starts at the nearest ancestor a
+``release-sdk-*`` tag names or whose committed ``pyproject.toml`` set the number, as
+every commit did before bump files.
 
-The release tags each commit that adds bump files ``sdk-v<its version>`` at once, so a
-tag records the version, not publication. Publishing then catches PyPI up with the
-tags. The committed ``pyproject.toml`` holds ``0.0.0+source``, and only a release's own
+The release tags each commit that adds bump files ``release-sdk-<its version>`` at
+once, so a tag records the version, not publication. The tag's annotation holds the
+version's release notes, and GitHub shows it at ``/releases/tag/<tag>``. Publishing
+then catches PyPI up with the tags. The committed ``pyproject.toml`` holds ``0.0.0+source``, and only a release's own
 build checkout carries the real number. Design:
 docs/plans/2026-12-02-sdk-releases-tracked-by-tags.md.
 
@@ -24,12 +25,11 @@ Subcommands, run from anywhere in the repo with the standard library and git:
     python3 python-sdk/scripts/sdk_version.py check [--base origin/main]
     python3 python-sdk/scripts/sdk_version.py at COMMIT
     python3 python-sdk/scripts/sdk_version.py tag [--summary FILE]
-    python3 python-sdk/scripts/sdk_version.py releases
     python3 python-sdk/scripts/sdk_version.py build OUT
     python3 python-sdk/scripts/sdk_version.py stamp VERSION COMMIT
 
 CI dependency: .github/workflows/ci-sdk.yml (`sdk-lint` runs `check`) and
-.github/workflows/release-sdk.yml (`tag`, `releases` and `build`).
+.github/workflows/release-sdk.yml (`tag` and `build`).
 docs/self-host-maintainers.md runs `at`. serve/ci/sdk_floor.py imports this file and
 calls ``version_at`` and ``added_by``, so the release and serve's floor share one rule.
 """
@@ -67,7 +67,7 @@ PYPROJECT = f"{SDK}/pyproject.toml"
 README = f"{SDK}/README.md"
 
 SOURCE_VERSION = "0.0.0+source"
-TAG_PREFIX = "sdk-v"
+TAG_PREFIX = "release-sdk-"
 PYPI_JSON = "https://pypi.org/pypi/cmpnd/json"
 PYPI_VERSION_JSON = "https://pypi.org/pypi/cmpnd/{version}/json"
 COMMIT_URL = "https://github.com/cmpnd-ai/cmpnd-platform/commit/{commit}"
@@ -80,7 +80,6 @@ _VERSION_LINE_ADDED = re.compile(r'^\+version = "(\d+\.\d+\.\d+)"$')
 TAGGER = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
 
 FetchJson = Callable[[str], "dict[str, Any] | None"]
-Run = Callable[[list[str]], None]
 
 # Release notes group the bump files by kind, the largest first.
 _NOTE_HEADINGS = {"major": "Major changes", "minor": "Minor changes", "patch": "Fixes"}
@@ -218,7 +217,7 @@ def tag_name(version: str) -> str:
 
 
 def release_tags(repo: Path) -> dict[str, str]:
-    """Each ``sdk-vX.Y.Z`` tag in this clone, as version -> the commit it names."""
+    """Each ``release-sdk-X.Y.Z`` tag in this clone, as version -> the commit it names."""
     lines = git(
         repo, "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", f"refs/tags/{TAG_PREFIX}*"
     )
@@ -232,7 +231,12 @@ def release_tags(repo: Path) -> dict[str, str]:
     return found
 
 
-def create_tag(repo: Path, version: str, commit: str) -> str:
+def tag_message(version: str, notes: str) -> str:
+    """A release tag's annotation: ``cmpnd X.Y.Z``, then the version's notes, if any."""
+    return f"cmpnd {version}\n\n{notes}" if notes else f"cmpnd {version}\n"
+
+
+def create_tag(repo: Path, version: str, commit: str, notes: str = "") -> str:
     name, email = TAGGER
     git(
         repo,
@@ -242,8 +246,10 @@ def create_tag(repo: Path, version: str, commit: str) -> str:
         f"user.email={email}",
         "tag",
         "--annotate",
+        # Keeps a note line that starts with "#", which the default cleanup removes.
+        "--cleanup=whitespace",
         "--message",
-        f"cmpnd {version}",
+        tag_message(version, notes),
         tag_name(version),
         commit,
     )
@@ -342,7 +348,7 @@ def _committed_versions(repo: Path, revisions: str) -> list[tuple[str, str]]:
 def genesis(repo: Path, head: str = "HEAD", *, use_tags: bool = True) -> Step:
     """The nearest first-parent ancestor of ``head`` (``head`` included) whose version
     needs no counting: one whose committed pyproject.toml set a plain version, as every
-    commit did before bump files, or, with ``use_tags``, one an ``sdk-v*`` tag names.
+    commit did before bump files, or, with ``use_tags``, one a ``release-sdk-*`` tag names.
 
     A tag is only a cache of the rule, which ``tag_history`` holds it to.
     """
@@ -461,12 +467,16 @@ def _first_parent(repo: Path, commit: str) -> str | None:
 
 
 def tag_history(repo: Path, head: str = "HEAD") -> list[str]:
-    """Tag, in this clone, every commit up to ``head`` that adds bump files and lacks
-    its ``sdk-v*`` tag. Returns the tags created, for ``push_tags``.
+    """Tag, in this clone, each commit up to ``head`` that adds bump files and raises
+    the version above the newest ``release-sdk-*`` tag, with its notes in the
+    annotation. With no such tag, only the newest version gets one. Returns the tags
+    created, for ``push_tags``.
 
     It counts from the last committed version, ignoring tags, and holds every tag on
     the way to the rule: a tag is only a cache of it. A tag that disagrees fails, naming
-    the tag, because readers that start from it would count from a wrong version.
+    the tag, because readers that start from it would count from a wrong version. A
+    version below the newest tag never gets one, so a cold start tags one version, not
+    the whole history, and a missed tag is caught up by the next run.
     """
     steps = history(repo, head, use_tags=False)
     # Every first-parent commit from the genesis to head, with its version.
@@ -493,15 +503,17 @@ def tag_history(repo: Path, head: str = "HEAD") -> list[str]:
             f"tags disagree with the version rule: {'; '.join(wrong)}. A tag moved or was pushed by hand; "
             "the tag ruleset should prevent both."
         )
-    created: list[str] = []
-    for step in steps[1:]:
-        if step.version not in tags:
-            created.append(create_tag(repo, step.version, step.commit))
-    return created
+    on_path = [version for version, commit in tags.items() if commit in version_of]
+    newest = max(on_path, key=release_tuple, default=None)
+    if newest is None:
+        wanted = steps[-1:] if len(steps) > 1 else []
+    else:
+        wanted = [step for step in steps[1:] if release_tuple(step.version) > release_tuple(newest)]
+    return [create_tag(repo, step.version, step.commit, notes_at(repo, step.commit)) for step in wanted]
 
 
 def remote_tags(repo: Path) -> dict[str, str]:
-    """Each ``sdk-v*`` tag on origin, as tag name -> the commit it names."""
+    """Each ``release-sdk-*`` tag on origin, as tag name -> the commit it names."""
     found: dict[str, str] = {}
     for line in git(repo, "ls-remote", "--tags", "origin", f"refs/tags/{TAG_PREFIX}*").splitlines():
         sha, ref = line.split("\t")
@@ -554,16 +566,17 @@ def check_head(repo: Path, head: str = "HEAD") -> None:
         )
 
 
-# --- the GitHub Release of each tag ---------------------------------------------
+# --- release notes --------------------------------------------------------------
 
 
 def release_notes(bumps: list[str], notes: list[str]) -> str:
-    """The GitHub Release body: each bump file's note, grouped by kind, largest first."""
+    """Each bump file's note, grouped by kind, largest first, as plain text: GitHub
+    shows a tag's annotation without rendering Markdown."""
     lines: list[str] = []
     for kind in reversed(KINDS):
         picked = [note for name, note in zip(bumps, notes, strict=True) if bump_kind(name) == kind]
         if picked:
-            lines += [f"### {_NOTE_HEADINGS[kind]}", "", *(f"- {note}" for note in picked), ""]
+            lines += [f"{_NOTE_HEADINGS[kind]}:", *(f"- {note}" for note in picked), ""]
     return "\n".join(lines)
 
 
@@ -573,70 +586,6 @@ def notes_at(repo: Path, commit: str) -> str:
     bumps = adds_bumps(repo, commit)
     notes = [((file_at(repo, commit, name) or "").splitlines() or [""])[0].strip() for name in bumps]
     return release_notes(bumps, notes)
-
-
-def missing_releases(repo: Path, existing: set[str], head: str = "HEAD", recent: int = 20) -> list[tuple[str, str]]:
-    """Each of the ``recent`` highest tags reachable from ``head`` that has notes and no
-    GitHub Release in ``existing``, oldest first, with its notes.
-
-    A tag from before bump files has no notes and gets no Release.
-    """
-    tags = release_tags(repo)
-    newest = sorted(tags, key=release_tuple, reverse=True)
-    reachable = [version for version in newest if is_ancestor(repo, tags[version], head)][:recent]
-    missing: list[tuple[str, str]] = []
-    for version in reversed(reachable):
-        if tag_name(version) in existing:
-            continue
-        if notes := notes_at(repo, tags[version]):
-            missing.append((version, notes))
-    return missing
-
-
-def run_command(argv: list[str]) -> None:
-    subprocess.run(argv, cwd=REPO, check=True)
-
-
-def github_releases() -> set[str]:
-    """The tag of each GitHub Release, newest first, as far back as ``missing_releases`` looks."""
-    out = subprocess.run(
-        ["gh", "release", "list", "--limit", "100", "--json", "tagName", "--jq", ".[].tagName"],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return set(out.split())
-
-
-def publish_releases(repo: Path, existing: set[str], run: Run = run_command, head: str = "HEAD") -> list[str]:
-    """Create the GitHub Release of each recent tag that lacks one. Returns their tags."""
-    created: list[str] = []
-    for version, notes in missing_releases(repo, existing, head):
-        tag = tag_name(version)
-        with tempfile.NamedTemporaryFile("w", suffix=".md") as handle:
-            handle.write(notes)
-            handle.flush()
-            try:
-                run(
-                    [
-                        "gh",
-                        "release",
-                        "create",
-                        tag,
-                        "--verify-tag",
-                        "--title",
-                        f"cmpnd {version}",
-                        "--notes-file",
-                        handle.name,
-                    ]
-                )
-            except subprocess.CalledProcessError:
-                # Another run may have published the release since we listed it.
-                run(["gh", "release", "view", tag, "--json", "tagName"])
-                continue
-        created.append(tag)
-    return created
 
 
 # --- publish: catch PyPI up with the tags ---------------------------------------
@@ -697,7 +646,6 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--base", default="origin/main", help="the commit this change merges into")
     tag = commands.add_parser("tag", help="tag and push every untagged commit up to HEAD that adds bump files")
     tag.add_argument("--summary", type=Path, help="append what was tagged as Markdown to this file")
-    commands.add_parser("releases", help="create the GitHub Release of each recent tag that lacks one")
     build = commands.add_parser("build", help="build each tagged version above PyPI's newest release")
     build.add_argument("out", type=Path, help="write each version's sdist and wheel to OUT/<version>/")
     stamp_command = commands.add_parser("stamp", help="write the version and source commit into pyproject.toml")
@@ -728,10 +676,6 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write(f"## cmpnd {version}\n\nPushed: {', '.join(created) or 'nothing'}\n")
             # Checked last, so the tags of earlier commits reach origin either way.
             check_head(REPO)
-            return 0
-        if args.command == "releases":
-            created = publish_releases(REPO, github_releases())
-            print(f"created {', '.join(created) or 'no GitHub Release'}")
             return 0
         if args.command == "build":
             versions = build_unpublished(REPO, args.out, pypi_releases(fetch_json), build=uv_build)

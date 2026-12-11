@@ -168,7 +168,7 @@ cluster = Cluster(self, "Redshift",
 )
 ```
 
-**Note**: The `availabilityZoneRelocation` property is only available for RA3 node types.
+**Note**: The `availabilityZoneRelocation` property is only available for RA3 and RG node types.
 
 ## Connecting
 
@@ -287,6 +287,30 @@ Table(self, "Table",
 ```
 
 `tableName` may be schema-qualified, such as `analytics.orders`.
+
+Each `dataType` is a Redshift type with optional keyword attributes, such as `varchar(20) NOT NULL`, written with
+ASCII letters, digits, `_`, spaces, dots, parentheses and commas; a name may be double-quoted, as in
+`int REFERENCES "order-details"(id)`. A default goes in `defaultValue`: `ColumnDefault.literal(...)` for a constant,
+such as a string or a negative number, written to SQL as a quoted literal of the column's type, and
+`ColumnDefault.unquoted(...)` for a keyword, function or plain number written as it is:
+
+```python
+from aws_cdk.aws_redshift_alpha import Column, Column
+from aws_cdk.aws_redshift_alpha import ColumnDefault
+
+
+Table(self, "Table",
+    table_columns=[Column(name="status", data_type="varchar(20)", default_value=ColumnDefault.literal("it's new")), Column(name="created", data_type="timestamp", default_value=ColumnDefault.unquoted("getdate()"))
+    ],
+    cluster=cluster,
+    database_name="databaseName"
+)
+```
+
+A default expression that needs operators or quotes is not supported.
+
+Changing `dataType` or `defaultValue` of an existing column runs no SQL, so a column that an earlier release
+deployed with a `dataType` that is no longer accepted is corrected by declaring an accepted one.
 
 Tables greater than v2.114.1 can have their table name changed, for versions <= v2.114.1, this would not be possible.
 Therefore, changing of table names for <= v2.114.1 have been disabled.
@@ -758,7 +782,7 @@ cluster.add_iam_role(role)
 
 ## Multi-AZ
 
-Amazon Redshift supports [multiple Availability Zones (Multi-AZ) deployments]((https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-multi-az.html)) for provisioned RA3 clusters.
+Amazon Redshift supports [multiple Availability Zones (Multi-AZ) deployments]((https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-multi-az.html)) for provisioned RA3 and RG clusters.
 By using Multi-AZ deployments, your Amazon Redshift data warehouse can continue operating in failure scenarios when an unexpected event happens in an Availability Zone.
 
 To create a Multi-AZ cluster, set the `multiAz` property to `true` when creating the cluster.
@@ -773,7 +797,7 @@ redshift.Cluster(stack, "Cluster",
         "master_username": "admin"
     },
     vpc=vpc,  # 3 AZs are required for Multi-AZ
-    node_type=redshift.NodeType.RA3_XLPLUS,  # must be RA3 node type
+    node_type=redshift.NodeType.RA3_XLPLUS,  # must be RA3 or RG node type
     cluster_type=redshift.ClusterType.MULTI_NODE,  # must be MULTI_NODE
     number_of_nodes=2,  # must be 2 or more
     multi_az=True
@@ -1941,6 +1965,7 @@ class ClusterType(enum.Enum):
         "data_type": "dataType",
         "name": "name",
         "comment": "comment",
+        "default_value": "defaultValue",
         "dist_key": "distKey",
         "encoding": "encoding",
         "id": "id",
@@ -1954,6 +1979,7 @@ class Column:
         data_type: builtins.str,
         name: builtins.str,
         comment: typing.Optional[builtins.str] = None,
+        default_value: typing.Optional["ColumnDefault"] = None,
         dist_key: typing.Optional[builtins.bool] = None,
         encoding: typing.Optional["ColumnEncoding"] = None,
         id: typing.Optional[builtins.str] = None,
@@ -1961,9 +1987,10 @@ class Column:
     ) -> None:
         '''(experimental) A column in a Redshift table.
 
-        :param data_type: (experimental) The data type of the column.
+        :param data_type: (experimental) The data type of the column, with optional keyword attributes, such as ``varchar(20) NOT NULL``.
         :param name: (experimental) The name of the column. This will appear on Amazon Redshift.
         :param comment: (experimental) A comment to attach to the column. Default: - no comment
+        :param default_value: (experimental) The default for the column. Default: - no default
         :param dist_key: (experimental) Boolean value that indicates whether the column is to be configured as DISTKEY. Default: - column is not DISTKEY
         :param encoding: (experimental) The encoding to use for the column. Default: - Amazon Redshift determines the encoding based on the data type.
         :param id: (experimental) The unique identifier of the column. This is not the name of the column, and renaming this identifier will cause a new column to be created and the old column to be dropped. **NOTE** - This field will be set, however, only by setting the ``@aws-cdk/aws-redshift:columnId`` feature flag will this field be used. Default: - the column name is used as the identifier
@@ -1978,12 +2005,15 @@ class Column:
             # The values are placeholders you should change.
             import aws_cdk.aws_redshift_alpha as redshift_alpha
             
+            # column_default: redshift_alpha.ColumnDefault
+            
             column = redshift_alpha.Column(
                 data_type="dataType",
                 name="name",
             
                 # the properties below are optional
                 comment="comment",
+                default_value=column_default,
                 dist_key=False,
                 encoding=redshift_alpha.ColumnEncoding.AUTO,
                 id="id",
@@ -1995,6 +2025,7 @@ class Column:
             check_type(argname="argument data_type", value=data_type, expected_type=type_hints["data_type"])
             check_type(argname="argument name", value=name, expected_type=type_hints["name"])
             check_type(argname="argument comment", value=comment, expected_type=type_hints["comment"])
+            check_type(argname="argument default_value", value=default_value, expected_type=type_hints["default_value"])
             check_type(argname="argument dist_key", value=dist_key, expected_type=type_hints["dist_key"])
             check_type(argname="argument encoding", value=encoding, expected_type=type_hints["encoding"])
             check_type(argname="argument id", value=id, expected_type=type_hints["id"])
@@ -2005,6 +2036,8 @@ class Column:
         }
         if comment is not None:
             self._values["comment"] = comment
+        if default_value is not None:
+            self._values["default_value"] = default_value
         if dist_key is not None:
             self._values["dist_key"] = dist_key
         if encoding is not None:
@@ -2016,7 +2049,7 @@ class Column:
 
     @builtins.property
     def data_type(self) -> builtins.str:
-        '''(experimental) The data type of the column.
+        '''(experimental) The data type of the column, with optional keyword attributes, such as ``varchar(20) NOT NULL``.
 
         :stability: experimental
         '''
@@ -2046,6 +2079,17 @@ class Column:
         '''
         result = self._values.get("comment")
         return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def default_value(self) -> typing.Optional["ColumnDefault"]:
+        '''(experimental) The default for the column.
+
+        :default: - no default
+
+        :stability: experimental
+        '''
+        result = self._values.get("default_value")
+        return typing.cast(typing.Optional["ColumnDefault"], result)
 
     @builtins.property
     def dist_key(self) -> typing.Optional[builtins.bool]:
@@ -2105,6 +2149,72 @@ class Column:
         return "Column(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
+
+
+class ColumnDefault(
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@aws-cdk/aws-redshift-alpha.ColumnDefault",
+):
+    '''(experimental) A default for a column in a Redshift table.
+
+    :stability: experimental
+    :exampleMetadata: fixture=cluster infused
+
+    Example::
+
+        from aws_cdk.aws_redshift_alpha import Column, Column
+        from aws_cdk.aws_redshift_alpha import ColumnDefault
+        
+        
+        Table(self, "Table",
+            table_columns=[Column(name="status", data_type="varchar(20)", default_value=ColumnDefault.literal("it's new")), Column(name="created", data_type="timestamp", default_value=ColumnDefault.unquoted("getdate()"))
+            ],
+            cluster=cluster,
+            database_name="databaseName"
+        )
+    '''
+
+    @jsii.member(jsii_name="isColumnDefault")
+    @builtins.classmethod
+    def is_column_default(cls, x: typing.Any) -> builtins.bool:
+        '''(experimental) Whether ``x`` is a ColumnDefault, also one made by another copy of this package.
+
+        :param x: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__33ed83f3ece841acc9f0c7b9b31ee3a6324db6a83db8011603aa7b50ecc16a30)
+            check_type(argname="argument x", value=x, expected_type=type_hints["x"])
+        return typing.cast(builtins.bool, jsii.sinvoke(cls, "isColumnDefault", [x]))
+
+    @jsii.member(jsii_name="literal")
+    @builtins.classmethod
+    def literal(cls, value: builtins.str) -> "ColumnDefault":
+        '''(experimental) A constant default, written to SQL as a quoted literal that Redshift converts to the column's type.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__8837d020b1ca40b966f4c8d8bffeb1822c7eccd6420296c51d464494f556390b)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast("ColumnDefault", jsii.sinvoke(cls, "literal", [value]))
+
+    @jsii.member(jsii_name="unquoted")
+    @builtins.classmethod
+    def unquoted(cls, value: builtins.str) -> "ColumnDefault":
+        '''(experimental) A keyword, function or plain-number default, written to SQL as it is, such as ``5``, ``current_date`` or ``getdate()``.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__34f947e5a61536cf801e75ccd1c0d09f9fc1774ad94c8a241392986c94e0d6bd)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast("ColumnDefault", jsii.sinvoke(cls, "unquoted", [value]))
 
 
 @jsii.enum(jsii_type="@aws-cdk/aws-redshift-alpha.ColumnEncoding")
@@ -3192,6 +3302,26 @@ class NodeType(enum.Enum):
     '''
     RA3_16XLARGE = "RA3_16XLARGE"
     '''(experimental) ra3.16xlarge.
+
+    :stability: experimental
+    '''
+    RG_LARGE = "RG_LARGE"
+    '''(experimental) rg.large.
+
+    :stability: experimental
+    '''
+    RG_XLARGE = "RG_XLARGE"
+    '''(experimental) rg.xlarge.
+
+    :stability: experimental
+    '''
+    RG_4XLARGE = "RG_4XLARGE"
+    '''(experimental) rg.4xlarge.
+
+    :stability: experimental
+    '''
+    RG_12XLARGE = "RG_12XLARGE"
+    '''(experimental) rg.12xlarge.
 
     :stability: experimental
     '''
@@ -5196,6 +5326,7 @@ __all__ = [
     "ClusterSubnetGroupProps",
     "ClusterType",
     "Column",
+    "ColumnDefault",
     "ColumnEncoding",
     "DatabaseOptions",
     "DatabaseSecret",
@@ -5300,10 +5431,29 @@ def _typecheckingstub__32216f4dee559bc797af2f48171aa04cf72e7a5ff7495657331f2098b
     data_type: builtins.str,
     name: builtins.str,
     comment: typing.Optional[builtins.str] = None,
+    default_value: typing.Optional[ColumnDefault] = None,
     dist_key: typing.Optional[builtins.bool] = None,
     encoding: typing.Optional[ColumnEncoding] = None,
     id: typing.Optional[builtins.str] = None,
     sort_key: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__33ed83f3ece841acc9f0c7b9b31ee3a6324db6a83db8011603aa7b50ecc16a30(
+    x: typing.Any,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__8837d020b1ca40b966f4c8d8bffeb1822c7eccd6420296c51d464494f556390b(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__34f947e5a61536cf801e75ccd1c0d09f9fc1774ad94c8a241392986c94e0d6bd(
+    value: builtins.str,
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,6 +1,6 @@
 from abc import abstractmethod
 from collections.abc import Callable
-from typing import Any, Generic, TypeVar, cast
+from typing import Any, Generic, TypeVar
 
 from reactivex import abc, typing
 from reactivex.scheduler import ImmediateScheduler
@@ -44,7 +44,7 @@ class Notification(Generic[_T]):
             Result produced by the observation."""
 
         if isinstance(on_next, abc.ObserverBase):
-            return self._accept_observer(cast(abc.ObserverBase[_T], on_next))
+            return self._accept_observer(on_next)
 
         return self._accept(on_next, on_error, on_completed)
 
@@ -132,7 +132,7 @@ class OnNext(Notification[_T]):
         val: Any = self.value
         if isinstance(val, int):
             val = float(val)
-        return f"OnNext({str(val)})"
+        return f"OnNext({val!s})"
 
 
 class OnError(Notification[_T]):
@@ -159,7 +159,7 @@ class OnError(Notification[_T]):
         return observer.on_error(self.exception)
 
     def __str__(self) -> str:
-        return f"OnError({str(self.exception)})"
+        return f"OnError({self.exception!s})"
 
 
 class OnCompleted(Notification[_T]):

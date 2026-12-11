@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import orjson
+import meteorjson
 
 from langgraph_api.errors import UNKNOWN_INTERRUPT_ERROR
 
@@ -100,7 +100,7 @@ def classify(
     name = event.decode()
     if name in _SKIPPED:
         return None
-    data = orjson.loads(message) if message else None
+    data = meteorjson.loads(message) if message else None
     mode, _, namespace = name.partition("|")
     fields: dict[str, Any] = {
         "name": name,

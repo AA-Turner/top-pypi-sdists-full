@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,8 +19,8 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.rpc import status_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.rpc.status_pb2 as status_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -844,9 +844,9 @@ class Spoke(proto.Message):
     When you create a spoke, you associate it with a hub. You must also
     identify a value for exactly one of the following fields:
 
-    -  linked_vpn_tunnels
-    -  linked_interconnect_attachments
-    -  linked_router_appliance_instances
+    - linked_vpn_tunnels
+    - linked_interconnect_attachments
+    - linked_router_appliance_instances
 
     Attributes:
         name (str):

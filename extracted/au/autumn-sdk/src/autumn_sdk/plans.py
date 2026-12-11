@@ -792,7 +792,9 @@ class Plans(BaseSDK):
         new_plan_id: Optional[str] = None,
         disable_version: Optional[bool] = None,
         all_versions: Optional[bool] = None,
-        migration: Optional[Union[models.Migration, models.MigrationTypedDict]] = None,
+        migration: Optional[
+            Union[models.UpdatePlanMigration, models.UpdatePlanMigrationTypedDict]
+        ] = None,
         force_version: Optional[bool] = None,
         update_variant_ids: Optional[List[str]] = None,
         update_license_parents: Optional[
@@ -893,7 +895,9 @@ class Plans(BaseSDK):
             new_plan_id=new_plan_id,
             disable_version=disable_version,
             all_versions=all_versions,
-            migration=utils.get_pydantic_model(migration, Optional[models.Migration]),
+            migration=utils.get_pydantic_model(
+                migration, Optional[models.UpdatePlanMigration]
+            ),
             force_version=force_version,
             update_variant_ids=update_variant_ids,
             update_license_parents=utils.get_pydantic_model(
@@ -1017,7 +1021,9 @@ class Plans(BaseSDK):
         new_plan_id: Optional[str] = None,
         disable_version: Optional[bool] = None,
         all_versions: Optional[bool] = None,
-        migration: Optional[Union[models.Migration, models.MigrationTypedDict]] = None,
+        migration: Optional[
+            Union[models.UpdatePlanMigration, models.UpdatePlanMigrationTypedDict]
+        ] = None,
         force_version: Optional[bool] = None,
         update_variant_ids: Optional[List[str]] = None,
         update_license_parents: Optional[
@@ -1118,7 +1124,9 @@ class Plans(BaseSDK):
             new_plan_id=new_plan_id,
             disable_version=disable_version,
             all_versions=all_versions,
-            migration=utils.get_pydantic_model(migration, Optional[models.Migration]),
+            migration=utils.get_pydantic_model(
+                migration, Optional[models.UpdatePlanMigration]
+            ),
             force_version=force_version,
             update_variant_ids=update_variant_ids,
             update_license_parents=utils.get_pydantic_model(

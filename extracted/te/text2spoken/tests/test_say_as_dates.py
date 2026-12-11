@@ -37,6 +37,12 @@ def numtag_writer(tag: str):
     return lambda number: spell(str(number), tag)[0].text
 
 
+def hu_writer(number: int) -> str:
+    """AkH 12 point 291 a) writes a year as one word, "kétezertizennégy májusában", where a number over 2000 takes a
+    hyphen between its groups. The year form of numtag writes that word."""
+    return spell(str(number), "hu-HU", form="year")[0].text
+
+
 def rule_set(tag: str, name: str):
     return lambda number: words(rbnf(tag, number, name))
 
@@ -47,7 +53,7 @@ DATES = {
     "tr-TR": ("{d} {MMMM} {y}", "Kasım", "Şubat", numtag_writer("tr-TR")),
     "da-DK": ("{d.} {MMMM} {y}", "november", "februar", rule_set("da-DK", "spellout-numbering")),
     "fi-FI": ("{d.} {MMMM} {y}", "marraskuuta", "helmikuuta", rule_set("fi-FI", "spellout-cardinal")),
-    "hu-HU": ("{y} {MMMM} {d}", "november", "február", rule_set("hu-HU", "spellout-cardinal")),
+    "hu-HU": ("{y} {MMMM} {d}", "november", "február", hu_writer),
     "ja-JP": ("{y}年{M}月{d}日", "11月", "2月", rule_set("ja-JP", "spellout-cardinal")),
     "ko-KR": ("{y}년 {MMMM} {d}일", "11월", "2월", rule_set("ko-KR", "spellout-numbering")),
     "hi-IN": ("{d} {MMMM} {y}", "नवंबर", "फ़रवरी", rule_set("hi-IN", "spellout-cardinal")),
@@ -161,11 +167,14 @@ def test_a_polish_date_reads_the_day_in_the_nominative(text, spoken):
     assert say(text, "pl-PL").startswith(spoken + " ")
 
 
-@pytest.mark.parametrize("text,spoken", [("2026-03-15", "kétezerhuszonhat március tizenöt"),
-                                         ("1999-08-01", "ezerkilencszázkilencvenkilenc augusztus egy")])
+@pytest.mark.parametrize("text,spoken", [
+    ("2026-03-15", "kétezerhuszonhat március tizenöt"),
+    ("1999-08-01", "ezerkilencszázkilencvenkilenc augusztus egy")])
 def test_a_hungarian_date_reads_the_year_and_the_day_as_cardinals(text, spoken):
     """e-nyelv.hu, "március 15.": "március tizenöt". English Wikipedia, "Date and time notation in Hungary", of
-    "1999. augusztus 1.": "unless a suffix is added, they are said as cardinal numbers"."""
+    "1999. augusztus 1.": "unless a suffix is added, they are said as cardinal numbers". A magyar helyesírás szabályai,
+    12th ed., point 291 a): "Kétezren felül (kivéve az évszámokat) [...] kötőjelet teszünk" and, of a year,
+    "kétezertizennégy májusában"."""
     assert say(text, "hu-HU") == spoken
 
 
@@ -230,3 +239,9 @@ def test_an_ordinal_with_no_date_form_stays_as_written(readings, caplog):
 def test_a_cardinal_entry_reads_the_day_as_a_cardinal(readings):
     readings["uk"]["day"] = {"reading": "cardinal"}
     assert say("2026-11-09", "uk-UA").startswith(f"{rule_set('uk-UA', 'spellout-cardinal-neuter')(9)} листопада ")
+
+
+def test_a_hungarian_number_over_2000_that_is_no_year_keeps_its_hyphen():
+    """A magyar helyesírás szabályai, 12th ed., point 291 a): "Kétezren felül (kivéve az évszámokat) [...]
+    kötőjelet teszünk", so the cardinal 2026 reads "kétezer-huszonhat" while the year reads "kétezerhuszonhat"."""
+    assert normalize("2026", "hu-HU") == "kétezer-huszonhat"

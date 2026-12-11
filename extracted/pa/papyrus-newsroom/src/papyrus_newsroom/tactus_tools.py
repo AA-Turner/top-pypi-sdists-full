@@ -18,6 +18,59 @@ from typing import Any
 from papyrus_newsroom.tactus_runtime import execute_tactus_harnessed as _execute_tactus_harnessed
 
 
+#: Every tool that writes a Story, or reads one through the gate, and the operation of the agent operation table (papyrus_content.images.operations) it asks the gate for before it
+#: touches a record (PPY-0b0f90). A run an agent's wake started is stopped above its rung; a person's own run is never limited. A test fails for a tool in this module that is in
+#: neither this table nor TOOLS_THAT_DO_NOT_WRITE_STORIES, and for an operation here that the table does not hold.
+STORY_WRITE_OPERATIONS = {
+    "papyrus_create_story": "stories_create",
+    "papyrus_save_story_version": "stories_save_version",
+    "papyrus_copy_edit_story_version": "stories_save_version",
+    "papyrus_set_story_slug": "stories_set_slug",
+    "papyrus_find_or_register_source": "stories_register_source",
+    "papyrus_link_story_reference": "stories_link_reference",
+    "papyrus_link_stories": "stories_link_related",
+    "papyrus_link_concepts": "stories_link_concepts",
+    "papyrus_record_editor_review": "stories_record_review",
+    "papyrus_check_story_version": "stories_check_version",
+    "papyrus_localize_story": "translations_save",
+    "papyrus_curate_reference": "references_curate",
+    "papyrus_suggest_story_rating": "ratings_suggest",
+}
+#: The stage move a tool makes when it is given a stage: asked in addition to its own operation.
+STORY_STAGE_OPERATION = "stories_set_stage"
+#: The tools that write no Story, and why: the rating, announce and assemble runs ask the gate themselves for their own operations; the rest only read, or write another record.
+TOOLS_THAT_DO_NOT_WRITE_STORIES = {
+    "execute_tactus": "runs a procedure; the procedure's own tools ask the gate",
+    "papyrus_editorial_context": "reads the editorial guidance",
+    "papyrus_fetch_pdf_text": "reads a PDF",
+    "papyrus_rate_items": "the rating agent asks the gate for ratings_suggest itself",
+    "papyrus_review_deadline": "writes a review request's deadline, not a Story",
+    "papyrus_deliver_due": "writes a Delivery's due time, not a Story",
+    "papyrus_announce_story": "the announce run asks the gate for its own operations",
+    "papyrus_assemble_issue": "the assembler run asks the gate for its own operations",
+    "papyrus_suggest_links": "reads",
+    "papyrus_related_concepts": "reads",
+    "papyrus_search_concepts": "reads",
+    "papyrus_story_version": "reads",
+    "papyrus_story_versions": "reads",
+    "papyrus_editor_review_inputs": "reads",
+    "papyrus_reference": "reads",
+    "papyrus_reference_associations": "reads",
+    "papyrus_find_story": "reads",
+}
+
+
+def _ask_the_gate(tool: str, stage: str = "") -> None:
+    """Stop the calling tool before it writes when the run's rung does not allow its operation. See papyrus_content.agent_gate.story_write_gate."""
+    from papyrus_content.agent_gate.story_write_gate import StoryWriteRefused, ask_before_writing
+
+    ask_before_writing(STORY_WRITE_OPERATIONS[tool])
+    if stage:
+        if stage == "published":
+            raise StoryWriteRefused("A Story is published by a person or at a rung that publishes, never by a tool's stage: nothing was written.")
+        ask_before_writing(STORY_STAGE_OPERATION)
+
+
 def execute_tactus(
     tactus: str,
     harness: str = "raw",
@@ -70,6 +123,8 @@ def papyrus_curate_reference(reference_id: str, force: bool = False) -> dict:
     """Curate one Reference before an editor reviews it: capture its full text, store the completeness signals,
     write a summary and, for a research paper, GROBID fields. Safe to run twice (a finished Reference is left alone).
     Returns the outcome and the status of each stage."""
+
+    _ask_the_gate("papyrus_curate_reference")
 
     from papyrus_content.reference_curation import curate_reference_by_id
 
@@ -128,25 +183,33 @@ def papyrus_assemble_issue(story: str = "", version: str = "", change: str = "",
     return assemble_issue(story, version, change, what, stage)
 
 
-def papyrus_create_story(title: str, section: str, author_label: str, stage: str = "reporting", summary: str = "", based_on_references: str = "") -> dict:
+def papyrus_create_story(title: str, section: str, author_label: str, stage: str = "reporting", summary: str = "", based_on_references: str = "",
+                         story_type: str = "") -> dict:
     """Create a story (a new item lineage) in a section at the idea, assignment or reporting stage.
+    story_type is one of the site's Story types (the site's storyTypes in its projection.json, for example release, article or post); empty takes the site's default.
     Pass the Reference ids the story is based on, comma separated, in based_on_references: each is linked to the story.
-    Returns its lineage id and first version id."""
+    Returns its lineage id, first version id, stage and type."""
+
+    _ask_the_gate("papyrus_create_story")
 
     from papyrus_content.graphql_authoring import create_authoring_client
     from papyrus_content.story_reporting import create_story, link_reference_to_story
+    from papyrus_content.story_types import checked_story_type
 
+    item_type = checked_story_type(story_type.strip()) if story_type and story_type.strip() else None
     client, _ = create_authoring_client()
-    item = create_story(client, title=title, section_key=section or None, stage=stage, summary=summary or None, actor=author_label)
+    item = create_story(client, title=title, section_key=section or None, stage=stage, summary=summary or None, actor=author_label, item_type=item_type)
     for reference_id in [value.strip() for value in based_on_references.split(",") if value.strip()]:
         link_reference_to_story(client, item["lineageId"], reference_id, role="based_on", actor=author_label)
-    return {"lineageId": item["lineageId"], "versionId": item["id"], "stage": item.get("stage")}
+    return {"lineageId": item["lineageId"], "versionId": item["id"], "stage": item.get("stage"), "type": item.get("type")}
 
 
 def papyrus_save_story_version(story: str, body_markus: str, reason: str, author_label: str, front_matter_yaml: str = "", stage: str = "") -> dict:
     """Save the next draft version of a story: YAML front matter (without --- lines) and a Markus body.
     Empty front matter keeps the latest version's. Never publishes. Returns the new version id, and an
     editorialCheck summary (the new version is checked as it is saved; content already checked is not checked again)."""
+
+    _ask_the_gate("papyrus_save_story_version", stage)
 
     from papyrus_content.graphql_authoring import create_authoring_client
     from papyrus_content.story_reporting import latest_story_version, save_story_version
@@ -170,6 +233,8 @@ def papyrus_save_story_version(story: str, body_markus: str, reason: str, author
 def papyrus_link_story_reference(story: str, reference: str, role: str, author_label: str, note: str = "", citation_key: str = "") -> dict:
     """Attach a reference to a story as consulted (used in reporting), cited (appears in the article) or based_on (the story is made from it)."""
 
+    _ask_the_gate("papyrus_link_story_reference")
+
     from papyrus_content.graphql_authoring import create_authoring_client
     from papyrus_content.story_reporting import link_reference_to_story
 
@@ -184,6 +249,8 @@ def papyrus_link_stories(story: str, see_also_stories: Any, author_label: str, n
     see_also_references (optional, a list or comma separated) are Reference ids to "read this source too"; each must exist and be accepted, or nothing is written.
     After a write that created a link, the published stories whose page changed are re-rendered at once with no purge: `rerendered` lists them (lineageId, status ok or failed, purged false);
     a failure is a warning in `rerenderWarnings`, never an error. The change shows on the site within about five minutes."""
+
+    _ask_the_gate("papyrus_link_stories")
 
     from papyrus_content.graphql_authoring import create_authoring_client
     from papyrus_content.story_links import link_reference_set, link_story_set, resolve_link_references, resolve_link_targets, resolve_story
@@ -214,6 +281,8 @@ def papyrus_link_concepts(target_kind: str, target: str, concepts: Any, author_l
     concepts, an ambiguous one lists its node keys. A tag that already exists (also the older related_to, or a mention) is left alone, and a tag a person rejected stays rejected.
     There is no field for a relation or a state. Returns one row per concept with its outcome and whether it has a public wiki page (a warning says when it does not).
     A story whose tag was newly written is re-rendered at once with no purge (`rerendered`; a failure is in `rerenderWarnings`, never an error); a Reference has no public page, so nothing is re-rendered."""
+
+    _ask_the_gate("papyrus_link_concepts")
 
     from papyrus_content.concept_tags import tag_with_concepts
     from papyrus_content.graphql_authoring import create_authoring_client
@@ -269,6 +338,8 @@ def papyrus_find_or_register_source(url: str, title: str, corpus: str, author_la
     """Return the publication's Reference for a source URL (an opinion PDF, a notice, an article),
     registering it as pending in the corpus when it is new. Use its id with papyrus_link_story_reference."""
 
+    _ask_the_gate("papyrus_find_or_register_source")
+
     import os
 
     from papyrus_content.graphql_authoring import create_authoring_client
@@ -287,6 +358,8 @@ def papyrus_set_story_slug(story: str, slug: str, author_label: str) -> dict:
     In re Wemby Corporation): lowercase letters, digits and single hyphens. New stories start with a
     placeholder slug. Refuses a published story on a site that addresses its Stories by slug: an editor changes a live address there. On a site that addresses its
     Stories by id (urls.storyAddress "id") the slug is only decoration after the id, so a published story's slug changes, the story is republished and no redirect is written."""
+
+    _ask_the_gate("papyrus_set_story_slug")
 
     import contextlib
     import io
@@ -392,6 +465,8 @@ def papyrus_copy_edit_story_version(story: str, version: str = "", suggest: bool
     {"version": version, "hold": hold, "reason": reason} from the procedure: a hold means an error-severity violation survived and a
     person has to decide, so the engine raises a review request instead of advancing the story."""
 
+    _ask_the_gate("papyrus_copy_edit_story_version")
+
     from papyrus_content.copy_edit import copy_edit_version
     from papyrus_content.editorial_checks import GraphQLEditorialStore, Services
     from papyrus_content.graphql_authoring import create_authoring_client
@@ -411,6 +486,8 @@ def papyrus_check_story_version(story: str = "", version: str = "", version_numb
     id, rule (policy id), severity, status ("violation" or "review"), message, quote, scope and probability.
     scope is "quote" when the finding quotes the text, and "document" when quote is empty: the finding is about the whole
     document, so judge it against the full text instead of searching for the quote."""
+
+    _ask_the_gate("papyrus_check_story_version")
 
     from papyrus_content.editorial_commands import read_item_check_run, request_item_check
     from papyrus_content.graphql_authoring import create_authoring_client
@@ -469,6 +546,8 @@ def papyrus_record_editor_review(story: str, version: str, review: dict, model: 
     left a criterion unassessed or has an error-level failure cannot approve. Writes metadata only: never a Message, never a
     state or stage change, never publishing."""
 
+    _ask_the_gate("papyrus_record_editor_review")
+
     from datetime import datetime, timezone
 
     from papyrus_content.editor_review import record_review
@@ -492,6 +571,8 @@ def papyrus_localize_story(story: str, language: str, ceiling_usd: float = 0.0, 
     source_version names the source version the run was started for (0: the published one). automation_id (the automation that started the run) or procedure_key (the registered procedure) names where the earlier runs' cost is read for the prediction. A run with no translation request, or one
     for an older source than the request names, stops before any model call."""
 
+    _ask_the_gate("papyrus_localize_story")
+
     import os
 
     from papyrus_content.agent_gate.run_context import deadline_from_environment
@@ -501,3 +582,94 @@ def papyrus_localize_story(story: str, language: str, ceiling_usd: float = 0.0, 
     client, _ = create_authoring_client()
     return localize_story(client, story=story, language=language, ceiling_usd=ceiling_usd or None, source_version=source_version or None,
                           automation_id=automation_id or None, procedure_key=procedure_key or None, deadline=deadline_from_environment(os.environ))
+
+
+REFERENCE_TEXT_CHARACTERS = 6000
+
+
+def papyrus_reference(reference_id: str, max_characters: int = REFERENCE_TEXT_CHARACTERS) -> dict:
+    """Read one Reference: its title, address, source, published date, corpus, curation status and stars, the curation summary, and the first max_characters of its
+    captured text (textTruncated says when there is more). Read only. A Reference whose text was never captured has an empty text."""
+
+    from papyrus_content.graphql_authoring import create_authoring_client
+    from papyrus_content.priming_export import reference_content
+    from papyrus_content.story_reporting import current_reference
+
+    client, _ = create_authoring_client()
+    row = current_reference(client, reference_id)
+    if row is None:
+        raise ValueError(f"Reference not found: {reference_id}")
+    try:
+        content = reference_content(client, row, None)
+    except Exception:  # noqa: BLE001 - a Reference whose stored text cannot be read is read without it, and says so
+        content = {"summary": "", "body": ""}
+    limit = max(0, int(max_characters or REFERENCE_TEXT_CHARACTERS))
+    body = str(content.get("body") or "")
+    fields = ("id", "lineageId", "title", "sourceUri", "sourceName", "sourcePublishedAt", "corpusId", "curationStatus", "starRating", "section", "createdAt")
+    return {**{field: row.get(field) for field in fields}, "summary": str(content.get("summary") or ""), "text": body[:limit], "textTruncated": len(body) > limit}
+
+
+def papyrus_reference_associations(reference_id: str, limit: int = 8) -> dict:
+    """Read only, from the knowledge base: the accepted Concepts a Reference names (makers, models, tasks) and the published Stories and References that share
+    them, best first, each with its type. Use it to find the Stories a Reference may already be about. No model call."""
+
+    from papyrus_content.association_suggestions import suggest_associations
+    from papyrus_content.graphql_authoring import create_authoring_client
+
+    client, _ = create_authoring_client()
+    found = suggest_associations(client, "reference", reference_id, kinds=("articles", "posts", "references"), limit=int(limit or 8))
+    stories = [entry for kind in ("articles", "posts") for entry in found["candidates"].get(kind, [])]
+    return {"reference": found["item"], "concepts": [{key: concept.get(key) for key in ("lineageId", "name", "nodeKey", "score", "reason")} for concept in found["concepts"]],
+            "stories": sorted(stories, key=lambda entry: -float(entry.get("score") or 0)), "references": found["candidates"].get("references", []), "notes": found["notes"]}
+
+
+def papyrus_find_story(story: str) -> dict:
+    """Read only. Find a Story by its lineage id or its slug, in any stage, published or not. Returns found false when there is none; otherwise its lineage id,
+    type, section, stage, status, slug, current version id, that version's YAML front matter, the same front matter as a JSON object in frontMatterJson (decode it
+    with tactus.io.json to change fields and save it back as front matter: JSON is YAML), and its Markus body."""
+
+    from papyrus_content.graphql_authoring import create_authoring_client
+    from papyrus_content.story_links import resolve_story
+
+    client, _ = create_authoring_client()
+    try:
+        current = resolve_story(client, story)
+    except ValueError:
+        return {"found": False, "story": story}
+    metadata = current.get("metadata")
+    metadata = json.loads(metadata) if isinstance(metadata, str) and metadata else (metadata or {})
+    import yaml
+
+    fields = ("lineageId", "type", "section", "stage", "status", "slug")
+    front_matter_yaml = metadata.get("frontMatterYaml") or ""
+    parsed = yaml.safe_load(front_matter_yaml) if front_matter_yaml.strip() else {}
+    return {"found": True, **{field: current.get(field) for field in fields}, "versionId": current.get("id"), "frontMatterYaml": front_matter_yaml,
+            "frontMatterJson": json.dumps(parsed if isinstance(parsed, dict) else {}, default=str, ensure_ascii=False), "bodyMarkus": current.get("bodyMarkus") or ""}
+
+
+def papyrus_suggest_story_rating(story: str, stars: int, author_label: str) -> dict:
+    """Suggest stars for a Story nobody has rated: 3 or 4, or 5 for a five-star candidate a person decides. The suggestion sits beside the rating and is never the
+    rating; a Story a person rated is refused, because a person's rating always wins. A person confirms it. Returns the Story, the stars and whether it is a candidate."""
+
+    _ask_the_gate("papyrus_suggest_story_rating")
+
+    import os
+    from datetime import datetime, timezone
+
+    from papyrus_content import rating_suggestions
+    from papyrus_content.agent_gate import run_context
+    from papyrus_content.graphql_authoring import create_authoring_client
+    from papyrus_content.story_reporting import current_story_version
+
+    run = run_context.from_environment(os.environ)
+    client, _ = create_authoring_client()
+    current = current_story_version(client, story)
+    by = f"agent:{author_label}"
+    try:
+        row = rating_suggestions.read_suggestion_row(client, current["id"])
+        suggestion = rating_suggestions.write_suggestion(client, row, int(stars), by=by, run=run.run_id if run else None,
+                                                         now=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+    except rating_suggestions.SuggestionError as error:
+        raise ValueError(str(error)) from error
+    return {"lineageId": current.get("lineageId") or story, "stars": int(stars), "candidate": bool(suggestion.get("candidate")), "suggestedBy": by,
+            "run": run.run_id if run else None}

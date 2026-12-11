@@ -95,6 +95,8 @@ __all__ = (
     "BuyerAgreementApprovalPlanInputTypeDef",
     "BuyerAgreementApprovalPlanLevelTypeDef",
     "BuyerAgreementApprovalPlanTypeDef",
+    "BuyerAgreementApprovalPolicyRuleTypeDef",
+    "BuyerAgreementApprovalPolicySourceTypeDef",
     "BuyerAgreementApprovalRejectionInputTypeDef",
     "BuyerAgreementApprovalTypeDef",
     "ByolPricingTermTypeDef",
@@ -428,6 +430,9 @@ class BillingAdjustmentSummaryTypeDef(TypedDict):
 class BuyerAgreementApprovalCriteriaTypeDef(TypedDict):
     requiredApprovalCount: int
 
+class BuyerAgreementApprovalPolicyRuleTypeDef(TypedDict):
+    name: str
+
 class BuyerAgreementApprovalRejectionInputTypeDef(TypedDict):
     agreementApprovalId: str
     note: str
@@ -623,6 +628,7 @@ class PaymentRequestSummaryTypeDef(TypedDict):
     chargeId: NotRequired[str]
     chargeAmount: NotRequired[str]
     currencyCode: NotRequired[str]
+    invoiceId: NotRequired[str]
     createdAt: NotRequired[datetime]
     updatedAt: NotRequired[datetime]
 
@@ -685,6 +691,7 @@ class SendAgreementPaymentRequestInputTypeDef(TypedDict):
     chargeAmount: str
     clientToken: NotRequired[str]
     description: NotRequired[str]
+    invoiceDescription: NotRequired[str]
 
 class AcceptAgreementCancellationRequestOutputTypeDef(TypedDict):
     agreementId: str
@@ -753,9 +760,11 @@ class GetAgreementPaymentRequestOutputTypeDef(TypedDict):
     statusMessage: str
     name: str
     description: str
+    invoiceDescription: str
     chargeId: str
     chargeAmount: str
     currencyCode: str
+    invoiceId: str
     createdAt: datetime
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
@@ -814,6 +823,7 @@ class SendAgreementPaymentRequestOutputTypeDef(TypedDict):
     status: PaymentRequestStatusType
     name: str
     description: str
+    invoiceDescription: str
     chargeAmount: str
     currencyCode: str
     createdAt: datetime
@@ -909,6 +919,11 @@ class ListBillingAdjustmentRequestsOutputTypeDef(TypedDict):
     items: list[BillingAdjustmentSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class BuyerAgreementApprovalPolicySourceTypeDef(TypedDict):
+    approvalPolicyId: str
+    matchedRules: list[BuyerAgreementApprovalPolicyRuleTypeDef]
+    approvalPolicyRevision: NotRequired[int]
 
 class RejectAgreementApprovalInputTypeDef(TypedDict):
     buyerAgreementApprovalRejectionInput: NotRequired[BuyerAgreementApprovalRejectionInputTypeDef]
@@ -1114,6 +1129,7 @@ VariablePaymentTermTypeDef = TypedDict(
         "currencyCode": NotRequired[str],
         "maxTotalChargeAmount": NotRequired[str],
         "configuration": NotRequired[VariablePaymentTermConfigurationTypeDef],
+        "paymentRequestApprovalStrategies": NotRequired[list[PaymentRequestApprovalStrategyType]],
     },
 )
 
@@ -1298,6 +1314,7 @@ class BuyerAgreementApprovalPlanTypeDef(TypedDict):
     planReference: str
     levels: list[BuyerAgreementApprovalPlanLevelTypeDef]
     name: NotRequired[str]
+    policySource: NotRequired[BuyerAgreementApprovalPolicySourceTypeDef]
 
 class BuyerAgreementApprovalLevelTypeDef(TypedDict):
     groups: list[BuyerAgreementApprovalGroupTypeDef]

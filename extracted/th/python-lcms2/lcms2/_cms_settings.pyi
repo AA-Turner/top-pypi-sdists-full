@@ -1,0 +1,9 @@
+from collections.abc import Sequence
+from typing import Any
+from ._constants import Intent
+
+__all__ = ["set_adaptation_state", "supported_intents"]
+
+def alarm_codes(alarm: Sequence[float] | None, space: Any) -> list[int] | None: ...
+def supported_intents() -> dict[Intent | int, str]: ...
+def set_adaptation_state(state: float) -> float: ...

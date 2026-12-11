@@ -7,8 +7,6 @@ from .creditdimensioninput_union import (
     CreditDimensionInputUnionTypedDict,
 )
 from .updateplan_variant_model_markups import (
-    Migration,
-    MigrationTypedDict,
     UpdateLicenseParent,
     UpdateLicenseParentTypedDict,
     UpdatePlanBasePriceRequestBody,
@@ -25,6 +23,8 @@ from .updateplan_variant_model_markups import (
     UpdatePlanItemPlanItemTypedDict,
     UpdatePlanLicenseRequest,
     UpdatePlanLicenseRequestTypedDict,
+    UpdatePlanMigration,
+    UpdatePlanMigrationTypedDict,
     UpdatePlanVariantBasePrice,
     UpdatePlanVariantBasePriceTypedDict,
     UpdatePlanVariantCreditSchemaUnion,
@@ -2168,15 +2168,15 @@ class UpdatePlanCustomizeVariant1(BaseModel):
         return m
 
 
-Customize2TypedDict = TypeAliasType(
-    "Customize2TypedDict",
+CustomizeTypedDict = TypeAliasType(
+    "CustomizeTypedDict",
     Union[UpdatePlanCustomizeVariant2TypedDict, UpdatePlanCustomizeVariant1TypedDict],
 )
 r"""The exact customize patch to apply to this variant."""
 
 
-Customize2 = TypeAliasType(
-    "Customize2", Union[UpdatePlanCustomizeVariant2, UpdatePlanCustomizeVariant1]
+Customize = TypeAliasType(
+    "Customize", Union[UpdatePlanCustomizeVariant2, UpdatePlanCustomizeVariant1]
 )
 r"""The exact customize patch to apply to this variant."""
 
@@ -2215,7 +2215,7 @@ class VariantMigration(BaseModel):
 class UpdatePlanVariantTypedDict(TypedDict):
     variant_plan_id: str
     r"""The variant plan ID to update or create."""
-    customize: Customize2TypedDict
+    customize: CustomizeTypedDict
     r"""The exact customize patch to apply to this variant."""
     name: NotRequired[str]
     r"""Display name to use when creating the variant if it does not exist."""
@@ -2231,7 +2231,7 @@ class UpdatePlanVariant(BaseModel):
     variant_plan_id: str
     r"""The variant plan ID to update or create."""
 
-    customize: Customize2
+    customize: Customize
     r"""The exact customize patch to apply to this variant."""
 
     name: Optional[str] = None
@@ -2298,7 +2298,7 @@ class UpdatePlanParamsTypedDict(TypedDict):
     disable_version: NotRequired[bool]
     all_versions: NotRequired[bool]
     r"""Apply the update diff to all versions of this plan. Mutually exclusive with disable_version."""
-    migration: NotRequired[MigrationTypedDict]
+    migration: NotRequired[UpdatePlanMigrationTypedDict]
     force_version: NotRequired[bool]
     r"""Force versioning even when no customers exist. Mutually exclusive with disable_version."""
     update_variant_ids: NotRequired[List[str]]
@@ -2366,7 +2366,7 @@ class UpdatePlanParams(BaseModel):
     all_versions: Optional[bool] = None
     r"""Apply the update diff to all versions of this plan. Mutually exclusive with disable_version."""
 
-    migration: Optional[Migration] = None
+    migration: Optional[UpdatePlanMigration] = None
 
     force_version: Optional[bool] = None
     r"""Force versioning even when no customers exist. Mutually exclusive with disable_version."""

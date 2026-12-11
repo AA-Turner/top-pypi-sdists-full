@@ -21,17 +21,29 @@ import contextvars
 import inspect
 import json
 import os
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+import re
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from datetime import datetime, timedelta, timezone
+from typing import Any, NamedTuple
+from zoneinfo import ZoneInfo
 
 from bitfab.client import get_current_span, get_current_trace
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import create_integration_fixture_context
 from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
+from bitfab.unrecorded_tools import (
+    PLACEHOLDER_SPAN_KEY,
+    PLACEHOLDER_TOOL_RESULT,
+    RECORDED_OR_PLACEHOLDER,
+    UNRECORDED_TOOLS_KEY,
+    MockToolsOnReplay,
+)
 from bitfab.voice_turn import (
+    HISTORY_BUDGET_BYTES,
     most_recent_within_budget,
     parse_json,
+    serialized_bytes,
     turn_output,
     turn_trace_name,
 )
@@ -57,6 +69,30 @@ _AGENT_SIDE_ROLES = frozenset(
     }
 )
 _CALLER_SIDE_ROLES = frozenset({"user", "transfer_target"})
+_SPOKEN_ROLES = frozenset({"agent", "user", "transfer_target"})
+_TOOL_RESULT_PREVIEW_CHARS = 200
+TRANSCRIPT_CONTEXT_KEY = "transcript"
+_EXTRACTION_TOOL_TYPE = "extract_dynamic_variable"
+_VARIABLE_ONLY = re.compile(r"^\s*\{\{\s*([^{}\s]+)\s*\}\}\s*$")
+_MOCKED_TOOL_TYPES = frozenset(
+    {
+        "custom",
+        "code",
+        "mcp",
+        "integration_app",
+        "check_availability_cal",
+        "book_appointment_cal",
+    }
+)
+_TRANSFER_TOOL_TYPES = frozenset({"transfer_call", "bridge_transfer"})
+MOCKED_WITH_OTHER_ARGUMENTS_KEY = "retell.mocked_with_other_arguments"
+CALL_ENDED_KEY = "retell.call_ended"
+KNOWLEDGE_BASE_SPAN = "knowledge_base"
+DEFAULT_TIME_ZONE = "America/Los_Angeles"
+CALENDAR_DAYS = 14
+_ZONE_VARIABLE = re.compile(
+    r"\{\{\s*current_(?:time|calendar)_([A-Za-z]+(?:/[A-Za-z0-9_+\-]+)+)\s*\}\}"
+)
 _PLAYGROUND_FIELDS_BY_ROLE: dict[str, tuple[str, ...]] = {
     "agent": ("role", "content"),
     "user": ("role", "content"),
@@ -80,6 +116,15 @@ _PLAYGROUND_FIELDS_BY_ROLE: dict[str, tuple[str, ...]] = {
 def call_fixture_name(trace_function_key: str) -> str:
     """The name the call state a turn replays from is recorded under."""
     return f"retell-call:{trace_function_key}"
+
+
+def call_trace_function_key(trace_function_key: str) -> str:
+    """The trace function key ``record_call`` records each whole call under.
+
+    Each turn is a trace under ``trace_function_key``. The whole call, every
+    turn in order with the call's outcome, is one more trace under this key.
+    """
+    return f"{trace_function_key}.call"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -166,6 +211,530 @@ def _where_the_agent_was(history: list[dict[str, Any]]) -> dict[str, str]:
     return position
 
 
+def _at_path(value: Any, path: str) -> Any:
+    for key in path.split("."):
+        if isinstance(value, Mapping):
+            value = value.get(key)
+        elif isinstance(value, list) and key.isdigit() and int(key) < len(value):
+            value = value[int(key)]
+        else:
+            return None
+    return value
+
+
+def _whole_floats_as_ints(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, Mapping):
+        return {k: _whole_floats_as_ints(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_whole_floats_as_ints(v) for v in value]
+    return value
+
+
+def _as_variable(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(
+        _whole_floats_as_ints(value), separators=(",", ":"), ensure_ascii=False
+    )
+
+
+def _response_variables_by_tool(prompt: Any) -> dict[str, dict[str, str]]:
+    found: dict[str, dict[str, str]] = {}
+
+    def walk(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                walk(item)
+            return
+        if not isinstance(value, Mapping):
+            return
+        name = value.get("name")
+        mapped = value.get("response_variables")
+        if isinstance(name, str) and isinstance(mapped, Mapping):
+            found.setdefault(name, {}).update(
+                {str(k): v for k, v in mapped.items() if isinstance(v, str)}
+            )
+        for item in value.values():
+            walk(item)
+
+    walk(prompt)
+    return found
+
+
+def _variable_named_by(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _VARIABLE_ONLY.match(value)
+    return match.group(1) if match else None
+
+
+def argument_variables_by_tool(prompt: Any) -> dict[str, dict[str, str]]:
+    """Each tool's arguments fixed to a dynamic variable, by tool name.
+
+    An argument whose schema is ``"const": "{{variable}}"`` maps to that
+    variable, so the argument a recorded tool call passed is the variable's
+    value when the call was made.
+    """
+    found: dict[str, dict[str, str]] = {}
+
+    def walk(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                walk(item)
+            return
+        if not isinstance(value, Mapping):
+            return
+        name = value.get("name")
+        parameters = value.get("parameters")
+        properties = (
+            parameters.get("properties") if isinstance(parameters, Mapping) else None
+        )
+        if isinstance(name, str) and isinstance(properties, Mapping):
+            for argument, schema in properties.items():
+                variable = (
+                    _variable_named_by(schema.get("const"))
+                    if isinstance(schema, Mapping)
+                    else None
+                )
+                if variable is not None:
+                    found.setdefault(name, {})[str(argument)] = variable
+        for item in value.values():
+            walk(item)
+
+    walk(prompt)
+    return found
+
+
+def _variables_filled_into(
+    invocation: Mapping[str, Any],
+    argument_variables: Mapping[str, Mapping[str, str]],
+) -> dict[str, str]:
+    filled = argument_variables.get(str(invocation.get("name")))
+    arguments = parse_json(invocation.get("arguments"))
+    if not filled or not isinstance(arguments, Mapping):
+        return {}
+    return {
+        variable: _as_variable(arguments[argument])
+        for argument, variable in filled.items()
+        if arguments.get(argument) is not None
+        and _variable_named_by(arguments[argument]) != variable
+    }
+
+
+def variables_set_during_call(
+    messages: list[dict[str, Any]],
+    response_variables: Mapping[str, Mapping[str, str]],
+    argument_variables: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, str]:
+    """The dynamic variables the agent's tools set during ``messages``.
+
+    Goes through the conversation in order, as Retell does live: each tool
+    result that succeeded sets the variables its tool maps from its JSON
+    response (``response_variables``, a variable name to a dot path for each
+    tool name), and each extraction sets the variables it extracted. A later
+    result overwrites an earlier one, a value the response leaves unset is
+    skipped, and a value that is not a string is written as JSON text. A
+    failed result (``successful: false``) sets nothing, as in a live call.
+    Each tool call also shows the value a variable held when it was made, for
+    every argument its tool fixes to that variable (``argument_variables``,
+    an argument name to a variable name for each tool name, from a
+    ``"const": "{{variable}}"`` parameter), which catches a variable a tool
+    set from a response field the recording leaves out.
+    """
+    invocations: dict[str, Mapping[str, Any]] = {}
+    variables: dict[str, str] = {}
+    for m in messages:
+        if m.get("role") == "tool_call_invocation":
+            variables.update(_variables_filled_into(m, argument_variables or {}))
+            if m.get("tool_call_id"):
+                invocations[m["tool_call_id"]] = m
+            continue
+        if m.get("role") != "tool_call_result" or m.get("successful") is False:
+            continue
+        invocation = invocations.get(m.get("tool_call_id") or "")
+        if invocation is None:
+            continue
+        body = parse_json(m.get("content"))
+        if invocation.get("type") == _EXTRACTION_TOOL_TYPE:
+            if isinstance(body, Mapping):
+                wrapped = body.get("variables")
+                variables.update(
+                    _string_variables(wrapped if isinstance(wrapped, Mapping) else body)
+                )
+            continue
+        paths = response_variables.get(str(invocation.get("name")))
+        if not paths or not isinstance(body, (Mapping, list)):
+            continue
+        for variable, path in paths.items():
+            value = _at_path(body, path)
+            if value is not None:
+                variables[variable] = _as_variable(value)
+    return variables
+
+
+def _variables_passed_to_tools(
+    argument_variables: Mapping[str, Mapping[str, str]],
+) -> set[str]:
+    return {
+        variable
+        for by_argument in argument_variables.values()
+        for variable in by_argument.values()
+    }
+
+
+def _value_passed_for(
+    variable: str,
+    name: Any,
+    arguments: Any,
+    argument_variables: Mapping[str, Mapping[str, str]],
+) -> str | None:
+    return _variables_filled_into(
+        {"name": name, "arguments": arguments}, argument_variables
+    ).get(variable)
+
+
+def _sets_variable(
+    result: Mapping[str, Any],
+    variable: str,
+    response_variables: Mapping[str, Mapping[str, str]],
+) -> bool:
+    if result.get("successful") is False:
+        return False
+    return result.get("type") == _EXTRACTION_TOOL_TYPE or variable in (
+        response_variables.get(str(result.get("name"))) or {}
+    )
+
+
+def variables_passed_later(
+    state: Mapping[str, Any],
+    response_variables: Mapping[str, Mapping[str, str]],
+    argument_variables: Mapping[str, Mapping[str, str]],
+) -> dict[str, str]:
+    """The variables tools pass on through fixed arguments, as they stood when
+    the caller spoke, read from the tool calls the agent made afterwards.
+
+    Each comes from the first later tool call passing it before a result that
+    could set it, else from the value the finished call collected when
+    nothing after the caller set it.
+    """
+    results = state.get("tool_results_after_caller") or []
+    collected = state.get("collected_dynamic_variables") or {}
+    later_calls = state.get("tool_arguments_after_caller") or []
+    found: dict[str, str] = {}
+    for variable in _variables_passed_to_tools(argument_variables):
+        first_set = next(
+            (
+                i
+                for i, r in enumerate(results)
+                if _sets_variable(r, variable, response_variables)
+            ),
+            None,
+        )
+        settled = len(results) if first_set is None else first_set
+        passed = next(
+            (
+                value
+                for call in later_calls
+                if call.get("results_before", 0) <= settled
+                for value in [
+                    _value_passed_for(
+                        variable,
+                        call.get("name"),
+                        call.get("arguments"),
+                        argument_variables,
+                    )
+                ]
+                if value is not None
+            ),
+            None,
+        )
+        if passed is not None:
+            found[variable] = passed
+        elif first_set is None and variable in collected:
+            found[variable] = collected[variable]
+    return found
+
+
+def _with_value_at(
+    body: Mapping[str, Any], path: str, value: str
+) -> dict[str, Any] | None:
+    key, _, rest = path.partition(".")
+    if not key:
+        return None
+    if not rest:
+        return {**body, key: value}
+    inner = body.get(key)
+    if inner is None:
+        inner = {}
+    if not isinstance(inner, Mapping):
+        return None
+    filled = _with_value_at(inner, rest, value)
+    return None if filled is None else {**body, key: filled}
+
+
+def _value_after_result(
+    tool_results: list[dict[str, Any]],
+    index: int,
+    variable: str,
+    response_variables: Mapping[str, Mapping[str, str]],
+    argument_variables: Mapping[str, Mapping[str, str]],
+    collected: Mapping[str, str],
+) -> str | None:
+    for later in tool_results[index + 1 :]:
+        passed = _value_passed_for(
+            variable, later.get("name"), later.get("arguments"), argument_variables
+        )
+        if passed is not None:
+            return passed
+        if _sets_variable(later, variable, response_variables):
+            return None
+    return collected.get(variable)
+
+
+def with_left_out_fields_filled(
+    tool_results: list[dict[str, Any]],
+    response_variables: Mapping[str, Mapping[str, str]],
+    argument_variables: Mapping[str, Mapping[str, str]],
+    collected: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The recorded tool results with each left-out variable field written back.
+
+    For each variable a tool set from a response field the recording leaves
+    out, and that tools pass on through a fixed argument, the field is filled
+    from the next tool call that passed the variable (or the value the
+    finished call collected), so a replay answered from these results updates
+    the variable between tool calls as the live call did.
+    """
+    passed = _variables_passed_to_tools(argument_variables)
+    filled_results: list[dict[str, Any]] = []
+    for index, result in enumerate(tool_results):
+        paths = response_variables.get(str(result.get("name")))
+        body = parse_json(result.get("output"))
+        if (
+            not paths
+            or result.get("successful") is False
+            or not isinstance(body, Mapping)
+        ):
+            filled_results.append(result)
+            continue
+        filled: Mapping[str, Any] = body
+        for variable, path in paths.items():
+            if variable not in passed or _at_path(body, path) is not None:
+                continue
+            value = _value_after_result(
+                tool_results,
+                index,
+                variable,
+                response_variables,
+                argument_variables,
+                collected or {},
+            )
+            if value is not None:
+                filled = _with_value_at(filled, path, value) or filled
+        filled_results.append(
+            result
+            if filled is body
+            else {**result, "output": json.dumps(filled, separators=(",", ":"))}
+        )
+    return filled_results
+
+
+def _as_text(value: Any) -> str:
+    return value if isinstance(value, str) else _as_variable(value)
+
+
+def _preview(text: str) -> str:
+    if len(text) > _TOOL_RESULT_PREVIEW_CHARS:
+        return f"{text[:_TOOL_RESULT_PREVIEW_CHARS]}..."
+    return text
+
+
+def _tool_line(invocation: Mapping[str, Any], result: Mapping[str, Any] | None) -> str:
+    name = invocation.get("name")
+    if not isinstance(name, str) or not name:
+        name = "tool"
+    arguments = invocation.get("arguments")
+    shown = "" if arguments is None else _as_text(parse_json(arguments))
+    call = f"{name}({shown})"
+    output = "" if result is None else _as_text(result.get("content") or "")
+    if not output:
+        return call
+    outcome = (
+        "failed with" if result and result.get("successful") is False else "returned"
+    )
+    return f"{call} {outcome} {_preview(output)}"
+
+
+def transcript_lines(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The conversation in ``messages`` as readable ``{"role", "text"}`` lines.
+
+    Each thing the agent, the caller (``user``), or a transfer target said is
+    one line, and each tool call is one ``tool`` line with its arguments and
+    the start of its result. Node and state moves are left out.
+    """
+    results = {
+        m["tool_call_id"]: m
+        for m in messages
+        if m.get("role") == "tool_call_result" and m.get("tool_call_id")
+    }
+    lines: list[dict[str, str]] = []
+    for m in messages:
+        role = str(m.get("role"))
+        content = m.get("content")
+        if role in _SPOKEN_ROLES and isinstance(content, str) and content:
+            lines.append({"role": role, "text": content})
+        elif role == "tool_call_invocation":
+            result = (
+                results.get(m.get("tool_call_id")) if m.get("tool_call_id") else None
+            )
+            lines.append({"role": "tool", "text": _tool_line(m, result)})
+    return lines
+
+
+def transcript_context(
+    messages: list[dict[str, Any]], dropped_messages: int = 0
+) -> dict[str, Any]:
+    """The root context entry showing the conversation before a turn.
+
+    It shares the conversation budget with the recorded messages it is built
+    from, so when the two would not fit together the most recent lines are
+    kept, and ``droppedMessages`` counts everything left out, including the
+    messages left out of the recording.
+    """
+    used = sum(serialized_bytes(m) for m in messages)
+    kept, dropped = most_recent_within_budget(
+        transcript_lines(messages), max(HISTORY_BUDGET_BYTES - used, 0)
+    )
+    context: dict[str, Any] = {TRANSCRIPT_CONTEXT_KEY: kept}
+    if dropped_messages + dropped:
+        context["droppedMessages"] = dropped_messages + dropped
+    return context
+
+
+def _ended_the_call(produced: list[dict[str, Any]]) -> bool:
+    failed = {
+        m.get("tool_call_id")
+        for m in produced
+        if m["role"] == "tool_call_result" and m.get("successful") is False
+    }
+    return any(
+        m["role"] == "tool_call_invocation"
+        and (
+            m.get("type") == "end_call"
+            or (
+                m.get("type") in _TRANSFER_TOOL_TYPES
+                and m.get("tool_call_id") not in failed
+            )
+        )
+        for m in produced
+    )
+
+
+def _retell_filled_variables(data: Mapping[str, Any]) -> dict[str, str]:
+    variables: dict[str, str] = {}
+    call_id = data.get("call_id")
+    if isinstance(call_id, str) and call_id:
+        variables["call_id"] = call_id
+    direction = data.get("direction")
+    if isinstance(direction, str) and direction:
+        variables["direction"] = direction
+    caller = data.get("to_number" if direction == "outbound" else "from_number")
+    if (
+        isinstance(caller, str)
+        and caller
+        and data.get("data_storage_setting") != "everything_except_pii"
+    ):
+        variables["user_number"] = caller
+    return variables
+
+
+def _spoke_at(data: Mapping[str, Any], entry: Mapping[str, Any]) -> int | None:
+    started = data.get("start_timestamp")
+    if not isinstance(started, (int, float)) or isinstance(started, bool):
+        return None
+    words = _words(entry)
+    end = words[-1].get("end") if words else None
+    offset = end if isinstance(end, (int, float)) and end >= 0 else 0
+    return int(started + offset * 1000)
+
+
+_WEEKDAYS = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
+
+def _date(moment: datetime) -> str:
+    return (
+        f"{_WEEKDAYS[moment.weekday()]}, {_MONTHS[moment.month - 1]} "
+        f"{moment.day}, {moment.year}"
+    )
+
+
+def _clock(moment: datetime) -> str:
+    hour = moment.hour % 12 or 12
+    meridiem = "PM" if moment.hour >= 12 else "AM"
+    return (
+        f"{_date(moment)} at {hour:02d}:{moment.minute:02d} {meridiem} "
+        f"{moment.tzname()}"
+    )
+
+
+def _calendar(moment: datetime) -> str:
+    days = (moment + timedelta(days=i) for i in range(CALENDAR_DAYS))
+    return "\n".join(
+        f"{_date(day)} {day.tzname()}" + (" (Today)" if day == moment else "")
+        for day in days
+    )
+
+
+def time_variables(
+    timestamp_ms: int, agent_time_zone: str, other_time_zones: Iterable[str] = ()
+) -> dict[str, str]:
+    """The time variables Retell fills in, as they read at ``timestamp_ms``.
+
+    ``current_time`` and ``current_calendar`` are in the agent's time zone,
+    and ``current_time_<zone>`` and ``current_calendar_<zone>`` in each of
+    ``other_time_zones``, in the words Retell uses ("Thursday, December 10,
+    2026 at 10:36 AM PST", and fourteen days of dates starting today). A zone
+    name Python does not know is left out.
+    """
+    instant = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
+    variables: dict[str, str] = {}
+    for zone, suffix in [
+        (agent_time_zone, ""),
+        *((z, f"_{z}") for z in other_time_zones),
+    ]:
+        try:
+            moment = instant.astimezone(ZoneInfo(zone))
+        except (KeyError, ValueError, OSError):
+            continue
+        variables[f"current_time{suffix}"] = _clock(moment)
+        variables[f"current_calendar{suffix}"] = _calendar(moment)
+    return variables
+
+
 def _string_variables(variables: Any) -> dict[str, str]:
     if not isinstance(variables, Mapping):
         return {}
@@ -225,6 +794,78 @@ def _last_caller_index(messages: list[dict[str, Any]], before: int) -> int | Non
     return None
 
 
+def _as_list(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _stored_or_scrubbed(data: Mapping[str, Any], field: str) -> list[Any]:
+    raw = _as_list(data.get(field))
+    scrubbed = _as_list(data.get(f"scrubbed_{field}"))
+    if data.get("data_storage_setting") == "everything_except_pii" and scrubbed:
+        return scrubbed
+    return raw or scrubbed
+
+
+def transcript_of(call: Any) -> list[Any]:
+    """The call's transcript, scrubbed of PII when the agent stores no PII."""
+    data = _unwrap_call(call)
+    return _stored_or_scrubbed(data, "transcript_with_tool_calls") or _as_list(
+        data.get("transcript_object")
+    )
+
+
+def _readable_entries(raw_entries: list[Any]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for raw in raw_entries:
+        try:
+            entries.append(_as_dict(raw))
+        except TypeError:
+            continue
+    return entries
+
+
+def _playground_messages(raw_entries: list[Any]) -> list[dict[str, Any]]:
+    messages = (_to_playground_message(e) for e in _readable_entries(raw_entries))
+    return [m for m in messages if m is not None]
+
+
+def _tool_calls_after_caller(
+    messages: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    invocations: dict[str, Mapping[str, Any]] = {}
+    seen: set[tuple[str, str]] = set()
+    later: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
+    for m in messages:
+        if m["role"] == "tool_call_invocation":
+            if m.get("tool_call_id"):
+                invocations[m["tool_call_id"]] = m
+            name = m.get("name")
+            arguments = parse_json(m.get("arguments"))
+            if not isinstance(name, str) or not isinstance(arguments, Mapping):
+                continue
+            first_seen = {
+                str(k): v for k, v in arguments.items() if (name, str(k)) not in seen
+            }
+            seen.update((name, k) for k in first_seen)
+            if first_seen:
+                later.append(
+                    {
+                        "name": name,
+                        "arguments": first_seen,
+                        "results_before": len(results),
+                    }
+                )
+        elif m["role"] == "tool_call_result" and m.get("successful") is not False:
+            invocation = invocations.get(m.get("tool_call_id") or "")
+            if invocation is not None:
+                result: dict[str, Any] = {"name": str(invocation.get("name"))}
+                if isinstance(invocation.get("type"), str):
+                    result["type"] = invocation["type"]
+                results.append(result)
+    return later, results
+
+
 def call_to_turns(call: Any) -> list[dict[str, Any]]:
     """Split a finished Retell call into the agent's turns.
 
@@ -238,9 +879,20 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
     ``{"index", "user_input", "state", "output", "tool_calls"}``:
     ``user_input`` is the caller's words the agent answered, ``state`` is
     what Retell needs to produce the turn again (the agent id and version,
-    the dynamic variables, the conversation before the caller's words in
-    playground message shape, the node or state the agent was on, and every
-    tool result the call recorded), ``output`` is what the agent did, and
+    the dynamic variables the call started with, the ones Retell fills in
+    itself (``call_id``, ``direction``, and ``user_number`` unless the agent
+    stores no PII), and those the agent extracted before the caller's words,
+    ``timestamp``: when the caller finished speaking, in milliseconds, when
+    Retell gives the call's start time, the conversation before them in
+    playground message shape after any tool calls that ran before the call
+    started, the node or state the agent was on, every tool result the
+    call recorded; ``tool_arguments_after_caller``: the first value of each
+    tool argument the agent passed after the caller spoke, with how many
+    tool results came before it, and ``tool_results_after_caller``: the tools
+    whose results succeeded after the caller spoke, when there are any; and
+    ``collected_dynamic_variables``: the variables the finished call
+    collected, when Retell gives them),
+    ``output`` is what the agent did, and
     ``tool_calls`` is each tool the agent called in the turn with its result.
     ``latency`` is the seconds from the end of the caller's words to the
     start of the agent's reply, when the transcript has word timings, and
@@ -252,21 +904,26 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
     takes neither.
     """
     data = _unwrap_call(call)
-    raw_entries = (
-        data.get("transcript_with_tool_calls") or data.get("transcript_object") or []
+    raw_entries = transcript_of(data)
+    before_the_call = _playground_messages(
+        _stored_or_scrubbed(data, "pre_session_transcript_with_tool_calls")
     )
     pairs = [
         (entry, message)
         for entry, message in (
-            (e, _to_playground_message(e)) for e in (_as_dict(r) for r in raw_entries)
+            (e, _to_playground_message(e)) for e in _readable_entries(raw_entries)
         )
         if message is not None
     ]
     entries = [entry for entry, _ in pairs]
     messages = [message for _, message in pairs]
     tool_results = _recorded_tool_results(messages)
-    dynamic_variables = _string_variables(data.get("retell_llm_dynamic_variables"))
+    dynamic_variables = {
+        **_retell_filled_variables(data),
+        **_string_variables(data.get("retell_llm_dynamic_variables")),
+    }
     disconnection_reason = data.get("disconnection_reason")
+    collected = _string_variables(data.get("collected_dynamic_variables"))
 
     def turn_at(start: int, end: int, caller_index: int) -> dict[str, Any]:
         caller = messages[caller_index]
@@ -274,13 +931,28 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
             "call_id": data.get("call_id"),
             "agent_id": data.get("agent_id"),
             "agent_version": data.get("agent_version"),
-            "dynamic_variables": dynamic_variables,
-            "messages": messages[:caller_index],
+            "dynamic_variables": {
+                **dynamic_variables,
+                **variables_set_during_call(messages[:caller_index], {}),
+            },
+            "messages": [*before_the_call, *messages[:caller_index]],
             **_where_the_agent_was(messages[:start]),
             "tool_results": tool_results,
         }
+        later_arguments, later_results = _tool_calls_after_caller(
+            messages[caller_index + 1 :]
+        )
+        if later_arguments:
+            state["tool_arguments_after_caller"] = later_arguments
+        if later_results:
+            state["tool_results_after_caller"] = later_results
+        if collected:
+            state["collected_dynamic_variables"] = collected
         if caller["role"] != "user":
             state["caller_role"] = caller["role"]
+        spoke_at = _spoke_at(data, entries[caller_index])
+        if spoke_at is not None:
+            state["timestamp"] = spoke_at
         turn: dict[str, Any] = {
             "index": 0,
             "user_input": caller.get("content", ""),
@@ -293,6 +965,8 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
             turn["latency"] = latency
         if isinstance(disconnection_reason, str):
             turn["disconnection_reason"] = disconnection_reason
+        if _ended_the_call(messages[start:end]):
+            turn["call_ended"] = True
         return turn
 
     turns: list[dict[str, Any]] = []
@@ -323,12 +997,55 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
             turns[-1]["failure"] = f"The call ended with {error}"
     for index, turn in enumerate(turns):
         turn["index"] = index
+        turn["state"]["turn_index"] = index
     return turns
+
+
+def call_record(call: Any) -> dict[str, Any]:
+    """The whole call as one record: what it started with and how it went.
+
+    ``input`` holds the variables the call started with (those 2care-style
+    servers pass in, plus the ones Retell fills in itself, such as
+    ``user_number``) and ``started_at`` in milliseconds when Retell says.
+    ``output`` holds the whole conversation in playground message shape,
+    every tool call with its result, whether the agent ended or transferred
+    the call, the node the call ended on, why it ended, and Retell's
+    post-call analysis when the call has one.
+    """
+    data = _unwrap_call(call)
+    messages = [
+        *_playground_messages(
+            _stored_or_scrubbed(data, "pre_session_transcript_with_tool_calls")
+        ),
+        *_playground_messages(transcript_of(data)),
+    ]
+    call_input: dict[str, Any] = {
+        "dynamic_variables": {
+            **_retell_filled_variables(data),
+            **_string_variables(data.get("retell_llm_dynamic_variables")),
+        }
+    }
+    started = data.get("start_timestamp")
+    if isinstance(started, (int, float)) and not isinstance(started, bool):
+        call_input["started_at"] = int(started)
+    output: dict[str, Any] = {
+        "messages": messages,
+        "tool_calls": _recorded_tool_results(messages),
+        "call_ended": _ended_the_call(messages),
+    }
+    final_node = _where_the_agent_was(messages).get("current_node_id")
+    if final_node:
+        output["final_node_id"] = final_node
+    if isinstance(data.get("disconnection_reason"), str):
+        output["disconnection_reason"] = data["disconnection_reason"]
+    if data.get("call_analysis"):
+        output["call_analysis"] = data["call_analysis"]
+    return {"input": call_input, "output": output}
 
 
 def tool_mocks_for(
     tool_results: list[dict[str, Any]],
-    mock_tools: bool | list[str] | tuple[str, ...] = True,
+    mock_tools: MockToolsOnReplay = True,
 ) -> list[dict[str, Any]]:
     """Playground tool mocks that answer tool calls from the recording.
 
@@ -336,12 +1053,14 @@ def tool_mocks_for(
     then one answering any arguments with that tool's first recorded result,
     or with :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it.
     ``mock_tools=True`` mocks every tool and ends with a catch-all for tools
-    the call never used; ``False`` returns no mocks, so every tool call
-    reaches the real tool; a list or tuple mocks only the tools it names.
+    the call never used; ``"recorded-or-placeholder"`` does the same, but the
+    catch-all answers with :data:`PLACEHOLDER_TOOL_RESULT`; ``False`` returns
+    no mocks, so every tool call reaches the real tool; a list or tuple mocks
+    only the tools it names.
     """
     if mock_tools is False:
         return []
-    named = None if mock_tools is True else set(mock_tools)
+    named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
     mocks: list[dict[str, Any]] = []
     first_result_by_tool: dict[str, dict[str, Any]] = {}
     for result in tool_results:
@@ -370,7 +1089,14 @@ def tool_mocks_for(
         )
     if named is None:
         mocks.append(
-            {"input_match_rule": {"type": "any"}, "output": UNRECORDED_TOOL_OUTPUT}
+            {
+                "input_match_rule": {"type": "any"},
+                "output": (
+                    PLACEHOLDER_TOOL_RESULT
+                    if mock_tools == RECORDED_OR_PLACEHOLDER
+                    else UNRECORDED_TOOL_OUTPUT
+                ),
+            }
         )
         return mocks
     for name in sorted(named - set(first_result_by_tool)):
@@ -397,9 +1123,36 @@ def _record_state(trace_function_key: str, turn: dict[str, Any]) -> None:
         )
         state["messages"] = kept
         state["droppedMessages"] = dropped
-    get_current_span().add_context(
+    span = get_current_span()
+    span.add_context(
         create_integration_fixture_context(call_fixture_name(trace_function_key), state)
     )
+    span.add_context(
+        transcript_context(state["messages"], state.get("droppedMessages") or 0)
+    )
+
+
+def _label_replay_trace(
+    state: Mapping[str, Any], agent_id: str, version: int | str | None
+) -> None:
+    trace = get_current_trace()
+    metadata: dict[str, Any] = {"retell.agent_id": str(agent_id)}
+    turn_index = state.get("turn_index")
+    has_index = isinstance(turn_index, int) and not isinstance(turn_index, bool)
+    if has_index:
+        metadata["retell.turn_index"] = turn_index
+    call_id = state.get("call_id")
+    if isinstance(call_id, str) and call_id:
+        trace.set_session_id(call_id)
+        if has_index:
+            trace.set_name(turn_trace_name("Retell call", call_id, turn_index))
+        metadata["retell.call_id"] = call_id
+    if version is not None:
+        metadata["retell.agent_version"] = str(version)
+    direction = (state.get("dynamic_variables") or {}).get("direction")
+    if direction:
+        metadata["retell.direction"] = direction
+    trace.set_metadata(metadata)
 
 
 def _label_trace(turn: dict[str, Any]) -> None:
@@ -415,10 +1168,41 @@ def _label_trace(turn: dict[str, Any]) -> None:
         metadata["retell.agent_id"] = str(state["agent_id"])
     if state.get("agent_version") is not None:
         metadata["retell.agent_version"] = str(state["agent_version"])
+    direction = (state.get("dynamic_variables") or {}).get("direction")
+    if direction:
+        metadata["retell.direction"] = direction
+    if turn.get("call_ended"):
+        metadata[CALL_ENDED_KEY] = True
     if "latency" in turn:
         metadata["retell.e2e_latency"] = turn["latency"]
     if turn.get("disconnection_reason"):
         metadata["retell.disconnection_reason"] = turn["disconnection_reason"]
+    trace.set_metadata(metadata)
+
+
+def _label_call_trace(
+    data: Mapping[str, Any], record: dict[str, Any], turns: list[dict[str, Any]]
+) -> None:
+    trace = get_current_trace()
+    call_id = data.get("call_id")
+    metadata: dict[str, Any] = {"retell.turn_count": len(turns)}
+    if isinstance(call_id, str) and call_id:
+        trace.set_session_id(call_id)
+        trace.set_name(f"Retell call {call_id}")
+        metadata["retell.call_id"] = call_id
+    if data.get("agent_id"):
+        metadata["retell.agent_id"] = str(data["agent_id"])
+    if data.get("agent_version") is not None:
+        metadata["retell.agent_version"] = str(data["agent_version"])
+    direction = record["input"]["dynamic_variables"].get("direction")
+    if direction:
+        metadata["retell.direction"] = direction
+    if record["output"]["call_ended"]:
+        metadata[CALL_ENDED_KEY] = True
+    if record["output"].get("disconnection_reason"):
+        metadata["retell.disconnection_reason"] = record["output"][
+            "disconnection_reason"
+        ]
     trace.set_metadata(metadata)
 
 
@@ -429,6 +1213,59 @@ def _turn_root_output(turn: dict[str, Any]) -> Any:
         return output
 
     return finalize
+
+
+def _arguments_match(recorded: Any, replayed: Any) -> bool:
+    if isinstance(recorded, Mapping) and isinstance(replayed, Mapping):
+        return all(k in replayed and replayed[k] == v for k, v in recorded.items())
+    return recorded == replayed
+
+
+def tools_mocked_with_other_arguments(
+    produced: list[dict[str, Any]],
+    tool_results: list[dict[str, Any]],
+    mock_tools: MockToolsOnReplay = True,
+) -> list[str]:
+    """Tools a replay called with arguments no recorded call of that tool had.
+
+    The playground answers such a call with the tool's first recorded result,
+    which was recorded for other arguments. Retell's own actions (ending or
+    transferring the call, extracting variables) are never mocked, so they
+    are left out.
+    """
+    if mock_tools is False:
+        return []
+    named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
+    recorded: dict[str, list[Any]] = {}
+    for result in tool_results:
+        recorded.setdefault(str(result.get("name")), []).append(result.get("arguments"))
+    names: set[str] = set()
+    for m in produced:
+        name = m.get("name")
+        if (
+            m.get("role") != "tool_call_invocation"
+            or not isinstance(name, str)
+            or name not in recorded
+            or (named is not None and name not in named)
+            or m.get("type", "custom") not in _MOCKED_TOOL_TYPES
+        ):
+            continue
+        arguments = parse_json(m.get("arguments"))
+        if not any(_arguments_match(r, arguments) for r in recorded[name]):
+            names.add(name)
+    return sorted(names)
+
+
+def _answered_by_placeholder(
+    tool_call: dict[str, Any],
+    tool_results: list[dict[str, Any]],
+    mock_tools: MockToolsOnReplay,
+) -> bool:
+    return (
+        mock_tools == RECORDED_OR_PLACEHOLDER
+        and tool_call.get("output") == PLACEHOLDER_TOOL_RESULT
+        and not any(r.get("name") == tool_call.get("name") for r in tool_results)
+    )
 
 
 def _refuse_unrecorded_tool_calls(produced: list[dict[str, Any]]) -> None:
@@ -449,6 +1286,22 @@ def _refuse_unrecorded_tool_calls(produced: list[dict[str, Any]]) -> None:
             )
 
 
+class _AgentSettings(NamedTuple):
+    agent_zone: str
+    other_zones: list[str]
+    response_variables: dict[str, dict[str, str]]
+    argument_variables: dict[str, dict[str, str]]
+
+
+_UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {})
+
+
+async def _settled(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 class BitfabRetellIntegration:
     """Experimental recording and per-turn replay for Retell.ai voice agents.
 
@@ -462,12 +1315,15 @@ class BitfabRetellIntegration:
         client: Any,
         trace_function_key: str,
         retell_client: Any = None,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> None:
         self._client = client
         self._trace_function_key = trace_function_key
         self._retell_client = retell_client
         self._mock_tools_on_replay = mock_tools_on_replay
+        self.call_trace_function_key = call_trace_function_key(trace_function_key)
+        """The key ``record_call`` records each whole call under."""
+        self._settings_by_agent: dict[tuple[str, str | None], _AgentSettings] = {}
 
     def record_call(self, call: Any) -> int:
         """Record each agent turn of a finished call as its own trace.
@@ -479,10 +1335,26 @@ class BitfabRetellIntegration:
         whether the caller interrupted it, with a ``function`` span beneath it
         for each tool call holding its arguments and result (marked failed
         when Retell says the tool failed). The conversation before the turn,
-        the agent id and version, the dynamic variables, and the call's tool
-        results are kept on the root for replay. The turns of one call share
+        the agent id and version, the dynamic variables as they stood when
+        the caller spoke, and the call's tool results are kept on the root for
+        replay. The same conversation, up to the caller's words the turn
+        answers and nothing after, is on the root as a readable
+        ``transcript`` context: one ``{"role", "text"}`` line for each thing
+        the agent or the caller said and for each tool call, for people
+        reading the trace and for the judge. When the agent stores calls without PII, the scrubbed
+        transcript is recorded. A turn in which the agent ended or
+        transferred the call carries ``retell.call_ended`` trace metadata. The turns of one call share
         the call id as their session id, and each trace is named for its call
-        and turn. Recording the same call again (both its ``call_ended`` and
+        and turn. The whole call is one more trace, under
+        ``call_trace_function_key(trace_function_key)`` in the same session:
+        its input is the variables the call started with, its output is
+        :func:`call_record`'s, and it holds a span for each turn with that
+        turn's tool calls beneath it, for checks that judge a whole call
+        (what the call ended with, a question asked twice). The variables
+        Retell fills in itself (``call_id``, ``direction``, and
+        ``user_number`` unless the agent stores no PII) are recorded with the
+        call's own, and each turn records when the caller spoke, so a replay
+        sees the same ``current_time``. Recording the same call again (both its ``call_ended`` and
         ``call_analyzed`` webhooks, or a webhook Retell retried) updates the
         turns already recorded instead of adding new ones. A call that ended
         on an error marks its last turn failed,
@@ -490,11 +1362,106 @@ class BitfabRetellIntegration:
         that last turn. Each turn is its own trace even when called inside another
         traced function. Retell is never called. Nothing is sent when client
         capture is off. Returns the number of turns recorded.
+
+        Never raises, so the webhook handler that calls it keeps running: a
+        value that is not a call or webhook payload, a payload it cannot
+        read, or a turn it fails to record logs one ``bitfab:`` warning per
+        trace function key and records what it can. Transcript entries that
+        are not objects are skipped. Sending happens in the background, so
+        Bitfab being unreachable never reaches the caller either.
         """
-        turns = call_to_turns(call)
-        for turn in turns:
-            contextvars.Context().run(self._record_turn_once, turn)
-        return len(turns)
+        try:
+            data = _unwrap_call(call)
+            has_transcript = bool(transcript_of(data))
+            if not has_transcript:
+                warn_once(
+                    f"retell-call-without-transcript:{self._trace_function_key}",
+                    "A Retell call passed to record_call has no transcript, so it "
+                    "recorded no turns. An agent that keeps only basic attributes "
+                    "stores none after the call ends: record calls from the "
+                    "call_analyzed webhook, which always carries the transcript.",
+                )
+            turns = call_to_turns(data)
+        except Exception as error:
+            self._warn_recording_failed(error)
+            return 0
+        recorded = sum(
+            1 for turn in turns if self._recorded(self._record_turn_once, turn)
+        )
+        if has_transcript:
+            self._recorded(self._record_call_once, data, turns)
+        return recorded
+
+    def _recorded(self, record: Callable[..., None], *args: Any) -> bool:
+        try:
+            contextvars.Context().run(record, *args)
+        except Exception as error:
+            self._warn_recording_failed(error)
+            return False
+        return True
+
+    def _warn_recording_failed(self, error: Exception) -> None:
+        warn_once(
+            f"retell-record-call-failed:{self._trace_function_key}",
+            f'Bitfab could not record a Retell call under "{self._trace_function_key}" '
+            f"({type(error).__name__}: {error}), so some or all of its turns are "
+            "missing. record_call never raises, so the code that called it keeps "
+            "running.",
+        )
+
+    def _record_call_once(
+        self, data: dict[str, Any], turns: list[dict[str, Any]]
+    ) -> None:
+        call_id = data.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            self._record_whole_call(data, turns)
+            return
+        trace_id = stable_uuid(
+            "retell-call",
+            self._client.api_key or "",
+            self._trace_function_key,
+            call_id,
+        )
+        with stable_ids(trace_id):
+            self._record_whole_call(data, turns)
+
+    def _record_whole_call(
+        self, data: dict[str, Any], turns: list[dict[str, Any]]
+    ) -> None:
+        key = call_trace_function_key(self._trace_function_key)
+        record = call_record(data)
+        failure = next((t["failure"] for t in turns if t.get("failure")), None)
+
+        @self._client._integration_span(
+            key,
+            name=key,
+            type="agent",
+            finalize=_turn_root_output({"failure": failure}),
+            instrumentation=INSTRUMENTATION,
+        )
+        def whole_call(_started_with: dict[str, Any]) -> dict[str, Any]:
+            _label_call_trace(data, record, turns)
+            for turn in turns:
+                self._record_turn_span(key, turn)
+            return record["output"]
+
+        whole_call(record["input"])
+
+    def _record_turn_span(self, key: str, turn: dict[str, Any]) -> None:
+        @self._client._integration_span(
+            key,
+            name=f"turn {turn['index']}",
+            type="agent",
+            capture_when="nested",
+            finalize=_turn_root_output(turn),
+            instrumentation=INSTRUMENTATION,
+        )
+        def call_turn(_user_input: str) -> dict[str, Any]:
+            for tool_call in turn["tool_calls"]:
+                self._record_tool_call(tool_call, key)
+            return turn["output"]
+
+        call_turn(turn["user_input"])
 
     def _record_turn_once(self, turn: dict[str, Any]) -> None:
         call_id = turn["state"].get("call_id")
@@ -530,7 +1497,12 @@ class BitfabRetellIntegration:
 
         turn_root(turn["user_input"])
 
-    def _record_tool_call(self, tool_call: dict[str, Any]) -> None:
+    def _record_tool_call(
+        self,
+        tool_call: dict[str, Any],
+        key: str | None = None,
+        placeholder: bool = False,
+    ) -> None:
         name = str(tool_call.get("name") or "tool")
 
         def finalize(output: Any) -> Any:
@@ -539,7 +1511,7 @@ class BitfabRetellIntegration:
             return output
 
         @self._client._integration_span(
-            self._trace_function_key,
+            key or self._trace_function_key,
             name=name,
             type="function",
             capture_when="nested",
@@ -547,9 +1519,24 @@ class BitfabRetellIntegration:
             instrumentation=INSTRUMENTATION,
         )
         def recorded_tool_call(_arguments: Any) -> Any:
+            if placeholder:
+                get_current_span().set_metadata({PLACEHOLDER_SPAN_KEY: True})
             return tool_call.get("output", "")
 
         recorded_tool_call(tool_call.get("arguments"))
+
+    def _record_knowledge_base(self, user_input: str, retrieved: list[Any]) -> None:
+        @self._client._integration_span(
+            self._trace_function_key,
+            name=KNOWLEDGE_BASE_SPAN,
+            type="custom",
+            capture_when="nested",
+            instrumentation=INSTRUMENTATION,
+        )
+        def knowledge_base(_query: str) -> list[Any]:
+            return retrieved
+
+        knowledge_base(user_input)
 
     def _retell(self) -> Any:
         if self._retell_client is not None:
@@ -570,7 +1557,101 @@ class BitfabRetellIntegration:
         self._retell_client = Retell(api_key=api_key)
         return self._retell_client
 
-    def _mock_tools(self) -> bool | list[str] | tuple[str, ...]:
+    async def _agent_settings(
+        self, agent_id: str, version: int | str | None
+    ) -> _AgentSettings:
+        cache_key = (agent_id, None if version is None else str(version))
+        cached = self._settings_by_agent.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            retell = self._retell()
+            numbered = isinstance(version, int) and not isinstance(version, bool)
+            versioned = {"version": version} if numbered else {}
+            agent = _as_dict(
+                await _settled(retell.agent.retrieve(agent_id, **versioned))
+            )
+            engine = _as_dict(agent.get("response_engine") or {})
+            engine_version = (
+                {} if engine.get("version") is None else {"version": engine["version"]}
+            )
+            if engine.get("type") == "retell-llm":
+                prompt = await _settled(
+                    retell.llm.retrieve(engine["llm_id"], **engine_version)
+                )
+            elif engine.get("type") == "conversation-flow":
+                prompt = await _settled(
+                    retell.conversation_flow.retrieve(
+                        engine["conversation_flow_id"], **engine_version
+                    )
+                )
+            else:
+                prompt = {}
+            text = json.dumps(_as_dict(prompt), default=str)
+            readable = json.loads(text)
+            settings = _AgentSettings(
+                str(agent.get("timezone") or DEFAULT_TIME_ZONE),
+                sorted(set(_ZONE_VARIABLE.findall(text))),
+                _response_variables_by_tool(readable),
+                argument_variables_by_tool(readable),
+            )
+        except Exception as error:
+            warn_once(
+                f"retell-replay-time-zone:{self._trace_function_key}",
+                f"Bitfab could not read the Retell agent {agent_id} to find its "
+                f"time zone ({error}), so replayed turns read current_time in "
+                f"{DEFAULT_TIME_ZONE}, Retell's default.",
+            )
+            warn_once(
+                f"retell-replay-response-variables:{self._trace_function_key}",
+                f"Bitfab could not read the Retell agent {agent_id} to find the "
+                f"variables its tools set from their responses ({error}), so "
+                "replayed turns see only the variables the call started with and "
+                "those the agent extracted.",
+            )
+            settings = _UNREAD_AGENT
+        self._settings_by_agent[cache_key] = settings
+        return settings
+
+    async def _settings_for(
+        self, state: dict[str, Any], agent_id: str, version: int | str | None
+    ) -> _AgentSettings:
+        needs_agent = (
+            isinstance(state.get("timestamp"), int)
+            or bool(state.get("tool_results"))
+            or bool(state.get("tool_arguments_after_caller"))
+            or any(
+                m.get("role") in ("tool_call_result", "tool_call_invocation")
+                for m in state.get("messages") or []
+            )
+        )
+        if not needs_agent:
+            return _UNREAD_AGENT
+        return await self._agent_settings(agent_id, version)
+
+    def _replayed_variables(
+        self, state: dict[str, Any], settings: _AgentSettings
+    ) -> dict[str, str]:
+        timestamp = state.get("timestamp")
+        replayed_time = (
+            time_variables(timestamp, settings.agent_zone, settings.other_zones)
+            if isinstance(timestamp, int)
+            else {}
+        )
+        return {
+            **replayed_time,
+            **(state.get("dynamic_variables") or {}),
+            **variables_set_during_call(
+                state.get("messages") or [],
+                settings.response_variables,
+                settings.argument_variables,
+            ),
+            **variables_passed_later(
+                state, settings.response_variables, settings.argument_variables
+            ),
+        }
+
+    def _mock_tools(self) -> MockToolsOnReplay:
         strategy = (_replay_context.get() or {}).get("mock_strategy")
         if strategy == "none":
             return False
@@ -603,28 +1684,38 @@ class BitfabRetellIntegration:
         return state
 
     def _playground_request(
-        self, state: dict[str, Any], user_input: str, agent_version: int | str | None
+        self,
+        state: dict[str, Any],
+        user_input: str,
+        agent_version: int | str | None,
+        settings: _AgentSettings,
     ) -> dict[str, Any]:
         caller = {"role": state.get("caller_role") or "user", "content": user_input}
         request: dict[str, Any] = {
             "messages": [*(state.get("messages") or []), caller],
-            "dynamic_variables": state.get("dynamic_variables") or {},
+            "dynamic_variables": self._replayed_variables(state, settings),
         }
-        mocks = tool_mocks_for(state.get("tool_results") or [], self._mock_tools())
+        tool_results = with_left_out_fields_filled(
+            state.get("tool_results") or [],
+            settings.response_variables,
+            settings.argument_variables,
+            state.get("collected_dynamic_variables"),
+        )
+        mocks = tool_mocks_for(tool_results, self._mock_tools())
         if mocks:
             request["tool_mocks"] = mocks
-        version = (
-            agent_version if agent_version is not None else state.get("agent_version")
-        )
-        if version is not None:
-            request["version"] = version
+        if agent_version is not None:
+            request["version"] = agent_version
         for position in ("current_node_id", "current_state"):
             if state.get(position):
                 request[position] = state[position]
         return request
 
     def run_turn(
-        self, *, agent_version: int | str | None = None
+        self,
+        *,
+        agent_version: int | str | None = None,
+        agent_id: str | None = None,
     ) -> Callable[[str], Awaitable[dict[str, Any]]]:
         """Build the function that replays one recorded turn.
 
@@ -635,13 +1726,49 @@ class BitfabRetellIntegration:
         and saves nothing. Tool calls return their recorded results without
         reaching the real tool (configure with ``mock_tools_on_replay``;
         ``client.replay(..., mock="all")`` mocks every tool regardless); a
-        mocked tool call with no recording fails the replay item. Works with a ``retell.Retell`` or
-        ``retell.AsyncRetell`` client.
+        mocked tool call with no recording fails the replay item (under
+        ``"recorded-or-placeholder"`` it gets a placeholder result instead,
+        named in the replay trace's ``bitfab.unrecorded_tools`` metadata, with
+        ``bitfab.placeholder`` metadata on its span), and one answered with a result recorded for other arguments is named in the
+        replay trace's ``retell.mocked_with_other_arguments`` metadata. When
+        the agent ends or transfers the call, the replay trace's
+        ``retell.call_ended`` metadata is true, and the knowledge base
+        passages Retell retrieved for the turn are recorded as a
+        ``knowledge_base`` span. The turn runs at the time the caller spoke:
+        ``current_time`` and ``current_calendar`` are filled in as they read
+        then, in the agent's time zone and in every other zone its prompt
+        names (``current_time_America/New_York``). The variables the agent's
+        tools set from their responses (``response_variables``) before the
+        turn are set again from the recorded tool results, in order, over the
+        variables the call started with, as Retell does live; a failed tool
+        result sets none. A variable a tool set from a response field the
+        recording leaves out (one kept from the agent) is read back from the
+        tool calls that pass it on through a fixed ``"const": "{{variable}}"``
+        argument, so a ledger such as ``call_state`` reaches the turn's tool
+        calls as it stood live (for turns recorded by this SDK version or
+        later): from the first later tool call passing it before a result
+        that could set it, else from the value the finished call collected
+        (``collected_dynamic_variables``). Mocked tool results get that field
+        back, filled from the next tool call that passed the variable, so a
+        turn that calls several tools updates the variable between them as the
+        live call did. Both cost one read of the agent and its prompt or
+        conversation flow per agent version, of ``agent_id`` when given.
+        The replay trace carries the same ``transcript`` context as the turn
+        it replays, and, like it, the call id as its session id, the name
+        "Retell call <call id>, turn <n>" (for turns recorded by this SDK
+        version or later), and the ``retell.call_id``, ``retell.turn_index``,
+        ``retell.agent_id``, and ``retell.agent_version`` metadata, naming the
+        agent and version it ran. The transcript is never sent to Retell.
+        Works with a
+        ``retell.Retell`` or ``retell.AsyncRetell`` client.
 
         Args:
             agent_version: The agent version to run, such as a draft holding a
                 prompt change: a version number or a tag such as ``"prod"``.
                 Omitted, each turn runs at the version that took its call.
+            agent_id: The agent to run, such as a copy of the live agent kept
+                for testing. Omitted, each turn runs on the agent that took
+                its call. A version names a version of this agent.
 
         Returns:
             An async function taking the recorded caller input and returning
@@ -653,20 +1780,58 @@ class BitfabRetellIntegration:
 
         async def replay_turn(user_input: str) -> dict[str, Any]:
             state = integration._recorded_state()
-            agent_id = state.get("agent_id")
-            if not agent_id:
+            target = agent_id or state.get("agent_id")
+            if not target:
                 raise ValueError(
                     f'The recorded "{key}" turn has no agent_id, so Bitfab cannot '
                     "tell Retell which agent to run."
                 )
-            request = integration._playground_request(state, user_input, agent_version)
-            response = integration._retell().playground.completion(agent_id, **request)
-            if inspect.isawaitable(response):
-                response = await response
-            produced = [_as_dict(m) for m in _as_dict(response).get("messages") or []]
+            version = (
+                agent_version
+                if agent_version is not None or agent_id is not None
+                else state.get("agent_version")
+            )
+            _label_replay_trace(state, target, version)
+            get_current_span().add_context(
+                transcript_context(
+                    state.get("messages") or [], state.get("droppedMessages") or 0
+                )
+            )
+            settings = await integration._settings_for(state, target, version)
+            request = integration._playground_request(
+                state, user_input, version, settings
+            )
+            response = await _settled(
+                integration._retell().playground.completion(target, **request)
+            )
+            answer = _as_dict(response)
+            produced = [_as_dict(m) for m in answer.get("messages") or []]
+            retrieved = answer.get("knowledge_base_retrieved_contents")
+            if retrieved:
+                integration._record_knowledge_base(user_input, list(retrieved))
+            mock_tools = integration._mock_tools()
+            recorded_tools = state.get("tool_results") or []
+            placeholders: set[str] = set()
             for tool_call in _recorded_tool_results(produced):
-                integration._record_tool_call(tool_call)
+                placeholder = _answered_by_placeholder(
+                    tool_call, recorded_tools, mock_tools
+                )
+                if placeholder:
+                    placeholders.add(str(tool_call.get("name")))
+                integration._record_tool_call(tool_call, placeholder=placeholder)
             _refuse_unrecorded_tool_calls(produced)
+            other_arguments = tools_mocked_with_other_arguments(
+                produced, recorded_tools, mock_tools
+            )
+            metadata: dict[str, Any] = {}
+            if other_arguments:
+                metadata[MOCKED_WITH_OTHER_ARGUMENTS_KEY] = ", ".join(other_arguments)
+            if placeholders:
+                metadata[UNRECORDED_TOOLS_KEY] = ", ".join(sorted(placeholders))
+            if answer.get("call_ended"):
+                metadata[CALL_ENDED_KEY] = True
+            if metadata:
+                get_current_trace().set_metadata(metadata)
             return _output_of(produced)
 
         replay_turn.__name__ = "run_turn"

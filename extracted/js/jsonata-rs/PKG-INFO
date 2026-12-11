@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: jsonata-rs
-Version: 0.1.4
+Version: 0.1.5
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Summary: JSONata for Python — Rust port of the jsonata-java reference implementation

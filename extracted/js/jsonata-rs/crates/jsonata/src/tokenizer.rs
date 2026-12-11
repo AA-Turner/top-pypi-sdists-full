@@ -1,7 +1,8 @@
 //! Port of `com.dashjoin.jsonata.Tokenizer`.
 
 use crate::error::{JError, JResult};
-use std::collections::HashMap;
+use crate::hash::FastMap;
+use std::sync::OnceLock;
 
 /// Token value: either a literal value, an operator/name string, or a regex.
 #[derive(Debug, Clone)]
@@ -29,16 +30,16 @@ pub struct Tokenizer {
     pub position: usize,
     length: usize,
     depth: i32,
-    operators: HashMap<&'static str, i32>,
-    escapes: HashMap<char, char>,
+    operators: &'static FastMap<&'static str, i32>,
+    escapes: &'static FastMap<char, char>,
     /// Cumulative UTF-16 lengths (see [`Tokenizer::u16`]).
     u16_prefix: Vec<usize>,
 }
 
 /// Binding powers for the operators (`Tokenizer.operators`). Public so the
 /// parser can share the table.
-pub fn operators_table() -> HashMap<&'static str, i32> {
-    let mut m = HashMap::new();
+pub fn operators_table() -> FastMap<&'static str, i32> {
+    let mut m = FastMap::default();
     m.insert(".", 75);
     m.insert("[", 80);
     m.insert("]", 0);
@@ -80,19 +81,33 @@ pub fn operators_table() -> HashMap<&'static str, i32> {
     m
 }
 
+/// The operator table, built once per process and shared (it is constant).
+fn operators() -> &'static FastMap<&'static str, i32> {
+    static T: OnceLock<FastMap<&'static str, i32>> = OnceLock::new();
+    T.get_or_init(operators_table)
+}
+
+/// The JSON-string escape table, built once per process and shared.
+fn escapes_table() -> &'static FastMap<char, char> {
+    static T: OnceLock<FastMap<char, char>> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut m = FastMap::default();
+        m.insert('"', '"');
+        m.insert('\\', '\\');
+        m.insert('/', '/');
+        m.insert('b', '\u{08}');
+        m.insert('f', '\u{0C}');
+        m.insert('n', '\n');
+        m.insert('r', '\r');
+        m.insert('t', '\t');
+        m
+    })
+}
+
 impl Tokenizer {
     pub fn new(path: &str) -> Tokenizer {
         let chars: Vec<char> = path.chars().collect();
         let length = chars.len();
-        let mut escapes = HashMap::new();
-        escapes.insert('"', '"');
-        escapes.insert('\\', '\\');
-        escapes.insert('/', '/');
-        escapes.insert('b', '\u{08}');
-        escapes.insert('f', '\u{0C}');
-        escapes.insert('n', '\n');
-        escapes.insert('r', '\r');
-        escapes.insert('t', '\t');
         // Cumulative UTF-16 length before each char index (len+1 entries).
         // Token/error positions are reported in UTF-16 code units to match
         // Java's String indexing (jsonata-js positions are UTF-16 too); the
@@ -109,8 +124,8 @@ impl Tokenizer {
             position: 0,
             length,
             depth: 0,
-            operators: operators_table(),
-            escapes,
+            operators: operators(),
+            escapes: escapes_table(),
             u16_prefix,
         }
     }

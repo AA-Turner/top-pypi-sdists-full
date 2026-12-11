@@ -2132,8 +2132,8 @@ class BaseDb(ABC):
         """Count visible children for a page in one grouped query, including zero statuses."""
         raise NotImplementedError("Company goal counts not supported by the configured database")
 
-    def delete_goal(self, goal_id: str, user_id: Optional[str] = None) -> bool:
-        """Archive a Goal and its children atomically; raise ValueError with active Task ids and titles."""
+    def delete_goal(self, goal_id: str, user_id: Optional[str] = None, *, schedule_db: Any = None) -> bool:
+        """Archive the Goal, Projects and Tasks, and its Routines in the configured schedule database."""
         raise NotImplementedError("Company goals not supported by the configured database")
 
     def restore_goal(self, goal_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -2328,6 +2328,7 @@ class BaseDb(ABC):
         expected_job_id: Optional[str] = None,
         start_on_request: bool = False,
         expected_transitions: Optional[List[Dict[str, Any]]] = None,
+        expected_revision: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Transition a visible Task and record the caller and reason.
 
@@ -2336,6 +2337,7 @@ class BaseDb(ABC):
         Timestamps are epoch seconds, so same-second writes are indistinguishable.
         expected_status and expected_job_id name the stage and run the caller observed:
         the transition applies only while the Task still holds them. expected_transitions also guards its history.
+        expected_revision guards the approved Task content even for edits within one second.
         start_on_request holds a Task accepted from Backlog until someone starts it.
         """
         raise NotImplementedError("Company tasks not supported by the configured database")
@@ -4404,8 +4406,8 @@ class AsyncBaseDb(ABC):
         """Count visible children for a page in one grouped query, including zero statuses."""
         raise NotImplementedError("Company goal counts not supported by the configured database")
 
-    async def delete_goal(self, goal_id: str, user_id: Optional[str] = None) -> bool:
-        """Archive a Goal and its children atomically; raise ValueError with active Task ids and titles."""
+    async def delete_goal(self, goal_id: str, user_id: Optional[str] = None, *, schedule_db: Any = None) -> bool:
+        """Archive the Goal, Projects and Tasks, and its Routines in the configured schedule database."""
         raise NotImplementedError("Company goals not supported by the configured database")
 
     async def restore_goal(self, goal_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -4602,6 +4604,7 @@ class AsyncBaseDb(ABC):
         expected_job_id: Optional[str] = None,
         start_on_request: bool = False,
         expected_transitions: Optional[List[Dict[str, Any]]] = None,
+        expected_revision: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Transition a visible Task and record the caller and reason.
 
@@ -4610,6 +4613,7 @@ class AsyncBaseDb(ABC):
         Timestamps are epoch seconds, so same-second writes are indistinguishable.
         expected_status and expected_job_id name the stage and run the caller observed:
         the transition applies only while the Task still holds them. expected_transitions also guards its history.
+        expected_revision guards the approved Task content even for edits within one second.
         start_on_request holds a Task accepted from Backlog until someone starts it.
         """
         raise NotImplementedError("Company tasks not supported by the configured database")

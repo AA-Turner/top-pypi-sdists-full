@@ -1,6 +1,6 @@
 [package]
 name = "icechunk"
-version = "2.4.1"
+version = "2.4.2"
 description = "Transactional storage engine for Zarr designed for use on cloud object storage"
 readme = "README.md"
 repository = "https://github.com/earth-mover/icechunk"
@@ -83,7 +83,7 @@ tokio = { workspace = true, features = [
 # Browser (wasm32-unknown-unknown): no Tokio runtime, tasks run on the JS
 # event loop. See `src/rt.rs`.
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
-gloo-timers = { version = "0.3.0", features = ["futures"] }
+gloo-timers = { version = "0.4.1", features = ["futures"] }
 wasm-bindgen-futures = "0.4.64"
 # Randomness comes from `crypto.getRandomValues`. Libraries normally leave this
 # choice to the application, but icechunk already requires a JS host here (it
@@ -103,7 +103,6 @@ assert_fs.workspace = true
 clap.workspace = true
 criterion.workspace = true
 fs_extra.workspace = true
-noxious-client.workspace = true
 port_check.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
@@ -120,6 +119,8 @@ uuid.workspace = true
 warp.workspace = true
 wiremock.workspace = true
 shuttle.workspace = true
+# test-util gives tests paused, auto-advanced time.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

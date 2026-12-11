@@ -297,6 +297,29 @@ export const $AssetEventResponse = {
             ],
             title: 'Source Task Instance Id'
         },
+        source_region_id: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'uuid'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Source Region Id'
+        },
+        source_region_index: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Source Region Index'
+        },
         created_dagruns: {
             items: {
                 '$ref': '#/components/schemas/DagRunAssetReference'
@@ -2884,6 +2907,126 @@ export const $ConnectionResponse = {
     description: 'Connection serializer for responses.'
 } as const;
 
+export const $ConnectionTestBody = {
+    properties: {
+        connection_id: {
+            type: 'string',
+            maxLength: 200,
+            pattern: '^[\\w.-]+$',
+            title: 'Connection Id'
+        },
+        conn_type: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Conn Type'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Description'
+        },
+        host: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Host'
+        },
+        login: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Login'
+        },
+        schema: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Schema'
+        },
+        port: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Port'
+        },
+        password: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Password'
+        },
+        extra: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Extra'
+        },
+        team_name: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 50
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Team Name'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['connection_id'],
+    title: 'ConnectionTestBody',
+    description: `Connection to test.
+
+Either only \`\`connection_id\`\`, to test the stored connection as it is, or a complete
+connection, tested exactly as given. A stored connection's secrets are never
+combined with a connection supplied in the request.`
+} as const;
+
 export const $ConnectionTestQueuedResponse = {
     properties: {
         token: {
@@ -4814,7 +4957,7 @@ export const $DagBundleDetailResponse = {
                 }
             ],
             title: 'Bundle Url',
-            description: 'A link to view the bundle at ``version``, when one is configured and the caller may read Dag versions.'
+            description: 'A link to view the bundle at ``version``. Null when the bundle has no URL template, when the template needs a version and the bundle has not been refreshed yet, or when the template cannot be rendered.'
         },
         team_name: {
             anyOf: [
@@ -4829,21 +4972,14 @@ export const $DagBundleDetailResponse = {
             description: 'The team owning the bundle, in a multi-team deployment.'
         },
         import_error_count: {
-            anyOf: [
-                {
-                    type: 'integer'
-                },
-                {
-                    type: 'null'
-                }
-            ],
+            type: 'integer',
             title: 'Import Error Count',
-            description: 'Number of Dag import errors recorded against this bundle that the caller is permitted to see, counted on the same terms as ``GET /importErrors``. Null when the caller may not read import errors.'
+            description: 'Number of Dag import errors recorded against the bundle. Reading the errors themselves is authorized separately, through ``GET /importErrors``.'
         },
         dag_count: {
             type: 'integer',
             title: 'Dag Count',
-            description: 'Number of live Dags recorded against the bundle that the caller is permitted to see, counted on the same terms as ``GET /dags``.'
+            description: 'Number of live Dags recorded against the bundle, including Dags the caller may not read.'
         }
     },
     type: 'object',
@@ -4881,7 +5017,7 @@ export const $DagBundleFileResponse = {
         dag_count: {
             type: 'integer',
             title: 'Dag Count',
-            description: 'Number of live Dags the file defines that the caller may read.'
+            description: 'Number of live Dags the file defines, including Dags the caller may not read.'
         },
         last_parsed_time: {
             anyOf: [
@@ -4909,16 +5045,9 @@ export const $DagBundleFileResponse = {
             description: 'How long the last successful parse of the file took, in seconds.'
         },
         import_error_count: {
-            anyOf: [
-                {
-                    type: 'integer'
-                },
-                {
-                    type: 'null'
-                }
-            ],
+            type: 'integer',
             title: 'Import Error Count',
-            description: 'Number of import errors recorded against the file, which is at most one. Null when the caller may not read import errors -- deliberately not zero, which would read as a file with nothing wrong.'
+            description: 'Number of import errors recorded against the file, which is at most one. Reading the error itself is authorized separately, through ``GET /importErrors``.'
         }
     },
     type: 'object',
@@ -4980,7 +5109,7 @@ export const $DagBundleResponse = {
                 }
             ],
             title: 'Bundle Url',
-            description: 'A link to view the bundle at ``version``, when one is configured and the caller may read Dag versions.'
+            description: 'A link to view the bundle at ``version``. Null when the bundle has no URL template, when the template needs a version and the bundle has not been refreshed yet, or when the template cannot be rendered.'
         },
         team_name: {
             anyOf: [
@@ -4995,16 +5124,9 @@ export const $DagBundleResponse = {
             description: 'The team owning the bundle, in a multi-team deployment.'
         },
         import_error_count: {
-            anyOf: [
-                {
-                    type: 'integer'
-                },
-                {
-                    type: 'null'
-                }
-            ],
+            type: 'integer',
             title: 'Import Error Count',
-            description: 'Number of Dag import errors recorded against this bundle that the caller is permitted to see, counted on the same terms as ``GET /importErrors``. Null when the caller may not read import errors.'
+            description: 'Number of Dag import errors recorded against the bundle. Reading the errors themselves is authorized separately, through ``GET /importErrors``.'
         }
     },
     type: 'object',
@@ -5619,7 +5741,7 @@ export const $DagVersionResponse = {
 
 export const $DagWarningType = {
     type: 'string',
-    enum: ['asset conflict', 'duplicate dag id', 'non-existent pool', 'runtime varying value', 'task group cycle'],
+    enum: ['asset conflict', 'asset partition pending', 'duplicate dag id', 'non-existent pool', 'runtime varying value', 'task group cycle'],
     title: 'DagWarningType',
     description: `Enum for DAG warning types.
 
@@ -5709,13 +5831,50 @@ export const $EventLogCollectionResponse = {
         },
         total_entries: {
             type: 'integer',
-            title: 'Total Entries'
+            title: 'Total Entries',
+            description: 'Number of matching items. For offset pagination this is the exact total. For cursor pagination it is capped at ``total_entries_limit``; a value equal to that limit means at least that many items match.'
+        },
+        total_entries_limit: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Total Entries Limit',
+            description: 'Cap applied to ``total_entries`` under cursor pagination. ``null`` for offset pagination, where ``total_entries`` is exact.'
+        },
+        next_cursor: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Next Cursor',
+            description: 'Token pointing to the next page. Populated for cursor pagination, ``null`` when using offset pagination or when there is no next page.'
+        },
+        previous_cursor: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Previous Cursor',
+            description: 'Token pointing to the previous page. Populated for cursor pagination, ``null`` when using offset pagination or when on the first page.'
         }
     },
     type: 'object',
     required: ['event_logs', 'total_entries'],
     title: 'EventLogCollectionResponse',
-    description: 'Event Log Collection Response.'
+    description: 'Event Log collection response supporting both offset and cursor pagination.'
 } as const;
 
 export const $EventLogResponse = {
@@ -5969,6 +6128,18 @@ export const $ExternalViewResponse = {
                     type: 'null'
                 }
             ]
+        },
+        show_icon_with_label: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Show Icon With Label',
+            default: false
         },
         href: {
             type: 'string',
@@ -7637,6 +7808,18 @@ export const $ReactAppResponse = {
                     type: 'null'
                 }
             ]
+        },
+        show_icon_with_label: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Show Icon With Label',
+            default: false
         },
         bundle_url: {
             type: 'string',
@@ -10274,6 +10457,154 @@ export const $XComUpdateBody = {
     description: 'Payload serializer for updating an XCom entry.'
 } as const;
 
+export const $AssetPartitionCollectionResponse = {
+    properties: {
+        partitions: {
+            items: {
+                '$ref': '#/components/schemas/AssetPartitionResponse'
+            },
+            type: 'array',
+            title: 'Partitions'
+        },
+        total_entries: {
+            type: 'integer',
+            title: 'Total Entries'
+        },
+        status_counts: {
+            '$ref': '#/components/schemas/AssetPartitionStatusCounts'
+        }
+    },
+    type: 'object',
+    required: ['partitions', 'total_entries', 'status_counts'],
+    title: 'AssetPartitionCollectionResponse',
+    description: 'Partition keys of an asset with their status.'
+} as const;
+
+export const $AssetPartitionProducerRunResponse = {
+    properties: {
+        dag_id: {
+            type: 'string',
+            title: 'Dag Id'
+        },
+        run_id: {
+            type: 'string',
+            title: 'Run Id'
+        },
+        state: {
+            '$ref': '#/components/schemas/DagRunState'
+        },
+        start_date: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Start Date'
+        },
+        end_date: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'End Date'
+        }
+    },
+    type: 'object',
+    required: ['dag_id', 'run_id', 'state', 'start_date', 'end_date'],
+    title: 'AssetPartitionProducerRunResponse',
+    description: 'The latest run of a producing Dag for one partition key.'
+} as const;
+
+export const $AssetPartitionResponse = {
+    properties: {
+        partition_key: {
+            type: 'string',
+            title: 'Partition Key'
+        },
+        status: {
+            type: 'string',
+            enum: ['materialized', 'in_progress', 'failed'],
+            title: 'Status'
+        },
+        last_event_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Last Event Id'
+        },
+        last_event_timestamp: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Last Event Timestamp'
+        },
+        last_producer_run: {
+            anyOf: [
+                {
+                    '$ref': '#/components/schemas/AssetPartitionProducerRunResponse'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        consumer_runs: {
+            items: {
+                '$ref': '#/components/schemas/DagRunAssetReference'
+            },
+            type: 'array',
+            title: 'Consumer Runs'
+        }
+    },
+    type: 'object',
+    required: ['partition_key', 'status', 'last_event_id', 'last_event_timestamp', 'last_producer_run', 'consumer_runs'],
+    title: 'AssetPartitionResponse',
+    description: 'Status of one partition key of an asset.'
+} as const;
+
+export const $AssetPartitionStatusCounts = {
+    properties: {
+        materialized: {
+            type: 'integer',
+            title: 'Materialized',
+            default: 0
+        },
+        in_progress: {
+            type: 'integer',
+            title: 'In Progress',
+            default: 0
+        },
+        failed: {
+            type: 'integer',
+            title: 'Failed',
+            default: 0
+        }
+    },
+    type: 'object',
+    title: 'AssetPartitionStatusCounts',
+    description: 'Number of partition keys per status.'
+} as const;
+
 export const $AuthenticatedMeResponse = {
     properties: {
         id: {
@@ -10283,6 +10614,11 @@ export const $AuthenticatedMeResponse = {
         username: {
             type: 'string',
             title: 'Username'
+        },
+        display_name: {
+            type: 'string',
+            title: 'Display Name',
+            description: 'Human-readable name of the user, as returned by the auth manager.'
         },
         teams: {
             anyOf: [
@@ -10301,7 +10637,7 @@ export const $AuthenticatedMeResponse = {
         }
     },
     type: 'object',
-    required: ['id', 'username'],
+    required: ['id', 'username', 'display_name'],
     title: 'AuthenticatedMeResponse',
     description: 'Authenticated user information serializer for responses.'
 } as const;
@@ -11219,6 +11555,19 @@ export const $DAGsRunStateCountsCollectionResponse = {
     required: ['dags', 'state_count_limit'],
     title: 'DAGsRunStateCountsCollectionResponse',
     description: 'Collection of per-Dag DagRun-state counts for the Dag list page.'
+} as const;
+
+export const $DagBundleCountResponse = {
+    properties: {
+        total_entries: {
+            type: 'integer',
+            title: 'Total Entries'
+        }
+    },
+    type: 'object',
+    required: ['total_entries'],
+    title: 'DagBundleCountResponse',
+    description: 'Number of Dag bundles holding a Dag or an import error the caller may read.'
 } as const;
 
 export const $DagFolderCollectionResponse = {

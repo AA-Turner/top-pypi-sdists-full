@@ -1,5 +1,5 @@
 import threading
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from .. import abc
 
@@ -9,10 +9,10 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
-class InnerSubscription(abc.DisposableBase):
+class InnerSubscription(abc.DisposableBase, Generic[_T]):
     def __init__(
         self, subject: "Subject[_T]", observer: abc.ObserverBase[_T] | None = None
-    ):
+    ) -> None:
         self.subject = subject
         self.observer = observer
 

@@ -34,14 +34,14 @@ CODECS = ("lloyd", "vq2")
 #: width left out would be an allocation never considered.
 ALPHABET = tuple(range(2, 9))
 
-#: The narrowest width each candidate's knapsack may use, one candidate per
-#: floor. The round-trip proxy prices a width by its reconstruction error
-#: alone, and a 2-bit slot's damage to the attention output -- which the race
-#: judges -- is out of proportion to it, so the full-range optimum can buy its
-#: bytes by pushing slots to 2 bits and then tie. The floor-3 optimum is the
-#: best allocation that does not lean on them. Part of what a verdict's
-#: fingerprint covers, so it is fixed, not a knob.
+#: Legacy v1 candidate floors (used for ``proxy.version == 1`` stores to preserve
+#: shipped verdict fingerprints).
 CANDIDATE_FLOORS = (2, 3)
+
+#: At ``bpe >= 4.0``, the v2 narrow-spread candidate generator forbids demoting a
+#: slot below ``floor(bpe)`` unless its 1-bit demotion penalty is strictly below
+#: this fraction of the median slot penalty.
+DEMOTE_SENSITIVITY_RATIO = 0.2
 
 #: The one race decision that licenses a mix
 #: (:func:`tkv.calibration.bit_allocation._vs_uniform.decide`).
@@ -179,28 +179,136 @@ def _pruned(row: Mapping[int, float]) -> dict[int, float]:
     return out
 
 
+def _solve_delta(
+    store: Mapping,
+    slots: list[tuple[str, str]],
+    delta: Mapping[tuple[str, str], Mapping[int, float]],
+    bpe: float,
+) -> tuple[tuple, float] | None:
+    alphabet = sorted({w for row in delta.values() for w in row})
+    if not alphabet:
+        return None
+    try:
+        widths, obj = additive_knapsack(
+            slots=slots,
+            alphabet=alphabet,
+            delta=delta,
+            cost=lambda s, w: code_bytes(store, s[0], w),
+            budget_bytes=bpe_to_byte_budget(store, bpe),
+            base_bytes_excluded=meta_bytes(store),
+        )
+    except ValueError:
+        return None
+    return tuple(sorted(widths.items())), obj
+
+
+def _narrow_spread_candidates(
+    store: Mapping,
+    costs: Mapping[tuple[str, str], Mapping[int, float]],
+    layers: list[str],
+    bpe: float,
+) -> list[tuple[Alloc, float]]:
+    """Promotion-only and narrow-spread (+/-1 bit) candidates for v2 proxies.
+
+    At ``bpe >= 4.0``:
+    - Candidate 1 (narrow-spread around ``base = floor(bpe)``): allows ``{base, base+1}``
+      and permits demoting a slot to ``base - 1`` only when its demotion penalty is
+      strictly below ``DEMOTE_SENSITIVITY_RATIO * median_penalty``.
+    - Candidate 2: for ``bpe < base + 0.5``, promotes from the uniform asymmetric
+      ``K(base)V(base-1)`` ladder (``K in {base, base+1}``, ``V in {base-1, base, base+1}``);
+      for ``bpe >= base + 0.5``, strict zero-demotion promotion-only (``{base, base+1}``).
+    At ``bpe < 4.0``:
+    - Narrow-spread ``[floor, floor + 2]`` over :data:`CANDIDATE_FLOORS`.
+    """
+    slots = [(lid, side) for lid in layers for side in _SIDES]
+    max_w = max(ALPHABET)
+    found: dict[tuple, float] = {}
+
+    if float(bpe) >= 4.0:
+        base = min(max_w, int(math.floor(float(bpe))))
+        hi = min(max_w, base + 1)
+
+        # Candidate 1: narrow-spread (+/-1 bit) with 0.2x median demotion gate
+        pens = [
+            costs[s][base - 1] - costs[s][base]
+            for s in slots
+            if (base - 1) in costs[s] and base in costs[s]
+        ]
+        med_pen = sorted(pens)[len(pens) // 2] if pens else 0.0
+        delta_narrow: dict[tuple[str, str], dict[int, float]] = {}
+        for s in slots:
+            allowed = {base, hi}
+            if base > 2 and (base - 1) in costs[s] and base in costs[s]:
+                if (costs[s][base - 1] - costs[s][base]) < DEMOTE_SENSITIVITY_RATIO * med_pen:
+                    allowed.add(base - 1)
+            delta_narrow[s] = _pruned({w: c for w, c in costs[s].items() if w in allowed})
+        res = _solve_delta(store, slots, delta_narrow, bpe)
+        if res is not None:
+            found.setdefault(*res)
+
+        # Candidate 2: promotion-only on asymmetric K(base)V(base-1) or uniform K(base)V(base)
+        if base >= 4 and float(bpe) < base + 0.5:
+            delta_asym = {
+                s: _pruned(
+                    {
+                        w: c
+                        for w, c in costs[s].items()
+                        if w in ({base, hi} if s[1] == "k" else {base - 1, base, hi})
+                    }
+                )
+                for s in slots
+            }
+            res2 = _solve_delta(store, slots, delta_asym, bpe)
+        else:
+            delta_promo = {
+                s: _pruned({w: c for w, c in costs[s].items() if w in {base, hi}}) for s in slots
+            }
+            res2 = _solve_delta(store, slots, delta_promo, bpe)
+        if res2 is not None:
+            found.setdefault(*res2)
+    else:
+        for floor in CANDIDATE_FLOORS:
+            hi = min(max_w, floor + 2)
+            delta = {
+                s: _pruned({w: c for w, c in costs[s].items() if floor <= w <= hi}) for s in slots
+            }
+            res = _solve_delta(store, slots, delta, bpe)
+            if res is not None:
+                found.setdefault(*res)
+
+    ranked = sorted(found.items(), key=lambda kv: (kv[1], kv[0]))
+    return [
+        ({lid: (dict(key)[(lid, "k")], dict(key)[(lid, "v")]) for lid in layers}, obj)
+        for key, obj in ranked
+    ]
+
+
 def candidates(
-    store: Mapping, basis: str, bpe: float, *, path: str | None = None
+    store: Mapping,
+    basis: str,
+    bpe: float,
+    *,
+    path: str | None = None,
+    strategy: str = "auto",
 ) -> list[tuple[Alloc, float]]:
     "Return proxy-optimized allocations to race at the given budget, ranked by objective."
+    if strategy not in ("auto", "narrow", "legacy"):
+        raise ValueError(f"unknown candidate strategy {strategy!r}; expected auto|narrow|legacy")
+    proxy = proxy_of(store, basis, path)
     costs = proxy_costs(store, basis, path)
     layers = served_layers(store)
+    use_narrow = strategy == "narrow" or (
+        strategy == "auto" and int((proxy or {}).get("version", 1)) >= 2
+    )
+    if use_narrow:
+        return _narrow_spread_candidates(store, costs, layers, bpe)
     slots = [(lid, side) for lid in layers for side in _SIDES]
     found: dict[tuple, float] = {}
     for floor in CANDIDATE_FLOORS:
         delta = {s: _pruned({w: c for w, c in costs[s].items() if w >= floor}) for s in slots}
-        try:
-            widths, obj = additive_knapsack(
-                slots=slots,
-                alphabet=sorted({w for row in delta.values() for w in row}),
-                delta=delta,
-                cost=lambda s, w: code_bytes(store, s[0], w),
-                budget_bytes=bpe_to_byte_budget(store, bpe),
-                base_bytes_excluded=meta_bytes(store),
-            )
-        except ValueError:
-            continue
-        found.setdefault(tuple(sorted(widths.items())), obj)
+        res = _solve_delta(store, slots, delta, bpe)
+        if res is not None:
+            found.setdefault(*res)
     ranked = sorted(found.items(), key=lambda kv: (kv[1], kv[0]))
     return [
         ({lid: (dict(key)[(lid, "k")], dict(key)[(lid, "v")]) for lid in layers}, obj)

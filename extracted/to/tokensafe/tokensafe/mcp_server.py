@@ -65,7 +65,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.12.0"
+    "version": "5.14.1"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -663,7 +663,10 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                            'type': 'object'},
         'name': 'get_api_surface'},
     {   'annotations': {'readOnlyHint': True},
-        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression locally.',
+        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression. Runs '
+                       'locally with the regex compiler after secret redaction; only in a self-hosted '
+                       'deployment (TOKENSAFE_SELF_HOSTED=1, paid tier, BYOK key configured) may a '
+                       'long prompt also be distilled by that provider.',
         'inputSchema': {   'properties': {   'prompt': {   'description': 'Natural language request from developer',
                                                            'type': 'string'}},
                            'required': ['prompt'],
@@ -844,11 +847,21 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
     {   'annotations': {'readOnlyHint': True},
         'description': 'Fetches a web page URL and converts it to clean, readable Markdown with L1 memory, L2 SQLite '
                        '(web_cache.db), and L3 Team Sync caching (-80-95% tokens compared to raw HTML, 0ms on cache '
-                       'hits).',
+                       'hits). Over the response budget it returns a structural map (L<start>-<end> per heading) '
+                       'instead of a blind cut: re-call with section=, lines= or query= to read the one part you need.',
         'inputSchema': {   'properties': {   'force_refresh': {   'description': 'If true, bypasses L1/L2/L3 cache and '
                                                                                  'fetches fresh page content from '
                                                                                  'network',
                                                                   'type': 'boolean'},
+                                             'lines': {   'description': 'Line range to read from the cached page, '
+                                                                         'e.g. "100-140"',
+                                                          'type': 'string'},
+                                             'query': {   'description': 'Rank the page sections against these terms and '
+                                                                         'return the best 1-3 (BM25)',
+                                                         'type': 'string'},
+                                             'section': {   'description': 'Section title (or its index) to return in '
+                                                                           'full, e.g. "Methods"',
+                                                            'type': 'string'},
                                              'url': {   'description': 'Web URL to fetch and convert to Markdown',
                                                         'type': 'string'}},
                            'required': ['url'],
@@ -1304,16 +1317,27 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                  'test_cmd': {'type': 'string'},
                                  'format': {'type': 'string', 'enum': ['json', 'markdown']}}}}]
 
-# Compact MCP surface (default): 8 consolidated tools (~2.2k tok vs ~6.0k tok for 31 schemas).
-# All 31 legacy tool names remain callable in _dispatch_tool_call for backward compatibility.
-# Set TOKENSAFE_MCP_PROFILE=full to expose FULL_TOOLS in tools/list, or =lean for the
-# six tools a code session uses: read / search / edit / map / oumv / footer.
+# Compact MCP surface (default): 12 consolidated tools. Every one is re-sent in
+# every request, so the surface is a per-call rent: ~6.0k tokens of schema for
+# these 12, ~4.1k for the lean 6, against ~0.4k for a plain read/grep agent
+# (measured 2026-12-11; `tokensafe eval` prints `schema_tokens` per arm).
+# Every legacy tool name remains callable in _dispatch_tool_call for backward
+# compatibility. Set TOKENSAFE_MCP_PROFILE=full to expose FULL_TOOLS in
+# tools/list, or =lean for the six tools a code session uses:
+# read / search / edit / map / oumv / footer.
 # session_context is not optional: hiding it made lean users print
 # "MCP not attached" even though the tool was callable by name.
 _LEAN_TOOL_NAMES = frozenset({"smart_read_file", "scoped_search", "apply_edits", "repo_map", "oumv", "session_context"})
-# Slim tool surface: 7 tools, every enum kept, prose and unused optional
-# parameters dropped (the runtime still accepts them). ~35% smaller than the
-# previous literal: this schema is re-sent in every request of every session.
+
+
+def _tool_profile() -> str:
+    """`""` (default), `lean` or `full`. TOKENSAFE_TOOL_PROFILE is an alias."""
+    return (
+        os.environ.get("TOKENSAFE_MCP_PROFILE") or os.environ.get("TOKENSAFE_TOOL_PROFILE") or ""
+    ).strip().lower()
+# The same surface, slimmed: every enum kept, prose and unused optional
+# parameters dropped (the runtime still accepts them). This schema is re-sent
+# in every request of every session.
 TOOLS = [{'name': 'smart_read_file',
   'annotations': {'readOnlyHint': True},
   'description': 'AST-skeleton reader. endpoint="POST /api/x" resolves route→handler body + path + lines + version in one call; '
@@ -1354,7 +1378,8 @@ TOOLS = [{'name': 'smart_read_file',
                             {'required': ['targets']}]}},
  {'name': 'scoped_search',
   'annotations': {'readOnlyHint': True},
-  'description': 'Search replacing grep/find: query+scope, or queries=[{query|pattern,type,path,glob}] batch (max 20).',
+  'description': 'Search replacing grep/find: query+scope, or queries=[{query|pattern,type,path,glob}] batch (max 20). '
+                 'include="skeleton" only when you will read that hit file next: otherwise it duplicates the payload you are about to fetch.',
   'inputSchema': {'type': 'object',
                   'properties': {'query': {'type': 'string'},
                                  'pattern': {'type': 'string',
@@ -1372,6 +1397,13 @@ TOOLS = [{'name': 'smart_read_file',
                                           'description': 'Workspace root for relative paths (default: session root)'},
                                  'max_results': {'type': 'integer', 'description': 'default 25'},
                                  'per_file': {'type': 'integer'},
+                                 'include': {'type': 'string',
+                                             'enum': ['skeleton'],
+                                             'description': 'include="skeleton": append the skeleton of the top hit files, so a search plus a read fit in one call'},
+                                 'skeleton_top': {'type': 'integer',
+                                                  'minimum': 1,
+                                                  'maximum': 5,
+                                                  'description': 'How many hit files get a skeleton (default 3; only with include="skeleton")'},
                                  'queries': {'type': 'array',
                                              'maxItems': 20,
                                              'description': 'batch items: {pattern, type?, path?, glob?}',
@@ -1390,12 +1422,16 @@ TOOLS = [{'name': 'smart_read_file',
                                                        }}}}}},
  {'name': 'apply_edits',
   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Multi-hunk editor (up to 50 files) with optional inline verify. Multi-line '
-                 'target/replacement MUST be arrays of lines: a raw newline inside a JSON string makes the '
-                 'whole call unparseable, so never embed one. For a block addressable by line, omit target '
-                 'and pass start_line+end_line+replacement (smallest, escape-free payload). The edit and its '
-                 'verdict come back in one call. Shape: edits=[{path, hunks:[{target, replacement}]}]; a '
-                 'top-level path fills edits that omit one (single-file shorthand).',
+  'description': 'Edits source in place. Payload rule, in order of preference: (1) a block you can '
+                 'address by line - pass start_line+end_line+replacement as an ARRAY OF LINES, no target; '
+                 '(2) a short anchor - target and replacement as arrays of lines (a string replacement '
+                 'is deprecated and is rejected from 5.15); '
+                 '(3) more than ~25 lines of code or heavy quotes/tabs/backslashes - split into several '
+                 'calls, ONE hunk each. Never paste dense code into one JSON string: the host parser fails '
+                 'on the escapes, leaving the whole call unparseable, before the call reaches TokenSafe. The '
+                 'edit and its verify verdict come back in one call. '
+                 'Shape: edits=[{path, hunks:[{target, replacement}]}], or {start_line, end_line, replacement} '
+                 'for a block addressed by line.',
   'inputSchema': {'type': 'object',
                   'properties': {'edits': {'type': 'array',
                                            'maxItems': 50,
@@ -1547,6 +1583,11 @@ TOOLS = [{'name': 'smart_read_file',
                                  'files': {'type': 'array',
                                            'items': {'type': 'string'},
                                            'description': 'remember: files this decision touches'},
+                                 'why': {'type': 'string',
+                                          'description': 'remember: the reason behind a decision (what was rejected and why)'},
+                                 'author': {'type': 'string',
+                                            'enum': ['user', 'agent'],
+                                            'description': 'remember: who stated it; user outranks agent in recall'},
                                  'id': {'type': 'string',
                                         'description': 'forget: entry id; recall_transcript: <session>:<index> drill-down'},
                                  'hash': {'type': 'string',
@@ -1686,7 +1727,17 @@ TOOLS = [{'name': 'smart_read_file',
                                  'diff': {'type': 'string'},
                                  'package_name': {'type': 'string'},
                                  'lockfile_path': {'type': 'string'},
-                                 'url': {'type': 'string'},
+                                 'url': {'type': 'string',
+                                         'description': 'web: URL to fetch (or urls: list of URLs)'},
+                                 'urls': {'type': 'array',
+                                          'items': {'type': 'string'},
+                                          'description': 'web: fetch several URLs in parallel (shared budget)'},
+                                 'section': {'type': 'string',
+                                             'description': 'web: section title (or index) to return in full'},
+                                 'lines': {'type': 'string',
+                                           'description': 'web: line range to read, e.g. "100-140"'},
+                                 'query': {'type': 'string',
+                                           'description': 'web: rank page sections against these terms (BM25)'},
                                  'hash': {'type': 'string'},
                                  'offset': {'type': 'integer',
                                             'minimum': 0,
@@ -1827,17 +1878,14 @@ def _tighten_run_helper_schema() -> None:
 
 _tighten_run_helper_schema()
 
-# The full profile is the legacy-compatible surface; it must still expose the
-# turn-footer tool, or a host that reconnects with TOKENSAFE_MCP_PROFILE=full
-# makes the documented footer uncallable (`unknown tool: session_context`).
-if not any(tool.get("name") == "session_context" for tool in FULL_TOOLS):
-    FULL_TOOLS.append(next(tool for tool in TOOLS if tool.get("name") == "session_context"))
-
-# Full-profile hosts otherwise see only the six legacy oumv_* entries (no
-# brief/index/preview). The consolidated tool is the one the rules and the
-# routing brief actually name.
-if not any(tool.get("name") == "oumv" for tool in FULL_TOOLS):
-    FULL_TOOLS.append(next(tool for tool in TOOLS if tool.get("name") == "oumv"))
+# The full profile is the legacy-compatible surface, so it has to be a superset
+# of the default one: a host that reconnects with TOKENSAFE_MCP_PROFILE=full
+# would otherwise lose a consolidated tool and make the documented call fail
+# (`unknown tool: session_context` once; `repo_map` and `run_helper` were
+# missing from the list the same way until 5.14.1).
+for _tool in TOOLS:
+    if not any(existing.get("name") == _tool["name"] for existing in FULL_TOOLS):
+        FULL_TOOLS.append(_tool)
 
 def format_file_size(size_bytes: int) -> str:
     if size_bytes < 1024:
@@ -3356,6 +3404,8 @@ def _project_memory_action(action: str, args: dict) -> dict:
                 str(args.get("kind") or "decision"),
                 text,
                 files=args.get("files") if isinstance(args.get("files"), list) else None,
+                author=str(args.get("author") or "agent"),
+                why=str(args.get("why") or ""),
             )
         except ValueError as exc:
             return _input_error(
@@ -4087,6 +4137,70 @@ def _structural_edit_target(tool_name: str, args: dict):
         )
     abs_path = rel_path if os.path.isabs(rel_path) else os.path.join(cwd, rel_path)
     return cwd, rel_path, abs_path, None
+
+
+def _search_skeleton_block(matches, base_dir, budget_bytes, top_n):
+    """Opt-in skeletons for the top hit files of a search.
+
+    Returns ``(block, warmed)``. The block is empty when nothing fit; ``warmed``
+    carries ``(abs_path, text)`` pairs so the caller records exactly the text that
+    was delivered — the pointer path must never claim content the model did not
+    see (it would answer the next read with "already delivered").
+    """
+    if not matches or top_n <= 0 or budget_bytes <= 200:
+        return "", []
+    files: List[str] = []
+    for match in matches:
+        if not isinstance(match, dict):
+            continue
+        rel = str(match.get("file") or match.get("path") or "").strip()
+        if not rel or rel in files:
+            continue
+        files.append(rel)
+        if len(files) >= top_n:
+            break
+    if not files:
+        return "", []
+    parts: List[str] = ["\n\n### Skeletons for the top hit files"]
+    used = len(parts[0].encode("utf-8", errors="replace"))
+    warmed: List[Any] = []
+    for rel in files:
+        abs_path = rel if os.path.isabs(rel) else os.path.join(base_dir, rel)
+        try:
+            text, _orig_t, _skel_t, _source = _default_read_text(abs_path)
+        except Exception:
+            continue
+        if not text:
+            continue
+        block = f"\n\n#### {rel}\n{text}"
+        cost = len(block.encode("utf-8", errors="replace"))
+        if used + cost > budget_bytes:
+            break
+        parts.append(block)
+        used += cost
+        warmed.append((abs_path, text))
+    if len(parts) == 1:
+        return "", []
+    return "".join(parts), warmed
+
+
+def _warm_delivered_from_search(warmed) -> None:
+    """Records search-delivered skeletons so the follow-up read is a pointer hit."""
+    if not warmed:
+        return
+    try:
+        from tokensafe.agent_firewall import AgentFirewall
+    except Exception:
+        return
+    session_id = _mcp_session_id()
+    for abs_path, text in warmed:
+        try:
+            _remember_delivered(
+                abs_path, "", "signature", AgentFirewall._file_content_hash(abs_path)
+            )
+            AgentFirewall.record_cache(session_id=session_id, file_path=abs_path, content=text)
+        except Exception:
+            continue
 
 
 def _dispatch_tool_call(name: str, args: dict) -> dict:
@@ -6095,6 +6209,16 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     f"pass root='/abs/repo'._"
                 )
         md_text = res["markdown"]
+        if str(args.get("include") or "").strip().lower() == "skeleton":
+            block, warmed = _search_skeleton_block(
+                res.get("matches") or [],
+                target_path,
+                max(0, _RESPONSE_BUDGET_BYTES - len(md_text.encode("utf-8", errors="replace")) - 120),
+                _safe_int(args.get("skeleton_top"), 3, 1, 5),
+            )
+            if block:
+                md_text += block
+                _warm_delivered_from_search(warmed)
         if not res.get("success", True):
             return _fallback_error("scoped_search", md_text)
 
@@ -6182,22 +6306,67 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     elif name == "read_web_page":
         target_url = str(args.get("url") or args.get("link") or "").strip()
         force_refresh = bool(args.get("force_refresh", False))
+        wanted_urls = args.get("urls")
+        if isinstance(wanted_urls, (list, tuple)) and wanted_urls:
+            targets = [str(item).strip() for item in wanted_urls if str(item).strip()][:8]
+            if not targets:
+                return _fallback_error("read_web_page", "'urls' must contain at least one URL")
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+
+                from tokensafe.web_reader import WebReader
+
+                share = max(1_200, _RESPONSE_BUDGET_BYTES // len(targets))
+
+                def _one(link: str):
+                    try:
+                        text, ok, err = WebReader.read_view(
+                            link, force_refresh=force_refresh, budget_bytes=share
+                        )
+                        return link, text if ok else f"[TokenSafe: {link} failed: {err}]"
+                    except Exception as exc:  # one bad URL must not drop the batch
+                        return link, f"[TokenSafe: {link} failed: {exc}]"
+
+                with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+                    fetched = list(pool.map(_one, targets))
+                content = "\n\n".join(f"## {link}\n{text}" for link, text in fetched)
+                tracker.record_event(
+                    session_id=_mcp_session_id(),
+                    event_type="WEB_READ",
+                    original_tokens=max(1000, len(content) // 2),
+                    optimized_tokens=count_tokens(content),
+                    details={"urls": len(targets), "view": "batch", "bytes_sent": len(content.encode("utf-8", errors="replace"))},
+                )
+                return {"content": [{"type": "text", "text": content}]}
+            except Exception as e:
+                return _fallback_error("read_web_page", f"error reading web pages: {e}")
         if not target_url:
             return _fallback_error("read_web_page", "missing required 'url' argument")
         try:
             from tokensafe.web_reader import WebReader
-            content, ok, err = WebReader.fetch_url(target_url, force_refresh=force_refresh)
+
+            content, ok, err = WebReader.read_view(
+                target_url,
+                force_refresh=force_refresh,
+                section=args.get("section"),
+                lines=args.get("lines"),
+                query=args.get("query") or args.get("find"),
+                budget_bytes=_RESPONSE_BUDGET_BYTES,
+            )
             if not ok:
                 return _fallback_error("read_web_page", err or "failed to fetch web page")
+            view = getattr(WebReader, "last_view", "body")
+            tier = getattr(WebReader, "last_tier", "live")
+            sent_bytes = len(content.encode("utf-8", errors="replace"))
             orig_t = max(1000, len(content) // 2)
             opt_t = count_tokens(content)
-            tier = getattr(WebReader, "last_tier", "live")
             tracker.record_event(
                 session_id=_mcp_session_id(),
                 event_type="WEB_READ",
                 original_tokens=orig_t,
                 optimized_tokens=opt_t,
-                details={"url": target_url[:80], "tier": tier, "saved": max(0, orig_t - opt_t)}
+                details={"url": target_url[:80], "tier": tier, "view": view,
+                         "bytes_sent": sent_bytes, "saved": max(0, orig_t - opt_t)}
             )
             return {"content": [{"type": "text", "text": content}]}
         except Exception as e:
@@ -6646,6 +6815,29 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             from tokensafe.batch_editor import execute_batch_edits
             edits = args.get("edits")
             if not edits:
+                if not args:
+                    # The host parses the arguments, not us: an unparseable payload arrives as {}
+                    # and the tool is never really called. Count it so the panel shows the rate, and
+                    # answer with the one change that removes the failure mode.
+                    try:
+                        _get_safe_tracker().record_event(
+                            session_id=_mcp_session_id(),
+                            event_type="PARSE_DROP",
+                            original_tokens=0,
+                            optimized_tokens=0,
+                            details={"tool": "apply_edits"},
+                        )
+                    except Exception:
+                        pass
+                    return _input_error(
+                        "apply_edits",
+                        "arguments arrived empty: the host could not parse the payload, so no file was touched",
+                        fix=("retry small: start_line/end_line + replacement as an ARRAY OF LINES, "
+                             "one hunk per call, and split anything over ~25 lines"),
+                        example={"edits": [{"path": "src/app.py",
+                                             "hunks": [{"start_line": 10, "end_line": 12,
+                                                        "replacement": ["new line 1", "new line 2"]}]}]},
+                    )
                 return _input_error(
                     "apply_edits",
                     "missing required 'edits' list",
@@ -6767,12 +6959,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             # array hunks into joined strings: the hint describes the caller's
             # payload shape, not the engine's internal representation.
             multiline_fields = 0
+            string_replacements = 0
             for _edit in (edits or []) if isinstance(edits, list) else []:
                 if not isinstance(_edit, dict):
                     continue
                 for _hunk in (_edit.get("hunks") or []):
                     if not isinstance(_hunk, dict):
                         continue
+                    if isinstance(_hunk.get("replacement"), str):
+                        string_replacements += 1
                     for _key in ("target", "replacement"):
                         _value = _hunk.get(_key)
                         if isinstance(_value, str) and ("\n" in _value or "\r" in _value):
@@ -6986,10 +7181,30 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         f"({detail}{v.get('note') or 'no verdict'})"
                     )
                 else:
-                    status_sym = "✔ PASS" if v.get("passed") else "✖ FAIL"
+                    status_sym = '✔ PASS' if v.get('passed') else '✖ FAIL'
+                    if v.get('reused'):
+                        status_sym = '✔ PASS (reused)'
                     lines.append(f"\nInline Verify ({v.get('command')}{origin_note}): {status_sym} (exit {v.get('exit_code')}, {v.get('duration_seconds', 0)}s)")
-                    if v.get("note"):
+                    if v.get("reused"):
+                        _age = int(v.get('age_seconds') or 0)
+                        _when = 'just now' if _age < 60 else f'{_age // 60} min ago'
+                        lines.append(
+                            f"  ↳ verdict reused: nothing it covers changed since {_when} "
+                            f"(saved {v.get('duration_seconds', 0)}s; TOKENSAFE_VERIFY_CACHE=0 re-runs it)"
+                        )
+                    elif v.get("note"):
                         lines.append(f"  ↳ {v['note']}")
+                if v.get('slow_seconds'):
+                    try:
+                        tracker.record_event(
+                            session_id=_mcp_session_id(),
+                            event_type='VERIFY_SLOW',
+                            original_tokens=0,
+                            optimized_tokens=0,
+                            details={'seconds': v.get('slow_seconds')},
+                        )
+                    except Exception:
+                        pass
                 if verify_implicit:
                     lines.append("  ↳ verify ran by default (verify='auto'); pass verify='off' to skip it")
                 if v.get("output"):
@@ -7107,6 +7322,17 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 except Exception:
                     pass
 
+            if string_replacements:
+                try:
+                    tracker.record_event(
+                        session_id=_mcp_session_id(),
+                        event_type='STRING_REPLACEMENT',
+                        original_tokens=0,
+                        optimized_tokens=0,
+                        details={'hunks': string_replacements},
+                    )
+                except Exception:
+                    pass
             out_msg = {"content": [{"type": "text", "text": "\n".join(lines)}]}
             if applied_files:
                 # Dashboards must see batch edits: without this the batch editor is
@@ -7290,6 +7516,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             deadline_s = max(1.0, min(BATCH_DEADLINE_SECONDS, _tool_timeout("scoped_search", args) - 2.0))
             res = execute_batch_search(queries=safe_queries, cwd=cwd, deadline_s=deadline_s)
             summary_md = res.get("summary_md", "")
+            if str(args.get("include") or "").strip().lower() == "skeleton":
+                batch_matches: List[Any] = []
+                for item in res.get("results") or []:
+                    if isinstance(item, dict):
+                        batch_matches.extend(item.get("matches") or [])
+                block, warmed = _search_skeleton_block(
+                    batch_matches,
+                    cwd,
+                    max(0, _RESPONSE_BUDGET_BYTES - len(summary_md.encode("utf-8", errors="replace")) - 120),
+                    _safe_int(args.get("skeleton_top"), 3, 1, 5),
+                )
+                if block:
+                    summary_md += block
+                    _warm_delivered_from_search(warmed)
             if rebased_from:
                 summary_md = (
                     f"// [TokenSafe: batch root auto-rebased to '{cwd}' (was '{rebased_from}') — "
@@ -9301,7 +9541,7 @@ def run_mcp_server():
                     response["result"] = _initialize_result(params)
                 elif method == "tools/list":
                     _TOOLS_LISTED = True
-                    profile = os.environ.get("TOKENSAFE_MCP_PROFILE", "").strip().lower()
+                    profile = _tool_profile()
                     if profile == "full":
                         advertised = FULL_TOOLS
                     elif profile == "lean":

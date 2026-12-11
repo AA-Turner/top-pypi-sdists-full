@@ -1,9 +1,9 @@
 //! Port of `Jsonata.Frame` — a lexical environment with a parent chain.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::hash::FastMap;
 use crate::value::JValue;
 
 pub type FrameRef = Rc<RefCell<Frame>>;
@@ -17,7 +17,7 @@ pub struct RuntimeBounds {
 
 #[derive(Default)]
 pub struct Frame {
-    pub bindings: HashMap<String, JValue>,
+    pub bindings: FastMap<String, JValue>,
     pub parent: Option<FrameRef>,
     pub is_parallel_call: bool,
     /// Runtime bounds, propagated to the evaluator (Timebox).
@@ -27,7 +27,7 @@ pub struct Frame {
 impl Frame {
     pub fn new(parent: Option<FrameRef>) -> FrameRef {
         Rc::new(RefCell::new(Frame {
-            bindings: HashMap::new(),
+            bindings: FastMap::default(),
             parent,
             is_parallel_call: false,
             bounds: None,

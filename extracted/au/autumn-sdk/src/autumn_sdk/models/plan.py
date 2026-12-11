@@ -18,14 +18,14 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
 
 
-class AdditionalCurrencyTypedDict(TypedDict):
+class PlanAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class AdditionalCurrency(BaseModel):
+class PlanAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -134,7 +134,7 @@ class PlanPriceTypedDict(TypedDict):
     r"""Base price amount for the plan, in major currency units (e.g. dollars)."""
     interval: PlanPriceInterval
     r"""Billing interval (e.g. 'month', 'year')."""
-    additional_currencies: NotRequired[List[AdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[List[PlanAdditionalCurrencyTypedDict]]
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
@@ -151,7 +151,7 @@ class PlanPrice(BaseModel):
     interval: PlanPriceInterval
     r"""Billing interval (e.g. 'month', 'year')."""
 
-    additional_currencies: Optional[List[AdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanAdditionalCurrency]] = None
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
     interval_count: Optional[float] = None
@@ -182,11 +182,11 @@ class PlanPrice(BaseModel):
         return m
 
 
-class ItemThresholdBillingTypedDict(TypedDict):
+class PlanItemThresholdBillingTypedDict(TypedDict):
     threshold: float
 
 
-class ItemThresholdBilling(BaseModel):
+class PlanItemThresholdBilling(BaseModel):
     threshold: float
 
 
@@ -346,14 +346,14 @@ class PlanItemReset(BaseModel):
         return m
 
 
-class ItemAdditionalCurrencyTypedDict(TypedDict):
+class PlanItemAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class ItemAdditionalCurrency(BaseModel):
+class PlanItemAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -367,7 +367,7 @@ PlanPriceItemToTypedDict = TypeAliasType("PlanPriceItemToTypedDict", Union[float
 PlanPriceItemTo = TypeAliasType("PlanPriceItemTo", Union[float, str])
 
 
-class ItemTierAdditionalCurrencyTypedDict(TypedDict):
+class PlanItemTierAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: NotRequired[float]
@@ -376,7 +376,7 @@ class ItemTierAdditionalCurrencyTypedDict(TypedDict):
     r"""Flat amount for this tier in this currency, if the tier uses one."""
 
 
-class ItemTierAdditionalCurrency(BaseModel):
+class PlanItemTierAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -407,7 +407,7 @@ class PlanPriceItemTierTypedDict(TypedDict):
     to: PlanPriceItemToTypedDict
     amount: float
     flat_amount: NotRequired[float]
-    additional_currencies: NotRequired[List[ItemTierAdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[List[PlanItemTierAdditionalCurrencyTypedDict]]
 
 
 class PlanPriceItemTier(BaseModel):
@@ -417,7 +417,7 @@ class PlanPriceItemTier(BaseModel):
 
     flat_amount: Optional[float] = None
 
-    additional_currencies: Optional[List[ItemTierAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanItemTierAdditionalCurrency]] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -536,13 +536,13 @@ class PlanItemVolumeDiscountTier(BaseModel):
     percent_off: float
 
 
-class ItemVolumeDiscountTypedDict(TypedDict):
+class PlanItemVolumeDiscountTypedDict(TypedDict):
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
 
     tiers: List[PlanItemVolumeDiscountTierTypedDict]
 
 
-class ItemVolumeDiscount(BaseModel):
+class PlanItemVolumeDiscount(BaseModel):
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
 
     tiers: List[PlanItemVolumeDiscountTier]
@@ -559,7 +559,7 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
-    additional_currencies: NotRequired[List[ItemAdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[List[PlanItemAdditionalCurrencyTypedDict]]
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers' (tiered prices carry per-currency amounts on each tier)."""
     tiers: NotRequired[List[PlanPriceItemTierTypedDict]]
     r"""Tiered pricing configuration. Each tier's 'to' INCLUDES the included amount. Either 'tiers' or 'amount' is required."""
@@ -571,7 +571,7 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""Payment processors this item price is connected to. Omitted when unset."""
     group_by: NotRequired[str]
     r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
-    volume_discount: NotRequired[ItemVolumeDiscountTypedDict]
+    volume_discount: NotRequired[PlanItemVolumeDiscountTypedDict]
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
 
 
@@ -591,7 +591,7 @@ class PlanItemPrice(BaseModel):
     amount: Optional[float] = None
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
 
-    additional_currencies: Optional[List[ItemAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanItemAdditionalCurrency]] = None
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers' (tiered prices carry per-currency amounts on each tier)."""
 
     tiers: Optional[List[PlanPriceItemTier]] = None
@@ -609,7 +609,7 @@ class PlanItemPrice(BaseModel):
     group_by: Optional[str] = None
     r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
 
-    volume_discount: Optional[ItemVolumeDiscount] = None
+    volume_discount: Optional[PlanItemVolumeDiscount] = None
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds. Billed as one negative invoice line. Omitted when there is none."""
 
     @model_serializer(mode="wrap")
@@ -684,7 +684,7 @@ class PlanItemDisplay(BaseModel):
         return m
 
 
-ItemExpiryDurationType = Union[
+PlanItemExpiryDurationType = Union[
     Literal[
         "month",
         "forever",
@@ -699,7 +699,7 @@ class PlanItemRolloverTypedDict(TypedDict):
 
     max: Nullable[float]
     r"""Maximum rollover units. Null for unlimited rollover."""
-    expiry_duration_type: ItemExpiryDurationType
+    expiry_duration_type: PlanItemExpiryDurationType
     r"""When rolled over units expire."""
     max_percentage: NotRequired[Nullable[float]]
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
@@ -713,7 +713,7 @@ class PlanItemRollover(BaseModel):
     max: Nullable[float]
     r"""Maximum rollover units. Null for unlimited rollover."""
 
-    expiry_duration_type: ItemExpiryDurationType
+    expiry_duration_type: PlanItemExpiryDurationType
     r"""When rolled over units expire."""
 
     max_percentage: OptionalNullable[float] = UNSET
@@ -748,7 +748,7 @@ class PlanItemRollover(BaseModel):
         return m
 
 
-ItemDuration = Union[
+PlanItemDuration = Union[
     Literal[
         "day",
         "week",
@@ -759,13 +759,13 @@ ItemDuration = Union[
 ]
 
 
-class ItemExpiryTypedDict(TypedDict):
-    duration: ItemDuration
+class PlanItemExpiryTypedDict(TypedDict):
+    duration: PlanItemDuration
     length: float
 
 
-class ItemExpiry(BaseModel):
-    duration: ItemDuration
+class PlanItemExpiry(BaseModel):
+    duration: PlanItemDuration
 
     length: float
 
@@ -1044,7 +1044,7 @@ class PlanItemModelMarkups(BaseModel):
         return m
 
 
-class ItemMarkupsTypedDict(TypedDict):
+class PlanItemMarkupsTypedDict(TypedDict):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: NotRequired[float]
@@ -1055,7 +1055,7 @@ class ItemMarkupsTypedDict(TypedDict):
     r"""Per-model markup overrides for customers on this plan."""
 
 
-class ItemMarkups(BaseModel):
+class PlanItemMarkups(BaseModel):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: Optional[float] = None
@@ -1093,22 +1093,22 @@ class ItemMarkups(BaseModel):
         return m
 
 
-class ItemFeatureOverrideTypedDict(TypedDict):
+class PlanItemFeatureOverrideTypedDict(TypedDict):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: NotRequired[List[PlanItemCreditSchemaUnionTypedDict]]
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
-    markups: NotRequired[ItemMarkupsTypedDict]
+    markups: NotRequired[PlanItemMarkupsTypedDict]
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
 
-class ItemFeatureOverride(BaseModel):
+class PlanItemFeatureOverride(BaseModel):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: Optional[List[PlanItemCreditSchemaUnion]] = None
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
 
-    markups: Optional[ItemMarkups] = None
+    markups: Optional[PlanItemMarkups] = None
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     @model_serializer(mode="wrap")
@@ -1139,7 +1139,7 @@ class PlanItemTypedDict(TypedDict):
     r"""Reset configuration for consumable features. Null for non-consumable features like seats where usage persists across billing cycles."""
     price: Nullable[PlanItemPriceTypedDict]
     r"""Pricing configuration for usage beyond included units. Null if feature is entirely free."""
-    threshold_billing: NotRequired[Nullable[ItemThresholdBillingTypedDict]]
+    threshold_billing: NotRequired[Nullable[PlanItemThresholdBillingTypedDict]]
     r"""Bills this many feature units when outstanding overage reaches it."""
     feature: NotRequired[PlanFeatureTypedDict]
     r"""The full feature object if expanded."""
@@ -1149,9 +1149,9 @@ class PlanItemTypedDict(TypedDict):
     r"""Display text for showing this item in pricing pages."""
     rollover: NotRequired[PlanItemRolloverTypedDict]
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
-    expiry: NotRequired[Nullable[ItemExpiryTypedDict]]
+    expiry: NotRequired[Nullable[PlanItemExpiryTypedDict]]
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
-    feature_override: NotRequired[ItemFeatureOverrideTypedDict]
+    feature_override: NotRequired[PlanItemFeatureOverrideTypedDict]
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
 
@@ -1171,7 +1171,7 @@ class PlanItem(BaseModel):
     price: Nullable[PlanItemPrice]
     r"""Pricing configuration for usage beyond included units. Null if feature is entirely free."""
 
-    threshold_billing: OptionalNullable[ItemThresholdBilling] = UNSET
+    threshold_billing: OptionalNullable[PlanItemThresholdBilling] = UNSET
     r"""Bills this many feature units when outstanding overage reaches it."""
 
     feature: Optional[PlanFeature] = None
@@ -1186,10 +1186,10 @@ class PlanItem(BaseModel):
     rollover: Optional[PlanItemRollover] = None
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    expiry: OptionalNullable[ItemExpiry] = UNSET
+    expiry: OptionalNullable[PlanItemExpiry] = UNSET
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    feature_override: Optional[ItemFeatureOverride] = None
+    feature_override: Optional[PlanItemFeatureOverride] = None
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     @model_serializer(mode="wrap")
@@ -1259,12 +1259,12 @@ class PlanStripe(BaseModel):
         return m
 
 
-class FeatureQuantityTypedDict(TypedDict):
+class PlanFeatureQuantityTypedDict(TypedDict):
     feature_id: str
     quantity: NotRequired[float]
 
 
-class FeatureQuantity(BaseModel):
+class PlanFeatureQuantity(BaseModel):
     feature_id: str
 
     quantity: Optional[float] = None
@@ -1289,7 +1289,7 @@ class FeatureQuantity(BaseModel):
 class ProductTypedDict(TypedDict):
     product_id: str
     r"""RevenueCat product ID that grants this plan when purchased."""
-    feature_quantities: NotRequired[List[FeatureQuantityTypedDict]]
+    feature_quantities: NotRequired[List[PlanFeatureQuantityTypedDict]]
     r"""Prepaid quantities granted when this specific RevenueCat product is purchased, in feature units."""
 
 
@@ -1297,7 +1297,7 @@ class Product(BaseModel):
     product_id: str
     r"""RevenueCat product ID that grants this plan when purchased."""
 
-    feature_quantities: Optional[List[FeatureQuantity]] = None
+    feature_quantities: Optional[List[PlanFeatureQuantity]] = None
     r"""Prepaid quantities granted when this specific RevenueCat product is purchased, in feature units."""
 
     @model_serializer(mode="wrap")
@@ -2022,14 +2022,14 @@ PlanPriceVariantDetailsInterval = Union[
 r"""Billing interval (e.g. 'month', 'year')."""
 
 
-class VariantDetailsAdditionalCurrencyTypedDict(TypedDict):
+class PlanVariantDetailsAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class VariantDetailsAdditionalCurrency(BaseModel):
+class PlanVariantDetailsAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -2037,7 +2037,7 @@ class VariantDetailsAdditionalCurrency(BaseModel):
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class BasePriceTypedDict(TypedDict):
+class PlanBasePriceTypedDict(TypedDict):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -2046,11 +2046,13 @@ class BasePriceTypedDict(TypedDict):
     r"""Billing interval (e.g. 'month', 'year')."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
-    additional_currencies: NotRequired[List[VariantDetailsAdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[
+        List[PlanVariantDetailsAdditionalCurrencyTypedDict]
+    ]
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
 
-class BasePrice(BaseModel):
+class PlanBasePrice(BaseModel):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -2062,7 +2064,7 @@ class BasePrice(BaseModel):
     interval_count: Optional[float] = 1
     r"""Number of intervals per billing cycle. Defaults to 1."""
 
-    additional_currencies: Optional[List[VariantDetailsAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanVariantDetailsAdditionalCurrency]] = None
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
     @model_serializer(mode="wrap")
@@ -2082,11 +2084,11 @@ class BasePrice(BaseModel):
         return m
 
 
-class VariantDetailsThresholdBillingTypedDict(TypedDict):
+class PlanVariantDetailsThresholdBillingTypedDict(TypedDict):
     threshold: float
 
 
-class VariantDetailsThresholdBilling(BaseModel):
+class PlanVariantDetailsThresholdBilling(BaseModel):
     threshold: float
 
 
@@ -2142,14 +2144,14 @@ class PlanVariantDetailsReset(BaseModel):
         return m
 
 
-class AddItemAdditionalCurrencyTypedDict(TypedDict):
+class PlanAddItemAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class AddItemAdditionalCurrency(BaseModel):
+class PlanAddItemAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -2167,7 +2169,7 @@ PlanVariantDetailsPriceTo1 = TypeAliasType(
 )
 
 
-class VariantDetailsTierAdditionalCurrencyTypedDict(TypedDict):
+class PlanVariantDetailsTierAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: NotRequired[float]
@@ -2176,7 +2178,7 @@ class VariantDetailsTierAdditionalCurrencyTypedDict(TypedDict):
     r"""Flat amount for this tier in this currency, if the tier uses one."""
 
 
-class VariantDetailsTierAdditionalCurrency(BaseModel):
+class PlanVariantDetailsTierAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -2208,7 +2210,7 @@ class PlanVariantDetailsPriceTier1TypedDict(TypedDict):
     amount: float
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[
-        List[VariantDetailsTierAdditionalCurrencyTypedDict]
+        List[PlanVariantDetailsTierAdditionalCurrencyTypedDict]
     ]
 
 
@@ -2219,7 +2221,9 @@ class PlanVariantDetailsPriceTier1(BaseModel):
 
     flat_amount: Optional[float] = None
 
-    additional_currencies: Optional[List[VariantDetailsTierAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanVariantDetailsTierAdditionalCurrency]] = (
+        None
+    )
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -2293,11 +2297,11 @@ class PlanVolumeDiscountVariantDetailsTier(BaseModel):
     percent_off: float
 
 
-class VariantDetailsVolumeDiscountTypedDict(TypedDict):
+class PlanVariantDetailsVolumeDiscountTypedDict(TypedDict):
     tiers: List[PlanVolumeDiscountVariantDetailsTierTypedDict]
 
 
-class VariantDetailsVolumeDiscount(BaseModel):
+class PlanVariantDetailsVolumeDiscount(BaseModel):
     tiers: List[PlanVolumeDiscountVariantDetailsTier]
 
 
@@ -2310,7 +2314,7 @@ class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
-    additional_currencies: NotRequired[List[AddItemAdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[List[PlanAddItemAdditionalCurrencyTypedDict]]
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
     tiers: NotRequired[List[PlanVariantDetailsPriceTier1TypedDict]]
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
@@ -2324,7 +2328,7 @@ class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
-    volume_discount: NotRequired[Nullable[VariantDetailsVolumeDiscountTypedDict]]
+    volume_discount: NotRequired[Nullable[PlanVariantDetailsVolumeDiscountTypedDict]]
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
@@ -2340,7 +2344,7 @@ class PlanVariantDetailsPrice(BaseModel):
     amount: Optional[float] = None
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
 
-    additional_currencies: Optional[List[AddItemAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanAddItemAdditionalCurrency]] = None
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
 
     tiers: Optional[List[PlanVariantDetailsPriceTier1]] = None
@@ -2361,7 +2365,7 @@ class PlanVariantDetailsPrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[VariantDetailsVolumeDiscount] = UNSET
+    volume_discount: OptionalNullable[PlanVariantDetailsVolumeDiscount] = UNSET
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
     @model_serializer(mode="wrap")
@@ -2402,7 +2406,7 @@ class PlanVariantDetailsPrice(BaseModel):
         return m
 
 
-OnIncrease = Union[
+PlanOnIncrease = Union[
     Literal[
         "bill_immediately",
         "prorate_immediately",
@@ -2414,7 +2418,7 @@ OnIncrease = Union[
 r"""Billing behavior when quantity increases mid-cycle."""
 
 
-OnDecrease = Union[
+PlanOnDecrease = Union[
     Literal[
         "prorate",
         "prorate_immediately",
@@ -2427,26 +2431,26 @@ OnDecrease = Union[
 r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class ProrationTypedDict(TypedDict):
+class PlanProrationTypedDict(TypedDict):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: OnIncrease
+    on_increase: PlanOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
-    on_decrease: OnDecrease
+    on_decrease: PlanOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class Proration(BaseModel):
+class PlanProration(BaseModel):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: OnIncrease
+    on_increase: PlanOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
 
-    on_decrease: OnDecrease
+    on_decrease: PlanOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-VariantDetailsExpiryDurationType = Union[
+PlanVariantDetailsExpiryDurationType = Union[
     Literal[
         "month",
         "forever",
@@ -2459,7 +2463,7 @@ r"""When rolled over units expire."""
 class PlanVariantDetailsRolloverTypedDict(TypedDict):
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry_duration_type: VariantDetailsExpiryDurationType
+    expiry_duration_type: PlanVariantDetailsExpiryDurationType
     r"""When rolled over units expire."""
     max: NotRequired[float]
     r"""Max rollover units. Omit for unlimited rollover."""
@@ -2472,7 +2476,7 @@ class PlanVariantDetailsRolloverTypedDict(TypedDict):
 class PlanVariantDetailsRollover(BaseModel):
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry_duration_type: VariantDetailsExpiryDurationType
+    expiry_duration_type: PlanVariantDetailsExpiryDurationType
     r"""When rolled over units expire."""
 
     max: Optional[float] = None
@@ -2501,7 +2505,7 @@ class PlanVariantDetailsRollover(BaseModel):
         return m
 
 
-VariantDetailsDuration = Union[
+PlanVariantDetailsDuration = Union[
     Literal[
         "day",
         "week",
@@ -2512,17 +2516,17 @@ VariantDetailsDuration = Union[
 ]
 
 
-class VariantDetailsExpiryTypedDict(TypedDict):
+class PlanVariantDetailsExpiryTypedDict(TypedDict):
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    duration: VariantDetailsDuration
+    duration: PlanVariantDetailsDuration
     length: float
 
 
-class VariantDetailsExpiry(BaseModel):
+class PlanVariantDetailsExpiry(BaseModel):
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    duration: VariantDetailsDuration
+    duration: PlanVariantDetailsDuration
 
     length: float
 
@@ -2802,7 +2806,7 @@ class PlanVariantDetailsModelMarkups(BaseModel):
         return m
 
 
-class VariantDetailsMarkupsTypedDict(TypedDict):
+class PlanVariantDetailsMarkupsTypedDict(TypedDict):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: NotRequired[float]
@@ -2817,7 +2821,7 @@ class VariantDetailsMarkupsTypedDict(TypedDict):
     r"""Per-model markup overrides for customers on this plan."""
 
 
-class VariantDetailsMarkups(BaseModel):
+class PlanVariantDetailsMarkups(BaseModel):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: Optional[float] = None
@@ -2857,22 +2861,22 @@ class VariantDetailsMarkups(BaseModel):
         return m
 
 
-class VariantDetailsFeatureOverrideTypedDict(TypedDict):
+class PlanVariantDetailsFeatureOverrideTypedDict(TypedDict):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: NotRequired[List[PlanVariantDetailsCreditSchemaUnionTypedDict]]
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
-    markups: NotRequired[VariantDetailsMarkupsTypedDict]
+    markups: NotRequired[PlanVariantDetailsMarkupsTypedDict]
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
 
-class VariantDetailsFeatureOverride(BaseModel):
+class PlanVariantDetailsFeatureOverride(BaseModel):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: Optional[List[PlanVariantDetailsCreditSchemaUnion]] = None
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
 
-    markups: Optional[VariantDetailsMarkups] = None
+    markups: Optional[PlanVariantDetailsMarkups] = None
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     @model_serializer(mode="wrap")
@@ -2897,7 +2901,9 @@ class PlanPlanItemTypedDict(TypedDict):
 
     feature_id: str
     r"""The ID of the feature to configure."""
-    threshold_billing: NotRequired[Nullable[VariantDetailsThresholdBillingTypedDict]]
+    threshold_billing: NotRequired[
+        Nullable[PlanVariantDetailsThresholdBillingTypedDict]
+    ]
     r"""Bills this many feature units when outstanding overage reaches it."""
     included: NotRequired[float]
     r"""Number of free units included. Balance resets to this each interval for consumable features."""
@@ -2909,13 +2915,13 @@ class PlanPlanItemTypedDict(TypedDict):
     r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
     price: NotRequired[PlanVariantDetailsPriceTypedDict]
     r"""Pricing for usage beyond included units. Omit for free features."""
-    proration: NotRequired[ProrationTypedDict]
+    proration: NotRequired[PlanProrationTypedDict]
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
     rollover: NotRequired[PlanVariantDetailsRolloverTypedDict]
     r"""Rollover config for unused units. If set, unused included units carry over."""
-    expiry: NotRequired[VariantDetailsExpiryTypedDict]
+    expiry: NotRequired[PlanVariantDetailsExpiryTypedDict]
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
-    feature_override: NotRequired[VariantDetailsFeatureOverrideTypedDict]
+    feature_override: NotRequired[PlanVariantDetailsFeatureOverrideTypedDict]
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
 
@@ -2925,7 +2931,7 @@ class PlanPlanItem(BaseModel):
     feature_id: str
     r"""The ID of the feature to configure."""
 
-    threshold_billing: OptionalNullable[VariantDetailsThresholdBilling] = UNSET
+    threshold_billing: OptionalNullable[PlanVariantDetailsThresholdBilling] = UNSET
     r"""Bills this many feature units when outstanding overage reaches it."""
 
     included: Optional[float] = None
@@ -2943,16 +2949,16 @@ class PlanPlanItem(BaseModel):
     price: Optional[PlanVariantDetailsPrice] = None
     r"""Pricing for usage beyond included units. Omit for free features."""
 
-    proration: Optional[Proration] = None
+    proration: Optional[PlanProration] = None
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
     rollover: Optional[PlanVariantDetailsRollover] = None
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry: Optional[VariantDetailsExpiry] = None
+    expiry: Optional[PlanVariantDetailsExpiry] = None
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    feature_override: Optional[VariantDetailsFeatureOverride] = None
+    feature_override: Optional[PlanVariantDetailsFeatureOverride] = None
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     @model_serializer(mode="wrap")
@@ -3046,7 +3052,7 @@ PlanIntervalUnion = TypeAliasType(
 r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
 
 
-class PlanItemFilterTypedDict(TypedDict):
+class PlanPlanItemFilterTypedDict(TypedDict):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: NotRequired[str]
@@ -3061,7 +3067,7 @@ class PlanItemFilterTypedDict(TypedDict):
     r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
 
 
-class PlanItemFilter(BaseModel):
+class PlanPlanItemFilter(BaseModel):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: Optional[str] = None
@@ -3641,14 +3647,14 @@ PlanPriceUpsertLicenseInterval = Union[
 r"""Billing interval (e.g. 'month', 'year')."""
 
 
-class UpsertLicenseAdditionalCurrencyTypedDict(TypedDict):
+class PlanUpsertLicenseAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class UpsertLicenseAdditionalCurrency(BaseModel):
+class PlanUpsertLicenseAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -3656,7 +3662,7 @@ class UpsertLicenseAdditionalCurrency(BaseModel):
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class UpsertLicenseBasePriceTypedDict(TypedDict):
+class PlanUpsertLicenseBasePriceTypedDict(TypedDict):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -3665,11 +3671,13 @@ class UpsertLicenseBasePriceTypedDict(TypedDict):
     r"""Billing interval (e.g. 'month', 'year')."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
-    additional_currencies: NotRequired[List[UpsertLicenseAdditionalCurrencyTypedDict]]
+    additional_currencies: NotRequired[
+        List[PlanUpsertLicenseAdditionalCurrencyTypedDict]
+    ]
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
 
-class UpsertLicenseBasePrice(BaseModel):
+class PlanUpsertLicenseBasePrice(BaseModel):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -3681,7 +3689,7 @@ class UpsertLicenseBasePrice(BaseModel):
     interval_count: Optional[float] = 1
     r"""Number of intervals per billing cycle. Defaults to 1."""
 
-    additional_currencies: Optional[List[UpsertLicenseAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanUpsertLicenseAdditionalCurrency]] = None
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
     @model_serializer(mode="wrap")
@@ -3701,11 +3709,11 @@ class UpsertLicenseBasePrice(BaseModel):
         return m
 
 
-class UpsertLicenseThresholdBillingTypedDict(TypedDict):
+class PlanUpsertLicenseThresholdBillingTypedDict(TypedDict):
     threshold: float
 
 
-class UpsertLicenseThresholdBilling(BaseModel):
+class PlanUpsertLicenseThresholdBilling(BaseModel):
     threshold: float
 
 
@@ -3761,14 +3769,14 @@ class PlanUpsertLicenseReset(BaseModel):
         return m
 
 
-class UpsertLicenseAddItemAdditionalCurrencyTypedDict(TypedDict):
+class PlanUpsertLicenseAddItemAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: float
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class UpsertLicenseAddItemAdditionalCurrency(BaseModel):
+class PlanUpsertLicenseAddItemAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -3784,7 +3792,7 @@ PlanUpsertLicensePriceToTypedDict = TypeAliasType(
 PlanUpsertLicensePriceTo = TypeAliasType("PlanUpsertLicensePriceTo", Union[float, str])
 
 
-class UpsertLicenseTierAdditionalCurrencyTypedDict(TypedDict):
+class PlanUpsertLicenseTierAdditionalCurrencyTypedDict(TypedDict):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
     amount: NotRequired[float]
@@ -3793,7 +3801,7 @@ class UpsertLicenseTierAdditionalCurrencyTypedDict(TypedDict):
     r"""Flat amount for this tier in this currency, if the tier uses one."""
 
 
-class UpsertLicenseTierAdditionalCurrency(BaseModel):
+class PlanUpsertLicenseTierAdditionalCurrency(BaseModel):
     currency: str
     r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
 
@@ -3825,7 +3833,7 @@ class PlanUpsertLicensePriceTierTypedDict(TypedDict):
     amount: float
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[
-        List[UpsertLicenseTierAdditionalCurrencyTypedDict]
+        List[PlanUpsertLicenseTierAdditionalCurrencyTypedDict]
     ]
 
 
@@ -3836,7 +3844,9 @@ class PlanUpsertLicensePriceTier(BaseModel):
 
     flat_amount: Optional[float] = None
 
-    additional_currencies: Optional[List[UpsertLicenseTierAdditionalCurrency]] = None
+    additional_currencies: Optional[List[PlanUpsertLicenseTierAdditionalCurrency]] = (
+        None
+    )
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -3910,11 +3920,11 @@ class PlanVolumeDiscountUpsertLicenseTier(BaseModel):
     percent_off: float
 
 
-class UpsertLicenseVolumeDiscountTypedDict(TypedDict):
+class PlanUpsertLicenseVolumeDiscountTypedDict(TypedDict):
     tiers: List[PlanVolumeDiscountUpsertLicenseTierTypedDict]
 
 
-class UpsertLicenseVolumeDiscount(BaseModel):
+class PlanUpsertLicenseVolumeDiscount(BaseModel):
     tiers: List[PlanVolumeDiscountUpsertLicenseTier]
 
 
@@ -3928,7 +3938,7 @@ class PlanUpsertLicensePriceTypedDict(TypedDict):
     amount: NotRequired[float]
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
     additional_currencies: NotRequired[
-        List[UpsertLicenseAddItemAdditionalCurrencyTypedDict]
+        List[PlanUpsertLicenseAddItemAdditionalCurrencyTypedDict]
     ]
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
     tiers: NotRequired[List[PlanUpsertLicensePriceTierTypedDict]]
@@ -3943,7 +3953,7 @@ class PlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
-    volume_discount: NotRequired[Nullable[UpsertLicenseVolumeDiscountTypedDict]]
+    volume_discount: NotRequired[Nullable[PlanUpsertLicenseVolumeDiscountTypedDict]]
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
 
@@ -3959,7 +3969,9 @@ class PlanUpsertLicensePrice(BaseModel):
     amount: Optional[float] = None
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
 
-    additional_currencies: Optional[List[UpsertLicenseAddItemAdditionalCurrency]] = None
+    additional_currencies: Optional[
+        List[PlanUpsertLicenseAddItemAdditionalCurrency]
+    ] = None
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
 
     tiers: Optional[List[PlanUpsertLicensePriceTier]] = None
@@ -3980,7 +3992,7 @@ class PlanUpsertLicensePrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[UpsertLicenseVolumeDiscount] = UNSET
+    volume_discount: OptionalNullable[PlanUpsertLicenseVolumeDiscount] = UNSET
     r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
 
     @model_serializer(mode="wrap")
@@ -4021,7 +4033,7 @@ class PlanUpsertLicensePrice(BaseModel):
         return m
 
 
-UpsertLicenseOnIncrease = Union[
+PlanUpsertLicenseOnIncrease = Union[
     Literal[
         "bill_immediately",
         "prorate_immediately",
@@ -4033,7 +4045,7 @@ UpsertLicenseOnIncrease = Union[
 r"""Billing behavior when quantity increases mid-cycle."""
 
 
-UpsertLicenseOnDecrease = Union[
+PlanUpsertLicenseOnDecrease = Union[
     Literal[
         "prorate",
         "prorate_immediately",
@@ -4046,26 +4058,26 @@ UpsertLicenseOnDecrease = Union[
 r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class UpsertLicenseProrationTypedDict(TypedDict):
+class PlanUpsertLicenseProrationTypedDict(TypedDict):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: UpsertLicenseOnIncrease
+    on_increase: PlanUpsertLicenseOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
-    on_decrease: UpsertLicenseOnDecrease
+    on_decrease: PlanUpsertLicenseOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class UpsertLicenseProration(BaseModel):
+class PlanUpsertLicenseProration(BaseModel):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: UpsertLicenseOnIncrease
+    on_increase: PlanUpsertLicenseOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
 
-    on_decrease: UpsertLicenseOnDecrease
+    on_decrease: PlanUpsertLicenseOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-UpsertLicenseExpiryDurationType = Union[
+PlanUpsertLicenseExpiryDurationType = Union[
     Literal[
         "month",
         "forever",
@@ -4078,7 +4090,7 @@ r"""When rolled over units expire."""
 class PlanUpsertLicenseRolloverTypedDict(TypedDict):
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry_duration_type: UpsertLicenseExpiryDurationType
+    expiry_duration_type: PlanUpsertLicenseExpiryDurationType
     r"""When rolled over units expire."""
     max: NotRequired[float]
     r"""Max rollover units. Omit for unlimited rollover."""
@@ -4091,7 +4103,7 @@ class PlanUpsertLicenseRolloverTypedDict(TypedDict):
 class PlanUpsertLicenseRollover(BaseModel):
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry_duration_type: UpsertLicenseExpiryDurationType
+    expiry_duration_type: PlanUpsertLicenseExpiryDurationType
     r"""When rolled over units expire."""
 
     max: Optional[float] = None
@@ -4120,7 +4132,7 @@ class PlanUpsertLicenseRollover(BaseModel):
         return m
 
 
-UpsertLicenseDuration = Union[
+PlanUpsertLicenseDuration = Union[
     Literal[
         "day",
         "week",
@@ -4131,17 +4143,17 @@ UpsertLicenseDuration = Union[
 ]
 
 
-class UpsertLicenseExpiryTypedDict(TypedDict):
+class PlanUpsertLicenseExpiryTypedDict(TypedDict):
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    duration: UpsertLicenseDuration
+    duration: PlanUpsertLicenseDuration
     length: float
 
 
-class UpsertLicenseExpiry(BaseModel):
+class PlanUpsertLicenseExpiry(BaseModel):
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    duration: UpsertLicenseDuration
+    duration: PlanUpsertLicenseDuration
 
     length: float
 
@@ -4421,7 +4433,7 @@ class PlanUpsertLicenseModelMarkups(BaseModel):
         return m
 
 
-class UpsertLicenseMarkupsTypedDict(TypedDict):
+class PlanUpsertLicenseMarkupsTypedDict(TypedDict):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: NotRequired[float]
@@ -4436,7 +4448,7 @@ class UpsertLicenseMarkupsTypedDict(TypedDict):
     r"""Per-model markup overrides for customers on this plan."""
 
 
-class UpsertLicenseMarkups(BaseModel):
+class PlanUpsertLicenseMarkups(BaseModel):
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     default_markup: Optional[float] = None
@@ -4476,22 +4488,22 @@ class UpsertLicenseMarkups(BaseModel):
         return m
 
 
-class UpsertLicenseFeatureOverrideTypedDict(TypedDict):
+class PlanUpsertLicenseFeatureOverrideTypedDict(TypedDict):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: NotRequired[List[PlanUpsertLicenseCreditSchemaUnionTypedDict]]
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
-    markups: NotRequired[UpsertLicenseMarkupsTypedDict]
+    markups: NotRequired[PlanUpsertLicenseMarkupsTypedDict]
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
 
-class UpsertLicenseFeatureOverride(BaseModel):
+class PlanUpsertLicenseFeatureOverride(BaseModel):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     credit_schema: Optional[List[PlanUpsertLicenseCreditSchemaUnion]] = None
     r"""For credit system features: merges into the feature's credit_schema by metered_feature_id for customers on this plan. A row with a rate overrides or adds that feature, a row with `excluded: true` removes it, and unlisted features keep the credit system's rate."""
 
-    markups: Optional[UpsertLicenseMarkups] = None
+    markups: Optional[PlanUpsertLicenseMarkups] = None
     r"""For AI credit system features: replaces the feature's markup chain entirely for customers on this plan. An unset level means no markup at that level rather than inheriting the feature's."""
 
     @model_serializer(mode="wrap")
@@ -4511,12 +4523,12 @@ class UpsertLicenseFeatureOverride(BaseModel):
         return m
 
 
-class UpsertLicensePlanItemTypedDict(TypedDict):
+class PlanUpsertLicensePlanItemTypedDict(TypedDict):
     r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
 
     feature_id: str
     r"""The ID of the feature to configure."""
-    threshold_billing: NotRequired[Nullable[UpsertLicenseThresholdBillingTypedDict]]
+    threshold_billing: NotRequired[Nullable[PlanUpsertLicenseThresholdBillingTypedDict]]
     r"""Bills this many feature units when outstanding overage reaches it."""
     included: NotRequired[float]
     r"""Number of free units included. Balance resets to this each interval for consumable features."""
@@ -4528,23 +4540,23 @@ class UpsertLicensePlanItemTypedDict(TypedDict):
     r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
     price: NotRequired[PlanUpsertLicensePriceTypedDict]
     r"""Pricing for usage beyond included units. Omit for free features."""
-    proration: NotRequired[UpsertLicenseProrationTypedDict]
+    proration: NotRequired[PlanUpsertLicenseProrationTypedDict]
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
     rollover: NotRequired[PlanUpsertLicenseRolloverTypedDict]
     r"""Rollover config for unused units. If set, unused included units carry over."""
-    expiry: NotRequired[UpsertLicenseExpiryTypedDict]
+    expiry: NotRequired[PlanUpsertLicenseExpiryTypedDict]
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
-    feature_override: NotRequired[UpsertLicenseFeatureOverrideTypedDict]
+    feature_override: NotRequired[PlanUpsertLicenseFeatureOverrideTypedDict]
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
 
-class UpsertLicensePlanItem(BaseModel):
+class PlanUpsertLicensePlanItem(BaseModel):
     r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
 
     feature_id: str
     r"""The ID of the feature to configure."""
 
-    threshold_billing: OptionalNullable[UpsertLicenseThresholdBilling] = UNSET
+    threshold_billing: OptionalNullable[PlanUpsertLicenseThresholdBilling] = UNSET
     r"""Bills this many feature units when outstanding overage reaches it."""
 
     included: Optional[float] = None
@@ -4562,16 +4574,16 @@ class UpsertLicensePlanItem(BaseModel):
     price: Optional[PlanUpsertLicensePrice] = None
     r"""Pricing for usage beyond included units. Omit for free features."""
 
-    proration: Optional[UpsertLicenseProration] = None
+    proration: Optional[PlanUpsertLicenseProration] = None
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
     rollover: Optional[PlanUpsertLicenseRollover] = None
     r"""Rollover config for unused units. If set, unused included units carry over."""
 
-    expiry: Optional[UpsertLicenseExpiry] = None
+    expiry: Optional[PlanUpsertLicenseExpiry] = None
     r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
 
-    feature_override: Optional[UpsertLicenseFeatureOverride] = None
+    feature_override: Optional[PlanUpsertLicenseFeatureOverride] = None
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
     @model_serializer(mode="wrap")
@@ -4672,7 +4684,7 @@ PlanUpsertLicenseIntervalUnion = TypeAliasType(
 r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
 
 
-class UpsertLicensePlanItemFilterTypedDict(TypedDict):
+class PlanUpsertLicensePlanItemFilterTypedDict(TypedDict):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: NotRequired[str]
@@ -4687,7 +4699,7 @@ class UpsertLicensePlanItemFilterTypedDict(TypedDict):
     r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
 
 
-class UpsertLicensePlanItemFilter(BaseModel):
+class PlanUpsertLicensePlanItemFilter(BaseModel):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: Optional[str] = None
@@ -4724,18 +4736,18 @@ class UpsertLicensePlanItemFilter(BaseModel):
         return m
 
 
-class UpsertLicenseCustomizeTypedDict(TypedDict):
-    price: NotRequired[Nullable[UpsertLicenseBasePriceTypedDict]]
-    add_items: NotRequired[List[UpsertLicensePlanItemTypedDict]]
-    remove_items: NotRequired[List[UpsertLicensePlanItemFilterTypedDict]]
+class PlanUpsertLicenseCustomizeTypedDict(TypedDict):
+    price: NotRequired[Nullable[PlanUpsertLicenseBasePriceTypedDict]]
+    add_items: NotRequired[List[PlanUpsertLicensePlanItemTypedDict]]
+    remove_items: NotRequired[List[PlanUpsertLicensePlanItemFilterTypedDict]]
 
 
-class UpsertLicenseCustomize(BaseModel):
-    price: OptionalNullable[UpsertLicenseBasePrice] = UNSET
+class PlanUpsertLicenseCustomize(BaseModel):
+    price: OptionalNullable[PlanUpsertLicenseBasePrice] = UNSET
 
-    add_items: Optional[List[UpsertLicensePlanItem]] = None
+    add_items: Optional[List[PlanUpsertLicensePlanItem]] = None
 
-    remove_items: Optional[List[UpsertLicensePlanItemFilter]] = None
+    remove_items: Optional[List[PlanUpsertLicensePlanItemFilter]] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -4763,16 +4775,16 @@ class UpsertLicenseCustomize(BaseModel):
         return m
 
 
-class UpsertLicenseTypedDict(TypedDict):
+class PlanUpsertLicenseTypedDict(TypedDict):
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
     prepaid_only: NotRequired[bool]
-    customize: NotRequired[Nullable[UpsertLicenseCustomizeTypedDict]]
+    customize: NotRequired[Nullable[PlanUpsertLicenseCustomizeTypedDict]]
     metadata: NotRequired[Dict[str, Any]]
 
 
-class UpsertLicense(BaseModel):
+class PlanUpsertLicense(BaseModel):
     license_plan_id: str
 
     version_slug: Optional[str] = None
@@ -4781,7 +4793,7 @@ class UpsertLicense(BaseModel):
 
     prepaid_only: Optional[bool] = None
 
-    customize: OptionalNullable[UpsertLicenseCustomize] = UNSET
+    customize: OptionalNullable[PlanUpsertLicenseCustomize] = UNSET
 
     metadata: Optional[Dict[str, Any]] = None
 
@@ -4821,35 +4833,35 @@ class RemoveLicense(BaseModel):
     license_plan_id: str
 
 
-class Customize1TypedDict(TypedDict):
+class PlanCustomizeTypedDict(TypedDict):
     r"""The customization that transforms the base plan into this variant."""
 
-    price: NotRequired[Nullable[BasePriceTypedDict]]
+    price: NotRequired[Nullable[PlanBasePriceTypedDict]]
     r"""Override the base price of the plan. Pass null to remove the base price."""
     add_items: NotRequired[List[PlanPlanItemTypedDict]]
     r"""Items to add to the plan."""
-    remove_items: NotRequired[List[PlanItemFilterTypedDict]]
+    remove_items: NotRequired[List[PlanPlanItemFilterTypedDict]]
     r"""Filters selecting items to remove from the plan."""
     free_trial: NotRequired[Nullable[FreeTrialParamsTypedDict]]
     r"""Override the plan's default free trial. Pass an object to set a custom trial, or null to remove the trial entirely."""
     billing_controls: NotRequired[PlanVariantDetailsBillingControls1TypedDict]
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
-    upsert_licenses: NotRequired[List[UpsertLicenseTypedDict]]
+    upsert_licenses: NotRequired[List[PlanUpsertLicenseTypedDict]]
     r"""License links to add or override for this customer, keyed by license_plan_id. Omitted fields inherit the plan catalog link (included defaults to 1 when the license is not in the catalog). A bare entry restores the license to pure catalog inheritance."""
     remove_licenses: NotRequired[List[RemoveLicenseTypedDict]]
     r"""License links to drop, keyed by license_plan_id. Parallel to remove_items."""
 
 
-class Customize1(BaseModel):
+class PlanCustomize(BaseModel):
     r"""The customization that transforms the base plan into this variant."""
 
-    price: OptionalNullable[BasePrice] = UNSET
+    price: OptionalNullable[PlanBasePrice] = UNSET
     r"""Override the base price of the plan. Pass null to remove the base price."""
 
     add_items: Optional[List[PlanPlanItem]] = None
     r"""Items to add to the plan."""
 
-    remove_items: Optional[List[PlanItemFilter]] = None
+    remove_items: Optional[List[PlanPlanItemFilter]] = None
     r"""Filters selecting items to remove from the plan."""
 
     free_trial: OptionalNullable[FreeTrialParams] = UNSET
@@ -4858,7 +4870,7 @@ class Customize1(BaseModel):
     billing_controls: Optional[PlanVariantDetailsBillingControls1] = None
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
 
-    upsert_licenses: Optional[List[UpsertLicense]] = None
+    upsert_licenses: Optional[List[PlanUpsertLicense]] = None
     r"""License links to add or override for this customer, keyed by license_plan_id. Omitted fields inherit the plan catalog link (included defaults to 1 when the license is not in the catalog). A bare entry restores the license to pure catalog inheritance."""
 
     remove_licenses: Optional[List[RemoveLicense]] = None
@@ -4905,7 +4917,7 @@ class VariantDetailsTypedDict(TypedDict):
 
     base_plan_id: str
     r"""The ID of the base plan this variant was derived from."""
-    customize: NotRequired[Customize1TypedDict]
+    customize: NotRequired[PlanCustomizeTypedDict]
     r"""The customization that transforms the base plan into this variant."""
 
 
@@ -4915,7 +4927,7 @@ class VariantDetails(BaseModel):
     base_plan_id: str
     r"""The ID of the base plan this variant was derived from."""
 
-    customize: Optional[Customize1] = None
+    customize: Optional[PlanCustomize] = None
     r"""The customization that transforms the base plan into this variant."""
 
     @model_serializer(mode="wrap")

@@ -300,16 +300,18 @@ class TextFSMValue(object):
       self.name = value_line[1]
       self.regex = ' '.join(value_line[2:])
 
-    if len(self.name) > self.max_name_len:
+    if len(self.name) > self.max_name_len or '\\' in self.name:
       raise TextFSMTemplateError(
           "Invalid Value name '%s' or name too long." % self.name
       )
 
+    # An odd number of backslashes before the final ')' means it is escaped.
+    backslashes = len(self.regex[:-1]) - len(self.regex[:-1].rstrip('\\'))
     if (
         not self.regex
         or self.regex[0] != '('
         or self.regex[-1] != ')'
-        or self.regex[-2] == '\\'
+        or backslashes % 2
     ):
       raise TextFSMTemplateError(
           "Value '%s' must be contained within a '()' pair." % self.regex
@@ -319,7 +321,7 @@ class TextFSMValue(object):
     except re.error as exc:
       raise TextFSMTemplateError(str(exc)) from exc
 
-    self.template = re.sub(r'^\(', '(?P<%s>' % self.name, self.regex)
+    self.template = '(?P<%s>%s' % (self.name, self.regex[1:])
 
     # Compile and store the regex object only on List-type values for use in
     # nested matching
@@ -960,8 +962,10 @@ class TextFSM(object):
     for rule in self._cur_state:
       matched = self._CheckRule(rule, line)
       if matched:
-        for value in matched.groupdict():
-          self._AssignVar(matched, value)
+        for name, text in matched.groupdict().items():
+          if text is None:
+            continue  # Group not part of the matched branch.
+          self._AssignVar(matched, name)
 
         if self._Operations(rule, line):
           # Not a Continue so check for state transition.
@@ -990,6 +994,8 @@ class TextFSM(object):
     """Assigns variable into current record from a matched rule.
 
     If a record entry is a list then append, otherwise values are replaced.
+
+    Groups that did not participate in the match leave the value unchanged.
 
     Args:
       matched: (regexp.match) Named group for each matched value.
@@ -1085,6 +1091,8 @@ def main(argv=None):
   if argv is None:
     argv = sys.argv
 
+  help_msg = '%s [--help] template [input_file [output_file]]\n' % argv[0]
+
   try:
     opts, args = getopt.getopt(argv[1:], 'h', ['help'])
   except getopt.error as exc:
@@ -1133,7 +1141,6 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-  help_msg = '%s [--help] template [input_file [output_file]]\n' % sys.argv[0]
   try:
     sys.exit(main())
   except UsageError as err:

@@ -44,7 +44,7 @@ fn py_to_jvalue(obj: &Bound<'_, PyAny>) -> PyResult<JValue> {
         return Ok(JValue::string(s));
     }
     if let Ok(d) = obj.cast::<PyDict>() {
-        let mut obj_map = Object::new();
+        let mut obj_map = Object::default();
         for (k, v) in d.iter() {
             let key: String = k
                 .extract()

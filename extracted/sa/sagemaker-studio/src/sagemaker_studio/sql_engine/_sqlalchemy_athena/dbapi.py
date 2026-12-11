@@ -5,6 +5,7 @@ from typing import Any, Dict, Iterable, Optional
 
 from botocore.session import get_session
 
+from sagemaker_studio._user_agent import tag_client
 from sagemaker_studio.utils.athena_v4 import (
     AthenaQueryError,
     AthenaV4Executor,
@@ -80,8 +81,8 @@ def _executor_from_config(config: Dict[str, Any]) -> AthenaV4Executor:
             config.get("aws_session_token"),
         )
 
-    client = session.create_client(
-        "athena", region_name=region, endpoint_url=config.get("endpoint_url")
+    client = tag_client(
+        session.create_client("athena", region_name=region, endpoint_url=config.get("endpoint_url"))
     )
     try:
         info = workgroup_info(client, work_group)

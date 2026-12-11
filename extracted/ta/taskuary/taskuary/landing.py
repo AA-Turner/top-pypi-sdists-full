@@ -17,6 +17,7 @@ command for his press (shellgate). Asked as a card (propose kind git, how push),
 """
 from .timewords import plural
 import bisect, json, os, re, time
+from pathlib import Path
 from loguru import logger
 
 from .store import task_ref
@@ -35,15 +36,15 @@ def _run(cwd, *args, timeout=60) -> tuple:
     except Exception as e: return -1, '', str(e)
 
 
-def _push_as_agent(cwd, *args, timeout=180) -> tuple:
+def _push_as_agent(store, tid, cwd, *args, timeout=180) -> tuple:
     """A push his press makes, run as the agent's own `git push` would run (shellgate.run_: its shell, its git, its credentials) - never
     Taskuary's own git, which on his machine is not always the one that can push. -> (exit code, what git said, '')."""
     import shlex
-    from . import sandbox
-    from .shellgate import his_git, run_
+    from .shellgate import as_him, run_
     line = 'git ' + ' '.join(shlex.quote(str(a)) for a in args)
-    # ...WALLED, BY THE ONE ROAD EVERY PUSH RUN AS HIM GOES (his_git): no hook, no program of the repo's own - the agent wrote that repo
-    env, why = his_git(line, cwd) if sandbox.on() else (None, '')
+    # ...WALLED, BY THE ONE ROAD EVERY PUSH RUN AS HIM GOES (as_him): no hook, no program of the repo's own - the agent wrote that repo - and
+    # the connected card's sign-in for its host
+    env, why = as_him(store, tid, line, cwd)
     if why: return 1, why, ''
     try: rc, said = run_({'command': line, 'shell': 'Bash'}, cwd, timeout, env=env)
     except Exception as e: return 1, '', str(e)
@@ -144,12 +145,12 @@ def record(store, tid: int) -> dict:
 
 def _save(store, tid: int, r: dict):
     store.set_setting(f'{KEY}:{int(tid)}', json.dumps(r), 'system')
-    from . import chatlog                           # ...its card's row written as the record changes (chatlog._land_row), never at a read
-    chatlog.advance_soon(store, int(tid))
-def keep_then(store, tid: int, then: str):
-    "The agent's own step after his press on the landing question it just raised (card.raising) - '' for none."
+    from . import chatlog                           # ...its card's row written by this write, as every card's is (chatlog.raise_land), never at a read
+    chatlog.raise_land(store, int(tid)); chatlog.advance_soon(store, int(tid))
+def keep(store, tid: int, k: str, v: str):
+    "What the landing question just raised carries from its call (card.raising): `then`, the agent's own step after his press; `found` - '' for none."
     if (r := record(store, tid)).get('proposal'):
-        r['proposal'] = {**{k: v for k, v in r['proposal'].items() if k != 'then'}, **({'then': then} if then else {})}; _save(store, tid, r)
+        r['proposal'] = {**{x: y for x, y in r['proposal'].items() if x != k}, **({k: v} if v else {})}; _save(store, tid, r)
 
 
 def mark_start(store, tid: int, cwd: str) -> dict | None:
@@ -189,7 +190,13 @@ def has_checkout(store, tid: int, cwd: str = '') -> bool:
     """CODE THINGS ONLY WHERE THERE IS CODE (the owner, 2026-11-06: "diff shows up if there is branch or checkout stuff available"): the task's
     work started in a checkout (mark_start), or a session of it works in a folder inside a git repo - whatever kind the task is."""
     if record(store, tid).get('start'): return True
-    return bool(cwd) and os.path.isdir(cwd) and bool(sha(cwd, 'HEAD'))
+    return bool(cwd) and os.path.isdir(cwd) and in_repo(cwd)
+
+
+def in_repo(cwd) -> bool:
+    "Is `cwd` inside a git checkout - a .git (folder, or a worktree's file) here or above, read off the disk: a task's open runs no git."
+    at = Path(os.path.abspath(cwd))
+    return any((p / '.git').exists() for p in (at, *at.parents))
 
 
 def seen(store, tid: int) -> dict:
@@ -456,8 +463,6 @@ def changes(store, tid: int) -> dict | None:
     return {'base': base, 'start': start[:7], 'since': r.get('at'), 'shared': not mine, 'diff': diff[:DIFF_CAP], 'cut': len(diff) > DIFF_CAP}
 
 
-_BRANCH = re.compile(r'(?!-)(?!.*(?:\.\.|//|@\{|\.lock$|/$|\.$))[A-Za-z0-9._/-]{1,100}')
-def _branch_ok(b) -> bool: return bool(_BRANCH.fullmatch(str(b or '')))    # git's own ref rules, the ones a name typed by an agent breaks
 
 
 def said(s: dict) -> str:
@@ -479,10 +484,10 @@ def _repo(cwd) -> str:
 NO_GITHUB = "this checkout's origin is not a GitHub repository"          # ...one sentence for the raise (propose) and the press (_pr)
 def propose(store, tid: int, how: str, why: str = '', actor: str = 'agent') -> dict:
     """The agent's own read of how its branch should land: the close-out's question shows it marked. It lands nothing. A push is never
-    asked here - it is the agent's own `git push` (PUSHED_BY_SHELL)."""
+    asked here - it is the agent's own `git push` (PUSHED_BY_SHELL). `how` '': it asked to land with no pick of its own, and none is marked."""
     how = str(how or '').strip().lower()
     if how in ('push', 'deploy'): raise ValueError(PUSHED_BY_SHELL)
-    if how not in HOW: raise ValueError(f"how is one of: {', '.join(HOW)}")
+    if how and how not in HOW: raise ValueError(f"how is one of: {', '.join(HOW)}")
     r = record(store, tid)
     # ...raised again after it was passed (pass_over): asking is the agent's to judge, never refused - its card is live again
     prev = dict(r.get('proposal') or {})
@@ -504,8 +509,8 @@ def propose(store, tid: int, how: str, why: str = '', actor: str = 'agent') -> d
         from .agenttools import refusal
         raise ValueError(refusal(NO_GITHUB, "point the checkout's origin at its GitHub repository (git remote set-url origin <url>) and ask again; "
                                             'where you do not know it, ask him for it in one question'))
-    if how not in {a['how'] for a in s['answers']}: raise ValueError(f"how is one of: {', '.join(a['how'] for a in s['answers'])} here - {s['line']}")
-    r = record(store, tid)
+    if how and how not in {a['how'] for a in s['answers']}: raise ValueError(f"how is one of: {', '.join(a['how'] for a in s['answers'])} here - {s['line']}")
+    r, named = record(store, tid), HOW.get(how) or 'landing'
     # ...and asked again while it still stands (a press refused, a better why) it keeps its place in the line of cards (cardqueue): recorded
     # on the real CLI, 2026-11-16 - a Push refused and raised again went behind the email announcing it, and the agent took the email back
     stands = prev.get('at') and not prev.get('passed') and str((r.get('landed') or {}).get('at') or '') < str(prev['at'])
@@ -513,7 +518,7 @@ def propose(store, tid: int, how: str, why: str = '', actor: str = 'agent') -> d
                      'raised': prev.get('raised') if stands and prev.get('raised') else time.time(),       # ...its place among its turn's steps (chatlog._land)
                      **({'first': prev.get('first') or prev['at']} if stands else {})}
     _save(store, tid, r)
-    store.add_comment(tid, actor, 'agent', f"Proposes to land {s['branch']}: {HOW[how]}" + (f" - {r['proposal']['why']}" if r['proposal']['why'] else '') + '.')
+    store.add_comment(tid, actor, 'agent', f"Proposes to land {s['branch']}" + (f": {named}" if how else '') + (f" - {r['proposal']['why']}" if r['proposal']['why'] else '') + '.')
     store.audit('task', tid, 'land_proposed', actor, detail={'how': how})
     try:                                          # ...and asked on a chat bound to the task (agentchannels.py): answered there by the owner alone
         from . import agentchannels
@@ -522,10 +527,10 @@ def propose(store, tid: int, how: str, why: str = '', actor: str = 'agent') -> d
     # ...A SECOND ASK IS THE SAME ONE CARD, SAID SO (walk 36: two calls stood as ONE card carrying the second's why - the agent told him "both are
     # cards"): no card is added
     again = " That is this task's one landing card, already up - no second card was raised; it now carries this why." if stands else ''
-    from . import presswait
+    from . import cardrow, presswait
     from .cardqueue import LAND
-    presswait.raised(LAND)                        # ...the call that raised it holds at it (agenttools.held), as at any card
-    return {'ok': True, 'says': f"The owner sees the {HOW[how]} card now - nothing lands until they press it." + again}
+    if presswait.raised(LAND): cardrow.raised(store, tid, presswait.land(store, tid))    # ...the call that raised it holds at it (agenttools.held), as at any card
+    return {'ok': True, 'says': f"The owner sees the {named} card now - nothing lands until they press it." + again}
 
 
 # A GIT ACT PROPOSED ANY WAY IS THE CARD'S BUTTONS (the owner, 2026-11-09: "actions should be cards/buttons"): `land` or `open_pr` on a task
@@ -541,14 +546,10 @@ def from_proposal(store, tid: int, p: dict) -> dict | None:
     "A proposed git act as the landing card's question (propose) - None when it is not one, or the task has no branch of its own to land."
     a = str((p or {}).get('action') or '').strip()
     if a not in GIT_ACTS: return None
-    if a == 'push_direct':
-        # ...BUT FROM INSIDE THE WALL its shell has none of his sign-ins: Taskuary pushes it, as him (shellgate.push_for)
-        from . import sandbox, shellgate
-        if not sandbox.on(): raise ValueError(PUSHED_BY_SHELL)
-        return shellgate.push_for(store, tid, str(p.get('cwd') or '') or checkout(store, tid), str(p.get('text') or ''))
+    if a == 'push_direct': raise ValueError(PUSHED_BY_SHELL)       # ...walled too: its shell's `git` is the gate's, run as him (shellgate.git_run)
     s = state(store, tid)
     if not (s and s['own'] and (s['owed'] or s.get('passed'))): return None       # ...a passed question is raised again
-    return propose(store, tid, 'pr', str(p.get('why') or ''))
+    return propose(store, tid, 'pr' if a == 'open_pr' else '', str(p.get('why') or ''))       # ...the agent's own pick: `land` marks none
 
 
 def asked(store, tid) -> bool:
@@ -592,8 +593,8 @@ def _hand_back(store, tid, text):
     """Taskuary's words to the task's agent by the one road (general.to_agent) - and where none ever worked it, the task says so, once. Where a
     call of its agent is held at the card, they are that call's answer (agenttools.wait_for), never steered or prompted beside it."""
     from . import events, general, presswait
-    if presswait.holds_task(store, tid): return events.note(store, int(tid), text)
-    try: told = general.to_agent(store, tid, text, 'router')
+    if presswait.holding(at=(store, tid)): return events.note(store, int(tid), text)
+    try: told = general.to_agent(store, tid, text, 'router', pressed=True)        # ...what came of his press to land it
     except Exception as e: told = logger.warning(f'{task_ref(tid)}: the landing was not handed back to the agent - {e}')
     if not told: store.add_comment_once(tid, 'taskuary', 'agent', 'No agent has worked this task, so none was told what landed.')
 
@@ -760,15 +761,8 @@ def _landed(store, tid, how, said_, actor, at_sha='', **extra) -> dict:
     store.audit('task', tid, 'landed', actor, detail={'how': how, 'sha': at_sha[:12], **extra})
     # ...AND THE AGENT GOES ON: a branch landed or a pull request opened was the press its turn waited on (the owner, 2026-11-09: "when you hit
     # approve the agent continues and says what it did and what the next steps are")
-    _went(store, tid, f"{said_} The owner pressed {HOW[how]} on your branch.")
+    _hand_back(store, tid, f"{said_} The owner pressed {HOW[how]} on your branch.")
     return {'ok': True, 'how': how, 'says': said_, **extra}
-
-
-def _went(store, tid, text):
-    "What his press landed, to the agent: woken only where its proposal named a step of its own after it or its job is unmet (card.carries_on), else said in its next turn."
-    from . import card, events
-    if card.carries_on(record(store, tid).get('proposal'), store, tid): return _hand_back(store, tid, text)     # at work or at rest (general.approved)
-    events.note(store, int(tid), text)
 
 
 def _pr(store, tid, s, actor) -> dict:

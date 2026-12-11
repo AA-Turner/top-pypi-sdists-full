@@ -1,5 +1,5 @@
 import base64
-import binascii
+import hmac
 import json
 from hashlib import md5
 from hashlib import sha256
@@ -22,12 +22,40 @@ RESPONSE_TYPE_CHOICES = [
     ("code token", "code token (Hybrid Flow)"),
     ("code id_token", "code id_token (Hybrid Flow)"),
     ("code id_token token", "code id_token token (Hybrid Flow)"),
+    ("token", "token (OAuth2 Implicit Flow)"),
 ]
 
 JWT_ALGS = [
     ("HS256", "HS256"),
     ("RS256", "RS256"),
 ]
+
+CLIENT_SECRET_HASH_PREFIX = "sha256$"
+
+
+def hash_code(code):
+    """SHA-256 of an authorization code, stored on the tokens issued from it."""
+    return sha256(code.encode("utf-8")).hexdigest()
+
+
+def left_half_hash(value):
+    """
+    The at_hash / c_hash value: base64url of the left half of the SHA-256 hash of the value.
+    SHA-256 matches both supported ID Token algorithms (HS256 and RS256).
+    See https://openid.net/specs/openid-connect-core-1_0.html#HybridIDToken
+    """
+    digest = sha256(value.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest[: len(digest) // 2]).rstrip(b"=").decode("ascii")
+
+
+def hash_client_secret(raw):
+    """
+    Hash a client secret for storage.
+
+    Secrets are long random strings, so a fast hash is enough: a slow password hasher
+    only helps with guessable values and would add its cost to every token request.
+    """
+    return CLIENT_SECRET_HASH_PREFIX + sha256(raw.encode("utf-8")).hexdigest()
 
 
 class ResponseTypeManager(models.Manager):
@@ -52,7 +80,7 @@ class ResponseType(models.Model):
         return (self.value,)  # natural_key must return tuple
 
     def __str__(self):
-        return "{0}".format(self.description)
+        return f"{self.description}"
 
 
 class Client(models.Model):
@@ -129,7 +157,38 @@ class Client(models.Model):
         blank=True,
         default="",
         verbose_name=_("Scopes"),
-        help_text=_("Specifies the authorized scope values for the client app."),
+        help_text=_(
+            "Scopes for the client_credentials and password grants, and token introspection "
+            "permissions. Login flows only check it when OIDC_RESTRICT_SCOPES_TO_CLIENT is "
+            "enabled."
+        ),
+    )
+    frontchannel_logout_uri = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("Front-Channel Logout URI"),
+        help_text=_(
+            "Client URL loaded in an iframe when the user logs out, so it can end its session."
+            " Same scheme, host and port as one of the redirect URIs."
+        ),
+    )
+    frontchannel_logout_session_required = models.BooleanField(
+        default=False,
+        verbose_name=_("Front-Channel Logout Session Required?"),
+        help_text=_("If enabled, iss and sid are added to the Front-Channel Logout URI."),
+    )
+    backchannel_logout_uri = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("Back-Channel Logout URI"),
+        help_text=_("Client URL that receives a Logout Token by POST when the user logs out."),
+    )
+    backchannel_logout_session_required = models.BooleanField(
+        default=False,
+        verbose_name=_("Back-Channel Logout Session Required?"),
+        help_text=_("If enabled, the Logout Token always includes sid."),
     )
 
     class Meta:
@@ -137,10 +196,31 @@ class Client(models.Model):
         verbose_name_plural = _("Clients")
 
     def __str__(self):
-        return "{0}".format(self.name)
+        return f"{self.name}"
 
-    def __unicode__(self):
-        return self.__str__()
+    @property
+    def has_hashed_secret(self):
+        return self.client_secret.startswith(CLIENT_SECRET_HASH_PREFIX)
+
+    def set_secret(self, raw):
+        """
+        Store a client secret. It is hashed, except for HS256 clients, which need the
+        plain secret to sign ID Tokens.
+        """
+        if self.jwt_alg == "HS256":
+            self.client_secret = raw
+        else:
+            self.client_secret = hash_client_secret(raw)
+
+    def check_secret(self, raw):
+        """
+        Check a client secret in constant time. Works for hashed secrets and for plain
+        ones (HS256 clients and secrets stored before hashing was added).
+        """
+        if not (self.client_secret and raw):
+            return False
+        expected = hash_client_secret(raw) if self.has_hashed_secret else raw
+        return hmac.compare_digest(self.client_secret.encode("utf-8"), expected.encode("utf-8"))
 
     def response_type_values(self):
         return (response_type.value for response_type in self.response_types.all())
@@ -177,6 +257,11 @@ class Client(models.Model):
     def default_redirect_uri(self):
         return self.redirect_uris[0] if self.redirect_uris else ""
 
+    @property
+    def has_logout_uri(self):
+        """Whether the client gets Front-Channel or Back-Channel logout notifications."""
+        return bool(self.frontchannel_logout_uri or self.backchannel_logout_uri)
+
 
 class BaseCodeTokenModel(models.Model):
     client = models.ForeignKey(Client, verbose_name=_("Client"), on_delete=models.CASCADE)
@@ -194,9 +279,6 @@ class BaseCodeTokenModel(models.Model):
     def scope(self, value):
         self._scope = " ".join(value)
 
-    def __unicode__(self):
-        return self.__str__()
-
     def has_expired(self):
         return timezone.now() >= self.expires_at
 
@@ -208,17 +290,35 @@ class Code(BaseCodeTokenModel):
     code = models.CharField(max_length=255, unique=True, verbose_name=_("Code"))
     nonce = models.CharField(max_length=255, blank=True, default="", verbose_name=_("Nonce"))
     is_authentication = models.BooleanField(default=False, verbose_name=_("Is Authentication?"))
+    redirect_uri = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Redirect URI"),
+        help_text=_("The redirect_uri of the authorization request."),
+    )
     code_challenge = models.CharField(max_length=255, null=True, verbose_name=_("Code Challenge"))
     code_challenge_method = models.CharField(
         max_length=255, null=True, verbose_name=_("Code Challenge Method")
+    )
+    sid = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("Session ID"),
+        help_text=_("The sid for the ID Token, for clients with a logout URI."),
     )
 
     class Meta:
         verbose_name = _("Authorization Code")
         verbose_name_plural = _("Authorization Codes")
+        indexes = [models.Index(fields=["expires_at"], name="oidc_code_expires_idx")]
 
     def __str__(self):
-        return "{0} - {1}".format(self.client, self.code)
+        return f"{self.client} - {self.code}"
+
+    @property
+    def c_hash(self):
+        return left_half_hash(self.code)
 
 
 class Token(BaseCodeTokenModel):
@@ -227,11 +327,29 @@ class Token(BaseCodeTokenModel):
     )
     access_token = models.CharField(max_length=255, unique=True, verbose_name=_("Access Token"))
     refresh_token = models.CharField(max_length=255, unique=True, verbose_name=_("Refresh Token"))
+    refresh_expires_at = models.DateTimeField(
+        null=True, blank=True, verbose_name=_("Refresh Token Expiration Date")
+    )
     _id_token = models.TextField(verbose_name=_("ID Token"))
+    code_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name=_("Code Hash"),
+        help_text=_(
+            "SHA-256 of the authorization code the token comes from, to revoke it if the "
+            "code is used again."
+        ),
+    )
 
     class Meta:
         verbose_name = _("Token")
         verbose_name_plural = _("Tokens")
+        indexes = [
+            models.Index(fields=["expires_at"], name="oidc_token_expires_idx"),
+            models.Index(fields=["user", "expires_at"], name="oidc_token_user_expires_idx"),
+            models.Index(fields=["code_hash"], name="oidc_token_code_hash_idx"),
+        ]
 
     @property
     def id_token(self):
@@ -242,19 +360,16 @@ class Token(BaseCodeTokenModel):
         self._id_token = json.dumps(value, cls=DjangoJSONEncoder, skipkeys=True, default=str)
 
     def __str__(self):
-        return "{0} - {1}".format(self.client, self.access_token)
+        return f"{self.client} - {self.access_token}"
+
+    def has_refresh_expired(self):
+        return self.refresh_expires_at is not None and timezone.now() >= self.refresh_expires_at
 
     @property
     def at_hash(self):
-        # @@@ d-o-p only supports 256 bits (change this if that changes)
-        hashed_access_token = sha256(self.access_token.encode("ascii")).hexdigest().encode("ascii")
-        return (
-            base64.urlsafe_b64encode(
-                binascii.unhexlify(hashed_access_token[: len(hashed_access_token) // 2])
-            )
-            .rstrip(b"=")
-            .decode("ascii")
-        )
+        # Hash what the client receives: the JWT access token when one was issued.
+        access_token = getattr(self, "access_token_jwt", None) or self.access_token
+        return left_half_hash(access_token)
 
 
 class UserConsent(BaseCodeTokenModel):
@@ -276,11 +391,8 @@ class RSAKey(models.Model):
         verbose_name_plural = _("RSA Keys")
 
     def __str__(self):
-        return "{0}".format(self.kid)
-
-    def __unicode__(self):
-        return self.__str__()
+        return f"{self.kid}"
 
     @property
     def kid(self):
-        return "{0}".format(md5(self.key.encode("utf-8")).hexdigest() if self.key else "")
+        return md5(self.key.encode("utf-8")).hexdigest() if self.key else ""

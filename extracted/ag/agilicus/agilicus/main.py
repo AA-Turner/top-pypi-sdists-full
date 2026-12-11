@@ -63,6 +63,7 @@ from . import (
 from .messages import messages, messages_main
 from . import databases
 from . import upgrade as upgrade_main
+from . import patch_raw as patch_raw_main
 
 from .input_helpers import (
     SubObjectInt,
@@ -9832,6 +9833,7 @@ def main():
     metrics_main.add_commands(cli)
     forwarder_proxies_main.add_commands(cli)
     upgrade_main.add_commands(cli)
+    patch_raw_main.add_commands(cli)
 
     cli(auto_envvar_prefix="AGILICUS")
 

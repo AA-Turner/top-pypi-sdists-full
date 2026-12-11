@@ -507,6 +507,14 @@ class GitHubFollowThroughWriter:
     0 to disable it and fail as soon as the fast loop exhausts.
     *sleep*/*readback_attempts*/*final_confirm_delay_seconds* are
     injectable for tests.
+
+    #4378: every parent read here, including the duplicate-link ("already
+    a sub-issue of this parent") recovery below ``add_sub_issue``'s 422,
+    goes through :func:`coord.github_ops.get_issue_parent`, which reads
+    GitHub's GraphQL ``parent`` field rather than REST (REST's
+    ``GET /issues/{n}`` never actually carries a ``parent`` field, so an
+    earlier version of this check read ``None`` for every issue,
+    including ones linked well before the attempt that hit the 422).
     """
 
     sleep: Callable[[float], None] = _time.sleep

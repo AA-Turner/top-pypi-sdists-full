@@ -1367,12 +1367,13 @@ MultiAttachBillingBehavior = Literal[
 r"""How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
 
-MultiAttachRedirectMode = Literal[
+MultiAttachAttachRedirectMode = Literal[
     "always",
     "if_required",
     "never",
+    "elements",
 ]
-r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
 
 MultiAttachLimitType = Literal[
@@ -1765,8 +1766,8 @@ class MultiAttachParamsTypedDict(TypedDict):
     r"""URL to redirect to after successful checkout."""
     checkout_session_params: NotRequired[Dict[str, Any]]
     r"""Additional parameters to pass into the creation of the Stripe checkout session."""
-    redirect_mode: NotRequired[MultiAttachRedirectMode]
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: NotRequired[MultiAttachAttachRedirectMode]
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
     new_billing_subscription: NotRequired[bool]
     r"""Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one."""
     enable_plan_immediately: NotRequired[bool]
@@ -1816,8 +1817,8 @@ class MultiAttachParams(BaseModel):
     checkout_session_params: Optional[Dict[str, Any]] = None
     r"""Additional parameters to pass into the creation of the Stripe checkout session."""
 
-    redirect_mode: Optional[MultiAttachRedirectMode] = "if_required"
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: Optional[MultiAttachAttachRedirectMode] = "if_required"
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
     new_billing_subscription: Optional[bool] = None
     r"""Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one."""
@@ -1964,6 +1965,12 @@ class MultiAttachResponseTypedDict(TypedDict):
     r"""The ID of the entity, if the plan was attached to an entity."""
     invoice: NotRequired[MultiAttachInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    client_secret: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+    stripe_account_id: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    stripe_publishable_key: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
     required_action: NotRequired[MultiAttachRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
@@ -1983,13 +1990,38 @@ class MultiAttachResponse(BaseModel):
     invoice: Optional[MultiAttachInvoice] = None
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
+    client_secret: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+
+    stripe_account_id: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+
+    stripe_publishable_key: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+
     required_action: Optional[MultiAttachRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["entity_id", "invoice", "required_action"])
-        nullable_fields = set(["payment_url"])
+        optional_fields = set(
+            [
+                "entity_id",
+                "invoice",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+                "required_action",
+            ]
+        )
+        nullable_fields = set(
+            [
+                "payment_url",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+            ]
+        )
         serialized = handler(self)
         m = {}
 

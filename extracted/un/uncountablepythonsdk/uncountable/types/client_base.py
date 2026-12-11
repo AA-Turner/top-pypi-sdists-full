@@ -1722,7 +1722,7 @@ class ClientMethods(ABC):
         :param config_reference: The configuration reference name for the listing config
         :param attributes: Attributes to pass to the configuration for parameterizing filters
         :param offset: Used for pagination. Pagination is done based on the sorting of the config. [Pagination More Info](#pagination)
-        :param limit: The number of data points to return. If not filled in, it will be set to 100, and cannot be set higher than 100. [Pagination More Info](#pagination)
+        :param limit: The number of data points to return, from 1 to 100. If not filled in, it will be set to 100. For bulk reads, use export_entities with type json, which exports all matching rows in one asynchronous job. [Pagination More Info](#pagination)
         :param additional_filter_configs: Advanced property: Additional filter configurations to apply to the listing. A maximum of 10 additional filter configs are supported.
         """
         args = list_entities_t.Arguments(
@@ -2349,7 +2349,7 @@ class ClientMethods(ABC):
         input_data: list[set_recipe_inputs_t.RecipeInputValue],
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> set_recipe_inputs_t.Data:
-        """Sets input values for experiments. Supports numeric, text, and categorical types. Validates that the recipe step belongs to the correct recipe. Each entry edits one input on one recipe with a single operation: set the value (the actual value when set_actual_value is true, otherwise the set value), associate a lot (lot_recipe_id, created if the recipe is not already a lot), or remove the input (remove). A lot association targets the set value; combining it with set_actual_value fails. Writes all values to the first workflow step when no step is specified. Fails if both a numeric and string value are provided.
+        """Sets input values for experiments. Supports numeric, text, and categorical types. Each entry edits one input on one recipe with a single operation: set the value (the set value or the actual value), associate a lot (created if the recipe is not already a lot), or remove the input. Writes to the first workflow step when no step is specified. Maximum 100 entries per call. The write is all-or-nothing: every entry is checked before the write, and if any entry fails, no entry is written and the error lists each failing entry by its position in the request with the reason. An entry fails when it provides both a numeric and a text value, combines conflicting operations, or names a step that does not belong to its recipe. Returns an empty response on success.
 
         :param input_data: The inputs to set. Must be at most 100 entries long
         """

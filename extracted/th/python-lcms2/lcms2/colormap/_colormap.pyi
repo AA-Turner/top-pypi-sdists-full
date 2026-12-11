@@ -7,23 +7,18 @@ from ._generators import GeneratorsMixin
 __all__ = ["Colormap"]
 
 class Colormap(GeneratorsMixin, DiagnosticsMixin, ExportMixin):
-    def __init__(
-        self,
-        colors: Any,
-        name: str | None = None,
-        space: Any = 'oklab',
-    ) -> None: ...
+    def __init__(self, colors: Any, name: str | None = None, space: Any = "oklab") -> None: ...
     def __setattr__(self, key: str, value: Any) -> None: ...
     @classmethod
     def from_colors(
         cls,
         colors: Any,
         *,
-        space: Any = 'oklab',
+        space: Any = "oklab",
         n: int = 256,
         positions: Any = None,
         name: str | None = None,
-        gamut: str = 'chroma',
+        gamut: str = "chroma",
     ) -> Colormap: ...
     @classmethod
     def get(cls, name: str) -> Colormap: ...

@@ -38,8 +38,8 @@ execute_process(
 if(SKBUILD)
     # Newer CMake versions handle NumPy through FindPython3.
     # Keep a fallback to legacy FindNumPy for older toolchains.
-    find_package(Python3 QUIET COMPONENTS Interpreter Development NumPy)
-    if(Python3_Interpreter_FOUND AND Python3_Development_FOUND AND Python3_NumPy_FOUND)
+    find_package(Python3 QUIET COMPONENTS Interpreter Development.Module NumPy)
+    if(Python3_Interpreter_FOUND AND Python3_Development.Module_FOUND AND Python3_NumPy_FOUND)
         include_directories(${Python3_INCLUDE_DIRS})
         include_directories(${Python3_NumPy_INCLUDE_DIRS})
     else()
@@ -51,11 +51,11 @@ else()
     # On some recent CMake + Python toolchains (notably free-threaded builds),
     # Development may be reported missing even when NumPy is available.
     find_package(Python3 REQUIRED
-        COMPONENTS Interpreter NumPy
+        COMPONENTS Interpreter Development.Module NumPy
     )
-    find_package(Python3 QUIET COMPONENTS Development)
+    find_package(Python3 QUIET COMPONENTS Development.Module)
 
-    if(Python3_Development_FOUND)
+    if(Python3_Development.Module_FOUND)
         include_directories(${Python3_INCLUDE_DIRS})
     else()
         execute_process(
@@ -101,9 +101,23 @@ elseif(TARGET _${PROJECT_NAME})
 else()
     message(FATAL_ERROR "Could not find generated SWIG target for ${PROJECT_NAME}")
 endif()
+set(PYTHON3_EXTENSION_LINK_TARGET "")
+if(TARGET Python3::Module)
+    set(PYTHON3_EXTENSION_LINK_TARGET Python3::Module)
+elseif(TARGET Python3::Python)
+    set(PYTHON3_EXTENSION_LINK_TARGET Python3::Python)
+elseif(Python3_LIBRARY)
+    set(PYTHON3_EXTENSION_LINK_TARGET "${Python3_LIBRARY}")
+elseif(Python3_LIBRARIES)
+    set(PYTHON3_EXTENSION_LINK_TARGET "${Python3_LIBRARIES}")
+endif()
+
 target_link_libraries(${PYTHON_PROJECT_NAME} PRIVATE
     "${EZC3D_NAME}"
 )
+if(PYTHON3_EXTENSION_LINK_TARGET)
+    target_link_libraries(${PYTHON_PROJECT_NAME} PRIVATE ${PYTHON3_EXTENSION_LINK_TARGET})
+endif()
 
 if(PYTHON3_GIL_DISABLED STREQUAL "1")
     target_compile_definitions(${PYTHON_PROJECT_NAME} PRIVATE SWIGPYTHON_NOGIL)
@@ -123,8 +137,6 @@ if(APPLE)
 endif()
 set_target_properties(${PYTHON_PROJECT_NAME} PROPERTIES
     PREFIX ""
-    INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}"
-    INSTALL_RPATH_USE_LINK_PATH TRUE
 )
 
 # Define the python install 
@@ -168,6 +180,37 @@ elseif(${SWIG_VERSION} MATCHES "^4(\.[0-9]*)*$")
 else()
     message( FATAL_ERROR "Swig must be version 3 or 4" )
 endif()
+# Set the RPATH of the extension so it can find the ezc3d library once installed
+if(SKBUILD)
+    # In a wheel, CMAKE_INSTALL_PREFIX is only a temporary staging directory, so
+    # the RPATH must be relative to the extension module. With the defaults of
+    # pyproject.toml (CMAKE_INSTALL_LIBDIR=ezc3d), the library sits next to it.
+    get_filename_component(EZC3D_PYTHON_MODULE_DIR "${PYTHON_PROJECT_INSTALL_DESTINATION}"
+        ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
+    get_filename_component(EZC3D_PYTHON_LIB_DIR "${CMAKE_INSTALL_LIBDIR}"
+        ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
+    file(RELATIVE_PATH EZC3D_PYTHON_LIB_RELATIVE_DIR
+        "${EZC3D_PYTHON_MODULE_DIR}" "${EZC3D_PYTHON_LIB_DIR}")
+    if(APPLE)
+        set(EZC3D_PYTHON_INSTALL_RPATH "@loader_path")
+    else()
+        set(EZC3D_PYTHON_INSTALL_RPATH "$ORIGIN")
+    endif()
+    if(EZC3D_PYTHON_LIB_RELATIVE_DIR)
+        string(APPEND EZC3D_PYTHON_INSTALL_RPATH "/${EZC3D_PYTHON_LIB_RELATIVE_DIR}")
+    endif()
+    # Do not leak build-machine paths into the wheel
+    set_target_properties(${PYTHON_PROJECT_NAME} PROPERTIES
+        INSTALL_RPATH "${EZC3D_PYTHON_INSTALL_RPATH}"
+        INSTALL_RPATH_USE_LINK_PATH FALSE
+    )
+else()
+    set_target_properties(${PYTHON_PROJECT_NAME} PROPERTIES
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}"
+        INSTALL_RPATH_USE_LINK_PATH TRUE
+    )
+endif()
+
 # Install the library
 INSTALL(TARGETS ${PYTHON_PROJECT_NAME}
     DESTINATION "${PYTHON_PROJECT_INSTALL_DESTINATION}"

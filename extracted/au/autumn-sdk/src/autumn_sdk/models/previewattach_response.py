@@ -556,12 +556,13 @@ PreviewAttachProrationBehavior = Literal[
 r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
 
-PreviewAttachRedirectMode = Literal[
+PreviewAttachAttachRedirectMode = Literal[
     "always",
     "if_required",
     "never",
+    "elements",
 ]
-r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
 
 class PreviewAttachAttachDiscountTypedDict(TypedDict):
@@ -1353,8 +1354,8 @@ class PreviewAttachParamsTypedDict(TypedDict):
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
     proration_behavior: NotRequired[PreviewAttachProrationBehavior]
     r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
-    redirect_mode: NotRequired[PreviewAttachRedirectMode]
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: NotRequired[PreviewAttachAttachRedirectMode]
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
     subscription_id: NotRequired[str]
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""
     discounts: NotRequired[List[PreviewAttachAttachDiscountTypedDict]]
@@ -1445,8 +1446,8 @@ class PreviewAttachParams(BaseModel):
     proration_behavior: Optional[PreviewAttachProrationBehavior] = None
     r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
-    redirect_mode: Optional[PreviewAttachRedirectMode] = "if_required"
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: Optional[PreviewAttachAttachRedirectMode] = "if_required"
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
     subscription_id: Optional[str] = None
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""

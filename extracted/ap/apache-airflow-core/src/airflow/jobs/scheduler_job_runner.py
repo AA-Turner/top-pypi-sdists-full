@@ -74,6 +74,7 @@ from airflow.exceptions import DagNotFound, TaskNotFound, UnknownExecutorExcepti
 from airflow.executors import workloads
 from airflow.executors.executor_loader import ExecutorLoader
 from airflow.executors.workloads.types import TaskInstanceUuid
+from airflow.jobs.asset_partition_warnings import AssetPartitionWaitMonitor
 from airflow.jobs.base_job_runner import BaseJobRunner
 from airflow.jobs.job import Job, JobState, perform_heartbeat
 from airflow.models import Deadline, Log
@@ -409,6 +410,7 @@ class SchedulerJobRunner(BaseJobRunner, LoggingMixin):
         # unreachable APDR is visible in scheduler logs without spamming every
         # tick.
         self._partition_unreachable_seen: set[tuple[str, str, str]] = set()
+        self._asset_partition_wait_monitor = AssetPartitionWaitMonitor()
 
     @provide_session
     def heartbeat_callback(self, *, session: Session = NEW_SESSION) -> None:
@@ -797,8 +799,23 @@ class SchedulerJobRunner(BaseJobRunner, LoggingMixin):
             timer.start()
 
             try:
-                locked_query = with_row_locks(query, of=TI, session=session, skip_locked=True)
-                task_instances_to_examine = session.scalars(locked_query).all()
+                # The ranking subquery reads the statement's snapshot, but a locking read returns the latest
+                # version of the rows it locks, which can have left SCHEDULED since. The state is read as a
+                # column so that the check sees the locked row whatever TIs the session already holds. It is
+                # not checked in the outer WHERE: when the statistics show no SCHEDULED rows, PostgreSQL
+                # then joins through the ti_state index instead of the primary key.
+                locked_query = with_row_locks(
+                    query.add_columns(TI.state), of=TI, session=session, skip_locked=True
+                )
+                locked_rows = session.execute(locked_query).all()
+                task_instances_to_examine = [
+                    ti for ti, state in locked_rows if state == TaskInstanceState.SCHEDULED
+                ]
+
+                if skipped := len(locked_rows) - len(task_instances_to_examine):
+                    self.log.debug(
+                        "Skipped locked task instances that are no longer SCHEDULED", count=skipped
+                    )
 
                 if self.log.isEnabledFor(logging.DEBUG):
                     self.log.debug("Length of the tis to examine is %d", len(task_instances_to_examine))
@@ -1912,6 +1929,9 @@ class SchedulerJobRunner(BaseJobRunner, LoggingMixin):
                     if callback_to_run:
                         self._send_dag_callbacks_to_processor(dag, callback_to_run)
         except Exception as e:  # should not fail the scheduler
+            # A failed flush leaves the session unusable, and the commit @provide_session runs on return
+            # would raise PendingRollbackError.
+            session.rollback()
             self.log.exception("Failed to update dag run state for paused dags due to %s", e)
 
     @provide_session
@@ -2016,8 +2036,11 @@ class SchedulerJobRunner(BaseJobRunner, LoggingMixin):
             self._find_and_purge_task_instances_without_heartbeats,
         )
 
-        timers.call_regular_interval(60.0, self._update_dag_run_state_for_paused_dags)
+        # DagRun.update_state does not flush the run itself, so a run deleted mid-sweep fails the
+        # commit that @provide_session runs after the sweep's own exception handler.
+        timers.call_regular_interval(60.0, self._update_dag_run_state_for_paused_dags, non_fatal=True)
         timers.call_regular_interval(5.0, self._finalize_draining_dags)
+        timers.call_regular_interval(60.0, self._asset_partition_wait_monitor.check, non_fatal=True)
 
         timers.call_regular_interval(
             conf.getfloat("scheduler", "task_queued_timeout_check_interval"),
@@ -3218,6 +3241,8 @@ class SchedulerJobRunner(BaseJobRunner, LoggingMixin):
             backfill_id = dag_run.backfill_id
             try:
                 dag = dag_run.dag = cached_get_dag(dag_run)
+                if dag:
+                    _ = dag.timetable
             except DBAPIError:
                 raise
             except Exception:

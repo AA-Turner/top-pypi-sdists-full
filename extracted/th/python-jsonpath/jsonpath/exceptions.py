@@ -152,6 +152,10 @@ class JSONPathRecursionError(JSONPathError, RecursionError):
         self.token = token
 
 
+class JSONPathValueError(JSONPathError):
+    """The exceptions raised when large numeric literals can't be parsed."""
+
+
 class JSONPointerError(Exception):
     """Base class for all JSON Pointer errors."""
 

@@ -52,6 +52,11 @@ from .literals import (
     EngineTypeType,
     InboundConnectionStatusCodeType,
     IndexStatusType,
+    IngestionInitialScanType,
+    IngestionIssueCodeType,
+    IngestionJobStatusType,
+    IngestionStateType,
+    IngestionStreamStatusType,
     InitiatedByType,
     InsightEntityTypeType,
     InsightFeedbackThumbsType,
@@ -160,6 +165,8 @@ __all__ = (
     "AvailabilityZoneInfoTypeDef",
     "CancelDomainConfigChangeRequestTypeDef",
     "CancelDomainConfigChangeResponseTypeDef",
+    "CancelIngestionJobRequestTypeDef",
+    "CancelIngestionJobResponseTypeDef",
     "CancelServiceSoftwareUpdateRequestTypeDef",
     "CancelServiceSoftwareUpdateResponseTypeDef",
     "CancelledChangePropertyTypeDef",
@@ -195,6 +202,10 @@ __all__ = (
     "CreateDomainResponseTypeDef",
     "CreateIndexRequestTypeDef",
     "CreateIndexResponseTypeDef",
+    "CreateIngestionJobRequestTypeDef",
+    "CreateIngestionJobResponseTypeDef",
+    "CreateIngestionStreamRequestTypeDef",
+    "CreateIngestionStreamResponseTypeDef",
     "CreateOutboundConnectionRequestTypeDef",
     "CreateOutboundConnectionResponseTypeDef",
     "CreatePackageRequestTypeDef",
@@ -218,6 +229,8 @@ __all__ = (
     "DeleteInboundConnectionResponseTypeDef",
     "DeleteIndexRequestTypeDef",
     "DeleteIndexResponseTypeDef",
+    "DeleteIngestionStreamRequestTypeDef",
+    "DeleteIngestionStreamResponseTypeDef",
     "DeleteOutboundConnectionRequestTypeDef",
     "DeleteOutboundConnectionResponseTypeDef",
     "DeletePackageRequestTypeDef",
@@ -316,6 +329,10 @@ __all__ = (
     "GetDomainMaintenanceStatusResponseTypeDef",
     "GetIndexRequestTypeDef",
     "GetIndexResponseTypeDef",
+    "GetIngestionJobRequestTypeDef",
+    "GetIngestionJobResponseTypeDef",
+    "GetIngestionStreamRequestTypeDef",
+    "GetIngestionStreamResponseTypeDef",
     "GetMigrationRequestTypeDef",
     "GetMigrationResponseTypeDef",
     "GetPackageVersionHistoryRequestTypeDef",
@@ -334,6 +351,21 @@ __all__ = (
     "IdentityCenterOptionsTypeDef",
     "InboundConnectionStatusTypeDef",
     "InboundConnectionTypeDef",
+    "IngestionIssueTypeDef",
+    "IngestionJobDetailTypeDef",
+    "IngestionJobS3SourceTypeDef",
+    "IngestionJobSourceTypeDef",
+    "IngestionJobSummaryTypeDef",
+    "IngestionS3StatisticsTypeDef",
+    "IngestionStatisticsTypeDef",
+    "IngestionStreamBucketConfigTypeDef",
+    "IngestionStreamDetailTypeDef",
+    "IngestionStreamS3SourceOutputTypeDef",
+    "IngestionStreamS3SourceTypeDef",
+    "IngestionStreamSourceOutputTypeDef",
+    "IngestionStreamSourceTypeDef",
+    "IngestionStreamSourceUnionTypeDef",
+    "IngestionStreamSummaryTypeDef",
     "InsightEntityTypeDef",
     "InsightFeedbackEntityTypeDef",
     "InsightFeedbackRequestTypeDef",
@@ -363,6 +395,12 @@ __all__ = (
     "ListDomainNamesResponseTypeDef",
     "ListDomainsForPackageRequestTypeDef",
     "ListDomainsForPackageResponseTypeDef",
+    "ListIngestionJobsRequestPaginateTypeDef",
+    "ListIngestionJobsRequestTypeDef",
+    "ListIngestionJobsResponseTypeDef",
+    "ListIngestionStreamsRequestPaginateTypeDef",
+    "ListIngestionStreamsRequestTypeDef",
+    "ListIngestionStreamsResponseTypeDef",
     "ListInsightsRequestTypeDef",
     "ListInsightsResponseTypeDef",
     "ListInstanceTypeDetailsRequestTypeDef",
@@ -688,6 +726,11 @@ class CancelledChangePropertyTypeDef(TypedDict):
     ActiveValue: NotRequired[str]
 
 
+class CancelIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobId: str
+
+
 class CancelServiceSoftwareUpdateRequestTypeDef(TypedDict):
     DomainName: str
 
@@ -947,6 +990,11 @@ class DeleteInboundConnectionRequestTypeDef(TypedDict):
 class DeleteIndexRequestTypeDef(TypedDict):
     DomainName: str
     IndexName: str
+
+
+class DeleteIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamId: str
 
 
 class DeleteOutboundConnectionRequestTypeDef(TypedDict):
@@ -1233,6 +1281,16 @@ class GetIndexRequestTypeDef(TypedDict):
     IndexName: str
 
 
+class GetIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobId: str
+
+
+class GetIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamId: str
+
+
 class GetMigrationRequestTypeDef(TypedDict):
     migrationId: str
 
@@ -1265,6 +1323,49 @@ class GetUpgradeStatusRequestTypeDef(TypedDict):
 class InboundConnectionStatusTypeDef(TypedDict):
     StatusCode: NotRequired[InboundConnectionStatusCodeType]
     Message: NotRequired[str]
+
+
+class IngestionIssueTypeDef(TypedDict):
+    Code: NotRequired[IngestionIssueCodeType]
+    Message: NotRequired[str]
+
+
+class IngestionJobS3SourceTypeDef(TypedDict):
+    Bucket: str
+    BucketOwnerAccountId: NotRequired[str]
+    KeyPrefix: NotRequired[str]
+
+
+class IngestionJobSummaryTypeDef(TypedDict):
+    IngestionJobId: NotRequired[str]
+    Arn: NotRequired[str]
+    IngestionJobName: NotRequired[str]
+    IndexName: NotRequired[str]
+    Status: NotRequired[IngestionJobStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+
+
+class IngestionS3StatisticsTypeDef(TypedDict):
+    ObjectsDiscovered: NotRequired[int]
+    ObjectsIngested: NotRequired[int]
+    ObjectsFailed: NotRequired[int]
+
+
+class IngestionStreamBucketConfigTypeDef(TypedDict):
+    Bucket: str
+    BucketOwnerAccountId: NotRequired[str]
+    InitialScan: NotRequired[IngestionInitialScanType]
+
+
+class IngestionStreamSummaryTypeDef(TypedDict):
+    IngestionStreamId: NotRequired[str]
+    Arn: NotRequired[str]
+    IngestionStreamName: NotRequired[str]
+    IndexName: NotRequired[str]
+    Status: NotRequired[IngestionStreamStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
 
 
 InsightFeedbackEntityTypeDef = TypedDict(
@@ -1361,6 +1462,18 @@ class ListDomainNamesRequestTypeDef(TypedDict):
 
 class ListDomainsForPackageRequestTypeDef(TypedDict):
     PackageID: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListIngestionJobsRequestTypeDef(TypedDict):
+    DomainName: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListIngestionStreamsRequestTypeDef(TypedDict):
+    DomainName: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
@@ -1652,6 +1765,14 @@ AttachDataSourceResponseTypeDef = TypedDict(
 )
 
 
+class CancelIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobId: str
+    DomainName: str
+    IngestionJobName: str
+    Status: IngestionJobStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class CreateIndexResponseTypeDef(TypedDict):
     Status: IndexStatusType
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1664,6 +1785,14 @@ class DeleteDataSourceResponseTypeDef(TypedDict):
 
 class DeleteIndexResponseTypeDef(TypedDict):
     Status: IndexStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamId: str
+    DomainName: str
+    IngestionStreamName: str
+    Status: IngestionStreamStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2225,6 +2354,36 @@ class MigrationSummaryTypeDef(TypedDict):
     updatedAt: NotRequired[datetime]
 
 
+class IngestionJobSourceTypeDef(TypedDict):
+    S3: IngestionJobS3SourceTypeDef
+
+
+class ListIngestionJobsResponseTypeDef(TypedDict):
+    IngestionJobSummaries: list[IngestionJobSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class IngestionStatisticsTypeDef(TypedDict):
+    S3: NotRequired[IngestionS3StatisticsTypeDef]
+
+
+class IngestionStreamS3SourceOutputTypeDef(TypedDict):
+    SqsArn: str
+    Buckets: NotRequired[list[IngestionStreamBucketConfigTypeDef]]
+
+
+class IngestionStreamS3SourceTypeDef(TypedDict):
+    SqsArn: str
+    Buckets: NotRequired[Sequence[IngestionStreamBucketConfigTypeDef]]
+
+
+class ListIngestionStreamsResponseTypeDef(TypedDict):
+    IngestionStreamSummaries: list[IngestionStreamSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class InsightFeedbackRequestTypeDef(TypedDict):
     Entity: InsightFeedbackEntityTypeDef
     InsightId: str
@@ -2262,6 +2421,16 @@ class PackageAssociationConfigurationTypeDef(TypedDict):
 
 class ListApplicationsRequestPaginateTypeDef(TypedDict):
     statuses: NotRequired[Sequence[ApplicationStatusType]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListIngestionJobsRequestPaginateTypeDef(TypedDict):
+    DomainName: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListIngestionStreamsRequestPaginateTypeDef(TypedDict):
+    DomainName: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -2615,6 +2784,41 @@ class ListMigrationsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class CreateIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobName: str
+    IndexName: str
+    Source: IngestionJobSourceTypeDef
+    FailureIndexName: NotRequired[str]
+    TagList: NotRequired[Sequence[TagTypeDef]]
+
+
+class IngestionJobDetailTypeDef(TypedDict):
+    IngestionJobId: NotRequired[str]
+    Arn: NotRequired[str]
+    DomainArn: NotRequired[str]
+    DomainName: NotRequired[str]
+    IngestionJobName: NotRequired[str]
+    IndexName: NotRequired[str]
+    FailureIndexName: NotRequired[str]
+    Source: NotRequired[IngestionJobSourceTypeDef]
+    Status: NotRequired[IngestionJobStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    State: NotRequired[IngestionStateType]
+    Statistics: NotRequired[IngestionStatisticsTypeDef]
+    FailureReasons: NotRequired[list[IngestionIssueTypeDef]]
+    ActiveAlerts: NotRequired[list[IngestionIssueTypeDef]]
+
+
+class IngestionStreamSourceOutputTypeDef(TypedDict):
+    S3: IngestionStreamS3SourceOutputTypeDef
+
+
+class IngestionStreamSourceTypeDef(TypedDict):
+    S3: IngestionStreamS3SourceTypeDef
+
+
 class AssociatePackageRequestTypeDef(TypedDict):
     PackageID: str
     DomainName: str
@@ -2872,6 +3076,40 @@ class StartMigrationRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
 
 
+class CreateIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobDetail: IngestionJobDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobDetail: IngestionJobDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class IngestionStreamDetailTypeDef(TypedDict):
+    IngestionStreamId: NotRequired[str]
+    Arn: NotRequired[str]
+    DomainArn: NotRequired[str]
+    DomainName: NotRequired[str]
+    IngestionStreamName: NotRequired[str]
+    IndexName: NotRequired[str]
+    FailureIndexName: NotRequired[str]
+    Source: NotRequired[IngestionStreamSourceOutputTypeDef]
+    RoleArn: NotRequired[str]
+    Status: NotRequired[IngestionStreamStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    State: NotRequired[IngestionStateType]
+    Statistics: NotRequired[IngestionStatisticsTypeDef]
+    FailureReasons: NotRequired[list[IngestionIssueTypeDef]]
+    ActiveAlerts: NotRequired[list[IngestionIssueTypeDef]]
+
+
+IngestionStreamSourceUnionTypeDef = Union[
+    IngestionStreamSourceTypeDef, IngestionStreamSourceOutputTypeDef
+]
+
+
 class AssociatePackageResponseTypeDef(TypedDict):
     DomainPackageDetails: DomainPackageDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2942,6 +3180,26 @@ class CompareDomainConfigurationResponseTypeDef(TypedDict):
     TargetDomainArn: str
     Categories: dict[str, CategoryDiffResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamDetail: IngestionStreamDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamDetail: IngestionStreamDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamName: str
+    IndexName: str
+    Source: IngestionStreamSourceUnionTypeDef
+    RoleArn: str
+    FailureIndexName: NotRequired[str]
+    TagList: NotRequired[Sequence[TagTypeDef]]
 
 
 class CatalogOptionsStatusTypeDef(TypedDict):

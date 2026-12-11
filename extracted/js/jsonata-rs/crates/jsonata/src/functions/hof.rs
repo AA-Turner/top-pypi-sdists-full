@@ -256,7 +256,7 @@ pub fn sift(ev: &mut Evaluator, args: &[JValue]) -> JResult<JValue> {
         None => return Ok(JValue::Undefined),
     };
 
-    let mut result = Object::new();
+    let mut result = Object::default();
     for (key, entry) in entries {
         let func_args = hof_func_args(
             &func,

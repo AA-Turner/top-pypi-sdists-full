@@ -589,7 +589,10 @@ def _guard_fix(source: _Source, diagnostic: Diagnostic) -> list[TextEdit]:
             or (statement_span := source.full_statement(joined)) is None
         ):
             return []
-        return [source.replace(first, condition), TextEdit(*statement_span, "")]
+        start, end = statement_span
+        if not source.text[(gap := source.starts[_last_line(kept)]) : start].strip():
+            start = gap
+        return [source.replace(first, condition), TextEdit(start, end, "")]
     return []
 
 
@@ -1644,6 +1647,8 @@ _BUILDERS: Final[dict[str, Callable[[_Source, Diagnostic], list[TextEdit]]]] = {
     "SARJ504": _jwt_fix,
     "SARJ508": _loguru_fix,
     "SARJ509": _printf_fix,
+    "SARJ712": _native_fix,
+    "SARJ713": _native_fix,
 }
 
 

@@ -12,7 +12,6 @@ def probe_curves_then_matrix(
     domain: Sequence[tuple[float, float]] | None = None,
     rtol: float = 1e-07,
 ) -> tuple[list[_Fn], np.ndarray, np.ndarray] | None: ...
-
 def probe_matrix_then_curves(
     fn: _Fn,
     n_in: int,

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 from loguru import logger
 
 POLL, TAIL, GRACE, EVERY = 0.2, 4000, 5.0, 1.0
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 RUNS: dict = {}               # run id -> its wrapper's Popen, for the runs started by this process (the rest are read by pid off their record)
 _WATCHED: set = set()
 _GEN = [0]                    # ...each watcher follows for the generation it started in: reset() ends them all, nothing handed on
@@ -56,10 +56,14 @@ def answers(url: str, wait: float = 0.5) -> bool:
     except OSError: return False
 
 
-def _read(path: str) -> str:
+def _read(path: str, last: int = 0) -> str:
+    "What it printed - its `last` bytes only where given: a long job's log grows for hours, and its card reads its tail every beat."
     from .shellgate import text
     try:
-        with open(path, 'rb') as f: return text(f.read())
+        with open(path, 'rb') as f:
+            if last and f.seek(0, os.SEEK_END) > last: f.seek(-last, os.SEEK_END)
+            else: f.seek(0)
+            return text(f.read())
     except OSError: return ''
 
 
@@ -79,9 +83,28 @@ def _meta(rid) -> dict:
     except (OSError, ValueError): return {}
 def _save(m: dict):
     f = _dir() / f"{m['run']}.json"; t = f.with_suffix('.part')
-    t.write_text(json.dumps(m), encoding='utf-8'); os.replace(t, f)
+    with _LOCK:
+        t.write_text(json.dumps(m), encoding='utf-8')
+        # ...Windows refuses a replace while a reader has the record open (its card's read, its watcher's beat): a moment later it goes
+        for i in range(40):
+            try: return os.replace(t, f)
+            except PermissionError:
+                if i == 39: raise
+                time.sleep(0.05)
 def _safe(rid) -> str: return re.sub(r'[^\w-]', '', str(rid))
-def _all() -> list: return [m for f in sorted(_dir().glob('*.json')) if (m := _meta(f.stem))]
+_ALL: dict = {}
+def _all() -> list:
+    """Every run's record - read again only once the folder changed (a record written, a run dropped): every task's status asks it, so the
+    folder is looked at once a page read (readonce), never once a task - the rail's states made it and asked its time 1,500 times."""
+    from .readonce import kept
+    return [dict(m) for m in kept(('serve.all',), _records)]
+def _records() -> list:
+    d = _dir()
+    try: at = (str(d), d.stat().st_mtime_ns)
+    except OSError: at = None
+    if at is None or _ALL.get('at') != at:
+        _ALL.update(at=at, all=[m for f in sorted(d.glob('*.json')) if (m := _meta(f.stem))])
+    return _ALL['all']
 def _code(m: dict):
     "Its command's exit code, from the wrapper's file - None while it runs, or where it never wrote one (ended from outside)."
     try: return int((_dir() / f"{m['run']}.exit").read_text().strip())
@@ -148,14 +171,65 @@ def run(argv: list, cwd: str = '', tid=None, command: str = '', env: dict = None
 
 
 def state(rid: str) -> dict:
-    "What a kept run is now: running, since when, its link, the tail of what it printed, and its exit code once it ended."
+    """What a kept run is now: running, since when, its link, the tail of what it printed, its exit code once it ended - and, said once for
+    the card, the pill and its agent alike, its `phase` (running | finished | failed | stopped | gone), `secs` it ran or has run, `ended` when."""
     m = _meta(rid)
-    if not m: return {'run': str(rid), 'running': False, 'url': '', 'tail': '', 'gone': True}
+    if not m: return {'run': str(rid), 'running': False, 'url': '', 'tail': '', 'gone': True, 'phase': 'gone', 'secs': None, 'ended': None}
     rc = _code(m)
-    running, tail = rc is None and _alive(m), _read(m.get('log') or '')
+    running, tail = rc is None and _alive(m), _read(m.get('log') or '', 4 * TAIL)
     if running and not m.get('url') and (url := listening(tail)): _save(m := {**m, 'url': url})
+    end = None if running else _ended_at(m)
+    try: secs = max(0, int(((end or datetime.now()) - datetime.fromisoformat(m['since'])).total_seconds()))
+    except (KeyError, TypeError, ValueError): secs = None
+    phase = 'running' if running else 'stopped' if m.get('stopped') else 'gone' if rc is None and not end else 'finished' if rc == 0 else 'failed'
     return {'run': m['run'], 'running': running, 'url': m.get('url') if running else '', 'tail': tail[-TAIL:], 'exit': rc,
-            'stopped': bool(m.get('stopped')), 'tid': m.get('tid'), 'since': m.get('since'), 'log': m.get('log')}
+            'stopped': bool(m.get('stopped')), 'tid': m.get('tid'), 'since': m.get('since'), 'log': m.get('log'), 'command': m.get('command') or '',
+            'cwd': m.get('cwd') or '', 'phase': phase, 'secs': secs, 'ended': end and end.isoformat(timespec='seconds'), 'progress': progress(tail)}
+def _ended_at(m: dict):
+    "When it ended: its exit file's time - None where it wrote none (ended from outside)."
+    try: return datetime.fromtimestamp((_dir() / f"{m['run']}.exit").stat().st_mtime)
+    except (OSError, KeyError): return None
+
+
+# ── HOW FAR IT IS, AS ITS OUTPUT COUNTS IT: a counter ("batch 3/5", "3 of 5") or a percent ("42%") in its last lines - a pattern of the
+# output's structure, never what its words mean. The newest one wins; a "3/5" whose first number is past its second is no counter (a date)
+_COUNT = re.compile(r'(?:([A-Za-z][\w-]{0,30})\s+)?\b(\d{1,7})\s*(?:/|\bof\b)\s*(\d{1,7})\b', re.I)
+_PCT = re.compile(r'(?<![\d.])(\d{1,3}(?:\.\d+)?)\s?%')
+def progress(tail: str) -> dict | None:
+    "{'done', 'of', 'pct', 'text'} read off the newest counter or percent in `tail`'s last lines - None where it shows none."
+    for ln in reversed(str(tail or '').splitlines()[-40:]):
+        got = [(x.start(), {'done': int(x[2]), 'of': int(x[3]), 'pct': round(100 * int(x[2]) / int(x[3])), 'text': ' '.join(filter(None, (x[1], f'{x[2]}/{x[3]}')))})
+               for x in _COUNT.finditer(ln) if 0 < int(x[3]) and int(x[2]) <= int(x[3])]
+        got += [(x.start(), {'done': None, 'of': None, 'pct': min(100, round(float(x[1]))), 'text': f'{x[1]}%'}) for x in _PCT.finditer(ln) if float(x[1]) <= 100]
+        if got: return max(got, key=lambda g: g[0])[1]
+    return None
+
+
+def took(secs) -> str:
+    "A run's length as the card says it: '40 s', '12 min', '2 h 5 min'."
+    if secs is None: return ''
+    s = int(secs)
+    return f'{s} s' if s < 60 else f'{s // 60} min' if s < 3600 else f"{s // 3600} h{f' {s % 3600 // 60} min' if s % 3600 >= 60 else ''}"
+PHASES = {'running': 'Running', 'finished': 'Finished', 'failed': 'Failed', 'stopped': 'Stopped', 'gone': 'Not running now'}
+def said(st: dict) -> str:
+    "A run in one line - 'Running · batch 3/5 · 12 min', 'Finished · exit 0 · 47 min', 'Failed · exit 1 · 3 min': its card's, its task's pill and its agent's."
+    ph = st.get('phase') or 'gone'
+    return ' · '.join(x for x in (PHASES[ph], (st.get('progress') or {}).get('text', '') if ph == 'running' else '',
+                                   f"exit {st['exit']}" if ph in ('finished', 'failed') and st.get('exit') is not None else '',
+                                   took(st.get('secs')) if ph != 'gone' else '') if x)
+
+
+def moment(tid) -> str:
+    "Where the runs task `tid` raised stand now - what no table holds and its status reads (taskstate._moment)."
+    return '|'.join(f"{m['run']}:{state(m['run'])['phase']}" for m in _all() if not m.get('url') and tid is not None and str(m.get('tid')) == str(tid) and not m.get('done'))
+
+
+def running(tid) -> dict | None:
+    """The command his press started for task `tid` that runs now, as state() says it - None where none does. A server kept for it (one that
+    listens) is no job at work: the task is not "running a command" while its page is up."""
+    for m in _all():
+        if str(m.get('tid')) == str(tid) and not m.get('done') and not m.get('url') and (st := state(m['run']))['running'] and not st['url']: return st
+    return None
 
 
 def stop(rid: str) -> bool:
@@ -190,6 +264,21 @@ def watch(store, rid: str, job: dict = None):
     threading.Thread(target=_follow, args=(store, rid, _GEN[0]), daemon=True, name=f'run-{rid}').start()
 
 
+def runs_on(rid) -> bool:
+    """Is kept run `rid` at work, its end not yet told - a call held at the card his press started it from waits for that end (agenttools.wait_for).
+    A server is no job at work once it listens: its link is the answer."""
+    return bool(rid) and bool(m := _meta(rid)) and not m.get('told') and not m.get('url')
+
+
+OUT = 20000                   # ...what it printed, as its call hears it at its end: whole up to this many characters, then its last ones
+def printed(m: dict) -> tuple:
+    "(what run `m` printed - its last OUT characters -, how many characters before them were left out)."
+    try: size = os.path.getsize(m.get('log') or '')
+    except (OSError, TypeError): size = 0
+    said = _read(m.get('log') or '', OUT)
+    return said, max(0, size - len(said.encode('utf-8', 'replace')))
+
+
 def then(rid: str, nxt: dict) -> bool:
     "What runs after kept run `rid` once it ends (shellgate.approve_steps), kept on its record - False where its end was already handed on."
     with _LOCK:
@@ -214,34 +303,49 @@ def _follow(store, rid: str, gen: int):
 
 
 def ended(store, rid: str) -> bool:
-    "Run `rid` is over: its card settled and its agent told, once - the record keeps that it was (`done`). False where it was already."
+    "Run `rid` is over: its card settled and its agent told, once - the record keeps that it was (`done`), then that it was told (`told`). False where it was already."
     with _LOCK:
         m = _meta(rid)
         if not m or m.get('done') or state(rid)['running']: return False
         _save({**m, 'done': True})
     RUNS.pop(rid, None)
-    if m.get('job'):
-        from . import shellgate
-        shellgate.ran_out(store, m, state(rid))
+    try:
+        if m.get('job'):
+            from . import shellgate
+            shellgate.ran_out(store, m, state(rid))
+    finally: _save({**_meta(rid), 'told': True})
+    # ...its cards are drawn again with how it ended, and its task's status moves off "running a command"
+    if m.get('tid') and store is not None:
+        from . import chatlog
+        try: chatlog.advance_soon(store, int(m['tid'])); store._poke('task-changed', task_id=int(m['tid']))
+        except Exception as e: logger.debug(f'serve: run {rid} - its card was not settled at its end - {e}')
     return True
 
 
 def reset() -> int:
-    """Every kept run of this home ended and its watching dropped, nothing handed on - the store its watchers report to is going (a test's end).
-    How many were running."""
+    """Every kept run of this home ended, its watching dropped and its record gone, nothing handed on - the store its watchers report to is going
+    (a test's end). How many were running."""
     _GEN[0] += 1
     left = [m for m in _all() if not m.get('done')]
     n = sum(stop(m['run']) for m in left)
-    for m in left: _save({**m, 'done': True})
+    # ...and every record goes with that store: a run's task id names a task of THAT store, and the next one's tasks take the same ids
+    for m in _all():
+        for f in (_dir() / f"{m['run']}.exit", _dir() / f"{m['run']}.json"):
+            try: os.remove(f)
+            except OSError: pass
     with _LOCK: RUNS.clear(); _WATCHED.clear()
     return n
 
 
 def resume(store) -> int:
-    "On start: every kept run its press handed on and not yet ended is followed again - running still, or ended while the app was down."
+    """On start: every kept run its press handed on and not yet ended is followed again - running still, or ended while the app was down.
+    One whose task is closed is ended instead, as its close would have (stop_task): a quit between Done and the stop behind it left a closed
+    task's server up, followed again (review 2, 2026-12-10)."""
     n = 0
     for m in _all():
-        if m.get('job') and not m.get('done'): watch(store, m['run']); n += 1
+        if m.get('done'): continue
+        if m.get('tid') and (store.get_task(int(m['tid'])) or {}).get('Status') in ('done', 'dropped'): stop(m['run'])
+        elif m.get('job'): watch(store, m['run']); n += 1
     return n
 
 

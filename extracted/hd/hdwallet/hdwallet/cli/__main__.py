@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -218,7 +218,7 @@ def cli_seed(**kwargs) -> None:
     "-p", "--path", type=str, default=None, help="Set Path for derivation", show_default=True
 )
 @click.option(
-    "-i", "--indexes", type=list, default=[], help="Set Indexes for derivation", show_default=True
+    "-i", "--indexes", type=list, default=[], help="Set Indexes for derivation", show_default=False
 )
 @click.option(
     "-prv", "--private-key", type=str, default=None, help="Set Private key", show_default=True
@@ -351,7 +351,7 @@ def cli_dump(**kwargs) -> None:  # cli_dumps(max_content_width=120)
     "-p", "--path", type=str, default=None, help="Set Path for derivation", show_default=True
 )
 @click.option(
-    "-i", "--indexes", type=list, default=[], help="Set Indexes for derivation", show_default=True
+    "-i", "--indexes", type=list, default=[], help="Set Indexes for derivation", show_default=False
 )
 @click.option(
     "-prv", "--private-key", type=str, default=None, help="Set Private key", show_default=True

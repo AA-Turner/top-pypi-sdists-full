@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-__all__ = ["SequenceModule"]
+__all__ = ["SequenceModule", "record_modules"]
 
 import ast
+import contextlib
+import contextvars
 import inspect
 import re
 import sys
@@ -24,12 +26,71 @@ SEQUENCE_VIEWS = (
 )
 
 
+_RECORDED: contextvars.ContextVar[list | None] = contextvars.ContextVar(
+    "recorded_modules", default=None
+)
+
+
+@contextlib.contextmanager
+def record_modules():
+    """Collect the sequence modules constructed inside the ``with`` block.
+
+    Yields a list that each module joins once its constructor returns, so a
+    module built inside another precedes it. Nested blocks each collect every
+    module constructed inside them.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> import pypulseqpp.sequences as design
+    >>> with design.record_modules() as modules:
+    ...     exc = design.SpatialSelectiveExcitation(pp.Opts(), 10, 5e-3)
+    >>> [module.role for module in modules]
+    ['SpatialSelectiveExcitation']
+    """
+    outer = _RECORDED.get()
+    recorded: list = []
+    token = _RECORDED.set(recorded)
+    try:
+        yield recorded
+    finally:
+        _RECORDED.reset(token)
+        if outer is not None:
+            outer.extend(recorded)
+
+
 def _unique(events: tuple) -> list:
     """Return the distinct objects in ``events``, by identity, in first-seen order."""
     seen: dict[int, Any] = {}
     for event in events:
         seen.setdefault(id(event), event)
     return list(seen.values())
+
+
+def _events_in(values: tuple) -> tuple:
+    """Return the RF and gradient events among ``values`` and the lists and tuples in them."""
+    found = []
+    for value in values:
+        items = value if isinstance(value, list | tuple) else (value,)
+        found.extend(item for item in items if getattr(item, "type", None) in _COSTED)
+    return tuple(found)
+
+
+#: Event types :func:`pypulseqpp.module_costs` attributes to a module.
+_COSTED = ("rf", "trap", "grad")
+
+
+def _for_role(role: str, args: tuple, kwargs: dict) -> tuple[tuple, dict]:
+    """Swap the system argument for the limits of ``role`` (:func:`pypulseqpp.module_system`)."""
+    from pypulseq import Opts
+
+    from .._opts import module_system
+
+    if "system" in kwargs and isinstance(kwargs["system"], Opts):
+        return args, {**kwargs, "system": module_system(kwargs["system"], role)}
+    if args and isinstance(args[0], Opts):
+        return (module_system(args[0], role), *args[1:]), kwargs
+    return args, kwargs
 
 
 #: Docstring sections a module inherits from the modules it is built on. With
@@ -203,7 +264,13 @@ class SequenceModule(ABC):
     Parameters
     ----------
     *args, **kwargs
-        Forwarded to :meth:`init_module`.
+        Forwarded to :meth:`init_module`. The system limits, the first
+        argument or ``system``, are first replaced by
+        :func:`pypulseqpp.module_system` of the module's role.
+    role : str, default=None
+        Keyword only. The name the module's ceilings are looked up by
+        (:func:`pypulseqpp.with_module_caps`); its class name when None. Two
+        modules of one class share their ceilings unless one is given a role.
 
     Attributes
     ----------
@@ -213,6 +280,8 @@ class SequenceModule(ABC):
     center : float
         Timing reference (s) from the module start, set by the subclass:
         typically an RF centre or an echo.
+    role : str
+        The name the module's ceilings are looked up by.
 
     Notes
     -----
@@ -250,7 +319,10 @@ class SequenceModule(ABC):
         cls._written_doc = vars(cls).get("__doc__")
         cls.__doc__ = _constructor_doc(cls)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, role: str | None = None, **kwargs: Any) -> None:
+        self.role = type(self).__name__ if role is None else str(role)
+        args, kwargs = _for_role(self.role, args, kwargs)
+        self._borrowed = _events_in((*args, *kwargs.values()))
         self._seq = None
         self._blocks: list[tuple] = []
         self._played: dict[int, Any] = {}
@@ -264,6 +336,9 @@ class SequenceModule(ABC):
         self.init_module(*args, **kwargs)
 
         self._finalize()
+        recorded = _RECORDED.get()
+        if recorded is not None:
+            recorded.append(self)
 
     @abstractmethod
     def init_module(self, *args: Any, **kwargs: Any) -> None:

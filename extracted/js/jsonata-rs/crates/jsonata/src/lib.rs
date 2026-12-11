@@ -7,6 +7,7 @@ pub mod errors;
 pub mod evaluator;
 pub mod frame;
 pub mod functions;
+pub mod hash;
 pub mod json;
 pub mod parser;
 pub mod signature;

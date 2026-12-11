@@ -59,16 +59,6 @@ from torch_checkpointing.metadata_serialization import METADATA_FILE_NAME
 from torch_checkpointing.storage.filesystem import LocalFileSystemStorageConfig
 from torch_checkpointing.types import RankInfo
 
-# These tests spawn a multi-process group and exercise the async saver's
-# accelerator staging, so they require an accelerator.
-pytestmark = [
-    pytest.mark.gpus_needed_4,
-    pytest.mark.skipif(
-        not torch.accelerator.is_available(),
-        reason="requires an accelerator (multi-process DTensor resharding)",
-    ),
-]
-
 
 class _UnsupportedShardingMetadata(ShardingMetadata):
     def to_dict(self) -> dict[str, Any]:
@@ -120,7 +110,9 @@ def test_generate_load_plans_skips_path_with_unsupported_source_metadata() -> No
         rank_to_layout_info={},
     )
 
-    resharding_info = DefaultResharder()._generate_load_plans(
+    resharding_info = DefaultResharder().generate_load_plans(
+        item_key="model",
+        target={"weight": torch.zeros(8, 8)},
         target_metadata={nested_path: dtensor_metadata},
         source_metadata=source_metadata,
     )
@@ -150,7 +142,9 @@ def test_generate_load_plans_marks_non_intersecting_target_shard_non_reshardable
     )
 
     with caplog.at_level(logging.WARNING):
-        resharding_info = DefaultResharder()._generate_load_plans(
+        resharding_info = DefaultResharder().generate_load_plans(
+            item_key="model",
+            target={"weight": torch.zeros(4, 8)},
             target_metadata={nested_path: dtensor_metadata},
             source_metadata=source_metadata,
         )
@@ -201,9 +195,8 @@ class TestDefaultResharder(DTensorTestBase):
             rank_info=self.rank_info,
             process_group=dist.distributed_c10d._get_default_group(),
         )
-        result = metadata_manager.compute_metadata(checkpoint_info)
-        assert result is not None, "Expected fresh metadata computation"
-        return result
+        metadata_manager.compute_distributed_metadata(checkpoint_info)
+        return metadata_manager.get_computed_metadata()
 
     def _save_checkpoint_info(
         self,

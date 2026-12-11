@@ -20,11 +20,16 @@ class SiteGroupUpdate:
         name (str | Unset):
         colour (SiteGroupUpdateColour | Unset):
         notes (str | Unset):
+        rule (str | Unset): P3-163 smart group: a sites-list filter as a `GET /v1/sites` query string (`status`,
+            `product_line`, `server`, `search`, `domains`, Moz bounds; `org_id` and `group` are dropped). The group's sites
+            are whatever matches it when read, so a new matching site joins at once and no membership is stored; adding or
+            removing sites by hand is refused (422). Validated like the list: a value the list refuses is refused here.
     """
 
     name: str | Unset = UNSET
     colour: SiteGroupUpdateColour | Unset = UNSET
     notes: str | Unset = UNSET
+    rule: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +41,8 @@ class SiteGroupUpdate:
 
         notes = self.notes
 
+        rule = self.rule
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -45,6 +52,8 @@ class SiteGroupUpdate:
             field_dict["colour"] = colour
         if notes is not UNSET:
             field_dict["notes"] = notes
+        if rule is not UNSET:
+            field_dict["rule"] = rule
 
         return field_dict
 
@@ -62,10 +71,13 @@ class SiteGroupUpdate:
 
         notes = d.pop("notes", UNSET)
 
+        rule = d.pop("rule", UNSET)
+
         site_group_update = cls(
             name=name,
             colour=colour,
             notes=notes,
+            rule=rule,
         )
 
         site_group_update.additional_properties = d

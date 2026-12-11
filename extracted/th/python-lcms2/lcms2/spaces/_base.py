@@ -5,18 +5,18 @@ The `ColorSpace` base class and its registry.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import DTypeLike
 
-from .._parallel import parallel_worthwhile, run_chunks
-from .._parse import parse_color_text
+from .._channels import check_channel_names, default_channel_names
 from ._domain import check_circular_channels, resolve_channels_and_domain
 
 if TYPE_CHECKING:
     from .._profile import Profile
+    from ..icc import ICCWriteResult
 
 __all__ = ["ColorSpace"]
 
@@ -69,8 +69,14 @@ class ColorSpace:
     device_domain : tuple or list of tuple, optional
         Device value range written to ICC profiles: one ``(lo, hi)`` pair
         shared by every channel, or one pair per channel. Defaults to the
-        class attribute, ``(0.0, 1.0)``. Values outside it are clamped in a
-        saved profile. Each end must be finite and ``lo < hi``.
+        class attribute, ``(0.0, 1.0)``. Profile tables cover exactly this
+        range and clamp values outside it, so a space that needs negative or
+        above-1 device values must declare a wider range, for example
+        ``(-0.5, 1.5)``. Each end must be finite and ``lo < hi``.
+    channel_names : sequence of str, optional
+        One name per channel, unique ignoring case. Defaults to the class attribute, and to the
+        conventional names of the ICC data colour space (``"r"``, ``"g"``, ``"b"`` for RGB;
+        ``"ch1"`` to ``"chN"`` when there is none).
 
     Attributes
     ----------
@@ -78,6 +84,9 @@ class ColorSpace:
         Number of device channels.
     device_domain : list of tuple
         One ``(lo, hi)`` pair per channel, whichever form was given.
+    channel_names : tuple of str
+        One name per channel, in channel order; `lcms2.Profile.channel_names` is the profile
+        counterpart, and `lcms2.Profile.device_domain` the counterpart of `device_domain`.
     circular_device_channels : frozenset of int
         Device channels holding an angle; they wrap over their `device_domain` range (0..360 for degrees).
     icc_colour_space_signature : bytes or None
@@ -91,7 +100,8 @@ class ColorSpace:
         `device_domain`.
     ValueError
         If `n_channels` disagrees with `device_domain`, a range is invalid, or
-        `circular_device_channels` names a channel the space does not have.
+        `circular_device_channels` names a channel the space does not have, or `channel_names`
+        has the wrong length, an empty name or two names equal ignoring case.
 
     Examples
     --------
@@ -112,6 +122,7 @@ class ColorSpace:
     icc_colour_space_signature: bytes | None = None
     circular_device_channels: frozenset = frozenset()
     device_domain: tuple | list = (0.0, 1.0)
+    channel_names: Sequence[str] | None = None
     _registry_name: str | None = None
 
     def __init__(
@@ -121,6 +132,7 @@ class ColorSpace:
         from_xyz: Callable | None = None,
         name: str | None = None,
         device_domain: tuple | list | None = None,
+        channel_names: Sequence[str] | None = None,
     ):
         """Create a color space from callables, or as a configured subclass.
 
@@ -141,6 +153,9 @@ class ColorSpace:
             Device value range written to ICC profiles: one ``(lo, hi)`` pair
             shared by every channel, or one pair per channel. Defaults to the
             class attribute, ``(0.0, 1.0)``.
+        channel_names : sequence of str, optional
+            One name per channel, unique ignoring case. Defaults to the class attribute, and to the
+            conventional names of the ICC data colour space.
 
         Raises
         ------
@@ -149,7 +164,8 @@ class ColorSpace:
             callable, or the channel count is neither declared nor implied by
             `device_domain`.
         ValueError
-            If `n_channels` disagrees with `device_domain` or a range is invalid.
+            If `n_channels` disagrees with `device_domain`, a range is invalid, or
+            `channel_names` is not one unique name per channel.
 
         Examples
         --------
@@ -173,6 +189,11 @@ class ColorSpace:
         self.circular_device_channels = check_circular_channels(
             self.circular_device_channels, self.n_channels
         )
+
+        names = channel_names if channel_names is not None else self.channel_names
+        if names is None:
+            names = default_channel_names(self.icc_colour_space_signature, self.n_channels)
+        self.channel_names = check_channel_names(names, self.n_channels)
 
         for direction, given, n_in, n_out in (
             ("to_xyz", to_xyz, self.n_channels, 3),
@@ -199,6 +220,8 @@ class ColorSpace:
         key = cls.__dict__.get("name")
         key = _key(key if isinstance(key, str) else cls.__name__)
         cls._registry_name = key
+        if cls.channel_names is not None:
+            cls.channel_names = check_channel_names(cls.channel_names, cls.n_channels)
         existing = _REGISTRY.get(key)
         redefined = existing is not None and (existing.__module__, existing.__qualname__) == (
             cls.__module__,
@@ -243,11 +266,13 @@ class ColorSpace:
         bpc: bool = False,
         proof: Any = None,
         gamut_check: bool = False,
+        alarm: Any = None,
         optimize: bool = True,
         precision: str = "auto",
         flags: Any = None,
         out: np.ndarray | None = None,
         out_dtype: DTypeLike | None = None,
+        normalized: bool = False,
     ) -> np.ndarray:
         """Convert ``data`` from this space to ``to``, exactly like :meth:`lcms2.Profile.transform`.
 
@@ -265,6 +290,8 @@ class ColorSpace:
             Soft-proofing profile. Defaults to None.
         gamut_check : bool, optional
             Mark out-of-gamut colors with the alarm codes when proofing. Defaults to False.
+        alarm : sequence of float, optional
+            Gamut-check colour in output device values 0..1; see :class:`lcms2.Transform`. Defaults to None.
         optimize : bool, optional
             Let Little CMS optimize the transform. Defaults to True.
         precision : str, optional
@@ -275,16 +302,24 @@ class ColorSpace:
             Array to write the result into. Defaults to a new array.
         out_dtype : dtype, optional
             Output dtype. Defaults to following the input.
+        normalized : bool, optional
+            Take and return float ink (CMYK, CMY, nCLR) in 0..1 instead of 0..100. Defaults to False.
 
         Returns
         -------
         ndarray, shape (..., n_out)
-            The converted values.
+            The converted values. Between two colour spaces the conversion is analytic NumPy
+            (``to.from_xyz(self.to_xyz(data))``), run in parallel chunks for large arrays.
+
+        Raises
+        ------
+        ValueError
+            If `to` is a colour space and a non-default `intent`, `bpc`, `proof` or `gamut_check`
+            is given: those need an ICC profile at one end.
 
         See Also
         --------
         lcms2.convert : The underlying function.
-        ColorSpace.to : Convert between color spaces in pure NumPy.
 
         Examples
         --------
@@ -302,71 +337,14 @@ class ColorSpace:
             bpc=bpc,
             proof=proof,
             gamut_check=gamut_check,
+            alarm=alarm,
             optimize=optimize,
             precision=precision,
             flags=flags,
             out=out,
             out_dtype=out_dtype,
+            normalized=normalized,
         )
-
-    def to(self, target: str | ColorSpace, array: Any) -> np.ndarray:
-        """Convert values from this space into `target`.
-
-        Parameters
-        ----------
-        target : str or ColorSpace
-            A registered name (see `ColorSpace.list`) or a color space instance.
-        array : array_like, shape (..., n_channels)
-            Values in this space.
-
-        Returns
-        -------
-        ndarray, shape (..., target.n_channels)
-            The converted values.
-
-        Raises
-        ------
-        TypeError
-            If `target` names a space that needs constructor arguments.
-
-        See Also
-        --------
-        ColorSpace.transform : Convert through ICC profiles.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from lcms2.spaces import srgb, xyz_d50
-        >>> srgb.to(xyz_d50, np.array([1.0, 1.0, 1.0])).round(4)
-        array([0.9642, 1.    , 0.8249])
-        """
-        array = parse_color_text(array)
-        if (isinstance(target, str) and _key(target) not in _REGISTRY) or (
-            not isinstance(target, (str, ColorSpace))
-        ):
-            from .._convert import convert
-
-            return convert(array, self, target)
-        if isinstance(target, str):
-            target_cls = _REGISTRY[_key(target)]
-            try:
-                target = get(target)
-            except TypeError as e:
-                raise TypeError(f"{target_cls.__name__} needs constructor arguments; pass an instance") from e
-        arr = np.asarray(array)
-        if target is self:
-            return np.array(arr, dtype=np.float64)
-        n = arr.size // self.n_channels
-        if arr.ndim < 2 or arr.shape[-1] != self.n_channels or not parallel_worthwhile(n):
-            return target.from_xyz(self.to_xyz(arr))
-        src = arr.reshape(n, self.n_channels)
-        out = np.empty((n, target.n_channels))
-
-        def work(a: int, b: int) -> None:
-            out[a:b] = target.from_xyz(self.to_xyz(src[a:b]))
-
-        run_chunks(n, work)
-        return out.reshape(*arr.shape[:-1], target.n_channels)
 
     def to_xyz(self, values: Any) -> np.ndarray:
         """Convert device values to CIE XYZ (D50).
@@ -463,8 +441,12 @@ class ColorSpace:
         copyright: str = "No copyright, generated by python-lcms2",
         force_clut: bool = False,
         strict: bool = False,
-    ) -> dict:
+    ) -> ICCWriteResult:
         """Write this space as an ICC profile.
+
+        The tables cover exactly `device_domain`: device values outside it are clamped by
+        the profile, so a space whose channels go negative or above 1 must declare a wider
+        `device_domain`.
 
         Parameters
         ----------
@@ -477,7 +459,7 @@ class ColorSpace:
             Header rendering intent. Defaults to 1 (relative colorimetric).
         grid_size : int, optional
             Grid points per axis of sampled lookup tables. Defaults to a size chosen
-            from the channel count.
+            from the channel count, denser when the functions cannot be traced.
         description : str, optional
             Profile description text. Defaults to the class name.
         copyright : str, optional
@@ -492,9 +474,10 @@ class ColorSpace:
 
         Returns
         -------
-        dict
-            ``{'bytes': bytes, 'method': str, 'notes': list of str}`` where
-            `method` is the representation written:
+        ICCWriteResult
+            ``result.data`` holds the profile bytes, ``result.notes`` how it was built and
+            ``result.sampled_error`` the measured error of sampled tables. ``result.method``
+            is the representation written:
 
             - ``'exact_matrix_trc'``: v2/v4 rXYZ/gXYZ/bXYZ matrix and TRC curves.
             - ``'exact_gray_trc'``: v2/v4 kTRC gray curve.
@@ -503,6 +486,15 @@ class ColorSpace:
             - ``'exact_mpet'``: v5 chain of matrix and curve elements.
             - ``'exact_calc'``: v5 calculator elements.
             - ``'clut_fallback'``: sampled lookup tables; `notes` says why.
+
+            Indexing it like the former dict (``result["bytes"]``) still works but is
+            deprecated.
+
+        Warns
+        -----
+        ICCWriteWarning
+            When `to_xyz` or `from_xyz` cannot be traced (for example ``np.asarray`` on the
+            input, ``float()``, Python branches on values) and sampled tables are written.
 
         Raises
         ------
@@ -513,13 +505,13 @@ class ColorSpace:
 
         See Also
         --------
-        lcms2.icc.write_icc_bytes : Function form that returns bytes only.
+        lcms2.icc.write_icc_bytes : Function form, without writing a file.
         lcms2.icc.ICCSpace : Read a profile back as a color space.
 
         Examples
         --------
         >>> from lcms2.spaces import srgb
-        >>> srgb.to_icc_profile()["method"]
+        >>> srgb.to_icc_profile().method
         'exact_matrix_trc'
         """
         from ..icc import normalize_icc_version, write_icc_bytes
@@ -536,7 +528,7 @@ class ColorSpace:
         )
         if path is not None:
             with open(path, "wb") as f:
-                f.write(result["bytes"])
+                f.write(result.data)
         return result
 
     def __repr__(self) -> str:

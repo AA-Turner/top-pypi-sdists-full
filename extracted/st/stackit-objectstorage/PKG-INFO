@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: stackit-objectstorage
-Version: v1.9.0
+Version: v1.10.0
 Summary: STACKIT Object Storage API
 Project-URL: Homepage, https://github.com/stackitcloud/stackit-sdk-python
 Project-URL: Issues, https://github.com/stackitcloud/stackit-sdk-python/issues

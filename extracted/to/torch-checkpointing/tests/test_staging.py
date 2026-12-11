@@ -4,7 +4,11 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+import contextlib
+import io
 import json
+import weakref
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -12,7 +16,11 @@ from unittest.mock import patch
 
 import pytest
 import torch
+import torch.distributed as dist
+from torch.distributed.device_mesh import init_device_mesh
+from torch.distributed.tensor import DTensor, Shard
 from torch.testing._internal.common_utils import requires_cuda, run_tests, TestCase
+from torch.testing._internal.distributed.fake_pg import FakeStore
 from torch_checkpointing import _pin_memory_utils as pin_memory_utils
 from torch_checkpointing._state_dict_stager import StateDictStager, StorageManager
 from torch_checkpointing.staging import (
@@ -60,6 +68,80 @@ def test_staging_preserves_storage_for_aliased_views(
         stager.close()
 
 
+@pytest.fixture
+def fake_process_group() -> Iterator[None]:
+    dist.init_process_group("fake", store=FakeStore(), rank=0, world_size=2)
+    try:
+        yield
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=[
+                pytest.mark.gpus_needed_1,
+                pytest.mark.skipif(
+                    not torch.cuda.is_available(), reason="requires CUDA"
+                ),
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("local_offset", [0, 2])
+def test_staging_dtensor_whose_local_tensor_is_a_view(
+    fake_process_group: None, device: str, local_offset: int
+) -> None:
+    # DTensor gives its wrapper the storage offset of its local tensor, so with a
+    # nonzero offset the wrapper's data_ptr() is nonzero although its storage holds
+    # no data.
+    mesh = init_device_mesh(device, (2,))
+    base = torch.arange(12, dtype=torch.float32, device=device)
+    local = base[local_offset : local_offset + 4]
+    dtensor = DTensor.from_local(local, mesh, [Shard(0)], run_check=False)
+
+    stager = StateDictStager(pin_memory=False, share_memory=False)
+    try:
+        staged = stager.stage({"weight": dtensor})
+        buffer = io.BytesIO()
+        torch.save(staged, buffer)
+        buffer.seek(0)
+        loaded = torch.load(buffer, weights_only=False)
+
+        for result in (staged["weight"], loaded["weight"]):
+            assert isinstance(result, DTensor)
+            assert result.shape == dtensor.shape
+            assert result.placements == dtensor.placements
+            torch.testing.assert_close(result.to_local(), local.cpu(), rtol=0, atol=0)
+        assert staged["weight"].to_local().storage_offset() == local_offset
+    finally:
+        stager.close()
+
+
+@pytest.mark.skipif(
+    not hasattr(torch._C, "_set_storage_data_ptr_access_error_msg"),
+    reason="forbidding access to a storage needs torch >= 2.14",
+)
+def test_staging_parameter_whose_storage_access_is_forbidden_raises() -> None:
+    # PyTorch can forbid access to a storage that holds data, e.g. a CUDA graph
+    # output overwritten by a later replay. Staging must fail loudly rather than
+    # stage an uninitialized tensor.
+    param = torch.nn.Parameter(torch.arange(4.0))
+    torch._C._set_storage_data_ptr_access_error_msg(
+        param.untyped_storage()._cdata, "access forbidden for this test"
+    )
+    stager = StateDictStager(pin_memory=False, share_memory=False)
+    try:
+        with pytest.raises(RuntimeError, match="access forbidden for this test"):
+            stager.stage({"weight": param})
+    finally:
+        stager.close()
+
+
 def test_default_stagers_can_share_a_caller_owned_executor() -> None:
     executor = ThreadPoolExecutor(max_workers=1)
     config = CheckpointStagerConfig(
@@ -71,7 +153,7 @@ def test_default_stagers_can_share_a_caller_owned_executor() -> None:
     stagers = [DefaultStager(config, staging_executor=executor) for _ in range(2)]
 
     try:
-        staged = [
+        staged: list[dict[str, torch.Tensor]] = [
             ensure_future(stager.stage({"value": torch.tensor(index)})).result()
             for index, stager in enumerate(stagers)
         ]
@@ -83,6 +165,26 @@ def test_default_stagers_can_share_a_caller_owned_executor() -> None:
         assert executor.submit(lambda: 42).result() == 42
     finally:
         executor.shutdown(wait=True)
+
+
+def test_closing_the_stager_releases_the_staged_state_dict() -> None:
+    stager = DefaultStager(
+        CheckpointStagerConfig(
+            use_async_staging=False,
+            use_pinned_memory=False,
+            use_non_blocking_copy=False,
+        )
+    )
+    staged = stager.stage({"model": {"weight": torch.ones(4)}})
+    assert isinstance(staged, dict)
+    staged_weight = weakref.ref(staged["model"]["weight"])
+    del staged
+
+    stager.close()
+
+    # The caller still holds the closed stager, but not its staged tensors.
+    assert stager.get_staged_state_dict() is None
+    assert staged_weight() is None
 
 
 class TestDefaultStager(TestCase):
@@ -257,7 +359,7 @@ class TestDefaultStager(TestCase):
                         "stage",
                         side_effect=RuntimeError("boom"),
                     ):
-                        with self.assertRaises(RuntimeError):
+                        with pytest.raises(RuntimeError):
                             ensure_future(
                                 stager.stage({"tensor": torch.randn(4, 4)})
                             ).result()
@@ -275,7 +377,7 @@ class TestDefaultStager(TestCase):
             options = CheckpointStagerConfig(
                 use_pinned_memory=True, use_non_blocking_copy=True
             )
-            with self.assertRaises(AssertionError):
+            with pytest.raises(AssertionError):
                 DefaultStager(options)
 
     def test_config_defaults_to_pinned_memory_if_available(self) -> None:
@@ -560,6 +662,8 @@ class TestDefaultStager(TestCase):
         """Test that non-blocking correctly captures state of tensors that are being
         updated on the default stream. Necessary because use_non_blocking_copy=True
         runs staging on an alternate stream and we need to manage synchronisation.
+        This includes a pinned CPU tensor written by the default stream, which
+        staging copies on the CPU.
         """
         options = CheckpointStagerConfig(
             use_async_staging=True,
@@ -577,15 +681,18 @@ class TestDefaultStager(TestCase):
         b = torch.randn(size, size).cuda()
         for _ in range(100):
             a = (b @ a).clamp_(-1, 1)
+        host = torch.zeros(size, size).pin_memory()
+        host.copy_(a, non_blocking=True)
 
-        fut = stager.stage({"model": {"tensor": a}})
+        fut = stager.stage({"model": {"tensor": a, "host": host}})
 
-        staged_tensor = ensure_future(fut).result()["model"]["tensor"]
-        self.assertEqual(staged_tensor.device, torch.device("cpu"))
+        staged = ensure_future(fut).result()["model"]
+        self.assertEqual(staged["tensor"].device, torch.device("cpu"))
 
-        # staged_tensor should reflect the tensor's final value.  If we see an
+        # The staged tensors should reflect the final values.  If we see an
         # intermediate value then we have hit the race condition.
-        torch.testing.assert_close(staged_tensor, a.cpu())
+        torch.testing.assert_close(staged["tensor"], a.cpu())
+        torch.testing.assert_close(staged["host"], a.cpu(), rtol=0, atol=0)
         stager.close()
 
     @requires_cuda
@@ -658,7 +765,9 @@ def test_default_stager_copies_run_on_side_stream(tmp_path: Path) -> None:
             ]
         ) as profiler:
             result = left @ right
-            staged = ensure_future(stager.stage({"result": result})).result()
+            staged: dict[str, torch.Tensor] = ensure_future(
+                stager.stage({"result": result})
+            ).result()
             torch.cuda.synchronize()
 
         torch.testing.assert_close(staged["result"], result.cpu())
@@ -727,6 +836,26 @@ def test_default_stager_waits_for_its_device_when_called_from_another_thread(
 
 
 class TestStorageManager(TestCase):
+    def test_allocation_context_wraps_only_new_storages(self):
+        entered = []
+
+        @contextlib.contextmanager
+        def record(size: int) -> Iterator[None]:
+            entered.append(size)
+            yield
+
+        manager = StorageManager(
+            pin_memory=False,
+            share_memory=True,
+            pin_memory_min_bytes=0,
+            allocation_context=record,
+        )
+        manager.get(10)
+        manager.get(20)
+        manager.reset()
+        manager.get(10)
+        assert entered == [10, 20]
+
     def test_reuse(self):
         storages_seen = []
         manager = StorageManager(

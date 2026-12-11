@@ -15,9 +15,6 @@
 # - [ ] Ad-hoc model compatibility:
 #   Agents SDK rely on Mistral-specific features (e.g., `prompt_mode`, `prompt_data`), limiting compatibility with
 #   non-Mistral models; `LocalSession` uses standard function-calling interfaces for broader experimentation.
-#   References:
-#   - https://github.com/mistralai/mistral/blob/8e69df1dcb826dbe4e9f8582f87f22282a604b72/common/mistral_common/protocol/system_prompt/templates/shared/additional_integrations.v2_6_8.jinja2#L22-L23
-#   - https://github.com/mistralai/dashboard/blob/ea41933dd1705dfaa9cd81ceca6d394fee8400e1/bora/bora/services/completion.py#L532-L539
 #
 # - [ ] Full customization:
 #   Direct access to system prompts and execution logic allowing full optimization of the full agent system.
@@ -48,7 +45,6 @@ LocalSessionInputs = Inputs[Message]
 LocalSessionOutputs = Outputs[Message]
 
 
-# inspired from https://github.com/mistralai/dashboard/blob/6d3dea5d527518e68b9fd159671e27a714437811/bora/bora/tools/handoff.py#L25
 # ruff: noqa: W291, E501
 SYSTEM_PROMPT_AGENT_HANDOFF = """
 You are part of a multi-agent system, designed to make agent coordination and execution easy. An agent encompasses instructions and tools and can hand off a conversation to another agent when appropriate. Handoffs are achieved by calling a handoff function named `handoff_to_<agent_name>` with empty params (`{{}}`). Transfers between agents are handled seamlessly in the background; do not mention or draw attention to these transfers in your conversation with the user.
@@ -64,7 +60,6 @@ If you are capable of answering the request, don't transfer it on to another age
 """.strip()
 
 
-# inspired from https://github.com/mistralai/dashboard/blob/6d3dea5d527518e68b9fd159671e27a714437811/bora/bora/protocol/v1/agents.py#L49-L83
 def _get_agent_handoff_tool_description(agent: Agent) -> str:
     tool_names = [get_tool_name(tool) for tool in agent.tools or []]
     rep = (
@@ -77,7 +72,6 @@ def _get_agent_handoff_tool_description(agent: Agent) -> str:
     return rep
 
 
-# inspired from https://github.com/mistralai/dashboard/blob/6d3dea5d527518e68b9fd159671e27a714437811/bora/bora/protocol/v1/agents.py#L49-L83
 def _get_agent_handoff_tool_name(agent: Agent) -> str:
     snake_case_name = agent.name.replace("-", "_").replace(" ", "")
     snake_case_name = re.sub(r"(?<!^)(?=[A-Z])", "_", snake_case_name).lower()

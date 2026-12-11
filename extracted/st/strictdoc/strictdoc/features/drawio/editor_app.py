@@ -21,6 +21,7 @@ import shutil
 import urllib.error
 import urllib.request
 import zipfile
+from pathlib import Path
 from typing import Optional
 
 from strictdoc.core.project_config import ProjectConfig
@@ -59,7 +60,7 @@ def prepare_drawio_editor_folder(
     """
     drawio_path = project_config.drawio_path
     if drawio_path is not None:
-        if os.path.isdir(drawio_path):
+        if Path(drawio_path).is_dir():
             return drawio_path
         return _unpack(drawio_path, project_config)
     if not project_config.is_drawio_editor_local():
@@ -83,34 +84,35 @@ def _download(project_config: ProjectConfig) -> Optional[str]:
     if os.path.isfile(war_path):
         return war_path
 
-    os.makedirs(download_folder, exist_ok=True)
+    Path(download_folder).mkdir(parents=True, exist_ok=True)
     partial_path = war_path + ".part"
     print(  # noqa: T201
         f"Downloading the draw.io editor {DRAWIO_VERSION}: {DRAWIO_WAR_URL}"
     )
     checksum = hashlib.sha256()
     try:
-        with urllib.request.urlopen(DRAWIO_WAR_URL, timeout=60) as response:
-            with open(partial_path, "wb") as war_file:
-                downloaded = 0
-                next_progress = _PROGRESS_STEP
-                while chunk := response.read(1024 * 1024):
-                    war_file.write(chunk)
-                    checksum.update(chunk)
-                    downloaded += len(chunk)
-                    if downloaded >= next_progress:
-                        print(  # noqa: T201
-                            f"Downloading the draw.io editor: "
-                            f"{downloaded // (1024 * 1024)} MB"
-                        )
-                        next_progress += _PROGRESS_STEP
+        with urllib.request.urlopen(
+            DRAWIO_WAR_URL, timeout=60
+        ) as response, open(partial_path, "wb") as war_file:
+            downloaded = 0
+            next_progress = _PROGRESS_STEP
+            while chunk := response.read(1024 * 1024):
+                war_file.write(chunk)
+                checksum.update(chunk)
+                downloaded += len(chunk)
+                if downloaded >= next_progress:
+                    print(  # noqa: T201
+                        f"Downloading the draw.io editor: "
+                        f"{downloaded // (1024 * 1024)} MB"
+                    )
+                    next_progress += _PROGRESS_STEP
         if checksum.hexdigest() != DRAWIO_WAR_SHA256:
             raise ValueError(
                 "the file has another checksum than the draw.io release"
             )
     except (OSError, urllib.error.URLError, ValueError) as exception:
         if os.path.exists(partial_path):
-            os.remove(partial_path)
+            Path(partial_path).unlink()
         print(  # noqa: T201
             "error: The draw.io editor cannot be downloaded: "
             f"{exception}.\n"
@@ -119,7 +121,7 @@ def _download(project_config: ProjectConfig) -> Optional[str]:
             "drawio_path option of the project configuration."
         )
         return None
-    os.replace(partial_path, war_path)
+    Path(partial_path).replace(war_path)
     return war_path
 
 
@@ -130,7 +132,7 @@ def _unpack(war_path: str, project_config: ProjectConfig) -> str:
     size, and the modification time of the file, so a server start reuses
     it, and a new draw.war is unpacked again.
     """
-    file_stat = os.stat(war_path)
+    file_stat = Path(war_path).stat()
     cache_folder = os.path.join(
         project_config.get_path_to_cache_dir(), "drawio"
     )

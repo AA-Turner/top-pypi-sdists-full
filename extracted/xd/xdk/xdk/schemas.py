@@ -103,13 +103,6 @@ class AddChatGroupAdminsActionSignatures(BaseModel):
 class AddChatGroupAdminsActionSignaturesMessageEventSignature(BaseModel):
     """Model for AddChatGroupAdminsActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "AddChatGroupAdminsActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -118,9 +111,21 @@ class AddChatGroupAdminsActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "AddChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -138,6 +143,32 @@ class AddChatGroupAdminsActionSignaturesMessageEventSignatureMessageSigningKeyIn
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class AddChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for AddChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -193,13 +224,6 @@ class AddChatGroupMembersActionSignatures(BaseModel):
 class AddChatGroupMembersActionSignaturesMessageEventSignature(BaseModel):
     """Model for AddChatGroupMembersActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "AddChatGroupMembersActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -208,9 +232,21 @@ class AddChatGroupMembersActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "AddChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -228,6 +264,32 @@ class AddChatGroupMembersActionSignaturesMessageEventSignatureMessageSigningKeyI
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class AddChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for AddChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -268,6 +330,10 @@ class AddChatGroupMembersRequest(BaseModel):
     encrypted_avatar_url: Optional[str] = Field(
         default=None,
         description="Re-encrypted group avatar URL with new conversation key.",
+    )
+    encrypted_description: Optional[str] = Field(
+        default=None,
+        description="Re-encrypted group description with new conversation key.",
     )
     encrypted_title: Optional[str] = Field(
         default=None, description="Re-encrypted group title with new conversation key."
@@ -768,13 +834,6 @@ class ApproveChatGroupAdminRequestActionSignatures(BaseModel):
 class ApproveChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseModel):
     """Model for ApproveChatGroupAdminRequestActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "ApproveChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -783,9 +842,21 @@ class ApproveChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseMode
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "ApproveChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -803,6 +874,32 @@ class ApproveChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSi
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class ApproveChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for ApproveChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -861,13 +958,6 @@ class ArchiveChatConversationActionSignatures(BaseModel):
 class ArchiveChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for ArchiveChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "ArchiveChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -876,9 +966,21 @@ class ArchiveChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "ArchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -896,6 +998,32 @@ class ArchiveChatConversationActionSignaturesMessageEventSignatureMessageSigning
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class ArchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for ArchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -1898,6 +2026,7 @@ class CreateActivitySubscriptionRequest(BaseModel):
         "broadcast.end",
         "broadcast.chat",
         "broadcast.chat.remove",
+        "broadcast.edit",
         "chat.received",
         "chat.sent",
         "chat.conversation.join",
@@ -2220,13 +2349,6 @@ class CreateChatConversationActionSignatures(BaseModel):
 class CreateChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for CreateChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "CreateChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -2235,9 +2357,21 @@ class CreateChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "CreateChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -2255,6 +2389,32 @@ class CreateChatConversationActionSignaturesMessageEventSignatureMessageSigningK
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class CreateChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for CreateChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -2360,13 +2520,6 @@ class CreateChatGroupAdminRequestActionSignatures(BaseModel):
 class CreateChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseModel):
     """Model for CreateChatGroupAdminRequestActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "CreateChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -2375,9 +2528,21 @@ class CreateChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseModel
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "CreateChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -2395,6 +2560,32 @@ class CreateChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSig
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class CreateChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for CreateChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -2453,13 +2644,6 @@ class CreateChatGroupJoinRequestActionSignatures(BaseModel):
 class CreateChatGroupJoinRequestActionSignaturesMessageEventSignature(BaseModel):
     """Model for CreateChatGroupJoinRequestActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "CreateChatGroupJoinRequestActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -2468,9 +2652,21 @@ class CreateChatGroupJoinRequestActionSignaturesMessageEventSignature(BaseModel)
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "CreateChatGroupJoinRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -2488,6 +2684,32 @@ class CreateChatGroupJoinRequestActionSignaturesMessageEventSignatureMessageSign
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class CreateChatGroupJoinRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for CreateChatGroupJoinRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -3413,6 +3635,10 @@ class CreateScheduledBroadcastRequest(BaseModel):
     )
     description: Optional[str] = Field(default=None, description="Description.")
     is_locked: Optional[bool] = Field(default=None, description="Lock the broadcast.")
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="The live category the host picked, e.g. `gaming`. Ids come from GET /2/broadcasts/categories; an unknown id is a 400.",
+    )
     locale: Optional[str] = Field(default=None, description="Locale.")
     manual_publish: Optional[bool] = Field(
         default=None,
@@ -3460,6 +3686,10 @@ class CreateScheduledBroadcastResponseData(BaseModel):
     )
     description: Optional[str] = Field(
         default=None, description="Optional description."
+    )
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="Id of the live category the host picked, as listed by GET /2/broadcasts/categories, when the broadcast has one.",
     )
     locale: Optional[str] = Field(default=None, description="Optional locale.")
     manual_publish: Optional[bool] = Field(
@@ -4084,13 +4314,6 @@ class DeleteChatConversationActionSignatures(BaseModel):
 class DeleteChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for DeleteChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "DeleteChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -4099,9 +4322,21 @@ class DeleteChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "DeleteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -4119,6 +4354,32 @@ class DeleteChatConversationActionSignaturesMessageEventSignatureMessageSigningK
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DeleteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for DeleteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -4147,13 +4408,6 @@ class DeleteChatConversationLegacyActionSignatures(BaseModel):
 class DeleteChatConversationLegacyActionSignaturesMessageEventSignature(BaseModel):
     """Model for DeleteChatConversationLegacyActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "DeleteChatConversationLegacyActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -4162,9 +4416,21 @@ class DeleteChatConversationLegacyActionSignaturesMessageEventSignature(BaseMode
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "DeleteChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -4182,6 +4448,32 @@ class DeleteChatConversationLegacyActionSignaturesMessageEventSignatureMessageSi
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DeleteChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for DeleteChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -4240,13 +4532,6 @@ class DeleteChatConversationMessageTtlActionSignatures(BaseModel):
 class DeleteChatConversationMessageTtlActionSignaturesMessageEventSignature(BaseModel):
     """Model for DeleteChatConversationMessageTtlActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "DeleteChatConversationMessageTtlActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -4255,9 +4540,21 @@ class DeleteChatConversationMessageTtlActionSignaturesMessageEventSignature(Base
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "DeleteChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -4275,6 +4572,32 @@ class DeleteChatConversationMessageTtlActionSignaturesMessageEventSignatureMessa
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DeleteChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for DeleteChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -4359,13 +4682,6 @@ class DeleteChatMessagesActionSignatures(BaseModel):
 class DeleteChatMessagesActionSignaturesMessageEventSignature(BaseModel):
     """Model for DeleteChatMessagesActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "DeleteChatMessagesActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -4374,9 +4690,21 @@ class DeleteChatMessagesActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "DeleteChatMessagesActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -4394,6 +4722,32 @@ class DeleteChatMessagesActionSignaturesMessageEventSignatureMessageSigningKeyIn
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DeleteChatMessagesActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for DeleteChatMessagesActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -4777,13 +5131,6 @@ class DisableChatGroupInviteActionSignatures(BaseModel):
 class DisableChatGroupInviteActionSignaturesMessageEventSignature(BaseModel):
     """Model for DisableChatGroupInviteActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "DisableChatGroupInviteActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -4792,9 +5139,21 @@ class DisableChatGroupInviteActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "DisableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -4812,6 +5171,32 @@ class DisableChatGroupInviteActionSignaturesMessageEventSignatureMessageSigningK
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DisableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for DisableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -5468,13 +5853,6 @@ class EnableChatGroupInviteActionSignatures(BaseModel):
 class EnableChatGroupInviteActionSignaturesMessageEventSignature(BaseModel):
     """Model for EnableChatGroupInviteActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "EnableChatGroupInviteActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -5483,9 +5861,21 @@ class EnableChatGroupInviteActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "EnableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -5503,6 +5893,32 @@ class EnableChatGroupInviteActionSignaturesMessageEventSignatureMessageSigningKe
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class EnableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for EnableChatGroupInviteActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -6336,6 +6752,34 @@ class GetCommunitiesByIdResponse(BaseModel):
 
     data: Optional["Community"] = Field(default=None)
     errors: Optional[List["Problem"]] = Field(default=None)
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class GetCommunityNotesQuotaResponse(BaseModel):
+    """Model for GetCommunityNotesQuotaResponse"""
+
+    data: Optional["GetCommunityNotesQuotaResponseData"] = Field(default=None)
+    errors: Optional[List["Problem"]] = Field(default=None)
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class GetCommunityNotesQuotaResponseData(BaseModel):
+    """Model for GetCommunityNotesQuotaResponseData"""
+
+    can_write_notes: bool = Field(
+        description="Whether the writer is currently allowed to create a non-test Community Note."
+    )
+    daily_writing_limit: int = Field(
+        description="Maximum number of Community Notes the writer can create in a rolling 24-hour window."
+    )
+    notes_written_in_past_24_hours: int = Field(
+        description="Number of Community Notes the writer has created in the past 24 hours."
+    )
+    remaining_quota: int = Field(
+        description="Remaining number of Community Notes the writer can create right now."
+    )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -7213,6 +7657,10 @@ class GetScheduledBroadcastResponseData(BaseModel):
     )
     description: Optional[str] = Field(
         default=None, description="Optional description."
+    )
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="Id of the live category the host picked, as listed by GET /2/broadcasts/categories, when the broadcast has one.",
     )
     locale: Optional[str] = Field(default=None, description="Optional locale.")
     manual_publish: Optional[bool] = Field(
@@ -8357,6 +8805,10 @@ class GoLiveScheduledBroadcastResponseData(BaseModel):
     description: Optional[str] = Field(
         default=None, description="Optional description."
     )
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="Id of the live category the host picked, as listed by GET /2/broadcasts/categories, when the broadcast has one.",
+    )
     locale: Optional[str] = Field(default=None, description="Optional locale.")
     manual_publish: Optional[bool] = Field(
         default=None,
@@ -8820,6 +9272,10 @@ class ListScheduledBroadcastsResponseData(BaseModel):
     )
     description: Optional[str] = Field(
         default=None, description="Optional description."
+    )
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="Id of the live category the host picked, as listed by GET /2/broadcasts/categories, when the broadcast has one.",
     )
     locale: Optional[str] = Field(default=None, description="Optional locale.")
     manual_publish: Optional[bool] = Field(
@@ -9598,13 +10054,6 @@ class MuteChatConversationActionSignatures(BaseModel):
 class MuteChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for MuteChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "MuteChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -9613,9 +10062,21 @@ class MuteChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "MuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -9633,6 +10094,32 @@ class MuteChatConversationActionSignaturesMessageEventSignatureMessageSigningKey
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class MuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for MuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -10813,13 +11300,6 @@ class RejectChatGroupAdminRequestActionSignatures(BaseModel):
 class RejectChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseModel):
     """Model for RejectChatGroupAdminRequestActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "RejectChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -10828,9 +11308,21 @@ class RejectChatGroupAdminRequestActionSignaturesMessageEventSignature(BaseModel
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "RejectChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -10848,6 +11340,32 @@ class RejectChatGroupAdminRequestActionSignaturesMessageEventSignatureMessageSig
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class RejectChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for RejectChatGroupAdminRequestActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -10906,13 +11424,6 @@ class RejectChatGroupJoinRequestsActionSignatures(BaseModel):
 class RejectChatGroupJoinRequestsActionSignaturesMessageEventSignature(BaseModel):
     """Model for RejectChatGroupJoinRequestsActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "RejectChatGroupJoinRequestsActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -10921,9 +11432,21 @@ class RejectChatGroupJoinRequestsActionSignaturesMessageEventSignature(BaseModel
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "RejectChatGroupJoinRequestsActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -10941,6 +11464,32 @@ class RejectChatGroupJoinRequestsActionSignaturesMessageEventSignatureMessageSig
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class RejectChatGroupJoinRequestsActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for RejectChatGroupJoinRequestsActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -11002,13 +11551,6 @@ class RemoveChatGroupAdminsActionSignatures(BaseModel):
 class RemoveChatGroupAdminsActionSignaturesMessageEventSignature(BaseModel):
     """Model for RemoveChatGroupAdminsActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "RemoveChatGroupAdminsActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -11017,9 +11559,21 @@ class RemoveChatGroupAdminsActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "RemoveChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -11037,6 +11591,32 @@ class RemoveChatGroupAdminsActionSignaturesMessageEventSignatureMessageSigningKe
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class RemoveChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for RemoveChatGroupAdminsActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -11096,13 +11676,6 @@ class RemoveChatGroupMembersActionSignatures(BaseModel):
 class RemoveChatGroupMembersActionSignaturesMessageEventSignature(BaseModel):
     """Model for RemoveChatGroupMembersActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "RemoveChatGroupMembersActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -11111,9 +11684,21 @@ class RemoveChatGroupMembersActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "RemoveChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -11131,6 +11716,32 @@ class RemoveChatGroupMembersActionSignaturesMessageEventSignatureMessageSigningK
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class RemoveChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for RemoveChatGroupMembersActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -11954,6 +12565,9 @@ class SendChatMessageResponseData(BaseModel):
     encoded_message_event: str = Field(
         description="Base64-encoded Thrift message event for the sent message."
     )
+    is_message_request: bool = Field(
+        description="Whether the message was delivered as a message request rather than directly to the recipient's inbox."
+    )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -12239,13 +12853,6 @@ class UnarchiveChatConversationActionSignatures(BaseModel):
 class UnarchiveChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for UnarchiveChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UnarchiveChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -12254,9 +12861,21 @@ class UnarchiveChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UnarchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -12274,6 +12893,32 @@ class UnarchiveChatConversationActionSignaturesMessageEventSignatureMessageSigni
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UnarchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UnarchiveChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -12302,13 +12947,6 @@ class UnarchiveChatConversationLegacyActionSignatures(BaseModel):
 class UnarchiveChatConversationLegacyActionSignaturesMessageEventSignature(BaseModel):
     """Model for UnarchiveChatConversationLegacyActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UnarchiveChatConversationLegacyActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -12317,9 +12955,21 @@ class UnarchiveChatConversationLegacyActionSignaturesMessageEventSignature(BaseM
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UnarchiveChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -12337,6 +12987,32 @@ class UnarchiveChatConversationLegacyActionSignaturesMessageEventSignatureMessag
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UnarchiveChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UnarchiveChatConversationLegacyActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -12547,13 +13223,6 @@ class UnmuteChatConversationActionSignatures(BaseModel):
 class UnmuteChatConversationActionSignaturesMessageEventSignature(BaseModel):
     """Model for UnmuteChatConversationActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UnmuteChatConversationActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -12562,9 +13231,21 @@ class UnmuteChatConversationActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UnmuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -12582,6 +13263,32 @@ class UnmuteChatConversationActionSignaturesMessageEventSignatureMessageSigningK
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UnmuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UnmuteChatConversationActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -12915,13 +13622,6 @@ class UpdateChatConversationMessageTtlActionSignatures(BaseModel):
 class UpdateChatConversationMessageTtlActionSignaturesMessageEventSignature(BaseModel):
     """Model for UpdateChatConversationMessageTtlActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UpdateChatConversationMessageTtlActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -12930,9 +13630,21 @@ class UpdateChatConversationMessageTtlActionSignaturesMessageEventSignature(Base
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UpdateChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -12950,6 +13662,32 @@ class UpdateChatConversationMessageTtlActionSignaturesMessageEventSignatureMessa
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UpdateChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UpdateChatConversationMessageTtlActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -13011,13 +13749,6 @@ class UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSig
 ):
     """Model for UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -13026,9 +13757,21 @@ class UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSig
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -13046,6 +13789,32 @@ class UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSig
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UpdateChatConversationScreenCaptureBlockingActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -13074,13 +13843,6 @@ class UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSi
 ):
     """Model for UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -13089,9 +13851,21 @@ class UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSi
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -13109,6 +13883,32 @@ class UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSi
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UpdateChatConversationScreenCaptureDetectionActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -13186,13 +13986,6 @@ class UpdateChatGroupActionSignatures(BaseModel):
 class UpdateChatGroupActionSignaturesMessageEventSignature(BaseModel):
     """Model for UpdateChatGroupActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UpdateChatGroupActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -13201,9 +13994,21 @@ class UpdateChatGroupActionSignaturesMessageEventSignature(BaseModel):
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UpdateChatGroupActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -13221,6 +14026,32 @@ class UpdateChatGroupActionSignaturesMessageEventSignatureMessageSigningKeyInfoL
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UpdateChatGroupActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UpdateChatGroupActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -13249,13 +14080,6 @@ class UpdateChatGroupAdminSettingsActionSignatures(BaseModel):
 class UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignature(BaseModel):
     """Model for UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignature"""
 
-    public_key_version: str = Field(
-        description="The version of the public key used for signing."
-    )
-    signature: str = Field(description="The signature of the message event.")
-    signature_version: str = Field(
-        description="The version of the signature algorithm."
-    )
     message_signing_key_info_list: Optional[
         List[
             "UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignatureMessageSigningKeyInfoList"
@@ -13264,9 +14088,21 @@ class UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignature(BaseMode
         default=None,
         description="List of signing key information for message verification.",
     )
+    public_key_version: Optional[str] = Field(
+        default=None, description="The version of the public key used for signing."
+    )
+    signature: Optional[str] = Field(
+        default=None, description="The signature of the message event."
+    )
+    signature_version: Optional[str] = Field(
+        default=None, description="The version of the signature algorithm."
+    )
     signing_public_key: Optional[str] = Field(
         default=None, description="The public key used for signing."
     )
+    third_party_app_signature: Optional[
+        "UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignatureThirdPartyAppSignature"
+    ] = Field(default=None)
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -13284,6 +14120,32 @@ class UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignatureMessageSi
     )
     signing_public_key: Optional[str] = Field(
         default=None, description="The signing public key."
+    )
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignatureThirdPartyAppSignature(
+    BaseModel
+):
+    """Model for UpdateChatGroupAdminSettingsActionSignaturesMessageEventSignatureThirdPartyAppSignature"""
+
+    public_key_version: str = Field(
+        description="The version of the connected app's public key used for signing."
+    )
+    signature: str = Field(
+        description="Base64-encoded signature produced by the connected app."
+    )
+    signature_version: str = Field(
+        description="The version of the signature algorithm."
+    )
+    client_application_id: Optional[str] = Field(
+        default=None,
+        description="Optional client application ID of the connected app; when provided, it must match the calling app.",
+    )
+    owner_user_id: Optional[str] = Field(
+        default=None,
+        description="Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
     )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -13767,6 +14629,10 @@ class UpdateScheduledBroadcastRequest(BaseModel):
     )
     description: Optional[str] = Field(default=None, description="Description.")
     is_locked: Optional[bool] = Field(default=None, description="Lock the broadcast.")
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="New live category, e.g. `gaming`. Ids come from GET /2/broadcasts/categories; an unknown id is a 400. An empty string removes the broadcast's category.",
+    )
     locale: Optional[str] = Field(default=None, description="Locale.")
     manual_publish: Optional[bool] = Field(
         default=None,
@@ -13813,6 +14679,10 @@ class UpdateScheduledBroadcastResponseData(BaseModel):
     )
     description: Optional[str] = Field(
         default=None, description="Optional description."
+    )
+    live_category_id: Optional[str] = Field(
+        default=None,
+        description="Id of the live category the host picked, as listed by GET /2/broadcasts/categories, when the broadcast has one.",
     )
     locale: Optional[str] = Field(default=None, description="Optional locale.")
     manual_publish: Optional[bool] = Field(

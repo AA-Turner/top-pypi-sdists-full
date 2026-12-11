@@ -11,6 +11,7 @@ import pandas as pd
 
 from seeq import spy
 from seeq.spy import _common
+from seeq.spy import _metadata
 from seeq.spy import _push
 from seeq.spy._context import WorkbookContext
 from seeq.spy._errors import *
@@ -1327,18 +1328,24 @@ class Tree:
         if self._workbook is not None:
             self._push_workbook()
 
+        workbook_id = None if self._workbook is None else self._workbook_id
+        _push._check_tree_push_lock(self.session, _metadata.create_datasource(self.session, self._datasource),
+                                    workbook_id, self.name, status,
+                                    _push._get_previous_root_data_id(self._dataframe, self.name, workbook_id))
+
         _properties.push_and_replace_display_templates(self.session, self._dataframe, self._display_template_map,
                                                        self._datasource, self._workbook_id, status)
         self._display_template_map.clear()
-
-        _properties.archive_and_remove_displays(self.session, self._display_ids_to_archive)
-        self._display_ids_to_archive.clear()
 
         df_to_push = _properties.format_references(self._dataframe)
 
         push_results = _push.push(metadata=df_to_push, workbook=self._workbook, datasource=self._datasource,
                                   archive=True, metadata_state_file=metadata_state_file, status=status,
                                   session=self.session)
+
+        # Archived after the push so a refused push leaves the original displays in place
+        _properties.archive_and_remove_displays(self.session, self._display_ids_to_archive)
+        self._display_ids_to_archive.clear()
 
         if self._workbook and self._workbook_id == _constants.UNKNOWN:
             self._find_workbook_id(status.create_inner('Find Workbook', quiet=True))
@@ -1351,6 +1358,121 @@ class Tree:
 
         self.is_dirty = False
         return push_results
+
+    @Status.top_level_spy_function(no_session=True)
+    def remove_lock(
+        self,
+        *,
+        errors: Optional[str] = None,
+        quiet: Optional[bool] = None,
+        status: Optional[Status] = None
+    ):
+        """
+        Remove the push lock from the tree's root asset. To remove a lock
+        without a Tree, use spy.assets.Tree.remove_lock_by_id().
+
+        Parameters
+        ----------
+        errors : {'raise', 'catalog'}, optional
+            If 'raise', any errors encountered will cause an exception. If 'catalog',
+            errors will be added to a 'Result' column in the status.df DataFrame. This
+            input will be used only for the duration of this function; it will default
+            to the setting on the Tree if not specified.
+
+        quiet : bool, optional
+            If True, suppresses progress output. This input will be used only for the
+            duration of this function; it will default to the setting on the Tree if
+            not specified. Note that when status is provided, the quiet setting of
+            the Status object that is passed in takes precedence.
+
+        status : spy.Status, optional
+            If specified, the supplied Status object will be updated as the command
+            progresses. It gets filled in with the same information you would see
+            in Jupyter in the blue/green/red table below your code while the
+            command is executed. The table itself is accessible as a DataFrame via
+            the status.df property.
+        """
+
+        status = Status.validate(status, self.session, quiet, errors)
+        Status.validate_login(self.session, status)
+
+        if self._workbook_id == _constants.UNKNOWN:
+            # The Tree may have been built before logging in
+            self._find_workbook_id(status.create_inner('Find Workbook', quiet=True))
+        root_id = None
+        if self._workbook_id != _constants.UNKNOWN:
+            datasource_output = _metadata.create_datasource(self.session, self._datasource)
+            workbook_id = None if self._workbook is None else self._workbook_id
+            root_id = _push._find_tree_root_id(self.session, datasource_output, workbook_id, self.name, status,
+                                               _push._get_previous_root_data_id(self._dataframe, self.name,
+                                                                                workbook_id))
+        if root_id is None:
+            status.update(f'Asset Tree "{self.name}" has not been pushed, so it has no push lock. Nothing was '
+                          f'removed.', Status.SUCCESS)
+            return
+
+        Tree.remove_lock_by_id(pd.DataFrame([{'ID': root_id, 'Name': self.name}]), status=status, session=self.session)
+
+    @staticmethod
+    @Status.top_level_spy_function()
+    def remove_lock_by_id(
+        root_asset: Union[pd.DataFrame, str],
+        *,
+        errors: Optional[str] = None,
+        quiet: Optional[bool] = None,
+        status: Optional[Status] = None,
+        session: Optional[Session] = None
+    ):
+        """
+        Remove the push lock from a tree's root asset, for when you don't have
+        the Tree.
+
+        Parameters
+        ----------
+        root_asset : {pandas.DataFrame, str}
+            The root asset of the tree.
+
+            1) ID of the root asset.
+            2) spy.search results or other custom dataframe with one row and an
+               ID column.
+
+        errors : {'raise', 'catalog'}, optional
+            If 'raise', any errors encountered will cause an exception. If
+            'catalog', errors will be added to a 'Result' column in the status.df
+            DataFrame.
+
+        quiet : bool, optional
+            If True, suppresses progress output. Note that when status is
+            provided, the quiet setting of the Status object that is passed
+            in takes precedence.
+
+        status : spy.Status, optional
+            If specified, the supplied Status object will be updated as the command
+            progresses. It gets filled in with the same information you would see
+            in Jupyter in the blue/green/red table below your code while the
+            command is executed. The table itself is accessible as a DataFrame via
+            the status.df property.
+
+        session : spy.Session, optional
+            If supplied, the Session object (and its Options) will be used to
+            store the login session state. This is useful to log in to different
+            Seeq servers at the same time or with different credentials.
+        """
+
+        if isinstance(root_asset, pd.DataFrame):
+            if len(root_asset) != 1 or 'ID' not in root_asset.columns:
+                raise SPyValueError('root_asset must be a DataFrame with one row and an ID column')
+            root_id = root_asset.iloc[0]['ID']
+            tree_root = root_asset.iloc[0].get('Name', root_id)
+        else:
+            root_id = tree_root = root_asset
+        if not _common.is_guid(root_id):
+            raise SPyValueError(f'root_asset "{root_id}" is not a valid ID')
+
+        if _push._remove_tree_push_lock(session, root_id):
+            status.update(f'Successfully removed the push lock from Asset Tree "{tree_root}".', Status.SUCCESS)
+        else:
+            status.update(f'Asset Tree "{tree_root}" has no push lock. Nothing was removed.', Status.SUCCESS)
 
     def _push_workbook(self):
         self._find_workbook_id(status=spy.Status(quiet=True))

@@ -699,7 +699,7 @@ class TimeClock:
     no minutes, as for `14h` in Portuguese. A seconds field is no evidence, because a duration such as `1:23:45`
     has one. Any other hour with no minutes needs a written day period, as in `9am`. A time word is no evidence
     when a word of `time_vetoes` comes after the number, as in Dutch `om 1.15 euro`. A phrase of `time_leads` right
-    before the number is evidence as a time word is, as Dutch `het is` in `Het is 2:30`."""
+    before the number is evidence as a time word is, as Dutch `het is` in `Het is 2:30`. A word of `time_after_words` right after the number is evidence too."""
     name: str = "time_clock"
     form: Form = Form.TIME
 
@@ -714,6 +714,7 @@ class TimeClock:
         time_leads = tuple(tuple(lead.split()) for lead in data.get("time_leads", ()))
         lead_limit = max((len(lead) for lead in time_leads), default=1)
         vetoes = frozenset(data.get("time_vetoes", ()))
+        after_words = frozenset(data.get("time_after_words", ()))
         periods = data.get("day_periods", FrozenMap())
         suffixes = data.get("time_suffixes", ())
         folded = fold_digits(text)
@@ -751,10 +752,11 @@ class TimeClock:
                 before = tuple(w.lower() for w in clause_window(text, words, start, end, -1, limit=lead_limit,
                                                                breaks=breaks))
                 if not (needs == "none" or period is not None or suffix):
-                    if not (before and before[-1] in time_words
-                            or any(before[-len(lead):] == lead for lead in time_leads)):
-                        continue
                     after = clause_window(text, words, start, end, 1, limit=1, breaks=breaks)
+                    if not (before and before[-1] in time_words
+                            or any(before[-len(lead):] == lead for lead in time_leads)
+                            or after and after[0].lower() in after_words):
+                        continue
                     if after and after[0] in vetoes:
                         continue
                 yield Span(start, end + len(suffix), Form.TIME,
@@ -1448,9 +1450,9 @@ def speak_cldr_date(span: Span, context: SpanContext) -> str:
     """A date of a language with no file, by the parts of its CLDR `long` date pattern (`long_date`): the literal
     text as CLDR writes it, the month name of CLDR with each number in it read as a cardinal, as `11월` in
     Korean, an ordinal day or year through the ordinal speller with the endings of its form, and the day, a month
-    number and the year through the cardinal speller (section 17.5). The year reads as a cardinal where no form makes
-    it an ordinal: unicode_rbnf drops the zeros of the RBNF `zh` and `ja` rule set `spellout-numbering-year`, which
-    reads 2026 "二二六"."""
+    number through the cardinal speller (section 17.5). The year reads through the year form of numtag where the
+    language has one, as hu "kétezerhuszonhat", else as a cardinal where no form makes it an ordinal: unicode_rbnf
+    drops the zeros of the RBNF `zh` and `ja` rule set `spellout-numbering-year`, which reads 2026 "二二六"."""
     fields, request = span.fields, context.request
     spellers = request.language.spellers
     parts, months, forms = long_date(cldr_locale(request.tag, date_locales(), request.language))
@@ -1477,7 +1479,8 @@ def speak_cldr_date(span: Span, context: SpanContext) -> str:
         "month": lambda: cardinal(fields["month"]),
         "month_name": lambda: _DIGIT_RUN.sub(lambda number: cardinal(number.group()),
                                              months[fields["month"] - 1]),
-        "year": lambda: cardinal(fields["year"]),
+        "year": lambda: (spellers[Form.YEAR].year(str(fields["year"]), Features(), request)
+                         if Form.YEAR in spellers else cardinal(fields["year"])),
         "ordinal_year": lambda: ordinal("year"),
     }
     return "".join(literal if name == "text" else readings[name]() for name, literal in parts)

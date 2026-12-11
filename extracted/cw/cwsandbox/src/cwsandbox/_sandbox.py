@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import codecs
 import contextlib
+import hashlib
 import inspect
 import logging
 import math
@@ -41,6 +43,7 @@ import grpc
 import grpc.aio
 from google.protobuf import timestamp_pb2
 
+from cwsandbox import _directory_upload as _dirup
 from cwsandbox._auth import AuthConfig, resolve_auth_metadata
 from cwsandbox._defaults import (
     DEFAULT_BASE_URL,
@@ -158,6 +161,7 @@ from cwsandbox._spec import (
 from cwsandbox._types import (
     Container,
     DataPlaneMode,
+    DirectoryUploadResult,
     DNSEgressMode,
     EgressRule,
     Endpoint,
@@ -183,6 +187,7 @@ from cwsandbox._types import (
     PlacementSpillover,
     Process,
     ProcessResult,
+    PurgeResult,
     RegisteredVolumeOptions,
     ResourceOptions,
     SandboxControl,
@@ -1324,6 +1329,7 @@ _FROM_FILE_UNSUPPORTED_KWARGS = frozenset(
         "containers",
         "environment_variables",
         "file_system_snapshot",
+        "headless_services",
         "instance_type",
         "mounted_files",
         "network_ids",
@@ -1680,6 +1686,19 @@ def _is_resumable_transport_error(exc: BaseException) -> bool:
     if not isinstance(exc, grpc.aio.AioRpcError):
         return False
     return exc.code() in _STREAMING_RESUMABLE_STATUS_CODES
+
+
+def _exec_deadline_passed(deadline: float | None) -> bool:
+    """Return True if the caller's exec deadline (a ``time.monotonic()`` value) has passed.
+
+    Use it when a StreamExec call fails with a status other than
+    ``DEADLINE_EXCEEDED``. When the deadline fires while a stdin frame is being
+    sent, grpcio fails the send and gives the call a local ``INTERNAL``
+    ("Internal error from Core") status, which can reach the caller before the
+    real ``DEADLINE_EXCEEDED``. The client set the deadline, so once it has
+    passed, the deadline is the cause whatever status the call reports.
+    """
+    return deadline is not None and time.monotonic() >= deadline
 
 
 def _is_retryable_transient_error(exc: CWSandboxError) -> bool:
@@ -2157,6 +2176,7 @@ class Sandbox:
         template_id: str | None = None,
         image_pull_credentials: ImagePullCredentials | dict[str, Any] | None = None,
         runtime_class: str | None = None,
+        headless_services: bool | None = None,
         security_context: SecurityContext | dict[str, Any] | None = None,
         working_dir: str | None = None,
         object_storage_access: ObjectStorageAccess | dict[str, Any] | None = None,
@@ -2225,6 +2245,14 @@ class Sandbox:
             volumes: Scratch or registered volumes (``ScratchVolumeOptions``,
                 ``RegisteredVolumeOptions``, or a ``volume_id`` dict).
             runtime_class: Optional runtime-class pin (e.g. ``"gvisor"``).
+            headless_services: When True, services get no dedicated virtual
+                address. ``service_urls`` then report the sandbox's own
+                address, which is reachable only from inside its cluster and
+                can change while RUNNING, so re-read it (``get_status()``)
+                instead of caching it. Who may connect is unchanged. A
+                PUBLIC service without an endpoint is rejected, and only
+                runners that support it are eligible. ``None`` sends nothing;
+                on a template create, ``False`` clears a template's ``True``.
             security_context: In-guest privilege for the primary container.
             working_dir: Working directory for the primary container command.
             object_storage_access: Temporary object-storage credentials.
@@ -2536,6 +2564,12 @@ class Sandbox:
             else self._defaults.runtime_class
         )
         self._runtime_class = effective_runtime_class or None
+        self._headless_services: bool | None = (
+            headless_services
+            if headless_services is not None or skip_spec_defaults
+            else self._defaults.headless_services
+        )
+        self._observed_headless_services = self._headless_services
         effective_security_context = (
             security_context
             if security_context is not None or skip_spec_defaults
@@ -2679,6 +2713,7 @@ class Sandbox:
         template_id: str | None = None,
         image_pull_credentials: ImagePullCredentials | dict[str, Any] | None = None,
         runtime_class: str | None = None,
+        headless_services: bool | None = None,
         security_context: SecurityContext | dict[str, Any] | None = None,
         working_dir: str | None = None,
         object_storage_access: ObjectStorageAccess | dict[str, Any] | None = None,
@@ -2745,6 +2780,9 @@ class Sandbox:
             volumes: Scratch or registered volumes (``ScratchVolumeOptions``,
                 ``RegisteredVolumeOptions``, or a ``volume_id`` dict).
             runtime_class: Optional runtime-class pin (e.g. ``"gvisor"``).
+            headless_services: Give services no dedicated virtual address.
+                ``service_urls`` can then change while RUNNING; re-read them
+                instead of caching. See ``Sandbox.__init__``.
             security_context: In-guest privilege for the primary container.
             working_dir: Working directory for the primary container command.
             object_storage_access: Temporary object-storage credentials.
@@ -2840,6 +2878,7 @@ class Sandbox:
             template_id=template_id,
             image_pull_credentials=image_pull_credentials,
             runtime_class=runtime_class,
+            headless_services=headless_services,
             security_context=security_context,
             working_dir=working_dir,
             object_storage_access=object_storage_access,
@@ -2988,8 +3027,8 @@ class Sandbox:
             request_id: Optional idempotency token. Auto-generated when omitted.
             display_name: Optional sandbox name. Same rules as ``run()``.
             **kwargs: Rejected. This RPC does not accept volumes, published
-                services, ``runtime_class``, ``network_ids``, or
-                ``build_contexts``.
+                services, ``runtime_class``, ``headless_services``,
+                ``network_ids``, or ``build_contexts``.
 
         Returns:
             Sandbox handle (create accepted; may still be starting).
@@ -3002,7 +3041,7 @@ class Sandbox:
                     "CreateSandboxFromFile does not accept "
                     + ", ".join(extra)
                     + "; use Sandbox.run() for volumes, published services, "
-                    "and runtime_class"
+                    "runtime_class, and headless_services"
                 )
             raise TypeError(f"run_from_file() got unexpected keyword argument(s): {bad}")
 
@@ -3159,6 +3198,8 @@ class Sandbox:
         sandbox._from_file = None
         sandbox._image_pull_credentials = None
         sandbox._runtime_class = None
+        sandbox._headless_services = None
+        sandbox._observed_headless_services = None
         sandbox._security_context = None
         sandbox._working_dir = None
         sandbox._object_storage_access = None
@@ -3845,6 +3886,146 @@ class Sandbox:
             await channel.close(grace=None)
 
     @classmethod
+    def purge(
+        cls,
+        tags: builtins.list[str] | tuple[str, ...] | None = None,
+        *,
+        purge_all: bool = False,
+        dry_run: bool = False,
+        base_url: str | None = None,
+        auth: AuthConfig | None = None,
+        timeout_seconds: float | None = None,
+    ) -> OperationRef[PurgeResult]:
+        """Stop every active sandbox that matches, in one server call.
+
+        Pass exactly one selector: non-empty ``tags`` (a sandbox must carry
+        all of them) or ``purge_all=True``. Passing neither or both raises
+        ``ValueError`` before any request is sent.
+
+        Scope matches ``Sandbox.list()``: active sandboxes in the caller's
+        organization, limited to the caller's own sandboxes unless the
+        caller has the ``sandbox_admin`` permission, which extends it to
+        every user's sandboxes in the organization. Terminal sandboxes never
+        match, and sandboxes that are already stopping are skipped and not
+        counted.
+
+        The call returns once the server has asked each matched sandbox to
+        stop; each then passes through TERMINATING as with ``stop()``.
+        Stopping is best effort, and sandboxes that could not be stopped are
+        listed in the result. The SDK never retries a purge. If the call
+        raises, some sandboxes may already be stopping and there is no
+        partial result; calling again with the same selector picks up the
+        rest.
+
+        Warning:
+            ``purge_all=True`` stops every active sandbox in scope. For a
+            ``sandbox_admin`` caller that includes other people's sandboxes.
+            Prefer tags unique to your workload, and run with
+            ``dry_run=True`` first.
+
+        Args:
+            tags: Purge sandboxes that carry all of these tags. Required
+                unless ``purge_all=True``.
+            purge_all: Purge every active sandbox in scope. Must be the bool
+                ``True`` and cannot be combined with ``tags``.
+            dry_run: Count the sandboxes that would be purged and stop
+                nothing. The count is a point-in-time estimate.
+            base_url: Override API URL (default: CWSANDBOX_BASE_URL env or default)
+            auth: Authentication strategy, resolved headers, or provider for this request.
+            timeout_seconds: Request timeout (default: 300s)
+
+        Returns:
+            OperationRef[PurgeResult]: Use .result() to block for the result,
+            or await directly in async contexts.
+
+        Raises:
+            ValueError: If neither or both of ``tags`` and ``purge_all=True``
+                are given.
+            TypeError: If ``tags`` is a bare string or holds non-strings, or
+                ``purge_all`` or ``dry_run`` is not a bool.
+
+        Examples:
+            ```python
+            # Preview, then stop
+            preview = Sandbox.purge(["my-batch-job"], dry_run=True).result()
+            print(f"Would stop {preview.purge_count} sandboxes")
+            result = Sandbox.purge(["my-batch-job"]).result()
+            if result.retryable_failed_sandbox_ids:
+                result = Sandbox.purge(["my-batch-job"]).result()
+
+            # Async usage
+            result = await Sandbox.purge(["my-batch-job"])
+            ```
+        """
+        normalized_tags = _normalize_tags(tags)
+        if not isinstance(purge_all, bool):
+            raise TypeError("purge_all must be a bool")
+        if not isinstance(dry_run, bool):
+            raise TypeError("dry_run must be a bool")
+        if purge_all and normalized_tags:
+            raise ValueError("purge() takes tags or purge_all=True, not both")
+        if not purge_all and not normalized_tags:
+            raise ValueError(
+                "purge() needs non-empty tags, or purge_all=True to purge every "
+                "active sandbox in scope"
+            )
+        future = _LoopManager.get().run_async(
+            cls._purge_async(
+                normalized_tags,
+                purge_all=purge_all,
+                dry_run=dry_run,
+                base_url=base_url,
+                auth=auth,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+        return OperationRef(future)
+
+    @classmethod
+    async def _purge_async(
+        cls,
+        tags: tuple[str, ...],
+        *,
+        purge_all: bool,
+        dry_run: bool,
+        base_url: str | None,
+        auth: AuthConfig | None,
+        timeout_seconds: float | None,
+    ) -> PurgeResult:
+        """Internal async: one PurgeSandboxes call, never retried."""
+        effective_base_url = (
+            base_url or os.environ.get("CWSANDBOX_BASE_URL") or DEFAULT_BASE_URL
+        ).rstrip("/")
+        timeout = (
+            timeout_seconds if timeout_seconds is not None else DEFAULT_REQUEST_TIMEOUT_SECONDS
+        )
+
+        auth_metadata = resolve_auth_metadata(auth, base_url=effective_base_url)
+
+        target, is_secure = parse_grpc_target(effective_base_url)
+        channel = create_channel(target, is_secure)
+        stub = sandbox_pb2_grpc.SandboxServiceStub(channel)  # type: ignore[no-untyped-call]
+
+        try:
+            # request_id is reserved: the server rejects any non-empty value.
+            request = sandbox_pb2.PurgeSandboxesRequest(
+                tags=list(tags), dry_run=dry_run, purge_all=purge_all
+            )
+            try:
+                response = await stub.PurgeSandboxes(
+                    request, timeout=timeout, metadata=auth_metadata
+                )
+            except grpc.RpcError as e:
+                raise _translate_rpc_error(e, operation="Purge sandboxes") from e
+            return PurgeResult(
+                purge_count=response.purge_count,
+                failed_sandbox_ids=tuple(response.failed_sandbox_ids),
+                retryable_failed_sandbox_ids=tuple(response.retryable_failed_sandbox_ids),
+            )
+        finally:
+            await channel.close(grace=None)
+
+    @classmethod
     def get_snapshot(
         cls,
         file_system_snapshot_id: str,
@@ -3931,9 +4112,9 @@ class Sandbox:
         """List file-system snapshots (FSS) for the organization.
 
         Snapshots are org-scoped and the listing is auto-paginated. The
-        ``source_sandbox_id`` and ``status`` filters are applied client-side
-        (the backend list RPC does not filter), so all snapshots are fetched
-        before filtering.
+        ``source_sandbox_id`` filter is sent to the server, so only that
+        sandbox's snapshots are fetched. The ``status`` filter is applied
+        client-side (the backend list RPC does not filter by status).
 
         Args:
             source_sandbox_id: If set, only snapshots captured from this sandbox.
@@ -3976,7 +4157,7 @@ class Sandbox:
         auth: AuthConfig | None = None,
         timeout_seconds: float | None = None,
     ) -> builtins.list[FileSystemSnapshot]:
-        """Internal async: list snapshots with optional client-side filters."""
+        """Internal async: list snapshots, filtering by source on the server."""
         effective_base_url = (
             base_url or os.environ.get("CWSANDBOX_BASE_URL") or DEFAULT_BASE_URL
         ).rstrip("/")
@@ -3995,7 +4176,11 @@ class Sandbox:
                 # Build the request inside the attempt: paginate_async mutates
                 # page_token in place, so a retry must start from a fresh
                 # request (page 1) rather than resuming from the last token.
-                request = sandbox_pb2.ListFileSystemSnapshotsRequest()
+                # The server ties each page token to source_sandbox_id, so the
+                # filter stays on the request for every page.
+                request = sandbox_pb2.ListFileSystemSnapshotsRequest(
+                    source_sandbox_id=source_sandbox_id or ""
+                )
                 try:
                     return await paginate_async(
                         stub.ListFileSystemSnapshots,
@@ -4018,6 +4203,7 @@ class Sandbox:
         finally:
             await channel.close(grace=None)
 
+        # Safety net in case a gateway ignores the server-side source filter.
         if source_sandbox_id is not None:
             snapshots = [s for s in snapshots if s.source_sandbox_id == source_sandbox_id]
         if status_filter is not None:
@@ -4418,6 +4604,10 @@ class Sandbox:
         Custom-visibility services often have no URL from the API; the SDK
         does not invent one. Those services still appear in
         ``exposed_ports`` when visibility is not ``UNSPECIFIED``.
+
+        With ``headless_services``, a non-endpoint URL is the sandbox's own
+        address, reachable only from inside its cluster, and can change while
+        RUNNING. Refresh with ``get_status()`` instead of caching it.
         """
         return self._service_urls
 
@@ -4505,6 +4695,16 @@ class Sandbox:
     def effective_runtime_class(self) -> str | None:
         """Runtime class applied by the backend, echoed from status."""
         return self._effective_runtime_class
+
+    @property
+    def headless_services(self) -> bool | None:
+        """Whether services have no dedicated virtual address.
+
+        Echoed from the spec in the latest create, get, or list response.
+        Before creation, contains the requested value (None when unset).
+        When True, ``service_urls`` can change while RUNNING.
+        """
+        return self._observed_headless_services
 
     @property
     def control(self) -> SandboxControl | None:
@@ -5886,6 +6086,8 @@ class Sandbox:
             spec.network_config_id = self._requested_network_config_id
         if self._runtime_class:
             spec.runtime_class = self._runtime_class
+        if self._headless_services is not None:
+            spec.headless_services = self._headless_services
         if self._object_storage_access is not None:
             spec.object_storage_access.CopyFrom(
                 object_storage_to_proto(self._object_storage_access)
@@ -5990,6 +6192,8 @@ class Sandbox:
             overrides.network_config_id = self._requested_network_config_id
         if self._runtime_class:
             overrides.runtime_class = self._runtime_class
+        if self._headless_services is not None:
+            overrides.headless_services = self._headless_services
         if self._object_storage_access is not None:
             overrides.object_storage_access.CopyFrom(spec.object_storage_access)
         return sandbox_pb2.CreateSandboxFromTemplateRequest(
@@ -6170,6 +6374,7 @@ class Sandbox:
             rule.https_hostname for rule in status.effective_egress if rule.https_hostname
         )
         self._effective_runtime_class = status.effective_runtime_class or None
+        self._observed_headless_services = view._sandbox.spec.headless_services
         self._control = _SANDBOX_CONTROL_FROM_PROTO.get(
             view._sandbox.control, SandboxControl.UNSPECIFIED
         )
@@ -6763,15 +6968,19 @@ class Sandbox:
         return OperationRef(future)
 
     def wait(self, timeout: float | None = None) -> Sandbox:
-        """Block until sandbox reaches RUNNING or a terminal state.
+        """Wait for startup status.
 
-        Returns when sandbox is RUNNING or has already completed (COMPLETED/UNSPECIFIED).
+        For example, this method can return normally when the sandbox is ``RUNNING``,
+        ``TERMINATING``, or has already completed (``COMPLETED`` or ``UNSPECIFIED``).
+        Before you start an operation that requires a running sandbox, check that
+        ``status`` is ``SandboxStatus.RUNNING``.
+        A normal return doesn't guarantee readiness.
 
         Args:
             timeout: Maximum seconds to wait. None means use default timeout.
 
         Returns:
-            Self for method chaining. Check .status to determine final state.
+            Self for method chaining. Check ``status`` to determine the current state.
 
         Raises:
             SandboxFailedError: If sandbox fails to start
@@ -6780,8 +6989,11 @@ class Sandbox:
 
         Examples:
             ```python
+            from cwsandbox import Sandbox, SandboxStatus
+
             sb = Sandbox.run("sleep", "infinity").wait()
-            result = sb.exec(["echo", "ready"]).result()
+            if sb.status == SandboxStatus.RUNNING:
+                result = sb.exec(["echo", "ready"]).result()
             ```
         """
         self._loop_manager.run_sync(self._wait_until_running_async(timeout))
@@ -8150,15 +8362,46 @@ class Sandbox:
         stdin_queue: asyncio.Queue[bytes | None] | None = None,
         stdin_writer: StreamWriter | None = None,
         container: str | None = None,
+    ) -> ProcessResult:
+        """Own stream completion across preparation, execution, and retries."""
+        try:
+            return await self._exec_streaming_attempt_async(
+                command,
+                stdout_queue,
+                stderr_queue,
+                cwd=cwd,
+                check=check,
+                timeout_seconds=timeout_seconds,
+                stdin_queue=stdin_queue,
+                container=container,
+            )
+        finally:
+            if stdin_writer is not None:
+                stdin_writer.set_exception(SandboxExecutionError("Process has exited"))
+            # These queues are unbounded. Finish both even if preparation or
+            # retry cleanup fails, before callers attempt to consume the result.
+            stdout_queue.put_nowait(None)
+            stderr_queue.put_nowait(None)
+
+    async def _exec_streaming_attempt_async(
+        self,
+        command: Sequence[str],
+        stdout_queue: asyncio.Queue[str | Exception | None],
+        stderr_queue: asyncio.Queue[str | Exception | None],
+        *,
+        cwd: str | None = None,
+        check: bool = False,
+        timeout_seconds: float | None = None,
+        stdin_queue: asyncio.Queue[bytes | None] | None = None,
+        container: str | None = None,
         _retry_transient: bool = True,
         _deadline: float | None = None,
-        _signal_completion: bool = True,
     ) -> ProcessResult:
         """Internal async: Execute command using StreamExec RPC, push output to queues.
 
         Uses gRPC bidirectional streaming to receive stdout/stderr as they arrive.
         Buffers output while also pushing to queues for real-time streaming.
-        Signals end-of-stream with None sentinel when command completes.
+        The caller owns end-of-stream signaling across all attempts.
 
         When stdin_queue is provided, data from it is sent to the process's stdin.
         None in stdin_queue signals EOF. Uses done_writing() for proper half-close.
@@ -8200,6 +8443,10 @@ class Sandbox:
 
         stdout_buffer: list[bytes] = []
         stderr_buffer: list[bytes] = []
+        # A frame can end inside a multi-byte character, so each stream keeps
+        # its own decoder, which holds those bytes until the next frame.
+        stdout_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        stderr_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         exit_code: int | None = None
 
         # Shutdown event signals request generator to stop when process exits/times out
@@ -8304,7 +8551,9 @@ class Sandbox:
                     if response.HasField("exit") or response.HasField("error"):
                         return
             except grpc.aio.AioRpcError as e:
-                if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED or _exec_deadline_passed(
+                    _deadline
+                ):
                     parsed = parse_error_info(e)
                     await response_queue.put(
                         SandboxTimeoutError(
@@ -8369,23 +8618,23 @@ class Sandbox:
 
                 elif response.HasField("output"):
                     data = response.output.data
-                    # Decode as UTF-8 for queue (replacing invalid chars)
-                    text = data.decode("utf-8", errors="replace")
                     stream_type = response.output.stream
 
                     if stream_type == sandbox_pb2.ExecStreamOutput.STREAM_STDOUT:
                         stdout_buffer.append(data)
-                        await stdout_queue.put(text)
+                        text, queue = stdout_decoder.decode(data), stdout_queue
                     elif stream_type == sandbox_pb2.ExecStreamOutput.STREAM_STDERR:
                         stderr_buffer.append(data)
-                        await stderr_queue.put(text)
+                        text, queue = stderr_decoder.decode(data), stderr_queue
                     else:
                         logger.warning(
                             "Received output with unexpected stream %s, treating as stdout",
                             stream_type,
                         )
                         stdout_buffer.append(data)
-                        await stdout_queue.put(text)
+                        text, queue = stdout_decoder.decode(data), stdout_queue
+                    if text:
+                        await queue.put(text)
 
                 elif response.HasField("exit"):
                     ready_event.set()  # Unblock stdin sender on terminal message
@@ -8406,13 +8655,11 @@ class Sandbox:
             collect_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await collect_task
-            if retry_error is None and _signal_completion:
-                # Signal stdin writer that process has exited (prevents writes to exited process)
-                if stdin_writer is not None:
-                    stdin_writer.set_exception(SandboxExecutionError("Process has exited"))
-                # Signal end-of-stream
-                await stdout_queue.put(None)
-                await stderr_queue.put(None)
+            # A character still incomplete at the end becomes U+FFFD, as in
+            # the decoded result.
+            for decoder, queue in ((stdout_decoder, stdout_queue), (stderr_decoder, stderr_queue)):
+                if tail := decoder.decode(b"", final=True):
+                    await queue.put(tail)
 
         if retry_error is not None:
             # A transient rejection before the runner emitted any frame is safe
@@ -8420,26 +8667,18 @@ class Sandbox:
             # the sandbox's current endpoint instead of reusing a stale channel.
             await prepared.discard()
             await prepared.release(discard=True)
-            try:
-                return await self._exec_streaming_async(
-                    command,
-                    stdout_queue,
-                    stderr_queue,
-                    cwd=cwd,
-                    check=check,
-                    timeout_seconds=retry_timeout,
-                    stdin_queue=stdin_queue,
-                    stdin_writer=stdin_writer,
-                    container=container,
-                    _retry_transient=False,
-                    _deadline=_deadline,
-                    _signal_completion=False,
-                )
-            finally:
-                if stdin_writer is not None:
-                    stdin_writer.set_exception(SandboxExecutionError("Process has exited"))
-                await stdout_queue.put(None)
-                await stderr_queue.put(None)
+            return await self._exec_streaming_attempt_async(
+                command,
+                stdout_queue,
+                stderr_queue,
+                cwd=cwd,
+                check=check,
+                timeout_seconds=retry_timeout,
+                stdin_queue=stdin_queue,
+                container=container,
+                _retry_transient=False,
+                _deadline=_deadline,
+            )
 
         # Propagate any error from request_generator (gRPC swallows generator exceptions)
         if request_error is not None:
@@ -8818,6 +9057,8 @@ class Sandbox:
                 raise request_error from e
             if prepared.is_direct and _is_unavailable_rpc_error(e):
                 await prepared.discard()
+            if e.code() != grpc.StatusCode.DEADLINE_EXCEEDED and _exec_deadline_passed(deadline):
+                raise SandboxRequestTimeoutError(f"{operation} timed out") from e
             replayable_stdin = stdin is None or isinstance(stdin, bytes)
             if (
                 prepared.is_direct
@@ -9827,6 +10068,303 @@ class Sandbox:
         timeout = timeout_seconds if timeout_seconds is not None else self._request_timeout_seconds
         future = self._loop_manager.run_async(
             self._write_file_streaming_async(filepath, source, timeout, container=container)
+        )
+        return OperationRef(future)
+
+    async def _upload_exec_async(
+        self,
+        script: str,
+        argv0: str,
+        args: Sequence[str],
+        *,
+        remote_path: str,
+        timeout: float,
+        container: str | None,
+        stdin: bytes | None = None,
+    ) -> tuple[int, str, str]:
+        returncode, stdout, stderr = await self._exec_streaming_binary_async(
+            ["/bin/sh", "-c", script, argv0, *args],
+            stdin=stdin,
+            timeout_seconds=timeout,
+            operation="Upload directory",
+            filepath=remote_path,
+            container=container,
+        )
+        return (
+            returncode,
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace").strip(),
+        )
+
+    async def _upload_directory_async(
+        self,
+        local_path: str,
+        remote_path: str,
+        patterns: tuple[str, ...],
+        compress: bool,
+        on_progress: Callable[[int, int], None] | None,
+        timeout: float | None,
+        container: str | None,
+    ) -> DirectoryUploadResult:
+        deadline = time.monotonic() + timeout if timeout is not None else None
+
+        def step_timeout(cap: float) -> float:
+            if deadline is None:
+                return cap
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise _dirup.timeout_error(remote_path)
+            return min(cap, remaining)
+
+        await self._ensure_started_async()
+        if self._is_done or self._is_stopping:
+            raise SandboxNotRunningError(f"Sandbox {self._sandbox_id} has been stopped")
+        if self._sandbox_id is None:
+            raise SandboxNotRunningError("No sandbox is running")
+        await self._wait_until_running_async()
+        await self._ensure_client()
+
+        loop = asyncio.get_running_loop()
+        plan = await loop.run_in_executor(
+            None, _dirup.scan_directory, local_path, patterns, compress, remote_path
+        )
+        stage = f"{remote_path}/{_dirup.STAGING_PREFIX}{plan.key}"
+
+        returncode, stdout, detail = await self._upload_exec_async(
+            _dirup.PREFLIGHT_SCRIPT,
+            "cwsandbox-upload-preflight",
+            [remote_path, stage, *_dirup.required_tools(compress)],
+            remote_path=remote_path,
+            timeout=step_timeout(_dirup.PREFLIGHT_TIMEOUT_SECONDS),
+            container=container,
+        )
+        if returncode == _dirup.EXIT_MISSING_TOOLS:
+            missing = detail.partition(":")[2].strip()
+            hint = " Pass compress=False if only gzip is missing." if missing == "gzip" else ""
+            raise _dirup.upload_error(
+                f"Cannot upload to '{remote_path}': the sandbox image is missing required "
+                f"tools: {missing}.{hint}",
+                "preflight",
+                remote_path,
+                missing_tools=missing,
+            )
+        if returncode != 0:
+            raise _dirup.upload_error(
+                f"Cannot upload to '{remote_path}': {detail or f'preflight exited {returncode}'}",
+                "preflight",
+                remote_path,
+                exit_code=str(returncode),
+            )
+        committed = {
+            line for line in stdout.splitlines() if _dirup.PART_NAME_RE.match(line.strip())
+        }
+
+        archive_sha = hashlib.sha256()
+        archive_bytes = 0
+        resumed_bytes = 0
+        names: list[str] = []
+        parts = _dirup.iter_parts(plan, compress, remote_path)
+        try:
+            while True:
+                part = await loop.run_in_executor(None, next, parts, None)
+                if part is None:
+                    break
+                archive_sha.update(part.data)
+                archive_bytes += len(part.data)
+                names.append(part.name)
+                if part.name in committed:
+                    resumed_bytes += len(part.data)
+                else:
+                    await self._upload_part_async(stage, part, remote_path, step_timeout, container)
+                if on_progress is not None:
+                    on_progress(part.source_bytes_done, plan.total_bytes)
+        finally:
+            with contextlib.suppress(ValueError):
+                parts.close()
+
+        digest = archive_sha.hexdigest()
+        returncode, _, detail = await self._upload_exec_async(
+            _dirup.FINAL_SCRIPT,
+            "cwsandbox-upload-final",
+            [remote_path, stage, digest, "z" if compress else "-", *names],
+            remote_path=remote_path,
+            timeout=step_timeout(_dirup.FINAL_TIMEOUT_SECONDS),
+            container=container,
+        )
+        if returncode in (_dirup.EXIT_MISSING_PART, _dirup.EXIT_ARCHIVE_CHECKSUM):
+            raise _dirup.upload_error(
+                f"Upload to '{remote_path}' failed verification: {detail}. "
+                f"'{remote_path}' was not changed.",
+                "verify",
+                remote_path,
+                exit_code=str(returncode),
+            )
+        if returncode != 0:
+            raise _dirup.upload_error(
+                f"Extracting the upload into '{remote_path}' failed: "
+                f"{detail or f'exit status {returncode}'}. '{remote_path}' may be partly "
+                "updated; staged parts are kept, so calling again only re-extracts.",
+                "extract",
+                remote_path,
+                exit_code=str(returncode),
+            )
+        kinds = [entry.kind for entry in plan.entries]
+        return DirectoryUploadResult(
+            files=kinds.count("f"),
+            directories=kinds.count("d"),
+            symlinks=kinds.count("l"),
+            bytes=plan.total_bytes,
+            archive_bytes=archive_bytes,
+            sha256=digest,
+            resumed_bytes=resumed_bytes,
+            skipped=plan.skipped,
+        )
+
+    async def _upload_part_async(
+        self,
+        stage: str,
+        part: _dirup.ArchivePart,
+        remote_path: str,
+        step_timeout: Callable[[float], float],
+        container: str | None,
+    ) -> None:
+        for attempt in range(_dirup.PART_MAX_ATTEMPTS):
+            last_attempt = attempt == _dirup.PART_MAX_ATTEMPTS - 1
+            try:
+                returncode, _, detail = await self._upload_exec_async(
+                    _dirup.PART_SCRIPT,
+                    "cwsandbox-upload-part",
+                    [stage, f"{part.index:06d}", str(len(part.data)), part.sha256],
+                    remote_path=remote_path,
+                    timeout=step_timeout(_dirup.PART_ATTEMPT_TIMEOUT_SECONDS),
+                    container=container,
+                    stdin=part.data,
+                )
+            except Exception as e:
+                if last_attempt or not _dirup.is_retryable_part_error(e):
+                    raise
+                logger.debug("Upload part %d attempt %d failed: %r", part.index, attempt + 1, e)
+            else:
+                if returncode == 0:
+                    return
+                retryable = returncode in (_dirup.EXIT_PART_SIZE, _dirup.EXIT_PART_CHECKSUM)
+                if last_attempt or not retryable:
+                    raise _dirup.upload_error(
+                        f"Sending part {part.index} of the upload to '{remote_path}' failed: "
+                        f"{detail or f'exit status {returncode}'}",
+                        "transfer",
+                        remote_path,
+                        exit_code=str(returncode),
+                        part=str(part.index),
+                    )
+            delay = _dirup.PART_RETRY_DELAYS_SECONDS[attempt]
+            if step_timeout(delay) < delay:
+                raise _dirup.timeout_error(remote_path)
+            await asyncio.sleep(delay)
+
+    def upload_directory(
+        self,
+        local_path: str | os.PathLike[str],
+        remote_path: str,
+        *,
+        exclude: Sequence[str] | None = None,
+        compress: bool = True,
+        on_progress: Callable[[int, int], None] | None = None,
+        timeout_seconds: float | None = None,
+        container: str | None = None,
+    ) -> OperationRef[DirectoryUploadResult]:
+        """Upload a local directory tree into the sandbox, resuming if interrupted.
+
+        The contents of ``local_path`` land in ``remote_path`` (like
+        ``cp -r local/. remote/``), which is created if missing. Existing remote
+        files at the same paths are overwritten; other remote files are kept.
+
+        Args:
+            local_path: Local directory to upload. A symlink is resolved once.
+            remote_path: Absolute destination directory in the sandbox.
+            exclude: Glob patterns to leave out. A pattern without ``/``
+                matches any single name (``".git"``, ``"*.pyc"``); a pattern
+                with ``/`` matches the path relative to ``local_path``
+                (``"build/*.o"``). Excluded directories are not walked.
+                Nothing is excluded by default, including ``.git``.
+            compress: Gzip the archive (needs ``gzip`` in the image).
+            on_progress: Called with ``(bytes_done, bytes_total)`` of source
+                file bytes after each 32 MiB part is staged in the sandbox,
+                from the SDK's background thread. Keep it quick.
+            timeout_seconds: Overall deadline for the whole upload. ``None``
+                (the default) means no overall deadline.
+            container: Container to upload into. Empty/None targets the primary.
+
+        Returns:
+            OperationRef[DirectoryUploadResult]: Use ``.result()`` or ``await``.
+
+        Raises:
+            ValueError: Raised immediately if ``remote_path`` is not an
+                absolute directory path other than ``/``, or an ``exclude``
+                pattern is empty.
+            FileNotFoundError: Raised immediately if ``local_path`` is missing.
+            NotADirectoryError: Raised immediately if ``local_path`` is not a
+                directory.
+            SandboxFileError: From ``.result()``, with ``metadata["stage"]``:
+                ``"archive"`` (a local file could not be read, changed during
+                the upload, or is a symlink pointing outside the tree),
+                ``"preflight"`` (missing tools, listed in
+                ``metadata["missing_tools"]``, or an unwritable
+                ``remote_path``), ``"transfer"`` (a part was rejected),
+                ``"verify"`` (checksum mismatch; ``remote_path`` unchanged) or
+                ``"extract"`` (``tar`` failed; ``remote_path`` may be partly
+                updated).
+
+        Behavior:
+            The SDK streams a deterministic tar (gzip by default) in 32 MiB
+            parts to ``remote_path/.cwsandbox-upload-<key>/``. Each part is
+            checked by size and SHA256 when it arrives, and the whole archive
+            is checked again before ``tar`` extracts it. Failed parts are
+            retried up to 3 times. If the call still fails or is interrupted,
+            staged parts are kept: calling again on the same unchanged tree
+            sends only the missing parts (see ``resumed_bytes``). Staging left
+            behind for more than 24 hours is removed by later uploads into the
+            same ``remote_path``.
+
+            Symbolic links are uploaded as links and never followed; a link
+            that is absolute or points outside ``local_path`` is an error.
+            Permission bits and modification times are kept; ownership,
+            setuid, setgid and sticky bits are not. Sockets, FIFOs and device
+            files are skipped and listed in ``skipped``.
+
+            Memory use stays at about one part. The sandbox needs ``/bin/sh``,
+            ``tar``, ``sha256sum``, ``head``, ``wc``, ``cat``, ``mv``, ``rm``,
+            ``mkdir``, ``touch`` and, when compressing, ``gzip``;
+            ``remote_path``'s filesystem needs room for the archive plus the
+            extracted files. Do not run two uploads into the same
+            ``remote_path`` at once. Uploads of the same tree share one
+            staging directory, which the first to finish removes, so the
+            other fails with a misleading stage (for example ``"extract"``,
+            although it extracted nothing).
+
+        Examples:
+            ```python
+            result = sb.upload_directory("./src", "/workspace/src", exclude=["*.pyc"]).result()
+            print(result.files, result.archive_bytes)
+            ```
+        """
+        destination = _dirup.normalize_remote_path(remote_path)
+        patterns = _dirup.normalize_excludes(exclude)
+        source = os.fspath(local_path)
+        if not os.path.exists(source):
+            raise FileNotFoundError(f"local_path does not exist: {source!r}")
+        if not os.path.isdir(source):
+            raise NotADirectoryError(f"local_path is not a directory: {source!r}")
+        future = self._loop_manager.run_async(
+            self._upload_directory_async(
+                source,
+                destination,
+                patterns,
+                compress,
+                on_progress,
+                timeout_seconds,
+                container,
+            )
         )
         return OperationRef(future)
 

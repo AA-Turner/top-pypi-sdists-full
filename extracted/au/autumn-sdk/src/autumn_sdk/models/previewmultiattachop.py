@@ -1397,12 +1397,13 @@ PreviewMultiAttachBillingBehavior = Literal[
 r"""How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
 
-PreviewMultiAttachRedirectMode = Literal[
+PreviewMultiAttachAttachRedirectMode = Literal[
     "always",
     "if_required",
     "never",
+    "elements",
 ]
-r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
 
 PreviewMultiAttachLimitType = Literal[
@@ -1795,8 +1796,8 @@ class PreviewMultiAttachParamsTypedDict(TypedDict):
     r"""URL to redirect to after successful checkout."""
     checkout_session_params: NotRequired[Dict[str, Any]]
     r"""Additional parameters to pass into the creation of the Stripe checkout session."""
-    redirect_mode: NotRequired[PreviewMultiAttachRedirectMode]
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: NotRequired[PreviewMultiAttachAttachRedirectMode]
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
     new_billing_subscription: NotRequired[bool]
     r"""Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one."""
     enable_plan_immediately: NotRequired[bool]
@@ -1846,8 +1847,8 @@ class PreviewMultiAttachParams(BaseModel):
     checkout_session_params: Optional[Dict[str, Any]] = None
     r"""Additional parameters to pass into the creation of the Stripe checkout session."""
 
-    redirect_mode: Optional[PreviewMultiAttachRedirectMode] = "if_required"
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: Optional[PreviewMultiAttachAttachRedirectMode] = "if_required"
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
     new_billing_subscription: Optional[bool] = None
     r"""Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one."""

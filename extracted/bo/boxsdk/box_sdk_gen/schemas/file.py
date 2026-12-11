@@ -18,9 +18,7 @@ from box_sdk_gen.schemas.folder_mini import FolderMini
 
 from box_sdk_gen.schemas.user_mini import UserMini
 
-from box_sdk_gen.schemas.shared_link_otp_allowlist_entry import (
-    SharedLinkOtpAllowlistEntry,
-)
+from box_sdk_gen.schemas.shared_link_otp_allowlist_entry import SharedLinkOtpAllowlistEntry
 
 from box_sdk_gen.box.errors import BoxSDKError
 
@@ -128,6 +126,7 @@ class FileSharedLinkField(BaseObject):
     def __init__(
         self,
         url: str,
+        access: FileSharedLinkAccessField,
         effective_access: FileSharedLinkEffectiveAccessField,
         effective_permission: FileSharedLinkEffectivePermissionField,
         is_password_enabled: bool,
@@ -138,7 +137,6 @@ class FileSharedLinkField(BaseObject):
         download_url: Optional[str] = None,
         vanity_url: Optional[str] = None,
         vanity_name: Optional[str] = None,
-        access: Optional[FileSharedLinkAccessField] = None,
         unshared_at: Optional[DateTime] = None,
         permissions: Optional[FileSharedLinkPermissionsField] = None,
         **kwargs
@@ -152,6 +150,16 @@ class FileSharedLinkField(BaseObject):
         This URL will continue to work even when a custom `vanity_url`
         has been set for this shared link.
                 :type url: str
+                :param access: The access level for this shared link.
+
+        * `open` - provides access to this item to anyone with this link
+        * `company` - only provides access to this item to people the same company
+        * `collaborators` - only provides access to this item to people who are
+           collaborators on this item
+
+        If this field is omitted when creating the shared link, the access level
+        will be set to the default access level specified by the enterprise admin.
+                :type access: FileSharedLinkAccessField
                 :param effective_access: The effective access level for the shared link. This can be a more
         restrictive access level than the value in the `access` field when the
         enterprise settings restrict the allowed access levels.
@@ -179,16 +187,6 @@ class FileSharedLinkField(BaseObject):
                 :type vanity_url: Optional[str], optional
                 :param vanity_name: The custom name of a shared link, as used in the `vanity_url` field., defaults to None
                 :type vanity_name: Optional[str], optional
-                :param access: The access level for this shared link.
-
-        * `open` - provides access to this item to anyone with this link
-        * `company` - only provides access to this item to people the same company
-        * `collaborators` - only provides access to this item to people who are
-           collaborators on this item
-
-        If this field is omitted when creating the shared link, the access level
-        will be set to the default access level specified by the enterprise admin., defaults to None
-                :type access: Optional[FileSharedLinkAccessField], optional
                 :param unshared_at: The date and time when this link will be unshared. This field can only be
         set by users with paid accounts., defaults to None
                 :type unshared_at: Optional[DateTime], optional
@@ -199,6 +197,7 @@ class FileSharedLinkField(BaseObject):
         """
         super().__init__(**kwargs)
         self.url = url
+        self.access = access
         self.effective_access = effective_access
         self.effective_permission = effective_permission
         self.is_password_enabled = is_password_enabled
@@ -208,7 +207,6 @@ class FileSharedLinkField(BaseObject):
         self.download_url = download_url
         self.vanity_url = vanity_url
         self.vanity_name = vanity_name
-        self.access = access
         self.unshared_at = unshared_at
         self.permissions = permissions
 

@@ -21,7 +21,7 @@ from ..tools._resources import (
 
 
 def resolve_skills(
-    skills: Sequence[str | Path | Skill],
+    skills: str | Path | Skill | Sequence[str | Path | Skill],
 ) -> tuple[list[Skill], list[SkillInfo], list[Path]]:
     """Resolve skill specifications into parsed skills, metadata, and allowed paths.
 
@@ -29,13 +29,17 @@ def resolve_skills(
     directly. For `Skill` objects, content is materialized to a temporary directory.
 
     Args:
-        skills: Skill specifications. Either directories containing a `SKILL.md`
-            file or `Skill` objects.
+        skills: One skill specification or a sequence of them. Each is either a directory containing a `SKILL.md` file or a `Skill` object.
 
     Returns:
         A tuple of (parsed Skill objects, SkillInfo metadata with locations,
         allowed filesystem paths).
     """
+    # A lone specification is one skill. A `str` path (what `-T skills=./my-skill`
+    # passes) is itself a sequence, so it must be wrapped rather than iterated.
+    if isinstance(skills, (str, Path, Skill)):
+        skills = [skills]
+
     resolved_skills = read_skills(skills)
     allowed_paths: list[Path] = []
     skill_infos: list[SkillInfo] = []
@@ -75,7 +79,7 @@ def resolve_skills(
 
 
 def auditor_skills(
-    skills: Sequence[str | Path | Skill] | None = None,
+    skills: str | Path | Skill | Sequence[str | Path | Skill] | None = None,
 ) -> tuple[str, list[Tool]]:
     """Resolve skills into a system message prompt and auditor tools.
 
@@ -83,8 +87,7 @@ def auditor_skills(
     section and the skill tools, ready for use by `auditor_agent()`.
 
     Args:
-        skills: Skill specifications. Either directories containing a
-            `SKILL.md` file, `Skill` objects, or `None` for no skills.
+        skills: One skill specification or a sequence of them (`None` for no skills). Each is either a directory containing a `SKILL.md` file or a `Skill` object.
 
     Returns:
         A tuple of (skills prompt for the system message, list of skill tools).
@@ -182,18 +185,21 @@ def _materialize_skill(skill: Skill, target_dir: Path) -> None:
         target_dir: Directory to write the skill into.
     """
     target_dir.mkdir(parents=True, exist_ok=True)
-
-    # Write SKILL.md
     (target_dir / "SKILL.md").write_text(skill.skill_md(), encoding="utf-8")
-
-    # Write supporting files
     for subdir, files in [
         ("scripts", skill.scripts),
         ("references", skill.references),
         ("assets", skill.assets),
     ]:
+        base = (target_dir / subdir).resolve()
         for name, contents in files.items():
-            file_path = target_dir / subdir / name
+            # Supporting-file names may nest subdirectories but must stay
+            # inside their own scripts/references/assets directory.
+            file_path = (base / name).resolve()
+            if file_path == base or not file_path.is_relative_to(base):
+                raise ValueError(
+                    f"Invalid {subdir} file path in skill {skill.name!r}: {name!r}"
+                )
             file_path.parent.mkdir(parents=True, exist_ok=True)
             if isinstance(contents, Path):
                 file_path.write_bytes(contents.read_bytes())

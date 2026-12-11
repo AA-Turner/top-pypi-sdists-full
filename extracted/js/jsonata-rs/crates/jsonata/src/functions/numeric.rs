@@ -354,12 +354,24 @@ pub fn round(args: &[JValue]) -> JResult<JValue> {
         p => p.as_f64().map(|x| x as i32).unwrap_or(0),
     };
 
-    // Java builds the BigDecimal from `arg + ""` i.e. the canonical string
-    // form of the double, then setScale(HALF_EVEN). Replicate by operating on
-    // the decimal string (number_to_string mirrors Java's "" + double).
-    let s = crate::functions::number_to_string(d);
-    let result = big_decimal_set_scale_half_even(&s, precision);
-    Ok(JValue::Number(result))
+    Ok(JValue::Number(round_half_even(d, precision)))
+}
+
+/// `new BigDecimal(d + "").setScale(precision, HALF_EVEN).doubleValue()`.
+///
+/// Java's `d + ""` is `Double.toString`, the shortest decimal that
+/// round-trips to the double (JDK 19+); Rust's `{:e}` yields the same digits.
+/// It must not be `number_to_string` ($string's 15-significant-digit form):
+/// that turns 48.394999999999996 into the false tie 48.395, which rounds to
+/// 48.4, while AWS Step Functions returns 48.39.
+///
+/// Whole-number values always take this double path, which diverges from
+/// jsonata-java (see COMPAT.md, "`$round` of whole-number literals").
+fn round_half_even(d: f64, precision: i32) -> f64 {
+    // Non-finite numbers never reach here: arithmetic that overflows raises
+    // D1001, and JSON input cannot encode NaN or infinity.
+    debug_assert!(d.is_finite(), "round_half_even called with {d}");
+    big_decimal_set_scale_half_even(&format!("{:e}", d), precision)
 }
 
 /// Java: `public static Number sqrt(Number arg)`
@@ -452,8 +464,7 @@ pub fn format_base(args: &[JValue]) -> JResult<JValue> {
 
     // value = round(value, 0);
     let d = value.as_f64().unwrap_or(f64::NAN);
-    let s = crate::functions::number_to_string(d);
-    let rounded = big_decimal_set_scale_half_even(&s, 0);
+    let rounded = round_half_even(d, 0);
 
     let radix = match crate::functions::arg(args, 1) {
         JValue::Undefined => 10i64,
@@ -1947,7 +1958,7 @@ pub fn parse_integer(args: &[JValue]) -> JResult<JValue> {
 // ===========================================================================
 
 /// Parse a numeric string (possibly in `dddd`, `d.ddd`, or `d.ddde±NN`
-/// scientific form produced by `number_to_string`) into (negative, digits,
+/// scientific form, e.g. `{:e}` output) into (negative, digits,
 /// scale) where value = (-1)^neg * digits * 10^(-scale). `digits` has no
 /// leading-zero significance constraints; it is the full digit run.
 fn parse_decimal(s: &str) -> (bool, Vec<u8>, i32) {

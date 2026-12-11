@@ -30,12 +30,14 @@ we would need to create a file to contain our integration test application.
 
 ```python
 app = App()
-stack = Stack()
+stack = Stack(app, "stack")
 lambda_.Function(stack, "MyFunction",
     runtime=lambda_.Runtime.NODEJS_LATEST,
     handler="index.handler",
     code=lambda_.Code.from_asset(path.join(__dirname, "lambda-handler"))
 )
+
+app.synth()
 ```
 
 This is a self contained CDK application which we could deploy by running
@@ -45,7 +47,7 @@ cdk deploy --app 'node test/integ.my-function.js'
 ```
 
 In order to turn this into an integration test, all that is needed is to
-use the `IntegTest` construct.
+use the `IntegTest` construct, before the call to `app.synth()`.
 
 ```python
 # app: App
@@ -108,6 +110,8 @@ IntegTest(app, "DifferentArchitectures",
         )
     ]
 )
+
+app.synth()
 ```
 
 This is all the instruction you need for the integration test runner to know
@@ -140,6 +144,8 @@ test_case = IntegTest(app, "CustomizedDeploymentWorkflow",
         )
     )
 )
+
+app.synth()
 ```
 
 ### IntegTestCaseStack
@@ -4418,6 +4424,8 @@ class WaiterStateMachineOptions(ProviderOptions):
                     "Action": ["s3:GetObject", "s3:ListBucket"],
                     "Resource": ["*"]
                 })
+            
+            app.synth()
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__121fca5df71218eb18c08109872208325ee23307067d82bcba84288b6feccd22)

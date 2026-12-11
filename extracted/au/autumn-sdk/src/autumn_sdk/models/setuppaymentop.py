@@ -4803,6 +4803,13 @@ class SetupPaymentRemoveDiscount(BaseModel):
     r"""The ID of the reward (or Stripe coupon) to remove."""
 
 
+SetupPaymentRedirectMode = Literal[
+    "always",
+    "elements",
+]
+r"""'always' (default) returns a Stripe-hosted setup URL. 'elements' creates the setup session for Stripe Elements and returns its client_secret instead of a URL."""
+
+
 class SetupPaymentParamsTypedDict(TypedDict):
     customer_id: str
     r"""The ID of the customer to attach the plan to."""
@@ -4872,6 +4879,8 @@ class SetupPaymentParamsTypedDict(TypedDict):
     r"""Plan IDs to expire on the customer as part of this attach. Each must be an active plan. When no plan in the same group is being replaced, the attach takes over the subscription of the first paid plan listed here, unless `new_billing_subscription` is true (paid plans cannot be removed in that case). Any other paid plan must be billed on that same subscription (free plans can always be removed). Only allowed when the new plan starts immediately (not with `plan_schedule: end_of_cycle`, or a future `starts_at` without `enable_plan_immediately`)."""
     remove_discounts: NotRequired[List[SetupPaymentRemoveDiscountTypedDict]]
     r"""Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged."""
+    redirect_mode: NotRequired[SetupPaymentRedirectMode]
+    r"""'always' (default) returns a Stripe-hosted setup URL. 'elements' creates the setup session for Stripe Elements and returns its client_secret instead of a URL."""
 
 
 class SetupPaymentParams(BaseModel):
@@ -4982,6 +4991,9 @@ class SetupPaymentParams(BaseModel):
     remove_discounts: Optional[List[SetupPaymentRemoveDiscount]] = None
     r"""Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged."""
 
+    redirect_mode: Optional[SetupPaymentRedirectMode] = None
+    r"""'always' (default) returns a Stripe-hosted setup URL. 'elements' creates the setup session for Stripe Elements and returns its client_secret instead of a URL."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -5019,6 +5031,7 @@ class SetupPaymentParams(BaseModel):
                 "currency",
                 "remove_plan_ids",
                 "remove_discounts",
+                "redirect_mode",
             ]
         )
         nullable_fields = set(["free_trial"])
@@ -5049,10 +5062,16 @@ class SetupPaymentResponseTypedDict(TypedDict):
 
     customer_id: str
     r"""The ID of the customer"""
-    url: str
-    r"""URL to redirect the customer to setup their payment."""
+    url: Nullable[str]
+    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
     entity_id: NotRequired[str]
     r"""The ID of the entity the plan (if specified) will be attached to after setup."""
+    client_secret: NotRequired[str]
+    r"""The Stripe Checkout Session's client_secret for Stripe Elements. Only returned when redirect_mode is 'elements'."""
+    stripe_account_id: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    stripe_publishable_key: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
 
 
 class SetupPaymentResponse(BaseModel):
@@ -5061,24 +5080,49 @@ class SetupPaymentResponse(BaseModel):
     customer_id: str
     r"""The ID of the customer"""
 
-    url: str
-    r"""URL to redirect the customer to setup their payment."""
+    url: Nullable[str]
+    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
 
     entity_id: Optional[str] = None
     r"""The ID of the entity the plan (if specified) will be attached to after setup."""
 
+    client_secret: Optional[str] = None
+    r"""The Stripe Checkout Session's client_secret for Stripe Elements. Only returned when redirect_mode is 'elements'."""
+
+    stripe_account_id: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+
+    stripe_publishable_key: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["entity_id"])
+        optional_fields = set(
+            [
+                "entity_id",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+            ]
+        )
+        nullable_fields = set(["url", "stripe_account_id", "stripe_publishable_key"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                if val is not None or k not in optional_fields:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
                     m[k] = val
 
         return m

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -11,7 +11,10 @@ from ecdsa import (
     curves, ellipticcurve, keys
 )
 
-import coincurve
+try:
+    import coincurve
+except ImportError:  # optional, installed with `pip install hdwallet[coincurve]`
+    coincurve = None
 
 from ....consts import SLIP10_SECP256K1_CONST
 from ...iecc import (
@@ -24,9 +27,9 @@ from .point import (
 
 class SLIP10Secp256k1PublicKeyCoincurve(IPublicKey):
 
-    verify_key: coincurve.PublicKey
+    verify_key: "coincurve.PublicKey"
 
-    def __init__(self, public_key: coincurve.PublicKey) -> None:
+    def __init__(self, public_key: "coincurve.PublicKey") -> None:
         """
         Initialize the public key object.
 

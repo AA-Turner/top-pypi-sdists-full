@@ -297,6 +297,10 @@ COMMAND_SPELLINGS: dict[tuple[str, ...], str] = {
     ("providers", "add"): "the providers page's Add provider button and every model-provider CLI users "
     "know spell it add; create would read as a provider record apart from its key",
     ("providers", "remove"): "the pair of providers add, as the providers page spells it",
+    ("org", "members", "remove"): "ends another member's membership with a leave's effects; delete would read "
+    "as deleting their account, and the record of who removed them stays",
+    ("org", "default"): "makes one of the caller's orgs the one new sign-ins start in; update would hide that "
+    "it names an org rather than a value, and switch moves only the local key pointer",
     ("providers", "models"): "the models a provider's key can call, a read of the provider's own listing that "
     "list would confuse with the list of providers",
 }

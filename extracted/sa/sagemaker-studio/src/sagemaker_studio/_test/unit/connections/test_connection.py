@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from copy import deepcopy
@@ -9,6 +10,8 @@ import boto3
 from botocore.exceptions import ClientError
 
 from sagemaker_studio import ClientConfig
+from sagemaker_studio._test.unit.test_user_agent import sent_user_agent
+from sagemaker_studio._user_agent import USER_AGENT
 from sagemaker_studio.connections import Connection
 from sagemaker_studio.connections.catalog import Catalog
 from sagemaker_studio.connections.connection import ConnectionCredentials, PhysicalEndpoint
@@ -1119,6 +1122,7 @@ class TestConnection(unittest.TestCase):
         session_cls.return_value.client.assert_called_once_with(
             "athena", endpoint_url="https://athena.example"
         )
+        self.assertIn(USER_AGENT, actual_client.meta.config.user_agent_extra.split())
 
     @patch("sagemaker_studio.connections.connection.boto3.Session")
     def test_prepared_session_honors_local_kernel_client(self, session_cls):
@@ -1189,6 +1193,42 @@ class TestConnection(unittest.TestCase):
         )
 
         self.assertEqual(client.call_args.kwargs["region_name"], "eu-west-1")
+
+    def test_static_client_user_agent_carries_sdk_token(self):
+        existing_client = Mock()
+        existing_client.meta.region_name = "us-east-1"
+        connection = Connection(
+            {
+                "connectionId": "12345",
+                "physicalEndpoints": [{"awsLocation": {"awsRegion": "us-west-2"}}],
+                "type": "ATHENA",
+            },
+            Mock(),
+            Mock(),
+            existing_client,
+            self.kms_mock,
+            ClientConfig(),
+        )
+
+        with patch.dict(os.environ, {"AWS_DEFAULTS_MODE": "in-region"}):
+            client = connection._get_aws_client_with_connection_credentials(
+                "redshift-data",
+                ConnectionCredentials(access_key_id="key", secret_access_key="secret"),
+                existing_client,
+            )
+            other = boto3.client(
+                "athena",
+                region_name="us-west-2",
+                aws_access_key_id="key",
+                aws_secret_access_key="secret",
+            )
+
+        ua = sent_user_agent(client, "list_databases", Database="db", WorkgroupName="workgroup")
+        self.assertIn(USER_AGENT, ua.split())
+        # Tagged after creation, so the defaults mode's connect timeout survives.
+        self.assertEqual(1.1, client.meta.config.connect_timeout)
+        # Only the SDK's client is tagged, not the caller's clients on the same default session.
+        self.assertNotIn(USER_AGENT, sent_user_agent(other, "list_work_groups"))
 
     def test_get_aws_client_fails_for_connection_without_default_service(self):
         datazone_api_mock = Mock()
@@ -1855,6 +1895,15 @@ class TestProviderBackedConnection(unittest.TestCase):
     def test_without_a_provider_nothing_is_fetched(self):
         connection = self._connection(self._record(with_creds=False))
         self.assertIsNone(connection.connection_creds)
+
+    def test_local_kernel_client_user_agent_carries_sdk_token(self):
+        # _Provider() re-vends credentials and raises on any fetch, so this builds the
+        # refreshing local-kernel client from the record's unexpired keys.
+        connection = self._connection(self._record(), provider=_Provider())
+        with patch.dict(os.environ, {"AWS_DEFAULTS_MODE": "in-region"}):
+            client = connection.create_client("athena")
+        self.assertIn(USER_AGENT, sent_user_agent(client, "list_work_groups").split())
+        self.assertEqual(1.1, client.meta.config.connect_timeout)
 
     def test_the_provider_supplies_missing_credentials_once(self):
         fetch = Mock(return_value=self._record("FETCHED"))

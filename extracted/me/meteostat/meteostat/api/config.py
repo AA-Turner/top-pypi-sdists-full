@@ -8,7 +8,10 @@ loaded from environment variables with the MS_ prefix.
 
 import os
 import json
-from typing import Any, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from types import MappingProxyType
+from typing import Any, Generator, List, Mapping, Optional
 
 from meteostat.core.logger import logger
 from meteostat.enumerations import TTL, Parameter
@@ -94,8 +97,74 @@ class ConfigService:
         """
         Initialize configuration service
         """
+        # Settings of override(), local to the current thread or asyncio task
+        self._overrides: ContextVar[Mapping[str, Any]] = ContextVar(
+            f"meteostat_config_overrides_{id(self)}", default=MappingProxyType({})
+        )
         self.prefix = prefix
         self.load_env()
+
+    def __getattribute__(self, name: str) -> Any:
+        """
+        Prefer settings of an active override() in the current context
+        """
+        if not name.startswith("_"):
+            overrides = object.__getattribute__(self, "_overrides").get()
+            if name in overrides:
+                return overrides[name]
+        return object.__getattribute__(self, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """
+        Refuse to assign a setting of an active override() in the current context
+        """
+        if not name.startswith("_") and name in self._overrides.get():
+            raise AttributeError(
+                f"Can't assign '{name}' while it is set by config.override()"
+            )
+        object.__setattr__(self, name, value)
+
+    @contextmanager
+    def override(self, **settings: Any) -> Generator[None, None, None]:
+        """
+        Change settings for all calls inside the context
+
+        The previous settings apply again when the context exits, also on
+        errors. Do everything which needs the settings inside the context,
+        including ``fetch()``: it may load data (e.g. station meta data
+        with ``location=True``).
+
+        The override is local to the current thread or asyncio task, so
+        concurrent overrides don't affect each other. New threads don't see
+        it. Inside the context, assigning an overridden setting raises an
+        ``AttributeError``.
+
+        Endpoint settings which providers read once at import (e.g.
+        ``hourly_endpoint``, ``daily_endpoint``, ``monthly_endpoint``,
+        ``aviationweather_endpoint`` and ``dwd_ftp_host``) aren't affected
+        by override(). Set them through environment variables instead.
+
+        Examples
+        --------
+        >>> with ms.config.override(cache_enable=False, include_model_data=False):
+        ...     df = ms.hourly("10637", start, end).fetch()
+        """
+        for key in settings:
+            if (
+                key.startswith("_")
+                or key == "prefix"
+                or not hasattr(self, key)
+                or callable(getattr(self, key))
+            ):
+                raise KeyError(f"Configuration has no key '{key}'")
+
+        token = self._overrides.set(
+            MappingProxyType({**self._overrides.get(), **settings})
+        )
+        try:
+            yield
+        finally:
+            self._overrides.reset(token)
 
     def get_env_name(self, key: str) -> str:
         """
@@ -134,6 +203,9 @@ class Config(ConfigService):
 
     # General settings
     block_large_requests: bool = True  # Block requests that include too many stations
+    # Include model data (forecast and reanalysis grade) by default. Override
+    # per call with the model argument of ms.hourly() and other time series.
+    include_model_data: bool = True
 
     # Cache settings
     cache_enable: bool = True
@@ -147,6 +219,8 @@ class Config(ConfigService):
     network_proxies: Optional[dict] = None
     network_timeout: int = 30
     network_max_retries: int = 3
+    # User-Agent for all HTTP requests (default: meteostat/<version>)
+    user_agent: Optional[str] = None
 
     # Station meta data settings
     stations_db_ttl: int = TTL.WEEK
@@ -157,12 +231,19 @@ class Config(ConfigService):
     stations_db_file: str = (
         os.path.expanduser("~") + os.sep + ".meteostat" + os.sep + "stations.db"
     )
+    stations_parquet_endpoint: str = "https://data.meteostat.net/stations.parquet"
+    stations_parquet_ttl: int = TTL.WEEK
+    inventory_parquet_endpoint: str = "https://data.meteostat.net/inventory.parquet"
+    inventory_parquet_ttl: int = TTL.DAY
+
+    # [Provider] Meteostat real-time observations settings
+    observations_endpoint: str = "https://data.meteostat.net/observations.parquet"
+    observations_ttl: int = 60 * 10  # The file is regenerated every few minutes
 
     # Interpolation settings
     lapse_rate_parameters = [Parameter.TEMP, Parameter.TMIN, Parameter.TMAX]
 
     # [Provider] Meteostat settings
-    include_model_data: bool = True
     hourly_endpoint: str = "https://data.meteostat.net/hourly/{year}/{station}.csv.gz"
     daily_endpoint: str = "https://data.meteostat.net/daily/{year}/{station}.csv.gz"
     monthly_endpoint: str = "https://data.meteostat.net/monthly/{station}.csv.gz"

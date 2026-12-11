@@ -8,7 +8,6 @@ These functions form the foundation for the corresponding transform classes.
 import random
 from collections.abc import Sequence
 from functools import lru_cache
-from itertools import product
 from math import ceil, cos, radians, sin
 from typing import Literal, cast
 from warnings import warn
@@ -21,8 +20,9 @@ from numpy.typing import NDArray
 from pydantic import ValidationInfo
 
 from albumentations.augmentations.geometric.functional import scale
-from albumentations.augmentations.pixel.functional import convolve
+from albumentations.augmentations.pixel.functional import apply_cv2_filter, convolve
 from albumentations.core.type_definitions import EIGHT, ImageFloat32, ImageUInt8
+from albumentations.core.utils import call_with_channel_axis
 
 __all__ = ["box_blur", "central_zoom", "defocus", "glass_blur", "zoom_blur"]
 
@@ -53,7 +53,7 @@ def box_blur(
         NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]: Blurred image.
 
     """
-    return albucore.box_blur(img, ksize)
+    return call_with_channel_axis(albucore.box_blur, img, ksize)
 
 
 def glass_blur(
@@ -85,18 +85,18 @@ def glass_blur(
     if img.dtype.type is np.uint8:
         # The byte workspace avoids a measured small-image Gaussian slowdown.
         working = working.copy(order="C")
-    single_channel = img.shape[-1] == 1
     x = np.empty_like(working, order="C")
-    cv2.GaussianBlur(working, sigmaX=sigma, ksize=(0, 0), dst=x)
-    swap_image = x[..., 0] if single_channel else x
+    apply_cv2_filter(cv2.GaussianBlur, working, sigmaX=sigma, ksize=(0, 0), dst=x)
+
+    # Each pixel moves as one opaque item, so a swap costs the same for any channel count.
+    width = img.shape[1]
+    pixels = x.reshape(-1).view(np.dtype((np.void, x[0, 0].nbytes)))
+    hs = np.arange(img.shape[0] - max_delta, max_delta, -1, dtype=np.int32)
+    ws = np.arange(width - max_delta, max_delta, -1, dtype=np.int32)
 
     if mode == "fast":
-        # Flat int32 pixel indices replace two-axis int64 fancy indexing; the write order, and therefore the
-        # result for repeated destinations, is unchanged.
-        width = swap_image.shape[1]
-        pixels = swap_image.reshape(swap_image.shape[0] * width, -1)
-        hs = np.arange(img.shape[0] - max_delta, max_delta, -1, dtype=np.int32)
-        ws = np.arange(img.shape[1] - max_delta, max_delta, -1, dtype=np.int32)
+        # Flat int32 indices replace two-axis int64 fancy indexing; the write order, and the result for repeated
+        # destinations, match.
         source = np.tile(hs, ws.shape[0]) * np.int32(width) + np.repeat(ws, hs.shape[0])
 
         for i in range(iterations):
@@ -106,22 +106,22 @@ def glass_blur(
             pixels[target] = source_values
 
     elif mode == "exact":
-        for ind, (i, h, w) in enumerate(
-            product(
-                range(iterations),
-                range(img.shape[0] - max_delta, max_delta, -1),
-                range(img.shape[1] - max_delta, max_delta, -1),
-            ),
-        ):
-            idx = ind if ind < len(dxy) else ind % len(dxy)
-            dy = dxy[idx, i, 0]
-            dx = dxy[idx, i, 1]
-            swap_image[h, w], swap_image[h + dy, w + dx] = swap_image[h + dy, w + dx], swap_image[h, w]
+        # Each swap depends on the previous ones: swap pixel positions, then move the pixels once. Memoryviews
+        # read and write Python integers without holding one object per pixel.
+        source = np.repeat(hs, ws.shape[0]) * np.int32(width) + np.tile(ws, hs.shape[0])
+        order = np.arange(pixels.size, dtype=np.intp)
+        positions = order.data
+        for i in range(iterations):
+            offsets = dxy[(i * source.size + np.arange(source.size)) % len(dxy), i]
+            target = (source + offsets[:, 0] * width + offsets[:, 1]).astype(np.int32, copy=False)
+            for first, second in zip(source.data, target.data, strict=True):
+                positions[first], positions[second] = positions[second], positions[first]
+        pixels[:] = pixels[order]
     else:
         raise ValueError(f"Unsupported mode `{mode}`. Supports only `fast` and `exact`.")
 
     result = np.empty_like(x)
-    cv2.GaussianBlur(x, sigmaX=sigma, ksize=(0, 0), dst=result)
+    apply_cv2_filter(cv2.GaussianBlur, x, sigmaX=sigma, ksize=(0, 0), dst=result)
     if img.dtype.type is np.float16:
         return convert_dtype(result, cast("np.dtype[np.float16]", img.dtype))
     return result
@@ -284,7 +284,7 @@ def create_motion_kernel(
 
     """
     # Validate direction range to prevent unexpected interpolation results
-    direction = np.clip(direction, -1.0, 1.0)
+    direction = min(max(direction, -1.0), 1.0)
 
     kernel = np.zeros((kernel_size, kernel_size), dtype=np.float32)
     center = kernel_size // 2
@@ -327,15 +327,9 @@ def create_motion_kernel(
         y += shift_y
 
     # Round coordinates and clip to kernel bounds
-    x = np.clip(np.round(x), 0, kernel_size - 1).astype(int)
-    y = np.clip(np.round(y), 0, kernel_size - 1).astype(int)
-
-    # Keep only unique points to avoid multiple assignments
-    points = np.unique(np.column_stack([y, x]), axis=0)
-    kernel[points[:, 0], points[:, 1]] = 1
-
-    if not kernel.any():
-        kernel[center, center] = 1
+    x = np.round(x).clip(0, kernel_size - 1).astype(int)
+    y = np.round(y).clip(0, kernel_size - 1).astype(int)
+    kernel[y, x] = 1
 
     return kernel
 
@@ -481,7 +475,8 @@ def _pillow_gaussian_blur_uint8(
         vertical_kernel,
         vertical_kernel,
     ):
-        cv2.filter2D(
+        apply_cv2_filter(
+            cv2.filter2D,
             result,
             ddepth=cv2.CV_64F,
             kernel=filter_kernel,
@@ -518,7 +513,8 @@ def _pillow_gaussian_blur_float32(
         vertical_kernel,
         vertical_kernel,
     ):
-        cv2.filter2D(
+        apply_cv2_filter(
+            cv2.filter2D,
             result,
             ddepth=-1,
             kernel=filter_kernel,

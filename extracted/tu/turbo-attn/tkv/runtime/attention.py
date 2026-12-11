@@ -333,7 +333,21 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             return False
         if max_query_len != max_seq_len:
             return False
-        return bool(bypass_safe)
+        if not bypass_safe:
+            return False
+        flags = tkv_flags()
+        fc_min = int(flags.prefill_int8_first_chunk_min_len)
+        if (
+            fc_min > 0
+            and max_query_len >= fc_min
+            and flags.prefill_int8
+            and self._head_size in (128, 256)
+            and self._head_size == self._d_pad
+            and 2 <= self._k_bw <= 8
+            and 2 <= self._v_bw <= 8
+        ):
+            return False
+        return True
 
     # ── Forward ──────────────────────────────────────────────────────
 

@@ -36,7 +36,7 @@ class Billing(BaseSDK):
         ] = None,
         enable_plan: Optional[models.AttachEnablePlan] = None,
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
-        redirect_mode: Optional[models.AttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
         discounts: Optional[
             Union[
@@ -123,7 +123,7 @@ class Billing(BaseSDK):
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
@@ -324,7 +324,7 @@ class Billing(BaseSDK):
         ] = None,
         enable_plan: Optional[models.AttachEnablePlan] = None,
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
-        redirect_mode: Optional[models.AttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
         discounts: Optional[
             Union[
@@ -411,7 +411,7 @@ class Billing(BaseSDK):
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
@@ -931,7 +931,7 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.MultiAttachBillingBehavior] = None,
         success_url: Optional[str] = None,
         checkout_session_params: Optional[Dict[str, Any]] = None,
-        redirect_mode: Optional[models.MultiAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.MultiAttachAttachRedirectMode] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
         customer_data: Optional[
@@ -960,7 +960,7 @@ class Billing(BaseSDK):
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
         :param customer_data: Customer details to set when creating a customer
@@ -1096,7 +1096,7 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.MultiAttachBillingBehavior] = None,
         success_url: Optional[str] = None,
         checkout_session_params: Optional[Dict[str, Any]] = None,
-        redirect_mode: Optional[models.MultiAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.MultiAttachAttachRedirectMode] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
         customer_data: Optional[
@@ -1125,7 +1125,7 @@ class Billing(BaseSDK):
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
         :param customer_data: Customer details to set when creating a customer
@@ -1269,7 +1269,7 @@ class Billing(BaseSDK):
         ] = None,
         enable_plan: Optional[models.PreviewAttachEnablePlan] = None,
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
-        redirect_mode: Optional[models.PreviewAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
         discounts: Optional[
             Union[
@@ -1376,7 +1376,7 @@ class Billing(BaseSDK):
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
@@ -1587,7 +1587,7 @@ class Billing(BaseSDK):
         ] = None,
         enable_plan: Optional[models.PreviewAttachEnablePlan] = None,
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
-        redirect_mode: Optional[models.PreviewAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
         discounts: Optional[
             Union[
@@ -1694,7 +1694,7 @@ class Billing(BaseSDK):
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
@@ -1901,7 +1901,9 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.PreviewMultiAttachBillingBehavior] = None,
         success_url: Optional[str] = None,
         checkout_session_params: Optional[Dict[str, Any]] = None,
-        redirect_mode: Optional[models.PreviewMultiAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[
+            models.PreviewMultiAttachAttachRedirectMode
+        ] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
         customer_data: Optional[
@@ -1933,7 +1935,7 @@ class Billing(BaseSDK):
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
         :param customer_data: Customer details to set when creating a customer
@@ -2073,7 +2075,9 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.PreviewMultiAttachBillingBehavior] = None,
         success_url: Optional[str] = None,
         checkout_session_params: Optional[Dict[str, Any]] = None,
-        redirect_mode: Optional[models.PreviewMultiAttachRedirectMode] = "if_required",
+        redirect_mode: Optional[
+            models.PreviewMultiAttachAttachRedirectMode
+        ] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
         customer_data: Optional[
@@ -2105,7 +2109,7 @@ class Billing(BaseSDK):
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
-        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
+        :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
         :param customer_data: Customer details to set when creating a customer
@@ -4043,6 +4047,7 @@ class Billing(BaseSDK):
                 List[models.SetupPaymentRemoveDiscountTypedDict],
             ]
         ] = None,
+        redirect_mode: Optional[models.SetupPaymentRedirectMode] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
@@ -4084,6 +4089,7 @@ class Billing(BaseSDK):
         :param currency: Currency to bill this attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one. Without `customize`, the plan must offer a paid price in it. With `customize`, every price that states no currency of its own is billed in this currency at the amount given (not converted), so a one-off contract in e.g. EUR needs no plan-level currency setup. Defaults to the customer's currency, then the org default.
         :param remove_plan_ids: Plan IDs to expire on the customer as part of this attach. Each must be an active plan. When no plan in the same group is being replaced, the attach takes over the subscription of the first paid plan listed here, unless `new_billing_subscription` is true (paid plans cannot be removed in that case). Any other paid plan must be billed on that same subscription (free plans can always be removed). Only allowed when the new plan starts immediately (not with `plan_schedule: end_of_cycle`, or a future `starts_at` without `enable_plan_immediately`).
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
+        :param redirect_mode: 'always' (default) returns a Stripe-hosted setup URL. 'elements' creates the setup session for Stripe Elements and returns its client_secret instead of a URL.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -4162,6 +4168,7 @@ class Billing(BaseSDK):
             remove_discounts=utils.get_pydantic_model(
                 remove_discounts, Optional[List[models.SetupPaymentRemoveDiscount]]
             ),
+            redirect_mode=redirect_mode,
         )
 
         req = self._build_request(
@@ -4333,6 +4340,7 @@ class Billing(BaseSDK):
                 List[models.SetupPaymentRemoveDiscountTypedDict],
             ]
         ] = None,
+        redirect_mode: Optional[models.SetupPaymentRedirectMode] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
@@ -4374,6 +4382,7 @@ class Billing(BaseSDK):
         :param currency: Currency to bill this attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one. Without `customize`, the plan must offer a paid price in it. With `customize`, every price that states no currency of its own is billed in this currency at the amount given (not converted), so a one-off contract in e.g. EUR needs no plan-level currency setup. Defaults to the customer's currency, then the org default.
         :param remove_plan_ids: Plan IDs to expire on the customer as part of this attach. Each must be an active plan. When no plan in the same group is being replaced, the attach takes over the subscription of the first paid plan listed here, unless `new_billing_subscription` is true (paid plans cannot be removed in that case). Any other paid plan must be billed on that same subscription (free plans can always be removed). Only allowed when the new plan starts immediately (not with `plan_schedule: end_of_cycle`, or a future `starts_at` without `enable_plan_immediately`).
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
+        :param redirect_mode: 'always' (default) returns a Stripe-hosted setup URL. 'elements' creates the setup session for Stripe Elements and returns its client_secret instead of a URL.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -4452,6 +4461,7 @@ class Billing(BaseSDK):
             remove_discounts=utils.get_pydantic_model(
                 remove_discounts, Optional[List[models.SetupPaymentRemoveDiscount]]
             ),
+            redirect_mode=redirect_mode,
         )
 
         req = self._build_request_async(

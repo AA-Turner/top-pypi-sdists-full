@@ -73,6 +73,7 @@ def activity(
     # Keyword-only and last, so no existing argument changes position.
     *,
     cancellation_type: ActivityCancellationType = ActivityCancellationType.TRY_CANCEL,
+    schedule_to_start_timeout: datetime.timedelta | None = None,
 ) -> Callable[[T], T]:
     """
     Decorator for defining activities with configuration options.
@@ -105,6 +106,13 @@ def activity(
                           `start_to_close_timeout`.
                           `ABANDON`: the Workflow goes on at once and the activity is
                           never told.
+        schedule_to_start_timeout: Maximum time the activity may wait in its task queue
+                          before a worker picks it up. Unset (default), it waits as long
+                          as it must. Set it when the queue's worker may never come up,
+                          such as a sticky session on a per-run container: the activity
+                          then fails with a `SCHEDULE_TO_START` timeout instead of
+                          waiting forever. This timeout is not retried, so the Workflow
+                          decides what to do, for example start a new session.
 
     Internal only args:
         _skip_registering: Whether to skip automatic registration of this activity.
@@ -134,6 +142,7 @@ def activity(
                     rate_limit=rate_limit,
                     heartbeat_timeout=heartbeat_timeout,
                     cancellation_type=cancellation_type,
+                    schedule_to_start_timeout=schedule_to_start_timeout,
                     _skip_registering=_skip_registering,
                     _allow_reserved_name=_allow_reserved_name,
                 ),
@@ -154,6 +163,7 @@ def _decorate_activity(
     cancellation_type: ActivityCancellationType,
     _skip_registering: bool,
     _allow_reserved_name: bool,
+    schedule_to_start_timeout: datetime.timedelta | None = None,
 ) -> Callable:
     """
     See `activity` decorator for documentation.
@@ -228,6 +238,9 @@ def _decorate_activity(
         "retry_policy_backoff_coefficient": retry_policy_backoff_coefficient,
         "sticky_to_worker": sticky_to_worker,
         "heartbeat_timeout_seconds": heartbeat_timeout.total_seconds() if heartbeat_timeout is not None else None,
+        "schedule_to_start_timeout_seconds": (
+            schedule_to_start_timeout.total_seconds() if schedule_to_start_timeout is not None else None
+        ),
     }
 
     # When determinism enforcement is enabled, the temporal sandbox reimports the code in the sandbox
@@ -340,6 +353,7 @@ def _decorate_activity(
                         func,
                         args=temporal_args,
                         start_to_close_timeout=start_to_close_timeout,
+                        schedule_to_start_timeout=schedule_to_start_timeout,
                         retry_policy=temporalio.common.RetryPolicy(
                             maximum_attempts=effective_max_attempts,
                             backoff_coefficient=effective_backoff,
@@ -363,6 +377,7 @@ def _decorate_activity(
                         args=temporal_args,
                         task_queue=task_queue,
                         start_to_close_timeout=start_to_close_timeout,
+                        schedule_to_start_timeout=schedule_to_start_timeout,
                         heartbeat_timeout=heartbeat_timeout,
                         retry_policy=temporalio.common.RetryPolicy(
                             maximum_attempts=effective_max_attempts,

@@ -587,11 +587,23 @@ class WorkflowExecutionRequest(BaseModel):
         return v
 
 
+class ExecutionError(BaseModel):
+    code: str = Field(description="The error code, such as WF_1116")
+    detail: str = Field(description="What stopped the execution, and what to do about it")
+
+
 class WorkflowExecutionResponse(WorkflowExecutionWithoutResultResponse):
     result: Any | None = Field(description="The result of the workflow execution, if available")
     search_keys: dict[str, str | None] | None = Field(
         default=None,
         description="The execution's search keys (metadata), if requested via include_search_keys.",
+    )
+    error: ExecutionError | None = Field(
+        default=None,
+        description=(
+            "Why the execution stopped, when the API can tell. Today only WF_1116: Billing's spend check terminated "
+            "its latest run before any worker ran it."
+        ),
     )
 
 

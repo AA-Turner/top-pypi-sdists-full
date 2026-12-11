@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from argparse import Namespace
 from collections.abc import Callable
+from functools import partial
 from unittest import mock
 
 import httpx
@@ -98,6 +99,18 @@ class TestAdminOrg:
         result = args.func(mock_client, args)
         mock_client.get.assert_called_once_with("/api/v1/admin/organizations", params={"plan": "free"})
         assert result["organizations"][0]["plan"] == "free"
+
+    def test_list_reads_every_page_and_keeps_the_plan(self, mock_client):
+        mock_client.get.side_effect = [
+            {"organizations": [{"id": "o_first"}], "next_cursor": "cursor1"},
+            {"organizations": [{"id": "o_second"}]},
+        ]
+        args = _parse("org", "list", "--plan", "free")
+        assert args.func(mock_client, args) == {"organizations": [{"id": "o_first"}, {"id": "o_second"}]}
+        assert mock_client.get.call_args_list == [
+            mock.call("/api/v1/admin/organizations", params={"plan": "free"}),
+            mock.call("/api/v1/admin/organizations", params={"plan": "free", "cursor": "cursor1"}),
+        ]
 
     def test_list_sends_any_plan_name_for_serve_to_check(self, mock_client):
         mock_client.get.return_value = {"organizations": []}
@@ -599,8 +612,7 @@ def _serve(answer: Callable[[httpx.Request], httpx.Response]):
         sent.append(request)
         return answer(request)
 
-    real = httpx.Client
-    patch = mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle)))
+    patch = mock.patch("httpx.Client", partial(httpx.Client, transport=httpx.MockTransport(handle)))
     return api_client.ApiClient("k", "http://serve.test"), sent, patch
 
 
@@ -675,3 +687,13 @@ class TestAdminTraceStorage:
         args = _parse("trace-storage", "show")
         assert args.func(mock_client, args)["verdict"] == "not_ready"
         mock_client.get.assert_called_once_with("/api/v1/admin/trace-storage/swap-readiness")
+
+
+def test_org_show_follows_member_pages(mock_client):
+    mock_client.get.side_effect = [
+        {"id": "o_1", "members": [{"user_id": "u_1"}], "next_members_cursor": "c"},
+        {"id": "o_1", "members": [{"user_id": "u_2"}]},
+    ]
+    result = admin.handle_org_show(mock_client, Namespace(org_id="o_1"))
+    assert result == {"id": "o_1", "members": [{"user_id": "u_1"}, {"user_id": "u_2"}]}
+    mock_client.get.assert_called_with("/api/v1/admin/organizations/o_1", params={"members_cursor": "c"})

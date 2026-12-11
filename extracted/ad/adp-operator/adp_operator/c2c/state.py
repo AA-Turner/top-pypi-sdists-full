@@ -13,6 +13,7 @@ class RuntimeState:
     started_at: float = field(default_factory=time.time)
     broadcast_port: Optional[int] = None
     service_port: Optional[int] = None
+    advertise_ip: Optional[str] = None
     identity_changed: threading.Event = field(default_factory=threading.Event)
     active_operator_online_event: threading.Event = field(
         default_factory=threading.Event

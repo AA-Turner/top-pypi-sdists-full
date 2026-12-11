@@ -26,6 +26,9 @@ class CdnEdgeControls:
             edge_security_headers (bool): Response headers set at the vendor's edge. Vendor-edge sites only.
             traffic_stats (bool): Requests and bytes served from the edge, whoever's edge it is.
             server_cache (bool): The vendor's server-side cache and its purge. Vendor-edge sites only.
+            prefix_purge (bool): "Clear a section" (purge by path prefix). True only when the site's CDN network can purge
+                by path; a network that cannot refuses with `refusal.edge.prefixPurgeUnsupported`, so the card is not shown
+                there.
     """
 
     tier_picker: bool
@@ -35,6 +38,7 @@ class CdnEdgeControls:
     edge_security_headers: bool
     traffic_stats: bool
     server_cache: bool
+    prefix_purge: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +56,8 @@ class CdnEdgeControls:
 
         server_cache = self.server_cache
 
+        prefix_purge = self.prefix_purge
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,6 +69,7 @@ class CdnEdgeControls:
                 "edge_security_headers": edge_security_headers,
                 "traffic_stats": traffic_stats,
                 "server_cache": server_cache,
+                "prefix_purge": prefix_purge,
             }
         )
 
@@ -85,6 +92,8 @@ class CdnEdgeControls:
 
         server_cache = d.pop("server_cache")
 
+        prefix_purge = d.pop("prefix_purge")
+
         cdn_edge_controls = cls(
             tier_picker=tier_picker,
             zone_settings=zone_settings,
@@ -93,6 +102,7 @@ class CdnEdgeControls:
             edge_security_headers=edge_security_headers,
             traffic_stats=traffic_stats,
             server_cache=server_cache,
+            prefix_purge=prefix_purge,
         )
 
         cdn_edge_controls.additional_properties = d

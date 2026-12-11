@@ -78,7 +78,9 @@ def sync_detailed(
 
      Returns the site's current PHP version and `available` — the versions it may switch to (those
     offered for its product line, plus its own current version even if that has since been retired, so a
-    grandfathered selection is still shown). RLS-scoped; an out-of-scope or unknown id is a `404`.
+    grandfathered selection is still shown). A site on a customer's own server is offered only the PHP
+    builds that server has installed (an Ubuntu panel server runs 8.1 and newer); when the server cannot
+    be read the product line's list is returned. RLS-scoped; an out-of-scope or unknown id is a `404`.
     Requires `sites.view`.
 
     Args:
@@ -113,7 +115,9 @@ def sync(
 
      Returns the site's current PHP version and `available` — the versions it may switch to (those
     offered for its product line, plus its own current version even if that has since been retired, so a
-    grandfathered selection is still shown). RLS-scoped; an out-of-scope or unknown id is a `404`.
+    grandfathered selection is still shown). A site on a customer's own server is offered only the PHP
+    builds that server has installed (an Ubuntu panel server runs 8.1 and newer); when the server cannot
+    be read the product line's list is returned. RLS-scoped; an out-of-scope or unknown id is a `404`.
     Requires `sites.view`.
 
     Args:
@@ -143,7 +147,9 @@ async def asyncio_detailed(
 
      Returns the site's current PHP version and `available` — the versions it may switch to (those
     offered for its product line, plus its own current version even if that has since been retired, so a
-    grandfathered selection is still shown). RLS-scoped; an out-of-scope or unknown id is a `404`.
+    grandfathered selection is still shown). A site on a customer's own server is offered only the PHP
+    builds that server has installed (an Ubuntu panel server runs 8.1 and newer); when the server cannot
+    be read the product line's list is returned. RLS-scoped; an out-of-scope or unknown id is a `404`.
     Requires `sites.view`.
 
     Args:
@@ -176,7 +182,9 @@ async def asyncio(
 
      Returns the site's current PHP version and `available` — the versions it may switch to (those
     offered for its product line, plus its own current version even if that has since been retired, so a
-    grandfathered selection is still shown). RLS-scoped; an out-of-scope or unknown id is a `404`.
+    grandfathered selection is still shown). A site on a customer's own server is offered only the PHP
+    builds that server has installed (an Ubuntu panel server runs 8.1 and newer); when the server cannot
+    be read the product line's list is returned. RLS-scoped; an out-of-scope or unknown id is a `404`.
     Requires `sites.view`.
 
     Args:

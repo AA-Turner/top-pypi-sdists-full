@@ -46,8 +46,9 @@ DT = typing.TypeVar("DT")
 
 
 class EndpointMethod(StrEnum):
-    POST = "POST"
+    DELETE = "DELETE"
     GET = "GET"
+    POST = "POST"
 
 
 @dataclass(kw_only=True)
@@ -314,7 +315,7 @@ class Client(ClientMethods):
                 request = requests.Request("GET", http_request.url)
                 request.params = http_request.query_params
             case HTTPPostRequest():
-                request = requests.Request("POST", http_request.url)
+                request = requests.Request(http_request.method, http_request.url)
                 request.data = http_request.body
             case _:
                 typing.assert_never(http_request)
@@ -422,6 +423,13 @@ class Client(ClientMethods):
             case "post":
                 return HTTPPostRequest(
                     method=EndpointMethod.POST,
+                    url=urljoin(self._base_url, api_request.endpoint),
+                    body=data,
+                    headers=headers,
+                )
+            case "delete":
+                return HTTPPostRequest(
+                    method=EndpointMethod.DELETE,
                     url=urljoin(self._base_url, api_request.endpoint),
                     body=data,
                     headers=headers,

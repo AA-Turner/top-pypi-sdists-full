@@ -175,6 +175,16 @@ fn xargs_delimiter(s: &str) -> std::result::Result<char, ExecResult> {
 }
 
 /// Parse xargs arguments, returning options or an error ExecResult.
+/// The command line `xargs ARGS` runs before stdin items are appended, and
+/// its `-I` replace string, for static analysis; `Err` on a usage error.
+/// Shares the parser with execution (TM-ESC-032).
+pub(crate) fn xargs_wrapped_command(
+    args: &[String],
+) -> std::result::Result<(Vec<String>, Option<String>), ()> {
+    let parsed = parse_xargs_args(args).map_err(|_| ())?;
+    Ok((parsed.command, parsed.replace_str))
+}
+
 #[allow(clippy::result_large_err)]
 fn parse_xargs_args(args: &[String]) -> std::result::Result<XargsOptions, ExecResult> {
     use super::arg_parser::OptArg;
@@ -730,8 +740,8 @@ impl Builtin for Xargs {
 ///   -a, --append              Append to files instead of overwriting
 ///   -i, --ignore-interrupts   No-op in bashkit's virtual mode (no signals)
 ///   -p                        Diagnose only non-pipe write errors
-///   --output-error[=MODE]     Set write-error behavior (parsed but reduced
-///                              to bashkit's all-or-nothing VFS write model)
+///   --output-error[=MODE]     Diagnose failures and continue (warn/warn-nopipe).
+///                              Exit modes are explicitly unsupported.
 ///
 /// Argument surface is generated from uutils/coreutils' `uu_app()` via
 /// the `bashkit-coreutils-port` codegen tool — see
@@ -768,12 +778,21 @@ impl Builtin for Tee {
         };
 
         let append = matches.get_flag("append");
-        // -i/--ignore-interrupts and -p are accepted but irrelevant in
-        // bashkit: there are no signals and no pipe errors in the VFS
-        // write model. Read them so clap counts them as consumed.
+        // There are no signals or file-backed pipe destinations in this VFS.
         let _ = matches.get_flag("ignore-interrupts");
         let _ = matches.get_flag("ignore-pipe-errors");
-        let _ = matches.get_one::<String>("output-error");
+        if let Some(mode @ ("exit" | "exit-nopipe")) = matches
+            .get_one::<String>("output-error")
+            .map(String::as_str)
+        {
+            // L-TEE-001: atomic VFS writes cannot distinguish an open failure
+            // before stdin from a later write failure. Refuse before mutation
+            // rather than silently treating GNU's exit policy as warn.
+            return Ok(ExecResult::err(
+                format!("tee: unsupported output-error mode '{mode}' in buffered VFS\n"),
+                1,
+            ));
+        }
 
         let files: Vec<String> = matches
             .get_many::<OsString>("file")
@@ -784,19 +803,35 @@ impl Builtin for Tee {
         // UTF-8 (a Latin-1 CSV, a binary blob) to U+FFFD.
         let input = ctx.stdin_bytes().unwrap_or_default();
 
+        let mut stderr = String::new();
         for file in &files {
             // tee(1): "If a FILE is -, it refers to a file named - ."
             // The codegen output documents the same in `after_help`.
             let path = resolve_path(ctx.cwd, file);
 
-            if append {
-                ctx.fs.append_file(&path, input).await?;
+            let result = if append {
+                ctx.fs.append_file(&path, input).await
             } else {
-                ctx.fs.write_file(&path, input).await?;
+                ctx.fs.write_file(&path, input).await
+            };
+            // Ordinary I/O failures belong to tee, not the host execution.
+            // Continue other destinations and preserve the binary passthrough.
+            match result {
+                Ok(()) => {}
+                Err(e @ crate::Error::Io(_)) => {
+                    stderr.push_str(&format!(
+                        "tee: {file}: {}\n",
+                        crate::error::io_error_reason(&e)
+                    ));
+                }
+                Err(e) => return Err(e),
             }
         }
 
-        Ok(ExecResult::ok_bytes(input.to_vec()))
+        let mut result = ExecResult::ok_bytes(input.to_vec());
+        result.exit_code = i32::from(!stderr.is_empty());
+        result.stderr = stderr.into();
+        Ok(result)
     }
 }
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,8 +19,8 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.rpc import status_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.rpc.status_pb2 as status_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -314,7 +314,7 @@ class Device(proto.Message):
             can be used to add contextual information for the device.
 
             Keys must conform to the regular expression
-            [a-zA-Z][a-zA-Z0-9-_.+~%]+ and be less than 128 bytes in
+            [a-zA-Z][a-zA-Z0-9-\_.+~%]+ and be less than 128 bytes in
             length.
 
             Values are free-form strings. Each value must be less than

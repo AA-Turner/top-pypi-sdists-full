@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tokensafe
-Version: 5.12.0
+Version: 5.14.1
 Summary: TokenSafe cuts what your agent reads, Sextant checks the running app, Review Gatekeeper gates the merge. One local install.
 Author-email: TokenSafe Team <support@tokensafe.dev>
 License-Expression: Apache-2.0
@@ -20,7 +20,7 @@ Classifier: Programming Language :: Python :: 3.13
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: cryptography>=42.0
+Requires-Dist: cryptography>=49.0.0
 Requires-Dist: tree-sitter>=0.23
 Requires-Dist: tree-sitter-python
 Requires-Dist: tree-sitter-javascript
@@ -35,7 +35,7 @@ Requires-Dist: tree-sitter-c
 Requires-Dist: tree-sitter-cpp
 Requires-Dist: tree-sitter-ruby
 Requires-Dist: tree-sitter-swift
-Requires-Dist: Pillow>=10.0.0
+Requires-Dist: Pillow>=13.0.0; python_version >= "3.11"
 Dynamic: license-file
 
 <p align="center">
@@ -112,8 +112,8 @@ The installer detects which agents live on your machine, registers the TokenSafe
 ### Runtime requirements
 
 - **CPython 3.10+** (3.11+ recommended). If no suitable interpreter is found, the npm launcher provisions a pinned, SHA-256-verified CPython 3.12 build into `~/.tokensafe/runtime` and installs the dependencies there, so TokenSafe works on a machine without Python. One-time download: 25 MB on macOS, 47 MB on Windows, 53-68 MB on Linux. Opt out with `TOKENSAFE_NO_DOWNLOAD=1`, force a specific interpreter with `TOKENSAFE_PYTHON=/path/to/python3`, relocate the whole tree with `TOKENSAFE_HOME`.
-- **`cryptography>=42.0`** is the only required Python dependency (Ed25519 license checks, under 1 ms per validation).
-- **Optional accelerators**, installed by default but not required: `tree-sitter` plus grammar wheels for AST-accurate slicing across 13 languages (without them the slicer falls back to stdlib heuristics; disable with `TOKENSAFE_TREESITTER=off`), and `Pillow` for cross-platform image downscaling (macOS falls back to `sips`).
+- **`cryptography>=49.0.0`** is the only required Python dependency (Ed25519 license checks, under 1 ms per validation).
+- **Optional accelerators**, installed by default but not required: `tree-sitter` plus grammar wheels for AST-accurate slicing across 13 languages (without them the slicer falls back to stdlib heuristics; disable with `TOKENSAFE_TREESITTER=off`), and `Pillow` (13+, Python 3.11+) for cross-platform image downscaling (Python 3.10 installs skip it; macOS keeps the `sips` fallback).
 - The managed runtime is pinned in [`bin/python-runtime.json`](bin/python-runtime.json): CPython 3.12.16 from `astral-sh/python-build-standalone`, five platform builds, every archive verified against a hardcoded SHA-256 before extraction.
 
 | Agent | Integration |
@@ -308,7 +308,7 @@ Compaction is the most expensive event in a long session, and a full re-read aft
 | **Transcript recall** | CLI `tokensafe recall '<query>' [--sessions this\|project\|all]`, MCP `session_context(action='recall_transcript')` | BM25F search over prior Claude/Codex/Kimi/ZCode/Cursor/Antigravity transcripts. No index copy; snippets are secret-redacted and output is budget-capped. |
 | **Cross-session handoffs** | Stop / `PreCompact` hooks; MCP `session_context(action='recall_transcript')` to expand a pointer | Writes a bounded, redacted `handoffs.json` per project under `~/.tokensafe/data` (goal, edited files with mtimes, decisions, TODOs), never inside the repo. The next session's brief carries one line, and the guard marks it stale after 7 days or when a tracked file changed. |
 | **First-prompt recall** | Claude Code, ZCode, Kimi, Antigravity user-prompt hooks | One-shot per session: the project's prior transcripts are BM25-ranked against the first prompt and up to two pointers (≤450 chars) are added as context. Disabled when no prior transcript belongs to this workspace; Cursor has no injection channel and skips it. |
-| **Project memory** | MCP `session_context(action='remember'\|'recall'\|'forget')` | Machine-local decisions/notes/preferences with dedupe. Manual entries outrank auto-extracted ones (capped 100 vs 30), entries whose files changed are flagged stale, and the brief shows the newest manual decision. |
+| **Project memory** | MCP `session_context(action='remember'\|'recall'\|'forget')`, CLI `tokensafe memory` | Machine-local decisions/notes/preferences with dedupe, `author` and an optional `why`. A user constraint ("не надо", "instead of", "because") is stored verbatim by the Stop hook and outranks agent text; an agent's own reading is queued as `pending` and only becomes a decision after `tokensafe memory confirm <id>`. Fragments, metadata and browser snapshots are rejected on write and hidden on read — `tokensafe memory prune --noise` reports or drops rows written by older versions (dry-run by default). |
 | **Lossless ingress staging** | `TOKENSAFE_INGRESS_THRESHOLD` (default 8000 tokens), MCP `session_context(action='ingress_show')`, CLI `tokensafe ingress show` | A long prompt is stored redacted with a recovery handle; the model gets a TOCP summary plus a section index and reads exact sections on demand. `tokensafe ingress stats` reports the fetch rate. |
 | **Blast-radius hint** | `apply_edits` result | After a successful edit on a warm graph, one advisory line names direct importers and static callers; no crawl, no mandatory follow-up call. |
 | **Out-of-context compute** | `run_helper(action='compute')` | A restricted Python program runs over repository files (AST import/name allowlist, repo path jail, rlimits, 5 s budget) and returns only its JSON result. Inputs never enter the context. |
@@ -754,7 +754,7 @@ More documentation: [docs/OUMV.md](docs/OUMV.md) · [docs/AGENT_SETUP.md](docs/A
 
 ## Development and License
 
-The client runs on CPython 3.10+ with `cryptography>=42.0` as its only *required* runtime dependency for Ed25519 license checks and fail-closed RS256 session verification. `tree-sitter` grammars and `Pillow` are optional accelerators with stdlib fallbacks, so the engine still slices, guards, and records metrics when they are absent. If no Python 3.10+ exists, the npm launcher downloads a pinned, SHA-256-verified CPython into `~/.tokensafe/runtime`; all AST slicing, SQLite metrics, MCP tooling, and guardrails run on the standard library ([details](docs/AGENT_SETUP.md#6-runtime-dependencies)).
+The client runs on CPython 3.10+ with `cryptography>=49.0.0` as its only *required* runtime dependency for Ed25519 license checks and fail-closed RS256 session verification. `tree-sitter` grammars and `Pillow` (13+, Python 3.11+) are optional accelerators with stdlib fallbacks, so the engine still slices, guards, and records metrics when they are absent. If no Python 3.10+ exists, the npm launcher downloads a pinned, SHA-256-verified CPython into `~/.tokensafe/runtime`; all AST slicing, SQLite metrics, MCP tooling, and guardrails run on the standard library ([details](docs/AGENT_SETUP.md#6-runtime-dependencies)).
 
 ```bash
 # Run the project's test suite (auto-detects package.json/go/pytest; full: --traceback / -v)

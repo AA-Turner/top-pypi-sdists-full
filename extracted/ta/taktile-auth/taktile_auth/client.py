@@ -99,7 +99,11 @@ class AuthClient:
         # Audiences this client will accept when validating a token. Matching
         # is exact: a value that is a prefix of another grants nothing.
         audiences: t.Optional[t.List[str]] = None,
+        extend_on_use: bool = False,
     ) -> None:
+        if extend_on_use and not callable(getattr(cache, "get_and_extend", None)):
+            raise ValueError("extend_on_use needs a cache with a get_and_extend method")
+
         self.public_key_url = urljoin(url, ".well-known/jwks.json")
         self.access_token_url = urljoin(url, "api/v1/login/access-token")
         self.cert = cert
@@ -112,6 +116,7 @@ class AuthClient:
         self._resource = resource
         self._audiences = list(audiences) if audiences else [settings.ENV]
         self._recursion_gate: t.Optional[RecursionGate] = None
+        self._extend_on_use = extend_on_use
 
         if recursion_check_enabled and recursion_counter is None:
             # Miswired: feature flag flipped on but no counter to
@@ -434,11 +439,17 @@ class AuthClient:
             return None
 
         cache_key = self._get_cache_key(str(session_state.api_key))
-        try:
-            cached_jwt = self._cache.get(cache_key, skip_local_cache=skip_local_cache)
-        except TypeError:
-            logger.warning("Cache does not support skip_local_cache, falling back to local cache")
-            cached_jwt = self._cache.get(cache_key)
+        if self._extend_on_use:
+            expires = datetime.datetime.utcnow() + self._cache_fallback_time
+            cached_jwt: t.Optional[str] = t.cast(t.Any, self._cache).get_and_extend(
+                cache_key, time_to_live=int(datetime.datetime.timestamp(expires)), skip_local_cache=skip_local_cache
+            )
+        else:
+            try:
+                cached_jwt = self._cache.get(cache_key, skip_local_cache=skip_local_cache)
+            except TypeError:
+                logger.warning("Cache does not support skip_local_cache, falling back to local cache")
+                cached_jwt = self._cache.get(cache_key)
 
         if not cached_jwt:
             return None

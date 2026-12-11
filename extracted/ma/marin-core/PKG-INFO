@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-core
-Version: 0.2.458.dev48618594174
+Version: 0.2.468.dev48869845557
 License:                                  Apache License
                                    Version 2.0, January 2004
                                 http://www.apache.org/licenses/
@@ -215,17 +215,17 @@ Requires-Dist: google-cloud-storage
 Requires-Dist: huggingface-hub
 Requires-Dist: jax<0.13,>=0.9.2
 Requires-Dist: jaxopt>=0.8.3
-Requires-Dist: marin-evalrecords==0.2.458.dev48618594174
-Requires-Dist: marin-finestore==0.2.458.dev48618594174
-Requires-Dist: marin-fray==0.2.458.dev48618594174
-Requires-Dist: marin-haliax==0.2.458.dev48618594174
-Requires-Dist: marin-iris==0.2.458.dev48618594174
-Requires-Dist: marin-levanter[serve]==0.2.458.dev48618594174
-Requires-Dist: marin-rigging[prometheus]==0.2.458.dev48618594174
-Requires-Dist: marin-rolloutengine==0.2.458.dev48618594174
+Requires-Dist: marin-evalrecords==0.2.468.dev48869845557
+Requires-Dist: marin-finestore==0.2.468.dev48869845557
+Requires-Dist: marin-fray==0.2.468.dev48869845557
+Requires-Dist: marin-haliax==0.2.468.dev48869845557
+Requires-Dist: marin-iris==0.2.468.dev48869845557
+Requires-Dist: marin-levanter[serve]==0.2.468.dev48869845557
+Requires-Dist: marin-rigging[prometheus]==0.2.468.dev48869845557
+Requires-Dist: marin-rolloutengine==0.2.468.dev48869845557
 Requires-Dist: marin-skyrlrecipe
-Requires-Dist: marin-taskcompendium[pipeline]==0.2.458.dev48618594174
-Requires-Dist: marin-zephyr==0.2.458.dev48618594174
+Requires-Dist: marin-taskcompendium[pipeline]==0.2.468.dev48869845557
+Requires-Dist: marin-zephyr==0.2.468.dev48869845557
 Requires-Dist: markdownify>=0.14.1
 Requires-Dist: mcp>=2
 Requires-Dist: msgspec>=0.18.0
@@ -260,7 +260,7 @@ Requires-Dist: luxical; extra == 'datakit'
 Requires-Dist: scikit-learn; extra == 'datakit'
 Requires-Dist: scipy; extra == 'datakit'
 Provides-Extra: daytona
-Requires-Dist: marin-shellbox[daytona]==0.2.458.dev48618594174; extra == 'daytona'
+Requires-Dist: marin-shellbox[daytona]==0.2.468.dev48869845557; extra == 'daytona'
 Provides-Extra: dedup
 Requires-Dist: marin-dupekit; extra == 'dedup'
 Provides-Extra: gpu
@@ -275,7 +275,7 @@ Requires-Dist: torch==2.13.0; extra == 'gpu'
 Requires-Dist: torchvision==0.28.0; extra == 'gpu'
 Requires-Dist: triton<3.8,>=3.7.1; (sys_platform == 'linux') and extra == 'gpu'
 Provides-Extra: rocm
-Requires-Dist: marin-levanter[rocm]==0.2.458.dev48618594174; extra == 'rocm'
+Requires-Dist: marin-levanter[rocm]==0.2.468.dev48869845557; extra == 'rocm'
 Provides-Extra: tpu
 Requires-Dist: jax==0.11.1; extra == 'tpu'
 Requires-Dist: jaxlib==0.11.1; extra == 'tpu'

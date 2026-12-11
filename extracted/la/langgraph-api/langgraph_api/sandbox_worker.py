@@ -20,7 +20,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-import orjson
+import meteorjson
 from tenacity import (
     before_sleep_log,
     retry,
@@ -225,8 +225,8 @@ def _encryption_context(encoded: dict[str, str] | None) -> dict[str, Any] | None
     for key, value in encoded.items():
         raw = base64.b64decode(value)
         try:
-            context[key] = orjson.loads(raw)
-        except orjson.JSONDecodeError:
+            context[key] = meteorjson.loads(raw)
+        except meteorjson.JSONDecodeError:
             context[key] = raw
     return context
 

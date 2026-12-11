@@ -242,6 +242,7 @@ from bitfab.traces import (
     TraceTarget,
     TraceTargetOccurrence,
 )
+from bitfab.unrecorded_tools import RECORDED_OR_PLACEHOLDER, MockToolsOnReplay
 from bitfab.verdicts import (
     AssertionVerdict,
     ExternalVerdictOutcome,
@@ -267,6 +268,7 @@ from bitfab.verdicts import (
 __all__ = [
     "BITFAB_PROGRESS_PREFIX",
     "NO_MOCK_OVERRIDE",
+    "RECORDED_OR_PLACEHOLDER",
     "AdaptContext",
     "AddDatasetGradersResult",
     "AddDatasetTracesResult",
@@ -376,6 +378,7 @@ __all__ = [
     "MockOverrideCtx",
     "MockOverrideInput",
     "MockOverrideResolver",
+    "MockToolsOnReplay",
     "MockValue",
     "NodeMatcher",
     "OrganizationMember",

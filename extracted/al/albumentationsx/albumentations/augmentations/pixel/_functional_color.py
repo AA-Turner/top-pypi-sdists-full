@@ -13,16 +13,18 @@ if TYPE_CHECKING:
     from albucore import ImageInputT
     from numpy.typing import NDArray
 
-from albumentations.core.utils import get_volume_shape
+from albumentations.core.utils import get_volume_shape, split_channels
 
 from ._functional_shared import (
     MAX_VALUES_BY_DTYPE,
     NUM_MULTI_CHANNEL_DIMENSIONS,
     NUM_RGB_CHANNELS,
+    OPENCV_MAX_CHANNELS,
     PCA,
     ImageFloat32,
     ImageUInt8,
     add,
+    apply_hsv_shift,
     apply_uint8_lut,
     clip,
     convert_dtype,
@@ -32,7 +34,6 @@ from ._functional_shared import (
     is_grayscale_image,
     is_rgb_image,
     mean,
-    non_rgb_error,
     normalize_per_image,
     np,
     power,
@@ -41,12 +42,12 @@ from ._functional_shared import (
     warn,
 )
 
-_OPENCV_MAX_CHANNELS = albucore.get_opencv_max_channels()
+_MAX_SPLIT_REDUCTION_CHANNELS = 4
 
 
 def _reshape_xhwc_for_opencv(data: np.ndarray) -> tuple[np.ndarray, tuple[int, ...]]:
     """Flatten the leading batch or depth axis before a channel-last OpenCV operation."""
-    return data.reshape(-1, data.shape[2], data.shape[3]), data.shape
+    return data.reshape(-1, *data.shape[-2:]), data.shape
 
 
 def _restore_xhwc_from_opencv(data: np.ndarray, original_shape: tuple[int, ...]) -> np.ndarray:
@@ -94,28 +95,7 @@ def shift_hsv(
         )
 
     img = cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", cv2.cvtColor(img, cv2.COLOR_RGB2HSV))
-    hue, sat, val = (cast("ImageUInt8", channel) for channel in cv2.split(img))
-
-    if hue_shift != 0:
-        lut_hue = np.arange(0, 256, dtype=np.int16)
-        lut_hue = np.mod(lut_hue + hue_shift, 180).astype(np.uint8)
-        hue = apply_uint8_lut(hue, lut_hue)
-
-    if sat_shift != 0:
-        # These should remain grayscale regardless of saturation change
-        grayscale_mask = sat == 0
-
-        saturation = sat[..., np.newaxis]
-        add(saturation, sat_shift, out=saturation)
-
-        # Reset saturation for white pixels
-        sat[grayscale_mask] = 0
-
-    if val_shift != 0:
-        value_channel = val[..., np.newaxis]
-        add(value_channel, val_shift, out=value_channel)
-
-    img = cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", cv2.merge((hue, sat, val)))
+    apply_hsv_shift(cast("ImageUInt8", img), hue_shift, sat_shift, val_shift)
     img = cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", cv2.cvtColor(img, cv2.COLOR_HSV2RGB))
 
     if is_gray:
@@ -174,16 +154,10 @@ def solarize(
 
     if dtype == np.uint8:
         uint8_img = cast("ImageUInt8", img)
-        indices = np.arange(int(max_val) + 1, dtype=np.uint8)
-        thresh_val = threshold * max_val
-        lut = cast("ImageUInt8", np.where(indices >= thresh_val, max_val - indices, indices).astype(dtype))
-        prev_shape = img.shape
-        result = apply_uint8_lut(uint8_img, lut)
-        return (
-            result
-            if len(prev_shape) == result.ndim
-            else cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", np.expand_dims(result, -1))
-        )
+        lut = np.arange(256, dtype=np.uint8)
+        lut[lut >= threshold * max_val] ^= 255  # x ^ 255 == 255 - x
+        return apply_uint8_lut(uint8_img, lut)
+
     result = np.where(img >= threshold, max_val - img, img)
     return clip(result, dtype)
 
@@ -300,9 +274,9 @@ def equalize(
 
     Examples:
         >>> import numpy as np
-        >>> import albumentations as A
+        >>> from albumentations.augmentations.pixel import functional as fpixel
         >>> image = np.random.randint(0, 256, (100, 100, 3), dtype=np.uint8)
-        >>> equalized = A.equalize(image, mode="cv", by_channels=True)
+        >>> equalized = fpixel.equalize(image, mode="cv", by_channels=True)
         >>> assert equalized.shape == image.shape
         >>> assert equalized.dtype == image.dtype
 
@@ -580,7 +554,7 @@ def image_compression(
     channels = [decoded_bgr, *extra_channels]
     result = cast(
         "ImageUInt8",
-        cv2.merge(channels) if image_type == ".jpg" and num_channels <= _OPENCV_MAX_CHANNELS else np.dstack(channels),
+        cv2.merge(channels) if image_type == ".jpg" and num_channels <= OPENCV_MAX_CHANNELS else np.dstack(channels),
     )
     return restore_uint8_working_image(result, input_dtype)
 
@@ -647,6 +621,10 @@ def channel_shuffle(
     ):
         return cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", _swap_rgb_channels(img))
 
+    if img.ndim > 2 and img.shape[-1] > OPENCV_MAX_CHANNELS:
+        return cast(
+            "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", np.take(img, channels_shuffled, axis=-1)
+        )
     img = cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", np.ascontiguousarray(img))
     output = np.empty(img.shape, dtype=img.dtype)
     from_to = []
@@ -792,7 +770,8 @@ def gamma_transform(img: ImageInputT, gamma: float) -> ImageInputT:
 
 
 def _iso_noise_restore(image: np.ndarray, dtype: np.dtype) -> np.ndarray:
-    clip(image, out=image)
+    if dtype != np.uint8:  # uint8 conversion saturates
+        clip(image, out=image)
     return convert_dtype(image, dtype=dtype)
 
 
@@ -881,7 +860,6 @@ def iso_noise_images(
     """
     original_dtype = images.dtype
     images = convert_dtype(images, np.float32)
-    non_rgb_error(images[0])
     h, w = images.shape[1:3]
 
     hls_batch = np.empty_like(images)
@@ -922,7 +900,6 @@ def iso_noise_volume(
     """
     original_dtype = volume.dtype
     volume = convert_dtype(volume, np.float32)
-    non_rgb_error(volume[0])
     hls_volume = np.empty_like(volume)
     for depth_index, image in enumerate(volume):
         cv2.cvtColor(image, cv2.COLOR_RGB2HLS, dst=hls_volume[depth_index])
@@ -1103,7 +1080,7 @@ def to_gray_desaturation(
             wide_max = np.max(img, axis=-1, keepdims=True).astype(np.uint16)
             wide_min = np.min(img, axis=-1, keepdims=True).astype(np.uint16)
             return ((wide_max + wide_min) >> 1).astype(np.uint8)
-        channels = cv2.split(img)
+        channels = split_channels(img)
         ch_max = channels[0]
         ch_min = channels[0]
         for channel in channels[1:]:
@@ -1152,6 +1129,19 @@ def to_gray_average(
         any
 
     """
+    num_channels = img.shape[-1]
+    if (
+        img.dtype == np.uint8
+        and img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS
+        and 1 < num_channels <= _MAX_SPLIT_REDUCTION_CHANNELS
+        and img.size
+    ):
+        first, second, *rest = cv2.split(img)
+        total = cv2.add(first, second, dtype=cv2.CV_16U)
+        for channel in rest:
+            cv2.add(total, channel, dst=total, dtype=cv2.CV_16U)
+        np.floor_divide(total, num_channels, out=total)
+        return total.astype(np.uint8)[..., None]
     return cast(
         "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]",
         np.asarray(mean(img, axis=-1, keepdims=True)).astype(img.dtype),
@@ -1195,6 +1185,12 @@ def to_gray_max(
         any
 
     """
+    if img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS and 1 < img.shape[-1] <= _MAX_SPLIT_REDUCTION_CHANNELS and img.size:
+        first, second, *rest = cv2.split(img)
+        result = cv2.max(first, second)
+        for channel in rest:
+            cv2.max(result, channel, dst=result)
+        return cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", result[..., None])
     return np.max(img, axis=-1, keepdims=True)
 
 

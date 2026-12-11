@@ -153,7 +153,9 @@ ListAgreementPaymentRequestsPaginatorName = Literal["list_agreement_payment_requ
 ListAgreementRequestsPaginatorName = Literal["list_agreement_requests"]
 ListBillingAdjustmentRequestsPaginatorName = Literal["list_billing_adjustment_requests"]
 OfferVisibilityScopeType = Literal["PRIVATE", "PUBLIC"]
-PaymentRequestApprovalStrategyType = Literal["AUTO_APPROVE_ON_EXPIRATION", "WAIT_FOR_APPROVAL"]
+PaymentRequestApprovalStrategyType = Literal[
+    "AUTO_APPROVE_ON_CREATION", "AUTO_APPROVE_ON_EXPIRATION", "WAIT_FOR_APPROVAL"
+]
 PaymentRequestStatusType = Literal[
     "APPROVED", "CANCELLED", "PENDING_APPROVAL", "REJECTED", "VALIDATING", "VALIDATION_FAILED"
 ]

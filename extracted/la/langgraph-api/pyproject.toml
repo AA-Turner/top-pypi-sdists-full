@@ -23,14 +23,14 @@ dependencies = [
     "httptools>=0.5.0; platform_system != 'Windows'",
     "langgraph>=1.2.6,<2",
     "langgraph-checkpoint>=3.0.1,<5",
-    "orjson>=3.9.7",
+    "meteorjson>=3.13.0",
     "uvicorn>=0.29.0",
     # Required for the protocol v2 WebSocket transport
     # (``WebSocketRoute`` at ``/threads/{thread_id}/stream``). Without a
     # WebSocket library uvicorn falls back to ``Unsupported upgrade
     # request`` and returns 404 on upgrade requests.
     "websockets>=13.0",
-    "langsmith[otel]>=0.6.3",
+    "langsmith[otel]>=0.16.11",
     "httpx>=0.25.0",
     "langchain-core>=0.3.64",
     "tenacity>=8.0.0",
@@ -39,7 +39,7 @@ dependencies = [
     "pyjwt>=2.15.0",
     # cryptography 49+ ships no Intel macOS wheels; Intel Macs build it from the sdist.
     "cryptography>=50.0.0",
-    "langgraph-sdk>=0.4.4",
+    "langgraph-sdk>=0.4.16",
     "mcp>=2.3.0,<3",
     "packaging>=23.2",
     "cloudpickle>=3.0.0",
@@ -88,7 +88,7 @@ dev = [
     "pycryptodome>=3.22.0",
     "blockbuster>=1.5.24",
     "passlib>=1.7.4",
-    "langgraph-checkpoint-sqlite>=3.1.2",
+    "langgraph-checkpoint-sqlite>=3.2.0",
     "datadog-api-client>=2.56.0",
     "ty==0.0.21",
     "syrupy==5.1.0",
@@ -178,6 +178,7 @@ target-version = "py311"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "asyncio.set_event_loop_policy".msg = "Pass a loop_factory to asyncio.Runner instead."
 "uvloop.install".msg = "Use langgraph_api.asyncio.run_main_loop instead."
+"orjson".msg = "orjson has unpatched critical CVEs. Use meteorjson instead."
 
 [tool.ty.rules]
 possibly-missing-attribute = "error"

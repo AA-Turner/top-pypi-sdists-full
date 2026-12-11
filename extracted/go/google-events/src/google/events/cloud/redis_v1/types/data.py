@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,10 +19,10 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import duration_pb2  # type: ignore
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.type import dayofweek_pb2  # type: ignore
-from google.type import timeofday_pb2  # type: ignore
+import google.protobuf.duration_pb2 as duration_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.type.dayofweek_pb2 as dayofweek_pb2  # type: ignore
+import google.type.timeofday_pb2 as timeofday_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -106,10 +106,10 @@ class Instance(proto.Message):
             latest supported version will be used. Currently, the
             supported values are:
 
-            -  ``REDIS_3_2`` for Redis 3.2 compatibility
-            -  ``REDIS_4_0`` for Redis 4.0 compatibility (default)
-            -  ``REDIS_5_0`` for Redis 5.0 compatibility
-            -  ``REDIS_6_X`` for Redis 6.x compatibility
+            - ``REDIS_3_2`` for Redis 3.2 compatibility
+            - ``REDIS_4_0`` for Redis 4.0 compatibility (default)
+            - ``REDIS_5_0`` for Redis 5.0 compatibility
+            - ``REDIS_6_X`` for Redis 6.x compatibility
         reserved_ip_range (str):
             Optional. For DIRECT_PEERING mode, the CIDR range of
             internal addresses that are reserved for this instance.
@@ -155,20 +155,20 @@ class Instance(proto.Message):
 
             Redis version 3.2 and newer:
 
-            -  maxmemory-policy
-            -  notify-keyspace-events
+            - maxmemory-policy
+            - notify-keyspace-events
 
             Redis version 4.0 and newer:
 
-            -  activedefrag
-            -  lfu-decay-time
-            -  lfu-log-factor
-            -  maxmemory-gb
+            - activedefrag
+            - lfu-decay-time
+            - lfu-log-factor
+            - maxmemory-gb
 
             Redis version 5.0 and newer:
 
-            -  stream-node-max-bytes
-            -  stream-node-max-entries
+            - stream-node-max-bytes
+            - stream-node-max-entries
         tier (google.events.cloud.redis_v1.types.Instance.Tier):
             Required. The service tier of the instance.
         memory_size_gb (int):

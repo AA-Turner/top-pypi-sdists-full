@@ -1,15 +1,19 @@
 Metadata-Version: 2.4
 Name: petl
-Version: 1.8.1
+Version: 1.8.2
 Summary: A Python package for extracting, transforming and loading tables of data.
 Home-page: https://github.com/petl-developers/petl
 Author: Alistair Miles
-Author-email: alimanfoo@googlemail.com
+Author-email: Alistair Miles <alimanfoo@googlemail.com>
 Maintainer: Juarez Rudsatz
-Maintainer-email: juarezr@gmail.com
+Maintainer-email: Juarez Rudsatz <juarezr@gmail.com>
 License: MIT License
-Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
+Project-URL: Changelog, https://petl.readthedocs.io/stable/changes.html
+Project-URL: Documentation, http://petl.readthedocs.org/
+Project-URL: Homepage, https://github.com/petl-developers/petl
+Project-URL: Issues, https://github.com/petl-developers/petl/issues
+Project-URL: Repository, https://github.com/petl-developers/petl
+Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.6
 Classifier: Programming Language :: Python :: 3.7
@@ -22,6 +26,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.6
+Description-Content-Type: text/plain
 License-File: LICENSE.txt
 Provides-Extra: avro
 Requires-Dist: fastavro>=0.24.0; extra == "avro"
@@ -57,17 +62,12 @@ Requires-Dist: lxml>=4.4.0; extra == "xpath"
 Provides-Extra: whoosh
 Requires-Dist: whoosh; extra == "whoosh"
 Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
 Dynamic: home-page
 Dynamic: license
 Dynamic: license-file
 Dynamic: maintainer
-Dynamic: maintainer-email
 Dynamic: provides-extra
 Dynamic: requires-python
-Dynamic: summary
 
 petl - Extract, Transform and Load
 ==================================
@@ -81,9 +81,12 @@ Resources
 - Documentation: http://petl.readthedocs.org/
 - Mailing List: http://groups.google.com/group/python-etl
 - Source Code: https://github.com/petl-developers/petl
-- Download: 
-  - PyPI: http://pypi.python.org/pypi/petl
-  - Conda Forge:https://anaconda.org/conda-forge/petl
+
+Downloads
+~~~~~~~~~
+
+- PyPI: http://pypi.python.org/pypi/petl
+- Conda Forge: https://anaconda.org/conda-forge/petl
 
 Getting Help
 -------------
@@ -91,6 +94,5 @@ Getting Help
 Please feel free to ask questions via the mailing list
 (python-etl@googlegroups.com).
 
-To report installation problems, bugs or any other issues please email
-python-etl@googlegroups.com or `raise an issue on GitHub
-<https://github.com/petl-developers/petl/issues/new>`_.
+To report installation problems, bugs or any other issues please raise an issue on
+`GitHub <https://github.com/petl-developers/petl/issues/new>`_.

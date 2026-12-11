@@ -14,132 +14,61 @@ https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst
 
 from __future__ import annotations
 
+import functools
 import getpass
+import logging
 import sys
 import warnings
 import zlib
-from dataclasses import astuple, dataclass
-from struct import Struct, pack, unpack, unpack_from
+from struct import error as StructError, pack, unpack
 from typing import (
     Any,
     Callable,
-    ClassVar,
     Collection,
-    Iterator,
-    List,
+    Generator,
+    Iterable,
+    Sequence,
     Tuple,
-    cast,
 )
 
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives.asymmetric import dh
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+from cryptography.hazmat.primitives.ciphers import Cipher, modes
 from twisted.application import internet, service
 from twisted.internet import protocol
-from twisted.internet.interfaces import IConnector
-from twisted.internet.protocol import Protocol
+from twisted.internet.interfaces import IConnector, ITransport
+from twisted.internet.protocol import Protocol, connectionDone
 from twisted.python import log, usage
 from twisted.python.failure import Failure
 
-from .const import Encoding, HextileEncoding, AuthTypes, MsgC2S, MsgS2C
+from . import decoders, messages, security, vencrypt
+from .const import (
+    Encoding,
+    AuthTypes,
+    DesktopSizeReason,
+    DesktopSizeResult,
+    FenceFlags,
+    MsgC2S,
+    MsgS2C,
+    Screen,
+    VeNCryptSubtypes,
+)
 from .keys import Key
+from .pixelformat import PixelFormat
 
-Rect = Tuple[int, int, int, int]
 Ver = Tuple[int, int]
+
+_DECODE_ERRORS = (decoders.DecodeError, StructError, MemoryError, zlib.error)
+_SECURITY_ERRORS = (security.SecurityError, StructError)
+
+# log.msg's logLevel gates the observer, not the call, so its arguments are
+# built whatever the level. PythonLoggingObserver, which both entry points
+# install, forwards to this logger.
+_LOG = logging.getLogger("twisted")
 
 # ~ from twisted.internet import reactor
 
 
-@dataclass(frozen=True)
-class PixelFormat:
-    """:rfc:`6143` §7.4. Pixel Format Data Structure."""
-
-    bpp: int = 32  # u8: bits-per-pixel
-    depth: int = 24  # u8
-    bigendian: bool = False  # u8
-    truecolor: bool = True  # u8
-    redmax: int = 255  # u16
-    greenmax: int = 255  # u16
-    bluemax: int = 255  # u16
-    redshift: int = 0  # u8
-    greenshift: int = 8  # u8
-    blueshift: int = 16  # u8
-
-    STRUCT: ClassVar = Struct("!BB??HHHBBBxxx")
-    VALIDATE: ClassVar = False
-
-    def __post_init__(self) -> None:
-        if not self.VALIDATE:
-            return
-        assert self.bpp in {8, 16, 24, 32}, f"bpp={self.bpp}"
-        assert 1 <= self.depth <= self.bpp, f"depth={self.depth} <= bpp={self.bpp}"
-        if self.truecolor:
-            for max, shift in zip(
-                (self.redmax, self.greenmax, self.bluemax),
-                (self.redshift, self.greenshift, self.blueshift),
-            ):
-                assert 1 <= max <= 0xFFFF, f"1 <= max={max} <= 0xffff"
-                assert max & (max + 1) == 0, f"max={max} not a 2**n-1"
-                assert (
-                    0 <= shift <= self.bpp - max.bit_length()
-                ), f"shift={shift} not in bpp={self.bpp}"
-
-    @property
-    def bypp(self) -> int:  # bytes-per-pixel
-        return (7 + self.bpp) // 8
-
-    @classmethod
-    def from_bytes(cls, block: bytes) -> PixelFormat:
-        return cls(*cls.STRUCT.unpack(block))
-
-    def to_bytes(self) -> bytes:
-        return cast(bytes, self.STRUCT.pack(*astuple(self)))
-
-
-# ZRLE helpers
-def _zrle_next_bit(it: Iterator[int], pixels_in_tile: int) -> Iterator[int]:
-    num_pixels = 0
-    while True:
-        b = next(it)
-
-        for n in range(8):
-            value = b >> (7 - n)
-            yield value & 1
-
-            num_pixels += 1
-            if num_pixels == pixels_in_tile:
-                return
-
-
-def _zrle_next_dibit(it: Iterator[int], pixels_in_tile: int) -> Iterator[int]:
-    num_pixels = 0
-    while True:
-        b = next(it)
-
-        for n in range(0, 8, 2):
-            value = b >> (6 - n)
-            yield value & 3
-
-            num_pixels += 1
-            if num_pixels == pixels_in_tile:
-                return
-
-
-def _zrle_next_nibble(it: Iterator[int], pixels_in_tile: int) -> Iterator[int]:
-    num_pixels = 0
-    while True:
-        b = next(it)
-
-        for n in range(0, 8, 4):
-            value = b >> (4 - n)
-            yield value & 15
-
-            num_pixels += 1
-            if num_pixels == pixels_in_tile:
-                return
-
-
-class RFBClient(Protocol):  # type: ignore[misc]
+class RFBClient(Protocol):
     # https://www.rfc-editor.org/rfc/rfc6143#section-7.1.1
     SUPPORTED_SERVER_VERSIONS = {
         (3, 3),
@@ -152,37 +81,36 @@ class RFBClient(Protocol):  # type: ignore[misc]
         (5, 0),  # RealVNC 5.3
     }
     MAX_CLIENT_VERSION = (3, 8)
-    SUPPORTED_AUTHS = {
-        AuthTypes.NONE,
-        AuthTypes.VNC_AUTHENTICATION,
-        AuthTypes.DIFFIE_HELLMAN,
-    }
-    SUPPORTED_ENCODINGS = {
-        Encoding.RAW,
-        Encoding.COPY_RECTANGLE,
-        Encoding.RRE,
-        Encoding.CORRE,
-        Encoding.HEXTILE,
+    SUPPORTED_AUTHS = set(security.HANDLERS)
+    _UNMIGRATED_ENCODINGS = {
         Encoding.ZRLE,
-        Encoding.PSEUDO_CURSOR,
-        Encoding.PSEUDO_DESKTOP_SIZE,
         Encoding.PSEUDO_LAST_RECT,
-        Encoding.PSEUDO_QEMU_EXTENDED_KEY_EVENT,
     }
+    SUPPORTED_ENCODINGS = set(decoders.DECODERS) | _UNMIGRATED_ENCODINGS
+
+    # Greater than any u16 dimension, so it refuses nothing until a subclass
+    # narrows it.
+    MAX_DESKTOP_SIZE = 0x10000
+
+    MAX_MESSAGE_PAYLOAD = 1 << 20
 
     _HEADER = b"RFB 000.000\n"
     _HEADER_TRANSLATE = bytes.maketrans(b"0123456789", b"0" * 10)
 
     _CHANGING_HOOKS = ("fillRectangle", "updateRectangle")
 
+    transport: ITransport
+
+    _challenge: bytes
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         for name in cls._CHANGING_HOOKS:
             if not getattr(cls, name).__module__.startswith("vncdotool."):
                 warnings.warn(
-                    f"{name} will change in a future release; please comment "
+                    f"{name} changed in 2.0; comment "
                     "on https://github.com/sibson/vncdotool/issues/385 if "
-                    "you rely on it",
+                    "you can't migrate",
                     FutureWarning,
                     stacklevel=2,
                 )
@@ -194,13 +122,21 @@ class RFBClient(Protocol):  # type: ignore[misc]
         self._expected_args: tuple[Any, ...] = ()
         self._expected_kwargs: dict[str, Any] = {}
         self._already_expecting = False
+        self._aborted = False
         self._version: Ver = (0, 0)
         self._version_server: Ver = (0, 0)
-        self._zlib_stream = zlib.decompressobj(0)
+        self._vencrypt_subtype = VeNCryptSubtypes.PLAIN
+        self._tls_handshake_pending = False
         self.negotiated_encodings = {
             Encoding.RAW,
         }
         self.pixel_format = PixelFormat()
+        self.width = 0
+        self.height = 0
+        self._rect_backing = bytearray()
+        self._decoders = decoders.for_connection()
+        self._messages = messages.for_connection()
+        self._security = security.for_connection()
 
     @property
     def bypp(self) -> int:
@@ -235,8 +171,7 @@ class RFBClient(Protocol):  # type: ignore[misc]
             else:
                 self.expect(self._handleNumberSecurityTypes, 1)
         elif not self._HEADER.startswith(norm):
-            self.vncProtocolError(f"invalid initial server response {head!r}")
-            self.transport.loseConnection()
+            self.abortConnection(f"invalid initial server response {head!r}")
 
     def _handleNumberSecurityTypes(self, block: bytes) -> None:
         (num_types,) = unpack("!B", block)
@@ -245,94 +180,79 @@ class RFBClient(Protocol):  # type: ignore[misc]
         else:
             self.expect(self._handleConnFailed, 4)
 
+    def _supportedAuths(self) -> str:
+        return ", ".join(
+            str(AuthTypes.lookup(sec_type)) for sec_type in sorted(self.SUPPORTED_AUTHS)
+        )
+
+    def _offeredAuths(self, types: Iterable[int]) -> str:
+        return ", ".join(str(AuthTypes.lookup(sec_type)) for sec_type in types)
+
     def _handleSecurityTypes(self, block: bytes) -> None:
         types = unpack(f"!{len(block)}B", block)
         for sec_type in types:
-            log.msg(f"Offered {AuthTypes.lookup(sec_type)!r}")
+            log.msg(f"Offered {AuthTypes.lookup(sec_type)}")
         valid_types = set(types) & self.SUPPORTED_AUTHS
         if valid_types:
             sec_type = max(valid_types)
             self.transport.write(pack("!B", sec_type))
-            if sec_type == AuthTypes.NONE:
-                if self._version < (3, 8):
-                    self._doClientInitialization()
-                else:
-                    self.expect(self._handleVNCAuthResult, 4)
-            elif sec_type == AuthTypes.VNC_AUTHENTICATION:
-                self.expect(self._handleVNCAuth, 16)
-            elif sec_type == AuthTypes.DIFFIE_HELLMAN:
-                self.expect(self._handleDHAuth, 4)
+            self._startSecurity(sec_type)
         else:
-            self.vncProtocolError(f"unknown security types: {types!r}")
-            self.transport.loseConnection()
+            self.abortConnection(
+                f"no security type in common: the server offers "
+                f"{self._offeredAuths(types)}; vncdotool supports "
+                f"{self._supportedAuths()}"
+            )
 
     def _handleAuth(self, block: bytes) -> None:
         (auth,) = unpack("!I", block)
         # ~ print(f"{auth=}")
         if auth == AuthTypes.INVALID:
             self.expect(self._handleConnFailed, 4)
-        elif auth == AuthTypes.NONE:
-            self._doClientInitialization()
-        elif auth == AuthTypes.VNC_AUTHENTICATION:
-            self.expect(self._handleVNCAuth, 16)
+        elif auth in self._security:
+            # Before 3.7 the server dictates the security type, so the client
+            # writes nothing to choose it.
+            self._startSecurity(auth)
         else:
-            self.vncProtocolError(f"unknown auth response {AuthTypes.lookup(auth)!r}")
-            self.transport.loseConnection()
+            self.abortConnection(
+                f"the server requires the {AuthTypes.lookup(auth)} security type; "
+                f"vncdotool supports {self._supportedAuths()}"
+            )
+
+    def _startSecurity(self, sec_type: int) -> None:
+        auth_type = AuthTypes.lookup(sec_type)
+        handler = self._security.get(auth_type) if isinstance(auth_type, AuthTypes) else None
+        if handler is None:
+            self.abortConnection(
+                f"the server chose the {auth_type} security type; "
+                f"vncdotool supports {self._supportedAuths()}"
+            )
+            return
+        self._pump(
+            None,
+            handler.handle(self),
+            self._finishSecurity,
+            f"the {auth_type} security type",
+            _SECURITY_ERRORS,
+            "negotiate",
+        )
+
+    def _finishSecurity(self, proceed: bool) -> None:
+        if proceed:
+            self._doClientInitialization()
 
     def _handleConnFailed(self, block: bytes) -> None:
         (waitfor,) = unpack("!I", block)
+        try:
+            self.requirePayload(waitfor)
+        except decoders.DecodeError as exc:
+            self.abortConnection(f"cannot read the connection-failed reason: {exc}")
+            return
         self.expect(self._handleConnMessage, waitfor)
 
     def _handleConnMessage(self, block: bytes) -> None:
-        self.vncProtocolError(f"Connection refused: {block!r}")
-        self.transport.loseConnection()
-
-    def _handleVNCAuth(self, block: bytes) -> None:
-        self._challenge = block
-        self.vncRequestPassword()
-        self.expect(self._handleVNCAuthResult, 4)
-
-    def _handleDHAuth(self, block: bytes) -> None:
-        self.generator, self.keyLen = unpack("!HH", block)
-        self.expect(self._handleDHAuthKey, self.keyLen)
-
-    def _handleDHAuthKey(self, block: bytes) -> None:
-        self.modulus = block
-        self.expect(self._handleDHAuthCert, self.keyLen)
-
-    def _handleDHAuthCert(self, block: bytes) -> None:
-        self.serverKey = block
-
-        self.ardRequestCredentials()
-
-        self._encryptArd()
-        self.expect(self._handleVNCAuthResult, 4)
-
-    def _encryptArd(self) -> None:
-        userStruct = f"{self.factory.username:\0<64}{self.factory.password:\0<64}"
-
-        p = int.from_bytes(self.modulus, "big")
-        sk = int.from_bytes(self.serverKey, "big")
-        param_nums = dh.DHParameterNumbers(p=p, g=self.generator)
-        server_key = dh.DHPublicNumbers(sk, param_nums).public_key()
-
-        params = param_nums.parameters()
-        private_key = params.generate_private_key()
-        shared_key = private_key.exchange(server_key)
-
-        h = hashes.Hash(hashes.MD5())
-        h.update(shared_key)
-        key_digest = h.finalize()
-
-        cipher = Cipher(algorithms.AES(key_digest), modes.ECB())
-        encryptor = cipher.encryptor()
-        ciphertext = encryptor.update(userStruct.encode("utf-8"))
-        ciphertext += encryptor.finalize()
-
-        public_key = private_key.public_key()
-        y = public_key.public_numbers().y.to_bytes(self.keyLen, "big")
-
-        self.transport.write(ciphertext + y)
+        reason = block.decode("utf-8", "replace")
+        self.abortConnection(f"the server refused the connection: {reason}")
 
     def ardRequestCredentials(self) -> None:
         if self.factory.username is None:
@@ -344,36 +264,6 @@ class RFBClient(Protocol):  # type: ignore[misc]
         """send password"""
         self.transport.write(des_encrypt(_vnc_des(password), self._challenge))
 
-    def _handleVNCAuthResult(self, block: bytes) -> None:
-        (result,) = unpack("!I", block)
-        # ~ print(f"{auth=}")
-        if result == 0:  # OK
-            self._doClientInitialization()
-            return
-        elif result == 1:  # failed
-            if self._version < (3, 8):
-                self.vncAuthFailed("authentication failed")
-                self.transport.loseConnection()
-            else:
-                self.expect(self._handleAuthFailed, 4)
-        elif result == 2:  # too many
-            if self._version < (3, 8):
-                self.vncAuthFailed("too many tries to log in")
-                self.transport.loseConnection()
-            else:
-                self.expect(self._handleAuthFailed, 4)
-        else:
-            log.msg(f"unknown auth response ({result})")
-            self.transport.loseConnection()
-
-    def _handleAuthFailed(self, block: bytes) -> None:
-        (waitfor,) = unpack("!I", block)
-        self.expect(self._handleAuthFailedMessage, waitfor)
-
-    def _handleAuthFailedMessage(self, block: bytes) -> None:
-        self.vncAuthFailed(block)
-        self.transport.loseConnection()
-
     def _doClientInitialization(self) -> None:
         self.transport.write(pack("!B", self.factory.shared))
         self.expect(self._handleServerInit, 24)
@@ -382,6 +272,11 @@ class RFBClient(Protocol):  # type: ignore[misc]
         (self.width, self.height, pixformat, namelen) = unpack("!HH16sI", block)
         self.pixel_format = PixelFormat.from_bytes(pixformat)
         log.msg(f"Native {self.pixel_format} bytes={self.pixel_format.bypp}")
+        try:
+            self.requirePayload(namelen)
+        except decoders.DecodeError as exc:
+            self.abortConnection(f"cannot read the desktop name: {exc}")
+            return
         self.expect(self._handleServerName, namelen)
 
     def _handleServerName(self, block: bytes) -> None:
@@ -397,20 +292,27 @@ class RFBClient(Protocol):  # type: ignore[misc]
         (msgid,) = unpack("!B", block)
         if msgid == MsgS2C.FRAMEBUFFER_UPDATE:
             self.expect(self._handleFramebufferUpdate, 3)
-        elif msgid == MsgS2C.SET_COLOUR_MAP_ENTRIES:
-            self.expect(self._handleColourMapEntries, 5)
-        elif msgid == MsgS2C.BELL:
-            self.bell()
-            self.expect(self._handleConnection, 1)
-        elif msgid == MsgS2C.SERVER_CUT_TEXT:
-            self.expect(self._handleServerCutText, 7)
-        else:
-            self.vncProtocolError(f"unknown message received {MsgS2C.lookup(msgid)!r}")
-            self.transport.loseConnection()
+            return
+        handler = self._messages.get(msgid)
+        if handler is None:
+            self.abortConnection(
+                f"the server sent the {MsgS2C.lookup(msgid)} message, "
+                "which vncdotool does not implement"
+            )
+            return
+        self._pump(
+            None,
+            handler.handle(self),
+            self._finishMessage,
+            f"the {MsgS2C.lookup(msgid)} message",
+        )
+
+    def _finishMessage(self, _outcome: None) -> None:
+        self.expect(self._handleConnection, 1)
 
     def _handleFramebufferUpdate(self, block: bytes) -> None:
         (self.rectangles,) = unpack("!xH", block)
-        self.rectanglePos: list[Rect] = []
+        self.rectanglePos: list[tuple[int, int, int, int]] = []
         self.beginUpdate()
         self._doConnection()
 
@@ -423,538 +325,151 @@ class RFBClient(Protocol):  # type: ignore[misc]
 
     def _handleRectangle(self, block: bytes) -> None:
         (x, y, width, height, encoding) = unpack("!HHHHi", block)
-        log.msg(f"x={x} y={y} w={width} h={height} {Encoding.lookup(encoding)!r}")
         if encoding == Encoding.PSEUDO_LAST_RECT:
             self.rectangles = 0
 
         if self.rectangles:
             self.rectangles -= 1
-            self.rectanglePos.append((x, y, width, height))
-            if encoding == Encoding.COPY_RECTANGLE:
-                self.expect(self._handleDecodeCopyrect, 4, x, y, width, height)
-            elif encoding == Encoding.RAW:
-                self.expect(
-                    self._handleDecodeRAW,
-                    width * height * self.bypp,
-                    x,
-                    y,
-                    width,
-                    height,
+            if _LOG.isEnabledFor(logging.DEBUG):
+                log.msg(
+                    f"Received {Encoding.lookup(encoding)} rectangle "
+                    f"{width}x{height}+{x}+{y}",
+                    logLevel=logging.DEBUG,
                 )
-            elif encoding == Encoding.HEXTILE:
-                self._doNextHextileSubrect(None, None, x, y, width, height, None, None)
-            elif encoding == Encoding.CORRE:
-                self.expect(self._handleDecodeCORRE, 4 + self.bypp, x, y, width, height)
-            elif encoding == Encoding.RRE:
-                self.expect(self._handleDecodeRRE, 4 + self.bypp, x, y, width, height)
-            elif encoding == Encoding.ZRLE:
-                self.expect(self._handleDecodeZRLE, 4, x, y, width, height)
-            elif encoding == Encoding.PSEUDO_CURSOR:
-                length = width * height * self.bypp
-                length += ((width + 7) // 8) * height
-                self.expect(self._handleDecodePsuedoCursor, length, x, y, width, height)
-            elif encoding == Encoding.PSEUDO_DESKTOP_SIZE:
-                del self.rectanglePos[-1]  # undo append as this carries no pixel data
-                self._handleDecodeDesktopSize(width, height)
-            elif encoding == Encoding.PSEUDO_QEMU_EXTENDED_KEY_EVENT:
-                self.negotiated_encodings.add(Encoding.PSEUDO_QEMU_EXTENDED_KEY_EVENT)
-                del self.rectanglePos[-1]  # undo append as this is no real update
-                self._doConnection()
+            decoder = self._decoders.get(encoding)
+            if decoder is not None:
+                self._pumpRectangle(decoder, x, y, width, height)
             else:
-                self.vncProtocolError(
-                    f"unknown encoding received {Encoding.lookup(encoding)!r}"
+                self.abortConnection(
+                    f"the server sent a rectangle in the "
+                    f"{Encoding.lookup(encoding)} encoding, which vncdotool "
+                    "cannot decode"
                 )
-                self.transport.loseConnection()
         else:
             self._doConnection()
 
-    # ---  RAW Encoding
-
-    def _handleDecodeRAW(
-        self, block: bytes, x: int, y: int, width: int, height: int
+    def _pumpRectangle(
+        self, decoder: decoders.Decoder, x: int, y: int, width: int, height: int
     ) -> None:
-        # TODO convert pixel format?
-        self.updateRectangle(x, y, width, height, block)
-        self._doConnection()
-
-    # ---  CopyRect Encoding
-
-    def _handleDecodeCopyrect(
-        self, block: bytes, x: int, y: int, width: int, height: int
-    ) -> None:
-        (srcx, srcy) = unpack("!HH", block)
-        self.copyRectangle(srcx, srcy, x, y, width, height)
-        self._doConnection()
-
-    # ---  RRE Encoding
-
-    def _handleDecodeRRE(
-        self, block: bytes, x: int, y: int, width: int, height: int
-    ) -> None:
-        (subrects,) = unpack("!I", block[:4])
-        color = block[4:]
-        self.fillRectangle(x, y, width, height, color)
-        if subrects:
-            self.expect(self._handleRRESubRectangles, (8 + self.bypp) * subrects, x, y)
-        else:
-            self._doConnection()
-
-    def _handleRRESubRectangles(self, block: bytes, topx: int, topy: int) -> None:
-        # ~ print("_handleRRESubRectangle")
-        pos = 0
-        end = len(block)
-        sz = self.bypp + 8
-        format = f"!{self.bypp}sHHHH"
-        while pos < end:
-            (color, x, y, width, height) = unpack(format, block[pos : pos + sz])
-            self.fillRectangle(topx + x, topy + y, width, height, color)
-            pos += sz
-        self._doConnection()
-
-    # ---  CoRRE Encoding
-
-    def _handleDecodeCORRE(
-        self, block: bytes, x: int, y: int, width: int, height: int
-    ) -> None:
-        (subrects,) = unpack("!I", block[:4])
-        color = block[4:]
-        self.fillRectangle(x, y, width, height, color)
-        if subrects:
-            self.expect(
-                self._handleDecodeCORRERectangles, (4 + self.bypp) * subrects, x, y
-            )
-        else:
-            self._doConnection()
-
-    def _handleDecodeCORRERectangles(self, block: bytes, topx: int, topy: int) -> None:
-        # ~ print("_handleDecodeCORRERectangle")
-        pos = 0
-        sz = self.bypp + 4
-        format = "!{self.bypp}sBBBB"
-        while pos < sz:
-            (color, x, y, width, height) = unpack(format, block[pos : pos + sz])
-            self.fillRectangle(topx + x, topy + y, width, height, color)
-            pos += sz
-        self._doConnection()
-
-    # ---  Hexile Encoding
-
-    def _doNextHextileSubrect(
-        self,
-        bg: bytes | None,
-        color: bytes | None,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int | None,
-        ty: int | None,
-    ) -> None:
-        # ~ print("_doNextHextileSubrect %r" % ((color, x, y, width, height, tx, ty),))
-        # coords of next tile
-        # its line after line of tiles
-        # finished when the last line is completly received
-
-        # dont inc the first time
-        if tx is not None:
-            assert ty is not None
-            # calc next subrect pos
-            tx += 16
-            if tx >= x + width:
-                tx = x
-                ty += 16
-        else:
-            tx = x
-            ty = y
-        # more tiles?
-        if ty >= y + height:
-            self._doConnection()
-        else:
-            self.expect(
-                self._handleDecodeHextile, 1, bg, color, x, y, width, height, tx, ty
-            )
-
-    def _handleDecodeHextile(
-        self,
-        block: bytes,
-        bg: bytes,
-        color: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int,
-        ty: int,
-    ) -> None:
-        subencoding = HextileEncoding(block[0])
-        # calc tile size
-        tw = th = 16
-        if x + width - tx < 16:
-            tw = x + width - tx
-        if y + height - ty < 16:
-            th = y + height - ty
-        # decode tile
-        if subencoding & HextileEncoding.RAW:
-            self.expect(
-                self._handleDecodeHextileRAW,
-                tw * th * self.bypp,
-                bg,
-                color,
-                x,
-                y,
-                width,
-                height,
-                tx,
-                ty,
-                tw,
-                th,
-            )
-        else:
-            numbytes = 0
-            if subencoding & HextileEncoding.BACKGROUND_SPECIFIED:
-                numbytes += self.bypp
-            if subencoding & HextileEncoding.FOREGROUND_SPECIFIED:
-                numbytes += self.bypp
-            if subencoding & HextileEncoding.ANY_SUBRECTS:
-                numbytes += 1
-            if numbytes:
-                self.expect(
-                    self._handleDecodeHextileSubrect,
-                    numbytes,
-                    subencoding,
-                    bg,
-                    color,
-                    x,
-                    y,
-                    width,
-                    height,
-                    tx,
-                    ty,
-                    tw,
-                    th,
-                )
-            else:
-                self.fillRectangle(tx, ty, tw, th, bg)
-                self._doNextHextileSubrect(bg, color, x, y, width, height, tx, ty)
-
-    def _handleDecodeHextileSubrect(
-        self,
-        block: bytes,
-        subencoding: HextileEncoding,
-        bg: bytes,
-        color: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int,
-        ty: int,
-        tw: int,
-        th: int,
-    ) -> None:
-        subrects = 0
-        pos = 0
-        if subencoding & HextileEncoding.BACKGROUND_SPECIFIED:
-            bg = block[: self.bypp]
-            pos += self.bypp
-        self.fillRectangle(tx, ty, tw, th, bg)
-        if subencoding & HextileEncoding.FOREGROUND_SPECIFIED:
-            color = block[pos : pos + self.bypp]
-            pos += self.bypp
-        if subencoding & HextileEncoding.ANY_SUBRECTS:
-            # ~ (subrects, ) = unpack("!B", block)
-            subrects = block[pos]
-        # ~ print(subrects)
-        if subrects:
-            if subencoding & HextileEncoding.SUBRECTS_COLORED:
-                self.expect(
-                    self._handleDecodeHextileSubrectsColoured,
-                    (self.bypp + 2) * subrects,
-                    bg,
-                    color,
-                    subrects,
-                    x,
-                    y,
-                    width,
-                    height,
-                    tx,
-                    ty,
-                    tw,
-                    th,
-                )
-            else:
-                self.expect(
-                    self._handleDecodeHextileSubrectsFG,
-                    2 * subrects,
-                    bg,
-                    color,
-                    subrects,
-                    x,
-                    y,
-                    width,
-                    height,
-                    tx,
-                    ty,
-                    tw,
-                    th,
-                )
-        else:
-            self._doNextHextileSubrect(bg, color, x, y, width, height, tx, ty)
-
-    def _handleDecodeHextileRAW(
-        self,
-        block: bytes,
-        bg: bytes,
-        color: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int,
-        ty: int,
-        tw: int,
-        th: int,
-    ) -> None:
-        """the tile is in raw encoding"""
-        self.updateRectangle(tx, ty, tw, th, block)
-        self._doNextHextileSubrect(bg, color, x, y, width, height, tx, ty)
-
-    def _handleDecodeHextileSubrectsColoured(
-        self,
-        block: bytes,
-        bg: bytes | None,
-        color: bytes | None,
-        subrects: int,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int,
-        ty: int,
-        tw: int,
-        th: int,
-    ) -> None:
-        """subrects with their own color"""
-        sz = self.bypp + 2
-        pos = 0
-        end = len(block)
-        while pos < end:
-            pos2 = pos + self.bypp
-            color = block[pos:pos2]
-            xy = block[pos2]
-            wh = block[pos2 + 1]
-            sx = xy >> 4
-            sy = xy & 0xF
-            sw = (wh >> 4) + 1
-            sh = (wh & 0xF) + 1
-            self.fillRectangle(tx + sx, ty + sy, sw, sh, color)
-            pos += sz
-        self._doNextHextileSubrect(bg, color, x, y, width, height, tx, ty)
-
-    def _handleDecodeHextileSubrectsFG(
-        self,
-        block: bytes,
-        bg: bytes,
-        color: bytes,
-        subrects: int,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        tx: int,
-        ty: int,
-        tw: int,
-        th: int,
-    ) -> None:
-        """all subrect with same color"""
-        pos = 0
-        end = len(block)
-        while pos < end:
-            xy = block[pos]
-            wh = block[pos + 1]
-            sx = xy >> 4
-            sy = xy & 0xF
-            sw = (wh >> 4) + 1
-            sh = (wh & 0xF) + 1
-            self.fillRectangle(tx + sx, ty + sy, sw, sh, color)
-            pos += 2
-        self._doNextHextileSubrect(bg, color, x, y, width, height, tx, ty)
-
-    # ---  ZRLE Encoding
-    def _handleDecodeZRLE(
-        self,
-        block: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-    ) -> None:
-        """
-        Handle ZRLE encoding.
-        See `ZRLW <https://tools.ietf.org/html/rfc6143#section-7.7.6>`_
-        and `TRLE <https://tools.ietf.org/html/rfc6143#section-7.7.5>`_
-        """
-        (compressed_bytes,) = unpack("!L", block)
-        self.expect(self._handleDecodeZRLEdata, compressed_bytes, x, y, width, height)
-
-    def _handleDecodeZRLEdata(
-        self,
-        block: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-    ) -> None:
-        tx = x
-        ty = y
-
-        data = self._zlib_stream.decompress(block)
-        it = iter(data)
-
-        def cpixel(i: Iterator[int]) -> bytearray:
-            return bytearray(
-                (
-                    next(i),
-                    next(i),
-                    next(i),
-                    0xFF,
-                )
-            )
-
-        for subencoding in it:
-            # calc tile size
-            tw = th = 64
-            if x + width - tx < 64:
-                tw = x + width - tx
-            if y + height - ty < 64:
-                th = y + height - ty
-
-            pixels_in_tile = tw * th
-
-            # decode next tile
-            num_pixels = 0
-            pixel_data = bytearray()
-            palette_size = subencoding & 127
-            if subencoding & 0x80:
-                # RLE
-
-                def do_rle(pixel: bytes) -> int:
-                    run_length_next = next(it)
-                    run_length = run_length_next
-                    while run_length_next == 255:
-                        run_length_next = next(it)
-                        run_length += run_length_next
-                    pixel_data.extend(pixel * (run_length + 1))
-                    return run_length + 1
-
-                if palette_size == 0:
-                    # plain RLE
-                    while num_pixels < pixels_in_tile:
-                        color = cpixel(it)
-                        num_pixels += do_rle(color)
-                    if num_pixels != pixels_in_tile:
-                        raise ValueError("too many pixels")
-                else:
-                    palette = [cpixel(it) for p in range(palette_size)]
-
-                    while num_pixels < pixels_in_tile:
-                        palette_index = next(it)
-                        if palette_index & 0x80:
-                            palette_index &= 0x7F
-                            # run of length > 1, more bytes follow to determine run length
-                            num_pixels += do_rle(palette[palette_index])
-                        else:
-                            # run of length 1
-                            pixel_data.extend(palette[palette_index])
-                            num_pixels += 1
-                    if num_pixels != pixels_in_tile:
-                        raise ValueError("too many pixels")
-
-                self.updateRectangle(tx, ty, tw, th, bytes(pixel_data))
-            else:
-                # No RLE
-                if palette_size == 0:
-                    # Raw pixel data
-                    for _ in range(pixels_in_tile):
-                        pixel_data.extend(cpixel(it))
-                    self.updateRectangle(tx, ty, tw, th, bytes(pixel_data))
-                elif palette_size == 1:
-                    # Fill tile with plain color
-                    color = cpixel(it)
-                    self.fillRectangle(tx, ty, tw, th, bytes(color))
-                elif palette_size > 16:
-                    raise ValueError(f"Palette of size {palette_size} is not allowed")
-                else:
-                    palette = [cpixel(it) for _ in range(palette_size)]
-                    if palette_size == 2:
-                        next_index = _zrle_next_bit(it, pixels_in_tile)
-                    elif palette_size == 3 or palette_size == 4:
-                        next_index = _zrle_next_dibit(it, pixels_in_tile)
-                    else:
-                        next_index = _zrle_next_nibble(it, pixels_in_tile)
-
-                    for palette_index in next_index:
-                        pixel_data.extend(palette[palette_index])
-                    self.updateRectangle(tx, ty, tw, th, bytes(pixel_data))
-
-            # Next tile
-            tx = tx + 64
-            if tx >= x + width:
-                tx = x
-                ty = ty + 64
-
-        self._doConnection()
-
-    # --- Pseudo Cursor Encoding
-    def _handleDecodePsuedoCursor(
-        self, block: bytes, x: int, y: int, width: int, height: int
-    ) -> None:
-        split = width * height * self.bypp
-        image = block[:split]
-        mask = block[split:]
-        self.updateCursor(x, y, width, height, image, mask)
-        self._doConnection()
-
-    # --- Pseudo Desktop Size Encoding
-    def _handleDecodeDesktopSize(self, width: int, height: int) -> None:
-        self.updateDesktopSize(width, height)
-        self._doConnection()
-
-    # ---  other server messages
-
-    def _handleColourMapEntries(self, block: bytes) -> None:
-        (first_color, number_of_colors) = unpack("!xHH", block)
-        self.expect(
-            self._handleColourMapEntriesValue, 6 * number_of_colors, first_color
+        rect = (x, y, width, height)
+        self._pump(
+            None,
+            decoder.decode(self, rect, self.pixel_format),
+            functools.partial(self._finishRectangle, rect),
+            "this rectangle",
         )
 
-    def _handleColourMapEntriesValue(self, block: bytes, first_color: int) -> None:
-        colors = [
-            unpack_from("!HHH", block, offset) for offset in range(0, len(block), 6)
-        ]
-        self.set_color_map(first_color, cast(List[Tuple[int, int, int]], colors))
-        self.expect(self._handleConnection, 1)
+    def _finishRectangle(
+        self, rect: tuple[int, int, int, int], outcome: decoders.Outcome
+    ) -> None:
+        paste = outcome.paste
+        if paste is not None:
+            pixels, output_format = paste
+            x, y, width, height = rect
+            expected = width * height * output_format.bypp
+            if len(pixels) != expected:
+                self.abortConnection(
+                    f"decoder produced {len(pixels)} bytes for a "
+                    f"{width}x{height} rectangle at {output_format.bypp} "
+                    f"bytes per pixel, which needs {expected}"
+                )
+                return
+            self.updateRectangle(x, y, width, height, pixels, output_format)
+        if outcome.changed:
+            self.rectanglePos.append(rect)
+        self._doConnection()
 
-    def _handleServerCutText(self, block: bytes) -> None:
-        (length,) = unpack("!xxxI", block)
-        self.expect(self._handleServerCutTextValue, length)
+    # ---  what a decoder may ask of the pump
 
-    def _handleServerCutTextValue(self, block: bytes) -> None:
-        self.copy_text(block.decode("iso-8859-1"))
-        self.expect(self._handleConnection, 1)
+    def requireFits(self, width: int, height: int) -> None:
+        """Raise unless a rectangle fits the framebuffer."""
+        limit_w = self.width or self.MAX_DESKTOP_SIZE
+        limit_h = self.height or self.MAX_DESKTOP_SIZE
+        if not (0 <= width <= limit_w and 0 <= height <= limit_h):
+            raise decoders.DecodeError(
+                f"{width}x{height} does not fit a {limit_w}x{limit_h} framebuffer"
+            )
+
+    def rectBuffer(self, width: int, height: int) -> decoders.RectBuffer:
+        """A buffer for one rectangle, reused across rectangles."""
+        self.requireFits(width, height)
+        needed = width * height * self.bypp
+        try:
+            if len(self._rect_backing) < needed:
+                self._rect_backing = bytearray(needed)
+        except MemoryError:
+            raise decoders.DecodeError(f"no memory for a {width}x{height} rectangle")
+        return decoders.RectBuffer(width, height, self.bypp, self._rect_backing)
+
+    def requirePayload(self, length: int) -> None:
+        """Raise unless a server-declared message payload fits the bound."""
+        if length > self.MAX_MESSAGE_PAYLOAD:
+            raise decoders.DecodeError(
+                f"payload of {length} bytes exceeds the {self.MAX_MESSAGE_PAYLOAD} "
+                "byte limit"
+            )
+
+    def _pump(
+        self,
+        block: bytes | None,
+        generator: Generator[int, Any, Any],
+        on_done: Callable[[Any], None],
+        describe: str,
+        errors: tuple[type[BaseException], ...] = _DECODE_ERRORS,
+        verb: str = "decode",
+    ) -> None:
+        packet = self._packet
+        send = generator.send
+        try:
+            while True:
+                size = send(block)
+                if size < 0:
+                    generator.close()
+                    self.abortConnection(f"decoder asked for {size} bytes")
+                    return
+                if self._aborted or len(packet) < size:
+                    break
+                block = bytes(packet[:size])
+                del packet[:size]
+        except StopIteration as stop:
+            on_done(stop.value)
+            return
+        except errors as exc:
+            generator.close()
+            self.abortConnection(f"cannot {verb} {describe}: {exc}")
+            return
+        self.expect(self._pump, size, generator, on_done, describe, errors, verb)
 
     # ------------------------------------------------------
     # incomming data redirector
     # ------------------------------------------------------
     def dataReceived(self, data: bytes) -> None:
-        # ~ sys.stdout.write(repr(data) + '\n')
-        # ~ print(f"{len(data), {len(self._packet)}")
+        if self._aborted:
+            return
+        # The TLS layer delivers only decrypted bytes, so the first arrival
+        # proves the handshake finished.
+        self._tls_handshake_pending = False
         self._packet.extend(data)
         self._handler()
 
+    def connectionLost(self, reason: Failure = connectionDone) -> None:
+        if self._tls_handshake_pending and not self._aborted:
+            # A failed handshake arrives as an OpenSSL error on
+            # connectionLost, with no RFB message attached.
+            self._tls_handshake_pending = False
+            self.vncProtocolError(
+                f"TLS handshake for {self._vencrypt_subtype} failed "
+                f"({reason.getErrorMessage()}); an untrusted certificate "
+                f"needs --tls-ca-cert or {vencrypt.INSECURE_FLAG}"
+            )
+        super().connectionLost(reason)
+
     def _handleExpected(self) -> None:
         if len(self._packet) >= self._expected_len:
-            while len(self._packet) >= self._expected_len:
+            # `expect` is the only thing that re-arms the parked handler, so
+            # a handler that gives up without calling it would be re-entered
+            # by this loop with the next block.
+            while len(self._packet) >= self._expected_len and not self._aborted:
                 self._already_expecting = True
                 block = bytes(self._packet[: self._expected_len])
                 del self._packet[: self._expected_len]
@@ -963,6 +478,17 @@ class RFBClient(Protocol):  # type: ignore[misc]
                     block, *self._expected_args, **self._expected_kwargs
                 )
             self._already_expecting = False
+
+    def abortConnection(self, reason: str) -> None:
+        """Report a protocol failure and stop parsing for good.
+
+        loseConnection is asynchronous and bytes already buffered are still
+        delivered, so the parser has to be stopped here as well.
+        """
+        self._aborted = True
+        self._packet.clear()
+        self.vncProtocolError(reason)
+        self.transport.loseConnection()
 
     def expect(
         self, handler: Callable[..., None], size: int, *args: Any, **kwargs: Any
@@ -980,6 +506,7 @@ class RFBClient(Protocol):  # type: ignore[misc]
     # ------------------------------------------------------
 
     def setPixelFormat(self, pixel_format: PixelFormat) -> None:
+        log.msg(f"Requesting {pixel_format}")
         pixformat = pixel_format.to_bytes()
         self.transport.write(pack("!Bxxx16s", MsgC2S.SET_PIXEL_FORMAT, pixformat))
         self.pixel_format = pixel_format
@@ -987,8 +514,13 @@ class RFBClient(Protocol):  # type: ignore[misc]
     def setEncodings(self, list_of_encodings: Collection[Encoding]) -> None:
         self.transport.write(pack("!BxH", MsgC2S.SET_ENCODING, len(list_of_encodings)))
         for encoding in list_of_encodings:
-            log.msg(f"Offering {encoding!r}")
+            log.msg(f"Offering {encoding}")
             self.transport.write(pack("!i", encoding))
+        self.encodingsOffered(frozenset(list_of_encodings))
+
+    def encodingsOffered(self, encodings: frozenset[Encoding]) -> None:
+        for decoder in self._decoders.values():
+            decoder.encodingsOffered(encodings)
 
     def framebufferUpdateRequest(
         self,
@@ -1023,6 +555,22 @@ class RFBClient(Protocol):  # type: ignore[misc]
         data = message.encode("iso-8859-1")
         self.transport.write(pack("!BxxxI", MsgC2S.CLIENT_CUT_TEXT, len(data)) + data)
 
+    def clientFence(self, flags: FenceFlags, payload: bytes = b"") -> None:
+        """Request, or respond to, a Fence synchronisation of the data stream."""
+        self.transport.write(pack("!BxxxIB", MsgC2S.CLIENT_FENCE, flags, len(payload)) + payload)
+
+    def setDesktopSize(self, width: int, height: int, screens: Sequence[Screen]) -> None:
+        """Ask the server for a framebuffer of `width` x `height`, laid out
+        as `screens` -- one :class:`Screen` per monitor in the new layout.
+
+        Only legal once the server has sent an ExtendedDesktopSize rectangle
+        (rfbproto, SetDesktopSize).
+        """
+        message = pack("!BxHHBx", MsgC2S.SET_DESKTOP_SIZE, width, height, len(screens))
+        for screen in screens:
+            message += pack("!IHHHHI", *screen)
+        self.transport.write(message)
+
     # ------------------------------------------------------
     # callbacks
     # override these in your application
@@ -1040,10 +588,10 @@ class RFBClient(Protocol):  # type: ignore[misc]
             return
         self.sendPassword(self.factory.password)
 
-    def vncAuthFailed(self, reason: Failure) -> None:
+    def vncAuthFailed(self, reason: bytes | str) -> None:
         """called when the authentication failed.
         the connection is closed."""
-        log.msg(f"Cannot connect {reason}")
+        log.msg(f"Cannot connect {reason!r}")
 
     def vncProtocolError(self, reason: str) -> None:
         """called when the server sends something we cannot handle.
@@ -1054,7 +602,7 @@ class RFBClient(Protocol):  # type: ignore[misc]
         """called before a series of :meth:`updateRectangle`,
         :meth:`copyRectangle` or :meth:`fillRectangle`."""
 
-    def commitUpdate(self, rectangles: list[Rect] | None = None) -> None:
+    def commitUpdate(self, rectangles: list[tuple[int, int, int, int]] | None = None) -> None:
         """called after a series of :meth:`updateRectangle`, :meth:`copyRectangle`
         or :meth:`fillRectangle` are finished.
 
@@ -1065,11 +613,18 @@ class RFBClient(Protocol):  # type: ignore[misc]
         """
 
     def updateRectangle(
-        self, x: int, y: int, width: int, height: int, data: bytes
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        data: bytes,
+        pixel_format: PixelFormat,
     ) -> None:
         """new bitmap data.
 
-        :param data: bytes in the pixel format set up earlier.
+        :param data: bytes in `pixel_format`, which is the negotiated format
+            for every encoding in use today but need not be.
         """
 
     def copyRectangle(
@@ -1087,15 +642,39 @@ class RFBClient(Protocol):  # type: ignore[misc]
         """
         # fallback variant, use update recatngle
         # override with specialized function for better performance
-        self.updateRectangle(x, y, width, height, color * width * height)
+        self.updateRectangle(
+            x, y, width, height, color * width * height, self.pixel_format
+        )
 
     def updateCursor(
         self, x: int, y: int, width: int, height: int, image: bytes, mask: bytes
     ) -> None:
         """New cursor, focuses at (x, y)"""
 
+    def updatePointerPos(self, x: int, y: int) -> None:
+        """The server moved the pointer to (x, y)."""
+
     def updateDesktopSize(self, width: int, height: int) -> None:
         """New desktop size of width*height."""
+
+    def updateExtendedDesktopSize(
+        self,
+        reason: int,
+        result: int,
+        width: int,
+        height: int,
+        screens: Sequence[Screen],
+    ) -> None:
+        """New desktop size and screen layout.
+
+        A rectangle answering this client's own SetDesktopSize reports
+        whether it was granted in `result`, and leaves every other field
+        undefined when it was not; every other rectangle describes a layout
+        already in force.
+        """
+        if reason == DesktopSizeReason.THIS_CLIENT and result != DesktopSizeResult.SUCCESS:
+            return
+        self.updateDesktopSize(width, height)
 
     def set_color_map(self, first: int, colors: list[tuple[int, int, int]]) -> None:
         """The server is using a new color map."""
@@ -1108,12 +687,18 @@ class RFBClient(Protocol):  # type: ignore[misc]
         (aka clipboard)"""
 
 
-class RFBFactory(protocol.ClientFactory):  # type: ignore[misc]
+class RFBFactory(protocol.ClientFactory):
     """A factory for remote frame buffer connections."""
 
     # the class of the protocol to build
     # should be overriden by application to use a derrived class
     protocol = RFBClient
+
+    username: str | None = None
+
+    tls_hostname: str | None = None
+    tls_ca_certs: str | None = None
+    tls_allow_unverified: bool = False
 
     def __init__(self, password: str | None = None, shared: bool = False) -> None:
         self.password = password
@@ -1128,8 +713,9 @@ def des_encrypt(key: bytes, data: bytes) -> bytes:
     password file format are defined in terms of it, so a stronger
     algorithm here would simply fail to talk to any VNC server."""
     # Triple-DES with the same 56-bit key repeated three times is
-    # equivalent to single-DES
-    encryptor = Cipher(algorithms.TripleDES(key * 3), modes.ECB()).encryptor()
+    # equivalent to single-DES. Passing the 8-byte key directly is deprecated
+    # upstream; only 24-byte keys will be accepted in a future release.
+    encryptor = Cipher(TripleDES(key * 3), modes.ECB()).encryptor()
     return encryptor.update(data) + encryptor.finalize()
 
 
@@ -1170,11 +756,17 @@ if __name__ == "__main__":
             self.framebufferUpdateRequest()
 
         def updateRectangle(
-            self, x: int, y: int, width: int, height: int, data: bytes
+            self,
+            x: int,
+            y: int,
+            width: int,
+            height: int,
+            data: bytes,
+            pixel_format: PixelFormat,
         ) -> None:
             print("%s " * 5 % (x, y, width, height, repr(data[:20])))
 
-    class RFBTestFactory(protocol.ClientFactory):  # type: ignore[misc]
+    class RFBTestFactory(protocol.ClientFactory):
         """test factory"""
 
         protocol = RFBTest
@@ -1194,7 +786,7 @@ if __name__ == "__main__":
 
             reactor.stop()
 
-    class Options(usage.Options):  # type: ignore[misc]
+    class Options(usage.Options):
         """command line options"""
 
         optParameters = [

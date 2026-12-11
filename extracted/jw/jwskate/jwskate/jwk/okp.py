@@ -1,7 +1,6 @@
 """This module implements JWK representing Octet Key Pairs from [RFC8037].
 
-[RFC8037]
-: https: //www.rfc-editor.org/rfc/rfc8037.html
+[RFC8037]: https://www.rfc-editor.org/rfc/rfc8037.html
 
 """
 
@@ -24,7 +23,9 @@ from jwskate.jwa import (
     EcdhEs_A192KW,
     EcdhEs_A256KW,
     Ed448,
+    Ed448Dsa,
     Ed25519,
+    Ed25519Dsa,
     EdDsa,
     OKPCurve,
 )
@@ -71,7 +72,13 @@ class OKPJwk(Jwk):
 
     CURVES: Mapping[str, OKPCurve] = {curve.name: curve for curve in [Ed25519, Ed448, X448, X25519]}
 
-    SIGNATURE_ALGORITHMS = {alg.name: alg for alg in (EdDsa,)}
+    SIGNATURE_ALGORITHMS = {alg.name: alg for alg in (EdDsa, Ed25519Dsa, Ed448Dsa)}
+
+    SIGNATURE_ALG_CURVES: Mapping[str, OKPCurve] = {
+        "EdDSA": Ed25519,
+        "Ed25519": Ed25519,
+        "Ed448": Ed448,
+    }
 
     KEY_MANAGEMENT_ALGORITHMS = {
         keyalg.name: keyalg for keyalg in [EcdhEs, EcdhEs_A128KW, EcdhEs_A192KW, EcdhEs_A256KW]
@@ -305,8 +312,8 @@ class OKPJwk(Jwk):
         if crv:
             curve = cls.get_curve(crv)
         elif alg:
-            if alg in cls.SIGNATURE_ALGORITHMS:
-                curve = Ed25519
+            if alg in cls.SIGNATURE_ALG_CURVES:
+                curve = cls.SIGNATURE_ALG_CURVES[alg]
             elif alg in cls.KEY_MANAGEMENT_ALGORITHMS:
                 curve = X25519
             else:

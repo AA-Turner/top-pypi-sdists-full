@@ -18,7 +18,11 @@ use crate::error::{JError, JResult};
 use crate::frame::Frame;
 use crate::signature::Signature;
 
-pub type Object = IndexMap<String, JValue>;
+/// JSON object map. Uses the fast FNV hasher (like [`crate::frame`]); `IndexMap`
+/// preserves insertion order independently of the hasher, so key order — and
+/// thus `$keys`/`$spread`/serialization — is unchanged. (As with jsonata-java's
+/// `LinkedHashMap`, this is not hash-flooding resistant on adversarial keys.)
+pub type Object = IndexMap<String, JValue, crate::hash::FnvBuildHasher>;
 
 /// Flags attached to arrays, mirroring `Utils.JList`.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

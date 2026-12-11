@@ -6,6 +6,7 @@ table (``images/operations.py``) through ``staff_visuals.StaffImageCommands``.
 from __future__ import annotations
 
 from ..command_registry import LIMIT, PAGE, STAFF, STRING, RegisteredCommand  # noqa: F401  (LIMIT and PAGE are part of the shared vocabulary)
+from ..hints.receipts import FLAG_RULE as GUIDANCE   # a picture write quotes the guidance receipts it holds (PPY-66fe84)
 
 USE = {"type": "string", "enum": ["cover", "inline", "social"]}
 TARGETS = {"story": STRING, "reference": STRING}
@@ -21,19 +22,25 @@ def _command(command: str, handler: str, required: dict | None = None, optional:
 
 
 COMMANDS: tuple[RegisteredCommand, ...] = (
-    _command("show-capabilities", "image_show_capabilities"),
-    _command("preview-prompt", "image_preview_prompt", GENERATE_REQUIRED, GENERATE),
+    _command("capabilities-show", "image_show_capabilities"),
+    _command("prompt-preview", "image_preview_prompt", GENERATE_REQUIRED, GENERATE),
     _command("generate", "image_generate", GENERATE_REQUIRED, GENERATE, writes="writes"),
-    _command("list-candidates", "image_list_candidates", {"roundId": STRING}),
-    _command("show-candidate", "image_show_candidate", {"candidateId": STRING}),
-    _command("select", "image_select", {"candidateId": STRING, "reason": STRING}, writes="writes"),
-    _command("apply", "image_apply", {"candidateId": STRING, "use": USE, "alt": STRING, **VERSION_GUARD}, {**TARGETS, "imageType": STRING, "caption": STRING, "reviewed": {"type": "boolean"},
-                                                                                   "save": {"type": "boolean"}}, writes="writes"),
-    _command("discard", "image_discard", {"reason": STRING}, {"candidateId": STRING, "roundId": STRING}, writes="writes"),
-    _command("resolve-style", "image_resolve_style", {"use": USE}, {**TARGETS, "sectionId": STRING, "imageType": STRING}),
-    _command("draft-style", "image_draft_style"),
-    _command("add-style-example", "image_add_style_example", {"attachmentId": STRING, "kind": {"type": "string", "enum": ["exemplar", "negative"]}, "imageType": STRING, "note": STRING, "reason": STRING, **VERSION_GUARD},
+    _command("candidates-list", "image_list_candidates", {"roundId": STRING}),
+    _command("candidates-show", "image_show_candidate", {"candidateId": STRING}),
+    _command("candidates-select", "image_select", {"candidateId": STRING, "reason": STRING}, writes="writes"),
+    _command("apply", "image_apply", {"candidateId": STRING, "use": USE, "alt": STRING, **VERSION_GUARD}, {**TARGETS, "imageType": STRING, "caption": STRING, "reviewed": {"type": "boolean"}, "guidance": GUIDANCE},
+             writes="writes"),
+    _command("unapply", "image_unapply", {"mediaAssetId": STRING, "reason": STRING, **VERSION_GUARD}, TARGETS, writes="writes"),
+    _command("candidates-discard", "image_discard", {"reason": STRING}, {"candidateId": STRING, "roundId": STRING}, writes="writes"),
+    _command("style-resolve", "image_resolve_style", {"use": USE}, {**TARGETS, "sectionId": STRING, "imageType": STRING}),
+    _command("style-create", "image_draft_style"),
+    _command("examples-create", "image_add_style_example", {"attachmentId": STRING, "kind": {"type": "string", "enum": ["exemplar", "negative"]}, "imageType": STRING, "note": STRING, "reason": STRING, **VERSION_GUARD},
              {"sendToProvider": {"type": "boolean"}}, writes="writes"),
-    _command("remove-style-example", "image_remove_style_example", {"attachmentId": STRING, "reason": STRING, **VERSION_GUARD}, {"imageType": STRING}, writes="writes"),
-    _command("upload-picture", "image_upload_picture", {"path": STRING, "kind": {"type": "string", "enum": ["exemplar", "negative"]}}, writes="writes"),
+    _command("examples-delete", "image_remove_style_example", {"attachmentId": STRING, "reason": STRING, **VERSION_GUARD}, {"imageType": STRING}, writes="writes"),
+    _command("uploads-create", "image_create_upload", {"filename": STRING, "mediaType": STRING, "byteSize": {"type": "integer", "minimum": 1}, "sha256": STRING}, TARGETS, writes="writes"),
+    RegisteredCommand("images", "candidates-create", STAFF, "image_add_candidate", {"imageType": STRING},
+                      {**TARGETS, "upload": STRING, "darkUpload": STRING, "url": STRING, "darkUrl": STRING, "credit": STRING, "licence": STRING, "sourceUrl": STRING,
+                                                                                    "ours": {"type": "boolean"}, "dryRun": {"type": "boolean"}, "guidance": GUIDANCE}, writes="writes",
+                      operator_extra={"file": STRING, "darkFile": STRING, "figure": STRING}, operator_optional=("imageType",)),
+    _command("pictures-create", "image_upload_picture", {"path": STRING, "kind": {"type": "string", "enum": ["exemplar", "negative"]}}, writes="writes"),
 )

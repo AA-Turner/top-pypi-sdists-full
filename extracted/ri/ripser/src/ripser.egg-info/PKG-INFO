@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ripser
-Version: 0.6.15
+Version: 0.6.16
 Summary: A Lean Persistent Homology Library for Python
 Author-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>
 Maintainer-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>, Michael Catanzaro <catanzaromj@pm.me>

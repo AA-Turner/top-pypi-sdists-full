@@ -8,6 +8,8 @@ from attrs import define as _attrs_define
 from ..models.cdn_cache_level import CdnCacheLevel
 from ..models.cdn_ssl_mode import CdnSslMode
 from ..models.site_cdn_settings_update_edge_cache_ttl import SiteCdnSettingsUpdateEdgeCacheTtl
+from ..models.site_cdn_settings_update_min_tls_version import SiteCdnSettingsUpdateMinTlsVersion
+from ..models.site_cdn_settings_update_price_class import SiteCdnSettingsUpdatePriceClass
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SiteCdnSettingsUpdate")
@@ -41,6 +43,12 @@ class SiteCdnSettingsUpdate:
             edge_cache_ttl (SiteCdnSettingsUpdateEdgeCacheTtl | Unset): The edge's default cache lifetime in seconds.
                 Refused (422) on a network that does not list it in `supported_fields`, or with a value outside
                 `supported_values.edge_cache_ttl`.
+            price_class (SiteCdnSettingsUpdatePriceClass | Unset): Which edge locations serve the site. Refused (422) on a
+                network that does not list it in `supported_fields`, and on a site on our shared CloudFront network (its price
+                class is fixed; connect your own CloudFront account to choose).
+            min_tls_version (SiteCdnSettingsUpdateMinTlsVersion | Unset): The oldest TLS version the edge accepts. Refused
+                (422) on a network that does not list it in `supported_fields`, and on CloudFront while the site serves on
+                CloudFront's own certificate (attach a certificate for the domain first).
             strip_tracking_params (bool | Unset): Turn the advert tracking-parameter strip on or off for this site. Refused
                 (422) on a network that does not list it in `supported_fields`.
     """
@@ -58,6 +66,8 @@ class SiteCdnSettingsUpdate:
     hotlink_protection: bool | Unset = UNSET
     browser_check: bool | Unset = UNSET
     edge_cache_ttl: SiteCdnSettingsUpdateEdgeCacheTtl | Unset = UNSET
+    price_class: SiteCdnSettingsUpdatePriceClass | Unset = UNSET
+    min_tls_version: SiteCdnSettingsUpdateMinTlsVersion | Unset = UNSET
     strip_tracking_params: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -93,6 +103,14 @@ class SiteCdnSettingsUpdate:
         if not isinstance(self.edge_cache_ttl, Unset):
             edge_cache_ttl = self.edge_cache_ttl.value
 
+        price_class: str | Unset = UNSET
+        if not isinstance(self.price_class, Unset):
+            price_class = self.price_class.value
+
+        min_tls_version: str | Unset = UNSET
+        if not isinstance(self.min_tls_version, Unset):
+            min_tls_version = self.min_tls_version.value
+
         strip_tracking_params = self.strip_tracking_params
 
         field_dict: dict[str, Any] = {}
@@ -124,6 +142,10 @@ class SiteCdnSettingsUpdate:
             field_dict["browser_check"] = browser_check
         if edge_cache_ttl is not UNSET:
             field_dict["edge_cache_ttl"] = edge_cache_ttl
+        if price_class is not UNSET:
+            field_dict["price_class"] = price_class
+        if min_tls_version is not UNSET:
+            field_dict["min_tls_version"] = min_tls_version
         if strip_tracking_params is not UNSET:
             field_dict["strip_tracking_params"] = strip_tracking_params
 
@@ -173,6 +195,20 @@ class SiteCdnSettingsUpdate:
         else:
             edge_cache_ttl = SiteCdnSettingsUpdateEdgeCacheTtl(_edge_cache_ttl)
 
+        _price_class = d.pop("price_class", UNSET)
+        price_class: SiteCdnSettingsUpdatePriceClass | Unset
+        if isinstance(_price_class, Unset):
+            price_class = UNSET
+        else:
+            price_class = SiteCdnSettingsUpdatePriceClass(_price_class)
+
+        _min_tls_version = d.pop("min_tls_version", UNSET)
+        min_tls_version: SiteCdnSettingsUpdateMinTlsVersion | Unset
+        if isinstance(_min_tls_version, Unset):
+            min_tls_version = UNSET
+        else:
+            min_tls_version = SiteCdnSettingsUpdateMinTlsVersion(_min_tls_version)
+
         strip_tracking_params = d.pop("strip_tracking_params", UNSET)
 
         site_cdn_settings_update = cls(
@@ -189,6 +225,8 @@ class SiteCdnSettingsUpdate:
             hotlink_protection=hotlink_protection,
             browser_check=browser_check,
             edge_cache_ttl=edge_cache_ttl,
+            price_class=price_class,
+            min_tls_version=min_tls_version,
             strip_tracking_params=strip_tracking_params,
         )
 

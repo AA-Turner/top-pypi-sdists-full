@@ -42,12 +42,14 @@ from .literals import (
     SearchFilterTypeType,
     SearchListingsSortByType,
     SearchListingsSortOrderType,
+    SellerComplianceDocumentTypeType,
     SellerEngagementTypeType,
     SpecializationTypeType,
     TermTypeType,
     TrustCenterControlDomainType,
     TrustCenterDocumentAccessTypeType,
     TrustCenterProviderType,
+    VariablePaymentRequestApprovalStrategyType,
 )
 
 if sys.version_info >= (3, 12):
@@ -63,6 +65,7 @@ __all__ = (
     "AmazonMachineImageSecurityGroupTypeDef",
     "ApiFulfillmentOptionTypeDef",
     "AwsSupportedServiceTypeDef",
+    "AwsVpcSseConnectFulfillmentOptionTypeDef",
     "ByolPricingTermTypeDef",
     "CaseStudiesSummaryTypeDef",
     "CaseStudyResourceTypeDef",
@@ -75,10 +78,12 @@ __all__ = (
     "ContainerFulfillmentOptionTypeDef",
     "ContainerOperatingSystemTypeDef",
     "DataArtifactTypeDef",
+    "DataAsAServiceFulfillmentOptionTypeDef",
     "DataExchangeFulfillmentOptionTypeDef",
     "DimensionLabelTypeDef",
     "DocumentItemTypeDef",
     "Ec2ImageBuilderComponentFulfillmentOptionTypeDef",
+    "EcrPublicFulfillmentOptionTypeDef",
     "EksAddOnFulfillmentOptionTypeDef",
     "EksAddOnOperatingSystemTypeDef",
     "EngagementDatesTypeDef",
@@ -149,6 +154,7 @@ __all__ = (
     "ResponseMetadataTypeDef",
     "ReviewSourceSummaryTypeDef",
     "ReviewSummaryTypeDef",
+    "RtbModuleFulfillmentOptionTypeDef",
     "SaasCloudFormationDeploymentTemplateTypeDef",
     "SaasDeploymentTemplateTypeDef",
     "SaasFulfillmentOptionTypeDef",
@@ -165,6 +171,7 @@ __all__ = (
     "SearchListingsInputTypeDef",
     "SearchListingsOutputTypeDef",
     "SelectorTypeDef",
+    "SellerComplianceDocumentTypeDef",
     "SellerEngagementTypeDef",
     "SellerInformationTypeDef",
     "SpecializationCategoryTypeDef",
@@ -212,6 +219,13 @@ class AwsSupportedServiceTypeDef(TypedDict):
     supportedServiceType: str
     displayName: str
     description: str
+
+class AwsVpcSseConnectFulfillmentOptionTypeDef(TypedDict):
+    fulfillmentOptionId: str
+    fulfillmentOptionType: FulfillmentOptionTypeType
+    fulfillmentOptionDisplayName: str
+    usageInstructions: NotRequired[str]
+    fulfillmentUrl: NotRequired[str]
 
 ByolPricingTermTypeDef = TypedDict(
     "ByolPricingTermTypeDef",
@@ -274,6 +288,13 @@ class DataArtifactTypeDef(TypedDict):
     description: NotRequired[str]
     resourceArn: NotRequired[str]
 
+class DataAsAServiceFulfillmentOptionTypeDef(TypedDict):
+    fulfillmentOptionId: str
+    fulfillmentOptionType: FulfillmentOptionTypeType
+    fulfillmentOptionDisplayName: str
+    usageInstructions: NotRequired[str]
+    fulfillmentUrl: NotRequired[str]
+
 class DimensionLabelTypeDef(TypedDict):
     labelType: DimensionLabelTypeType
     labelValue: str
@@ -287,6 +308,13 @@ DocumentItemTypeDef = TypedDict(
         "version": NotRequired[str],
     },
 )
+
+class EcrPublicFulfillmentOptionTypeDef(TypedDict):
+    fulfillmentOptionId: str
+    fulfillmentOptionType: FulfillmentOptionTypeType
+    fulfillmentOptionDisplayName: str
+    usageInstructions: NotRequired[str]
+    fulfillmentUrl: NotRequired[str]
 
 class EksAddOnOperatingSystemTypeDef(TypedDict):
     operatingSystemFamilyName: str
@@ -303,6 +331,13 @@ class ProfessionalServicesFulfillmentOptionTypeDef(TypedDict):
     fulfillmentOptionId: str
     fulfillmentOptionType: FulfillmentOptionTypeType
     fulfillmentOptionDisplayName: str
+
+class RtbModuleFulfillmentOptionTypeDef(TypedDict):
+    fulfillmentOptionId: str
+    fulfillmentOptionType: FulfillmentOptionTypeType
+    fulfillmentOptionDisplayName: str
+    usageInstructions: NotRequired[str]
+    fulfillmentUrl: NotRequired[str]
 
 class GetListingInputTypeDef(TypedDict):
     listingId: str
@@ -352,6 +387,12 @@ class GetOfferInputTypeDef(TypedDict):
 class PurchaseOptionBadgeTypeDef(TypedDict):
     displayName: str
     badgeType: PurchaseOptionBadgeTypeType
+
+class SellerComplianceDocumentTypeDef(TypedDict):
+    contentType: ResourceContentTypeType
+    value: str
+    documentType: SellerComplianceDocumentTypeType
+    displayName: NotRequired[str]
 
 class GetOfferSetInputTypeDef(TypedDict):
     offerSetId: str
@@ -475,6 +516,7 @@ VariablePaymentTermTypeDef = TypedDict(
         "type": TermTypeType,
         "currencyCode": str,
         "maxTotalChargeAmount": str,
+        "paymentRequestApprovalStrategies": list[VariablePaymentRequestApprovalStrategyType],
     },
 )
 
@@ -949,8 +991,10 @@ class GetOfferOutputTypeDef(TypedDict):
     associatedEntities: list[OfferAssociatedEntityTypeDef]
     agreementProposalId: str
     replacementAgreementId: str
+    amendmentAgreementId: str
     pricingModel: PricingModelTypeDef
     badges: list[PurchaseOptionBadgeTypeDef]
+    sellerComplianceDocuments: dict[str, list[SellerComplianceDocumentTypeDef]]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetOfferSetOutputTypeDef(TypedDict):
@@ -1023,6 +1067,10 @@ class FulfillmentOptionTypeDef(TypedDict):
     saasFulfillmentOption: NotRequired[SaasFulfillmentOptionTypeDef]
     sageMakerAlgorithmFulfillmentOption: NotRequired[SageMakerAlgorithmFulfillmentOptionTypeDef]
     sageMakerModelFulfillmentOption: NotRequired[SageMakerModelFulfillmentOptionTypeDef]
+    rtbModuleFulfillmentOption: NotRequired[RtbModuleFulfillmentOptionTypeDef]
+    ecrPublicFulfillmentOption: NotRequired[EcrPublicFulfillmentOptionTypeDef]
+    dataAsAServiceFulfillmentOption: NotRequired[DataAsAServiceFulfillmentOptionTypeDef]
+    awsVpcSseConnectFulfillmentOption: NotRequired[AwsVpcSseConnectFulfillmentOptionTypeDef]
 
 class ListingAttributeResultsTypeDef(TypedDict):
     caseStudy: NotRequired[CaseStudyTypeDef]

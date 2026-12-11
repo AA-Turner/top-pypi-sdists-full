@@ -1,5 +1,5 @@
 from collections import deque
-from typing import TypeVar, Union
+from typing import Generic, TypeVar, Union
 
 import reactivex
 from reactivex import Observable, abc, from_future, typing
@@ -7,6 +7,72 @@ from reactivex.disposable import CompositeDisposable, SingleAssignmentDisposable
 from reactivex.internal import curry_flip, is_future, synchronized
 
 _T = TypeVar("_T")
+
+
+class _BoundedMerge(Generic[_T]):
+    """State for a merge limited to ``max_concurrent`` inner subscriptions."""
+
+    def __init__(
+        self,
+        source: Observable[Observable[_T]],
+        observer: abc.ObserverBase[_T],
+        max_concurrent: int,
+        scheduler: abc.SchedulerBase | None,
+    ) -> None:
+        self.source = source
+        self.observer = observer
+        self.max_concurrent = max_concurrent
+        self.scheduler = scheduler
+        self.active_count = 0
+        self.group = CompositeDisposable()
+        self.is_stopped = False
+        self.queue: list[Observable[_T]] = []
+        self.pending_subscriptions: deque[Observable[_T]] = deque()
+        self.is_subscribing = False
+
+    def subscribe(self, xs: Observable[_T]) -> None:
+        self.pending_subscriptions.append(xs)
+        if self.is_subscribing:
+            return
+
+        self.is_subscribing = True
+        try:
+            while self.pending_subscriptions and not self.group.is_disposed:
+                self.subscribe_inner(self.pending_subscriptions.popleft())
+        finally:
+            self.is_subscribing = False
+
+    def subscribe_inner(self, xs: Observable[_T]) -> None:
+        subscription = SingleAssignmentDisposable()
+        self.group.add(subscription)
+
+        @synchronized(self.source.lock)
+        def on_completed() -> None:
+            self.group.remove(subscription)
+            if self.queue:
+                self.subscribe(self.queue.pop(0))
+            else:
+                self.active_count -= 1
+                if self.is_stopped and self.active_count == 0:
+                    self.observer.on_completed()
+
+        on_next = synchronized(self.source.lock)(self.observer.on_next)
+        on_error = synchronized(self.source.lock)(self.observer.on_error)
+        subscription.disposable = xs.subscribe(
+            on_next, on_error, on_completed, scheduler=self.scheduler
+        )
+
+    def on_next(self, inner_source: Observable[_T]) -> None:
+        if self.active_count < self.max_concurrent:
+            self.active_count += 1
+            self.subscribe_inner(inner_source)
+        else:
+            self.queue.append(inner_source)
+
+    def on_completed(self) -> None:
+        self.is_stopped = True
+        if self.active_count == 0:
+            self.observer.on_completed()
 
 
 @curry_flip
@@ -35,74 +101,23 @@ def merge_(
     """
 
     if max_concurrent is None:
-        sources_ = tuple([source]) + sources
+        sources_ = (source, *sources)
         return reactivex.merge(*sources_)
 
     def subscribe(
         observer: abc.ObserverBase[_T],
         scheduler: abc.SchedulerBase | None = None,
-    ):
-        active_count = [0]
-        group = CompositeDisposable()
-        is_stopped = [False]
-        queue: list[Observable[_T]] = []
-
-        pending_subscriptions: deque[Observable[_T]] = deque()
-        is_subscribing = False
-
-        def subscribe(xs: Observable[_T]) -> None:
-            nonlocal is_subscribing
-            pending_subscriptions.append(xs)
-            if is_subscribing:
-                return
-
-            is_subscribing = True
-            try:
-                while pending_subscriptions and not group.is_disposed:
-                    subscribe_inner(pending_subscriptions.popleft())
-            finally:
-                is_subscribing = False
-
-        def subscribe_inner(xs: Observable[_T]):
-            subscription = SingleAssignmentDisposable()
-            group.add(subscription)
-
-            @synchronized(source.lock)
-            def on_completed():
-                group.remove(subscription)
-                if queue:
-                    s = queue.pop(0)
-                    subscribe(s)
-                else:
-                    active_count[0] -= 1
-                    if is_stopped[0] and active_count[0] == 0:
-                        observer.on_completed()
-
-            on_next = synchronized(source.lock)(observer.on_next)
-            on_error = synchronized(source.lock)(observer.on_error)
-            subscription.disposable = xs.subscribe(
-                on_next, on_error, on_completed, scheduler=scheduler
-            )
-
-        def on_next(inner_source: Observable[_T]) -> None:
-            assert max_concurrent
-            if active_count[0] < max_concurrent:
-                active_count[0] += 1
-                subscribe_inner(inner_source)
-            else:
-                queue.append(inner_source)
-
-        def on_completed():
-            is_stopped[0] = True
-            if active_count[0] == 0:
-                observer.on_completed()
-
-        group.add(
+    ) -> CompositeDisposable:
+        merge = _BoundedMerge(source, observer, max_concurrent, scheduler)
+        merge.group.add(
             source.subscribe(
-                on_next, observer.on_error, on_completed, scheduler=scheduler
+                merge.on_next,
+                observer.on_error,
+                merge.on_completed,
+                scheduler=scheduler,
             )
         )
-        return group
+        return merge.group
 
     return Observable(subscribe)
 
@@ -129,13 +144,15 @@ def merge_all_(
     def subscribe(
         observer: abc.ObserverBase[_T],
         scheduler: abc.SchedulerBase | None = None,
-    ):
+    ) -> CompositeDisposable:
         group = CompositeDisposable()
         is_stopped = [False]
         m = SingleAssignmentDisposable()
         group.add(m)
 
-        def on_next(inner_source: Union[Observable[_T], "typing.AnyFuture[_T]"]):
+        def on_next(
+            inner_source: Union[Observable[_T], "typing.AnyFuture[_T]"],
+        ) -> None:
             inner_subscription = SingleAssignmentDisposable()
             group.add(inner_subscription)
 
@@ -144,19 +161,18 @@ def merge_all_(
             )
 
             @synchronized(source.lock)
-            def on_completed():
+            def on_completed() -> None:
                 group.remove(inner_subscription)
                 if is_stopped[0] and len(group) == 1:
                     observer.on_completed()
 
             on_next: typing.OnNext[_T] = synchronized(source.lock)(observer.on_next)
             on_error = synchronized(source.lock)(observer.on_error)
-            subscription = inner_source.subscribe(
+            inner_subscription.disposable = inner_source.subscribe(
                 on_next, on_error, on_completed, scheduler=scheduler
             )
-            inner_subscription.disposable = subscription
 
-        def on_completed():
+        def on_completed() -> None:
             is_stopped[0] = True
             if len(group) == 1:
                 observer.on_completed()

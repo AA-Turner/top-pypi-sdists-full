@@ -7,6 +7,7 @@ through here. The wire contract is frozen:
     Authorization: Bearer <api_key>
     Content-Type: application/json
     Accept: application/json
+    User-Agent: getanyapi-py/<version> (unless the caller's http_client sets one)
     Idempotency-Key: <per-call key> (unless the client kill switch is off)
     body = json(input)
     query params (only when set): fields (comma-joined), max_items, summary=true
@@ -115,8 +116,24 @@ def _query_params(options: RequestOptions | None) -> dict[str, str]:
     return params
 
 
+def user_agent(client: httpx.Client | httpx.AsyncClient) -> str:
+    """The User-Agent every request carries.
+
+    A User-Agent the caller set on their own ``http_client`` wins; httpx's own
+    default does not count as one. Otherwise the SDK names itself with the
+    package version that the release bump writes.
+    """
+    caller: str | None = client.headers.get("user-agent")
+    if caller is not None and caller != f"python-httpx/{httpx.__version__}":
+        return caller
+    from getanyapi import __version__
+
+    return f"getanyapi-py/{__version__}"
+
+
 def build_request(
     *,
+    user_agent: str,
     base_url: str,
     slug: str,
     input: dict[str, Any],
@@ -135,6 +152,7 @@ def build_request(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "Accept": "application/json",
+        "User-Agent": user_agent,
     }
     if idempotency == "auto":
         key = (

@@ -8,6 +8,8 @@
 ws_manager/org_id,ws_id:
     - ws_member/org_id,ws_id
     - flow_viewer/org_id,ws_id,*
+    # View on all connections, checked only with the connection-folders flag on
+    - folder_connection_viewer/org_id,ws_id,*
     - r+w:workspace_user_management/org_id,ws_id
     - r+w:workspace_api_keys/org_id,ws_id
     - r+w:workspace_wizard/org_id,ws_id,{env=*}
@@ -30,8 +32,9 @@ flow_execute_live/org_id,ws_id,flow_folder_id:
 flow_editor/org_id,ws_id,flow_folder_id:
     - flow_viewer/org_id,ws_id,flow_folder_id
     - flow_execute_sandbox/org_id,ws_id,flow_folder_id
-    # the Add Node pane lists connections; workspace-wide, as connections have no folder
-    - connection_viewer/org_id,ws_id
+    # workspace-wide read for the Add Node pane; connections in its own folder only
+    - r:workspace_connection/org_id,ws_id
+    - folder_connection_viewer/org_id,ws_id,flow_folder_id
     # attaching a flow lists the Triggers; workspace-wide, as Triggers have no folder
     - trigger_viewer/org_id,ws_id
     # test runs land in sandbox decision history; workspace-wide, as decision history has no folder
@@ -78,13 +81,18 @@ copilot_user/org_id,ws_id:
 # P141c connect roles, carved verbatim from the ws_* roles (capability-neutral)
 connection_viewer/org_id,ws_id:
     - r:workspace_connection/org_id,ws_id
+    - folder_connection_viewer/org_id,ws_id,*
 connection_user_sandbox/org_id,ws_id:
     - w:workspace_connection_execution/org_id,ws_id,{env=sandbox}
+    - folder_connection_user_sandbox/org_id,ws_id,*
 connection_user_live/org_id,ws_id:
     - w:workspace_connection_execution/org_id,ws_id,{env=live}
+    - folder_connection_user_live/org_id,ws_id,*
 connection_user/org_id,ws_id:
     # no env arg on connection resources yet, so no sandbox/live split
     - r+w:workspace_connection_resource/org_id,ws_id
+    - folder_connection_user_sandbox/org_id,ws_id,*
+    - folder_connection_user_live/org_id,ws_id,*
 connection_editor/org_id,ws_id:
     - connection_viewer/org_id,ws_id
     - connection_user_sandbox/org_id,ws_id
@@ -92,9 +100,24 @@ connection_editor/org_id,ws_id:
     - r+d:workspace_connection_resource/org_id,ws_id
     - r+w+d:workspace_connection_tenant/org_id,ws_id
     - w:workspace_connection_secret/org_id,ws_id
+    - folder_connection_editor/org_id,ws_id,*
 integration_builder/org_id,ws_id:
     - connection_editor/org_id,ws_id
     - w:workspace_integration_builder/org_id,ws_id
+
+# Per-folder connection roles: folder_connection only, never workspace_connection*
+folder_connection_viewer/org_id,ws_id,flow_folder_id:
+    - r:folder_connection/org_id,ws_id,flow_folder_id,{env=*}
+folder_connection_user_sandbox/org_id,ws_id,flow_folder_id:
+    - execute:folder_connection/org_id,ws_id,flow_folder_id,{env=sandbox}
+folder_connection_user_live/org_id,ws_id,flow_folder_id:
+    - execute:folder_connection/org_id,ws_id,flow_folder_id,{env=live}
+folder_connection_editor/org_id,ws_id,flow_folder_id:
+    # connection_editor on one folder: edits both envs, no Use (Live)
+    - folder_connection_viewer/org_id,ws_id,flow_folder_id
+    - folder_connection_user_sandbox/org_id,ws_id,flow_folder_id
+    - w+d+credentials:folder_connection/org_id,ws_id,flow_folder_id,{env=sandbox}
+    - w+d+credentials:folder_connection/org_id,ws_id,flow_folder_id,{env=live}
 
 # Triggers in workspace settings; attaching a flow to one is a right on the flow
 trigger_viewer/org_id,ws_id:

@@ -5,7 +5,7 @@
 kernel runs it over a picture.
 
 OCIO writes the shader as HLSL, which Slang compiles. Two declarations change shape on the way
-in, and none of OCIO's colour maths does:
+in, and none of OCIO's color maths does:
 
 - each texture OCIO pairs with a sampler (`Texture2D t; SamplerState tSampler;`, read as
   `t.Sample(tSampler, uv)`) becomes one combined sampler (`Sampler2D t;`, read as
@@ -34,7 +34,39 @@ import numpy
 
 from . import log
 from .color_info import ColorInfo
+from .color_config import the_color_space_a_view_writes
 from .image_frame import TextureToWrite
+
+__all__ = [
+    "FULL_SCREEN_TRIANGLE_SLANG",
+    "FUNCTION_NAME",
+    "MOST_LIVE_VALUE_BYTES",
+    "MOST_STACKED_ROWS",
+    "OCIO",
+    "PICTURE_BINDING",
+    "RESOURCE_PREFIX",
+    "STACKED_SLICES_BINDING",
+    "STRENGTH_LIVE_VALUE",
+    "TABLE_FORMAT",
+    "TABLE_USAGE",
+    "VOLUME_USAGE",
+    "LiveValue",
+    "OcioGpuTransform",
+    "OcioShader",
+    "OcioShaderRefused",
+    "RequestedOcioTransform",
+    "TransformsDrawnFromTheFrame",
+    "as_table_texels",
+    "display_color",
+    "display_view_transform",
+    "from_the_recorded_code_values",
+    "is_a_cameras_log_space",
+    "is_display_color",
+    "pack_live_values",
+    "rgba_rows",
+    "shader_description",
+    "shader_of",
+]
 
 #: OpenColorIO, a compiled module with no type information, so typed as `Any`.
 OCIO: Any = importlib.import_module("PyOpenColorIO")
@@ -144,9 +176,9 @@ def _push_constant_layout(uniforms: "Sequence[tuple[str, str]]") -> "tuple[list[
 def shader_of(shader_text: str, with_strength: bool = False, premultiplied: bool = False) -> OcioShader:
     """The kernel's fragment source for OCIO's HLSL `shader_text`, made with function name
     `FUNCTION_NAME`. `with_strength` adds the live value `STRENGTH_LIVE_VALUE`, which mixes the
-    picture as it came with the picture transformed. `premultiplied`, for a picture whose colour
-    is premultiplied by its alpha: the colour is divided by the alpha before the transform and
-    multiplied by it after, so an edge is transformed as the colour it is of. Raises `OcioShaderRefused` for a live value that is an array, which only a
+    picture as it came with the picture transformed. `premultiplied`, for a picture whose color
+    is premultiplied by its alpha: the color is divided by the alpha before the transform and
+    multiplied by it after, so an edge is transformed as the color it is of. Raises `OcioShaderRefused` for a live value that is an array, which only a
     dynamic curve has: make the curve non-dynamic, and its values are written into the shader."""
     tables: "list[str]" = []
     volumes: "list[str]" = []
@@ -348,7 +380,7 @@ class OcioGpuTransform:
 class RequestedOcioTransform:
     """OCIO `transform` in `config` as a kernel that draws a picture into a target of
     `output_format`, asked for from a node's frame, as when the transform depends on what a frame
-    brings, such as the colour space a picture names: its kernel is built off the frame, and it is
+    brings, such as the color space a picture names: its kernel is built off the frame, and it is
     `ready` once that kernel is built and its lookup tables are uploaded."""
 
     def __init__(
@@ -504,10 +536,72 @@ def _upload_volume(gpu: Any, volume_slice_copy_kernel: Any, texture: Any) -> Any
     return volume
 
 
+def display_view_transform(config: Any, space: str, display: str, view: str) -> Any:
+    """OCIO's transform from `space` to `display` through `view` in `config`. Raises
+    `ValueError` naming what the config holds where it holds no such color space, display or
+    view."""
+    if config.getColorSpace(space) is None:
+        raise ValueError(f"the picture is in {space!r}, a color space the config does not hold")
+    displays = list(config.getDisplays())
+    if display not in displays:
+        raise ValueError(f"the config has no display {display!r}; it has {', '.join(displays)}")
+    views = list(config.getViews(display))
+    if view not in views:
+        raise ValueError(f"the display {display!r} has no view {view!r}; it has {', '.join(views)}")
+    return OCIO.DisplayViewTransform(src=space, display=display, view=view)
+
+
+def display_color(config: Any, display: str, view: str) -> ColorInfo:
+    """The color of the picture `view` on `display` writes: the display's color space by name,
+    and for an sRGB display, its H.273 axes."""
+    space = the_color_space_a_view_writes(config, display, view)
+    if space == "sRGB - Display":
+        return ColorInfo(primaries="bt709", transfer="srgb", range="full", space=space)
+    return ColorInfo(range="full", space=space or None)
+
+
+def is_display_color(config: Any, space: str) -> bool:
+    """Whether `space` is one of `config`'s display color spaces: a picture already in the
+    color a screen shows."""
+    described = config.getColorSpace(space)
+    return described is not None and described.getReferenceSpaceType() == OCIO.REFERENCE_SPACE_DISPLAY
+
+
+def from_the_recorded_code_values(config: Any, space: str, color: Any, transform: Any) -> Any:
+    """`transform`, reading a picture in `space` whose color is `color`, first taking it back to
+    the code values its camera recorded where `space` is a camera's log space in `config` and the
+    picture was decoded from video levels (its range `limited`).
+
+    A camera's log curve, such as S-Log3, is defined on the 10-bit code values the camera
+    recorded, over 1023. A decoder stretches video levels to full range, each value then being
+    `(code - 64) / 876`, so this takes it back exactly as `(64 + 876 * value) / 1023`, whatever
+    depth the picture was decoded at. A camera's log space is a log space in one of the config's
+    `Input/` families; ACEScct, ADX and DaVinci Intermediate are written by software, which maps
+    their whole curve to video levels, so a decoder's full-range value already is theirs."""
+    if getattr(color, "range", None) != "limited":
+        return transform
+    described = config.getColorSpace(space)
+    if described is None or not is_a_cameras_log_space(described):
+        return transform
+    to_the_recorded_code_values = OCIO.MatrixTransform()
+    to_the_recorded_code_values.setMatrix([876 / 1023, 0, 0, 0, 0, 876 / 1023, 0, 0, 0, 0, 876 / 1023, 0, 0, 0, 0, 1])
+    to_the_recorded_code_values.setOffset([64 / 1023, 64 / 1023, 64 / 1023, 0])
+    return OCIO.GroupTransform([to_the_recorded_code_values, transform])
+
+
+def is_a_cameras_log_space(described: Any) -> bool:
+    """Whether the OCIO color space `described` is a log curve a camera records, such as S-Log3."""
+    return (
+        described.getEncoding() == "log"
+        and described.getFamily().startswith("Input/")
+        and "Intermediate" not in described.getName()
+    )
+
+
 class TransformsDrawnFromTheFrame:
     """The OCIO transforms a node draws each frame with when what it draws depends on the frame,
-    such as the colour space a picture names: each asked for from the frame the first time it is
-    wanted and kept, with the colour space it hands on, the last `most_kept` asked for, so
+    such as the color space a picture names: each asked for from the frame the first time it is
+    wanted and kept, with the color space it hands on, the last `most_kept` asked for, so
     switching back builds nothing again; one OCIO or the module refuses is remembered, so it is
     not built again each frame; and whether the node hands anything on, said once each time that
     changes. Every picture is read as premultiplied by its alpha."""
@@ -516,14 +610,17 @@ class TransformsDrawnFromTheFrame:
         self._node_title = node_title
         self._output_format = output_format
         self._label = label
+        #: What its draws' GPU time is reported as: its kernels' label in words, such as
+        #: `output transform`.
+        self.timing = label.replace("-", " ")
         self._most_kept = most_kept
-        # Each transform and the colour space it hands on, by what it is for, the last asked for
+        # Each transform and the color space it hands on, by what it is for, the last asked for
         # last.
         self._kept: "dict[Any, tuple[RequestedOcioTransform, str]]" = {}
         # The last transform refused, by what it was for, and why.
         self._refused: "tuple[Any, str] | None" = None
         self._not_ready: "str | None" = None
-        # Colour spaces of the config the runtime has no name for, warned about once each.
+        # Color spaces of the config the runtime has no name for, warned about once each.
         self._unnamed: "set[str]" = set()
 
     def report_why_nothing_is_handed_on(self, frame_ctx: Any, why: "str | None") -> None:
@@ -544,7 +641,7 @@ class TransformsDrawnFromTheFrame:
         transform_of: "Callable[[], tuple[Any, str]]",
         waiting_for: str,
     ) -> "tuple[RequestedOcioTransform, str] | None":
-        """The transform `key` stands for, and the colour space it hands on, once it is ready to
+        """The transform `key` stands for, and the color space it hands on, once it is ready to
         draw: OCIO's transform and that name as `transform_of()` gives them in `config`, asked for
         the first time `key` is. `None` meanwhile, saying `waiting_for`, or where `transform_of`
         raises `ValueError` or OCIO refuses the transform, saying why."""
@@ -583,6 +680,40 @@ class TransformsDrawnFromTheFrame:
         self.report_why_nothing_is_handed_on(frame_ctx, None)
         return kept
 
+    def draw_through_the_display_view(
+        self,
+        frame_ctx: Any,
+        frame: Any,
+        space: str,
+        display_view: "tuple[str, str]",
+        followed_config: "tuple[Any, Any]",
+        output_ring: Any,
+        output: Any,
+    ) -> None:
+        """Draw `frame`, read as in `space`, to the display through the view `display_view`
+        names, `(display, view)`, in the followed config `(known_by, config)`, into the next
+        texture of `output_ring`, and write it to `output` in the display's color once its
+        transform is ready: what Output transform hands on."""
+        display, view = display_view
+        config_known_by, config = followed_config
+        ready = self.ready_transform(
+            frame_ctx,
+            (config_known_by, getattr(frame.color, "range", None), space, display, view),
+            config,
+            lambda: (
+                from_the_recorded_code_values(
+                    config, space, frame.color, display_view_transform(config, space, display, view)
+                ),
+                "",
+            ),
+            f"its transform to {display} through {view} is still being built",
+        )
+        if ready is None:
+            return
+        target = output_ring.next_texture_for_this_frame(frame_ctx.gpu_limited_access, frame.width, frame.height)
+        self.draw(frame_ctx, ready[0], frame, target, self.timing)
+        self.hand_on(output, target, display_color(config, display, view), frame.timestamp_ns)
+
     def draw(self, frame_ctx: Any, transform: RequestedOcioTransform, frame: Any, target: Any, timing: str) -> None:
         """Draw `frame` through `transform` into `target`, reporting the GPU's time as `timing`."""
         gpu = frame_ctx.gpu_limited_access
@@ -592,17 +723,17 @@ class TransformsDrawnFromTheFrame:
         if gpu_times is not None:
             frame_ctx.report_timing(timing, sum(gpu_times))
 
-    def hand_on(self, output: Any, picture: Any, colour: Any, timestamp_ns: int) -> None:
-        """Write `picture` to `output` in `colour`. Where `colour` names a colour space of the
+    def hand_on(self, output: Any, picture: Any, color: Any, timestamp_ns: int) -> None:
+        """Write `picture` to `output` in `color`. Where `color` names a color space of the
         project's own config the runtime has no name for, the picture is handed on naming none,
         and that is warned about once for each such space."""
         try:
-            output.write(TextureToWrite.of_texture(picture, colour), timestamp_ns=timestamp_ns)
+            output.write(TextureToWrite.of_texture(picture, color), timestamp_ns=timestamp_ns)
         except ValueError:
-            if colour.space not in self._unnamed:
-                self._unnamed.add(colour.space)
+            if color.space not in self._unnamed:
+                self._unnamed.add(color.space)
                 log.warning(
-                    f"{self._node_title} hands its picture on naming no colour space: "
-                    f"the runtime cannot name {colour.space!r}"
+                    f"{self._node_title} hands its picture on naming no color space: "
+                    f"the runtime cannot name {color.space!r}"
                 )
             output.write(TextureToWrite.of_texture(picture, ColorInfo()), timestamp_ns=timestamp_ns)

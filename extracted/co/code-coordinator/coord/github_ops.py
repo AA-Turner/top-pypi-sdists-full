@@ -936,19 +936,42 @@ def get_sub_issues(repo: str, issue_number: int) -> list[dict]:
 
 
 def get_issue_parent(repo: str, issue_number: int) -> dict | None:
-    """The parent of *issue_number*, or ``None`` when it has none.
+    """*issue_number*'s parent, or ``None`` when it has none.
 
-    Reads the ``parent`` field GitHub already includes on ``GET
-    /issues/{n}`` (confirmed live while filing #1195 — no preview header
-    needed). ``None`` covers both "field absent" and the documented
-    ``parent: null`` shape.
+    Reads a direct GraphQL ``issue(number) { parent { number } }`` query
+    — the same shape #1195 used to confirm a link by hand — rather than
+    REST's ``GET /issues/{n}``. #4378: that REST response never actually
+    carries a ``parent`` field (confirmed live against a real sub-issue:
+    it has ``parent_issue_url``/``sub_issues_summary`` instead), so an
+    earlier REST-based version of this function always read back
+    ``None``, making every caller that checks "is this already linked"
+    blind. GraphQL is the one source that resolves correctly; every
+    caller — including :class:`coord.board_doctor_followthrough.
+    GitHubFollowThroughWriter.add_child`'s pre-write check, its
+    post-``add_sub_issue`` read-back loop, and its 422 ("duplicate
+    sub-issue") recovery — now reads through this single function.
+    Returns ``None`` on any failure (bad *repo*, a ``gh`` error, an
+    unresolvable issue, or no parent).
     """
-    raw = _gh("api", f"repos/{repo}/issues/{issue_number}", "--jq", ".parent",
-        caller="github_ops.get_issue_parent")
-    stripped = raw.strip()
-    if not stripped or stripped == "null":
+    try:
+        owner, name = repo.split("/", 1)
+    except ValueError:
         return None
-    return _json_loads_or(stripped, default=None)
+    query = (
+        f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{\n"
+        f"  issue(number: {issue_number}) {{ parent {{ number }} }}\n"
+        f"}} }}"
+    )
+    try:
+        data = _gh_json("api", "graphql", "-f", f"query={query}", default={},
+            caller="github_ops.get_issue_parent")
+    except RuntimeError:
+        return None
+    data_field = data.get("data") if isinstance(data, dict) else None
+    repo_data = data_field.get("repository") if isinstance(data_field, dict) else None
+    issue_data = repo_data.get("issue") if isinstance(repo_data, dict) else None
+    parent = issue_data.get("parent") if isinstance(issue_data, dict) else None
+    return parent if isinstance(parent, dict) else None
 
 
 def _resolve_issue_id(repo: str, issue_number: int) -> int:

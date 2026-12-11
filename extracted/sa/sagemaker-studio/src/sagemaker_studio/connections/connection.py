@@ -11,6 +11,7 @@ from botocore.client import BaseClient
 from botocore.exceptions import ClientError
 
 from sagemaker_studio import local_kernel
+from sagemaker_studio._user_agent import tag_client
 from sagemaker_studio.connections.providers import ConnectionProvider
 from sagemaker_studio.connections.providers.app_api import athena_workgroup
 from sagemaker_studio.connections.providers.datazone import DataZoneConnectionProvider
@@ -819,7 +820,9 @@ class Connection:
                 botocore_session=botocore_session,
                 region_name=region_name,
             )
-            return session.client(service_name, endpoint_url=override_endpoint_url)  # type: ignore
+            return tag_client(
+                session.client(service_name, endpoint_url=override_endpoint_url)  # type: ignore
+            )
 
         if connection_credentials is not None:
             # A session token is optional: DataZone-vended credentials always carry one, but a
@@ -829,7 +832,7 @@ class Connection:
                 for key in ["access_key_id", "secret_access_key"]
             ):
                 raise RuntimeError("Unable to find credentials for default IAM connection")
-            return boto3.client(  # type: ignore
+            client = boto3.client(  # type: ignore
                 service_name=service_name,
                 region_name=region_name,
                 endpoint_url=override_endpoint_url,
@@ -837,6 +840,7 @@ class Connection:
                 aws_secret_access_key=connection_credentials.secret_access_key,
                 aws_session_token=connection_credentials.session_token,
             )
+            return tag_client(client)
         raise RuntimeError(f"Encountered an error getting AWS client for {service_name}.")
 
     def _local_kernel_client(
@@ -867,8 +871,10 @@ class Connection:
         botocore_session = botocore.session.get_session()
         botocore_session._credentials = credentials  # type: ignore[attr-defined]
         session = boto3.Session(botocore_session=botocore_session, region_name=region_name)
-        return session.client(  # type: ignore
-            service_name, endpoint_url=project_override_config.get("endpoint_url")
+        return tag_client(
+            session.client(  # type: ignore
+                service_name, endpoint_url=project_override_config.get("endpoint_url")
+            )
         )
 
     def _catalog_builder(self, get_catalog_response) -> Catalog:

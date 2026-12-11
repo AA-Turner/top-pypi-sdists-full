@@ -1,6 +1,6 @@
 """Bounding-box-aware safe crop transforms."""
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, cast
 
 from numpy.typing import NDArray
 
@@ -15,9 +15,11 @@ from ._transforms_shared import (
     CV2_INTER_NEAREST,
     AfterValidator,
     BaseTransformInitSchema,
+    BorderModeType,
     Field,
     FullInterpolationType,
     check_range_bounds,
+    cv2,
     denormalize_bboxes,
     fcrops,
     fgeometric,
@@ -28,7 +30,7 @@ from ._transforms_shared import (
 )
 from .base import (
     BaseCrop,
-    CropSizeError,
+    BaseCropAndPad,
 )
 
 # Normalized overshoot that float32 coordinates can add to a box edge lying on a whole pixel. It stays below the
@@ -39,6 +41,13 @@ _EDGE_TOLERANCE = 5e-7
 def _whole_pixel_ceil(value: float, size: int) -> int:
     """Round a pixel coordinate up to a whole pixel, ignoring float32 noise above a whole pixel."""
     return math.ceil(value - _EDGE_TOLERANCE * size)
+
+
+def _overlapping_origins(low: float, high: float, crop_size: int, size: int) -> tuple[int, int]:
+    """Return the first and last whole-pixel crop origins that share at least one pixel with `[low, high)`."""
+    first = math.floor(low + _EDGE_TOLERANCE * size) - crop_size + 1
+    last = _whole_pixel_ceil(high, size) - 1
+    return min(max(first, 0), size - crop_size), min(max(last, 0), size - crop_size)
 
 
 def _extents_to_contain(bboxes: np.ndarray, shape: tuple[int, int], params: dict[str, Any]) -> np.ndarray:
@@ -99,8 +108,6 @@ class BBoxSafeRandomCrop(BaseCrop):
 
     Supported bboxes:
         hbb, obb
-    Raises:
-        CropSizeError: If requested crop size exceeds image dimensions
 
     Examples:
         >>> import numpy as np
@@ -173,10 +180,10 @@ class BBoxSafeRandomCrop(BaseCrop):
     def _get_coords_no_bbox(self, image_shape: tuple[int, int], sampling: SamplingContext) -> tuple[int, int, int, int]:
         image_height, image_width = image_shape
 
-        erosive_h = int(image_height * (1.0 - self.erosion_rate))
+        erosive_h = max(1, int(image_height * (1.0 - self.erosion_rate)))
         crop_height = image_height if erosive_h >= image_height else sampling.py_random.randint(erosive_h, image_height)
 
-        crop_width = int(crop_height * image_width / image_height)
+        crop_width = max(1, int(crop_height * image_width / image_height))
 
         h_start = sampling.py_random.random()
         w_start = sampling.py_random.random()
@@ -227,8 +234,8 @@ class BBoxSafeRandomCrop(BaseCrop):
 
 
 class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
-    """Random crop keeping every bbox inside, then resize to (height, width). erosion_rate sets
-    minimum crop size. Use when no object can be cut off.
+    """Random crop keeping every bbox inside, then resize to (height, width). A positive
+    erosion_rate lets the crop cut into the union of the boxes.
 
     This transform first attempts to crop a random portion of the input image while ensuring that all bounding boxes
     remain within the cropped area. It then resizes the crop to the specified size. This is particularly useful for
@@ -237,14 +244,16 @@ class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
     Args:
         height (int): Height of the output image after resizing.
         width (int): Width of the output image after resizing.
-        erosion_rate (float): A value between 0.0 and 1.0 that determines the minimum allowable size of the crop
-            as a fraction of the original image size. For example, an erosion_rate of 0.2 means the crop will be
-            at least 80% of the original image height and width. Default: 0.0 (no minimum size).
+        erosion_rate (float): Value in [0.0, 1.0]: the fraction by which the union of the boxes may be shrunk
+            before the crop is drawn around it. 0.0 keeps every box whole; larger values let boxes at the edge of
+            the union be cut. A single box is its own union and is shrunk the same way. Without boxes (and at 1.0)
+            the crop height is drawn from [(1 - erosion_rate) * image_height, image_height], at least 1 pixel.
+            Default: 0.0.
         interpolation (OpenCV flag): Flag that is used to specify the interpolation algorithm. Should be one of:
-            cv2.INTER_NEAREST, cv2.INTER_LINEAR, cv2.INTER_CUBIC, cv2.AREA, cv2.INTER_LANCZOS4.
+            cv2.INTER_NEAREST, cv2.INTER_LINEAR, cv2.INTER_CUBIC, cv2.INTER_AREA, cv2.INTER_LANCZOS4.
             Default: cv2.INTER_LINEAR.
         mask_interpolation (OpenCV flag): Flag that is used to specify the interpolation algorithm for mask.
-            Should be one of: cv2.INTER_NEAREST, cv2.INTER_LINEAR, cv2.INTER_CUBIC, cv2.AREA, cv2.INTER_LANCZOS4.
+            Should be one of: cv2.INTER_NEAREST, cv2.INTER_LINEAR, cv2.INTER_CUBIC, cv2.INTER_AREA, cv2.INTER_LANCZOS4.
             Default: cv2.INTER_NEAREST.
         p (float): Probability of applying the transform. Default: 1.0.
 
@@ -259,21 +268,17 @@ class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
     Supported bboxes:
         hbb, obb
     Note:
-        - This transform ensures that all bounding boxes in the original image are fully contained within the
-          cropped area. If it's not possible to find such a crop (e.g., when bounding boxes are too spread out),
-          it will default to cropping the entire image.
+        - With erosion_rate=0.0 every bounding box is fully contained in the cropped area.
         - After cropping, the result is resized to the specified (height, width) size.
         - Bounding box coordinates are adjusted to match the new image size.
         - Keypoints are moved along with the crop and scaled to the new image size.
         - If there are no bounding boxes in the image, it will fall back to a random crop.
 
     Mathematical Details:
-        1. A crop region is selected that includes all bounding boxes.
-        2. The crop size is determined by the erosion_rate:
-           min_crop_size = (1 - erosion_rate) * original_size
-        3. If the selected crop is smaller than min_crop_size, it's expanded to meet this requirement.
-        4. The crop is then resized to the specified (height, width) size.
-        5. Bounding box coordinates are transformed to match the new image size:
+        1. The union of all boxes is shrunk to (1 - erosion_rate) of its width and height, around its center.
+        2. A random crop that contains the shrunk union is selected.
+        3. The crop is resized to the specified (height, width) size.
+        4. Bounding box coordinates are transformed to match the new image size:
            new_coord = (old_coord - crop_start) * (new_size / crop_size)
 
     Examples:
@@ -305,10 +310,10 @@ class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
         >>> transform_basic = A.Compose([
         ...     A.RandomSizedBBoxSafeCrop(height=224, width=224, p=1.0),
         ... ], bbox_params=A.BboxParams(
-        ...     format='pascal_voc',
+        ...     coord_format='pascal_voc',
         ...     label_fields=['bbox_labels']
         ... ), keypoint_params=A.KeypointParams(
-        ...     format='xy',
+        ...     coord_format='xy',
         ...     label_fields=['keypoint_labels']
         ... ))
         >>>
@@ -330,22 +335,22 @@ class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
         >>> transformed_keypoints = result_basic['keypoints']  # Keypoints adjusted to new coordinates
         >>> transformed_keypoint_labels = result_basic['keypoint_labels']  # Original labels preserved
         >>>
-        >>> # Example 2: With erosion_rate for more flexibility in crop placement
+        >>> # Example 2: With erosion_rate, so the crop may cut into the union of the boxes
         >>> transform_erosion = A.Compose([
         ...     A.RandomSizedBBoxSafeCrop(
         ...         height=256,
         ...         width=256,
-        ...         erosion_rate=0.2,  # Allows 20% flexibility in crop placement
+        ...         erosion_rate=0.2,  # The union of the boxes may be shrunk by 20%
         ...         interpolation=cv2.INTER_CUBIC,  # Higher quality interpolation
         ...         mask_interpolation=cv2.INTER_NEAREST,  # Preserve mask edges
         ...         p=1.0
         ...     ),
         ... ], bbox_params=A.BboxParams(
-        ...     format='pascal_voc',
+        ...     coord_format='pascal_voc',
         ...     label_fields=['bbox_labels'],
         ...     min_visibility=0.3  # Only keep bboxes with at least 30% visibility
         ... ), keypoint_params=A.KeypointParams(
-        ...     format='xy',
+        ...     coord_format='xy',
         ...     label_fields=['keypoint_labels'],
         ...     remove_invisible=True  # Remove keypoints outside the crop
         ... ))
@@ -360,8 +365,7 @@ class RandomSizedBBoxSafeCrop(BBoxSafeRandomCrop):
         ...     keypoint_labels=keypoint_labels
         ... )
         >>>
-        >>> # With erosion_rate=0.2, the crop has more flexibility in placement
-        >>> # while still ensuring all bounding boxes are included
+        >>> # With erosion_rate=0.2 the outer boxes may be partly cut off
 
     """
 
@@ -642,7 +646,7 @@ class BBoxSubsetSafeRandomCrop(BBoxSafeRandomCrop):
         )
 
 
-class AtLeastOneBBoxRandomCrop(BaseCrop):
+class AtLeastOneBBoxRandomCrop(BaseCropAndPad):
     """Random crop of fixed size that contains at least one bbox. erosion_factor controls
     overlap with reference box. Use when some object loss is acceptable.
 
@@ -685,9 +689,6 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
 
     Supported bboxes:
         hbb, obb
-    Raises:
-        CropSizeError: If requested crop size exceeds image dimensions
-
     Examples:
         >>> import numpy as np
         >>> import albumentations as A
@@ -763,7 +764,7 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
         ... ], bbox_params=A.BboxParams(coord_format='pascal_voc', label_fields=['bbox_labels']))
 
     Note:
-        - Uses fixed crop dimensions (height and width)
+        - Uses fixed crop dimensions (height and width); smaller images are first padded to them with zeros, centered
         - Bounding boxes that end up partially outside the crop will be adjusted
         - Bounding boxes that end up completely outside the crop will be removed
         - If no bounding boxes are provided, acts as a regular random crop
@@ -772,7 +773,7 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
 
     _targets = ALL_GEOMETRIC_TARGETS
 
-    class InitSchema(BaseTransformInitSchema):
+    class InitSchema(BaseTransformInitSchema):  # pyrefly: ignore[bad-override]
         height: Annotated[int, Field(ge=1)]
         width: Annotated[int, Field(ge=1)]
         erosion_factor: Annotated[float, Field(ge=0.0, le=1.0)]
@@ -784,7 +785,14 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
         erosion_factor: float = 0.0,
         p: float = 1.0,
     ):
-        super().__init__(p=p)
+        super().__init__(
+            pad_if_needed=False,
+            border_mode=cast("BorderModeType", cv2.BORDER_CONSTANT),
+            fill=0,
+            fill_mask=0,
+            pad_position="center",
+            p=p,
+        )
         self.height = height
         self.width = width
         self.erosion_factor = erosion_factor
@@ -799,19 +807,20 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
         image_height, image_width = targets.require_aligned_spatial_shape(2)
         bboxes = data.get("bboxes", [])
 
-        if self.height > image_height or self.width > image_width:
-            raise CropSizeError(
-                f"Crop size (height, width) exceeds image dimensions (height, width):"
-                f" {(self.height, self.width)} vs {image_height, image_width}",
-            )
+        pad_params = self._get_pad_params((image_height, image_width), (self.height, self.width), sampling)
+        pad_left, pad_top = (pad_params["pad_left"], pad_params["pad_top"]) if pad_params else (0, 0)
+        source_shape = (image_height, image_width)
+        if pad_params:
+            image_height += pad_top + pad_params["pad_bottom"]
+            image_width += pad_left + pad_params["pad_right"]
 
         if len(bboxes) > 0:
             # Pick a bbox amongst all possible as our reference bbox.
             idx = sampling.random_generator.integers(0, len(bboxes))
-            extents = _extents_to_contain(bboxes[idx : idx + 1], (image_height, image_width), params)
-            reference_bbox = denormalize_bboxes(extents, shape=(image_height, image_width))[0]
+            extents = _extents_to_contain(bboxes[idx : idx + 1], source_shape, params)
+            reference_bbox = denormalize_bboxes(extents, shape=source_shape)[0]
 
-            bbox_x1, bbox_y1, bbox_x2, bbox_y2 = reference_bbox[:4]
+            bbox_x1, bbox_y1, bbox_x2, bbox_y2 = reference_bbox[:4] + np.array([pad_left, pad_top, pad_left, pad_top])
 
             # Compute valid crop bounds:
             # erosion_factor = 0.0: crop must fully contain the bbox
@@ -846,27 +855,8 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
                 )
             else:
                 # Maximum erosion case: crop can be anywhere that intersects the bbox
-                min_crop_x = np.clip(
-                    a=bbox_x1 - self.width,  # leftmost position that still intersects
-                    a_min=0.0,
-                    a_max=image_width - self.width,
-                )
-                max_crop_x = np.clip(
-                    a=bbox_x2,  # rightmost position that still intersects
-                    a_min=0.0,
-                    a_max=image_width - self.width,
-                )
-
-                min_crop_y = np.clip(
-                    a=bbox_y1 - self.height,  # topmost position that still intersects
-                    a_min=0.0,
-                    a_max=image_height - self.height,
-                )
-                max_crop_y = np.clip(
-                    a=bbox_y2,  # bottommost position that still intersects
-                    a_min=0.0,
-                    a_max=image_height - self.height,
-                )
+                min_crop_x, max_crop_x = _overlapping_origins(bbox_x1, bbox_x2, self.width, image_width)
+                min_crop_y, max_crop_y = _overlapping_origins(bbox_y1, bbox_y2, self.height, image_height)
         else:
             # If there are no bboxes, just crop anywhere in the image.
             min_crop_x = 0.0
@@ -888,7 +878,7 @@ class AtLeastOneBBoxRandomCrop(BaseCrop):
         crop_x2 = crop_x1 + self.width
         crop_y2 = crop_y1 + self.height
 
-        return SampledParams(params={"crop_coords": (crop_x1, crop_y1, crop_x2, crop_y2)})
+        return SampledParams(params={"crop_coords": (crop_x1, crop_y1, crop_x2, crop_y2), "pad_params": pad_params})
 
 
 __all__ = [

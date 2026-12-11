@@ -49,7 +49,7 @@ from tango import (
     GreenMode,
     LatestDeviceImpl,
     MultiClassAttribute,
-    PyTangoUserWarning,  # noqa
+    PyTangoUserWarning,
     Util,
     WAttribute,
 )
@@ -1485,6 +1485,79 @@ def test_read_write_attribute_enum(attr_data_format):
 
         BadTestDevice()  # dummy instance for Codacy
     assert "enum_labels" in str(context.value)
+
+
+def test_read_write_attribute_enum_labels_with_whitespace(attr_data_format):
+    # first two labels share a word, the next two do not
+    enum_labels = ["Bm G429X", "Bm G591I", "Low gain", "High"]
+
+    if attr_data_format == AttrDataFormat.SCALAR:
+        dtype = "DevEnum"
+    elif attr_data_format == AttrDataFormat.SPECTRUM:
+        dtype = ("DevEnum",)
+    else:
+        dtype = (("DevEnum",),)
+
+    class TestDevice(Device):
+        attr_value = make_nd_value(0, attr_data_format)
+
+        attr = attribute(
+            dtype=dtype,
+            max_dim_x=3,
+            max_dim_y=3,
+            enum_labels=enum_labels,
+            access=AttrWriteType.READ_WRITE,
+        )
+
+        def read_attr(self):
+            return self.attr_value
+
+        def write_attr(self, value):
+            self.attr_value = value
+
+    with DeviceTestContext(TestDevice) as proxy:
+        for value, label in enumerate(enum_labels):
+            proxy.attr = make_nd_value(value, attr_data_format)
+            read_attr = proxy.attr
+            check_attr_type(read_attr, attr_data_format, enum.IntEnum)
+            check_read_attr(read_attr, attr_data_format, value, label)
+
+        for value, label in enumerate(enum_labels):
+            proxy.attr = make_nd_value(label, attr_data_format)
+            read_attr = proxy.attr
+            check_attr_type(read_attr, attr_data_format, enum.IntEnum)
+            check_read_attr(read_attr, attr_data_format, value, label)
+
+        with pytest.raises(AttributeError, match=re.escape(f"Valid values: {enum_labels}")):
+            proxy.attr = make_nd_value("Bm", attr_data_format)
+
+
+@pytest.mark.parametrize(
+    "enum_labels, member_names",
+    [
+        (["mro", "mro_", "OK"], ["mro__", "mro_", "OK"]),
+        (["_sunder_", "OK"], ["_sunder__", "OK"]),
+        (["__dunder__", "OK"], ["__dunder___", "OK"]),
+        (["", "OK"], ["_", "OK"]),
+    ],
+)
+def test_enum_attribute_with_labels_python_cannot_use_gets_underscores_appended(enum_labels, member_names):
+    class TestDevice(Device):
+        @attribute(dtype=float)
+        def position(self):
+            return 1.5
+
+        @attribute(dtype="DevEnum", enum_labels=enum_labels)
+        def mode(self):
+            return len(enum_labels) - 1
+
+    with DeviceTestContext(TestDevice) as proxy:
+        with pytest.warns(PyTangoUserWarning, match="mode"):
+            assert proxy.position == 1.5
+        value = proxy.mode
+        assert isinstance(value, enum.IntEnum)
+        assert value.name == "OK"
+        assert [member.name for member in type(value)] == member_names
 
 
 @pytest.mark.parametrize("enum_type", [DevState, GoodEnum])

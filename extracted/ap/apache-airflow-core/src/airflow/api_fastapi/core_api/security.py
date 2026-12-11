@@ -19,7 +19,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import ParseResult, unquote, urljoin, urlparse
 
 from fastapi import Depends, HTTPException, Request, status
@@ -27,8 +27,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2Pas
 from itsdangerous import BadSignature, URLSafeSerializer
 from jwt import ExpiredSignatureError, InvalidTokenError
 from pydantic import NonNegativeInt, TypeAdapter, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import exists, false, or_, select
 from sqlalchemy.orm import Session
+from starlette.requests import cookie_parser
 
 from airflow.api_fastapi.app import get_auth_manager
 from airflow.api_fastapi.auth.managers.base_auth_manager import (
@@ -80,8 +81,9 @@ from airflow.models.dagwarning import DagWarning
 from airflow.models.errors import ParseImportError
 from airflow.models.log import Log
 from airflow.models.taskinstance import TaskInstance as TI
-from airflow.models.team import Team
+from airflow.models.team import Team, dag_bundle_team_association_table
 from airflow.models.xcom import XComModel
+from airflow.utils.session import create_session_async
 
 if TYPE_CHECKING:
     from sqlalchemy.sql import Select
@@ -120,6 +122,10 @@ MAP_BULK_ACTION_TO_AUTH_METHOD: dict[BulkAction, ResourceMethod] = {
     BulkAction.UPDATE: "PUT",
 }
 
+# Returned in place of content produced for a whole source file when the caller cannot read every
+# Dag the file defines.
+REDACTED_FILE_CONTENT = "REDACTED - you do not have read permission on all Dags in the file"
+
 
 async def resolve_user_from_token(token_str: str | None) -> BaseUser:
     if not token_str:
@@ -144,6 +150,30 @@ async def resolve_user_from_token(token_str: str | None) -> BaseUser:
 # accidental write from silently bypassing JWT validation.
 USER_INJECTED_BY_TRUSTED_MIDDLEWARE = object()
 
+MAX_TOKENS_REVOKED_PER_LOGOUT = 5
+
+
+def get_token_cookies(request: Request) -> list[str]:
+    """
+    Return every ``_token`` cookie the request carries, in the order the browser sent them.
+
+    A browser holding ``_token`` cookies for several paths, for example one at ``/`` left from before
+    Airflow moved behind a subpath and one at the subpath, sends them all, longest path first. We can't
+    use ``request.cookies`` because Starlette only keeps the last one.
+    """
+    return [
+        value
+        for header in request.headers.getlist("cookie")
+        for chunk in header.split(";")
+        for name, value in cookie_parser(chunk).items()
+        if name == COOKIE_NAME_JWT_TOKEN
+    ]
+
+
+def get_token_cookie(request: Request) -> str | None:
+    """Return the ``_token`` cookie of the most specific path, the one set for this Airflow."""
+    return next(iter(get_token_cookies(request)), None)
+
 
 async def get_user(
     request: Request,
@@ -167,7 +197,7 @@ async def get_user(
     trust_marker = getattr(request.state, "user_authenticated_via", None)
     if user and trust_marker is USER_INJECTED_BY_TRUSTED_MIDDLEWARE:
         return user
-    return await resolve_user_from_token(request.cookies.get(COOKIE_NAME_JWT_TOKEN))
+    return await resolve_user_from_token(get_token_cookie(request))
 
 
 def collect_request_tokens(
@@ -186,16 +216,23 @@ def collect_request_tokens(
     candidates: list[str | None] = []
     if bearer_credentials and bearer_credentials.scheme.lower() == "bearer":
         candidates.append(bearer_credentials.credentials)
-    candidates.append(request.cookies.get(COOKIE_NAME_JWT_TOKEN))
+    candidates.extend(get_token_cookies(request))
 
     tokens: list[str] = []
     for candidate in candidates:
         if candidate and candidate not in tokens:
             tokens.append(candidate)
-    return tokens
+    # Logout needs no authentication, so a crafted Cookie header could otherwise make it validate
+    # hundreds of tokens. A browser sends one ``_token`` per cookie path, a handful at most.
+    return tokens[:MAX_TOKENS_REVOKED_PER_LOGOUT]
 
 
 GetUserDep = Annotated[BaseUser, Depends(get_user)]
+
+
+def _get_dag_id_from_request(request: Request) -> str | None:
+    dag_id = request.path_params.get("dag_id") or request.query_params.get("dag_id")
+    return dag_id if dag_id != "~" else None
 
 
 def requires_access_dag(
@@ -211,8 +248,7 @@ def requires_access_dag(
         # Prevent from using a nonlocal statement causing test failures.
         dag_id = param_dag_id
         if dag_id is None:
-            dag_id = request.path_params.get("dag_id") or request.query_params.get("dag_id")
-            dag_id = dag_id if dag_id != "~" else None
+            dag_id = _get_dag_id_from_request(request)
 
         team_name = DagModel.get_team_name(dag_id) if dag_id else None
 
@@ -394,33 +430,28 @@ class PermittedBackfillFilter(PermittedDagFilter):
         return select.where(Backfill.dag_id.in_(self.value or set()))
 
 
-class PermittedDagBundleFilter(PermittedDagFilter):
-    """A parameter that filters Dag bundles to the ones holding a Dag the user may read."""
+class PermittedDagBundleFilter(OrmClause[set[str | None]]):
+    """
+    A parameter that filters Dag bundles to the teams the user may read them for.
 
-    def __init__(self, value: set[str] | None = None, *, permitted_dagless_bundles: set[str] | None = None):
-        super().__init__(value)
-        self.permitted_dagless_bundles = permitted_dagless_bundles or set()
+    ``value`` holds those team names, with ``None`` standing for bundles with no team. A ``None``
+    value leaves every bundle in.
+    """
 
     def to_orm(self, statement: Select) -> Select:
-        # A bundle carries no per-Dag key to authorize on, so it is scoped by the Dags inside it.
-        # Filtering in the query keeps unauthorized rows out of the count and pagination as well.
-        # A bundle whose Dags have since been removed stays visible while a stale ``DagModel`` row
-        # names it.
-        holds_a_readable_dag = DagBundleModel.name.in_(
-            select(DagModel.bundle_name).where(DagModel.dag_id.in_(self.value or set()))
-        )
-        if not self.permitted_dagless_bundles:
-            return statement.where(holds_a_readable_dag)
-        # A bundle with no registered Dag at all -- a first deploy whose only file fails to import,
-        # say -- has no Dag to authorize against, so scoping by Dags alone would hide the bundle
-        # precisely when its import-error count is the thing worth reading. Those bundles are
-        # authorized one at a time against their own team in
-        # ``readable_dag_bundles_filter_factory`` and arrive here as an explicit allow-list, so a
-        # team-aware policy decides each one rather than a single unscoped check standing in for
-        # all of them.
-        return statement.where(
-            or_(holds_a_readable_dag, DagBundleModel.name.in_(self.permitted_dagless_bundles))
-        )
+        if self.value is None:
+            return statement
+        team_bundle_names = select(dag_bundle_team_association_table.c.dag_bundle_name)
+        conditions = []
+        if team_names := {team_name for team_name in self.value if team_name is not None}:
+            conditions.append(
+                DagBundleModel.name.in_(
+                    team_bundle_names.where(dag_bundle_team_association_table.c.team_name.in_(team_names))
+                )
+            )
+        if None in self.value:
+            conditions.append(DagBundleModel.name.not_in(team_bundle_names))
+        return statement.where(or_(false(), *conditions))
 
 
 def permitted_dag_filter_factory(
@@ -465,9 +496,10 @@ def readable_dag_bundles_filter_factory() -> Callable[
     """
     Create a callable for Depends in FastAPI that returns the Dag bundle filter for the user.
 
-    Dag bundles need their own factory rather than ``permitted_dag_filter_factory``: besides the
-    readable Dag ids, the filter needs the set of bundles holding no registered Dag that this
-    caller may see, which is a separate authorization decision taken per bundle.
+    A bundle is authorized on ``AccessView.DAG_BUNDLES`` and membership of the bundle's team, not
+    on the Dags inside it: a bundle is the unit code is deployed in, so what it holds is the
+    bundle's to show. Outside multi-team mode ``requires_access_dag_bundles`` has decided it for
+    every bundle.
     """
 
     def depends_readable_dag_bundles_filter(
@@ -475,34 +507,24 @@ def readable_dag_bundles_filter_factory() -> Callable[
         auth_manager: AuthManagerDep,
         session: SessionDep,
     ) -> PermittedDagBundleFilter:
-        # A bundle with no registered Dag has nothing to authorize against, so it is gated on the
-        # admin-by-default ``IMPORT_ERRORS_ALL`` -- the same view ``GET /importErrors`` uses for a
-        # file that never registered a Dag. Resolved here, one bundle at a time against its own
-        # team, so the result can go into the query: authorizing after the fact would leave
-        # unauthorized bundles in ``total_entries`` and in the page.
-        dagless_bundles = session.scalars(
-            select(DagBundleModel.name).where(
-                DagBundleModel.name.notin_(
-                    # ``dag.bundle_name`` is non-nullable, but the guard keeps a stray NULL from
-                    # emptying the whole ``NOT IN``.
-                    select(DagModel.bundle_name).where(DagModel.bundle_name.is_not(None))
-                )
-            )
-        ).all()
-        team_name_by_bundle = (
-            DagBundleModel.get_team_names(dagless_bundles, session=session) if dagless_bundles else {}
-        )
+        if not conf.getboolean("core", "multi_team"):
+            # ``requires_access_dag_bundles`` already decided the unscoped view for the route.
+            return PermittedDagBundleFilter()
+
+        # Team membership is checked on its own because some auth managers ignore ``team_name``
+        # when authorizing a view, which would let one team read another team's bundles.
+        member_teams: set[str | None] = {
+            *auth_manager.get_authorized_teams(user=user, session=session),
+            None,
+        }
         return PermittedDagBundleFilter(
-            auth_manager.get_authorized_dag_ids(user=user, method="GET"),
-            permitted_dagless_bundles={
-                bundle_name
-                for bundle_name in dagless_bundles
+            {
+                team_name
+                for team_name in member_teams
                 if auth_manager.authorize_view(
-                    access_view=AccessView.IMPORT_ERRORS_ALL,
-                    user=user,
-                    team_name=team_name_by_bundle.get(bundle_name),
+                    access_view=AccessView.DAG_BUNDLES, user=user, team_name=team_name
                 )
-            },
+            }
         )
 
     return depends_readable_dag_bundles_filter
@@ -562,14 +584,16 @@ _BACKFILL_ID_ADAPTER: TypeAdapter[NonNegativeInt] = TypeAdapter(NonNegativeInt)
 BACKFILL_NOT_FOUND = "Backfill not found"
 
 
-def _authorize_backfill_in_path(method: ResourceMethod, dag_id: str | None, user: BaseUser) -> None:
+def _authorize_backfill_in_path(
+    method: ResourceMethod, dag_id: str | None, team_name: str | None, user: BaseUser
+) -> None:
     """Authorize a backfill named by the request path against that backfill's Dag alone."""
     # ``dag_id`` is None when the id matched no row. Answering 404 there while a backfill on a Dag
     # the caller may not read answers 403 would tell them which backfill ids exist across Dags.
     if dag_id is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, BACKFILL_NOT_FOUND)
 
-    details = DagDetails(id=dag_id, team_name=DagModel.get_team_name(dag_id))
+    details = DagDetails(id=dag_id, team_name=team_name)
     auth_manager = get_auth_manager()
     if auth_manager.is_authorized_dag(
         method=method, access_entity=DagAccessEntity.RUN, details=details, user=user
@@ -586,13 +610,14 @@ def _authorize_backfill_in_path(method: ResourceMethod, dag_id: str | None, user
 
 def requires_access_backfill(
     method: ResourceMethod,
-) -> Callable[[Request, BaseUser, Session], Coroutine[Any, Any, None]]:
-    """Wrap ``requires_access_dag`` and extract the dag_id from the backfill_id."""
+) -> Callable[[Request, BaseUser], Coroutine[Any, Any, None]]:
+    """Authorize against the backfill's Dag, or the Dag the request names when there is no backfill_id."""
 
+    # Lookups use their own short session: a request-scoped one would hold its connection, idle,
+    # until the sync handler returns.
     async def inner(
         request: Request,
         user: GetUserDep,
-        session: SessionDep,
     ) -> None:
         backfill_id_raw = request.path_params.get("backfill_id")
         try:
@@ -609,30 +634,45 @@ def requires_access_backfill(
         if backfill_id is not None:
             # The path names the backfill, so its row is the only authorization subject: what the
             # caller supplies alongside must not decide a decision the path already scoped.
-            dag_id = session.scalar(select(Backfill.dag_id).where(Backfill.id == backfill_id))
-            _authorize_backfill_in_path(method, dag_id, user)
+            async with create_session_async() as session:
+                dag_id = await session.scalar(select(Backfill.dag_id).where(Backfill.id == backfill_id))
+                team_name = await DagModel.get_team_name_async(dag_id, session=session) if dag_id else None
+            _authorize_backfill_in_path(method, dag_id, team_name, user)
             return
 
         # Left: the routes naming their Dag in the body (create, dry run) or in the query string
-        # (list, read by ``requires_access_dag``), and ids the handler's own parser will reject.
+        # (list), and ids the handler's own parser will reject.
         dag_id = None
-        # An unreadable body names no Dag, the same state as no body, so it falls through to the
-        # authorization below. Broad because ``json.loads`` also raises UnicodeDecodeError, bare
-        # ValueError and RecursionError, none of them JSONDecodeError.
-        with suppress(Exception):
-            body = await request.json()
-            if isinstance(body, dict):
-                dag_id = body.get("dag_id")
+        # Only the POST routes take a body. A GET handler reads its Dag from the query string, so a
+        # body sent along must not decide the authorization.
+        if method == "POST":
+            # An unreadable body names no Dag, the same state as no body, so it falls through to
+            # the authorization below. Broad because ``json.loads`` also raises UnicodeDecodeError,
+            # bare ValueError and RecursionError, none of them JSONDecodeError.
+            with suppress(Exception):
+                body = await request.json()
+                if isinstance(body, dict):
+                    dag_id = body.get("dag_id")
         if dag_id is not None and not isinstance(dag_id, str):
             # Fail closed: reject non-string dag_id before authz decision.
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="'dag_id' must be a string",
             )
+        if dag_id is None:
+            dag_id = _get_dag_id_from_request(request)
 
-        requires_access_dag(method, DagAccessEntity.RUN, dag_id)(
-            request,
-            user,
+        team_name = None
+        if dag_id:
+            async with create_session_async() as session:
+                team_name = await DagModel.get_team_name_async(dag_id, session=session)
+        _requires_access(
+            is_authorized_callback=lambda: get_auth_manager().is_authorized_dag(
+                method=method,
+                access_entity=DagAccessEntity.RUN,
+                details=DagDetails(id=dag_id, team_name=team_name),
+                user=user,
+            )
         )
 
     return inner
@@ -640,15 +680,17 @@ def requires_access_backfill(
 
 def requires_access_event_log(
     method: ResourceMethod,
-) -> Callable[[Request, BaseUser, Session], Coroutine[Any, Any, None]]:
-    """Wrap ``requires_access_dag`` and extract the dag_id from the event_log_id."""
+) -> Callable[[Request, BaseUser], Coroutine[Any, Any, None]]:
+    """Authorize against the event log row's Dag, or the Dag the request names when there is none."""
 
+    # Lookups use their own short session: a request-scoped one would hold its connection, idle,
+    # until the sync handler returns.
     async def inner(
         request: Request,
         user: GetUserDep,
-        session: SessionDep,
     ) -> None:
         dag_id = None
+        team_name = None
 
         event_log_id_raw = request.path_params.get("event_log_id")
         if event_log_id_raw is not None:
@@ -661,7 +703,13 @@ def requires_access_event_log(
                 )
             # Select the id alongside dag_id: a NULL dag_id and a missing row both come back
             # as None from a bare ``Log.dag_id`` scalar, and they authorize differently.
-            row = session.execute(select(Log.id, Log.dag_id).where(Log.id == event_log_id)).one_or_none()
+            async with create_session_async() as session:
+                row = (
+                    await session.execute(select(Log.id, Log.dag_id).where(Log.id == event_log_id))
+                ).one_or_none()
+                if row is not None and row.dag_id is not None:
+                    dag_id = row.dag_id
+                    team_name = await DagModel.get_team_name_async(dag_id, session=session)
             if row is not None and row.dag_id is None:
                 # The row records an operation that is not tied to a Dag, so there is no
                 # per-Dag key to authorize on: gate it on ``AccessView.AUDIT_LOGS_ALL``,
@@ -672,13 +720,23 @@ def requires_access_event_log(
                     ),
                 )
                 return
-            # A missing row keeps the Dag-level check so the route can answer 404 rather
-            # than turning an unknown id into a permission error.
-            dag_id = row.dag_id if row is not None else None
 
-        requires_access_dag(method, DagAccessEntity.AUDIT_LOG, dag_id)(
-            request,
-            user,
+        if dag_id is None:
+            # The list route and a missing row: the Dag, if any, comes from the query string.
+            # A missing row keeps the Dag-level check, so the route can answer 404 rather
+            # than turning an unknown id into a permission error.
+            dag_id = _get_dag_id_from_request(request)
+            if dag_id:
+                async with create_session_async() as session:
+                    team_name = await DagModel.get_team_name_async(dag_id, session=session)
+
+        _requires_access(
+            is_authorized_callback=lambda: get_auth_manager().is_authorized_dag(
+                method=method,
+                access_entity=DagAccessEntity.AUDIT_LOG,
+                details=DagDetails(id=dag_id, team_name=team_name),
+                user=user,
+            )
         )
 
     return inner
@@ -719,7 +777,7 @@ def requires_access_pool(method: ResourceMethod) -> Callable[[Request, BaseUser]
         user: GetUserDep,
     ) -> None:
         pool_name = request.path_params.get("pool_name")
-        for team_name in await _collect_teams_to_check(method, request, pool_name, Pool.get_team_name):
+        for team_name in await _collect_teams_to_check(method, request, "pool_name"):
 
             def _callback(tn: str | None = team_name) -> bool:
                 return get_auth_manager().is_authorized_pool(
@@ -825,9 +883,7 @@ def requires_access_connection(
         user: GetUserDep,
     ) -> None:
         connection_id = request.path_params.get("connection_id")
-        for team_name in await _collect_teams_to_check(
-            method, request, connection_id, Connection.get_team_name
-        ):
+        for team_name in await _collect_teams_to_check(method, request, "connection_id"):
 
             def _callback(tn: str | None = team_name) -> bool:
                 return get_auth_manager().is_authorized_connection(
@@ -980,7 +1036,7 @@ def requires_access_variable(
         user: GetUserDep,
     ) -> None:
         variable_key: str | None = request.path_params.get("variable_key")
-        for team_name in await _collect_teams_to_check(method, request, variable_key, Variable.get_team_name):
+        for team_name in await _collect_teams_to_check(method, request, "variable_key"):
 
             def _callback(tn: str | None = team_name) -> bool:
                 return get_auth_manager().is_authorized_variable(
@@ -1284,6 +1340,34 @@ def requires_access_view(access_view: AccessView) -> Callable[[Request, BaseUser
     return inner
 
 
+def requires_access_dag_bundles() -> Callable[[BaseUser, BaseAuthManager, PermittedDagBundleFilter], None]:
+    """
+    Require ``AccessView.DAG_BUNDLES``.
+
+    In a multi-team deployment it is enough to hold it for one of the caller's teams or without a
+    team, the same set ``ReadableDagBundlesFilterDep`` narrows the bundles to.
+
+    Goes through ``authorize_view`` rather than ``requires_access_view`` so that an auth manager
+    that cannot map the view (raises ``KeyError``) denies it instead of failing the request.
+    """
+
+    def inner(
+        user: GetUserDep,
+        auth_manager: AuthManagerDep,
+        readable_dag_bundles_filter: ReadableDagBundlesFilterDep,
+    ) -> None:
+        if (permitted_teams := readable_dag_bundles_filter.value) is not None:
+            _requires_access(is_authorized_callback=lambda: bool(permitted_teams))
+            return
+        _requires_access(
+            is_authorized_callback=lambda: auth_manager.authorize_view(
+                access_view=AccessView.DAG_BUNDLES, user=user
+            ),
+        )
+
+    return inner
+
+
 def requires_access_asset_alias(method: ResourceMethod) -> Callable[[Request, BaseUser], None]:
     def inner(
         request: Request,
@@ -1312,49 +1396,65 @@ def requires_authenticated() -> Callable:
     return inner
 
 
+TeamScopedResourceParam = Literal["pool_name", "variable_key", "connection_id"]
+
+# Request parameter identifying a team-scoped resource, and the columns to read its team from.
+TEAM_SCOPED_RESOURCES = {
+    "pool_name": (Pool.team_name, Pool.pool),
+    "variable_key": (Variable.team_name, Variable.key),
+    "connection_id": (Connection.team_name, Connection.conn_id),
+}
+
+
 async def _collect_teams_to_check(
     method: ResourceMethod,
     request: Request,
-    resource_id: str | None,
-    get_existing_team: Callable[[str], str | None],
+    resource_param: TeamScopedResourceParam,
 ) -> set[str | None]:
     """Collect validated team names from existing resource (DB) and/or request body."""
     if not conf.getboolean("core", "multi_team"):
         return {None}
     teams: set[str | None] = set()
-    if method != "POST":
-        teams.add(get_existing_team(resource_id) if resource_id else None)
-    if method in ("POST", "PUT"):
-        body: Any = None
-        # ``POST /connections/defaults`` declares no body model, so FastAPI parses nothing for it
-        # and the read below is its only parse: a bodyless request there names no team and must
-        # still be served. Every other route arriving here declares a body, which FastAPI has
-        # already parsed and cached by the time this dependency runs.
-        if await request.body():
-            try:
-                body = await request.json()
-            except Exception as e:
-                # Broad because ``json.loads`` also raises UnicodeDecodeError, a bare ValueError
-                # (a number over ``int_max_str_digits``) and RecursionError, none of them
-                # JSONDecodeError. Fail closed: a body that cannot be read may carry a
-                # ``team_name``, so reject it rather than treat it as naming no team.
+    async with create_session_async() as session:
+        if method != "POST":
+            resource_id = request.path_params.get(resource_param)
+            team_column, resource_column = TEAM_SCOPED_RESOURCES[resource_param]
+            teams.add(
+                await session.scalar(select(team_column).where(resource_column == resource_id))
+                if resource_id
+                else None
+            )
+        if method in ("POST", "PUT"):
+            body: Any = None
+            # ``POST /connections/defaults`` declares no body model, so FastAPI parses nothing for it
+            # and the read below is its only parse: a bodyless request there names no team and must
+            # still be served. Every other route arriving here declares a body, which FastAPI has
+            # already parsed and cached by the time this dependency runs.
+            if await request.body():
+                try:
+                    body = await request.json()
+                except Exception as e:
+                    # Broad because ``json.loads`` also raises UnicodeDecodeError, a bare ValueError
+                    # (a number over ``int_max_str_digits``) and RecursionError, none of them
+                    # JSONDecodeError. Fail closed: a body that cannot be read may carry a
+                    # ``team_name``, so reject it rather than treat it as naming no team.
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Request body is not valid JSON",
+                    ) from e
+            raw = body.get("team_name") if isinstance(body, dict) else None
+            if raw is not None and not isinstance(raw, str):
+                # Fail closed: reject non-string team_name before authz / DB lookup.
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Request body is not valid JSON",
-                ) from e
-        raw = body.get("team_name") if isinstance(body, dict) else None
-        if raw is not None and not isinstance(raw, str):
-            # Fail closed: reject non-string team_name before authz / DB lookup.
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="'team_name' must be a string",
-            )
-        if raw and not Team.get_name_if_exists(raw):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Team {raw!r} does not exist",
-            )
-        teams.add(raw)
+                    detail="'team_name' must be a string",
+                )
+            if raw and not await session.scalar(select(exists().where(Team.name == raw))):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Team {raw!r} does not exist",
+                )
+            teams.add(raw)
     return teams
 
 
@@ -1390,9 +1490,17 @@ def is_safe_url(target_url: str, request: Request | None = None) -> bool:
     # this leads to an inconsistency where python returns a target url with /// as a valid url
     # The same thing also happens with \ where under WHATWG \ are translated to /, including
     # after a scheme, so "https:\\host" is an authority for a browser but a path for urllib.
+    # Callers redirect to the URL as given, which is sent with "\\" quoted and which a browser does
+    # not unquote: in "https://host%5C@other" the authority is "other", so it is checked too.
+    given_url = target_url.strip()
     target_url = unquote(target_url).strip().replace("\\", "/")
-    if target_url.startswith("//"):
-        return False
+    for url in (given_url, target_url):
+        # A browser skips every slash after "http:" or "https:", so "http:///other" names "other",
+        # while urllib reads no authority and urljoin resolves it onto the base.
+        parsed_url = urlparse(url)
+        if url.startswith("//") or (parsed_url.scheme and not parsed_url.netloc):
+            return False
+    given_netloc = urlparse(given_url).netloc
     for base_url, parsed_base in parsed_bases:
         parsed_target = urlparse(urljoin(base_url, target_url))  # Resolves relative URLs
 
@@ -1408,7 +1516,11 @@ def is_safe_url(target_url: str, request: Request | None = None) -> bool:
             if norm_target != norm_base and not norm_target.startswith(norm_base_with_slash):
                 continue
 
-        if parsed_target.scheme in {"http", "https"} and parsed_target.netloc == parsed_base.netloc:
+        if (
+            parsed_target.scheme in {"http", "https"}
+            and parsed_target.netloc == parsed_base.netloc
+            and given_netloc in ("", parsed_base.netloc)
+        ):
             return True
     return False
 

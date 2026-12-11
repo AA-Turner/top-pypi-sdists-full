@@ -10,6 +10,9 @@ from albucore import exp as albucore_exp
 from albucore import sqrt as albucore_sqrt
 from numpy.typing import NDArray
 
+from albumentations.augmentations.utils import cycle_to_channels
+from albumentations.core.utils import split_channels
+
 from ._functional_noise import (
     DIAMOND_KERNEL,
     SQUARE_KERNEL,
@@ -19,6 +22,7 @@ from ._functional_shared import (
     MONO_CHANNEL_DIMENSIONS,
     MULTICHANNEL_LUT_MEDIUM_IMAGE_PIXELS,
     NUM_MULTI_CHANNEL_DIMENSIONS,
+    OPENCV_MAX_CHANNELS,
     ImageFloat32,
     ImageUInt8,
     add,
@@ -46,6 +50,15 @@ _PLASMA_UINT8_BRIGHTNESS_ONLY_PER_IMAGE_MIN_PIXELS = 1024 * 1024
 def _normalize_minmax_float32(src: np.ndarray) -> np.ndarray:
     dst = np.empty(src.shape, dtype=np.float32)
     return cast("np.ndarray", cv2.normalize(src, dst, 0, 1, cv2.NORM_MINMAX, dtype=cv2.CV_32F))
+
+
+def _repeat_channels(plane: np.ndarray, num_channels: int) -> np.ndarray:
+    """Repeat a 2D plane along a new trailing channel axis."""
+    if num_channels == 1:
+        return plane[..., np.newaxis]
+    if num_channels <= OPENCV_MAX_CHANNELS:
+        return cv2.merge([plane] * num_channels)
+    return np.repeat(plane[..., np.newaxis], num_channels, axis=-1)
 
 
 def _multiply_scalar_inplace(dst: np.ndarray, value: float) -> None:
@@ -366,7 +379,7 @@ def apply_plasma_brightness_contrast_batch(
         and contrast_factor == 0
         and images.ndim > NUM_MULTI_CHANNEL_DIMENSIONS
         and images.shape[0] <= _PLASMA_UINT8_BRIGHTNESS_ONLY_PER_IMAGE_MAX_BATCH_SIZE
-        and images.shape[1] * images.shape[2] >= _PLASMA_UINT8_BRIGHTNESS_ONLY_PER_IMAGE_MIN_PIXELS
+        and images.shape[1] * images.shape[-2] >= _PLASMA_UINT8_BRIGHTNESS_ONLY_PER_IMAGE_MIN_PIXELS
         and images.shape[-1] >= _PLASMA_UINT8_BRIGHTNESS_ONLY_PER_IMAGE_MIN_CHANNELS
     ):
         return _apply_plasma_brightness_contrast_per_image(
@@ -646,8 +659,8 @@ def apply_linear_illumination(
 
     # Add channel dimension if needed
     if img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS:
-        num_channels = img.shape[2]
-        if num_channels > 1:
+        num_channels = img.shape[-1]
+        if 1 < num_channels <= OPENCV_MAX_CHANNELS:
             gradient = cv2.merge([gradient] * num_channels)
             result = cast("ImageFloat32", cv2.add(img, gradient))
             clip(result, out=result)
@@ -800,8 +813,7 @@ def apply_corner_illumination(
         pattern = create_corner_illumination_gradient(height, width, intensity, corner)
 
         if img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS:
-            num_channels = img.shape[2]
-            pattern = pattern[..., np.newaxis] if num_channels == 1 else cv2.merge([pattern] * num_channels)
+            pattern = _repeat_channels(pattern, img.shape[-1])
 
         result = multiply(img, pattern)
     return result if img.dtype == np.uint8 else clip(result, img.dtype)
@@ -830,8 +842,7 @@ def apply_gaussian_illumination(
         x = create_gaussian_illumination_gradient(height, width, intensity, center, sigma)
 
         if img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS:
-            num_channels = img.shape[2]
-            x = x[..., np.newaxis] if num_channels == 1 else cv2.merge([x] * num_channels)
+            x = _repeat_channels(x, img.shape[-1])
 
         result = multiply(img, x)
     return result if img.dtype == np.uint8 else clip(result, img.dtype)
@@ -851,8 +862,7 @@ def apply_gaussian_illumination_spots(
         x = create_gaussian_illumination_gradient_from_spots(height, width, spots)
 
         if img.ndim == NUM_MULTI_CHANNEL_DIMENSIONS:
-            num_channels = img.shape[2]
-            x = x[..., np.newaxis] if num_channels == 1 else cv2.merge([x] * num_channels)
+            x = _repeat_channels(x, img.shape[-1])
 
         result = multiply(img, x)
     return result if img.dtype == np.uint8 else clip(result, img.dtype)
@@ -917,7 +927,7 @@ def _auto_contrast_multichannel_hist(
     max_value: int,
 ) -> ImageUInt8:
     result = img.copy()
-    for channel_idx, channel in enumerate(cv2.split(img)):
+    for channel_idx, channel in enumerate(split_channels(img)):
         mask = None if ignore is None else (channel != ignore)
         hist = cv2.calcHist([channel], [0], mask, [256], [0, max_value + 1]).ravel()
         lut = _create_auto_contrast_lut(hist, cutoff, ignore, method, max_value)
@@ -1123,11 +1133,15 @@ def get_drop_mask(
         np.ndarray: Dropout mask
 
     """
-    if per_channel or len(shape) == 2:
+    if per_channel or len(shape) == MONO_CHANNEL_DIMENSIONS:  # direct calls may pass (H, W)
         return random_generator.random(shape) < dropout_prob
 
-    mask_2d = random_generator.random(shape[:2]) < dropout_prob
-    return np.repeat(mask_2d[..., None], shape[2], axis=2)
+    mask = random_generator.random(shape[:-1]) < dropout_prob
+    num_channels = shape[-1]
+    if 1 < num_channels <= OPENCV_MAX_CHANNELS and mask.size:
+        rows = mask.view(np.uint8).reshape(-1, shape[-2])
+        return cv2.merge([rows] * num_channels).reshape(shape).view(bool)
+    return np.repeat(mask[..., None], num_channels, axis=-1)
 
 
 def generate_random_values(
@@ -1185,27 +1199,10 @@ def prepare_drop_values(
     else:
         values = np.array(value, dtype=array.dtype).reshape(-1)
 
-    # For monochannel input, return single value
-    if array.ndim == 2:
+    if array.ndim == MONO_CHANNEL_DIMENSIONS:  # direct calls may pass (H, W)
         return np.full(array.shape, values[0], dtype=array.dtype)
 
-    # For multichannel input, broadcast values to match image shape
-    channels = array.shape[2]
-    if len(values) != channels:
-        # If number of values doesn't match channels:
-        # - Single value: repeat for all channels
-        # - Multiple values: cycle through them to match channel count
-        if len(values) == 1:
-            # Single value for all channels
-            broadcast_values = np.full(channels, values[0], dtype=array.dtype)
-        else:
-            # Use tile for better performance, especially with many channels
-            # (e.g., 4x faster for 100 channels, 18x for 512 channels)
-            broadcast_values = np.tile(values, (channels + len(values) - 1) // len(values))[:channels].astype(
-                array.dtype,
-            )
-    else:
-        broadcast_values = values
+    broadcast_values = cycle_to_channels(values, array.shape[-1], "drop_value")
 
     return np.full(array.shape, broadcast_values, dtype=array.dtype)
 
@@ -1265,7 +1262,7 @@ def apply_vignette(
 
     vignette_mask = _create_vignette_mask(height, width, intensity, center_x, center_y)
 
-    return multiply(img, vignette_mask[:, :, np.newaxis])
+    return multiply(img, vignette_mask[..., None])
 
 
 def apply_film_grain(
@@ -1420,7 +1417,7 @@ def apply_lens_flare(
 
     np.clip(flare_layer, 0, 1, out=flare_layer)
 
-    flare_3d = flare_layer[:, :, np.newaxis] * max_val
+    flare_3d = flare_layer[..., None] * max_val
 
     return clip(np.add(img, flare_3d, dtype=np.float32), img.dtype)
 

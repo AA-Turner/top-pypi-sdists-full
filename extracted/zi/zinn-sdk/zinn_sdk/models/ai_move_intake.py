@@ -11,6 +11,7 @@ from ..models.ai_move_intake_approx_size import AiMoveIntakeApproxSize
 from ..models.ai_move_intake_edge_choice import AiMoveIntakeEdgeChoice
 from ..models.ai_move_intake_move_items_item import AiMoveIntakeMoveItemsItem
 from ..models.ai_move_intake_platform import AiMoveIntakePlatform
+from ..models.ai_move_intake_source_app import AiMoveIntakeSourceApp
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -35,6 +36,8 @@ class AiMoveIntake:
             days). `422` `replace_not_confirmed` when it is missing, `replace_confirmation_mismatch` when it is not that
             site's domain. Ignored without `site_id`.
         product_line (str | Unset): The line a new site is created on.
+        source_app (AiMoveIntakeSourceApp | Unset): P2b-092: the app the site runs, asked apart from its control panel
+            (platform). Blank = not said.
         approx_size (AiMoveIntakeApproxSize | Unset):
         move_items (list[AiMoveIntakeMoveItemsItem] | Unset):
         cutover_window (str | Unset):
@@ -54,6 +57,7 @@ class AiMoveIntake:
     site_id: None | Unset | UUID = UNSET
     replace_confirmation: str | Unset = UNSET
     product_line: str | Unset = UNSET
+    source_app: AiMoveIntakeSourceApp | Unset = UNSET
     approx_size: AiMoveIntakeApproxSize | Unset = UNSET
     move_items: list[AiMoveIntakeMoveItemsItem] | Unset = UNSET
     cutover_window: str | Unset = UNSET
@@ -86,6 +90,10 @@ class AiMoveIntake:
         replace_confirmation = self.replace_confirmation
 
         product_line = self.product_line
+
+        source_app: str | Unset = UNSET
+        if not isinstance(self.source_app, Unset):
+            source_app = self.source_app.value
 
         approx_size: str | Unset = UNSET
         if not isinstance(self.approx_size, Unset):
@@ -129,6 +137,8 @@ class AiMoveIntake:
             field_dict["replace_confirmation"] = replace_confirmation
         if product_line is not UNSET:
             field_dict["product_line"] = product_line
+        if source_app is not UNSET:
+            field_dict["source_app"] = source_app
         if approx_size is not UNSET:
             field_dict["approx_size"] = approx_size
         if move_items is not UNSET:
@@ -184,6 +194,13 @@ class AiMoveIntake:
 
         product_line = d.pop("product_line", UNSET)
 
+        _source_app = d.pop("source_app", UNSET)
+        source_app: AiMoveIntakeSourceApp | Unset
+        if isinstance(_source_app, Unset):
+            source_app = UNSET
+        else:
+            source_app = AiMoveIntakeSourceApp(_source_app)
+
         _approx_size = d.pop("approx_size", UNSET)
         approx_size: AiMoveIntakeApproxSize | Unset
         if isinstance(_approx_size, Unset):
@@ -226,6 +243,7 @@ class AiMoveIntake:
             site_id=site_id,
             replace_confirmation=replace_confirmation,
             product_line=product_line,
+            source_app=source_app,
             approx_size=approx_size,
             move_items=move_items,
             cutover_window=cutover_window,

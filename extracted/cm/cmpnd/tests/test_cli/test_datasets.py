@@ -40,6 +40,29 @@ class TestDatasetsShow:
         handle_show(mock_client, args)
         mock_client.get.assert_called_once_with("/api/v1/datasets/1")
 
+    def test_include_passes_the_named_sections(self, mock_client):
+        mock_client.get.return_value = {"id": "d1"}
+        args = _parse(["datasets", "show", "d1", "--include", "usages", "--include", "compatible_datasets"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/datasets/d1", params={"include": "usages,compatible_datasets"})
+
+    def test_include_takes_a_comma_separated_list(self, mock_client):
+        mock_client.get.return_value = {"id": "d1"}
+        args = _parse(["datasets", "show", "d1", "--include", "usages,compatible_datasets"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/datasets/d1", params={"include": "usages,compatible_datasets"})
+
+    def test_include_refuses_an_unknown_section_before_the_request(self, mock_client):
+        with pytest.raises(SystemExit):
+            _parse(["datasets", "show", "d1", "--include", "examples"])
+        mock_client.get.assert_not_called()
+
+    def test_the_help_names_the_sections(self, capsys):
+        with pytest.raises(SystemExit):
+            _parse(["datasets", "show", "--help"])
+        out = capsys.readouterr().out
+        assert "usages" in out and "compatible_datasets" in out
+
 
 class TestDatasetsCreate:
     def test_name_only_sends_just_the_name(self, mock_client):

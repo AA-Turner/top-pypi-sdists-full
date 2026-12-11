@@ -13,6 +13,7 @@ __all__ = (
     "FLOAT_EXPR",
     "FUNCTION_EXPR",
     "GE_EXPR",
+    "GROUP_EXPR",
     "GT_EXPR",
     "INDEX_SELECTOR",
     "INT_EXPR",
@@ -38,6 +39,7 @@ __all__ = (
     "FloatExpression",
     "FunctionExpression",
     "GeExpression",
+    "GroupExpression",
     "GtExpression",
     "IndexSelector",
     "IntExpression",
@@ -75,9 +77,11 @@ type Selector = (
     NameSelector | IndexSelector | SliceSelector | WildcardSelector | FilterSelector
 )
 
+# bool in IndexSelector and NameSelector is a flag indicating that the selector
+# is safe for use in a singular query.
 type FilterSelector = tuple[Literal[2], Token, Expression]
-type IndexSelector = tuple[Literal[3], Token, int]
-type NameSelector = tuple[Literal[4], Token, str]
+type IndexSelector = tuple[Literal[3], Token, int, bool]
+type NameSelector = tuple[Literal[4], Token, str, bool]
 type SliceSelector = tuple[Literal[5], Token, slice]
 type WildcardSelector = tuple[Literal[6], Token]
 
@@ -99,6 +103,7 @@ NULL_EXPR: Literal[20] = 20
 OR_EXPR: Literal[21] = 21
 RELATIVE_QUERY_EXPR: Literal[22] = 22
 STRING_EXPR: Literal[23] = 23
+GROUP_EXPR: Literal[24] = 24
 
 type Expression = (
     AbsoluteQueryExpression
@@ -118,6 +123,7 @@ type Expression = (
     | OrExpression
     | RelativeQueryExpression
     | StringExpression
+    | GroupExpression
 )
 
 type AbsoluteQueryExpression = tuple[Literal[7], Token, tuple[Segment, ...]]
@@ -137,3 +143,4 @@ type NullExpression = tuple[Literal[20], Token]
 type OrExpression = tuple[Literal[21], Token, Expression, Expression]
 type RelativeQueryExpression = tuple[Literal[22], Token, tuple[Segment, ...]]
 type StringExpression = tuple[Literal[23], Token, str]
+type GroupExpression = tuple[Literal[24], Token, Expression]

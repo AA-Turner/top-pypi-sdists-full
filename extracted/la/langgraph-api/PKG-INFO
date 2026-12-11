@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: langgraph-api
-Version: 0.20.0
+Version: 0.20.2
 Author-email: Will Fu-Hinthorn <will@langchain.dev>, Josh Rogers <josh@langchain.dev>, Parker Rule <parker@langchain.dev>
 License: Elastic-2.0
 License-File: LICENSE
@@ -18,15 +18,15 @@ Requires-Dist: jsonschema-rs<0.45,>=0.35.0
 Requires-Dist: langchain-core>=0.3.64
 Requires-Dist: langchain-protocol<0.1,>=0.0.18
 Requires-Dist: langgraph-checkpoint<5,>=3.0.1
-Requires-Dist: langgraph-sdk>=0.4.4
+Requires-Dist: langgraph-sdk>=0.4.16
 Requires-Dist: langgraph<2,>=1.2.6
-Requires-Dist: langsmith[otel]>=0.6.3
+Requires-Dist: langsmith[otel]>=0.16.11
 Requires-Dist: mcp<3,>=2.3.0
+Requires-Dist: meteorjson>=3.13.0
 Requires-Dist: opentelemetry-api>=0.0.1
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=0.0.1
 Requires-Dist: opentelemetry-exporter-prometheus<0.67,>=0.63b1
 Requires-Dist: opentelemetry-sdk>=0.0.1
-Requires-Dist: orjson>=3.9.7
 Requires-Dist: packaging>=23.2
 Requires-Dist: prometheus-client>=0.0.1
 Requires-Dist: protobuf<7.0.0,>=6.32.1

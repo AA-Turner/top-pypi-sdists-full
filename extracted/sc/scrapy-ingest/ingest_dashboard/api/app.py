@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -13,6 +13,7 @@ from ..connection_info import build_connection_info
 from ..queries import IngestReader
 from ..settings_loader import load_ingest_settings
 from .errors import DashboardErrorsASGI, invoke_reader, register_exception_handlers
+from .live import LiveHub, live_websocket
 
 _STATIC = Path(__file__).resolve().parent.parent / "static"
 _FAVICON = _STATIC / "assets" / "branding" / "favicon.png"
@@ -30,6 +31,11 @@ def create_app(*, db_url: str | None = None, search_url: str | None = None) -> F
 
     app = FastAPI(title="scrapy-ingest Dashboard")
     register_exception_handlers(app)
+    live_hub = LiveHub(settings)
+
+    @app.websocket("/ws/live")
+    async def ws_live(websocket: WebSocket):
+        await live_websocket(websocket, live_hub)
 
     def ensure_job(job_id: str, ingest: IngestReader) -> None:
         if invoke_reader(ingest.get_job, job_id) is None:

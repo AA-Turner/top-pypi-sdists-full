@@ -21,7 +21,7 @@ from re import Pattern
 from typing import Any, NamedTuple, cast
 from zoneinfo import ZoneInfo
 
-import orjson
+import meteorjson
 from langgraph.checkpoint.serde.base import SerializerProtocol
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
@@ -70,10 +70,9 @@ def decimal_encoder(dec_value: Decimal) -> int | float:
 
 
 def default(obj):
-    # Only need to handle types that orjson doesn't serialize by default
-    # https://github.com/ijl/orjson#serialize
+    # Only need to handle types that meteorjson doesn't serialize by default
     if isinstance(obj, Fragment):
-        return orjson.Fragment(obj.buf)
+        return meteorjson.Fragment(obj.buf)
     if (
         hasattr(obj, "model_dump")
         and callable(obj.model_dump)
@@ -114,14 +113,14 @@ def default(obj):
         return obj.pattern
     elif isinstance(obj, bytes | bytearray):
         return b64encode(obj).decode()
-    # Fallback for typed objects (e.g. Usage, custom classes) that orjson
+    # Fallback for typed objects (e.g. Usage, custom classes) that meteorjson
     # doesn't natively serialize — use instance dict so they round-trip as dicts.
     elif hasattr(obj, "__dict__") and not isinstance(obj, type):
         return {k: v for k, v in vars(obj).items() if not k.startswith("_")}
     return None
 
 
-_option = orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS
+_option = meteorjson.OPT_SERIALIZE_NUMPY | meteorjson.OPT_NON_STR_KEYS
 
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
@@ -151,11 +150,11 @@ def _sanitise(o: Any) -> Any:
 
 def json_dumpb(obj) -> bytes:
     try:
-        dumped = orjson.dumps(obj, default=default, option=_option)
+        dumped = meteorjson.dumps(obj, default=default, option=_option)
     except TypeError as e:
         if "surrogates not allowed" not in str(e):
             raise
-        dumped = orjson.dumps(_sanitise(obj), default=default, option=_option)
+        dumped = meteorjson.dumps(_sanitise(obj), default=default, option=_option)
     if rb"\u0000" not in dumped:
         return dumped  # fast path — no null bytes
     # Replace with U+FFFD (replacement character) instead of stripping,

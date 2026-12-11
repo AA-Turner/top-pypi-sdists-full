@@ -7,7 +7,6 @@ from reactivex.typing import Predicate, PredicateIndexed
 _T = TypeVar("_T")
 
 
-# pylint: disable=redefined-builtin
 @curry_flip
 def filter_(source: Observable[_T], predicate: Predicate[_T]) -> Observable[_T]:
     """Filters the elements of an observable sequence based on a predicate.
@@ -27,10 +26,10 @@ def filter_(source: Observable[_T], predicate: Predicate[_T]) -> Observable[_T]:
     def subscribe(
         observer: abc.ObserverBase[_T], scheduler: abc.SchedulerBase | None
     ) -> abc.DisposableBase:
-        def on_next(value: _T):
+        def on_next(value: _T) -> None:
             try:
                 should_run = predicate(value)
-            except Exception as ex:  # pylint: disable=broad-except
+            except Exception as ex:
                 observer.on_error(ex)
                 return
 
@@ -64,17 +63,19 @@ def filter_indexed_(
         A filtered observable sequence.
     """
 
-    def subscribe(observer: abc.ObserverBase[_T], scheduler: abc.SchedulerBase | None):
+    def subscribe(
+        observer: abc.ObserverBase[_T], scheduler: abc.SchedulerBase | None
+    ) -> abc.DisposableBase:
         count = 0
 
-        def on_next(value: _T):
+        def on_next(value: _T) -> None:
             nonlocal count
             should_run = True
 
             if predicate_indexed:
                 try:
                     should_run = predicate_indexed(value, count)
-                except Exception as ex:  # pylint: disable=broad-except
+                except Exception as ex:
                     observer.on_error(ex)
                     return
                 else:

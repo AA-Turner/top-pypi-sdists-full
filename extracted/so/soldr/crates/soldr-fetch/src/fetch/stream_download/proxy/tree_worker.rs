@@ -1,0 +1,231 @@
+//! Best-effort population of the shared extracted-tree store.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
+
+use kernal_api::hash::Sha256Hasher;
+use kernal_api::rt::tokio::runtime::Handle;
+
+use crate::core::SoldrError;
+use crate::fetch::extract_cache;
+use crate::fetch::manifest_lookup::{
+    copy_and_hash, get_or_fetch, AssetTransport, ManifestEntry, ManifestIndex,
+};
+use crate::platform::wait::{block_on_handle_for, LONG_CHILD};
+
+use super::super::DIRECT_ONLY;
+use super::stats::StatsPersister;
+use super::{quota, store, ProxyStats};
+
+const QUEUE_DEPTH: usize = 64;
+
+pub(super) struct TreeWorker {
+    sender: mpsc::SyncSender<(PathBuf, String)>,
+    stats: Arc<ProxyStats>,
+}
+
+impl TreeWorker {
+    pub(super) fn start(
+        root: PathBuf,
+        stats: Arc<ProxyStats>,
+        stats_persister: StatsPersister,
+    ) -> io::Result<Self> {
+        let (sender, jobs) = mpsc::sync_channel::<(PathBuf, String)>(QUEUE_DEPTH);
+        let runtime = Handle::current();
+        let counters = Arc::clone(&stats);
+        std::thread::Builder::new()
+            .name("soldr-tree-extract".into())
+            .spawn(move || {
+                crate::platform::process::lower_current_thread_priority();
+                let mut catalogue = None;
+                let mut attempted = HashSet::new();
+                for (cache, digest) in jobs {
+                    let archives = catalogue.get_or_insert_with(|| {
+                        block_on_handle_for(
+                            &runtime,
+                            DIRECT_ONLY.scope((), get_or_fetch()),
+                            LONG_CHILD,
+                        )
+                        .map(|index| index_archives(&index))
+                        .unwrap_or_default()
+                    });
+                    if let Some(entries) = archives.get(&digest) {
+                        for entry in entries {
+                            populate(
+                                &root,
+                                &cache,
+                                entry,
+                                &counters,
+                                &stats_persister,
+                                &mut attempted,
+                            );
+                        }
+                    }
+                }
+            })?;
+        Ok(Self { sender, stats })
+    }
+
+    pub(super) fn enqueue(&self, cache: &Path, digest: &str) {
+        if self
+            .sender
+            .try_send((cache.to_path_buf(), digest.to_owned()))
+            .is_err()
+        {
+            self.stats
+                .tree_extract_dropped
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+type ArchiveIndex = HashMap<String, Vec<Arc<ManifestEntry>>>;
+
+fn index_archives(index: &ManifestIndex) -> ArchiveIndex {
+    let mut archives = ArchiveIndex::new();
+    for entry in &index.entries {
+        if extract_cache::profiles(entry).is_empty() {
+            continue;
+        }
+        let entry = Arc::new(entry.clone());
+        match &entry.transport {
+            AssetTransport::Direct { .. } => {
+                archives
+                    .entry(entry.sha256.clone())
+                    .or_default()
+                    .push(entry);
+            }
+            AssetTransport::Multipart { parts } => {
+                for part in parts {
+                    archives
+                        .entry(part.sha256.clone())
+                        .or_default()
+                        .push(Arc::clone(&entry));
+                }
+            }
+        }
+    }
+    archives
+}
+
+fn populate(
+    root: &Path,
+    store_dir: &Path,
+    entry: &ManifestEntry,
+    stats: &ProxyStats,
+    stats_persister: &StatsPersister,
+    attempted: &mut HashSet<String>,
+) {
+    with_ready_blobs(store_dir, entry, || {
+        for (profile, extractor) in extract_cache::profiles(entry) {
+            let key = profile.key();
+            if !attempted.insert(key.clone()) {
+                continue;
+            }
+            match extract_cache::populate(root, profile, |tree| {
+                with_archive(store_dir, entry, |archive| extractor.extract(archive, tree))
+            }) {
+                Ok(true) => {
+                    stats.tree_extracted.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(false) => continue,
+                Err(error) => {
+                    eprintln!("soldr proxy: background extraction {key} failed: {error}");
+                    stats.tree_extract_failed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            stats_persister.schedule();
+        }
+    });
+}
+
+fn with_ready_blobs(store_dir: &Path, entry: &ManifestEntry, read: impl FnOnce()) {
+    // Keep quota GC out from the existence check through archive extraction.
+    let Ok(_lease) = quota::lease_blocking(store_dir) else {
+        return;
+    };
+    let ready = match &entry.transport {
+        AssetTransport::Direct { .. } => store::blob_path(store_dir, &entry.sha256).is_file(),
+        AssetTransport::Multipart { parts } => parts
+            .iter()
+            .all(|part| store::blob_path(store_dir, &part.sha256).is_file()),
+    };
+    if ready {
+        read();
+    }
+}
+
+fn with_archive(
+    store_dir: &Path,
+    entry: &ManifestEntry,
+    extract: impl FnOnce(&Path) -> Result<(), SoldrError>,
+) -> Result<(), SoldrError> {
+    match &entry.transport {
+        AssetTransport::Direct { .. } => extract(&store::blob_path(store_dir, &entry.sha256)),
+        AssetTransport::Multipart { parts } => {
+            let mut archive = kernal_api::fs::TemporaryFile::new_in(store_dir.join("tmp"))?;
+            let mut hasher = Sha256Hasher::new();
+            let mut bytes = 0u64;
+            for part in parts {
+                let mut blob = File::open(store::blob_path(store_dir, &part.sha256))?;
+                bytes = bytes.saturating_add(copy_and_hash(&mut blob, &mut archive, &mut hasher)?);
+            }
+            if bytes != entry.size_bytes || hasher.finalize().to_hex() != entry.sha256 {
+                return Err(SoldrError::Other(
+                    "catalogue multipart archive failed final verification".into(),
+                ));
+            }
+            extract(archive.path())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn quota_gc_skips_in_flight_tree_worker_read() {
+        let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let store_dir = dir.path();
+        let contents = b"tree worker archive";
+        let entry = ManifestEntry {
+            owner: "forge-ci".into(),
+            repo: "zccache".into(),
+            tag: "v1".into(),
+            asset: "zccache.tar.gz".into(),
+            transport: AssetTransport::Direct { urls: Vec::new() },
+            sha256: store::sha256_hex(contents),
+            size_bytes: contents.len() as u64,
+            min_client_version: None,
+            source_path: None,
+        };
+        let blob = store::blob_path(store_dir, &entry.sha256);
+        fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        fs::write(&blob, contents).unwrap();
+
+        let mut read = false;
+        with_ready_blobs(store_dir, &entry, || {
+            with_archive(store_dir, &entry, |archive| {
+                let report = store::gc(store_dir, 0).unwrap();
+                assert!(report.busy);
+                assert!(report.evicted.is_empty());
+                assert_eq!(fs::read(archive).unwrap(), contents);
+                read = true;
+                Ok(())
+            })
+            .unwrap();
+        });
+        assert!(read);
+
+        let report = store::gc(store_dir, 0).unwrap();
+        assert!(!report.busy);
+        assert_eq!(report.evicted, [entry.sha256]);
+        assert!(!blob.exists());
+    }
+}

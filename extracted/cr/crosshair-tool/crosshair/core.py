@@ -82,7 +82,6 @@ from crosshair.options import DEFAULT_OPTIONS, AnalysisOptions, AnalysisOptionSe
 from crosshair.register_contract import clear_contract_registrations, get_contract
 from crosshair.statespace import (
     AnalysisMessage,
-    CallAnalysis,
     MessageType,
     RootNode,
     SimpleStateSpace,
@@ -128,6 +127,7 @@ from crosshair.util import (
     method_identifier,
     name_of_type,
     origin_of,
+    python_type,
     renamed_function,
     samefile,
     smtlib_typename,
@@ -187,6 +187,11 @@ class _StandaloneStatespace(ExitStack):
 standalone_statespace = _StandaloneStatespace()
 
 
+# Exceptions that symbolic execution can raise spuriously, because CrossHair's own
+# frames and data structures consume stack and memory.
+RESOURCE_EXHAUSTION_EXCEPTIONS = (RecursionError, MemoryError)
+
+
 def suspected_proxy_intolerance_exception(exc_value: Exception) -> bool:
     # NOTE: this is an intentionally very hacky function that is used to
     # skip iterations where a symbolic is used in some function that can't
@@ -221,6 +226,14 @@ def suspected_proxy_intolerance_exception(exc_value: Exception) -> bool:
             return False
         return True
     return False
+
+
+@dataclass
+class CallAnalysis:
+    verification_status: Optional[VerificationStatus] = None  # None means "ignore"
+    messages: Sequence[AnalysisMessage] = ()
+    failing_precondition: Optional[ConditionExpr] = None
+    failing_precondition_reason: str = ""
 
 
 class ExceptionFilter:
@@ -265,6 +278,10 @@ class ExceptionFilter:
                 # See https://github.com/pschanely/CrossHair/issues/8
                 debug("Proxy intolerace:", exc_value, "at", format_exc())
                 raise CrosshairUnsupported("Detected proxy intolerance")
+            if isinstance(exc_value, RESOURCE_EXHAUSTION_EXCEPTIONS):
+                space = optional_context_statespace()
+                if space is not None:
+                    space.mark_approximate()
             if isinstance(exc_value, (Exception, PreconditionFailed)):
                 if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,
@@ -317,18 +334,6 @@ def normalize_pytype(typ: Type) -> Type:
     if typing.get_origin(typ) is typing.Annotated:
         return normalize_pytype(typ.__origin__)
     return typ
-
-
-def python_type(o: object) -> Type:
-    if is_tracing():
-        raise CrossHairInternal("should not be tracing while getting pytype")
-    if hasattr(type(o), "__ch_pytype__"):
-        obj_type = o.__ch_pytype__()  # type: ignore
-        if hasattr(obj_type, "__origin__"):
-            obj_type = obj_type.__origin__
-        return obj_type
-    else:
-        return type(o)
 
 
 @assert_tracing(False)
@@ -563,15 +568,16 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
                 return_annotation=object
             )  # make return types compatible (& use __new__'s return)
             applicable_sigs.append(sig)
+    # strip first argument ("self" or "cls")
+    applicable_sigs = [
+        sig.replace(parameters=list(sig.parameters.values())[1:])
+        for sig in applicable_sigs
+    ]
     if len(applicable_sigs) == 0:
         return inspect.Signature([])
     if len(applicable_sigs) == 2:
-        sig = dynamic_typing.intersect_signatures(*applicable_sigs)
-    else:
-        sig = applicable_sigs[0]
-    # strip first argument ("self" or "cls")
-    newparams = list(sig.parameters.values())[1:]
-    return sig.replace(parameters=newparams)
+        return dynamic_typing.intersect_signatures(*applicable_sigs)
+    return applicable_sigs[0]
 
 
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
@@ -811,10 +817,7 @@ def proxy_for_type(
             enum_values = list(typ)  # type: ignore
             if not enum_values:
                 raise IgnoreAttempt("No values for enum")
-            for enum_value in enum_values[:-1]:
-                if space.smt_fork(desc="choose_enum_" + str(enum_value)):
-                    return enum_value
-            return enum_values[-1]
+            return proxy_for_one_of(enum_values, varname)
         if not _SIMPLE_PROXIES:
             from crosshair.core_and_libs import _make_registrations
 
@@ -830,6 +833,25 @@ def proxy_for_type(
             if typ is None:  # (happens if typ and all subtypes are abstract)
                 raise IgnoreAttempt
         return proxy_for_class(typ, varname)
+
+
+@assert_tracing(False)
+def proxy_for_one_of(values: Sequence[object], varname: str) -> object:
+    """
+    Choose one of the given concrete values.
+
+    Values of a type with an atomic symbolic representation (int, bool, float)
+    yield one symbolic value; other values (str, enum members, ...) are chosen
+    by forking.
+    """
+    if len(values) == 1:
+        return values[0]
+    space = context_statespace()
+    index = proxy_for_type(int, varname + "_index")
+    with ResumedTracing():
+        space.add(index >= 0)
+        space.add(index < len(values))
+        return list(values)[index]
 
 
 _ARG_GENERATION_RENAMES: Dict[str, Callable] = {}
@@ -1420,7 +1442,9 @@ def analyze_calltree(
         frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
         msg_gen = MessageGenerator(conditions.src_fn)
         return PathOutcome(
-            CallAnalysis(
+            VerificationStatus.REFUTED,
+            breakout=True,
+            candidate=CallAnalysis(
                 VerificationStatus.REFUTED,
                 [
                     msg_gen.make(
@@ -1432,23 +1456,26 @@ def analyze_calltree(
                     )
                 ],
             ),
-            breakout=True,
         )
+
+    def clear_failing_precondition() -> None:
+        nonlocal failing_precondition
+        failing_precondition = None
 
     def run_path(space: StateSpace, args: BoundArguments) -> PathOutcome[CallAnalysis]:
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
         # The real work happens here!:
         call_analysis = attempt_call(
-            conditions, args, short_circuit, enforced_conditions
+            conditions,
+            args,
+            short_circuit,
+            enforced_conditions,
+            clear_failing_precondition,
         )
-        if failing_precondition is not None:
-            cur_precondition = call_analysis.failing_precondition
-            if cur_precondition is None:
-                if call_analysis.verification_status is not None:
-                    # We escaped all the preconditions on this try:
-                    failing_precondition = None
-            elif (
+        cur_precondition = call_analysis.failing_precondition
+        if failing_precondition is not None and cur_precondition is not None:
+            if (
                 cur_precondition.line == failing_precondition.line
                 and call_analysis.failing_precondition_reason
             ):
@@ -1460,10 +1487,8 @@ def analyze_calltree(
         if status == VerificationStatus.CONFIRMED:
             num_confirmed_paths += 1
         elif status == VerificationStatus.REFUTED:
-            return PathOutcome(
-                CallAnalysis(VerificationStatus.UNKNOWN), candidate=call_analysis
-            )
-        return PathOutcome(call_analysis)
+            return PathOutcome(VerificationStatus.UNKNOWN, candidate=call_analysis)
+        return PathOutcome(status)
 
     exploration = Exploration(
         options, search_root, gen_call_args, run_path, report_nondeterminism
@@ -1471,7 +1496,7 @@ def analyze_calltree(
     top_analysis = next(iter(exploration), None)
     space_exhausted = exploration.exhausted
     if top_analysis is None:
-        top_analysis = search_root.child.get_result()
+        top_analysis = CallAnalysis(search_root.child.get_status())
     if top_analysis.messages:
         all_messages.extend(
             replace(
@@ -1536,12 +1561,12 @@ class PathOutcome(Generic[_T]):
     """
     The result of exploring one path.
 
-    `analysis` is bubbled into the search tree; `breakout` requests that the
-    exploration stop after this path. A `candidate` pauses the exploration and
-    is yielded to the exploration's consumer.
+    `status` is bubbled into the search tree (None ignores the path);
+    `breakout` requests that the exploration stop after this path. A `candidate`
+    pauses the exploration and is yielded to the exploration's consumer.
     """
 
-    analysis: CallAnalysis
+    status: Optional[VerificationStatus] = None
     breakout: bool = False
     candidate: Optional[_T] = None
 
@@ -1551,7 +1576,7 @@ class Exploration(Generic[_T]):
     The shared per-path exploration loop, iterated for its candidates.
 
     Repeatedly builds a StateSpace, generates arguments with `gen_args`, and
-    runs `run_path` on them, which returns the CallAnalysis to bubble into the
+    runs `run_path` on them, which returns the status to bubble into the
     search tree (and may request an early stop).
     Classifies the control-flow exceptions (`IgnoreAttempt`, `UnexploredPath`)
     uniformly, and gets the outcome of a nondeterministic path from
@@ -1565,7 +1590,8 @@ class Exploration(Generic[_T]):
 
     Iterating yields each candidate outside of any StateSpace and without
     symbolic patches; exploration resumes when the consumer asks for the next
-    one. `exhausted` and `iterations` describe the exploration so far.
+    one, unless the candidate's path requested a breakout. `exhausted` and
+    `iterations` describe the exploration so far.
     """
 
     def __init__(
@@ -1588,9 +1614,9 @@ class Exploration(Generic[_T]):
         try:
             return run()
         except IgnoreAttempt:
-            return PathOutcome(CallAnalysis())
+            return PathOutcome()
         except UnexploredPath:
-            return PathOutcome(CallAnalysis(VerificationStatus.UNKNOWN))
+            return PathOutcome(VerificationStatus.UNKNOWN)
         except NotDeterministic as exc:
             return self.on_nondeterminism(exc)
 
@@ -1615,6 +1641,7 @@ class Exploration(Generic[_T]):
         search_root = self.search_root
         condition_start = process_time()
         max_uninteresting_iterations = options.get_max_uninteresting_iterations()
+        broke_out = False
         while True:
             candidate: Optional[_T] = None
             with Patched():
@@ -1652,18 +1679,14 @@ class Exploration(Generic[_T]):
                         outcome = self._attempt(run)
                         if outcome.candidate is not None and space.is_approximate:
                             replay_args = deep_realize(args)
-                        debug(
-                            "Verification status:",
-                            outcome.analysis.verification_status,
-                        )
-                        _, self.exhausted = space.bubble_status(outcome.analysis)
+                        debug("Verification status:", outcome.status)
+                        _, self.exhausted = space.bubble_status(outcome.status)
                         debug("Path tree stats", search_root.stats())
                     if replay_args is not None:
                         outcome = replace(outcome, candidate=self._replay(replay_args))
-                    if outcome.breakout:
-                        break
-                    if outcome.candidate is not None:
+                    if outcome.breakout or outcome.candidate is not None:
                         candidate = outcome.candidate
+                        broke_out = outcome.breakout
                         break
                     if self.exhausted:
                         options.incr("exhaustion")
@@ -1684,9 +1707,9 @@ class Exploration(Generic[_T]):
             if candidate is None:
                 return
             yield candidate
-            debug("Resuming exploration after candidate")
-            if self.exhausted:
+            if broke_out or self.exhausted:
                 return
+            debug("Resuming exploration after candidate")
 
 
 def explore_paths(
@@ -1724,9 +1747,7 @@ def explore_paths(
             candidate = on_path_complete(
                 space, pre_args, args, ret, user_exc, user_exc_stack
             )
-        return PathOutcome(
-            CallAnalysis(VerificationStatus.CONFIRMED), candidate=candidate
-        )
+        return PathOutcome(VerificationStatus.CONFIRMED, candidate=candidate)
 
     def ignore_nondeterminism(exc: NotDeterministic) -> PathOutcome:
         if on_nondeterminism is None:
@@ -1736,7 +1757,7 @@ def explore_paths(
             "".join(format_exception(type(exc), exc, exc.__traceback__)),
         )
         on_nondeterminism()
-        return PathOutcome(CallAnalysis())
+        return PathOutcome()
 
     return Exploration(
         options, search_root, lambda: gen_args(sig), run_path, ignore_nondeterminism
@@ -1863,8 +1884,14 @@ def attempt_call(
     original_args: BoundArguments,
     short_circuit: ShortCircuitingContext,
     enforced_conditions: EnforcedConditions,
+    on_preconditions_met: Callable[[], None],
 ) -> CallAnalysis:
-    """Check the function's contract on the given arguments."""
+    """
+    Check the function's contract on the given arguments.
+
+    Calls `on_preconditions_met` once the arguments satisfy every precondition,
+    before running the function body.
+    """
     assert not is_tracing()
     fn = conditions.fn
     space = context_statespace()
@@ -1878,11 +1905,10 @@ def attempt_call(
     # This lets people write class invariants using `__old__` to, for example,
     # demonstrate immutability.
     lcls = {"__old__": AttributeHolder(lcls), **lcls}
-    expected_exceptions = conditions.raises
     for precondition in conditions.pre:
         if not precondition.evaluate:
             continue
-        with ExceptionFilter(expected_exceptions) as efilter:
+        with ExceptionFilter() as efilter:
             with enforced_conditions.enabled_enforcement(), short_circuit:
                 with ResumedTracing():
                     precondition_ok = precondition.evaluate(lcls)
@@ -1909,7 +1935,9 @@ def attempt_call(
                 failing_precondition=precondition,
                 failing_precondition_reason=f'it raised "{repr(user_exc)} at {formatted_tb[-1]}"',
             )
+    on_preconditions_met()
 
+    expected_exceptions = conditions.raises
     with ExceptionFilter(expected_exceptions) as efilter:
         unenforced_fn = NoEnforce(fn)
         bargs, bkwargs = bound_args.args, bound_args.kwargs
@@ -2074,8 +2102,9 @@ def _mutability_testing_hash(o: object) -> int:
     typ = type(o)
     if not hasattr(typ, "__hash__"):  # TODO: test for __hash__ = None (list has this)
         raise TypeError
-    # We err on the side of mutability if this object is using the default hash:
-    if typ.__hash__ is object.__hash__:
+    # We err on the side of mutability if this object is using the default hash,
+    # or if hashing would run Python code (which may also cache the result):
+    if typ.__hash__ is object.__hash__ or isinstance(typ.__hash__, types.FunctionType):
         raise TypeError
     return typ.__hash__(o)
 

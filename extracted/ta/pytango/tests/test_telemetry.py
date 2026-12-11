@@ -280,7 +280,7 @@ def _isolated_telemetry_warning_state():
 
 def _reload_telemetry_runtime_references(monkeypatch=None):
     telemetry_runtime = tango._internal.telemetry._telemetry_runtime
-    modules = [tango._internal.instrumentation, tango.server, tango.device_server]
+    modules = [tango._internal.instrumentation, tango.server._base_device, tango.device_server]
     for name in ("tango.asyncio_executor", "tango.futures_executor", "tango.gevent_executor"):
         if name in sys.modules:
             modules.append(sys.modules[name])

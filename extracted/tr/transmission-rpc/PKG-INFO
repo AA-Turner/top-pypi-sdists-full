@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: transmission-rpc
-Version: 7.0.12
+Version: 7.0.13
 Summary: Python module that implements the Transmission bittorent client JSON-RPC protocol
 Keywords: transmission,rpc
 Author-email: trim21 <trim21me@gmail.com>

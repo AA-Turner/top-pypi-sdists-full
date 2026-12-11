@@ -65,13 +65,23 @@ from airflow.api_fastapi.execution_api.versions.v2026_10_30 import (
     AddTaskInstanceRegionCoordinates,
     AddTerminalStateRetryReasonField,
     IdentifyArchivedTaskStateUpdates,
+    ReturnNotFoundForMissingDagRun,
 )
 from airflow.api_fastapi.execution_api.versions.v2026_10_30_xcom_params import (
     AddPreviousIterationToXComFilterParams,
 )
+from airflow.api_fastapi.execution_api.versions.v2026_12_01 import (
+    RemoveStringTriggerKwargs,
+    ResolveCallbackTokenTeam,
+)
 
 bundle = VersionBundle(
     HeadVersion(),
+    Version(
+        "2026-12-01",
+        RemoveStringTriggerKwargs,
+        ResolveCallbackTokenTeam,
+    ),
     Version(
         "2026-10-30",
         AddArgBindingsToTIRunContext,
@@ -87,6 +97,7 @@ bundle = VersionBundle(
         AddTaskInstanceRegionCoordinates,
         IdentifyArchivedTaskStateUpdates,
         AddFirstTaskRescheduleStartDateField,
+        ReturnNotFoundForMissingDagRun,
     ),
     Version(
         "2026-06-30",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: contree-sdk
-Version: 0.5.6
+Version: 0.5.7
 Summary: SDK for ConTree container runtime with versioned filesystem state
 License: Apache-2.0
 License-File: LICENSE

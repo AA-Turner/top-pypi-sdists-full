@@ -4,7 +4,7 @@ over STDIN (argv length limits are real on Windows), JSON output parsed when ava
 (Claude-style {result, session_id} -> resumable sessions), git diff captured around the
 run so code changes are first-class, every run traced + audited.
 """
-import atexit, contextlib, contextvars, hashlib, json, os, re, shutil, subprocess, threading, time
+import contextlib, contextvars, hashlib, json, os, re, shutil, subprocess, threading, time
 from datetime import datetime
 from pathlib import Path
 from loguru import logger
@@ -15,7 +15,6 @@ from .store import task_ref
 from .timewords import clock
 from .clis import preset_args
 from .clipool import LIMITS, MID_TURN, Cancelled, PartWay, TimedOut, Unfinished, ended_early
-from .selfclose import without_summary
 
 _CLI_CHILDREN = set()
 _CLI_CHILDREN_LOCK = threading.Lock()
@@ -389,20 +388,25 @@ def signed_out_msg(name: str, why: str, cmd: str = '') -> str:
     cli = cliinstall.recipe_for(cmd) or name
     why = re.sub(r'^\s*session/\w+:\s*', '', str(why or ''))        # the protocol's method name is ours, not the owner's to read
     how =_LOGIN_HOW.get(cli, f"run `{cli}` and sign in again")
+    # ...BEHIND THE WALL a terminal's sign-in is HIS (~/.claude, ~/.codex), never the agents' home their CLI reads (clisetup.agent_env): he signed in
+    # again and again there and every agent stayed signed out (the live app, 2026-12-11). The pane is the one road that lands where they read
+    from . import sandbox, sandboxsetup
+    walled = sandbox.on() and bool(set(sandboxsetup.cli_env()) & {'CLAUDE_CONFIG_DIR', 'CODEX_HOME'}) and cli in ('claude', 'codex')
     # named by the AI, not the profile: "coding isn't signed in" says nothing about which sign-in to do
     return (f"{cli} isn't signed in on this machine ({why.strip()[:160]}). Press Set it up on "
-            f"{words.name('ai_apps')} and sign in there in the pane that opens - or {how} in a terminal.")
+            f"{words.name('ai_apps')} and sign in there in the pane that opens" + ('' if walled else f" - or {how} in a terminal") + '.')
 
 
 def engine_failed(name: str, why: str, cmd: str = '', card=None) -> Exception:
     """ONE WAY AN AGENT'S ENGINE THAT WOULD NOT START IS SAID, for every card: a CLI of his own points to its own card on AI CLI agents
     (signed_out_msg); an AI card's harness names THAT card and its Update there, and its task waits for the press (harness.NotReady) - the
     owner, 2026-12-01: "If something doesn't work you go to card to try to reinstall". Its fault is kept until its binary changes."""
-    if card is None: return RuntimeError(signed_out_msg(name, why, cmd))
-    from . import harness
+    from . import cliinstall, failures, harness
+    # ...A CLI OF HIS SIGNED OUT IS AN ENGINE THAT CANNOT START, as a card's is (the burst walk, 2026-12-10: "Failed to authenticate", the task read
+    # "agent stopped" with nothing to press and nothing waiting): its task waits on it, said in one line with its Sign it in, and starts once it answers
+    if card is None: return harness.NotReady(signed_out_msg(name, why, cmd), str(name), str(name), why, failures._fix('Sign it in', 'ai_apps'))
     why = re.sub(r'^\s*session/\w+:\s*', '', str(why or '')).strip()[:160]
     # ...and one too old for the card's settings is said as that - its Update, never a sign-in (harness.MIN)
-    from . import cliinstall
     why = harness.outdated(cliinstall.recipe_for(name), name) or why
     harness.fault(card, why, name)
     return harness.not_ready(_RUN.get()[0], card, why)
@@ -661,8 +665,8 @@ def runs_here(profile: dict) -> bool:
     if not cmd: return False
     from . import demo
     if demo.enabled(): return demo.here(cmd)                  # the demo's invented machine, never the visitor's PATH
-    try: return bool(_resolve_cmd(cmd))
-    except (FileNotFoundError, OSError): return False
+    try: return bool(pathcache.kept(_resolve_cmd, cmd))       # a read: from memory, never the disk again per profile per request
+    except OSError: return False
 
 
 # WHICH CONNECTED CLI PASSED ITS TEST: {key: true|false}, written by the owner's own Test and by setup's pick (firstrun.choose_cli).
@@ -693,7 +697,11 @@ def recheck(store, key: str):
     threading.Thread(target=ask, daemon=True, name=f'cli-recheck-{key}').start()
 
 def record_cli_test(store, key: str, ok: bool):
-    if key: store.set_setting(CLI_TESTS, json.dumps({**cli_tests(store), str(key): bool(ok)}), 'system')
+    if not key: return
+    store.set_setting(CLI_TESTS, json.dumps({**cli_tests(store), str(key): bool(ok)}), 'system')
+    if ok:                                    # ...signed in and answering: what waited on its sign-in is due now (general.queue_retry)
+        from . import harness
+        harness.ready_again(store, str(key))
 
 def answered(store, pick: str):
     """A FAILED TEST IS OVER THE MOMENT THE CLI ANSWERS WORK (the owner, 2026-11-11: "it says codex not claude why?"): the mark was
@@ -1115,7 +1123,7 @@ def migrate_brain_settings(store, cfg: dict = None) -> int:
         if new == row['Pick']: continue
         live = row['ContextKey'] == continuity.context_key(store, row['Pick'], row['Model'])
         store.save_session(row['TaskId'], new, row['Model'], row['NativeId'],
-                           continuity.context_key(store, new, row['Model']) if live else row['ContextKey'])
+                           continuity.context_key(store, new, row['Model']) if live else row['ContextKey'], row['StoodFor'])
         n += 1
     return n
 
@@ -1133,6 +1141,8 @@ def layer_profiles(cfg: dict, store) -> bool:
     agents = cfg.setdefault('agents', {})
     before = json.dumps(agents, sort_keys=True, default=str)
     migrate_brain_settings(store, cfg)          # first: a `cli:<profile>` pick is read as its tool while that profile and its provider exist
+    from . import general
+    general.heal_stand_ins(store)               # ...and a conversation a stand-in ran, saved before that was marked, is given back to its own AI
     if not str(store.get_setting('default_brain') or '').strip():
         key = default_brain(store)
         if key and key in (cfg.get('cli_connections') or {}): store.set_setting('default_brain', key, 'migration')
@@ -1297,8 +1307,8 @@ class ACPSteps:
     and its title, as it goes, is the run's live line. Words and thoughts arrive a token at a time and are traced as whole paragraphs. `flush`
     at the end of the turn ends whatever is still open, so nothing spins after the turn is over."""
 
-    def __init__(self, trace, name: str, held: dict = None):
-        self.trace, self.name, self.held = trace, name, held if held is not None else {}
+    def __init__(self, trace, name: str):
+        self.trace, self.name = trace, name
         self.calls, self.said, self.thought, self.live_at, self.mid, self.asks = {}, [], [], -1e9, None, {}
 
     # ...AND WHAT IT IS THINKING IS SAID AS IT GROWS (the owner, 2026-11-16: "Thinking..." for three minutes with nothing else): about once a
@@ -1308,7 +1318,7 @@ class ACPSteps:
         if (now := time.monotonic()) - self.live_at < self.LIVE_EVERY: return
         # ...the summary taken out of the whole text BEFORE the newest words are kept (2026-11-17): cut first, a block whose opening tag fell
         # off the front read as words - '..."], "nothing_left": false, "answ' on the writing line - and nothing after could tell it apart
-        if (t := without_summary(''.join(parts)).strip()): self.live_at = now; self.trace('live', name, t[-self.LIVE_N:])
+        if (t := ''.join(parts).strip()): self.live_at = now; self.trace('live', name, t[-self.LIVE_N:])
 
     # ── words ───────────────────────────────────────────────────────────────────────────────
     def _words(self):
@@ -1363,7 +1373,8 @@ class ACPSteps:
         self.trace('tool_call', name, {'tool_call_id': c['id'], 'args': args, **({'parent': c['parent']} if c.get('parent') else {})})
         out = ''.join(c['out']).strip() or c.get('text') or c.get('raw_out') or ''
         bad = (c.get('status') == 'failed' or c.get('exit') not in (None, 0)) if failed is None else failed
-        if c['id'] in self.held: out, bad = self.held[c['id']], True          # Taskuary's own answer, not the adapter's "user refused"
+        from .chatlog import answer_of
+        if (w := answer_of(c['id'])) is not None: out, bad = w, True          # Taskuary's own answer (gate._no), not the adapter's "user refused"
         self.trace('tool_result', c['id'], {'result': out, 'is_error': bool(bad)})
 
     def asked(self, tc: dict):
@@ -1406,11 +1417,10 @@ class ACPSteps:
             if not c['done'] and (c['raw'] or c.get('title')): self._finish(c, failed=None if c.get('status') in ('completed', 'failed') else stop not in (None, 'end_turn'))
 
 
-def acp_tracer(trace, name: str, held: dict = None) -> ACPSteps: return ACPSteps(trace, name, held)
+def acp_tracer(trace, name: str) -> ACPSteps: return ACPSteps(trace, name)
 
 
 # ── the ACP road ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-_FELL_BACK: set = set()
 # THE STORE AND TASK A RUN IS FOR, beside run_cli's arguments rather than in them: the ACP road's permission answers need both
 # (gate - the send filter's verdicts, a step held on this task), and run_cli's signature is the one every caller and test fake
 # shares. make_cli_llm sets it around its call; a run with none holds nothing on a task.
@@ -1427,8 +1437,9 @@ def run_context(store, task_id=None):
 def _acp_road(profile: dict) -> bool:
     "Does this run go over ACP: a run marked for it (llm: a general agent's run with hands) and a way to launch it."
     if not profile.get('acp_ok'): return False
-    # ...never a stranger's run, whatever acp_ok says: its trimmed environment (strict_env) marks the floor argv carries (llm.make_cli_llm)
-    if profile.get('strict_env'): return False
+    # ...a stranger's run (its trimmed environment marks it: strict_env, llm.make_cli_llm) only through an adapter whose session carries its
+    # CLI's own reviewer (clis.ADAPTERS `reviewer`), whatever acp_ok says: any other keeps the floor its command line carries (gate._floor)
+    if profile.get('strict_env'): return bool(clis_mod.acp_adapter(profile.get('cmd') or '').get('reviewer')) and not profile.get('acp')
     return bool(_acp_args(profile) or profile.get('acp_cmd') or clis_mod.acp_adapter(profile.get('cmd') or ''))
 def _acp_args(profile: dict) -> list:
     "The arguments its CLI speaks ACP on: the profile's own, else its KNOWN row's - an AI card's harness names none of its own (harness.row)."
@@ -1442,7 +1453,7 @@ def _acp_args(profile: dict) -> list:
 _CLAUDE_DROP = {'-p', '--print', '--verbose', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--include-partial-messages'}
 _CLAUDE_DROP_VALUED = {'--output-format', '--input-format', '--model', '--resume', '-r', '--permission-mode', '--fallback-model'}
 _CODEX_DROP = {'exec', 'e', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', '--full-auto'}
-_CODEX_DROP_VALUED = {'--sandbox', '-s', '--model', '-m', '--ask-for-approval', '-a'}
+_CODEX_DROP_VALUED = {'--sandbox', '-s', '--model', '-m', '--ask-for-approval', '-a', '--profile', '-p'}
 
 
 def _read(path) -> str:
@@ -1504,12 +1515,61 @@ def codex_acp_config(args: list) -> dict:
     return cfg
 
 
+def codex_home(profile: dict) -> Path:
+    "The CODEX_HOME this profile's Codex reads: an AI card's own (harness.row), else the owner's (child_env)."
+    env = {**child_env(), **(profile.get('env') or {})}
+    return Path(env.get('CODEX_HOME') or Path.home() / '.codex')
+
+
+def codex_profile(args) -> str:
+    "The `-p`/`--profile` a Codex argv names, '' where none."
+    a = [str(x) for x in args or []]
+    return next((a[i + 1] for i, x in enumerate(a[:-1]) if x in ('-p', '--profile')), '')
+
+
+def codex_instructions(profile: dict, args=None) -> str:
+    "The developer instructions the profile file its argv names carries (llm.codex_layer) - '' where it names none."
+    from .climodels import tomllib     # ...3.10 has none: tomli, as every other reader takes it
+    if not (name := codex_profile(args if args is not None else profile.get('args'))): return ''
+    try: return str(tomllib.loads((codex_home(profile) / f'{name}.config.toml').read_text(encoding='utf-8')).get('developer_instructions') or '')
+    except (OSError, ValueError): return ''
+
+
+from . import harness as _harness
+
+
+class AdapterMissing(_harness.NotReady, acp_mod.ACPStartError):
+    "A start whose CLI's agent connector cannot run here - no copy of it, and no Node (npx) to fetch one (adapter_missing)."
+
+
+def adapter_missing(profile: dict) -> Exception | None:
+    """WHAT A START WITH NO CONNECTOR WAITS ON (a machine with no Node: every general turn answered "'npx' not found on PATH", 2026-11-06; on
+    one road, ACP or nothing, it ran nothing at all): a CLI whose agents run only through its npm adapter (clis.ADAPTERS), none of it here -
+    no pinned launcher, no copy of Taskuary's, no npx to fetch it - is an engine that cannot start, as a signed-out one is (engine_failed): its
+    task waits in the start queue on that CLI by name (general.queue_retry), its line says why with the Install, and the connector's install
+    (cliinstall.ON_DONE -> harness.ready_again) starts it. None where it can launch."""
+    from . import demo, failures, words
+    ad = {} if profile.get('acp') or profile.get('acp_cmd') else clis_mod.acp_adapter(str(profile.get('cmd') or ''))
+    if not ad or demo.enabled(): return None
+    own = pathcache.which(ad['bin'])
+    if (own and acpadapter.runs_pinned(ad, own)) or acpadapter.kept(ad): return None
+    try: _resolve_cmd('npx'); return None
+    except FileNotFoundError: pass
+    cli = _cli_name(str(profile['cmd'])); name = cli.capitalize()
+    line = (f"{name}'s agents start through its agent connector, which needs Node.js - not on this computer. Install Node.js "
+            f"(nodejs.org), then Install connector on {name}'s card under {words.name('ai_apps')} - this task starts once it is ready.")
+    return AdapterMissing(line, cli, name, 'no Node.js (npx) for the agent connector', failures._fix('Install the connector', 'ai_apps'))
+
+
 def acp_launch(profile: dict) -> dict:
     """How this profile's CLI is started as an ACP agent: {'cmd', 'env', 'mode', 'meta', 'adapter'}.
     A native CLI is its own binary with its ACP arguments (`gemini --acp`); claude and codex are their adapter (clis.ADAPTERS)
     driving the binary the owner already has - the one _resolve_cmd finds, so it is the same login, settings and hooks."""
     name, family, known = profile['cmd'], _cli_name(profile['cmd']), clis_mod.row(profile['cmd'])
     ad = {} if profile.get('acp') else clis_mod.acp_adapter(name)
+    # ...A STRANGER'S RUN IN ITS CLI'S REVIEWER MODE, AND IN NO OTHER (`must`, in_mode): a launch with no such mode is no launch at all
+    if (theirs := bool(profile.get('strict_env'))) and not ad.get('reviewer'):
+        raise acp_mod.ACPStartError(f"{name} has no reviewer mode over ACP, so a stranger's task does not run on it there")
     if not ad:
         cmd = _resolve_cmd(name) + _acp_args(profile)
         arg = known.get('acp_model_arg', profile.get('model_arg') or '--model')
@@ -1517,38 +1577,45 @@ def acp_launch(profile: dict) -> dict:
             from .climodels import split_pick
             model, _ = split_pick(profile['model'])
             if model: cmd += [arg, model]
-        return {'cmd': cmd, 'env': dict(known.get('acp_env') or {}), 'mode': '', 'meta': None, 'adapter': '', 'card': profile.get('card'),
-                'mcp': not known.get('mcp_file'), 'cli': family}
+        return {'cmd': cmd, 'env': dict(known.get('acp_env') or {}), 'mode': '', 'meta': None, 'adapter': '', 'card': profile.get('card'), 'session_env': (),
+                'mcp': not known.get('mcp_file'), 'cli': family, 'joins': bool(known.get('joins'))}
     # the adapter's own command when it is installed (`npm i -g` puts it on PATH: ~2.3 s a start quicker, measured), else npx, pinned
     own = pathcache.which(ad['bin'])
     # ...but only the PINNED one (acpadapter.runs_pinned): a global left by an older release speaks what that release spoke, so npx
     # fetches the pinned version instead and the card's line offers Update
     if own and not acpadapter.runs_pinned(ad, own): own = None
-    # ...else TASKUARY'S OWN PINNED COPY (acpadapter.kept), fetched once behind the first start that had none - npx only until it is there
-    if not own and not profile.get('acp_cmd') and not (own := acpadapter.kept(ad)): acpadapter.keep_soon(ad)
-    # ...and no npx is a start failure, not a missing CLI: the owner's claude is there, and the argv road runs it (a machine with no
-    # Node on PATH answered every general turn "'npx' not found on PATH" and nothing else - 2026-11-06)
+    # ...else TASKUARY'S OWN PINNED COPY (acpadapter.kept), fetched once - by the launch's prime or the first start that had none - and a start
+    # that comes while it is on its way waits for that one download (acpadapter.kept_soon); npx only where it failed or outran the wait
+    if not own and not profile.get('acp_cmd') and not (own := acpadapter.kept(ad)): acpadapter.keep_soon(ad); own = acpadapter.kept_soon(ad)
+    # ...and NO NPX is no road at all (a run with hands is ACP or nothing): its start waits on the connector's install (adapter_missing)
+    if not own and not profile.get('acp_cmd') and (gone := adapter_missing(profile)): raise gone
     try: cmd = list(profile.get('acp_cmd') or ([own] if own else _resolve_cmd('npx') + ['-y', ad['pkg']]))
     except FileNotFoundError as e: raise acp_mod.ACPStartError(f"{ad['pkg']} cannot launch: {e}") from e
     cli = (_resolve_cmd(name) or [name])[-1]
     env = {k: v.replace('{cli}', cli) for k, v in ad['env'].items()}
     args = _own_settings(profile, name, list(profile.get('args') or clis_mod.preset_args(name) or []))
-    meta, dirs = None, []
+    meta, dirs, system = None, [], ''
     if family == 'claude':
-        opts = claude_acp_options(_ours_off(args))
+        opts = claude_acp_options(_asks_off(_ours_off(args)) if profile.get('strict_env') else _ours_off(args))
         if opts: meta = {'claudeCode': {'options': opts}}
     elif family == 'codex':
-        from .harness import OWNER_CLI_OFF, OFF_KEYS          # ...his own Codex starts with ChatGPT's apps and plugins off and no bundled skills - his -c keys after
+        # ...ChatGPT's apps and plugins are closed in the config.toml its app-server starts on (harness.OWNER_KEYS), not here: this is one session's
         cfg = codex_acp_config(args)
-        env['CODEX_CONFIG'] = json.dumps({**{f'features.{k}': False for k in OWNER_CLI_OFF}, **OFF_KEYS, **cfg})
+        env['CODEX_CONFIG'] = json.dumps(cfg)
+        system = codex_instructions(profile, args)      # ...its instructions on session/new's own channel, never in one env value (Windows: 32,767)
         # ...AND ITS WRITABLE ROOTS ARE THE SESSION'S OWN FOLDERS (the egress walk, 2026-11-29): codex-acp sends each turn its mode's sandbox
         # with no writable roots but the session's additionalDirectories, so the -c key above never reached the sandbox - a script writing the
         # task's outputs asked to leave it, and out of the sandbox that is a card. The same roots the argv road writes (codex_roots), handed in
         dirs = [os.path.normpath(r) for r in (cfg.get(ROOTS) if isinstance(cfg.get(ROOTS), list) else []) if os.path.isabs(os.path.normpath(r))]
     from . import sandbox
     mode = ad['mode'] if sandbox.nests() else ad.get('unnested', ad['mode'])
-    return {'cmd': cmd, 'env': env, 'mode': mode, 'meta': meta, 'adapter': ad['pkg'], 'unnamed_own': bool(ad.get('unnamed_own')),
-            'rename': ad.get('rename', ''), 'dirs': dirs, 'card': profile.get('card'), 'mcp': not ad.get('own_mcp')}
+    if theirs: mode = ad['reviewer']
+    # ...NO CONNECTOR IS STARTED AHEAD THROUGH NPX WHILE TASKUARY'S OWN COPY IS ON ITS WAY (`ahead`; the real loop, 2026-12-09: a first Claude
+    # start waited 30-70 s on its connector beside two more downloads of the same package - the copy being kept, and a connector started ahead
+    # that no task ever took: once the copy lands the next start runs IT, a different launch, and the npx one was left running for good)
+    return {'cmd': cmd, 'env': env, 'mode': mode, 'must': theirs, 'meta': meta, 'adapter': ad['pkg'], 'system': system, 'unnamed_own': bool(ad.get('unnamed_own')),
+            'rename': ad.get('rename', ''), 'dirs': dirs, 'card': profile.get('card'), 'mcp': not ad.get('own_mcp'),
+            'ahead': bool(own) or not acpadapter.fetching(ad), 'session_env': tuple(ad.get('session_env') or ()), 'joins': bool(ad.get('joins'))}
 
 
 def _ours_off(args: list) -> list:
@@ -1571,6 +1638,21 @@ def _ours_off(args: list) -> list:
     return out
 
 
+def _asks_off(args: list) -> list:
+    """A stranger's claude argv with its settings file's own permit door left out (origin.session_settings' PermissionRequest hook): over ACP
+    what its reviewer will not decide is session/request_permission, answered at gate.answerer - one road per ask
+    for the owner's. The floor's hook before every call stays (PreToolUse): the reviewer's own yes never reaches the gate."""
+    out = list(args or [])
+    if '--settings' not in out[:-1]: return out
+    i = out.index('--settings'); f = Path(out[i + 1])
+    try: d = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError): return out
+    (d.get('hooks') or {}).pop('PermissionRequest', None)
+    g, body = f.with_name(f.stem + '.acp.json'), json.dumps(d, indent=1)
+    if not g.exists() or g.read_text(encoding='utf-8') != body: g.write_text(body, encoding='utf-8')
+    return [*out[:i + 1], str(g), *out[i + 2:]]
+
+
 def _long(cwd):
     """The folder by its real, long name. Codex's Windows sandbox refused every command in a folder named by its 8.3 short name
     (a temp folder under a long user name) with "Access to the path is denied", and the agent asked to escalate each one (2026-11-06)."""
@@ -1581,10 +1663,16 @@ def _acp_sig(launch: dict, cwd, env: dict) -> tuple:
     """What a kept connection was opened with: a different command, folder, environment's names, options or mode is a new one (clipool._sig).
     ...AND THE TOOLS ITS TASK HAD FOUND (his live log, 2026-11-30: a resumed Codex conversation never listed Taskuary's tools again on their
     list_changed - six turns of run_system, read_attachment and my_task found by find_tools and answered "is not a function"): the next turn
-    after a find opens it again, and the opening lists them (agenttools.found_on)."""
+    after a find opens it again, and the opening lists them (agenttools.found_on). KEPT ON PURPOSE (the review, 2026-12-10, asked for no
+    reopening): a session's own client is what refuses a name it never listed, before Taskuary's door - which runs any tool by its name -
+    is reached, so on a road that does not list again this opening is the only way a found tool is ever called by its name; until it,
+    find_tools' `run` runs it. Whether a session listed again is known only to its client."""
     from .agenttools import found_on
     tid = str((env or {}).get('TASKUARY_TASK') or '')
+    # ...and Codex's session config and instructions by their words, as Claude's options are (meta): changed instructions are a new opening, as
+    # a changed system prompt is Claude's (llm.make_cli_llm.shaped)
     return (tuple(launch['cmd']), str(cwd or ''), hash(tuple(sorted(env))), json.dumps(launch['meta'], sort_keys=True, default=str), launch['mode'],
+            str((launch.get('env') or {}).get('CODEX_CONFIG') or ''), str(launch.get('system') or ''),
             tuple(launch.get('dirs') or ()), tuple(sorted(found_on(tid))) if tid.isdigit() else ())
 
 
@@ -1609,15 +1697,13 @@ def said_afresh(store, task_id, line: str = GONE_LINE) -> None:
     except Exception as e: logger.debug(f'task {task_id}: the fresh start was not said - {e}')
 
 # A CONNECTOR STARTED AHEAD (the speed round, 2026-11-20: every new task's agent waited ~1 s for claude's adapter to start and initialise,
-# before its session even began). Claude's adapter takes a session's own environment with the session (_meta.claudeCode.options.env -
-# claude-agent-acp hands it to the CLI it starts), so the adapter process itself carries nothing of any task: one is started and
-# initialised ahead, the next task's session opens on it, and the next is started behind it. One per launch, never shared.
-_ACP_SPARE, _ACP_SPARE_LOCK = {}, threading.Lock()
-
-
-def _spare_key(cmd, env: dict, timeout=None) -> str:
+# before its session even began; his log, 2026-12-09: inside the wall, with the computer busy, 30-430 s). An adapter that takes a session's
+# own environment with the session (clis.ADAPTERS `session_env`: where it rides in session/new's _meta) carries nothing of any task in its
+# process: one is started and initialised ahead and kept while the app runs (clipool.ahead), the next task's session - new, or back after its
+# own idled out - opens on it, and the next is started behind it. One per launch, never shared, on every road that opens a session (_acp_open).
+def _spare_key(cmd, env: dict) -> str:
     # ...by what the process IS - its command and its environment - never how long its caller will wait on it, which is set as it is taken
-    return hashlib.sha1(json.dumps([list(cmd), sorted(env.items())]).encode('utf-8')).hexdigest()[:16]
+    return 'acp:' + hashlib.sha1(json.dumps([list(cmd), sorted(env.items())]).encode('utf-8')).hexdigest()[:16]
 
 
 def _ahead_cwd() -> str:
@@ -1628,31 +1714,37 @@ def _ahead_cwd() -> str:
 
 def _acp_ready(cmd, env: dict, timeout) -> None:
     "Start and initialise the next connector for this launch, in the background."
-    key = _spare_key(cmd, env, timeout)
-    def go():
-        # ...SAID ONCE IT IS SO (the walled walk, 2026-12-06: "started ahead" was logged as the thread began, over a connector that then died
-        # in every walled server): its start and connect, then the line - or why there is none
-        t0 = time.time()
-        try: c = acp_mod.ACPClient(cmd[0], cmd[1:], cwd=_ahead_cwd(), env=env, timeout=timeout); c.connect()
-        except Exception as e: logger.info(f'acp: no {os.path.basename(str(cmd[0]))} connector started ahead - {e}'); return
-        with _ACP_SPARE_LOCK: old = _ACP_SPARE.pop(key, None); _ACP_SPARE[key] = c
-        if old: old.close()
-        logger.info(f'acp: {os.path.basename(str(cmd[0]))} connector started ahead in {time.time() - t0:.1f}s - the next task takes it ready')
-    threading.Thread(target=go, daemon=True, name='acp-spare').start()
+    from . import clipool, sandbox
+    def start():
+        c = acp_mod.ACPClient(cmd[0], cmd[1:], cwd=_ahead_cwd(), env=env, timeout=timeout); c.wall = sandbox.stamp()
+        try: c.connect(); return c
+        except BaseException: c.close(); raise
+    clipool.ahead(_spare_key(cmd, env), start)
 
 
 def _acp_spare(cmd, env: dict, timeout):
-    "The connector started ahead for this launch, initialised and alive - or None."
-    with _ACP_SPARE_LOCK: c = _ACP_SPARE.pop(_spare_key(cmd, env, timeout), None)
-    if c is not None and not c._alive: c.close(); c = None
-    if c is not None and timeout: c.timeout = timeout
+    """The connector started ahead for this launch, initialised and alive - or None. Walled as it started, it is asked what a start is asked
+    before it is handed its task (sandbox.stands): where the wall cannot be built now it stays kept, and the start waits as any does."""
+    from . import clipool, sandbox
+    if (c := clipool.taken(key := _spare_key(cmd, env))) is None: return None
+    if c.wall != sandbox.stamp(): c.close(); return None
+    if sandbox.on():
+        try: sandbox.stands()
+        except BaseException: clipool._keep(key, c); raise
+    if timeout: c.timeout = timeout
     return c
+
+
+def _in(meta, path: tuple, value) -> dict:
+    "`meta` with `value` at `path`, every level above it kept."
+    return {**(meta or {}), path[0]: _in((meta or {}).get(path[0]), path[1:], value) if path[1:] else value}
 
 
 # THE FIRST START AFTER THE APP OPENS IS PAID FOR IN THE BACKGROUND (the owner, 2026-11-22: "still takes 40 seconds" under "Waiting for the agent
 # to start"; timed: the first start's connect took 9.4 s, every later one under 4 s - the adapter and its CLI loading cold from disk). Each
 # adapter a road here uses is started once, a while after launch, and let go once it answers: nothing is asked of it, nothing is kept
 PRIME_AFTER = 20
+SLOW_START = 5      # a start's open past this many seconds is a slow line of the log, its phases on it (_acp_open)
 def prime_adapters(wait: float = PRIME_AFTER) -> list:
     "Start and close each installed ACP adapter once (clis.ADAPTERS), so his first real start finds them warm. -> the ones primed."
     time.sleep(wait)
@@ -1661,18 +1753,14 @@ def prime_adapters(wait: float = PRIME_AFTER) -> list:
         try:
             if not _resolve_cmd(name): continue                  # ...a CLI this computer does not have needs no warm adapter
             # ...and one NOT YET KEPT is fetched now, not behind his first ask (timed 2026-11-22: through npx a Claude start's connect took 3-10 s,
-            # from the kept copy 0.6-0.8 s); acp_launch starts that fetch, and the prime waits for it to land before warming the copy itself
+            # from the kept copy 0.6-0.8 s); acp_launch starts that fetch and waits for it to land, so the prime warms the copy itself
             l = acp_launch({'cmd': name, 'args': clis_mod.preset_args(name) or []})
-            ad = clis_mod.ADAPTERS[name]
-            for _ in range(60):
-                if acpadapter.kept(ad) or (pathcache.which(ad['bin']) and acpadapter.runs_pinned(ad, pathcache.which(ad['bin']))): break
-                time.sleep(5)
-            l = acp_launch({'cmd': name, 'args': clis_mod.preset_args(name) or []})
-            # ...and where its road keeps a connector started ahead (claude's: _acp_open `spare`), the first one is that spare, with the very
+            # ...and where its road keeps a connector started ahead (_acp_open `spare`), the first one is that spare, with the very
             # environment a task's start asks for (spawn_env, the adapter's own) - timed 2026-11-22: the first Claude task's connect took 7.6 s
             # beside a prime that had just warmed a different process
-            if name == 'claude':
-                _acp_ready(l['cmd'], {**spawn_env({}), **l['env']}, 120); done.append(name); continue     # ...its line said once it is up
+            if l['session_env']:
+                if l['ahead']: _acp_ready(l['cmd'], {**spawn_env({}), **l['env']}, 120)     # ...its line said once it is up
+                done.append(name); continue
             t0 = time.time(); c = acp_mod.ACPClient(l['cmd'][0], l['cmd'][1:], cwd=_ahead_cwd(), env={**os.environ, **l['env']}, timeout=120)
             try: c.connect(); done.append(name); logger.info(f'acp: {name} adapter primed in {time.time() - t0:.1f}s - the first task start finds it warm')
             finally: c.close()
@@ -1681,16 +1769,10 @@ def prime_adapters(wait: float = PRIME_AFTER) -> list:
 _prime_adapters = prime_adapters      # ...the real one, for its own test (tests/conftest.py turns priming off for every server a test starts)
 
 
-@atexit.register
-def _close_spares():
-    with _ACP_SPARE_LOCK: gone = list(_ACP_SPARE.values()); _ACP_SPARE.clear()
-    for c in gone: c.close()
-
-
 def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, fresh_if_gone: bool = False, base: dict = None):
     """A connected session, ready for a prompt: started, initialized, the conversation opened (resumed where there is one),
-    its mode, model and effort set. ACPStartError for anything before the session exists - nothing has run, so run_cli takes
-    the argv road instead. `base`: the environment with nothing of this task in it - given, claude's adapter runs on it (one started
+    its mode, model and effort set. ACPStartError for anything before the session exists - nothing has run, so run_cli tries once
+    more, then says so. `base`: the environment with nothing of this task in it - given, claude's adapter runs on it (one started
     ahead where there is one) and the task's own part rides with its session."""
     # ...EACH PHASE OF A START TIMED, in the log (the owner, 2026-11-22: "still takes 40 seconds" under "Waiting for the agent to start"): spawn,
     # connect, session - so where a slow start spends its seconds is read, never guessed
@@ -1700,14 +1782,15 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
     # ...or, where its CLI starts none of those, the file of its own it reads them from - there for as long as this session is (own_file)
     try: undo = own_file(launch.get('cli') or '', cwd) if not launch.get('mcp') and acp_servers(env) else None
     except (RuntimeError, OSError) as e: raise acp_mod.ACPStartError(str(e)) from e
-    spare = base is not None and bool(launch['adapter']) and _cli_name(name) == 'claude'
+    spare = base is not None and bool(launch.get('session_env')) and not launch.get('must')     # ...a stranger's adapter is its own: its whole process on its trimmed environment
     if spare:
-        own = {k: v for k, v in env.items() if base.get(k) != v}
-        launch = {**launch, 'meta': {'claudeCode': {**((launch['meta'] or {}).get('claudeCode') or {}),
-                                                    'options': {**(((launch['meta'] or {}).get('claudeCode') or {}).get('options') or {}), 'env': own}}}}
-        client, env = _acp_spare(launch['cmd'], base, timeout), base
-    else: client = None
-    try: client = client or acp_mod.ACPClient(launch['cmd'][0], launch['cmd'][1:], cwd=cwd, env=env, timeout=timeout, task=tid)
+        # ...what rides with the session is what the wall would have let into a process of its own (sandbox.walled_env), never more
+        from . import sandbox
+        walled = sandbox.walled_env if sandbox.on() else dict
+        was, now = walled(base), walled(env)
+        launch, env = {**launch, 'meta': _in(launch['meta'], launch['session_env'], {k: v for k, v in now.items() if was.get(k) != v})}, base
+    try: client = (_acp_spare(launch['cmd'], base, timeout) if spare else None) or (launch['cmd'][0](*launch['cmd'][1:]) if callable(launch['cmd'][0]) else
+                   acp_mod.ACPClient(launch['cmd'][0], launch['cmd'][1:], cwd=cwd, env=env, timeout=timeout, task=tid))
     except BaseException as e:
         if undo: undo()
         if not isinstance(e, PermissionError): raise
@@ -1716,33 +1799,36 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
     at['spawn'] = time.time()
     if undo: client.after.append(undo)
     client.unnamed_own = bool(launch.get('unnamed_own'))           # ...its adapter's own lines, told from the model's (acp.prompt)
-    if spare: _acp_ready(launch['cmd'], base, timeout)              # ...the next task's, started now
+    client.joins = bool(launch.get('joins'))                       # ...and a prompt mid-turn joins that turn (acp.steer)
+    if spare and launch.get('ahead', True): _acp_ready(launch['cmd'], base, timeout)              # ...the next task's, started now
     try:
         caps = client._caps if client._caps else client.connect()
         at['connect'] = time.time()
         try:
             if resume and (caps.get('loadSession') or client.can_resume()):
-                try: client.load_session(resume, cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'))
+                try: client.load_session(resume, cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'), system=launch.get('system'))
                 except acp_mod.ACPAgentError as e:
                     if not fresh_if_gone or _SIGNED_OUT.search(str(e)): raise
                     logger.info(f'acp: {name} could not reopen {resume} ({str(e)[:160]}) - a fresh conversation instead')
-                    client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs')); client.fresh_from = resume      # the caller says it once (said_afresh)
+                    client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'), system=launch.get('system')); client.fresh_from = resume      # the caller says it once (said_afresh)
             else:
                 if resume: trace('progress', 'acp', f'{name} cannot reload a session; starting a fresh one')
-                client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'))
+                client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'), system=launch.get('system'))
         except acp_mod.ACPAgentError as e:
             # a CLI that is not signed in answers session/new in its own words: said as a sign-in, not as a broken app (2026-10-25)
             if f := failure_of(name, str(e), launch['cmd'][0], card=launch.get('card')): raise f from e
             raise acp_mod.ACPStartError(f'session: {e}') from e
-        if launch['mode'] and not client.set_option('mode', launch['mode']):
+        if launch['mode'] and not client.set_option('mode', launch['mode']) and not launch.get('must'):
             logger.warning(f"acp: {name} has no '{launch['mode']}' mode - it runs in {client.option('mode').get('currentValue') or 'its own'}")
         # ...AND NAMED BY TASKUARY, whose session it is (walk 27): a session codex-acp has no name for is titled after its first turn by a
         # model call of its own on a model it names itself (gpt-5.6-luna) - one an AI card's gateway does not serve: a 400 "Invalid model
         # name" beside every new conversation, his first words sent along with it. Named, the adapter never asks (clis.ADAPTERS `rename`)
+        in_mode(client, launch, name)
         if launch.get('rename'): client.rename(launch['rename'], f"Taskuary task {(env or {}).get('TASKUARY_TASK') or ''}".strip())
         done = time.time()
-        logger.info(f"acp: {name} opened in {done - t0:.1f}s - spawn {at.get('spawn', t0) - t0:.1f}s, connect {at.get('connect', t0) - at.get('spawn', t0):.1f}s, "
-                    f"session {done - at.get('connect', t0):.1f}s{' (resumed)' if resume else ''}")
+        # ...and a slow one reads as every slow line of the log does (server.request_log), so whoever reads the slow lines reads this start
+        logger.info(f"acp: {name} opened in {done - t0:.1f}s{' - slow' if done - t0 >= SLOW_START else ''}: spawn {at.get('spawn', t0) - t0:.1f}s, "
+                    f"connect {at.get('connect', t0) - at.get('spawn', t0):.1f}s, session {done - at.get('connect', t0):.1f}s{' (resumed)' if resume else ''}")
         return client
     except BaseException:
         client.close(); raise
@@ -1781,6 +1867,16 @@ def offered_effort(want: str, vals: list) -> str:
     return min(known, key=lambda v: (abs(EFFORTS.index(v) - EFFORTS.index(want)), EFFORTS.index(v))) if known else ''
 
 
+def in_mode(client, launch: dict, name: str) -> None:
+    """A STRANGER'S SESSION RUNS IN ITS REVIEWER'S MODE OR NOT AT ALL (launch `must`): ACPStartError where the session is in any other - the
+    adapter offers none by that name, or took it back (claude-agent-acp falls from auto to acceptEdits on a model with no reviewer). Asked as
+    it opens and after its model is set, before a word of the turn is sent."""
+    if not launch.get('must'): return
+    client.must_mode = launch['mode']            # ...and held to it from here on: a fall its adapter only tells of ends it (acp._notified)
+    if (now := client.option('mode').get('currentValue')) != launch['mode']:
+        raise acp_mod.ACPStartError(f"{name} is in its {now or 'own'} mode, not '{launch['mode']}' - the one a stranger's task runs in")
+
+
 def _acp_gears(client, profile: dict, name: str, trace):
     """The run's model and effort as session config options, each as the agent spells it (offered_model, offered_effort). A model it has
     nothing near is said to the owner; everything else is a debug line, and it runs on its own."""
@@ -1799,29 +1895,30 @@ def _acp_gears(client, profile: dict, name: str, trace):
 
 
 STOP_GRACE = 2.0                 # seconds a stopped turn has to honour session/cancel before its process is closed
-NO_GOES_ON = 8                   # turns one prompt may go on for after a no of ours ended its turn (run_acp) - a loop of nos ends, as Cancelled
 
 
-# A NO OF OURS IS AN ANSWER, NEVER THE END OF THE TURN (the HIPAA walk, 2026-11-21): codex-acp offers Codex's "cancel" as its only reject, so
-# every hold or refusal aborted Codex's turn - filed "Cancelled" with Try again over the live Approve card, and the agent never heard why. ONE
-# ROAD for every ACP turn, a run's and a kept session's (his live task, 2026-12-07: the session's refusal came as a typed line after the abort,
-# and the agent told him "I stopped when you interrupted" - he never had): the same conversation goes on at once, told what the step's answer
-# would have said on an adapter that goes on. Only his own stop (`stopped`) ends it there
-def goes_on(client, stop, said, told: list, stopped, trace=None) -> tuple:
-    "(stop, said) of the turn once every no of ours that cancelled it has been answered by going on, told why."
-    for _ in range(NO_GOES_ON):
-        if stop != 'cancelled' or stopped() or not told: break
-        words, told[:] = '\n\n'.join(t['words'] for t in told), []
-        if trace: trace('progress', 'acp', 'a step it asked for was not run - it goes on, told why')
-        stop, said = client.prompt(words)
-    return stop, said
+# A NO OF OURS ENDS NOTHING BUT ITS STEP (the HIPAA walk, 2026-11-21: codex-acp's only reject is Codex's "cancel"): a turn its adapter ended
+# there ended, its last words its answer, never his stop - and what the no said is an event its next turn is told (events.take). Taskuary
+# never prompts again in its place (locked rule 3, 2026-12-09: "we should never ever have that")
+def _steer_beside(client, told: list, words: str) -> str:
+    """What a no said, into the running turn at its next step (the owner, 2026-12-11: "steer it mid-turn when it has a moment"): sent from a
+    thread of its own - a permission is answered on the thread that reads the adapter's replies, so a steer awaited there waits on itself -
+    and kept for its next turn (`told`) where the adapter did not take it in. '' where the adapter takes no words mid-turn."""
+    if not client.can_steer(): return ''
+    def go():
+        try: got = client.steer(words)
+        except Exception as e: got = str(e)
+        if got != 'injected': told.append({'words': words, 'tell': True})
+    threading.Thread(target=go, daemon=True, name='acp-steer-no').start()
+    return 'injected'
 
 
 def tell_rest(store, task_id, told: list) -> None:
-    "A refusal's reason the turn went on past (its adapter answered the step \"refused\") said by the one road, as it always was."
-    if store is not None and str(task_id or '').isdigit() and (rest := [t['words'] for t in told if t['tell']]):
-        from .browsergate import _tell
-        for w in rest: _tell(store, int(task_id), w)
+    "A no's reason the turn did not take in (`told`), kept as an event its agent's next turn is told - never a turn of its own."
+    if store is not None and str(task_id or '').isdigit():
+        from . import events
+        for t in told:
+            if t['tell']: events.note(store, int(task_id), t['words'])
     told[:] = []
 # A STEP THE SANDBOX FAILED IS SAID AS THE SANDBOX'S, NEVER THE SERVER'S (his live log, 2026-11-30: asked for SQL on his company database, his
 # Codex agent ran sqlcmd with Windows sign-in; inside Codex's Windows sandbox - its own restricted token, no sign-in of his and no network - it
@@ -1830,7 +1927,7 @@ def tell_rest(store, task_id, told: list) -> None:
 # nothing could connect, and the agent told him to run `node server.js` in his own PowerShell): what it lacks - his sign-in, the network, a port
 # to listen on - is read off the operating system's and the sandbox's own codes, a message format, never words judged: Windows' SEC_E_NO_CREDENTIALS
 # (0x8009030E) and WSAEACCES (10013, a socket the sandbox forbids), a runtime's `listen EACCES` / `connect EPERM`, Codex's "sandbox denied".
-# The agent hears what happened and the way on, as it hears a no of ours (NO_GOES_ON): the same command asked outside the sandbox is his one
+# The agent hears what happened and the way on, as it hears a no of ours (tell_rest): the same command asked outside the sandbox is his one
 # card (gate.outside - the command is remembered on its task here), whose press runs it in its folder and keeps a server up (serve.py)
 SANDBOX = re.compile(r'No credentials are available in the security package|SEC_E_NO_CREDENTIALS|0x8009030E|WSAEACCES|(?:WinError|os error) 10013\b'
                      r'|\b(?:listen|bind|connect) E(?:ACCES|PERM)\b|sandbox denied', re.I)
@@ -1849,7 +1946,7 @@ def sandbox_fact(u: dict, cli: str = 'Codex') -> str:
     return (f"That command ran inside {cli}'s sandbox, which carries no network, no port to listen on and none of the owner's sign-in: \"{m[0]}\" "
             "is the sandbox's answer, not the server's - nothing outside it was reached. The same command asked to run outside the sandbox is his "
             "one card: his press runs it in this folder, and one that keeps listening (a server) stays up for this task, its link on that card; "
-            "a system connected to Taskuary is read with run_system (find_tools names it, its fields and a call).")
+            "a system connected to Taskuary is read with its own tools.")
 def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, extra_env: dict = None, store=None):
     """One headless turn over ACP. Returns (result, session_id, diff) - run_cli's own contract, so
     nothing upstream can tell which road a run took.
@@ -1857,7 +1954,7 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     The session id is RETURNED by session/new rather than scraped out of a vendor's temp directory, the progress arrives as typed
     events, and every tool call the agent asks to make is answered by gate - Taskuary's rules, not a bypass flag. A kept
     conversation (keep_alive: a general agent's task, the Assistant) holds its connection between turns in clipool, as the argv
-    road holds its claude process, so a turn after the first pays no start-up. ACPStartError means nothing ran: run_cli falls back.
+    road holds its claude process, so a turn after the first pays no start-up. ACPStartError means nothing ran: run_cli tries once more.
     """
     profile = with_cmd(profile, store); name = profile['cmd']
     launch, cwd, keep = acp_launch(profile), _long(profile.get('cwd')), profile.get('keep_alive')
@@ -1876,14 +1973,13 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     trace('prompt', 'prompt_sent_to_agent', prompt)
     trace('tool', 'cli', f"{name} over acp{' via ' + launch['adapter'] if launch['adapter'] else ''} cwd={cwd or os.getcwd()}"
                          + (f' resume={resume}' if resume else '') + (f' live={keep}' if keep else ''))
-    head0 = _git(cwd, 'rev-parse', 'HEAD')
+    head0 = _git(cwd, 'rev-parse', 'HEAD') if cwd else ''
     held, asked, told = {}, threading.Event(), []            # `asked`: this turn's prompt is on its way to the agent; `told`: what each no says
-    steps = ACPSteps(trace, name, held)
+    steps = ACPSteps(trace, name)
     ctx_store, task_id = _RUN.get()
     gstore = store if store is not None else ctx_store
-    # ...`steer`: his answer to a held call goes into the turn at once, as the call's own answer (gate._no) - never a new prompt after it
     gate = gate_.answerer({'store': gstore, 'task_id': task_id, 'cli': _cli_name(name), 'cwd': cwd, 'sid': client.session_id,
-                           'steer': lambda words: client.steer(words) if client.can_steer() else ''}, trace, held, told)
+                           'steer': lambda w: _steer_beside(client, told, w)}, trace, held, told)
     # ...THE AGENT'S OWN UPDATES ARE THE CHAT'S RECORD (the owner, 2026-11-23): a run for a task's chat (a trace that takes them: general's
     # `visible.acp`) hands each one in as it comes, before its trace's echo - drawn as the agent sent it, one row per call patched in place
     # ...and a permission asked is the call's own update too (its toolCall): onto its row, the agent's options with it, before the answer
@@ -1929,8 +2025,11 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
         # over; what runs next is never the one being stopped
         # ...AND A STOP PRESSED BEFORE ITS PROMPT WAS SENT IS STILL ITS STOP: it looked for this turn's lock, found none taken yet and was lost,
         # and the turn ran on unstopped. It is sent the moment this turn's prompt is on its way (`sent`), and never once the turn is over
+        # ...AND IT ENDS WITH ITS TURN (the conformance round, 2026-12-09): waiting on a Stop that never came, one thread a turn stayed for good
         def _cancel():
-            cancel.wait(); asked.wait()
+            while not cancel.wait(0.2):
+                if over.is_set(): return
+            asked.wait()
             if over.is_set(): return
             client.cancel()
             if not over.wait(STOP_GRACE): clipool.drop(keep, conv) if keep else client.close()
@@ -1938,19 +2037,19 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     stop, ok = None, False               # ...set before anything can raise: the `finally` reads both, whatever ended the turn
     try:
         with conv.lock:
-            if launch['adapter']: _acp_gears(client, profile, name, trace)     # a native CLI took its model on its command line
+            if launch['adapter']: _acp_gears(client, profile, name, trace); in_mode(client, launch, name)     # a native CLI took its model on its command line
             # ...A STOP PRESSED BEFORE ITS PROMPT WAS SENT: the prompt is never sent. Sent and then cancelled, an agent quick enough did the work
             # he stopped (a call the gate allows on its own runs) and only its answer was thrown away. Nothing was asked: the conversation is sound
             if cancel is not None and cancel.is_set(): stop, ok = 'cancelled', True; raise Cancelled(client.session_id)
             since = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            stop, said = goes_on(client, *client.prompt(prompt, sent=asked.set), told, lambda: cancel is not None and cancel.is_set(), trace)
+            stop, said = client.prompt(prompt, sent=asked.set)
             conv.turns += 1; conv.used = time.time()
         ok = True
         # WHAT THE TURN USED, onto its route row (aiusage.Metered's meter): the adapter's count, else the CLI's own log (aiusage.acp_turn)
         aiusage.note_turn(aiusage.acp_turn(_cli_name(name), client.last_turn, client.session_id, since))
         # ONE CONTRACT FOR A STOPPED TURN on every road: Cancelled, with the conversation it was on - never a blank success
-        if stop == 'cancelled': raise Cancelled(client.session_id)
-        if stop and stop != 'end_turn':
+        if stop == 'cancelled' and cancel is not None and cancel.is_set(): raise Cancelled(client.session_id)
+        if stop and stop not in ('end_turn', 'cancelled'):                 # ...cancelled by its adapter at a no of ours: the turn ended (tell_rest)
             trace('progress', 'acp', f'the turn ended early: {stop}')
             # ...and a turn that ended early with nothing said is a failure, as the kept road reads its CLI's own error result - never an empty reply
             # filed as done: ended part-way, in the sentence for its reason, its conversation kept for the next line
@@ -1988,13 +2087,6 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
 HELD_ONLY = "{cli} couldn't start just now, so nothing ran{why}. Try again, or pick another AI for this task"
 
 
-def _fell_back(name: str, why, trace):
-    "An ACP start that failed: said once in the log per CLI, and on this run's launch line; the run goes on over argv."
-    if name not in _FELL_BACK:
-        _FELL_BACK.add(name); logger.warning(f'acp: {name} did not start over ACP ({why}) - running it on its command line instead')
-    trace('tool', 'acp', f'{name} over acp did not start ({str(why)[:200]}) - this run uses the command line')
-
-
 def spawn_env(profile: dict, extra_env: dict = None) -> dict:
     "A headless CLI's environment: the process's own, or - for a stranger's task (profile strict_env) - only what terminal.STRICT_ENV lets through."
     from .terminal import strict_ok          # lazy: terminal imports this module
@@ -2017,15 +2109,15 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     `images` [(media type, base64)]: shown to a one-shot claude as image blocks (sees_images); dropped elsewhere.
     Returns (result, session_id, diff)."""
     # Whatever built this prompt, a credential in it would go to the CLI's provider and be filed
-    # in the run's own trace two lines below. task_context() writes each message's BodyText in
-    # verbatim, so mail is the likeliest way one arrives here. See redact.py.
+    # in the run's own trace two lines below. Mail rides in verbatim, so it is the likeliest way
+    # one arrives here. See redact.py.
     prompt = redact.scrub(prompt)
-    # The ACP road, for the profiles marked for it: the general agent's tool-using runs, on a CLI that speaks the protocol natively
-    # or through its adapter (claude, codex). Triage, the drafter, coding
-    # sessions and every pane stay on the argv road below - and so does a run whose agent did not start over ACP (ACPStartError:
-    # nothing ran), said once in the log. See docs/acp-transport.md.
+    # The ACP road, for the profiles marked for it: every run with hands, on a CLI that speaks the protocol natively or through its
+    # adapter (claude, codex) - there or not at all: its steps are asked for in ACP's permission request, and a command line would run
+    # them outside it. No-tool judgements (triage, the drafter), a stranger's look and every pane stay on the argv road below.
     if _acp_road(profile):
         try: return run_acp(profile, prompt, trace, resume=resume, cancel=cancel, extra_env=extra_env, store=store)
+        except AdapterMissing: raise          # ...nothing to try again: its start waits on the connector (adapter_missing)
         except acp_mod.ACPStartError as first:
             # ...A START THAT FAILED IS TRIED AGAIN ONCE BEFORE HE HEARS OF IT (the owner's live app, 2026-11-22: "session/new: Internal error" after
             # 40 s, in the minute triage and another task's start were busy; both his cards started in 0.9 s a moment later): nothing ran, so a
@@ -2035,10 +2127,8 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
                 logger.info(f'acp: {profile.get("cmd")} did not start ({str(first)[:160]}) - trying once more')
                 try: return run_acp(profile, prompt, trace, resume=resume, cancel=cancel, extra_env=extra_env, store=store)
                 except acp_mod.ACPStartError as again: e = again
-            if profile.get('held_only'):
-                logger.warning(f"acp: {profile.get('cmd')} did not start twice - {str(e)[:300]}")
-                raise RuntimeError(HELD_ONLY.format(cli=_cli_name(str(profile.get('cmd') or '')).capitalize(), why='')) from e
-            _fell_back(str(profile.get('cmd') or ''), e, trace)
+            logger.warning(f"acp: {profile.get('cmd')} did not start twice - {str(e)[:300]}")
+            raise RuntimeError(HELD_ONLY.format(cli=_cli_name(str(profile.get('cmd') or '')).capitalize(), why='')) from e
     profile = with_cmd(profile, store); name = profile['cmd']
     family = _cli_name(name)
     args = list(profile.get('args') or preset_args(name) or ['-p'])
@@ -2376,7 +2466,7 @@ def warm_cli(profile: dict, resume: str = None, extra_env: dict = None, store=No
     brain, a CLI with no stream-json input): there is nothing to have ready."""
     profile = with_cmd(profile, store); name = profile['cmd']
     args = list(profile.get('args') or preset_args(name) or ['-p'])
-    if profile.get('keep_alive') and _acp_road(profile) and (ok := _warm_acp(profile, resume, extra_env, store, swap)) is not None: return ok
+    if profile.get('keep_alive') and _acp_road(profile): return _warm_acp(profile, resume, extra_env, store, swap)
     if not _keeps(profile, _cli_name(name), args): return False
     from . import clipool
     try: return clipool.warm(profile['keep_alive'], _resolve_cmd(name) + _own_settings(profile, name, args) + _model_args(profile, name),
@@ -2386,8 +2476,7 @@ def warm_cli(profile: dict, resume: str = None, extra_env: dict = None, store=No
 
 def _warm_acp(profile: dict, resume, extra_env, store, swap: bool) -> bool:
     """warm_cli for a kept conversation on the ACP road: its connection opened and its session ready before the first turn - the
-    adapter's start-up (3-5 s, measured) paid while the owner reads. None for a start that fails: warm_cli warms the argv
-    process instead, the one the turn will fall back to."""
+    adapter's start-up (3-5 s, measured) paid while the owner reads. False for a start that fails: the turn tries again itself."""
     from . import clipool
     try:
         name, launch, cwd = profile['cmd'], acp_launch(profile), _long(profile.get('cwd'))
@@ -2396,7 +2485,7 @@ def _warm_acp(profile: dict, resume, extra_env, store, swap: bool) -> bool:
         return clipool.warm_with(profile['keep_alive'], sig, lambda: acp_mod.Conversation(
             _acp_open(name, launch, cwd, env, resume, profile.get('timeout'), lambda *a: None, fresh_if_gone=True, base=base), sig), resume, swap=swap)
     except acp_mod.ACPStartError as e:
-        logger.info(f"acp: {profile['cmd']} not warmed over ACP - {e}"); return None
+        logger.info(f"acp: {profile['cmd']} not warmed over ACP - {e}"); return False
 
 
 def _run_live(profile: dict, name: str, cmd: list, prompt: str, trace, keep: str, resume, cancel, extra_env, spare: bool = False, images=None):
@@ -2455,47 +2544,6 @@ def _run_live(profile: dict, name: str, cmd: list, prompt: str, trace, keep: str
     out = str(final.get('result') or '').strip()
     trace('output', name, out[-1000:])
     return out, final.get('session_id'), None
-
-
-def task_context(store, task_id: int) -> str:
-    d = store.task_detail(task_id)
-    t = d['task']
-    lines = [f"Task {d['ref']}: {t.get('Title')}", f"Kind: {t.get('Kind')}  Status: {t.get('Status')}",
-             f"Summary: {t.get('Summary') or ''}", '', 'Messages:']
-    for m in d['messages']:
-        lines += [f"- [{m.get('SentAt')}] {m.get('FromName') or m.get('FromEmail')}: {m.get('Subject') or ''}",
-                  f"  {str(m.get('BodyText') or '')[:1500]}"]
-    lines += ['', 'Thread:'] + [f"- {c.get('Actor')}: {str(c.get('Body'))[:300]}" for c in d['comments']]
-    mem = memory_block(store, d['messages'])
-    if mem: lines += ['', mem]
-    from . import knowledge
-    kb = knowledge.block(store, ' '.join(f"{m.get('Subject') or ''} {m.get('BodyText') or ''}" for m in d['messages'])[:4000])
-    if kb: lines += [kb.strip()]
-    # the owner's people (orgchart.py), so "send it to whoever owns payroll" has a name - not on a stranger's task (context.build's rule)
-    from . import orgchart, origin
-    if (org := orgchart.block(store)) and origin.of_task(store, task_id)[0] != 'stranger': lines += ['', "The owner's people:", org]
-    return '\n'.join(lines)
-
-
-# A VERDICT note is written by Taskuary and quotes the mail it was given on - its subject, its sender (server._learn_promotion
-# and its siblings). On a stranger's task that is the stranger's text, and under "learned from the owner - FOLLOW these" the
-# reviewer and the agent read it as the owner's (task 10 live check: a stranger's subject line rode into the first prompt).
-OWNER_SOURCES = ('manual', 'writing', 'owner')     # 'owner': a line the owner said (memory.notes)
-
-def memory_block(store, messages: list, owner_only: bool = False) -> str:
-    """The standing notes an agent working this thread has to follow - the ones that bear on
-    THIS thread, not every note on file. It used to be every match with no cap at all, which
-    grows without limit as the owner keeps giving verdicts; ranking by what the thread actually
-    says puts the ones that matter at the top and says how many were left out."""
-    from .ingest import relevant_notes
-    text = ' '.join(f"{m.get('Subject') or ''} {m.get('BodyText') or ''}" for m in messages)[:4000]
-    keep = (lambda n: n.get('Source') in OWNER_SOURCES) if owner_only else None   # a stranger's task: only notes in the owner's own words
-    notes, left = relevant_notes(store, [(m.get('FromEmail') or '') for m in messages], text, keep=keep)
-    if not notes: return ''
-    return ('Standing notes (learned from the owner - FOLLOW these):\n'
-            + '\n'.join(f'- {n}' for n in notes)
-            + (f'\n({left} more apply to this thread but did not fit - ask before assuming '
-               'nothing else was said.)' if left else ''))
 
 
 # dispatch() lived here: one open->close HEADLESS run on a task, the CLI working and closing

@@ -16,6 +16,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Callable,
+    ClassVar,
     Dict,
     List,
     Optional,
@@ -154,7 +155,7 @@ class ProjectConfigDefault:
     DEFAULT_DIR_FOR_OUTPUT = "output"
     DEFAULT_DIR_FOR_SDOC_CACHE = "output/_cache"
 
-    DEFAULT_FEATURES: List[str] = [
+    DEFAULT_FEATURES: ClassVar[List[str]] = [
         ProjectFeature.TABLE_SCREEN,
         ProjectFeature.TRACEABILITY_SCREEN,
         ProjectFeature.DEEP_TRACEABILITY_SCREEN,
@@ -299,7 +300,7 @@ class ProjectConfig:
             dir_for_sdoc_cache = os.path.join(
                 tempfile.gettempdir(),
                 "strictdoc_cache",
-                get_md5(os.getcwd()),
+                get_md5(str(Path.cwd())),
             )
 
         # Adding a __version__ part to the cache directory improves traceability
@@ -330,7 +331,10 @@ class ProjectConfig:
         )
         self.server_host: str = server_host
 
-        assert isinstance(server_port, int) and 1024 < server_port < 65000, (
+        assert isinstance(server_port, int), (
+            f"config: server_port: invalid port: {server_port}."
+        )
+        assert 1024 < server_port < 65000, (
             f"config: server_port: invalid port: {server_port}."
         )
         self.server_port: int = server_port
@@ -342,10 +346,11 @@ class ProjectConfig:
         # server instead of all at once. A value of 0 disables the chunked
         # rendering of documents.
         #
-        assert (
-            isinstance(lazy_document_loading_threshold, int)
-            and lazy_document_loading_threshold >= 0
-        ), (
+        assert isinstance(lazy_document_loading_threshold, int), (
+            "config: lazy_document_loading_threshold: must be a non-negative "
+            f"integer: {lazy_document_loading_threshold}."
+        )
+        assert lazy_document_loading_threshold >= 0, (
             "config: lazy_document_loading_threshold: must be a non-negative "
             f"integer: {lazy_document_loading_threshold}."
         )
@@ -881,7 +886,7 @@ class ProjectConfig:
         if export_config.output_dir is not None:
             output_dir = export_config.output_dir
         if not os.path.isabs(output_dir):
-            cwd = os.getcwd()
+            cwd = str(Path.cwd())
             output_dir = os.path.join(cwd, output_dir)
         self.output_dir = output_dir
 
@@ -1056,7 +1061,7 @@ class ProjectConfig:
             if project_path is not None and not os.path.isabs(drawio_path):
                 drawio_path = os.path.join(project_path, drawio_path)
             drawio_path = os.path.abspath(drawio_path)
-            if os.path.isdir(drawio_path):
+            if Path(drawio_path).is_dir():
                 if not os.path.isfile(os.path.join(drawio_path, "index.html")):
                     raise ValueError(
                         "config: drawio_path: "
@@ -1129,7 +1134,7 @@ class ProjectConfig:
         #
         # Resolve the source root path.
         #
-        if os.path.isdir(project_path):
+        if Path(project_path).is_dir():
             source_root_path = self.source_root_path
             if source_root_path is not None:
                 original_source_root_path = source_root_path
@@ -1138,7 +1143,7 @@ class ProjectConfig:
                         project_path, source_root_path
                     )
                     source_root_path = os.path.abspath(source_root_path)
-                if not os.path.isdir(source_root_path):
+                if not Path(source_root_path).is_dir():
                     raise ValueError(
                         "config: "
                         "source_root_path: "
@@ -1315,7 +1320,8 @@ class ProjectConfig:
         return self.environment.get_static_files_paths()
 
     def get_project_hash(self) -> str:
-        assert self.input_paths is not None and len(self.input_paths) > 0
+        assert self.input_paths is not None
+        assert len(self.input_paths) > 0
         return get_md5(self.input_paths[0])
 
     def get_relevant_source_nodes_entry(
@@ -1414,7 +1420,7 @@ class ProjectConfigLoader:
         project_config: ProjectConfig = cls.load_from_path_or_get_default(
             path_to_config=path_to_config
         )
-        project_config.input_paths = [os.getcwd()]
+        project_config.input_paths = [str(Path.cwd())]
         project_config.validate_and_finalize()
         return project_config
 
@@ -1528,7 +1534,7 @@ class ProjectConfigLoader:
     ) -> ProjectConfig:
         if not os.path.exists(path_to_config):
             return ProjectConfig.default_config()
-        if os.path.isdir(path_to_config):
+        if Path(path_to_config).is_dir():
             path_to_config_dir = path_to_config
             # Prefer the Python config file when both are present.
             path_to_py_config = os.path.join(

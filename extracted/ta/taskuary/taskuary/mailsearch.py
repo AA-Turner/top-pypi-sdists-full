@@ -72,7 +72,7 @@ def search(store, sender: str = '', subject: str = '', words: str = '', since: s
     walks, 2026-12-07, every search's first hit was the task's own opening line, and "nothing known" never read as nothing."""
     may, own = reader(store, tid), str(tid or '')
     ok = lambda r: may(r) and not (own and str(r.get('TaskId') or '') == own)
-    who, subj = str(sender or '').strip().lower(), str(subject or '').strip().lower()
+    who, subj = str(sender or '').strip().lower(), tokens(subject)       # ...a subject by its words, any order: a phrase to the letter missed "FW: Payroll Accruals - November"
     want = tokens(f'{subject or ""} {words or ""}')
     lo, hi = _day(since, 'since'), _day(until, 'until')
     try: limit = max(1, min(int(limit or 20), 100))
@@ -87,21 +87,26 @@ def search(store, sender: str = '', subject: str = '', words: str = '', since: s
 
 
 def _found(store, want, who, subj, lo, hi, limit, ok, part=False) -> list:
-    """Hits with every word of `want` in the index's order - or, `part`, with any of them: most words first, then a word in the sender, then newest."""
-    ids = store.message_search(want, who, 3650, loose=part) if (want or who) else None
+    """Hits with every word of `want` in the index's order - or, `part`, with any of them: most words first, then a word in the sender, then newest.
+    A word a partial hit "has" is the WHOLE word, as the index holds it and the full match reads it - asked of the index word by word: a
+    replay, 2026-12-09, had a three-letter word answered with every mail of a colleague whose first name began with it, pages of it."""
+    idx = {w: store.message_search([w], who, 3650) for w in want} if part else {}
+    if part: ids = None if None in idx.values() else list(dict.fromkeys(i for v in idx.values() for i in v))
+    else: ids = store.message_search(want, who, 3650) if (want or who) else None
     if ids is None:                                  # no index (or nothing to match on): the newest, scanned
         from .concierge import newest_rows
         rows = newest_rows(store, 3650)
     else:
         rank = {i: n for n, i in enumerate(ids)}
-        rows = sorted(store.feed(limit=len(ids) or 1, days=3650, ids=ids, live_state=()), key=lambda r: rank[r['MessageId']])
+        # ...every one the index found, whatever list shows it (`every`): history, his own sent copy and one skipped at the first sync are saved mail too
+        rows = sorted(store.feed(limit=len(ids) or 1, days=3650, ids=ids, live_state=(), every=True), key=lambda r: rank[r['MessageId']])
     out = []
     for r in rows:
         if r.get('Channel') == 'assistant' or not ok(r): continue
         if who and who not in f"{r.get('FromName') or ''} {r.get('FromEmail') or ''}".lower(): continue
-        if subj and subj not in str(r.get('Subject') or '').lower(): continue
+        if subj and not all(w in str(r.get('Subject') or '').lower() for w in subj): continue
         has = set(tokens(f"{r.get('Subject') or ''} {r.get('Preview') or ''} {r.get('BodyText') or ''} {_who(r)}"))
-        got = [w for w in want if w in has or (part and any(t.startswith(w) for t in has))]
+        got = [w for w in want if (w in has if ids is None else r['MessageId'] in idx[w])] if part else [w for w in want if w in has]
         if part and not got or not part and ids is None and want and len(got) < len(want): continue
         sent = str(r.get('SentAt') or '')[:10]
         if (lo and sent < lo) or (hi and sent > hi): continue
@@ -134,11 +139,10 @@ def message(store, mid, tid=None) -> dict | None:
     thread = list(filter(reader(store, tid), store.thread_messages(m.get('ConversationId'), m.get('Subject'), 40) or [m]))
     # ...with the addresses its words carry (channels.kept_links): "pay at the link below" was read whole and still had no link in it
     from .channels import kept_links
-    from . import linkdocs
+    from . import linkdocs, mailfiles
     return {**_hit(m), 'body': str(m.get('BodyText') or ''), 'to': str(m.get('RecipientsJson') or ''), 'links': kept_links(m),
             'messages': [_hit(x) for x in thread if x.get('Channel') != 'assistant'],
-            'attachments': [{'id': x['AttachmentId'], 'name': x.get('Name'), 'bytes': x.get('Size')}
-                            for x in store.list_attachments(m['MessageId']) or [] if not x.get('Inline')],
+            'attachments': [{'id': x['AttachmentId'], 'name': x.get('Name'), 'bytes': x.get('Size')} for x in mailfiles.sent(store, m)],
             # ...and the documents its words link to (linkdocs), read by read_attachment `document` - a shared sheet is the mail's file too
             'documents': [{'document': f"m{m['MessageId']}/{d['id']}", 'name': linkdocs.name_of(d, linkdocs.peek(d)), 'url': d['url']}
                           for d in linkdocs.of_msg(m)]}

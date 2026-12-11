@@ -11,6 +11,7 @@ from functools import wraps
 from threading import get_ident
 
 from tango._internal.instrumentation import _forcefully_traced_method
+from tango._internal.warn import PyTangoUserWarning, warn_once
 
 # Tango imports
 from tango._tango import GreenMode
@@ -93,6 +94,10 @@ class AbstractExecutor:
     def in_executor_context(self):
         return self.ident == (get_ident(), os.getpid())
 
+    def is_closed(self):
+        """Return True if submitted operations can no longer run."""
+        return False
+
     def delegate(self, fn, *args, **kwargs):
         """Delegate an operation and return an accessor."""
         if not self.asynchronous:
@@ -160,6 +165,12 @@ def get_object_green_mode(obj):
 
 
 def get_executor(green_mode=None):
+    """Return the global executor of a green mode.
+
+    :param green_mode: the :class:`~tango.GreenMode` to get the executor for.
+        Defaults to the current green mode, see :func:`get_green_mode`.
+    :raises TypeError: if ``green_mode`` is not a :class:`~tango.GreenMode`.
+    """
     if green_mode is None:
         green_mode = get_green_mode()
     # Valid green modes
@@ -298,9 +309,19 @@ def green(fn=None, consume_green_mode=True, update_signature_and_docstring=False
 def green_callback(fn, obj=None, green_mode=None):
     """Return a green verion of the given callback."""
     executor = get_object_executor(obj, green_mode)
+    closed_loop_warning_key = object()
 
     @wraps(fn)
     def greener(*args, **kwargs):
+        if executor.is_closed():
+            name = getattr(fn, "__qualname__", None) or repr(fn)
+            warn_once(
+                f"Events for {name} are dropped: the event loop in which it was "
+                "subscribed is closed. Unsubscribe before the event loop ends.",
+                key=closed_loop_warning_key,
+                category=PyTangoUserWarning,
+            )
+            return None
         return executor.submit(_forcefully_traced_method(fn), *args, **kwargs)
 
     return greener
@@ -314,20 +335,29 @@ __GREEN_KWARGS_DESCRIPTION__ = """
 :type green_mode: :py:obj:`~tango.GreenMode`, optional
 
 :param wait: Specifies whether to wait for the result.
-             If `green_mode` is *Synchronous*, this parameter is ignored as the operation always waits for the result.
-             This parameter is also ignored when `green_mode` is Synchronous.
+             If True, the result itself is returned once it is available.
+             If False, a future for the result is returned.
+             Defaults to False if `green_mode` is *Asyncio*, and to True otherwise.
+             If `green_mode` is *Asyncio*, True cannot be used inside a running event loop:
+             await the returned future instead.
+             If `green_mode` is *Synchronous*, the operation always waits, and False is not supported.
 :type wait: bool, optional
 
 :param timeout: The number of seconds to wait for the result.
                 If set to `None`, there is no limit on the wait time.
-                This parameter is ignored when `green_mode` is Synchronous or when `wait` is False.
+                This parameter is ignored when `wait` is False, except if `green_mode` is *Asyncio*:
+                then awaiting the returned future raises :py:obj:`TimeoutError` once the timeout,
+                counted from the call, has passed.
+                It is not supported if `green_mode` is *Synchronous*.
 :type timeout: float, optional
 """
 __GREEN_RAISES__ = """
 :throws:
     :py:obj:`TimeoutError`: (green_mode == Futures) If the future didn't finish executing before the given timeout \n
     :py:obj:`gevent.Timeout`: (green_mode == Gevent) If the async result
-                              didn't finish executing before the given timeout. \n\n
+                              didn't finish executing before the given timeout. \n
+    :py:obj:`TimeoutError`: (green_mode == Asyncio) If the result didn't arrive before the given timeout. \n
+    :py:obj:`RuntimeError`: (green_mode == Asyncio) If wait is True inside a running event loop. \n\n
 """
 
 

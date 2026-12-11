@@ -3201,6 +3201,7 @@ https://docs.chalk.ai/cli/apply
         env_overrides: Optional[Mapping[str, str]] = None,
         *,  # Keyword-only: these were added later and must not be passed positionally.
         unload_resolvers: UnloadResolvers = None,
+        branch: BranchId | None | ellipsis = ...,
     ) -> ManualTriggerScheduledQueryResponse:
         """
         Manually trigger a scheduled query request.
@@ -3219,6 +3220,9 @@ https://docs.chalk.ai/cli/apply
             The maximum number of samples to compute.
         env_overrides:
             A dictionary of environment values to override during this specific triggered query.
+        branch
+            The branch whose scheduled query to run, on that branch's latest deployment.
+            Omit it to use the client's branch, or pass `None` to run the mainline deployment's.
 
         Other Parameters
         ----------------
@@ -3247,6 +3251,7 @@ https://docs.chalk.ai/cli/apply
             max_samples=max_samples,
             env_overrides=env_overrides,
             unload_resolvers=encoded_unload_resolvers,
+            branch=self._resolve_branch(branch),
         )
 
     def get_scheduled_query_run_history(

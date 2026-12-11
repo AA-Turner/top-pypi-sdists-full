@@ -3,12 +3,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
 from typing_extensions import TypedDict
 
 from serpyco_rs import JSON, MSGPACK, Codec, Serializer
+from serpyco_rs.metadata import MaxLength, MinLength
 
 from .utils import repeat
 
@@ -128,6 +129,39 @@ def test_load_list_str(bench_or_check_refcount, codec):
 
 
 @parametrize_codec
+def test_load_list_str_constrained(bench_or_check_refcount, codec):
+    serializer = Serializer(
+        Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)], codec=codec
+    )
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_str_pattern(bench_or_check_refcount, codec):
+    from serpyco_rs.metadata import Pattern
+
+    serializer = Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_str_post_load(bench_or_check_refcount, codec):
+    from serpyco_rs.metadata import post_load
+
+    serializer = Serializer(list[Annotated[str, post_load(str.strip)]], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
 def test_dump_list_bool(bench_or_check_refcount, codec):
     serializer = Serializer(list[bool], codec=codec)
     bench_or_check_refcount.group = 'list_bool (codec)'
@@ -217,6 +251,15 @@ def test_dump_dict_dataclass_value(bench_or_check_refcount, codec):
 @parametrize_codec
 def test_load_dict_simple_types(bench_or_check_refcount, codec):
     serializer = Serializer(dict[str, int], codec=codec)
+    bench_or_check_refcount.group = 'dict (codec)'
+    data = {str(i): i for i in range(1000)}
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_dict_constrained(bench_or_check_refcount, codec):
+    serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)], codec=codec)
     bench_or_check_refcount.group = 'dict (codec)'
     data = {str(i): i for i in range(1000)}
     raw = serializer.dump(data)
@@ -326,6 +369,15 @@ def test_load_enum(bench_or_check_refcount, codec):
     serializer = Serializer(FooEunm, codec=codec)
     bench_or_check_refcount.group = 'enum (codec)'
     data = FooEunm.foo
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_literal(bench_or_check_refcount, codec):
+    serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
+    bench_or_check_refcount.group = 'literal (codec)'
+    data = ['foo', 'bar', 1, 2, True] * 200
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 

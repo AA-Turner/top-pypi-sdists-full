@@ -1,7 +1,7 @@
 ### Project
 [project]
 name = "taskcluster-taskgraph"
-version = "25.1.0"
+version = "25.1.1"
 description = "Build taskcluster taskgraphs"
 readme = "README.rst"
 authors = [
@@ -57,7 +57,6 @@ dev = [
 
 [project.optional-dependencies]
 load-image = ["zstandard>=0.23.0"]
-orjson = ["orjson>=3"]
 
 [project.scripts]
 taskgraph = "taskgraph.main:main"

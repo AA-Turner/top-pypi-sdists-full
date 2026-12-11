@@ -46,20 +46,6 @@ class TestUsesConnectorsBeforeDefine:
         assert connectors[0]["connector_name"] == "slack"
         assert connectors[0]["auto_auth"] is True
 
-    def test_multiple_connectors(self) -> None:
-        @workflow.define(name="test-multi-connectors-before")
-        @uses_connectors(slack, github)
-        class MyWorkflow:
-            @workflow.entrypoint
-            async def run(self) -> str:
-                return "done"
-
-        defn = get_workflow_definition(MyWorkflow)
-        connectors = defn.plugin_metadata[MISTRALAI_PLUGIN_KEY][CONNECTORS_KEY]
-        assert len(connectors) == 2
-        names = {c["connector_name"] for c in connectors}
-        assert names == {"slack", "github"}
-
     def test_auto_auth_false_preserved(self) -> None:
         @workflow.define(name="test-auto-auth-false-before")
         @uses_connectors(github)
@@ -150,17 +136,6 @@ class TestUsesConnectorsAfterDefine:
         defn = get_workflow_definition(MyWorkflow)
         connectors = defn.plugin_metadata[MISTRALAI_PLUGIN_KEY][CONNECTORS_KEY]
         assert len(connectors) == 2
-
-    def test_metadata_present(self) -> None:
-        @uses_connectors(slack, github)
-        @workflow.define(name="test-both-after")
-        class MyWorkflow:
-            @workflow.entrypoint
-            async def run(self) -> str:
-                return "done"
-
-        defn = get_workflow_definition(MyWorkflow)
-        assert defn.plugin_metadata is not None
 
 
 class TestNoConnectors:

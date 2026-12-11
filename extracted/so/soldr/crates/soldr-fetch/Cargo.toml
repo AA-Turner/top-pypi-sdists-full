@@ -1,0 +1,42 @@
+[package]
+name = "soldr-fetch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "soldr binary resolution: known-tools registry, trust, GitHub Releases fetch chain"
+publish = false
+
+[dependencies]
+soldr-core = { path = "../soldr-core" }
+soldr-platform = { path = "../soldr-platform" }
+
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = "=0.10.0"
+kernal-api = { workspace = true, features = ["archive", "crypto", "hash-sha256", "http-client-rustls", "json", "rt"] }
+thiserror = { workspace = true }
+toml = { workspace = true }
+url = { workspace = true }
+# soldr#4316: `soldr proxy` checks npm `integrity` (sha512, base64), which
+# kernal-api has no hasher for. Both versions are already in the lockfile
+# through kernal-api, so no new crate is compiled.
+sha2 = "=0.10.9"
+base64 = "=0.22.1"
+tokio-rustls = { version = "=0.26.4", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "=0.14.6", default-features = false, features = ["pem", "ring", "x509-parser"] }
+time = "=0.3.55"
+n0-dns-resolver = { version = "=0.1.1", default-features = false }
+
+[build-dependencies]
+kernal-api = { workspace = true, features = ["archive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+kernal-api = { workspace = true, features = ["http-test-root"] }
+
+[lints]
+workspace = true

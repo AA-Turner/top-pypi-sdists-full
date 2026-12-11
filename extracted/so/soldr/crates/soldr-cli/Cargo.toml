@@ -1,0 +1,103 @@
+[package]
+name = "soldr-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CLI for soldr — instant tools, instant builds"
+publish = false
+readme = "README.md"
+
+[dependencies]
+# Global allocator (soldr#3038): the canonical daemon on this host reached
+# 11.7 GiB of private anonymous memory with no way to tell whether that was
+# live data or allocator retention, because soldr shipped no
+# `#[global_allocator]` at all and got the Rust default (glibc's ptmalloc on
+# Linux), which keeps one ~64 MiB arena per thread that essentially never
+# shrinks. mimalloc returns freed pages to the OS far more aggressively, and
+# exposes exact allocator counters (`mimalloc_pprof::prof::stats()`) that
+# finally distinguish "live data" from "allocator retention" instead of
+# guessing from a mapping histogram.
+#
+# The allocator is now supplied through zccache's `mimalloc-allocator`
+# feature (soldr#3053) rather than a direct `mimalloc-pprof` pin, so there is
+# exactly one mimalloc in the binary and the dependency ownership lives with
+# the embedded crate that hosts the daemon. See `crates/soldr-cli/src/lib.rs`
+# for the `#[global_allocator]` declaration.
+running-process = { version = "=4.10.21", default-features = false, features = ["client", "client-async"] }
+soldr-agent = { path = "../soldr-agent" }
+soldr-cache = { path = "../soldr-cache" }
+soldr-daemon = { path = "../soldr-daemon" }
+soldr-core = { path = "../soldr-core" }
+soldr-fetch = { path = "../soldr-fetch" }
+soldr-platform = { path = "../soldr-platform" }
+clap = { workspace = true }
+prost = { workspace = true }
+rayon = { workspace = true }
+
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+semver = { workspace = true }
+kernal-api = { workspace = true, features = ["archive", "crypto", "hash-sha256", "http-server", "p2p", "text-similarity", "ipc-raw", "rt", "log-tracing"] }
+thiserror = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+
+# In-process zccache service (issue #977 / #980 L1), sourced from the
+# released amalgamated crate. The exact pin must have matching prebuilt
+# assets in the soldr-toolchain catalogue before it can move.
+# soldr#1368: there is no longer a separately-downloaded managed zccache
+# binary. soldr#2899: nor is zccache's standalone CLI compiled in. The only
+# CLI-adjacent surface soldr consumes is the daemon-free `formatter` API for
+# `soldr rustfmt`; Soldr owns the child-process policy through its runner
+# callback, so enabling `cli` would pull in a second command dispatcher,
+# a second daemon lifecycle, clap, tracing-subscriber, and the
+# download-client archive stack for no reachable code path.
+zccache = { workspace = true, features = ["formatter", "mimalloc-allocator"] }
+
+# libc powers the daemon's Unix-only PID-liveness probe (kill(pid, 0))
+# and detached spawn (setsid). On Windows the equivalent
+# OpenProcess / GetExitCodeProcess calls are declared inline so no
+# extra crate is needed.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+soldr-platform = { path = "../soldr-platform" }
+serde_json = { workspace = true }
+# `start_paused = true` for cook_watchdog's non-real-time async tests.
+kernal-api = { workspace = true, features = ["rt-test-util"] }
+
+[features]
+# Opt-in tokio-console support for the soldr daemon and embedded zccache
+# service. Requires a `--cfg tokio_unstable` build to produce useful Tokio
+# task instrumentation.
+tokio-console = ["soldr-daemon/tokio-console"]
+
+[lints]
+workspace = true
+
+# Thin library entry that re-exports the modules consumed by integration
+# tests under `tests/`. Production code goes through the `[[bin]]` target
+# below; lib.rs only exists so `tests/toolchain_env/save_roundtrip.rs` & co. can keep
+# `use soldr_cli::cache_lib::save::*`-style imports after the four-crate
+# collapse landed.
+[lib]
+name = "soldr_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "soldr"
+path = "src/main.rs"

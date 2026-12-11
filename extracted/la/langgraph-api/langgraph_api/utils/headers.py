@@ -5,7 +5,7 @@ import re
 import urllib.parse
 from collections.abc import Mapping
 
-import orjson
+import meteorjson
 import structlog
 
 from langgraph_api.validation import RESERVED_CONFIGURABLE_KEYS
@@ -64,8 +64,10 @@ def get_configurable_headers(headers: Mapping[str, str]) -> dict[str, str]:
                         and baggage_key not in configurable
                     ):
                         try:
-                            metadata = orjson.loads(urllib.parse.unquote(baggage_value))
-                        except orjson.JSONDecodeError:
+                            metadata = meteorjson.loads(
+                                urllib.parse.unquote(baggage_value)
+                            )
+                        except meteorjson.JSONDecodeError:
                             metadata = None
                         if not isinstance(metadata, dict):
                             logger.warning(

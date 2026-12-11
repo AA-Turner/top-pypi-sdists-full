@@ -39,7 +39,7 @@ def map_(
         def on_next(value: _T1) -> None:
             try:
                 result = _mapper(value)
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 obv.on_error(err)
             else:
                 obv.on_next(result)
@@ -79,7 +79,7 @@ def map_indexed_(
 
     return source.pipe(
         ops.zip_with_iterable(infinite()),
-        ops.starmap_indexed(_mapper_indexed),  # type: ignore
+        ops.starmap_indexed(_mapper_indexed),
     )
 
 

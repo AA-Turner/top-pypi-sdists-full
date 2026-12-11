@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "pysigma-backend-crowdstrike"
-version = "3.0.0"
+version = "4.0.0"
 description = "pySigma CrowdStrike Logscale backend and processing pipelines for the Falcon data model."
 readme = "README.md"
 authors = ["Panos Moullotos", "Thomas Patzke <thomas@patzke.org>"]
@@ -11,14 +11,14 @@ packages = [
 ]
 
 [tool.poetry.dependencies]
-python = "^3.10"
-pysigma = "^1.0.1"
+python = "^3.11"
+pysigma = "^2.0.1"
 
 [tool.poetry.group.dev.dependencies]
-black = "^24.10.0"
-pytest = "^8.3.4"
-pytest-cov = "^6.0.0"
-pytest-mypy = "^0.10.3"
+black = ">=24.10,<27.0"
+pytest = ">=8.3.4,<10.0.0"
+pytest-cov = ">=6,<8"
+pytest-mypy = ">=0.10.3,<1.2.0"
 pylint = "^3.3.2"
 rope = "^1.13.0"
 

@@ -11660,10 +11660,11 @@ class TextFile(FileBase, metaclass=jsii.JSIIMeta, jsii_type="projen.TextFile"):
         file_path: builtins.str,
         *,
         lines: typing.Optional[typing.Sequence[builtins.str]] = None,
+        marker: typing.Optional[builtins.bool] = None,
+        marker_comment_prefix: typing.Optional[builtins.str] = None,
         committed: typing.Optional[builtins.bool] = None,
         edit_gitignore: typing.Optional[builtins.bool] = None,
         executable: typing.Optional[builtins.bool] = None,
-        marker: typing.Optional[builtins.bool] = None,
         readonly: typing.Optional[builtins.bool] = None,
     ) -> None:
         '''(experimental) Defines a text file.
@@ -11671,10 +11672,11 @@ class TextFile(FileBase, metaclass=jsii.JSIIMeta, jsii_type="projen.TextFile"):
         :param scope: -
         :param file_path: File path.
         :param lines: (experimental) The contents of the text file. You can use ``addLine()`` to append lines. Default: [] empty file
+        :param marker: (experimental) Prepend the projen marker using ``markerCommentPrefix``. The marker is omitted when this is false or the project is ejected. Default: false
+        :param marker_comment_prefix: (experimental) Single-line comment prefix for the projen marker. Choose a prefix that matches the file format, such as ``#`` or ``//``. A space is added between the prefix and the marker; an empty string writes the bare marker. Only used when ``marker`` is true and the project is not ejected. Default: "#"
         :param committed: (experimental) Indicates whether this file should be committed to git or ignored. By default, all generated files are committed and anti-tamper is used to protect against manual modifications. Default: true
         :param edit_gitignore: (experimental) Update the project's .gitignore file. Default: true
         :param executable: (experimental) Whether the generated file should be marked as executable. Default: false
-        :param marker: (experimental) Adds the projen marker to the file. Default: - marker will be included as long as the project is not ejected
         :param readonly: (experimental) Whether the generated file should be readonly. Default: true
 
         :stability: experimental
@@ -11685,10 +11687,11 @@ class TextFile(FileBase, metaclass=jsii.JSIIMeta, jsii_type="projen.TextFile"):
             check_type(argname="argument file_path", value=file_path, expected_type=type_hints["file_path"])
         options = TextFileOptions(
             lines=lines,
+            marker=marker,
+            marker_comment_prefix=marker_comment_prefix,
             committed=committed,
             edit_gitignore=edit_gitignore,
             executable=executable,
-            marker=marker,
             readonly=readonly,
         )
 
@@ -11731,6 +11734,7 @@ class TextFile(FileBase, metaclass=jsii.JSIIMeta, jsii_type="projen.TextFile"):
         "marker": "marker",
         "readonly": "readonly",
         "lines": "lines",
+        "marker_comment_prefix": "markerCommentPrefix",
     },
 )
 class TextFileOptions(FileBaseOptions):
@@ -11743,15 +11747,17 @@ class TextFileOptions(FileBaseOptions):
         marker: typing.Optional[builtins.bool] = None,
         readonly: typing.Optional[builtins.bool] = None,
         lines: typing.Optional[typing.Sequence[builtins.str]] = None,
+        marker_comment_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''(experimental) Options for ``TextFile``.
 
         :param committed: (experimental) Indicates whether this file should be committed to git or ignored. By default, all generated files are committed and anti-tamper is used to protect against manual modifications. Default: true
         :param edit_gitignore: (experimental) Update the project's .gitignore file. Default: true
         :param executable: (experimental) Whether the generated file should be marked as executable. Default: false
-        :param marker: (experimental) Adds the projen marker to the file. Default: - marker will be included as long as the project is not ejected
+        :param marker: (experimental) Prepend the projen marker using ``markerCommentPrefix``. The marker is omitted when this is false or the project is ejected. Default: false
         :param readonly: (experimental) Whether the generated file should be readonly. Default: true
         :param lines: (experimental) The contents of the text file. You can use ``addLine()`` to append lines. Default: [] empty file
+        :param marker_comment_prefix: (experimental) Single-line comment prefix for the projen marker. Choose a prefix that matches the file format, such as ``#`` or ``//``. A space is added between the prefix and the marker; an empty string writes the bare marker. Only used when ``marker`` is true and the project is not ejected. Default: "#"
 
         :stability: experimental
         '''
@@ -11763,6 +11769,7 @@ class TextFileOptions(FileBaseOptions):
             check_type(argname="argument marker", value=marker, expected_type=type_hints["marker"])
             check_type(argname="argument readonly", value=readonly, expected_type=type_hints["readonly"])
             check_type(argname="argument lines", value=lines, expected_type=type_hints["lines"])
+            check_type(argname="argument marker_comment_prefix", value=marker_comment_prefix, expected_type=type_hints["marker_comment_prefix"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if committed is not None:
             self._values["committed"] = committed
@@ -11776,6 +11783,8 @@ class TextFileOptions(FileBaseOptions):
             self._values["readonly"] = readonly
         if lines is not None:
             self._values["lines"] = lines
+        if marker_comment_prefix is not None:
+            self._values["marker_comment_prefix"] = marker_comment_prefix
 
     @builtins.property
     def committed(self) -> typing.Optional[builtins.bool]:
@@ -11816,9 +11825,11 @@ class TextFileOptions(FileBaseOptions):
 
     @builtins.property
     def marker(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) Adds the projen marker to the file.
+        '''(experimental) Prepend the projen marker using ``markerCommentPrefix``.
 
-        :default: - marker will be included as long as the project is not ejected
+        The marker is omitted when this is false or the project is ejected.
+
+        :default: false
 
         :stability: experimental
         '''
@@ -11848,6 +11859,25 @@ class TextFileOptions(FileBaseOptions):
         '''
         result = self._values.get("lines")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def marker_comment_prefix(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Single-line comment prefix for the projen marker.
+
+        Choose a prefix that matches the file format, such as ``#`` or ``//``. A space
+        is added between the prefix and the marker; an empty string writes the bare
+        marker. Only used when ``marker`` is true and the project is not ejected.
+
+        :default: "#"
+
+        :stability: experimental
+
+        Example::
+
+            "//"
+        '''
+        result = self._values.get("marker_comment_prefix")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -16193,10 +16223,11 @@ def _typecheckingstub__9476d9e99301eafe205e231c4756ac047dd331e4755928e2ec0362aea
     file_path: builtins.str,
     *,
     lines: typing.Optional[typing.Sequence[builtins.str]] = None,
+    marker: typing.Optional[builtins.bool] = None,
+    marker_comment_prefix: typing.Optional[builtins.str] = None,
     committed: typing.Optional[builtins.bool] = None,
     edit_gitignore: typing.Optional[builtins.bool] = None,
     executable: typing.Optional[builtins.bool] = None,
-    marker: typing.Optional[builtins.bool] = None,
     readonly: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
@@ -16222,6 +16253,7 @@ def _typecheckingstub__ba0f4dd58b9e223b379bf709c046d112cede147b9481878f22a671a9d
     marker: typing.Optional[builtins.bool] = None,
     readonly: typing.Optional[builtins.bool] = None,
     lines: typing.Optional[typing.Sequence[builtins.str]] = None,
+    marker_comment_prefix: typing.Optional[builtins.str] = None,
 ) -> None:
     """Type checking stubs"""
     pass

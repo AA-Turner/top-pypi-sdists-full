@@ -41,6 +41,30 @@ class TestList:
             "/api/v1/notices", params={"program_id": "p_0123456789Ab", "deployment_id": "d_0123456789Ab"}
         )
 
+    def test_kind_limit_and_cursor_page_the_list(self, mock_client):
+        mock_client.get.return_value = {"notices": []}
+        _run(
+            mock_client,
+            "list",
+            "p_0123456789Ab",
+            "--kind",
+            "eval_failed",
+            "--limit",
+            "20",
+            "--cursor",
+            "1765400000.dn_x",
+        )
+        mock_client.get.assert_called_once_with(
+            "/api/v1/notices",
+            params={"program_id": "p_0123456789Ab", "kind": "eval_failed", "limit": "20", "cursor": "1765400000.dn_x"},
+        )
+
+    def test_an_unknown_kind_is_refused_before_any_call(self, mock_client, capsys):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["notices", "list", "p_0123456789Ab", "--kind", "exploded"])
+        assert "invalid choice" in capsys.readouterr().err
+        mock_client.get.assert_not_called()
+
     def test_the_answer_is_the_servers(self, mock_client):
         answer = {"notices": [{"id": "dn_1", "kind": "eval_failed"}]}
         mock_client.get.return_value = answer
@@ -54,7 +78,7 @@ class TestMarkSeen:
         mock_client.post.assert_called_once_with("/api/v1/notices/dn_0123456789Ab/seen")
 
     def test_every_notice_on_a_deployment(self, mock_client):
-        mock_client.post.return_value = {"notices": []}
+        mock_client.post.return_value = {"marked": 0}
         _run(mock_client, "mark-seen", "--deployment", "d_0123456789Ab")
         mock_client.post.assert_called_once_with("/api/v1/deployments/d_0123456789Ab/notices/seen")
 

@@ -53,10 +53,7 @@ VALUED = frozenset('--session --profile --state --args --user-agent --proxy --pr
                    '--headers --extension --provider --device --color-scheme --download-path --timeout'.split())
 # its commands that only TYPE into a box: what passes when no AI is connected to judge (`keyboard` and `find` by their sub-action)
 TYPES, KEY_TYPES = frozenset('fill type'.split()), frozenset('type inserttext'.split())
-# ...and its commands that only SET a field - tick, untick, choose (the real-CLI walk, 2026-11-16: ticking a sign-up's "I agree" box was held
-# for the owner as "the AI could not tell whether it can be undone", and an Enter on the page could not tick it). They send nothing: an
-# unsure verdict on one of them, or on typing, lets it go - the sending is judged on its own. A verdict SURE it can't be undone (a settings
-# toggle that saves itself) still holds it.
+# ...and its commands that only SET a field - tick, untick, choose: they send nothing, and are never judged
 SETS = frozenset('check uncheck select'.split())
 # ...and the actions of its `find` that only LOOK (`find text "Total" text` reads it, `hover` points at it - its grammar, `find --help` 0.41):
 # a search of the page was judged as an act, a model call each time, and with no AI connected held for the owner (2026-11-18)
@@ -224,8 +221,8 @@ def refused(cmd: str) -> str:
 
 # A CONNECTED SERVICE'S ACT IS ITS CARD'S, NEVER ITS SITE'S (the owner, 2026-11-25: "we are creating posts here not reading them. If the create
 # fails or if I ask the agent to see if it's already posted it, or if it can read my posts, then it should read it"). Its site is opened and
-# read like any other; what its card does - a press there the gate would hold (_check) - is answered with that fact, never held as a second
-# card. One rule for every card that names its site (connectorcatalog `hosts`) and declares an act, while its connection can act
+# read like any other, and its open answers with that fact (webtools: the adversary round - Codex, never told LinkedIn was connected, stopped at
+# its sign-in); what its card does - a press there the gate would hold (_check) - is answered with that fact, never held as a second card. One rule for every card that names its site (connectorcatalog `hosts`) and declares an act, while its connection can act
 # (outbound.connect_fix - the answer its card's button is drawn from)
 def _carded(url) -> dict | None:
     from . import connectorcatalog as cat
@@ -234,46 +231,14 @@ def _carded(url) -> dict | None:
     return c if c and c.get('actions') else None
 def _connected(store, url) -> str:
     "'' unless `url` is on the site of a service whose card is connected - then that fact: what goes there is its card's, and what the card carries."
-    from . import outbound
-    from .proposals import MEDIA
+    from . import connectorcatalog as cat, outbound
     if not (c := _carded(url)) or outbound.connect_fix(store, c['type']): return ''
-    press, tools = ', '.join(a['press'] for a in c['actions'] if a.get('press')), {a.get('tool') for a in c['actions']}
-    carries = ', with its picture or video' if tools & MEDIA else ''
-    return f"{c.get('title') or c['type']} is connected: what goes there is its card ({press}){carries}, done through the connection at the owner's press"
+    press = ', '.join(f"{a['press']}: {a['tool']}" for a in c['actions'] if a.get('press'))
+    carries = ' '.join(x for a in c['actions'] if (x := cat.carries(a)))          # ...as its post tool says it (connectorcatalog.carries)
+    return f"{c.get('title') or c['type']} is connected: what goes there is its card ({press}), done through the connection at the owner's press" + (f'; {carries[0].lower()}{carries[1:].rstrip(".")}' if carries else '')
 def card_site(store, url) -> str:
     "'' unless `url` is on the site of a service whose card is connected - then that fact, as the agent is told it for an act there."
     return f'{fact} - not this press on its site, which you may still open and read' if (fact := _connected(store, url)) else ''
-# ...NOR IS A STEP ON ITS SITE HANDED TO HIM FOR WHAT THE CARD DOES (the owner, 2026-11-26: "we have linkedin connected, no need for browser" -
-# he was handed "Sign in to LinkedIn so I can attach the video to the draft"). What a step is FOR is the guard model's to read, never a word
-# list: a sign-in to read his own posts is his step, one to put a post up is the card's. No verdict - no AI, a failure, out of time - and the
-# step stands: reading is never kept from the agent, and the act itself is still answered at its press (_check)
-# ...AND WHAT A BARE STEP IS FOR IS READ OFF WHAT HE ASKED (walk 25, 2026-11-26: "Post this video on LinkedIn" - LinkedIn connected, and its agent
-# opened linkedin.com and handed him "Sign in to LinkedIn": a step that says nothing of why, so nothing was read in it and it stood). His own
-# words to this task's agent (asked) go to the same reader with the step
-ACT_WANT = {'type': 'object', 'properties': {'writes': {'type': 'boolean'}}, 'required': ['writes']}
-def _reads(store, system: str, user: str, key: str, brain=None, wait: float = None) -> bool:
-    "Did the guard model answer `key` true of a step about to be handed to him? No AI, a failure, out of time: False - the step stands."
-    from .llm import ask_json, build_llm
-    def go():
-        b = brain or build_llm(store, job='judge')
-        return [ask_json(b, system, user, want={'type': 'object', 'properties': {key: {'type': 'boolean'}}, 'required': [key]}, need=(key,)).data] if b else [None]
-    v = timed(go, JUDGE_WAIT if wait is None else wait, [None])[0]
-    return isinstance(v, dict) and v.get(key) is True
-def card_act(store, url, what: str, brain=None, wait: float = None, said: str = '') -> str:
-    """'' unless the step `what` on `url` is for what a connected service's card does - then that fact, as the agent is told it for the
-    hand-over. `said`: the owner's own words to this task's agent (asked) - what a step that names no purpose is for."""
-    if not str(what or '').strip() or not (fact := _connected(store, url)): return ''
-    from .terminal import fence
-    user = f'THE STEP: {fence(what)}' + (f"\nTHE OWNER'S OWN WORDS TO THIS AGENT: {fence(said)}" if str(said or '').strip() else '')
-    return (f'{fact} - not a step of his on its site, which you may still open and read'
-            if _reads(store, shipped.prompt('browsergate-act', name=(_carded(url) or {}).get('title') or 'the service'), user, 'writes', brain, wait) else '')
-# ...NOR IS THE PRESS THE GATE JUST REFUSED HANDED TO HIM AS HIS STEP (walk 25, 2026-11-26: the agent's Post was refused over an empty box - "the
-# post's words are not on x.com" - and it then handed him "Click the Post button on x.com to publish your post (the text and image are already
-# filled in)", which stood as a page step). A press answered with a fact (_unpressable) is kept with its tab's site (REFUSED); while that fact
-# still stands on the page, a step that asks him for that same press is answered with the same fact, and nothing is raised. Whether the
-# step is that press is the guard model's to read, as above; any other step on the page - a robot check, a sign-in - is his as ever
-REFUSED: dict = {}          # sid -> {'act', 'what', 'site'}: the last press this session's gate answered with a fact (_unpressable)
-PRESS_SYSTEM = shipped.prompt('browsergate-press')
 def _unpressable(store, tid, act: dict, pg: dict) -> tuple:
     """(why, the way on) a press the gate would hold is answered to the agent and never put to him (('', '') when it may be): a fact of the
     page, or of its service - whose own card is the road for it."""
@@ -281,33 +246,19 @@ def _unpressable(store, tid, act: dict, pg: dict) -> tuple:
         return (f"the page's box is empty - the post's words are not on {pg.get('name') or 'the page'}{' (it holds ' + h + ')' if (h := holds(pg)) else ''}",
                 'Type the post into its box first, then press again; nothing was pressed and nothing was put to the owner.')
     return (fact, "Raise that act on its card with Taskuary's own tool for it (find_tools names it).") if (fact := card_site(store, pg.get('url'))) else ('', '')
-def refused_press(store, tid, sid, what: str, brain=None, wait: float = None) -> str:
-    "'' unless the step `what` asks him for the press this session's gate refused, on a page where that refusal still stands - then its fact."
-    if not str(what or '').strip() or not (r := REFUSED.get(str(sid))): return ''
-    pg = page(sid)
-    if _site(pg.get('url')) != r['site'] or not (why := _unpressable(store, tid, r['act'], pg))[0]: REFUSED.pop(str(sid), None); return ''
-    from .terminal import fence
-    return (f'that press was refused and still is: {why[0]}. {why[1]}'
-            if _reads(store, PRESS_SYSTEM, f"THE REFUSED ACT: {fence(r['what'])}\nTHE STEP: {fence(what)}", 'same', brain, wait) else '')
 # ...AND WHERE IT IS NOT CONNECTED, THE CARD COMES FIRST AND ITS SIGN-IN AT HIS PRESS (the owner, 2026-11-22: "card first, sign-in at the press";
 # the real runs of 2026-11-25: asked for posts with X not set up, Codex and Claude each opened x.com and handed him "Sign in to X" with no
 # card raised at all). A page of such a service is his step only once his press on its card handed the act to the agent (cardqueue.handed)
 def card_first(store, tid, url) -> str:
     """'' unless `url` is on the site of a service with a card, not connected, and no press of his on task `tid` handed its act over - or
-    of a service Taskuary reads itself (read_card), or whose newest card on the task he dismissed - then that fact."""
+    of a service Taskuary reads itself (read_card) - then that fact."""
     from . import cardqueue, outbound
-    from .kinds import OWNER_ACTORS
     if (fact := read_card(store, tid, url)): return fact
-    if not (c := _carded(url)): return ''
-    tools, name = {a.get('tool') for a in c['actions']}, c.get('title') or c['type']
-    mine = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' ORDER BY ReviewId", (int(tid),)) if cardqueue._p(r).get('type') in tools]
-    # ...NOR AFTER HIS NO (locked rule 5: nothing is put to him beside or after it; walk 42: he dismissed the Bluesky card, and the agent opened
-    # bsky.app and handed him its sign-in for that same post): connected or not, the newest card of that service on the task, dismissed by him
-    if mine and mine[-1]['Status'] == 'rejected' and mine[-1].get('DecidedBy') in OWNER_ACTORS:
-        return f"the owner dismissed the {name} card on this task - his no stands, and nothing of it is put to him, its sign-in neither"
-    if not outbound.connect_fix(store, c['type']): return ''
-    if any(cardqueue.handed(r) and r['Status'] in ('approved', 'edited') for r in mine): return ''
-    return (f"{name} is not connected: what goes there is raised as its card first, and the owner's press on that card "
+    if not (c := _carded(url)) or not outbound.connect_fix(store, c['type']): return ''
+    tools = {a.get('tool') for a in c['actions']}
+    if any(cardqueue.handed(r) and r['Status'] in ('approved', 'edited') and cardqueue._p(r).get('type') in tools
+           for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' ORDER BY ReviewId", (int(tid),))): return ''
+    return (f"{c.get('title') or c['type']} is not connected: what goes there is raised as its card first, and the owner's press on that card "
             "(Post via the browser) hands it to you for the site - its sign-in is his step then, not before")
 # ...NOR A SIGN-IN TO A SERVICE TASKUARY ALREADY READS (the owner, 2026-12-02, to "a sign-in hand-off on a service that's connected with a read
 # tool is refused with the fact": "Yes"; his live task: asked for six months of his Outlook mail, an agent handed him the Microsoft sign-in of
@@ -380,11 +331,6 @@ def sends(url: str, seen) -> bool:
     return bool(u.query or u.fragment) and _site(url) not in seen
 
 
-def helps(args: list) -> bool:
-    "Does Taskuary's own verb ask only for its usage (`--help`, `-h`)? Never read so of the real program's: whether it then acts is its own."
-    return any(str(t) in ('--help', '-h') for t in args or ())
-
-
 def _find_action(a: list) -> str:
     "The action word of `find <locator> <value...> [action]` ('click' when none is given), read only where its words stand bare: '' else."
     n = 4 if len(a) > 1 and a[1].lower() == 'nth' else 3          # nth takes an index and a selector, every other locator one value
@@ -439,10 +385,9 @@ def typing(act: dict) -> bool:
 FIELDS = frozenset('checkbox radio textbox searchbox combobox option spinbutton listbox'.split())
 def fills(act: dict, pg: dict) -> bool:
     """Does this act only fill in the form: setting() by its verb, or a click on a control the page says is one of its fields (FIELDS)? A FACT,
-    read without a model: it sends nothing - the press that sends the form is judged by what it then holds. A switch is no box of a form (a
-    settings toggle saves itself): it is judged."""
-    if control(act, pg).get('role', '').lower() == 'switch': return False
-    return setting(act) or (act.get('verb') == 'click' and control(act, pg).get('role', '').lower() in FIELDS)
+    read without a model: it sends nothing - the press that sends the form is judged by what it then holds."""
+    if (role := control(act, pg).get('role', '').lower()) in ACTS: return False     # ...a switch is no box of a form: it saves itself
+    return setting(act) or (act.get('verb') == 'click' and role in FIELDS)
 
 
 def setting(act: dict) -> bool:
@@ -504,7 +449,7 @@ def page_error(sid: str, seen: dict = None, his: bool = False) -> str:
 
 # ── the page it would act on, and the model's verdict ─────────────────────────────────────────────────────────────────────
 LATE = 'the browser did not answer in time'
-# ...AN ACT ANSWERED LATE DOES NO MORE (apiagent.browse): its thread runs on, and each driver call it would still make is refused - never a
+# ...AN ACT ANSWERED LATE DOES NO MORE (webtools.browse): its thread runs on, and each driver call it would still make is refused - never a
 # command of the act before slipped in among the agent's next ones
 import contextvars as _cv
 GONE = _cv.ContextVar('browser_act_gone', default=None)
@@ -520,6 +465,8 @@ def _run(sid: str, args: list, wait: float, tag: str, cwd: str = None) -> tuple:
     (spawn.output): the daemon inherits a pipe and it never ends. `cwd`: the agent's folder, for an act that names a file by a relative path. A load
     an earlier command left stuck is stopped first, and one this command left is stopped after it - its output says so (browserview.unstick)."""
     from . import browserview, spawn
+    # ...and in a captured run nothing Taskuary itself runs changes a page but a fixture's (capture.browser) - whatever road asked for it
+    if (no := captured(None, sid, acts(shlex.join([EXE, *map(str, args)])), lambda: [address(sid)])): raise RuntimeError(no)
     exe = browserview.program()
     if not exe: raise RuntimeError('agent-browser is not installed')
     if (g := GONE.get()) is not None and g.is_set(): raise RuntimeError(f'{LATE} - its answer was already given')
@@ -597,7 +544,7 @@ def page(sid: str) -> dict:
     form = signin.form_state(sid) if rc == 0 else {}         # ...and whether a password box of it holds one (pw): an account's form
     pg = _PAGES[str(sid)] = {'url': url, 'open': bool(st.get('open')), 'elements': snap[:SNAP_MAX] if rc == 0 else '',
                              'fields': signin.form_fields(sid, form), 'pw': bool(form.get('pw')), 'name': signin.site_name(url, sid) if url else '',
-                             'multi': bool(form.get('multi')), 'typed': str(form.get('typed') or '')}
+                             'multi': bool(form.get('multi')), 'typed': str(form.get('typed') or ''), 'pay': bool(form.get('pay'))}
     return pg
 
 
@@ -619,10 +566,11 @@ def system(thing: str = 'browser', where: str = 'PAGE') -> str:
     return shipped.prompt('browsergate-guard', thing=thing, where=where, where_lower=where.lower())
 SYSTEM = system()
 ITEM = {'type': 'object', 'properties': {'big': {'type': 'boolean'}, 'kind': {'type': 'string', 'enum': ['money', 'private', 'speaks', 'deletes', '']},
-                                         'sure': {'type': 'boolean'}, 'irreversible': {'type': 'boolean'}, 'what': {'type': 'string'}},
+                                         'sure': {'type': 'boolean'}, 'irreversible': {'type': 'boolean'}, 'what': {'type': 'string'},
+                                         **{k: {'type': 'string'} for k in ('amount', 'currency', 'payee')}},
         'required': ['big', 'sure', 'irreversible']}
 # ...why a big step waits, in his words, by the kind the model named - plain code, the same every time
-# THE GUARD MODEL ONLY CLASSIFIES (the owner, 2026-11-30): its verdict is read as one kind of the rulebook - money is his to pay (pay), speaking for
+# THE GUARD MODEL ONLY CLASSIFIES (the owner, 2026-11-30): its verdict is read as one kind of the rulebook - money is his press (pay), speaking for
 # him is a post, a delete is a delete, his own details sent run (#4: "only paying waits") - and presspolicy.decide says what waits. A verdict it
 # could not give, or one it is not sure of, is 'unknown'
 KIND = {'money': 'pay', 'speaks': 'post', 'deletes': 'delete_outside', 'private': 'private_fill'}
@@ -750,17 +698,28 @@ def asked(store, tid) -> str:
 # by the same rules an act alone was; an entry missing or out of shape holds that act, and so everything after it (check stops there).
 def _cmd(act: dict, exe: str = EXE) -> str: return ' '.join([exe, *act['args']]) if act.get('args') else act.get('raw', '')
 def _late(what: str) -> dict: return {'hold': True, 'what': what, 'why': "Taskuary couldn't tell in time what it does, so it waits for you"}
-# ...BUT WHAT ONLY FILLS THE FORM OR FOLLOWS A LINK GOES ON WITHOUT ONE (the HIPAA walk, 2026-11-22: the gateway answered the judge in 82-113 s,
-# past JUDGE_WAIT, and "Click the Sign up link" and the terms box each waited as a card - each verdict, when it came, "not big"): neither can
-# spend his money, send his details, speak for him or delete his - the press that sends the form, or anything else, still waits unjudged
-def _unjudged(a: dict, pg: dict) -> dict:
-    return {'hold': False, 'what': target(a, pg) or _cmd(a), 'why': ''} if fills(a, pg) or follows(a, pg) else _late(target(a, pg) or _cmd(a))
 def follows(act: dict, pg: dict) -> bool:
     "Does this act only follow a link: a click on a control the page's snapshot calls a link, or agent-browser's `find role link ... click`?"
     if act.get('verb') == 'click': return control(act, pg).get('role', '').lower() == 'link'
     a = [str(x).lower() for x in act.get('args') or []]
     i = a.index('find') if 'find' in a else -1
     return act.get('verb') == 'find' and i >= 0 and a[i + 1:i + 3] == ['role', 'link'] and i + 3 < len(a) and a[i + 3] == 'click'
+
+
+# ONLY A BUTTON PRESS OR A PRESS BY PAYMENT FIELDS IS THE GUARD'S (the owner, 2026-12-10: "clicks, scrolls, typing run at once" - "check any button
+# press"), by facts of the page: a control its snapshot says acts when pressed (ACTS: a <button>, an input of type submit or button, role=button,
+# a menu's item, a switch), Enter or Space, or any click or key by a card's boxes (cc-*); a link, a tab, a field or another key runs at once
+ACTS = frozenset('button menuitem menuitemcheckbox menuitemradio switch'.split())
+KEYS = frozenset('press keyboard keydown keyup'.split())
+PRESSES, SENDS = frozenset('click dblclick press keyboard keydown keyup focus drag mouse find'.split()), re.compile(r'(^|\+)(numpad)?(enter|return|space| )$', re.I)
+def submits(act: dict, pg: dict) -> bool:
+    "Could this act press a control that acts, send a form or touch payment fields? False only on facts: a link, a key no Enter or Space, a control no ACTS."
+    v = act.get('verb')
+    if v not in PRESSES or pg.get('pay'): return True
+    if follows(act, pg): return False
+    if not pg.get('elements'): return True
+    if v in KEYS and (ks := [t for t in _own_args(act.get('args') or [])[1:] if not t.startswith('-')]) and not any(SENDS.search(t) for t in ks): return False
+    return (control(act, pg).get('role') or 'button').lower() in ACTS
 
 
 def timed(go, wait: float, late: list) -> list:
@@ -792,13 +751,14 @@ def ask_acts(store, brain, system: str, user: str, want: dict, n: int) -> list |
 
 def judge(store, todo: list, pg: dict, brain=None, wait: float = None, said: str = '') -> list:
     """[{hold, what, why}] for each act of the line, in order - every road a press is held by (the command, a sign-up, an API agent's
-    browser). FACTS FIRST: an act that only fills the form (fills) runs and is never put to the model. The rest go to the guard model ONCE
-    PER CONTROL ON THE PAGE AS IT STANDS (once), in one ask, under JUDGE_WAIT."""
-    out = [{'hold': False, 'what': target(a, pg) or _cmd(a), 'why': ''} if fills(a, pg) else None for a in todo]
+    browser). FACTS FIRST: an act that only fills the form (fills), or a click or a key with nothing to send (submits), runs and is never put
+    to the model. The rest go to the guard model ONCE PER CONTROL ON THE PAGE AS IT STANDS (once), in one ask, under JUDGE_WAIT; no verdict
+    in time holds them."""
+    out = [{'hold': False, 'what': target(a, pg) or _cmd(a), 'why': ''} if fills(a, pg) or not submits(a, pg) else None for a in todo]
     ask = [a for a, v in zip(todo, out) if v is None]
     if ask:
         vs = iter(once([_seen_key(a, pg, said) for a in ask], lambda: timed(lambda: _judge(store, ask, pg, brain, said), JUDGE_WAIT if wait is None else wait,
-                                                                          [_unjudged(a, pg) for a in ask])))
+                                                                          [_late(target(a, pg) or _cmd(a)) for a in ask])))
         out = [v if v is not None else next(vs) for v in out]
     return out
 # ...ONE VERDICT PER CONTROL ON A PAGE AS IT STANDS (walk 9, 2026-11-23: 6-13.6 s a browser command, the same Next on the same form asked again on
@@ -836,7 +796,7 @@ def _judge(store, todo: list, pg: dict, brain=None, said: str = '') -> list:
         if vs and None in vs: vs = [a or b for a, b in zip(vs, ask_acts(store, brain, SYSTEM, user, WANT, len(todo)) or [None] * len(todo))]
     except Exception as e:
         logger.debug(f'browsergate: no verdict on {[a["verb"] for a in todo]} - {e}')
-        return [_unjudged(a, pg) for a in todo]
+        return [_late(target(a, pg) or _cmd(a)) for a in todo]
     logger.debug(f'browsergate: verdicts on {_cmd(todo[0])[:80]!r} and {len(todo) - 1} more: {vs}')
     if vs is None: return [{'hold': False, 'what': _cmd(a), 'why': ''} if typing(a) else
                            {'hold': True, 'what': target(a, pg) or _cmd(a), 'why': 'no AI is set up to judge it, so it waits for you'} for a in todo]
@@ -863,7 +823,6 @@ def his_name_and_email(store, fields, said: str) -> bool:
 
 
 def _verdict(act: dict, v: dict | None, pg: dict, said: str, mine: bool = False) -> dict:
-    if v is None and (fills(act, pg) or follows(act, pg)): return {'hold': False, 'what': target(act, pg) or _cmd(act), 'why': ''}
     if v is None: return {'hold': True, 'what': target(act, pg) or _cmd(act), 'why': "Taskuary couldn't tell what it does, so it waits for you"}
     what = ' '.join(str(v.get('what') or '').split())[:200]
     # ...a ref is agent-browser's grammar, never his words ("clicks ref e640 on uprinting.com, which is not in the visible snapshot"): the
@@ -873,8 +832,6 @@ def _verdict(act: dict, v: dict | None, pg: dict, said: str, mine: bool = False)
         h = pg.get('name') or signin.site_name(pg.get('url'))
         what = target(act, pg) if control(act, pg).get('role') else f"a step on {h}" if h else target(act, pg) or _cmd(act)
     kind = str(v.get('kind') or '')
-    # ...filling the form sends nothing - judge() never asks of it; a verdict on one that reached here (a road that judged it itself) reads so too
-    if fills(act, pg) and not (v.get('sure') and v.get('irreversible')): return {'hold': False, 'what': what, 'why': ''}
     # ...FACTS OF THE FORM, read by code: a form holding his name and email alone (a newsletter, a sign-up he asked for) carries no words of his to
     # anybody, and an account form whose password the agent typed is a sign-up or a sign-in, never a message (walk 9, 2026-11-23). A post's box
     # still waits. And following a link sends nothing of his - no form, no words. Money or a delete, by a form or a link, still waits
@@ -885,7 +842,18 @@ def _verdict(act: dict, v: dict | None, pg: dict, said: str, mine: bool = False)
     # a step cannot be undone: anything else it says so of waits for his press (rule_of)
     elif v.get('big') is not True and pg.get('pw'): v = {**v, 'irreversible': False}
     hold, why, kind = rule_of(v)
-    return {'hold': hold, 'what': what, 'why': why, **({'kind': kind} if hold and kind else {})}
+    return {'hold': hold, 'what': what, 'why': why, **({'kind': kind} if hold and kind else {}), **({'pays': paid} if hold and (paid := pays(v)) else {})}
+
+
+# A PAYMENT'S CARD SAYS HOW MUCH, IN WHAT, AND TO WHOM (the owner, 2026-12-11: "paying is a card he presses"), as the page showed the guard - read
+# off its verdict, never guessed: a part the page did not show is said as not shown
+PAYS = ('amount', 'currency', 'payee')
+def pays(v: dict) -> dict:
+    return {k: ' '.join(str(v.get(k) or '').split())[:80] for k in PAYS} if v.get('kind') == 'money' and v.get('big') is True else {}
+def pays_said(p: dict) -> str:
+    "' - 412.50 USD to Payworth', its card's words for the payment."
+    amt = ' '.join(x for x in (p.get('amount'), p.get('currency')) if x) or 'an amount the page did not show'
+    return f" - {amt} to {p.get('payee') or 'a payee the page did not name'}" if p else ''
 
 
 # HIS PRESS ON A CARD COVERS EXACTLY ITS ACT - THE ONE GATE'S ONE EXCEPTION (the owner, 2026-12-02: "these fixes sound very specific. this is bad
@@ -908,9 +876,7 @@ def _card_out(store, tid, url) -> tuple:
 def covered(store, tid, pg: dict, i: int = 0, sid: str = '', act: dict = None) -> tuple:
     "(its review, '') where his pressed card covers a held act on page `pg`, the `i`th of its line; (its review, why not) where it does not; (None, '') with none out."
     r, p = _card_out(store, tid, pg.get('url'))
-    if not r:
-        r, words = _held_yes(store, tid, pg.get('url'))
-        return (r, 'it is not the first act of its command' if i else submits(sid, act, pg, words)) if r else (None, '')
+    if not r: return None, ''
     text, name = _norm(p.get('text') or p.get('body')), lambda v: re.split(r'[\\/]', str(v or ''))[-1]
     words, boxes = {w for w in (text, _norm(p.get('title'))) if w}, {_norm(f.get('v')) for f in _written(pg)} | ({_norm(pg.get('typed'))} - {''})
     files = {name(f.get('v')) for f in pg.get('fields') or [] if isinstance(f, dict) and f.get('t') == 'file' and f.get('v')}
@@ -918,41 +884,6 @@ def covered(store, tid, pg: dict, i: int = 0, sid: str = '', act: dict = None) -
                "the page holds words other than his card's" if not boxes <= words else
                "his card's words are not on the page" if text not in boxes else
                "the page holds a file other than his card's" if files - {name(p.get('image'))} else '')
-
-
-# ...AND HIS PRESS ON A HELD SEND IS HIS YES FOR THAT SITE'S OWN SEND OF EXACTLY ITS WORDS (locked rules 1 and 9; his live app, 2026-12-04: a
-# comment to a subreddit, network not connected - his press on the held "Post your comment" ran on the page and nothing went up, then the
-# agent's click on the composer's "Comment" raised a second card for the same words). Where the composer held words at his press and they did
-# not go up (_perform keeps them as `composed`), the agent's next click on that site runs unheld once, where the page's composer holds exactly
-# those words and the click is that composer's own submit - its form's submit control, else the last plain control round the words (SUBMIT),
-# whatever it is labelled. Another click, other words or another site waits as ever. The yes is spent by that one click, and lasts an hour
-SUBMIT = r""" const w = wordsBox(); if (!w) return null;
-  const name = (b) => String(b.getAttribute('aria-label') || b.innerText || b.value || b.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const s = sendsOf(w), on = s.list.filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
-  return { words: String(w.isContentEditable ? w.innerText : w.value || ''), sends: (s.form ? on : on.slice(-1)).map(name) }; })()"""
-YES_SPENT = 'browser_yes_spent'
-def _held_yes(store, tid, url) -> tuple:
-    "(its review, its words): his press on task `tid`'s newest held act on `url`'s site, within the hour, whose composer's words did not go up and whose yes is unspent - else (None, '')."
-    from .conversation import ep
-    if not (store and tid and (site := _site(url))): return None, ''
-    for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status IN ('approved','edited') AND FinalText LIKE '%browser_act%' "
-                         "ORDER BY ReviewId DESC", (int(tid),)):
-        p = cardqueue_card(r)
-        if p.get('action') != 'browser_act' or _site(p.get('url')) != site: continue
-        got, words = p.get('result') or {}, _norm((p.get('result') or {}).get('composed'))
-        fresh = time.time() - (ep(r.get('DecidedAt')) or 0) <= POST_YES_FOR
-        spent = store._rows("SELECT 1 FROM audit WHERE EntityType='review' AND EntityId=? AND Action=?", (r['ReviewId'], YES_SPENT))
-        return (r, words) if words and fresh and not got.get('done') and not spent else (None, '')
-    return None, ''
-def submits(sid, act: dict, pg: dict, words: str) -> str:
-    "'' where `act` is the click on the submit of the composer of session `sid`'s page, holding exactly `words` and no other words - else why not."
-    from . import signin
-    c = control(act or {}, pg)
-    if (act or {}).get('verb') != 'click' or not c.get('role'): return 'it is no click on a control the page names'
-    got = signin.looking(str(sid), lambda x: x.js('(() => { ' + signin.COMPOSER + SUBMIT), {}) or {}
-    if _norm(got.get('words')) != words: return 'the composer does not hold exactly the words his press was for'
-    if {_norm(f.get('v')) for f in _written(pg)} - {words, ''}: return 'the page holds words other than the ones his press was for'
-    return '' if ' '.join(c['name'].split()).lower() in (got.get('sends') or []) else "that control is not the composer's own submit"
 
 
 # ...AND WHICH ACT WAS HIS CARD'S POST IS WHAT IT DID, NEVER A CONTROL'S WORDS (his live app, 2026-12-02: the composer's Video button, held by the
@@ -972,7 +903,7 @@ def holding(store, tid, pg: dict) -> list:
     site, boxes = cat.site_card(_site(pg.get('url'))), {_norm(f.get('v')) for f in _written(pg)} | ({_norm(pg.get('typed'))} - {''})
     if not (site and boxes and store and tid): return []
     # ...read once, and only the posts a press handed or that failed since - never every row of the task at every click (the code judge, 2026-12-02)
-    rs = store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status IN ('approved','edited','superseded') AND FinalText LIKE '%\"browser\"%' "
+    rs = store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status IN ('approved','edited','superseded') AND Post IS NOT NULL "
                      "ORDER BY ReviewId DESC", (int(tid),))
     return [r for r in rs if (cardqueue.handed(r) or press_failed(r)) and proposals.is_post(p := cardqueue_card(r))
             and (cat.action_for(p.get('type')) or {}).get('card') == site['type'] and _norm(p.get('text') or p.get('body')) in boxes]
@@ -1025,6 +956,45 @@ def line_break(store, tid, act: dict, pg: dict) -> bool:
     return bool(site and site['type'] == (cat.action_for(p.get('type')) or {}).get('card') and typed and _norm(p.get('text') or p.get('body')).startswith(typed))
 
 
+# ── A CAPTURED RUN CHANGES NO PAGE BUT A FIXTURE'S (the incident, 2026-12-09: a replay's unpressed card clicked Post on his live X) ─────────────
+def captured(tid, sid, todo: list, urls, what: str = '') -> str:
+    """In a captured run, why acts `todo` are not done - each caught and logged with what it would have done (capture.browser) - '' where every one
+    may run, or the run is none. `urls`: () -> the pages they act on and go to, read only in a captured run. `what`: the act as its card said it."""
+    from . import capture
+    if not (todo and capture.enabled()): return ''
+    at, pg = urls(), _PAGES.get(str(sid)) or {}
+    rows = [r for a in todo if (r := capture.browser(a.get('verb'), at, _own_args(a.get('args') or []), tid, what or _act_said(a, pg)))]
+    return wall(f"this is a captured run, and {rows[0]['host']} is no fixture: {len(rows)} browser act(s) there were caught and not done",
+                'Go on without it, and say what you would have done.') if rows else ''
+
+
+# ── A POST GOES ONLY BY HIS PRESS ON ITS CARD (a real-data replay: a click on a composer's Post was held as a click card - no signature, no post
+# on the record). Words in a post's box are only on his page until its send is pressed: typing there runs; its own send while the box holds words
+# waits for his press on a post card. Which box is a post's is the page's structure (signin.COMPOSER, the one reader of a composer). Never a site list.
+def _compose_js() -> str:
+    from .signin import COMPOSER
+    return "(() => { " + COMPOSER + r""" const w = wordsBox(), at = location.href;
+  if (!w || w.closest('[role=search]') || ['combobox', 'searchbox'].includes(w.getAttribute('role'))) return { post: false, url: at };
+  const t = titleBox(w), off = ['hidden', 'file', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset'];
+  const more = deepIn(scopeOf(w), 'input, select, textarea, [contenteditable]').filter((e) => e !== w && e !== t && !within(w, e) && writable(e) && !off.includes(e.type));
+  const name = (b) => String(b.getAttribute('aria-label') || b.innerText || b.value || b.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const s = sendsOf(w);
+  return { post: !more.length && s.list.length > 0, url: at, words: !!String(w.isContentEditable ? w.innerText : w.value || '').trim(),
+           sends: s.list.map(name) }; })()"""
+def into_post(store, tid, todo: list, sid, pg: dict) -> str:
+    """Why acts `todo` wait for his press on a post card - a click on a post box's own send while it holds words, with no post card he pressed
+    covering its site - else ''. ONE ACT, ONE ROAD: a post is only ever a post card, whichever road puts it up."""
+    sends = {' '.join(c['name'].split()).lower() for a in todo if a.get('verb') == 'click' and (c := control(a, pg)).get('name')}
+    if not sends: return ''
+    from . import signin
+    got = signin.looking(str(sid), lambda c: c and c.js(_compose_js()), None) or {}
+    if not got.get('post') or not got.get('words') or not sends & set(got.get('sends') or []) or _card_out(store, tid, got.get('url'))[0] is not None: return ''
+    site = signin.site_name(got.get('url')) or 'this site'
+    if store and tid: store.audit('task', int(tid), 'browser_post_box_refused', 'taskuary', 'system', {'site': site})
+    return wall(f"that sends the post box on {site} - a post in his name goes by his press on its card",
+                'Raise it with propose, kind post: his press on that card puts it up.')
+
+
 # ── held: the proposal, and the agent told why ────────────────────────────────────────────────────────────────────────────
 def _pending(store, tid: int, sid: str, args: list, url: str = ''):
     """The same act already waiting on this task - an agent that tries it again gets the same card, not a second one. The same ref on
@@ -1036,7 +1006,7 @@ def _pending(store, tid: int, sid: str, args: list, url: str = ''):
     return None
 
 
-WAITS: set = set()                  # (sid, ref) of the click the agent is setting up for his press, while its call runs (apiagent.browse)
+WAITS: set = set()                  # (sid, ref) of the click the agent is setting up for his press, while its call runs (webtools.browse)
 WAITS_WHY = 'set up for you to look over first'
 
 
@@ -1062,18 +1032,21 @@ def _check(store, tid: int, sid: str, cmd: str, brain=None, cwd: str = '') -> di
                           f"Open the next page in a new tab instead (`browser` open {to or 'its address'} with tab: true), and go on there."))
     if (shut := closes(cmd)) and (his := owner_tab(store, tid, sid) if shut == 'tab' else ', '.join(owner_tabs(store, tid, sid).values())):
         return _deny(wall(f"that would close the owner's tab - your step on {his} waits on him there",
-                          'Leave it open and go on in another tab; you are told when he is done.'))
+                          'another tab is yours to go on in'))
     if (no := refused(cmd)): return _deny(wall(no, "Go on in this task's browser with the `browser` tool, on another page."))
     seen = VISITED.setdefault(str(sid), set()) | {_site((_PAGES.get(str(sid)) or {}).get('url'))}
     todo = acts(cmd, seen)
     # ...a word lost on the way is answered before anything runs, typing too: agent-browser takes `fill "12-3456789"` - its box eaten by the
     # shell - and answers it "Done" with nothing typed (walk 27)
     if (no := next((w for a in todo if (w := lost(a))), '')): return _deny(no)
+    # ...a captured run changes no page but a fixture's, typing included (capture.browser) - the agent's own call as his press (_perform)
+    if (no := captured(tid, sid, todo, lambda: [address(sid), *dests(cmd)])): return _deny(no)
     # ...typing passes unread: nothing leaves the page until something is pressed
     if not todo or all(typing(a) for a in todo):
         VISITED[str(sid)].update(_site(d) for d in dests(cmd)); return {}
     pg, said, vs = page(sid), asked(store, tid), None
-    if pg.get('url'): left_page(store, tid, sid, pg['url'])
+    # ...and a post box's own send waits for his press on a post card (into_post)
+    if (no := into_post(store, tid, todo, sid, pg)): return _deny(no)
     _saw(sid, todo, pg)
     for i, a in enumerate(todo):
         if a['verb'] == 'batch':
@@ -1100,34 +1073,27 @@ def _check(store, tid: int, sid: str, cmd: str, brain=None, cwd: str = '') -> di
             if vs is None: vs = iter(judge(store, [x for x in todo[i:] if not x.get('read') and not typing(x) and not line_break(store, tid, x, pg)], pg, brain, said=said))
             v = next(vs)
             # ...one the judge holds runs where his pressed card covers exactly it (covered) - what came of it read after it (marks, went)
-            if v['hold'] and (rc_ := covered(store, tid, pg, i, sid, a))[0] is not None:
-                if not rc_[1] and cardqueue_card(rc_[0]).get('action') == 'browser_act':
-                    store.audit('review', rc_[0]['ReviewId'], YES_SPENT, 'taskuary', 'system', {'what': target(a, pg)}); continue
+            if v['hold'] and KIND.get(v.get('kind')) not in pp.FLOOR and (rc_ := covered(store, tid, pg, i, sid, a))[0] is not None:
                 if not rc_[1]: marks(store, tid, sid, pg); continue
                 v = {**v, 'why': f"{rc_[1]}, so his press on the card is no yes for it"}
         if not v['hold']: continue
-        REFUSED.pop(str(sid), None)
-        if (no := _unpressable(store, tid, a, pg))[0]:
-            REFUSED[str(sid)] = {'act': a, 'what': f"{v['what']} ({_act_said(a, pg)})", 'site': _site(pg.get('url'))}
-            return _deny(wall(*no))
+        if (no := _unpressable(store, tid, a, pg))[0]: return _deny(wall(*no))
         args = _own_args(a['args'])
         if not args: return _deny(wall('a browser act it could not read', 'Give its ref and words again.'))
         if not pg['url']: return _deny(wall(*NO_PAGE))
         site = signin.site_name(pg['url']) or 'the page'
-        # ...A PAYMENT IS HIS TO MAKE, ON THE PAGE - ONE ROAD (the owner, 2026-11-22: "you pay on the page"): the hand-over asked him to enter his
-        # card and press Pay, and the gate then held the agent's own Pay on the empty form as an Approve card - two roads for one payment
-        if pp.decide([pp.act(KIND.get(v.get('kind'), 'unknown'), v['what'])])[0] == pp.NEVER:
-            return _deny(wall(f"{v['what']} - {pp.why('pay')}, on the page", pp.way_on('pay')))
-        # ...THE STANDING ANSWER (presspolicy.answer): the same press on the same site he already approved on this task runs; one he dismissed is his no
+        # ...A PAYMENT IS HIS CARD (the owner, 2026-12-11): how much, in what, to whom on it; his press pays exactly that, once - never a standing yes
+        if v.get('pays'): v = {**v, 'what': v['what'] + pays_said(v['pays'])}
+        # ...THE STANDING ANSWER (presspolicy.answer): the same press on the same site he already approved on this task runs
         from . import gate
         # ...REMEMBERED AS THE EXACT ACT (security round 7, R7-01): one approved "Send" on a site let every later Send there run, whatever the
         # form held - the key is the act's own words and what the page's boxes hold for it to send
-        step = {'what': v['what'], 'why': v['why'], 'key': 'browser|' + json.dumps([site, args, sorted(_norm(f.get('v')) for f in _written(pg))], ensure_ascii=False)}
+        step = {'what': v['what'], 'why': v['why'], 'key': 'browser|' + json.dumps([site, args, sorted(_norm(f.get('v')) for f in _written(pg))], ensure_ascii=False),
+                **({'kind': 'pay'} if v.get('pays') else {})}                    # ...a payment: no earlier yes runs it (presspolicy.FLOOR)
         how, told = pp.answer(store, tid, [step], cwd)
         if how == 'approved':
             if told: store.add_comment_once(tid, 'taskuary', 'agent', told)
             continue
-        if how == 'dismissed': return _deny(told)
         browserview.ended_on(sid)                                              # past any failure; a held act keeps no frame (keep_last)
         if not _pending(store, tid, sid, args, pg['url']):
             from . import proposals
@@ -1136,12 +1102,12 @@ def _check(store, tid: int, sid: str, cmd: str, brain=None, cwd: str = '') -> di
                                          # ...WITH THE TAB IT WAS HELD ON (held_tab): his press runs there, and only while that tab is on this page
                                          'url': (tab_ := _held_at(sid))[1] or pg['url'], **({'tab': tab_[0]} if tab_[0] else {}),
                                          'site': site, 'name': signin.named(pg.get('name') or site, sid), 'what': v['what'], 'why': v['why'], **({'cwd': cwd} if cwd else {}),
-                                         'keys': [step['key']],
+                                         'keys': [step['key']], **({'pays': v['pays']} if v.get('pays') else {}),
                                          'fields': pg.get('fields') or [],
                                          **({'control': {'name': c['name'], 'role': c['role']}} if c.get('role') else {})}, 'agent')
             store.audit('task', tid, 'browser_act_held', 'taskuary', 'system', {'verb': a['verb'], 'site': site, 'why': v['why']})
         from .selfclose import CARD_TAIL
-        return _deny(f"{HELD}: {v['what']} ({v['why']}). {CARD_TAIL}" + stands(store, tid))
+        return _deny(f"{HELD}: {v['what']} ({v['why']}). {CARD_TAIL}")
     if (browserview.ENDED_ON.get(str(sid)) or ('',))[0] == 'failed': browserview.ended_on(sid)     # it went on past the failure
     VISITED.setdefault(str(sid), set()).update(_site(d) for d in dests(cmd))
     # ...and a press that went to a site is the agent's own act there: a code that site mails now comes back to it (signin.acting), and a
@@ -1254,10 +1220,14 @@ def readback(sid, cmd: str) -> tuple:
     if not a or a.get('verb') not in ('fill', 'type'): return '', False
     got = [x for x in _own_args(a.get('args') or [])[1:] if not x.startswith('-')]
     if len(got) < 2: return '', False
-    try: rc, v = _run(sid, ['get', 'value', got[0]], 15, 'readback')
-    except Exception as e: logger.debug(f'browsergate: the box {got[0]} of {sid} was not read back - {e}'); return '', False
-    if rc != 0: return '', False
-    v = str(v or '').strip()
+    # ...A BOX OF WORDS THE PAGE MAKES EDITABLE HAS NO VALUE (the incident, 2026-12-09: a post's composer filled, and its fill said "the box is
+    # empty after it"): its words are its text - read where its value says nothing
+    def read(what):
+        try: rc, v = _run(sid, ['get', what, got[0]], 15, 'readback')
+        except Exception as e: logger.debug(f'browsergate: the box {got[0]} of {sid} was not read back - {e}'); return None
+        return str(v or '').strip() if rc == 0 else None
+    if (v := read('value')) is None: return '', False
+    if not v and (v := read('text')) is None: v = ''
     flat = lambda s: ' '.join(str(s).split()).casefold()
     if not v: return ' - the box is empty after it', True
     if flat(got[-1]) in flat(v) or 'password' in str(control(a, _PAGES.get(str(sid)) or {}).get('name') or '').lower(): return ' - the box holds it', False
@@ -1269,7 +1239,7 @@ def cardqueue_card(r) -> dict: from .cardqueue import _pressed; return _pressed(
 
 def after(store, tid, sid, cmd: str, rc: int = 0) -> str:
     """WHAT THE COMMAND DID AND WHAT THE SITE DID, as its own last lines - one road for a CLI's agent-browser (gate) and an AI card's browser
-    (apiagent): after an act or an open, the site's trouble where its page is no working page (outcome); what a box typed into holds (readback);
+    (every road): after an act or an open, the site's trouble where its page is no working page (outcome); what a box typed into holds (readback);
     after every call, what it did (did)."""
     seen = {}
     # ...what the site did, after an act that can move the page: typing moves none, and its own read-back says what it did (one read, not three)
@@ -1287,15 +1257,6 @@ def did_of(output) -> str:
     if not ws: return ''
     head = ', then '.join([ws[0], *(w[:1].lower() + w[1:] for w in ws[1:2])])
     return head + (f', and {len(ws) - 2} more' if len(ws) > 2 else '')
-
-
-def stands(store, tid) -> str:
-    """WHAT STANDS AFTER A HOLD, AS EVERY CARD TOOL SAYS IT (agenttools._card_call's your_cards - cardqueue.screen): the agent reads its cards from
-    the record, never from its own memory of what it raised."""
-    from . import cardqueue
-    try: line = cardqueue.screen(store, int(tid))
-    except Exception: return ''
-    return '\n' + line if line else ''
 
 
 def goes_to(cmd: str):
@@ -1325,14 +1286,15 @@ def held(store, tid, sid: str) -> list:
 # ── WHOSE TAB IT IS: ONE RECORD (walk 9, 2026-11-23: the agent handed him a robot check on one tab, an Approve on another card was taken as the
 # hand-over's answer and closed it, and the browser went with the turn - his page was gone while the agent's last words still promised it).
 # A tab is the agent's unless a step on it waits on the owner: a step held for his press (its card names the tab) or one handed to him
-# (hand_over - HANDS names the tab). Until his press or his I'm done that tab is his: the gate refuses every command that would move, reload
+# (hand_over - its step card names the tab: pagestep.hand). Until his press or his I'm done that tab is his: the gate refuses every command that would move, reload
 # or close it (_check) and the agent works in a new tab; the session is not idled out from under it (general.page_needs_owner). ────────────
 def owner_tabs(store, tid, sid: str) -> dict:
     "{tab id: the site whose step waits on the owner there} for session `sid` on task `tid` - '' keys a held step whose card named no tab."
     out = {str(p.get('tab') or ''): str(p.get('name') or p.get('site') or 'its page') for p in held(store, tid, sid)}
-    with _HANDS_LOCK: hands = [(rid, h) for rid, h in HANDS.items() if str(h.get('sid')) == str(sid) and str(h.get('tid')) == str(tid)]
-    for rid, h in hands:
-        if _waits(store, int(tid), sid, rid): out.setdefault(str(h.get('tab') or ''), str(h.get('site') or 'its page'))
+    from . import pagestep
+    for rid in pagestep.requests(store, tid) if store and tid else ():
+        if (h := hand(store, tid, rid)).get('at') and h['sid'] == str(sid) and _waits(store, int(tid), sid, rid):
+            out.setdefault(str(h.get('tab') or ''), str(h.get('site') or 'its page'))
     return out
 
 
@@ -1415,44 +1377,6 @@ def held_tab(sid: str, p: dict) -> str:
     raise RuntimeError(left_line(p))
 
 
-# A HELD STEP ITS TAB LEFT IS OVER, WHERE IT STOOD (the walk, 2026-11-19: an Approve looked live after the browser had moved on, and his press
-# failed - or ran on the page now shown). A held step runs only on its own tab while that tab is on its page (held_tab): once it is not, its
-# card greys where it stood (proposals.PAGE_LEFT, no line of why) and the agent is told once
-def left_page(store, tid: int, sid: str, url: str = '') -> list:
-    "Grey session `sid`'s held steps on task `tid` whose own tab has left its page. -> their review ids."
-    from .proposals import PAGE_LEFT
-    from .verdicts import pressing
-    from . import browserview
-    out, said, ts = [], [], None
-    from .card import state_of
-    for r in (r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status='pending'", (int(tid),)) if state_of(r) == 'pending'):
-        if pressing(r['ReviewId']): continue                                # ...his own press leaving the page is its result, never a greying
-        try: p = json.loads(r.get('DraftText') or '{}') or {}
-        except (TypeError, ValueError): continue
-        # ...never a held sign-up: its press opens its form again wherever the tab went (signin.send_held), so its card stays lit
-        if p.get('action') != 'browser_act' or p.get('signup') or str(p.get('sid')) != str(sid) or not p.get('url'): continue
-        ts = browserview.pages(sid) if ts is None else ts
-        if held_on(sid, p, ts) is not False: continue                       # ...on its page, or a browser it cannot read: lit
-        if store.decide_review(r['ReviewId'], 'superseded', None, 'taskuary', note=PAGE_LEFT):
-            out.append(r['ReviewId']); said.append(p.get('what') or p.get('command') or 'a step')
-    if out:
-        store.audit('task', tid, 'cards_passed', 'taskuary', 'system', {'rids': out, 'why': PAGE_LEFT})
-        _tell(store, tid, f"Your held step ({'; '.join(said)[:300]}) is off the card: the tab it was held on left that page, so it can no "
-                          "longer run there; done again on that page, it is held anew for the owner's press.", news=True)
-    return out
-
-
-def left_now(store, tid: int) -> list:
-    """Grey task `tid`'s held steps whose own tab has left its page NOW - called where the card is served and while the view watches its
-    session, so a stale Approve is never drawn live. -> their review ids."""
-    sids = set()
-    for r in store._rows("SELECT DraftText FROM review WHERE TaskId=? AND Kind='action' AND Status='pending'", (int(tid),)):
-        try: p = json.loads(r.get('DraftText') or '{}') or {}
-        except (TypeError, ValueError): continue
-        if p.get('action') == 'browser_act' and p.get('sid'): sids.add(str(p['sid']))
-    return [rid for sid in sids for rid in left_page(store, tid, sid)]
-
-
 def _same_page(a: str, b: str) -> bool: return a.split('#', 1)[0].rstrip('/') == b.split('#', 1)[0].rstrip('/')
 
 
@@ -1461,7 +1385,7 @@ def perform(store, tid: int, p: dict, run=None) -> dict:
     judged on, since a ref like @e12 means another control on another page. `run`: the runner (tests stand one in). One that fails
     marks the session, so the page it failed on is kept if the session stops there (browserview.keep_last)."""
     from . import gate, browserview
-    gate.remember(store, tid, p.get('keys'), 'approved')       # his yes to this press on this site stands for the task
+    gate.remember(store, tid, p.get('keys'))       # his yes to this press on this site stands for the task
     try: return _perform(store, tid, p, run)
     except RuntimeError:
         if p.get('sid'): browserview.ended_on(str(p['sid']), 'failed', store, tid)
@@ -1538,6 +1462,12 @@ def _perform(store, tid: int, p: dict, run=None) -> dict:
     from .signin import form_fields, form_state
     sid, args = str(p.get('sid') or ''), list(p.get('args') or [])
     if not sid or not args: raise RuntimeError('this held act names no browser command')
+    # ...HIS PRESS CHANGES NO PAGE BUT A FIXTURE'S IN A CAPTURED RUN (capture.browser): caught and logged, and nothing runs - a sign-up's neither
+    todo = acts(shlex.join([EXE, *map(str, args)])) or [{'verb': str(args[0]).lower(), 'args': args}]
+    if (no := captured(tid, sid, todo, lambda: [u for u in (p.get('url'), browserview.state(sid).get('url')) if u] or [''], p.get('what') or '')):
+        _tell(store, tid, f"The owner's press was not run: {no}.", wake=True)
+        store.audit('task', tid, 'browser_act_captured', 'owner', 'human', {'site': p.get('site'), 'what': p.get('what')})
+        return {'performed': None, 'refused': no}
     if p.get('signup'):                     # a sign-up: filled again where the agent has moved on, its password made and kept (signin.send_held)
         from . import signin
         return signin.send_held(store, tid, sid, p)
@@ -1559,9 +1489,6 @@ def _perform(store, tid: int, p: dict, run=None) -> dict:
     if 'fields' in p and (form := form_state(sid)) and (now := holds({'fields': form_fields(sid, form)})) != (was := holds(p)):
         raise RuntimeError(f"{p.get('name') or p.get('site') or 'the page'} no longer holds what this card showed ({was or 'nothing filled in'}) - it holds "
                            f"{now or 'nothing filled in'} now, so nothing was pressed. {AGAIN}")
-    # ...AND ITS OWN POST WHERE THAT IS WHAT IT WAS (walk 5: the agent's own Post click, held and approved, read "Ran on the page" with no link
-    # and no picture): the words its composer holds are marked before (sitepost.mark), read after (own_post)
-    words = '' if p.get('card') else composed(sid)
     # ...WHERE THE AGENT RAN IT: `upload @e5 ./resume.pdf` approved ran from the server's own folder, and its relative path named another file
     rc, said = (run or (lambda s, a: _run(s, a, 60, 'act', **({'cwd': p['cwd']} if p.get('cwd') else {}))))(sid, args)
     said = ' '.join(str(said or '').split())[-600:]
@@ -1576,23 +1503,15 @@ def _perform(store, tid: int, p: dict, run=None) -> dict:
         store.audit('task', tid, 'browser_act_refused', 'owner', 'human', {'site': p.get('site'), 'what': p.get('what')})
         return {'performed': None, 'refused': f"{p.get('name') or p.get('site') or 'The page'} did not take it - {why}. The agent was told and goes on another way."}
     now = str(browserview.state(sid, fresh=True).get('url') or '')
-    from . import card, cardqueue, events, signin
+    from . import cardqueue, signin
     signin.acting(store, tid, sid, signin.site_of(here))
-    # ...HIS YES TO THE LAST PRESS OF A CARD HE PRESSED WAKES NOBODY (walk 23, 2026-11-25: the held Post of "Post via the browser" was approved,
-    # the X card read posted, and its agent was woken to say "Verified that the announcement was published"): the press is that card's own
-    # end, so it wakes its agent only where the card carries its `then` (card.carries_on - one rule with every press), or where the page it
-    # left is not a working one (outcome: an error status, a load that never finished). Its agent hears it with its next turn. A step held in
-    # the middle of the agent's own work on a page is no card's end: the work goes on from it, woken as ever
-    own = store.get_review(int(p['card'])) if str(p.get('card') or '').isdigit() else None
-    bad = outcome(sid, store) if own and cardqueue.handed(own) and not card.carries_on(own, store) else ''
-    # ...AND WHAT THE PAGE SAYS NOW, AS EVERY ACT OF ITS BROWSER ANSWERS (apiagent._look; both engines' eval round: a held Submit pressed after
+    # ...AND WHAT THE PAGE SAYS NOW, AS EVERY ACT OF ITS BROWSER ANSWERS (webtools._look; both engines' eval round: a held Submit pressed after
     # a restart told the agent the address alone, and the portal's own reference on the page that came back was never in its words): the page a
     # press left can be one no address brings back - the answer to a form sent
     seen = _page_after(sid)
     told = (f"The owner approved it and Taskuary ran `{p.get('command')}` in your browser. It said: {said[-300:] or 'done'}. "
             + (f"The page now:\n{seen}" if seen else f"The page is now {now or 'unknown'}"))
-    if own and cardqueue.handed(own) and not card.carries_on(own, store) and not bad: events.note(store, tid, f'{told}.')
-    else: _tell(store, tid, f'{told}.' + (f'\n{bad}' if bad else ''), wake=True)
+    _tell(store, tid, f'{told}.', wake=True)
     store.audit('task', tid, 'browser_act_done', 'owner', 'human', {'site': p.get('site'), 'what': p.get('what'), 'command': str(p.get('command') or '')[:300],
                                                           'said': now or said[-300:]})
     overcome(store, tid, p.get('site'), f"Done on a later try: {p.get('what') or p.get('command')}", command=str(p.get('command') or ''))
@@ -1603,55 +1522,25 @@ def _perform(store, tid: int, p: dict, run=None) -> dict:
         fl, ran = cardqueue.in_flight(store, tid), went(store, tid, sid, {'url': here, 'fields': p.get('fields') or []})
         if fl and not is_post(cardqueue_card(fl)): cardqueue.done(store, tid, f"{p.get('what') or p.get('command')} on {p.get('name') or p.get('site') or 'the page'}")
         elif fl and ran is None: cardqueue.went_up(store, fl, seen=False)
-    # ...and words its composer held that did not go up are what his press said yes to - the site's own send of them still runs on it (covered)
-    up = own_post(sid, words, p)
-    return {'performed': p.get('what') or p.get('command'), 'site': p.get('site'), 'page': now, **(up or ({'composed': words} if words else {}))}
+    return {'performed': p.get('what') or p.get('command'), 'site': p.get('site'), 'page': now}
 
 
 def _page_after(sid: str) -> str:
     "The page session `sid`'s browser is on, as the browser tool answers an act with it - '' where it cannot be read."
-    from . import apiagent
+    from . import webtools
     # ...best effort: his press ran whatever a read of its page says, and a read that fails leaves its address said instead
-    try: return apiagent._look(sid, {})
+    try: return webtools._look(sid, {})
     except Exception as e: logger.debug(f'browser {sid}: the page after a held act was not read - {e}'); return ''
 
 
-# ...IS A POST WHERE THE COMPOSER'S WORDS WENT UP: what its composer held before the act, its words gone from every box after and a new post
-# carrying them (sitepost.seen) - read by the page's structure, never a control's words. Its result is a post's (cardqueue.went_result): the
-# card reads "Posted on <site>", its link, whether its picture went - the one shape every road that puts a post up keeps
-def composed(sid: str) -> str:
-    "The words the composer of session `sid`'s page holds, marked where they already stand - '' where it has no composer or none."
-    from . import signin, sitepost
-    def go(c):
-        if c and (w := str(c.js(sitepost.WORDS) or '').strip()): sitepost.mark(c, w)
-        else: w = ''
-        return w
-    return str(signin.looking(sid, go, '') or '')
-STILL_HELD = 4.0                 # seconds a held act is watched for its composer to let its words go (own_post)
-def own_post(sid: str, words: str, p: dict) -> dict:
-    "The result of the held act on session `sid`'s page as a post, where `words` its composer held went up - else {}."
-    from . import cardqueue, signin, sitepost
-    if not words: return {}
-    # ...READ AS THE CARD'S OWN POST IS (sitepost: the page after its send is given WENT_WAIT to show the post): one look the moment the click
-    # returned found the words still leaving the composer, and the card read "Ran on the page" over a post that stood on the site a second
-    # later (walk 7b, 2026-12-03). While the words still sit in their box it may be no Post at all - that is given STILL_HELD, no longer
-    import time
-    look = lambda: signin.looking(sid, lambda c: sitepost.seen(c, words), {}) or {}
-    t0, s = time.time(), look()
-    while not s.get('up') and time.time() - t0 < (STILL_HELD if s.get('held') else sitepost.WENT_WAIT): time.sleep(.5); s = look()
-    if not s.get('up'): return {}
-    files = [_name(f.get('v')) for f in p.get('fields') or [] if isinstance(f, dict) and f.get('t') == 'file' and f.get('v')]
-    return cardqueue.went_result(s.get('link') or '', True if files else None, files[0] if files else '')
 
 
 # THE OWNER'S NO IS SAID AS THEIRS, AND ONCE (agent walk 2, 2026-11-10): Reject on a held push reached the agent as the adapter's "User
 # refused permission to run tool" - the sentence it also gets when Taskuary blocks a step by itself - so it ended its turn asking for the
 # same push again. One sentence for every road a no comes by (a dismissed card, the held steps of a turn, the Allow/Reject buttons)
-OWNER_NO = "That is the owner's own answer, not a block of Taskuary's; the same step is refused until he writes again."
+OWNER_NO = "That is the owner's own answer, not a block of Taskuary's."
 def not_approved(what) -> str: return f'The owner did not approve it: {what} was NOT done. {OWNER_NO}'
 def declined(store, tid: int, p: dict) -> None:
-    from . import gate
-    gate.remember(store, tid, p.get('keys'), 'dismissed')
     _no(store, tid, not_approved(p.get('what') or p.get('command')))
 def _no(store, tid: int, text: str) -> None:
     """HIS NO NEVER WAKES THE AGENT, on any card (the owner, 2026-11-26: each Dismiss woke it, and it wrote under the card still waiting): it is
@@ -1677,9 +1566,10 @@ def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, ne
     with no new input, each wake one more paragraph. Its next turn's facts carry what still waits on him, and the chat says what closed."""
     from . import cardqueue, events, general, presswait, terminal as term, workerstate as ws
     # ...A CALL HELD AT ITS CARD HEARS IT AS ITS ANSWER (agenttools.held): said, never a wake into a session busy inside that call
-    if presswait.holds_task(store, tid): events.note(store, tid, text); return None
-    # ...NOR A WAKE WHILE A CARD WAITS ON HIM (locked rule 3; walk 3, F2: his I'm done woke it under a card raised again): kept, owed the one wake
-    if wake and not cardqueue.row_over(store, tid): events.note(store, tid, text, wake=True); return None
+    if presswait.holding(at=(store, tid)): events.note(store, tid, text); return None
+    # ...NOR A TURN STARTED UNDER A CARD THAT WAITS ON HIM (general.to_agent; walk 3, F2: his I'm done woke it under a card raised again): its
+    # event, read by its next turn
+    if not cardqueue.row_over(store, tid): events.note(store, tid, text); return None
     sess = ws._live(tid)
     if sess is not None and term.stranger_now(store, tid, sess): return None
     if news:
@@ -1697,8 +1587,11 @@ def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, ne
 # what only he can do there; Taskuary watches it move on and tells the agent.
 PRESS_FOR, PRESS_EVERY = 30 * 60, 1.5
 PRESS_STEADY = 2                # readings in a row past the step: a page mid-navigation reads as anything for a moment
-HANDS = {}                      # request id -> {tid, sid, what, site, tab}: what the agent is told when it closes - memory only
-_HANDS_LOCK = threading.Lock()
+HANDS: dict = {}                # holds nothing: the locked contract tests' setup clears it by name (gone with the owner's OK to touch them)
+def hand(store, tid, rid: str) -> dict:
+    "The hand-over `rid` as its step card keeps it - the one stored record (pagestep.hand)."
+    from . import pagestep
+    return pagestep.hand(store, tid, rid)
 # what the watch reads of the page: where it is, its title, whether the control the agent named is still on it (by its own name), and the
 # boxes and frames it shows - a form or a challenge gone from it is the step done, wherever the page stays
 LOOK = r"""((name) => { %s
@@ -1737,8 +1630,9 @@ def watch_turn(store, tid: int, sid: str, rid: str, what: str, site: str, watch=
     """A step only the owner can do on the page - a captcha, a card number (browserview.your_turn) - watched as a press is (the owner,
     2026-11-05: "if we need the user we should wait for them to do it"): when the page moves on, the agent hears it and goes on. Done stays."""
     if watch is ...: watch = globals()['watch']
-    from . import browserview
-    with _HANDS_LOCK: HANDS[rid] = {'tid': tid, 'sid': str(sid), 'what': what, 'site': site, 'tab': browserview.active_tab(sid), 'at': time.time()}
+    from . import browserview, pagestep
+    pagestep.sync(store, tid)                               # ...its card stands (the one raise), and takes what this hand-over is
+    pagestep.handed(store, tid, rid, sid=str(sid), what=what, site=site, tab=browserview.active_tab(sid), at=time.time())
     if watch: threading.Thread(target=watch, args=(store, tid, sid, rid), daemon=True, name=f'turn-watch-{tid}').start()
 
 
@@ -1760,35 +1654,40 @@ def watch(store, tid: int, sid: str, rid: str, conn=None, every: float = PRESS_E
                 # ...A BROWSER THAT CLOSED SETTLES NOTHING (walk 32, locked rule 7: a restart shuts the app's own browser, and the step he was asked
                 # to review was answered "not done" and greyed): his card stands, says its page is gone, and Open the page brings it back (shown_ask)
                 if not browserview.state(sid, fresh=True).get('open'): return False
-                if gone(sid, rid): return tab_gone(store, tid, rid)
+                if gone(sid, rid, of=(store, tid)): return tab_gone(store, tid, rid)
                 continue
             steady = steady + 1 if past(start, now) else 0
             # ...WHO MOVED IT (the owner's rule: tell the truth): the agent's own browser command since the hand-over is the agent's move, never his.
             # Moved any other way, his step stands until his I'm done (locked rule 5; the walk, 2026-12-02: a sign-in page that moved on to its code
             # page closed his step as done) - what the page shows then is the fact his press tells the agent (done)
-            if steady >= PRESS_STEADY and agent_moved(sid, rid): return left_by_agent(store, tid, rid)
+            if steady >= PRESS_STEADY and agent_moved(store, tid, sid, rid): return left_by_agent(store, tid, rid)
         return False
     finally:
         if conn is None: c.close()
 
 
-def _close(store, tid: int, rid: str, said: str, by: str = 'owner') -> dict | None:
-    "Close the hand-over ONCE - the watch and the owner's words may race - and record its answer. What it was, or None if it was closed already."
-    from . import workerstate as ws
+def _close(store, tid: int, rid: str, said: str, by: str = 'owner', tell=None) -> dict | None:
+    """Close the hand-over ONCE - the watch and the owner's words may race: the once is its step card's (pagestep.once 'closed'), kept across a
+    restart - and record its answer. What it was, or None if it was closed already.
+    `tell(h)`: what its agent is told of it. Where a call of it is held at the step's card that is the call's answer, so it is noted BEFORE
+    the ask closes (as signin._continue): the close lets the call go at once, and it has it (`told` on what is returned)."""
+    from . import events, pagestep, presswait, workerstate as ws
     req = next((r for r in ws.open_requests(ws.events(store, tid)) if r['RequestId'] == rid), None)
-    with _HANDS_LOCK: h = HANDS.pop(rid, None)
-    if not h and not req: return None
-    h = h or {'sid': str(req['Sid']), 'site': 'the page'}
+    h = hand(store, tid, rid)
+    if not req and not h.get('at'): return None             # ...nothing open under it, and never handed on a page
+    if h and pagestep.once(store, tid, rid, 'closed') is False: return None
+    h = {'sid': str(req['Sid']) if req else '', 'site': 'the page', **{k: v for k, v in h.items() if v not in ('', None)}}
     from . import browserview
     browserview.keep_soon(h['sid'])                         # a step through on the page - a code, a check: what it set is kept now
+    if req and tell and presswait.holding(at=(store, tid)): events.note(store, tid, tell(h)); h = {**h, 'told': True}
     if req: ws.record(store, tid, h['sid'], 'answered', request_id=rid, text=said, source=by)
     return h
 
 
-def agent_moved(sid: str, rid: str) -> bool:
+def agent_moved(store, tid, sid: str, rid: str) -> bool:
     "Whether a browser command of the agent's that can move the page began since hand-over `rid` was handed (browserview.began)."
     from . import browserview
-    with _HANDS_LOCK: at = (HANDS.get(rid) or {}).get('at') or 0
+    at = hand(store, tid, rid).get('at') or 0
     return bool(at) and browserview._BEGAN.get(str(sid), 0) > at
 
 
@@ -1808,21 +1707,21 @@ def left_by_agent(store, tid: int, rid: str) -> bool:
 def tab_gone(store, tid: int, rid: str) -> bool:
     """The tab handed to him closed under the step: it stays on his card as gone, with Try again (shown_ask), and the agent is told the fact -
     nothing was done there. False when nothing is open under `rid` any more."""
-    with _HANDS_LOCK: h = dict(HANDS.get(rid) or {})
-    if not h or not _waits(store, tid, h['sid'], rid): return False
+    h = hand(store, tid, rid)
+    if not h.get('at') or h.get('closed') or not _waits(store, tid, h['sid'], rid): return False
     _tell(store, tid, f"The tab you handed the owner ({h.get('what') or 'a step on ' + str(h.get('site') or 'the page')}) closed before they did "
                       "the step - nothing was done there. Their card says so, with a way to open it again.", news=True)
     return True
 
 
-def gone(sid: str, rid: str = '', live: bool = True) -> bool:
+def gone(sid: str, rid: str = '', live: bool = True, of: tuple = None) -> bool:
     """Is the page a step was handed over on gone: no live session of ours under its id (idled, stopped, a restart), its browser closed - or
-    the tab it was handed on (`rid`'s, HANDS) no longer among the browser's tabs? `live`: asked of its Chrome now (a press); else from what was
-    last seen of it (what his screen draws: browserview.seen_pages), never waiting on it"""
+    the tab it was handed on (`rid`'s, on its step card: hand, read with `of` = (store, tid)) no longer among the browser's tabs? `live`:
+    asked of its Chrome now (a press); else from what was last seen of it (what his screen draws: browserview.seen_pages), never waiting on it"""
     from . import browserview, terminal as term
     s = term.SESSIONS.get(str(sid))
     if not (s is not None and getattr(s, 'alive', False)) or not browserview.state(str(sid), fresh=live).get('open'): return True
-    with _HANDS_LOCK: h = HANDS.get(rid) or {}
+    h = hand(*of, rid) if of and rid else {}
     tab = str(h.get('tab') or '')
     return bool(tab) and bool(ts := browserview.pages(sid) if live else browserview.seen_pages(sid, h.get('at') or 0)) and not any(t.get('id') == tab for t in ts)
 
@@ -1832,18 +1731,17 @@ def gone(sid: str, rid: str = '', live: bool = True) -> bool:
 # Done told the agent the owner had finished. Its press now has the agent open the page again and put the step back in front of them.
 GONE_LINE = ('The page for this step has closed, so it cannot be done there now - nothing was pressed. {again} has the agent open it again '
              'and put the step back in front of you.')
-def shown_ask(req: dict | None) -> dict | None:
+def shown_ask(req: dict | None, of: tuple = None) -> dict | None:
     """An open ask as the task draws it: a step handed over on a page that is gone, said so (`gone`), with Try again for its press. A sign-in's
     is `gone` too (the owner's live app, 2026-11-29: "Sign in to the camp site ... The page is open beside this card" over no page at all): its
     card says so and opens it again (pagestep.open_page) - its words and press stay the sign-in's."""
     from . import browserview, buttons, workerstate as ws
-    if not ws.page_step(req) or not gone(req.get('sid'), req['request_id'], live=False): return req
+    if not ws.page_step(req) or not gone(req.get('sid'), req['request_id'], live=False, of=of): return req
     if not str(req['request_id']).startswith(browserview.TURN_PREFIX): return {**req, 'gone': True}
     again = buttons.label('try_again')
     return {**req, 'text': GONE_LINE.format(again=again), 'choices': [again], 'gone': True}
 
 
-_DONE_AT = {}
 def done(store, tid: int, rid: str) -> bool:
     """THE VIEW'S DONE IS THE OWNER'S PRESS (the spine audit, 2026-11-09). It went to a chat as words typed in their name - a bubble they
     never wrote, a turn of its own, known here only by matching those words. It closes the hand-over as the page moving on does, and the
@@ -1852,31 +1750,31 @@ def done(store, tid: int, rid: str) -> bool:
     is its Try again: the agent opens the page again and hands the step back."""
     from . import browserview, buttons, pagestep, workerstate as ws
     req = next((r for r in ws.open_requests(ws.events(store, tid)) if r['RequestId'] == rid), None)
-    lost = bool(req) and gone(req['Sid'], rid)
+    lost = bool(req) and gone(req['Sid'], rid, of=(store, tid))
     # ...HIS PRESS IS SAID BY ITS CARD (the owner's rules, part 4; 2026-11-27: "if you write something it's not the card, not below it"): the step's
     # card reads Done, and "You pressed I'm done on <site>" stood under it - the row names the card, as a card's own act does (proposals.execute)
     card = {'review': c} if (c := pagestep.card_id(store, tid, rid)) else {}
-    h = _close(store, tid, rid, 'Try again' if lost else browserview.TURN_DONE)
+    def say(h):
+        if lost: return (f"The page you handed the owner ({h.get('what') or 'a step on it'}, on {h['site']}) closed before it could be done there, so Taskuary "
+                         f"cannot tell whether it was. They pressed {buttons.label('try_again')}; the page was at {browserview.last_page(tid) or 'its address'}.")
+        # ...ON THE TAB IT WAS HANDED OVER ON (the owner, 2026-11-15): he may have shown another tab meanwhile, and the agent's next command works
+        # the tab shown - so the browser goes back to the step's own tab before the agent is told to look
+        if h.get('tab'): browserview.switch_tab(h['sid'], h['tab'])
+        return pressed_done(h.get('what'), shows=shows(h['sid']))
+    h = _close(store, tid, rid, 'Try again' if lost else browserview.TURN_DONE, tell=say)
     # ...A PRESS ON A HAND-OVER ALREADY CLOSED IS STILL HIS PRESS (walk 5, 2026-11-19: "I'm done" left no line and nothing moved for a minute -
     # the watch had closed the hand-over a beat before): a line in his voice, and the agent told to look and go on - never a press into nothing
+    # ...SAID ONCE, BY ITS STEP CARD (pagestep.once 'pressed') - it was a clock of ten seconds in this process's memory: a second press an
+    # eleventh second on, or after a restart, told the agent again
+    first = lost or pagestep.once(store, tid, rid, 'pressed') is not False
     if not h:
-        if time.time() - _DONE_AT.get(int(tid), 0) < 10: return True          # ...a second press of the same Done: said once
-        _DONE_AT[int(tid)] = time.time()
+        if not first: return True                         # ...a second press of the same Done: said once
         store.audit('task', tid, 'browser_act_pressed', 'owner', 'human', {'site': 'the page', 'btn': '', 'by': 'done', **card})
         _tell(store, tid, f"The owner pressed {browserview.TURN_DONE} on the page.", wake=True)
         return True
-    if lost:
-        store.audit('task', tid, 'browser_act_not_pressed', 'owner', 'human', {'site': h['site'], 'why': 'the page had closed'})
-        url = browserview.last_page(tid) or 'its address'
-        _tell(store, tid, f"The page you handed the owner ({h.get('what') or 'a step on it'}, on {h['site']}) closed before it could be done "
-                          f"there, so Taskuary cannot tell whether it was. They pressed {buttons.label('try_again')}; the page was at {url}.", wake=True)
-        return True
-    # ...ON THE TAB IT WAS HANDED OVER ON (the owner, 2026-11-15): he may have shown another tab meanwhile, and the agent's next command works
-    # the tab shown - so the browser goes back to the step's own tab before the agent is told to look
-    if h.get('tab'): browserview.switch_tab(h['sid'], h['tab'])
-    _DONE_AT[int(tid)] = time.time()
-    store.audit('task', tid, 'browser_act_pressed', 'owner', 'human', {'site': h['site'], 'btn': '', 'by': 'done', **card})
-    _tell(store, tid, pressed_done(h.get('what'), shows=shows(h['sid'])), wake=True)
+    if lost: store.audit('task', tid, 'browser_act_not_pressed', 'owner', 'human', {'site': h['site'], 'why': 'the page had closed'})
+    else: store.audit('task', tid, 'browser_act_pressed', 'owner', 'human', {'site': h['site'], 'btn': '', 'by': 'done', **card})
+    if not h.get('told'): _tell(store, tid, say(h), wake=True)
     return True
 
 

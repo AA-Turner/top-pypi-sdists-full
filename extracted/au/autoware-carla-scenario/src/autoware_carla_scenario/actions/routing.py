@@ -46,6 +46,7 @@ from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
 from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEntity
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -129,7 +130,11 @@ def _finish_points(
     # Every point it resolved to, the ones following its lanes included.
     marks = [written.point_distance(i) for i in range(len(written.xs))]
     along = here + _FINISH_STEP_M
-    near = 0.0
+    # Where along its lanes each waypoint lies, walked once from the lanes'
+    # start.
+    on_lanes: list[float] = []
+    if planned is not None:
+        on_lanes = _along_path(planned, written)
     while along < written.length:
         index = max(bisect.bisect_right(marks, along) - 1, 0)
         index = min(index, len(marks) - 2)
@@ -142,9 +147,8 @@ def _finish_points(
         lanes: ResolvedTrajectory = planned
         ax, ay = written.xs[index], written.ys[index]
         bx, by = written.xs[index + 1], written.ys[index + 1]
-        a_s = lanes.project(ax, ay, near=near)
-        b_s = lanes.project(bx, by, near=a_s)
-        near = a_s
+        a_s = on_lanes[index]
+        b_s = on_lanes[index + 1]
         share = (along - marks[index]) / span
         on = a_s + (b_s - a_s) * share
         side = (
@@ -252,12 +256,28 @@ def _leaves_lanes(
     :data:`_OFF_LANE_M` off it lies, of those projecting at or past *from_s*
     m along it, or ``None``.  Every waypoint still moves the projection on,
     so one before *from_s* keeps the next from snapping back."""
-    near = 0.0
-    for x, y in zip(written.xs, written.ys):
-        near = path.project(x, y, near=near)
-        if near >= from_s and abs(_side(path, near, x, y)) > _OFF_LANE_M:
-            return near
+    for at, x, y in zip(_along_path(path, written), written.xs, written.ys):
+        if at >= from_s and abs(_side(path, at, x, y)) > _OFF_LANE_M:
+            return at
     return None
+
+
+def _along_path(path: ResolvedTrajectory, written: ResolvedTrajectory) -> list[float]:
+    """How far (m) along *path* each of *written*'s waypoints lies, each
+    looked for on from the one before -- so a path passing the same place
+    twice answers with the pass the waypoints are on -- as far as the
+    straight line from it could take the path (as
+    :meth:`RoutingAction._start_pacing` does): waypoints far apart are found
+    at their own place, not short of it (#3325)."""
+    out: list[float] = []
+    near = 0.0
+    previous_x, previous_y = path.xs[0], path.ys[0]
+    for x, y in zip(written.xs, written.ys):
+        window = math.hypot(x - previous_x, y - previous_y) * 2.0 + 30.0
+        near = path.project(x, y, near=near, window=window)
+        previous_x, previous_y = x, y
+        out.append(near)
+    return out
 
 
 class RoutingMode(enum.Enum):
@@ -394,11 +414,12 @@ class RoutingAction(TrajectoryRun):
         ValueError: Without a goal or a trajectory, with both, with
             waypoints beside a trajectory, a goal with a mode other than
             ``driver`` or a positive *initial_distance_offset*, a walking
-            speed that is a boolean or not finite and positive, a *speed* or turn-back
-            threshold that is negative or not finite (or, a turn-back one, a
-            boolean), an *acceleration* or *initial_speed* in ``driver``
-            mode, a *cross_factor* that is a boolean or outside 0..1, or
-            what :class:`~._trajectory_run.TrajectoryRun` refuses.
+            speed that is a boolean or not finite and positive, a *speed* or
+            turn-back threshold that is negative or not finite (or, a
+            turn-back one, a boolean), an *acceleration* or *initial_speed*
+            in ``driver`` mode, a *cross_factor* that is a boolean or outside
+            0..1, a *mode* that names no :class:`RoutingMode`, or what
+            :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
     _stop_at_goal: bool
@@ -462,6 +483,8 @@ class RoutingAction(TrajectoryRun):
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
     ) -> None:
+        # A name as text ("POSITION") is not DRIVER and matched no mode (#3296).
+        mode = enum_setting("mode", RoutingMode, mode)
         # NaN passes `< 0.0` and would never trigger a turn back; ``None`` is
         # how a threshold is off.  A boolean speed is refused too: True would
         # be read as 1 m/s (#2532).

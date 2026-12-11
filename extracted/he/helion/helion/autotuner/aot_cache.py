@@ -17,6 +17,7 @@ The workflow is:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import csv
 from dataclasses import dataclass
@@ -50,6 +51,8 @@ from ..runtime.cute.structural_config import CuteStructuralConfig
 from ..runtime.cute.structural_config import config_artifact_json
 from ..runtime.cute.structural_config import decode_structural_policy
 from ..runtime.kernel import _BoolValueKey
+from ..runtime.kernel import _DefaultNode
+from ..runtime.kernel import _EqualityKey
 from ..runtime.kernel import _FloatValueKey
 from ..runtime.kernel import _FragmentSetValueKey
 from ..runtime.kernel import _FragmentValueKey
@@ -504,6 +507,7 @@ class AOTAutotuneCache(AutotuneCacheBase):
         if not isinstance(self.args, _MultiShapeAutotuneArgs):
             self.args = self.kernel.kernel.normalize_args(*self.args)
         self.mode = get_aot_mode()
+        self._hold_to_exported_code(self.kernel)
         self.hardware_id = get_hardware_info().hardware_id
         self.data_dir = get_aot_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -778,6 +782,9 @@ class AOTAutotuneCache(AutotuneCacheBase):
                     and tc.cute_structural_policy
                     == bound_structural_policy(self.kernel)
                     and self._can_reuse(tc.config)
+                    # Not a config that only the caller may name here: the
+                    # shape is tuned instead.
+                    and self._tuner_may_apply(tc.config)
                 ):
                     log.info(f"AOT collect: Using existing config for {kernel_name}")
                     return (
@@ -820,11 +827,60 @@ class AOTAutotuneCache(AutotuneCacheBase):
         return self.autotuner.config_spec.default_config()
 
     def _usable_or_default(self, config: Config) -> Config:
-        if self._can_reuse(config):
+        # The compile mode keeps a slot's config whether or not it binds: an
+        # export holds each slot to its config.  No mode applies a config
+        # that the backend leaves to the caller on this binding
+        # (``_tuner_may_apply``); an export replaces it likewise
+        # (``_left_to_the_tuner``).
+        applied = self._left_to_the_tuner(config)
+        if applied is not config:
+            return applied
+        if self._can_reuse(config) and (
+            self.mode == "compile" or self._binds_here(config)
+        ):
             return config
         log.warning("AOT heuristic unavailable on this host; using a compatible config")
         spec = self.autotuner.config_spec
         return spec.backend.aot_fallback_config(spec, config)
+
+    def _tuner_may_apply(self, config: Config) -> bool:
+        """Whether a config that tuning collected may be applied to this
+        binding without the caller naming it
+        (``Backend.config_is_left_to_the_caller``): a config that normalizes
+        here can still select a lowering that holds on this binding only
+        under a precondition on the caller's data, which no search offers
+        here.  Tuning data collected on one shape of a kernel is measured
+        and reused on its other shapes, so the screen stands in front of
+        both."""
+        spec = self.autotuner.config_spec
+        return not spec.backend.config_is_left_to_the_caller(spec, config)
+
+    def _left_to_the_tuner(self, config: Config) -> Config:
+        """``config`` of the tuning data as a tuner may apply it to this
+        binding: itself, or the backend's fallback for it where the backend
+        leaves what it selects to the caller (``_tuner_may_apply``).  ``get``
+        and the exports of the compile mode replace such a config alike, so
+        an export holds the program that the kernel runs."""
+        if self._tuner_may_apply(config):
+            return config
+        spec = self.autotuner.config_spec
+        fallback = spec.backend.aot_fallback_config(spec, config)
+        if not self._tuner_may_apply(fallback):
+            fallback = spec.default_config()
+        return fallback
+
+    def _binds_here(self, config: Config) -> bool:
+        """Whether this binding takes the heuristic's ``config``:
+        ``BoundKernel.compile_config`` normalizes it as strictly, so a config
+        refused here would raise there.  A heuristic file of an older compute
+        capability, which the lookup reaches on a GPU without one of its own,
+        can hold knobs that this GPU's config spec refuses: an SM120 GPU reads
+        SM100 files, whose CuTe configs can set tcgen05 knobs."""
+        try:
+            self.autotuner.config_spec.normalized_config(config)
+        except exc.InvalidConfig:
+            return False
+        return True
 
     def _legacy_slot_is_exportable(self, config: Config) -> bool:
         try:
@@ -832,6 +888,58 @@ class AOTAutotuneCache(AutotuneCacheBase):
         except exc.InvalidConfig:
             return False
         return True
+
+    def _hold_to_exported_code(self, bound: BoundKernel) -> None:
+        """Hold ``bound`` to the code that an export of this cache launches:
+        for the cache's own binding and for those that it binds to measure
+        other inputs.
+
+        Without a structural policy the bundle is unversioned: it launches a
+        binding's code for inputs at any base residue, so from here on the
+        binding generates no code that rests on a residue where the configs
+        loaded at any address before (``ConfigSpec.unversioned_aot_code``).
+
+        The dispatcher of a dynamic-shape export keys no guard fact of the
+        binding, so a dynamic-shape binding generates its code without them
+        from here on (``CompileEnvironment.guard_facts_enforced``).
+
+        The export has no binding dispatch. From here on the cache renders its
+        measured candidates and its exports without unverified per-call facts
+        (``CompileEnvironment.per_call_facts_released``). A static tensor-only
+        worklist that exhausts its ordinary render can compile a previously
+        refused option, such as an eight-stage ring, with an explicit check in
+        the host entry that both paths call. A dynamic export and an export
+        without that host entry cannot use the checked variant.
+
+        The hold does not depend on the mode.  One set of timings ranks the
+        configs for every use of the heuristic: the collect and measure
+        modes time the code, the compile mode exports it, and the evaluate
+        mode runs in process what the heuristic selects.  A binding that
+        generated other code in one of them would be ranked by the timings
+        of code that it does not run.
+
+        What the binding compiled before is not what the export holds.  It
+        is dropped where the backend's code generation reads any of the
+        three (``Backend.reads_aot_export_facts``), so that a config is compiled
+        again as it is exported.  A callable that the binding already runs
+        (``set_config`` before the cache was made) stays installed.
+        """
+        spec = bound.config_spec
+        changed = False
+        if (
+            bound_structural_policy(self.kernel) is None
+            and not spec.unversioned_aot_code
+        ):
+            spec.unversioned_aot_owner = True
+            changed = True
+        if not bound.settings.static_shapes and bound.env.guard_facts_enforced:
+            bound.env.guard_facts_enforced = False
+            changed = True
+        if not bound.env.per_call_facts_released:
+            bound.env.per_call_facts_released = True
+            changed = True
+        if changed and bound.env.backend.reads_aot_export_facts:
+            bound._forget_compiled_configs()
 
     def _can_reuse(self, config: Config) -> bool:
         return (
@@ -948,6 +1056,11 @@ class AOTAutotuneCache(AutotuneCacheBase):
         try:
             benchmark_provider.setup()
             for i, config in enumerate(all_configs):
+                if not self._tuner_may_apply(config):
+                    # Collected on another shape of the kernel, and left to
+                    # the caller on this one: not measured here, so no
+                    # heuristic learns it for this shape.
+                    continue
                 try:
                     # Collected tuning data: no search under the kernel's
                     # overrides need have written it, so the config is timed
@@ -1424,7 +1537,19 @@ class AOTAutotuneCache(AutotuneCacheBase):
                 compiled_any = True
                 continue
             try:
-                triton_codes.append(self.kernel.to_triton_code(config))
+                # Without a structural policy the standalone module selects a
+                # config by its heuristic and asks no call which of its
+                # tensors share memory; under a policy it exports the guard
+                # of those facts (``export_runtime_guards``).
+                # It holds no cache key either, and is generated without the facts
+                # of one (``without_per_call_facts``).
+                with (
+                    self.kernel.env.without_storage_facts()
+                    if policy is None
+                    else contextlib.nullcontext(),
+                    self.kernel.env.without_per_call_facts(),
+                ):
+                    triton_codes.append(self.kernel.to_triton_code(config))
                 compiled_any = True
             except Exception:
                 failed.add(i)
@@ -1540,7 +1665,7 @@ class AOTAutotuneCache(AutotuneCacheBase):
             if policy is not None
             else Config(**config_dict)  # pyrefly: ignore [bad-argument-type]
         )
-        return self.kernel._unsearched_config(config)
+        return self.kernel._unsearched_config(self._left_to_the_tuner(config))
 
     def _exported_config(
         self, config: Config, policy: StructuralPolicy | None
@@ -1774,7 +1899,7 @@ class AOTAutotuneCache(AutotuneCacheBase):
         # search under the kernel's overrides produced it: it is exported as
         # the kernel compiles it, in an entry of the overrides the backend
         # holds it to (``_maybe_run_compile``, ``_selected_config``).
-        config = self._bundle_config(config)
+        config = self._left_to_the_tuner(self._bundle_config(config))
         config = self.kernel._unsearched_config(config)
         held = self.kernel._unsearched_overrides_identity() or ""
 
@@ -1828,7 +1953,19 @@ class AOTAutotuneCache(AutotuneCacheBase):
             else json.dumps(dict(config), sort_keys=True, default=repr)
         )
         try:
-            code = self.kernel.to_triton_code(config)
+            # Without a structural policy the standalone module selects a
+            # variant by the call's key and asks no call which of its
+            # tensors share memory; under a policy it exports the guard of
+            # those facts (``export_runtime_guards``).
+            # It holds no cache key either, and is generated without the facts
+            # of one (``without_per_call_facts``).
+            with (
+                self.kernel.env.without_storage_facts()
+                if policy is None
+                else contextlib.nullcontext(),
+                self.kernel.env.without_per_call_facts(static_aot=True),
+            ):
+                code = self.kernel.to_triton_code(config)
         except Exception as error:
             raise RuntimeError(
                 f"static standalone variant failed to compile for {kernel_name}"
@@ -2061,6 +2198,11 @@ class AOTAutotuneCache(AutotuneCacheBase):
             for config in all_configs:
                 try:
                     bound = self.kernel.kernel.bind(input_args)
+                    spec = bound.config_spec
+                    if spec.backend.config_is_left_to_the_caller(spec, config):
+                        # As ``measure_all_configs``: not measured here.
+                        continue
+                    self._hold_to_exported_code(bound)
                     # Timed as this binding compiles it, and saved under the
                     # stored config (``measure_all_configs``).
                     compiled = bound._unsearched_config(config)
@@ -2148,7 +2290,14 @@ def _serialize_value(val: object) -> object:
 
     Supports: None, bool, int, float, str, type, tuple, frozenset, set,
     torch.dtype, torch.device, list, dict, code, bytes, ellipsis, complex,
-    and the runtime's typed boolean, float and fragment specialization keys.
+    the runtime's typed boolean, float and fragment specialization keys, and
+    the key of a function argument's default that keys by its equality
+    (``_EqualityKey``), as the type and the value.
+
+    Of a default that holds something (``_DefaultNode``) the own key alone
+    is written, which is what was written before: the nodes beside it
+    follow the order in which the process reads a set, and this form
+    outlives the process.
     """
     if val is None:
         return None
@@ -2167,6 +2316,13 @@ def _serialize_value(val: object) -> object:
         }
     if isinstance(val, _FragmentSetValueKey):
         return {"__fragment_set_value_key__": _serialize_value(val.entries)}
+    if isinstance(val, _DefaultNode):
+        # The default's own key, without the nodes of what it holds.
+        return _serialize_value(val[0])
+    if isinstance(val, _EqualityKey):
+        # The pair of the type and the value that this key stands for, as
+        # the key of such a default was written before.
+        return _serialize_value((type(val.value), val.value))
     if isinstance(val, type):
         return {"__type__": f"{val.__module__}.{val.__qualname__}"}
     if isinstance(val, tuple):

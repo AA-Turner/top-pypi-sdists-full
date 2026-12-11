@@ -16,6 +16,7 @@ from typing import (
     Callable,
     Generic,
     List,
+    Literal,
     NamedTuple,
     Optional,
     Sequence,
@@ -47,6 +48,7 @@ from microsoft_teams.api import (
     TokenExchangeState,
     TokenPostResource,
     TokenStatus,
+    TypingActivityInput,
 )
 from microsoft_teams.api.auth.cloud_environment import PUBLIC, CloudEnvironment
 from microsoft_teams.api.models.attachment.card_attachment import (
@@ -61,14 +63,16 @@ from microsoft_teams.common.http.client_token import Token
 from typing_extensions import deprecated
 
 from ..activity_send import send_or_update_activity
+from ..context_streamer import ContextStreamer
 from ..diagnostics._constants import (
     APP_OAUTH_ALL_CONNECTIONS,
     APP_OAUTH_OPERATIONS,
     APP_OAUTH_RESULTS,
 )
 from ..diagnostics._helpers import trace_oauth_operation
+from ..events import ActivitySentEvent
 from ..files import FilesAccessor
-from ..files.download import BotApiCredential, GraphCredential
+from ..files.download import BotApiCredential, GraphCredential, SharePointCredential
 from ..http_stream import HttpStream, StreamOptions, StreamReplyChain
 from ..oauth_connection import connection_lookup_key, normalize_connection_name
 from ..oauth_state import (
@@ -77,6 +81,7 @@ from ..oauth_state import (
     replace_pending_oauth_sign_ins,
 )
 from ..plan import Plan, PlanReplyChain
+from ..plugins.context_streamer import ContextStreamerProtocol, StreamPlacement
 from ..plugins.streamer import StreamerProtocol
 from ..state import TurnStateContainer
 from ..utils import create_graph_client
@@ -88,6 +93,41 @@ T = TypeVar("T", bound=ActivityBase, contravariant=True)
 logger = logging.getLogger(__name__)
 
 _NUMERIC_MESSAGE_ID = re.compile(r"0*[1-9][0-9]*")
+
+ReplyMode = Literal["combined", "quote", "thread"]
+"""How the activity context's `reply` places and quotes its response in a chat or channel.
+
+- `combined`: in a chat, a reply to a top-level message goes into a thread under that message,
+  and a reply inside a thread stays in that thread.
+  The inbound message is quoted.
+- `quote`: the reply stays at the level of the inbound message (top level or the same thread) and quotes it.
+- `thread`: like `combined`, without the quote when the reply lands in a thread.
+
+In a channel every reply already goes into the thread of the inbound message,
+so the mode only decides the quote: `thread` drops it, `combined` and `quote` keep it.
+The mode applies to message activities only.
+It does not affect `App.reply`, `send`, `quote`, streams or plans.
+A reply that does not land in a thread keeps the quote in every mode, including `thread`.
+In a chat that is when the inbound activity carries no `channel_data.chat.id` and `channel_data.reply_chain.id`
+(e.g. in a meeting), or the message it is about cannot start a thread.
+The reply quotes the inbound activity only when that activity can be quoted,
+so a reply to a card action or another invoke is sent without a quote.
+
+This API is in preview and may change in the future.
+Diagnostic: ExperimentalTeamsThreading
+"""
+
+
+def _copy_outbound(activity: ActivityParams) -> ActivityParams:
+    """Copy a caller's outbound activity so the send path can fill it in without changing the original.
+
+    Sending sets the recipient, sender and conversation and can add a targeted message info entity,
+    so the copy gets its own ``entities`` list; the entities themselves are replaced, never edited.
+    """
+    copied = activity.model_copy()
+    if copied.entities is not None:
+        copied.entities = list(copied.entities)
+    return copied
 
 
 def _is_quotable_activity(activity: ActivityBase) -> bool:
@@ -188,6 +228,8 @@ class ActivityContext(Generic[T]):
         oauth_connection_names: Optional[Sequence[str]] = None,
         files_credential: Optional[GraphCredential] = None,
         files_bot_api_credential: Optional[BotApiCredential] = None,
+        reply_mode: ReplyMode = "combined",
+        files_sharepoint_credential: Optional[SharePointCredential] = None,
     ):
         self.activity = activity
         self.app_id = app_id
@@ -197,6 +239,10 @@ class ActivityContext(Generic[T]):
         self.api = api
         self.user_token = user_token
         self.connection_name = connection_name
+        self._reply_mode: ReplyMode = reply_mode
+        # Awaited in order after each activity sent through `send`, `reply` or `quote`.
+        # They run in the sending task, so a context variable a handler sets stays visible to the caller.
+        self._sent_handlers: List[Callable[[ActivitySentEvent], Awaitable[None]]] = []
         self.is_signed_in = is_signed_in
         self.cloud = cloud
         self.state: Optional[TurnStateContainer] = None
@@ -205,11 +251,12 @@ class ActivityContext(Generic[T]):
         # order. Names rather than the registry itself: the registry imports this
         # module, so holding it here would be circular.
         self._oauth_connection_names: List[str] = list(oauth_connection_names or [])
-        self._stream: Optional[StreamerProtocol] = None
+        self._stream: Optional[ContextStreamer] = None
         self._plan: Optional[Plan] = None
         self._files: Optional[FilesAccessor] = None
         self._files_credential = files_credential
         self._files_bot_api_credential = files_bot_api_credential
+        self._files_sharepoint_credential = files_sharepoint_credential
 
         self._next_handler: Optional[Callable[[], Awaitable[None]]] = None
 
@@ -218,26 +265,44 @@ class ActivityContext(Generic[T]):
         self._app_graph: Optional["GraphServiceClient"] = None
 
     @property
-    def stream(self) -> StreamerProtocol:
+    def stream(self) -> ContextStreamerProtocol:
         """The stream for the current conversation.
 
-        The first message of the stream goes to the reply chain (thread) where ``send`` would place a response.
-        In a chat the stream goes into the reply chain when the inbound activity is inside one,
-        and at top level otherwise.
-        In a channel the stream goes into the reply chain of the inbound message.
-        In a channel, when the service answers HTTP 404, the first message is created in the inbound conversation.
-        An inbound activity without `channel_data.reply_chain` is not placed in a reply chain.
+        The default stream uses thread placement independently of the app's reply mode.
+        In a chat it starts a thread under an eligible top-level message, or stays in the existing thread.
+        In a channel the stream starts in the reply chain of the inbound message.
+        In a channel, when the service answers HTTP 404,
+        the first message of the stream is created in the inbound conversation instead.
+        Without `channel_data.reply_chain.id` the stream is not placed in a reply chain.
+        The SDK closes the default stream after the handler returns normally.
+        If that close fails, the app reports the error and the activity processor raises it.
+        The HTTP adapter converts that failure to HTTP 500.
+        Await ``ctx.stream.close()`` inside the handler to catch a rejected start.
+        Use ``create(placement="match_level")`` to create a stream that matches the inbound level instead.
+        Created streams are not automatically closed when the handler returns.
+        The default stream's methods, getters, and callbacks do not include created streams.
         """
+        return self._get_streamer()
+
+    def _get_streamer(self) -> ContextStreamer:
         if self._stream is None:
-            placement = self._get_inbound_reply_chain_placement()
-            self._stream = HttpStream(
-                self.api,
-                self.conversation_ref,
-                StreamOptions(StreamReplyChain(placement.chat_or_channel_id, placement.reply_chain_id))
-                if placement is not None
-                else None,
-            )
+
+            def create_stream(placement: StreamPlacement) -> StreamerProtocol:
+                resolved = self._get_inbound_reply_chain_placement(use_origin_as_root=placement == "thread")
+                return HttpStream(
+                    self.api,
+                    self.conversation_ref,
+                    StreamOptions(StreamReplyChain(resolved.chat_or_channel_id, resolved.reply_chain_id))
+                    if resolved is not None
+                    else None,
+                )
+
+            self._stream = ContextStreamer(create_stream("thread"), create_stream)
         return self._stream
+
+    def _on_stream_created(self, handler: Callable[[StreamerProtocol], None]) -> None:
+        """Subscribe the app to successful sends from each created stream."""
+        self._get_streamer()._on_stream_created(handler)  # pyright: ignore[reportPrivateUsage]
 
     @property
     def files(self) -> FilesAccessor:
@@ -248,12 +313,13 @@ class ActivityContext(Generic[T]):
         if self._files is None:
             # Reuse the API client's underlying connection pool rather than building a new one per download. The raw
             # `httpx2.AsyncClient` is used deliberately: the SDK wrapper injects the bot's `Authorization` header per
-            # request, and a download URL carries its own `tempauth` credential that a bearer token can displace.
+            # request, and a download URL must be sent only the token chosen for it, or none.
             self._files = FilesAccessor(
                 self.activity,
                 self.api.http.http,
                 self._files_credential,
                 self._files_bot_api_credential,
+                self._files_sharepoint_credential,
             )
         return self._files
 
@@ -261,13 +327,16 @@ class ActivityContext(Generic[T]):
     def plan(self) -> Plan:
         """Create or reference the existing Plan for the incoming activity.
 
-        In a chat thread, a standalone ``complete()`` is posted to the reply chain, as ``ctx.send`` does.
-        Typing updates, completions in a channel, and prompts outside a thread use the conversation.
+        In a chat, a standalone ``complete()`` is posted to the reply chain:
+        it stays in an existing thread, or starts one under a top-level message.
+        Typing updates, completions in a channel, and targeted prompts use the conversation.
+        To keep the completion at the top level, construct the Plan with the conversation ID and prompt ID
+        and no reply chain.
 
         Diagnostic: ExperimentalTeamsPlan
         """
         if self._plan is None:
-            placement = self._get_inbound_reply_chain_placement()
+            placement = self._get_inbound_reply_chain_placement(use_origin_as_root=True)
             self._plan = Plan(
                 conversation_id=self.conversation_ref.conversation.id,
                 reply_to_id=self.activity.id,
@@ -363,14 +432,13 @@ class ActivityContext(Generic[T]):
     ) -> SentActivity:
         """Send a message in the current conversation without quoting.
 
-        In a chat, sends into the reply chain (thread) of the inbound activity when it is inside one.
-        Otherwise it sends at top level.
+        In a chat, sends into the reply chain (thread) when the inbound activity is inside one,
+        and at top level otherwise.
         The inbound activity can be a message, a card action, an invoke, a reaction, an edit or a delete.
         In a channel, sends into the reply chain of the inbound message.
-        In a channel, when the service answers HTTP 404, sends to the inbound conversation instead.
-        An inbound activity without `channel_data.reply_chain` is not placed,
+        Inbound activities without `channel_data.reply_chain.id`, and other inbound activities, are not placed,
         and the activity is sent to the inbound conversation.
-        To send with a visual quote of the inbound message, use :meth:`reply`.
+        To quote the inbound message, or in a chat start a thread under it, use :meth:`reply`.
 
         Args:
             message: The message to send, can be a string, ActivityParams, or AdaptiveCard
@@ -382,22 +450,36 @@ class ActivityContext(Generic[T]):
                     ``App.send()`` uses the service URL the app is configured with unless ``service_url`` is passed,
                     unlike the context methods, which use the service URL of the conversation reference
                     (by default, the inbound activity's).
+
+        Raises:
+            HTTPStatusError: In chat scope when the service rejects the thread; the activity is not sent elsewhere.
+                In channel scope when the service rejects the activity with a status other than HTTP 404,
+                or the retry after a 404 fails.
         """
         if conversation_ref is not None:
             warnings.warn(CONVERSATION_REF_SEND_DEPRECATION, DeprecationWarning, stacklevel=2)
-        return await self._send(message, conversation_ref)
+        return await self._send_core(message, conversation_ref=conversation_ref)
 
-    async def _send(
+    async def _send_core(
         self,
         message: str | ActivityParams | AdaptiveCard,
+        *,
         conversation_ref: Optional[ConversationReference] = None,
+        use_origin_as_root: bool = False,
     ) -> SentActivity:
+        """Send an activity for `send`, `reply` and `quote`, then await the sent handlers.
+
+        Applies targeting, then sends to the reply chain from `_get_chat_reply_chain_placement`,
+        or else to `conversation_ref` (by default the inbound conversation).
+        `use_origin_as_root` lets a response at top level in a chat start a thread under the origin message.
+        A failing sent handler is logged, and the next one still runs.
+        """
         if isinstance(message, str):
             activity = MessageActivityInput(text=message)
         elif isinstance(message, AdaptiveCard):
             activity = MessageActivityInput().add_card(message)
         else:
-            activity = message
+            activity = _copy_outbound(message)
 
         if self._should_outbound_be_auto_targeted(activity, conversation_ref):
             self._apply_targeted_recipient(activity)
@@ -405,10 +487,13 @@ class ActivityContext(Generic[T]):
         self._add_targeted_message_info_entity(activity)
 
         ref = conversation_ref or self.conversation_ref
-        placement = self._get_chat_reply_chain_placement(activity, conversation_ref)
+        placement = self._get_chat_reply_chain_placement(
+            activity, conversation_ref=conversation_ref, use_origin_as_root=use_origin_as_root
+        )
+        sent: Optional[SentActivity] = None
         if placement is not None:
             try:
-                return await send_or_update_activity(
+                sent = await send_or_update_activity(
                     self.api,
                     activity,
                     ref.model_copy(
@@ -423,39 +508,62 @@ class ActivityContext(Generic[T]):
                 if not placement.in_channel or e.response.status_code != 404:
                     raise
 
-        return await send_or_update_activity(
-            self.api,
-            activity,
-            ref,
-            agentic_identity=self.activity.recipient.agentic_identity,
-        )
+        if sent is None:
+            sent = await send_or_update_activity(
+                self.api,
+                activity,
+                ref,
+                agentic_identity=self.activity.recipient.agentic_identity,
+            )
+        event = ActivitySentEvent(activity=sent, conversation_ref=ref)
+        for handler in list(self._sent_handlers):
+            try:
+                await handler(event)
+            except Exception:
+                logger.exception("sent handler failed")
+        return sent
 
-    async def reply(self, input: str | ActivityParams) -> SentActivity:
-        """Send a message in the current conversation, quoting the inbound message when its id allows it.
+    async def reply(self, input: str | ActivityParams, *, reply_mode: Optional[ReplyMode] = None) -> SentActivity:
+        """Reply to the inbound activity, quoting it by default.
 
-        In a chat, sends into the reply chain (thread) of the inbound activity when it is inside one.
-        Otherwise it sends at top level.
+        In a chat, sends into the reply chain (thread) when the inbound activity is inside one.
+        When the inbound activity is at top level, starts a thread under the message it is about
+        (e.g. the user's message, the message the user reacted to, or the card the user clicked).
+        If the message cannot be a thread root (e.g. a card button message whose id is not a message id),
+        the reply remains at top level.
         The inbound activity can be a message, a card action, an invoke, a reaction, an edit or a delete.
         In a channel, sends into the reply chain of the inbound message.
-        In a channel, when the service answers HTTP 404, sends to the inbound conversation instead.
-        An inbound activity without `channel_data.reply_chain` is not placed,
-        and the activity is sent to the inbound conversation.
-        The response is automatically quoted only when the inbound activity id is a plain numeric message id.
-        Otherwise, such as an invoke or a card action whose id is ``f:<guid>``, the activity is sent without a quote.
-        It is then sent exactly like :meth:`send`.
-        To quote a specific message, use :meth:`quote` with that message's id.
-        To send without quoting, use :meth:`send`.
+        For inbound activities without `channel_data.reply_chain.id`, and other inbound activities,
+        the reply is sent to the inbound conversation.
+        A typing activity never starts a new thread.
+        The reply quotes the inbound activity only when that activity can be quoted,
+        so a reply to a card action or another invoke is sent without a quote.
+        `reply_mode` overrides the app's `reply_mode` setting.
+        In `thread` mode the quote is left out when the reply lands in a thread,
+        and in a chat `quote` mode keeps the reply at the level of the inbound activity.
+        See ``ReplyMode``.
 
         Args:
             input: The response text or activity to send.
+            reply_mode: The reply mode for this call.
+                Overrides the app's `reply_mode` setting.
+                When omitted, the app's setting is used, and when that is also omitted, `combined`.
 
         Returns:
             The ``SentActivity`` returned by the conversation API call.
+
+        Raises:
+            HTTPStatusError: In chat scope when the service rejects the thread; the reply is not sent elsewhere.
+                In channel scope when the service rejects the reply with a status other than HTTP 404,
+                or the retry after a 404 fails.
         """
-        if _is_quotable_activity(self.activity):
-            return await self.quote(self.activity.id, input)
+        mode = reply_mode if reply_mode is not None else self._reply_mode
         activity = MessageActivityInput(text=input) if isinstance(input, str) else input
-        return await self.send(activity)
+        if _is_quotable_activity(self.activity) and not (mode == "thread" and self._is_thread_mode_reply_threaded()):
+            activity = self._with_quote(activity, self.activity.id)
+        return await self._send_core(
+            activity, use_origin_as_root=isinstance(activity, MessageActivityInput) and mode != "quote"
+        )
 
     async def quote(self, message_id: str, input: str | ActivityParams) -> SentActivity:
         """
@@ -470,9 +578,18 @@ class ActivityContext(Generic[T]):
             The sent activity
         """
         activity = MessageActivityInput(text=input) if isinstance(input, str) else input
-        if isinstance(activity, MessageActivityInput):
-            activity.prepend_quote(message_id)
-        return await self.send(activity)
+        return await self.send(self._with_quote(activity, message_id))
+
+    def _with_quote(self, activity: ActivityParams, message_id: str) -> ActivityParams:
+        """Prepend the quote of `message_id` to a copy of a message, leaving the caller's message unchanged.
+
+        The copy has its own `entities` list.
+        Other activities are returned unchanged.
+        """
+        if not isinstance(activity, MessageActivityInput):
+            return activity
+        quoted = activity.model_copy(update={"entities": list(activity.entities or [])})
+        return quoted.prepend_quote(message_id)
 
     async def next(self) -> None:
         """Call the next middleware in the chain."""
@@ -508,7 +625,7 @@ class ActivityContext(Generic[T]):
 
         return not activity.id and activity.recipient is None
 
-    def _get_inbound_reply_chain_placement(self) -> Optional[_ReplyChainPlacement]:
+    def _get_inbound_reply_chain_placement(self, *, use_origin_as_root: bool = False) -> Optional[_ReplyChainPlacement]:
         """Find the chat or channel and reply chain (thread) a response to the inbound activity is posted to.
 
         In a channel a response to a message always goes to the reply chain of the inbound message.
@@ -518,7 +635,9 @@ class ActivityContext(Generic[T]):
         Other inbound activities in a channel are not placed.
         In a chat see `_is_inside_thread` for which activities are inside a thread.
         The destination is the chat, `channel_data.chat.id`.
-        When the inbound activity is on a top-level message, the response is sent as a top-level message.
+        When the inbound activity is on a top-level message, the response is sent as a top-level message,
+        unless `use_origin_as_root` is set and `_can_use_origin_as_root` is true:
+        then the response starts a thread under the origin message.
         The conversation type of a chat does not matter: the payload carrying `channel_data.reply_chain` is what
         places a response.
         Returns None when an id is missing or blank, so the send goes to the inbound conversation.
@@ -536,30 +655,29 @@ class ActivityContext(Generic[T]):
             return _ReplyChainPlacement(channel_id, reply_chain_id, True)
 
         chat_id = channel_data.chat.id if channel_data and channel_data.chat else None
-        if chat_id is None or not chat_id.strip() or not self._is_inside_thread(reply_chain_id):
+        if chat_id is None or not chat_id.strip():
+            return None
+        if not self._is_inside_thread(reply_chain_id) and not (use_origin_as_root and self._can_use_origin_as_root()):
             return None
         return _ReplyChainPlacement(chat_id, reply_chain_id, False)
 
     def _is_inside_thread(self, reply_chain_id: str) -> bool:
-        """Whether the inbound activity in a chat is inside a thread.
+        """Whether the inbound activity in a chat is inside a thread, by activity type.
 
-        That is when `channel_data.reply_chain.id` differs from the id of the message the activity acts on.
-        The message it acts on is:
+        - `message` (without `channel_data.source`), `messageUpdate`, `messageDelete`:
+          the origin message id differs from `channel_data.reply_chain.id`.
+        - `messageReaction`, and a `message` with `channel_data.source` (e.g. sent by a card button):
+          the origin message id is a plain number that differs from `channel_data.reply_chain.id`.
+        - `invoke`: as for a reaction, or always when the invoke is not tied to a message
+          (e.g. a compose-box extension or a `task/fetch` from a bot command).
+        - Any other type: never.
 
-        - `activity.id` for a message, an edit and a delete.
-        - `reply_to_id` (the reacted message) for a reaction and for a message sent by a card button
-          (a message with `channel_data.source`).
-        - `value.message_payload.id` for a message action, and `reply_to_id` (the message the user acted on, for
-          example a card or a message with feedback buttons) for any other invoke.
-
-        An invoke that is not tied to a message (for example a compose-box extension or a `task/fetch` from a bot
-        command) is inside a thread when `channel_data.reply_chain.id` is present.
-        A `reply_to_id` or `message_payload.id` that is not a plain number is never inside a thread, and neither are
-        other inbound activities.
-        A `source` without a non-empty string `name` and a `reply_to_id` that is null count as absent.
+        A plain number excludes ids like a service-generated `f:` id or an encrypted id.
+        See `_get_origin_message_id` for which id is the origin message id.
         """
         activity: Any = self.activity
         activity_type = activity.type
+        origin_id = self._get_origin_message_id()
 
         def is_other_plain_id(message_id: Optional[str]) -> bool:
             return bool(
@@ -572,36 +690,98 @@ class ActivityContext(Generic[T]):
 
         if activity_type == "message":
             if _has_source_name(activity.channel_data):
-                return is_other_plain_id(activity.reply_to_id)
-            return activity.id != reply_chain_id
+                return is_other_plain_id(origin_id)
+            return origin_id != reply_chain_id
 
         if activity_type in ("messageUpdate", "messageDelete"):
-            return activity.id != reply_chain_id
+            return origin_id != reply_chain_id
 
         if activity_type == "messageReaction":
-            return is_other_plain_id(activity.reply_to_id)
+            return is_other_plain_id(origin_id)
 
         if activity_type == "invoke":
-            message_id = _message_payload_id(getattr(activity, "value", None))
-            if message_id is None:
-                message_id = activity.reply_to_id
-            return True if message_id is None else is_other_plain_id(message_id)
+            return True if origin_id is None else is_other_plain_id(origin_id)
 
         return False
+
+    def _get_origin_message_id(self) -> Optional[str]:
+        """The id of the message the inbound activity is about (the origin message).
+
+        - `activity.id` for a message, an edit and a delete.
+        - `reply_to_id` (the reacted message) for a reaction and for a message with `channel_data.source`
+          (e.g. sent by a card button).
+        - `value.message_payload.id` for a message action, and `reply_to_id` (the message the user acted on,
+          for example a card or a message with feedback buttons) for any other invoke.
+
+        A `source` without a non-empty string `name` and a `reply_to_id` that is null count as absent.
+        Returns None for an invoke that is not tied to a message and for other inbound activities.
+        """
+        activity: Any = self.activity
+        activity_type = activity.type
+        if activity_type == "message":
+            return activity.reply_to_id if _has_source_name(activity.channel_data) else activity.id
+        if activity_type in ("messageUpdate", "messageDelete"):
+            return activity.id
+        if activity_type == "messageReaction":
+            return activity.reply_to_id
+        if activity_type == "invoke":
+            message_id = _message_payload_id(getattr(activity, "value", None))
+            return message_id if message_id is not None else activity.reply_to_id
+        return None
+
+    def _can_use_origin_as_root(self) -> bool:
+        """Whether a response at top level in a chat can start a thread under the origin message.
+
+        That is when the origin message id is a plain number equal to `channel_data.reply_chain.id`.
+        For a reaction or a card action the origin message is the message the user acted on, not the inbound activity.
+        Never true for a targeted inbound message: the service rejects a reply chain rooted on a targeted message
+        (`400 Replies are not allowed for Targeted Messages`).
+        """
+        if self.activity.recipient.is_targeted is True:
+            return False
+
+        channel_data = self.activity.channel_data
+        reply_chain_id = channel_data.reply_chain.id if channel_data and channel_data.reply_chain else None
+        origin_id = self._get_origin_message_id()
+        return (
+            origin_id is not None
+            and origin_id == reply_chain_id
+            and _NUMERIC_MESSAGE_ID.fullmatch(origin_id) is not None
+        )
+
+    def _is_thread_mode_reply_threaded(self) -> bool:
+        """Whether a `thread` mode reply lands in a thread, so `thread` mode leaves the quote out.
+
+        In a channel every reply goes into the thread of the inbound message,
+        through the reply chain or the inbound conversation,
+        so the inbound needs only `channel_data.reply_chain.id` and `channel_data.channel.id`.
+        In a chat the reply must be placed in a reply chain (see `_get_inbound_reply_chain_placement`).
+        """
+        if self.activity.conversation.conversation_type == "channel":
+            channel_data = self.activity.channel_data
+            if channel_data is None:
+                return False
+            reply_chain_id = channel_data.reply_chain.id if channel_data.reply_chain else None
+            channel_id = channel_data.channel.id if channel_data.channel else None
+            return bool(reply_chain_id and reply_chain_id.strip()) and bool(channel_id and channel_id.strip())
+
+        return self._get_inbound_reply_chain_placement(use_origin_as_root=True) is not None
 
     def _get_chat_reply_chain_placement(
         self,
         activity: ActivityParams,
+        *,
         conversation_ref: Optional[ConversationReference] = None,
+        use_origin_as_root: bool = False,
     ) -> Optional[_ReplyChainPlacement]:
         if (
-            not isinstance(activity, MessageActivityInput)
+            not isinstance(activity, (MessageActivityInput, TypingActivityInput))
             or activity.id
             or not self._is_same_conversation(conversation_ref)
         ):
             return None
 
-        return self._get_inbound_reply_chain_placement()
+        return self._get_inbound_reply_chain_placement(use_origin_as_root=use_origin_as_root)
 
     def _is_same_conversation(self, conversation_ref: Optional[ConversationReference] = None) -> bool:
         if conversation_ref is None:

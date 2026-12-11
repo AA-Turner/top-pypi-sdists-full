@@ -1,13 +1,12 @@
 import functools
+from io import BytesIO
 from typing import Optional, Callable, ParamSpec, TypeVar
-from urllib.error import HTTPError
 
 import pandas as pd
+from requests import HTTPError
 
-from meteostat.api.config import config
 from meteostat.core.logger import logger
-from meteostat.core.providers import provider_service
-from meteostat.enumerations import Grade
+from meteostat.core.network import network_service
 
 T = TypeVar("T")
 P = ParamSpec("P")
@@ -40,7 +39,9 @@ def handle_exceptions(func: Callable[P, Optional[T]]) -> Callable[P, Optional[T]
         try:
             return func(*args, **kwargs)
         except HTTPError as error:
-            status_code = error.code
+            status_code = (
+                error.response.status_code if error.response is not None else None
+            )
             if status_code == 404:
                 logger.info(
                     f"Data file for {_get_station_year_info(args)} was not found"
@@ -60,36 +61,15 @@ def handle_exceptions(func: Callable[P, Optional[T]]) -> Callable[P, Optional[T]
     return wrapper
 
 
-def filter_model_data(func: Callable[P, Optional[T]]) -> Callable[P, Optional[T]]:
+def read_csv_gz(url: str) -> pd.DataFrame:
     """
-    Decorator to filter out model/forecast data based on configuration
+    Download a gzipped CSV file through the network service and parse it
+
+    Unlike ``pd.read_csv(url)``, the request uses the Meteostat
+    configuration (User-Agent, proxies, timeout and retries).
+    Raises ``requests.HTTPError`` on HTTP errors.
     """
+    response = network_service.get(url)
+    response.raise_for_status()
 
-    @functools.wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> Optional[T]:
-        result = func(*args, **kwargs)
-
-        if (
-            not config.include_model_data
-            and isinstance(result, pd.DataFrame)
-            and result is not None
-        ):
-            logger.debug("Filtering out model/forecast data")
-
-            excluded_providers = [
-                provider.id
-                for provider in provider_service.providers
-                if provider.grade
-                in (
-                    Grade.FORECAST,
-                    Grade.ANALYSIS,
-                )
-            ]
-
-            mask = result.index.get_level_values("source").isin(excluded_providers)
-
-            result = result[~mask]
-
-        return result
-
-    return wrapper
+    return pd.read_csv(BytesIO(response.content), sep=",", compression="gzip")

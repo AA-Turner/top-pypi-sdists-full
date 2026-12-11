@@ -47,7 +47,9 @@ class LoggingExtension:
             return crawler._ingest_logging_ext
 
         update_available()
-        console_level = level_from_setting(crawler.settings.get("LOG_LEVEL"), logging.INFO)
+        console_level = level_from_setting(
+            crawler.settings.get("LOG_LEVEL"), logging.INFO
+        )
         capture_level = ingest_capture_level(crawler.settings)
         ext = cls(crawler, capture_level=capture_level, console_level=console_level)
         crawler._ingest_logging_ext = ext

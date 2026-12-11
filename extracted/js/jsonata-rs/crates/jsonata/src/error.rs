@@ -5,8 +5,12 @@ use std::fmt;
 
 /// A JSONata exception carrying an error code (e.g. "S0201"), a character
 /// location, and optional `current`/`expected` tokens.
+/// The payload of a [`JError`]. Held behind a `Box` (see [`JError`]) so the
+/// pervasive `JResult<T>` (`Result<T, JError>`) stays pointer-sized: a JSONata
+/// error is constructed only on failure paths, but every `?` and value-returning
+/// call moves the `Result`, so a small error variant keeps the happy path cheap.
 #[derive(Debug, Clone)]
-pub struct JError {
+pub struct JErrorInner {
     pub error: String,
     pub location: i32,
     pub current: Option<JValue>,
@@ -16,35 +20,76 @@ pub struct JError {
     pub error_type: Option<String>,
 }
 
+/// A JSONata exception. A thin newtype over a boxed [`JErrorInner`]; deref gives
+/// transparent access to the fields, so call sites read/write `e.error`,
+/// `e.current`, etc. exactly as before.
+#[derive(Clone)]
+pub struct JError {
+    inner: Box<JErrorInner>,
+}
+
+impl std::ops::Deref for JError {
+    type Target = JErrorInner;
+    #[inline]
+    fn deref(&self) -> &JErrorInner {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for JError {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut JErrorInner {
+        &mut self.inner
+    }
+}
+
+impl From<JErrorInner> for JError {
+    #[inline]
+    fn from(inner: JErrorInner) -> JError {
+        JError {
+            inner: Box::new(inner),
+        }
+    }
+}
+
+impl fmt::Debug for JError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.inner, f)
+    }
+}
+
 impl JError {
     pub fn new(error: &str) -> JError {
-        JError {
+        JErrorInner {
             error: error.to_string(),
             location: -1,
             current: None,
             expected: None,
             error_type: None,
         }
+        .into()
     }
 
     pub fn at(error: &str, location: i32) -> JError {
-        JError {
+        JErrorInner {
             error: error.to_string(),
             location,
             current: None,
             expected: None,
             error_type: None,
         }
+        .into()
     }
 
     pub fn with_current(error: &str, location: i32, current: JValue) -> JError {
-        JError {
+        JErrorInner {
             error: error.to_string(),
             location,
             current: Some(current),
             expected: None,
             error_type: None,
         }
+        .into()
     }
 
     pub fn with_current_expected(
@@ -53,13 +98,14 @@ impl JError {
         current: JValue,
         expected: JValue,
     ) -> JError {
-        JError {
+        JErrorInner {
             error: error.to_string(),
             location,
             current: Some(current),
             expected: Some(expected),
             error_type: None,
         }
+        .into()
     }
 
     /// Returns the error code, e.g. "S0201".

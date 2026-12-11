@@ -22,7 +22,10 @@ from uncountable.integration.queue_runner.command_server import (
     is_command_server_responsive,
 )
 from uncountable.integration.queue_runner.queue_runner import start_queue_runner
-from uncountable.integration.queue_runner.types import RESTART_EXIT_CODE
+from uncountable.integration.queue_runner.types import (
+    QUEUE_RUNNER_SHUTDOWN_TIMEOUT_SECS,
+    RESTART_EXIT_CODE,
+)
 from uncountable.integration.scan_profiles import load_profiles
 from uncountable.integration.service_runner import (
     ServiceToStart,
@@ -31,7 +34,7 @@ from uncountable.integration.service_runner import (
 )
 from uncountable.integration.telemetry import Logger
 
-SHUTDOWN_TIMEOUT_SECS = 30
+SHUTDOWN_TIMEOUT_SECS = QUEUE_RUNNER_SHUTDOWN_TIMEOUT_SECS
 CRON_SERVER_SHUTDOWN_TIMEOUT_SECS = 10
 PROCESS_SHUTDOWN_POLL_INTERVAL_SECS = 1
 PROCESS_SUPERVISION_INTERVAL_SECS = 1

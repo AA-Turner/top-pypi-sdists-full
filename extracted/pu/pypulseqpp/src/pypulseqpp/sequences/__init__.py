@@ -16,7 +16,7 @@ from types import ModuleType as _ModuleType
 from typing import Any
 
 from ._labels import Labels
-from ._module import SequenceModule
+from ._module import SequenceModule, record_modules
 from ._parameters import ProtocolParameter, parameters
 from ._prescan import GAIN_CALIBRATION_DURATION, gain_calibration_readouts
 from ._steady import (
@@ -44,6 +44,7 @@ from .excitation import (
 from .preparation import (
     FAT_INVERSION_BANDWIDTH_PPM,
     FAT_SAT_BANDWIDTH_PPM,
+    FAT_SAT_MIN_BANDWIDTH_PPM,
     FAT_T1_S,
     BlochSiegertPreparation,
     DiffusionPreparation,
@@ -110,6 +111,7 @@ PREPARATION = (
     "DiffusionPreparation",
     "FAT_INVERSION_BANDWIDTH_PPM",
     "FAT_SAT_BANDWIDTH_PPM",
+    "FAT_SAT_MIN_BANDWIDTH_PPM",
     "FAT_T1_S",
     "FatInversion",
     "FatSaturation",
@@ -165,7 +167,13 @@ TRAJECTORIES = ("Arbitrary", "NonCartesianGradient", "Rosette", "Spiral")
 
 #: Base classes, for a family this package does not ship, and the chooser a
 #: volumetric prescription selects its excitation with.
-BASES = ("EXCITATIONS", "RfModule", "SequenceModule", "make_excitation")
+BASES = (
+    "EXCITATIONS",
+    "RfModule",
+    "SequenceModule",
+    "make_excitation",
+    "record_modules",
+)
 
 #: Complete sequences, one per module of the repo's `examples/sequence/`, which
 #: is installed as the subpackage `sequences.sequence`. Each is reached here by

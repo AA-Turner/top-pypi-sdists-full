@@ -30,7 +30,7 @@ from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, Script, Token, fold
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 24
+FORMAT_VERSION = 25
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # The cue classes that need no word list.
@@ -732,7 +732,8 @@ RULE_KEYS = frozenset(("value", "radix", "text", "round", "source"))
 FORM_KEYS = frozenset(("variants", "gender", "case", "minimum", "maximum", "scale"))
 VARIANT_KEYS = frozenset(("ruleset", "reason", "source", "names"))
 DECIMAL_CASE_KEYS = frozenset(("numerator", "one", "other", "whole"))
-DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "by_case", "source"))
+DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "whole_ruleset", "by_case",
+                          "source"))
 SCIENTIFIC_KEYS = frozenset(("times", "source"))
 FRACTION_KEYS = frozenset((
     "limit",
@@ -741,6 +742,7 @@ FRACTION_KEYS = frozenset((
     "joiner",
     "words",
     "mixed_words",
+    "mixed_words_below",
     "mixed_named",
     "denominator",
     "single",
@@ -867,6 +869,8 @@ def _check_writer(lang: str, writer: dict) -> None:
                 if variant["ruleset"] not in writer["rulesets"]:
                     raise ValueError(f"{lang}: form {name!r} names the unknown rule set {variant['ruleset']!r}")
     _refuse(lang, "decimal", writer["decimal"], DECIMAL_KEYS)
+    if writer["decimal"].get("whole_ruleset", next(iter(writer["rulesets"]))) not in writer["rulesets"]:
+        raise ValueError(f"{lang}: the decimal whole_ruleset names the unknown rule set {writer['decimal']['whole_ruleset']!r}")
     for read in [writer["decimal"].get("read", "digits"), *writer["decimal"].get("variant_read", [])]:
         if read not in ("digits", "number", "fraction"):
             raise ValueError(f"{lang}: the decimal read {read!r} is not 'digits', 'number' or 'fraction'")

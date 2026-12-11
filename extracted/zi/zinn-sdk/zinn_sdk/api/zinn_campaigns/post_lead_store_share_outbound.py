@@ -103,15 +103,17 @@ def sync_detailed(
     signed material). V2 sends each accepted row from the project's own pool of house mailboxes (`zh` ->
     `zh_jobs`, 10 boxes on the ZH job domains) on the house ramp (10/day per box, 500/day per box by day
     42); rows wait and are released as limits rise, so the caller may push its whole backlog. Idempotent
-    on `request_id` (a replay counts as `duplicate`). Checked at accept AND at send: the one shared
-    suppression list (address or domain), legal/complaint desks (held always), never-mailable verdicts
-    and customers of any project are `refused` with a reason; a person another brand mailed inside 28
-    days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
-    extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
-    holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
-    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
-    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
+    on `request_id` (a replay counts as `duplicate`; a replay of a `refused` row is judged again under
+    today's rules, so a lead a later ruling made mailable can be re-offered). Checked at accept AND at
+    send: the one shared suppression list (address or domain), legal/complaint desks (held always),
+    never-mailable verdicts and customers of any project are `refused` with a reason; a person another
+    brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
+    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
+    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
+    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
+    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
+    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
+    most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -155,15 +157,17 @@ def sync(
     signed material). V2 sends each accepted row from the project's own pool of house mailboxes (`zh` ->
     `zh_jobs`, 10 boxes on the ZH job domains) on the house ramp (10/day per box, 500/day per box by day
     42); rows wait and are released as limits rise, so the caller may push its whole backlog. Idempotent
-    on `request_id` (a replay counts as `duplicate`). Checked at accept AND at send: the one shared
-    suppression list (address or domain), legal/complaint desks (held always), never-mailable verdicts
-    and customers of any project are `refused` with a reason; a person another brand mailed inside 28
-    days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
-    extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
-    holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
-    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
-    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
+    on `request_id` (a replay counts as `duplicate`; a replay of a `refused` row is judged again under
+    today's rules, so a lead a later ruling made mailable can be re-offered). Checked at accept AND at
+    send: the one shared suppression list (address or domain), legal/complaint desks (held always),
+    never-mailable verdicts and customers of any project are `refused` with a reason; a person another
+    brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
+    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
+    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
+    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
+    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
+    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
+    most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -202,15 +206,17 @@ async def asyncio_detailed(
     signed material). V2 sends each accepted row from the project's own pool of house mailboxes (`zh` ->
     `zh_jobs`, 10 boxes on the ZH job domains) on the house ramp (10/day per box, 500/day per box by day
     42); rows wait and are released as limits rise, so the caller may push its whole backlog. Idempotent
-    on `request_id` (a replay counts as `duplicate`). Checked at accept AND at send: the one shared
-    suppression list (address or domain), legal/complaint desks (held always), never-mailable verdicts
-    and customers of any project are `refused` with a reason; a person another brand mailed inside 28
-    days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
-    extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
-    holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
-    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
-    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
+    on `request_id` (a replay counts as `duplicate`; a replay of a `refused` row is judged again under
+    today's rules, so a lead a later ruling made mailable can be re-offered). Checked at accept AND at
+    send: the one shared suppression list (address or domain), legal/complaint desks (held always),
+    never-mailable verdicts and customers of any project are `refused` with a reason; a person another
+    brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
+    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
+    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
+    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
+    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
+    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
+    most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -252,15 +258,17 @@ async def asyncio(
     signed material). V2 sends each accepted row from the project's own pool of house mailboxes (`zh` ->
     `zh_jobs`, 10 boxes on the ZH job domains) on the house ramp (10/day per box, 500/day per box by day
     42); rows wait and are released as limits rise, so the caller may push its whole backlog. Idempotent
-    on `request_id` (a replay counts as `duplicate`). Checked at accept AND at send: the one shared
-    suppression list (address or domain), legal/complaint desks (held always), never-mailable verdicts
-    and customers of any project are `refused` with a reason; a person another brand mailed inside 28
-    days is queued with `not_before` = the other brand's FIRST mail + 28 days; its follow-ups never
-    extend it (owner rule, all projects). The other POOL of the same project (`zh_jobs` vs `zh_launch`)
-    holds the row the same way, from that pool's first mail. A `zh_launch` row with no country refuses
-    the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A `zh_market_*` row (ZH
-    marketplace outreach, its own 10 boxes) carries its own rendered `steps` and `unsubscribe_url` and
-    is sent verbatim. Nothing is sent before the owner approves the exact copy. At most 5000 rows.
+    on `request_id` (a replay counts as `duplicate`; a replay of a `refused` row is judged again under
+    today's rules, so a lead a later ruling made mailable can be re-offered). Checked at accept AND at
+    send: the one shared suppression list (address or domain), legal/complaint desks (held always),
+    never-mailable verdicts and customers of any project are `refused` with a reason; a person another
+    brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
+    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
+    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
+    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
+    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
+    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
+    most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundProject):

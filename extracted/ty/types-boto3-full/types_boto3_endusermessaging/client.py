@@ -27,6 +27,8 @@ from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
+    ListAgreementAcceptancesPaginator,
+    ListAgreementsPaginator,
     ListBrandProfileAttributesPaginator,
     ListBrandProfilesPaginator,
     ListJobsPaginator,
@@ -34,6 +36,8 @@ from .paginator import (
     ListRegistrationsFromBrandProfilePaginator,
 )
 from .type_defs import (
+    CreateAgreementAcceptanceInputTypeDef,
+    CreateAgreementAcceptanceOutputTypeDef,
     CreateBrandProfileAttributesInputTypeDef,
     CreateBrandProfileAttributesOutputTypeDef,
     CreateBrandProfileFromRegistrationInputTypeDef,
@@ -44,11 +48,16 @@ from .type_defs import (
     CreateNotifyCodeConfigurationOutputTypeDef,
     CreateRegistrationsFromBrandProfileInputTypeDef,
     CreateRegistrationsFromBrandProfileOutputTypeDef,
+    DeleteAgreementAcceptanceInputTypeDef,
     DeleteBrandProfileAttributeInputTypeDef,
     DeleteBrandProfileAttributeOutputTypeDef,
     DeleteBrandProfileInputTypeDef,
     DeleteBrandProfileOutputTypeDef,
     DeleteNotifyCodeConfigurationInputTypeDef,
+    GetAgreementAcceptanceInputTypeDef,
+    GetAgreementAcceptanceOutputTypeDef,
+    GetAgreementInputTypeDef,
+    GetAgreementOutputTypeDef,
     GetBrandProfileAttributeInputTypeDef,
     GetBrandProfileAttributeOutputTypeDef,
     GetBrandProfileInputTypeDef,
@@ -57,6 +66,10 @@ from .type_defs import (
     GetNotifyCodeConfigurationInputTypeDef,
     GetNotifyCodeConfigurationOutputTypeDef,
     JobTypeDef,
+    ListAgreementAcceptancesInputTypeDef,
+    ListAgreementAcceptancesOutputTypeDef,
+    ListAgreementsInputTypeDef,
+    ListAgreementsOutputTypeDef,
     ListBrandProfileAttributesInputTypeDef,
     ListBrandProfileAttributesOutputTypeDef,
     ListBrandProfilesInputTypeDef,
@@ -73,6 +86,8 @@ from .type_defs import (
     SendNotifyCodeVerificationOutputTypeDef,
     TagResourceInputTypeDef,
     UntagResourceInputTypeDef,
+    UpdateAgreementAcceptanceInputTypeDef,
+    UpdateAgreementAcceptanceOutputTypeDef,
     UpdateBrandProfileAttributeInputTypeDef,
     UpdateBrandProfileAttributeOutputTypeDef,
     UpdateBrandProfileFromRegistrationInputTypeDef,
@@ -143,6 +158,16 @@ class EndUserMessagingClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#generate_presigned_url)
         """
 
+    def create_agreement_acceptance(
+        self, **kwargs: Unpack[CreateAgreementAcceptanceInputTypeDef]
+    ) -> CreateAgreementAcceptanceOutputTypeDef:
+        """
+        Accepts an agreement for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/create_agreement_acceptance.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#create_agreement_acceptance)
+        """
+
     def create_brand_profile(
         self, **kwargs: Unpack[CreateBrandProfileInputTypeDef]
     ) -> CreateBrandProfileOutputTypeDef:
@@ -195,6 +220,16 @@ class EndUserMessagingClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#create_registrations_from_brand_profile)
         """
 
+    def delete_agreement_acceptance(
+        self, **kwargs: Unpack[DeleteAgreementAcceptanceInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an agreement acceptance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/delete_agreement_acceptance.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#delete_agreement_acceptance)
+        """
+
     def delete_brand_profile(
         self, **kwargs: Unpack[DeleteBrandProfileInputTypeDef]
     ) -> DeleteBrandProfileOutputTypeDef:
@@ -223,6 +258,26 @@ class EndUserMessagingClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/delete_notify_code_configuration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#delete_notify_code_configuration)
+        """
+
+    def get_agreement(
+        self, **kwargs: Unpack[GetAgreementInputTypeDef]
+    ) -> GetAgreementOutputTypeDef:
+        """
+        Retrieves an agreement, including a presigned URL for its document.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/get_agreement.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#get_agreement)
+        """
+
+    def get_agreement_acceptance(
+        self, **kwargs: Unpack[GetAgreementAcceptanceInputTypeDef]
+    ) -> GetAgreementAcceptanceOutputTypeDef:
+        """
+        Retrieves an agreement acceptance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/get_agreement_acceptance.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#get_agreement_acceptance)
         """
 
     def get_brand_profile(
@@ -263,6 +318,26 @@ class EndUserMessagingClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/get_notify_code_configuration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#get_notify_code_configuration)
+        """
+
+    def list_agreement_acceptances(
+        self, **kwargs: Unpack[ListAgreementAcceptancesInputTypeDef]
+    ) -> ListAgreementAcceptancesOutputTypeDef:
+        """
+        Retrieves a paginated list of the agreement acceptances in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/list_agreement_acceptances.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#list_agreement_acceptances)
+        """
+
+    def list_agreements(
+        self, **kwargs: Unpack[ListAgreementsInputTypeDef]
+    ) -> ListAgreementsOutputTypeDef:
+        """
+        Retrieves a paginated list of agreements.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/list_agreements.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#list_agreements)
         """
 
     def list_brand_profile_attributes(
@@ -351,6 +426,17 @@ class EndUserMessagingClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#untag_resource)
         """
 
+    def update_agreement_acceptance(
+        self, **kwargs: Unpack[UpdateAgreementAcceptanceInputTypeDef]
+    ) -> UpdateAgreementAcceptanceOutputTypeDef:
+        """
+        Withdraws an agreement acceptance, accepts again after a withdrawal, or accepts
+        the latest version of the agreement.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/update_agreement_acceptance.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#update_agreement_acceptance)
+        """
+
     def update_brand_profile(
         self, **kwargs: Unpack[UpdateBrandProfileInputTypeDef]
     ) -> UpdateBrandProfileOutputTypeDef:
@@ -411,6 +497,28 @@ class EndUserMessagingClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/validate_notify_code_verification.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#validate_notify_code_verification)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agreement_acceptances"]
+    ) -> ListAgreementAcceptancesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agreements"]
+    ) -> ListAgreementsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_endusermessaging/client/#get_paginator)
         """
 
     @overload  # type: ignore[override]

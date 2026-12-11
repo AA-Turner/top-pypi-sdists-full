@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: late-sdk
-Version: 1.6.11
+Version: 1.6.34
 Summary: The official Python library for the Zernio API: marketing infrastructure for agents (posting, inbox, ads, analytics, SMS/WhatsApp/calls, conversions)
 Project-URL: Homepage, https://zernio.com
 Project-URL: Documentation, https://docs.zernio.com

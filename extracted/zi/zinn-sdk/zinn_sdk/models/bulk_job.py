@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 from ..models.bulk_job_status import BulkJobStatus
 from ..models.bulk_operation import BulkOperation
 from ..models.bulk_selector import BulkSelector
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.bulk_job_counts import BulkJobCounts
@@ -90,7 +91,15 @@ class BulkJob:
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
             the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
             from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
-            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
+            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
+
+            `cdn_move` and `dns_move` (P6e-021) start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`)
+            and DNS tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes
+            `params.to_kind` `platform` (optionally `params.to_vendor`, one pool network) or `own` with
+            `params.to_account_id`, plus `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its
+            target differs per site. `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its
+            purchase). An item succeeds when the move has started; a site already there is `already_set`; any refusal of the
+            single-site door is `refused` with its sentence. Example: plugin_install.
         params (BulkJobParams): The operation's arguments. Which keys are read depends on `operation`: `plugin_install`
             takes `slugs` + `activate`; `plugin_activate`, `plugin_deactivate` and `plugin_remove` take a single `slug`;
             `plugin_update` takes `slugs` and treats an empty list as *"everything with an update waiting"*, which is what a
@@ -146,6 +155,9 @@ class BulkJob:
         reasons (list[BulkJobReason]): Why the sites that did not get it did not: one entry per (outcome, machine code),
             most sites first. Empty when every site got it. The screen renders `error_code` through its own catalogue; no
             vendor text crosses here.
+        run_at (datetime.datetime | None | Unset): When a scheduled (`pending`) job will start; null for one that
+            started at once.
+        undo_of (None | Unset | UUID): P3-155 - set on a job that is the Undo of another job.
     """
 
     id: UUID
@@ -164,6 +176,8 @@ class BulkJob:
     progress: BulkJobProgress
     waiting_for_slot: bool
     reasons: list[BulkJobReason]
+    run_at: datetime.datetime | None | Unset = UNSET
+    undo_of: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -206,6 +220,22 @@ class BulkJob:
             reasons_item = reasons_item_data.to_dict()
             reasons.append(reasons_item)
 
+        run_at: None | str | Unset
+        if isinstance(self.run_at, Unset):
+            run_at = UNSET
+        elif isinstance(self.run_at, datetime.datetime):
+            run_at = self.run_at.isoformat()
+        else:
+            run_at = self.run_at
+
+        undo_of: None | str | Unset
+        if isinstance(self.undo_of, Unset):
+            undo_of = UNSET
+        elif isinstance(self.undo_of, UUID):
+            undo_of = str(self.undo_of)
+        else:
+            undo_of = self.undo_of
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -228,6 +258,10 @@ class BulkJob:
                 "reasons": reasons,
             }
         )
+        if run_at is not UNSET:
+            field_dict["run_at"] = run_at
+        if undo_of is not UNSET:
+            field_dict["undo_of"] = undo_of
 
         return field_dict
 
@@ -289,6 +323,40 @@ class BulkJob:
 
             reasons.append(reasons_item)
 
+        def _parse_run_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                run_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return run_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        run_at = _parse_run_at(d.pop("run_at", UNSET))
+
+        def _parse_undo_of(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undo_of_type_0 = UUID(data)
+
+                return undo_of_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        undo_of = _parse_undo_of(d.pop("undo_of", UNSET))
+
         bulk_job = cls(
             id=id,
             org_id=org_id,
@@ -306,6 +374,8 @@ class BulkJob:
             progress=progress,
             waiting_for_slot=waiting_for_slot,
             reasons=reasons,
+            run_at=run_at,
+            undo_of=undo_of,
         )
 
         bulk_job.additional_properties = d

@@ -1,10 +1,10 @@
 Metadata-Version: 2.4
 Name: flake8-rst-docstrings
-Version: 0.4.0
+Version: 0.4.1
 Summary: Python docstring reStructuredText (RST) validator for flake8
 Author: Peter J. A. Cock
 Maintainer-email: "Peter J. A. Cock" <p.j.a.cock@googlemail.com>
-License: MIT
+License-Expression: MIT
 Project-URL: Homepage, https://github.com/peterjc/flake8-rst-docstrings
 Project-URL: Source Code, https://github.com/peterjc/flake8-rst-docstrings/
 Project-URL: Bug Tracker, https://github.com/peterjc/flake8-rst-docstrings/issues
@@ -13,14 +13,13 @@ Keywords: strings,formatting,style,docstrings,reStructuredText
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Framework :: Flake8
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE.rst
 Requires-Dist: flake8>=3
@@ -157,7 +156,7 @@ RST303 Unknown directive type "XXX".
 RST304 Unknown interpreted text role "XXX".
 RST305 Undefined substitution referenced: "XXX".
 RST306 Unknown target name: "XXX".
-RST307 Error in "XXX" directive:
+RST307 Error in "XXX" directive: XXXXXX
 RST308 Duplicate target name, cannot be used as a unique reference: "XXX".
 RST309 Unexpected section title. *(replaced RST401 in docutils v0.22)*
 RST399 Previously unseen major error, not yet assigned a unique code.
@@ -194,7 +193,7 @@ RST903 Failed to lint docstring
 Installation and usage
 ----------------------
 
-Python 3.8 or later now required. Earlier versions did support Python 2.7, use
+Python 3.10 or later now required. Earlier versions did support Python 2.7, use
 v0.0.14 if required.
 
 We recommend installing the plugin using pip, which handles the dependencies::
@@ -281,6 +280,10 @@ Version History
 ======= ========== ===========================================================
 Version Released   Changes
 ------- ---------- -----------------------------------------------------------
+v0.4.1  2026-12-11 - Report full RST message instead of first line only
+                     (contribution from
+                     `Julien Schueller <https://github.com/jschueller>`_).
+                   - Requires Python 3.10 or later.
 v0.4.0  2025-10-06 - Tested with docutils v0.22.2
                    - Adds `RST308` for duplicated target names.
                    - Adds `RST309` replacing `RST401` (downgraded severity).
@@ -348,9 +351,14 @@ dependencies::
 
     $ pip install -e .[develop]
 
+Please install `pre-commit` and use this for git pre-commit style checks:
+
+    $ pip install pre-commit
+    $ pre-commit install
+
 For testing install `pytest` and run::
 
-    $ flake8 --select RST setup.py flake8_rst_docstrings.py
+    $ flake8 --select RST flake8_rst_docstrings.py
     $ pytest --verbose
 
 To make a new release once tested locally and on TravisCI::

@@ -1,0 +1,478 @@
+//! Shared compiler capacity for cache misses and resident compiler processes.
+use crate::adaptive_admission::{
+    capacity::{Capacity, Permit},
+    codegen_cost, compile_cost, metadata_only, Target,
+};
+use crate::amalgamation::ExclusivePolicy;
+use crate::host_slot_pool::{AdmissionPriority, HostSlotPermit, HostSlotPool};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use zccache::embedded::{
+    HostAdmissionClassifier, HostAdmissionError, HostAdmissionPermit, HostCompilerRequest,
+};
+
+/// The daemon-owned capacity shared by cache-miss compilers and resident work.
+#[derive(Debug)]
+pub(crate) struct ResidentCompileAdmission {
+    capacity: Arc<Capacity>,
+    /// soldr#4332: optional host-wide compile slot pool shared across all
+    /// daemons for the same user/host so isolated roots cannot oversubscribe.
+    host_pool: Option<Arc<HostSlotPool>>,
+    /// soldr#4452: exclusive resource gate restricted to real C/C++
+    /// amalgamations under memory pressure, with emergency off switch.
+    exclusive_policy: ExclusivePolicy,
+    /// soldr#3152 shadow mode: where each admitted Rust compile's estimated
+    /// peak memory is logged. `None` disables the log.
+    estimate_log: Option<std::path::PathBuf>,
+    /// soldr#3152 step 4: each unit's remembered peak, logged in shadow mode.
+    unit_history: Option<crate::daemon::unit_memory_history::UnitMemoryHistory>,
+}
+
+/// Combined daemon-local + host-wide compiler permit; both release on drop.
+#[derive(Debug)]
+pub(crate) struct CompileAdmissionGuard {
+    permit: Permit,
+    _host_slot: Option<HostSlotPermit>,
+}
+
+impl CompileAdmissionGuard {
+    #[cfg(test)]
+    pub(crate) fn units(&self) -> usize {
+        self.permit.units
+    }
+}
+
+impl ResidentCompileAdmission {
+    #[cfg(test)]
+    pub(crate) fn new(max: usize) -> Self {
+        Self::with_target(Target {
+            floor: max,
+            ceiling: max,
+            memory: Default::default(),
+            logical_cpus: 16,
+        })
+    }
+
+    pub(crate) fn with_target(target: Target) -> Self {
+        let capacity = Arc::new(Capacity::new(target));
+        Capacity::start_sampling(&capacity);
+        Self {
+            capacity,
+            host_pool: None,
+            exclusive_policy: ExclusivePolicy::default(),
+            estimate_log: None,
+            unit_history: None,
+        }
+    }
+
+    /// Construct the daemon's live compile admission policy with host-wide
+    /// slot pooling (soldr#4332), memory-gated exclusive policy (soldr#4452),
+    /// shadow memory logging, and unit history wired from `paths`.
+    pub(crate) fn for_daemon(
+        target: Target,
+        paths: &crate::core::SoldrPaths,
+        unit_history: crate::daemon::unit_memory_history::UnitMemoryHistory,
+    ) -> Self {
+        Self::with_target(target)
+            .with_host_pool_from_env()
+            .with_exclusive_policy(ExclusivePolicy::from_env_and_config(paths))
+            .with_estimate_log(crate::memory_estimate::estimate_log_path(paths))
+            .with_unit_history(unit_history)
+    }
+
+    /// Override the exclusive-gate policy (soldr#4452).
+    #[must_use]
+    pub(crate) fn with_exclusive_policy(mut self, policy: ExclusivePolicy) -> Self {
+        self.exclusive_policy = policy;
+        self
+    }
+
+    /// Attach the default host-wide slot pool (soldr#4332), unless disabled via
+    /// `SOLDR_HOST_SLOT_POOL=off`.
+    #[must_use]
+    pub(crate) fn with_host_pool_from_env(mut self) -> Self {
+        self.host_pool = HostSlotPool::from_env().map(Arc::new);
+        self
+    }
+
+    /// Attach an explicit host-wide slot pool (used by tests).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_host_pool(mut self, pool: Arc<HostSlotPool>) -> Self {
+        self.host_pool = Some(pool);
+        self
+    }
+
+    pub(crate) fn adaptive_status(
+        &self,
+    ) -> Option<crate::core::wire::proto::WireAdaptiveAdmission> {
+        self.capacity.status()
+    }
+
+    /// Log a shadow-mode memory estimate for every compile this classifies
+    /// (soldr#3152). Admission decisions are unchanged.
+    /// Include each unit's remembered peak in the shadow estimate rows.
+    #[must_use]
+    pub(crate) fn with_unit_history(
+        mut self,
+        history: crate::daemon::unit_memory_history::UnitMemoryHistory,
+    ) -> Self {
+        self.unit_history = Some(history);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_estimate_log(mut self, log: std::path::PathBuf) -> Self {
+        self.estimate_log = Some(log);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn acquire_compiler(
+        &self,
+    ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
+        self.acquire_weighted(1, false, 2, AdmissionPriority::Normal)
+            .await
+    }
+
+    /// Reserve whole slots while leaving at least one floor slot for compilers.
+    pub(crate) async fn acquire_resident(
+        &self,
+        permits: u32,
+    ) -> Result<ResidentPermit, ResidentCapacityError> {
+        let max = self.capacity.target.startup_floor();
+        if permits == 0 {
+            return Err(ResidentCapacityError::Zero);
+        }
+        if permits as usize >= max {
+            return Err(ResidentCapacityError::ExhaustsCompilerCapacity {
+                requested: permits,
+                max,
+            });
+        }
+        Ok(ResidentPermit {
+            _permit: self
+                .capacity
+                .acquire(permits as usize * self.capacity.units_per_slot(), true)
+                .await,
+        })
+    }
+
+    /// Estimate against a share of the ceiling. That keeps a slot's memory
+    /// budget stable as the CPU budget grows. Metadata is discounted only if
+    /// it fits within half a share.
+    fn weight_for_args(&self, weighable: bool, args: &[String]) -> u32 {
+        if !weighable {
+            return 1;
+        }
+        let ceiling = self
+            .capacity
+            .target
+            .ceiling
+            .saturating_mul(self.capacity.units_per_slot());
+        let memory_units = u32::try_from(ceiling).unwrap_or(u32::MAX);
+        let unit_key = crate::memory_estimate::unit_key(args);
+        let remembered = match (self.unit_history.as_ref(), unit_key.as_deref()) {
+            // soldr#3686: right after a restart, wait (bounded) for the warm
+            // load so the trusted history is not answered from an empty map.
+            (Some(history), Some(key)) => history
+                .lookup_after_load(key, crate::daemon::unit_memory_history::ADMISSION_LOAD_WAIT),
+            _ => None,
+        };
+        if crate::history_admission::is_trusted(remembered) {
+            if crate::history_admission::worth_probing(remembered) {
+                let available = soldr_platform::host::resources::effective_available_memory_bytes();
+                crate::history_admission::history_weight(remembered, available, memory_units)
+                    .unwrap_or(memory_units)
+            } else {
+                1
+            }
+        } else if crate::amalgamation::cold_start_requires_full_width(args) {
+            let available = soldr_platform::host::resources::effective_available_memory_bytes();
+            crate::history_admission::cold_start_weight(available, memory_units)
+        } else {
+            1
+        }
+    }
+
+    async fn acquire_weighted(
+        &self,
+        weight: u32,
+        metadata: bool,
+        codegen: usize,
+        priority: AdmissionPriority,
+    ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
+        let units = compile_cost(weight, metadata, self.capacity.target.adaptive(), codegen);
+        crate::admission_progress::queued(units.div_ceil(self.capacity.units_per_slot()) as u32);
+        let mut permit = self.capacity.acquire(units, false).await;
+        let host_slot = match &self.host_pool {
+            Some(pool) => Some(
+                pool.acquire(|| self.capacity.current_limit(), priority)
+                    .await,
+            ),
+            None => None,
+        };
+        permit.request = crate::admission_progress::acquired(
+            permit.units,
+            self.capacity.units_per_slot(),
+            permit.full_width,
+        );
+        Ok(CompileAdmissionGuard {
+            permit,
+            _host_slot: host_slot,
+        })
+    }
+
+    #[cfg(test)]
+    fn available_permits(&self) -> usize {
+        self.capacity.available_permits()
+    }
+
+    fn evaluate_exclusive(
+        &self,
+        request: &HostCompilerRequest<'_>,
+        available_bytes: Option<u64>,
+    ) -> bool {
+        let gate_enabled = self.exclusive_policy.enabled
+            && crate::amalgamation::exclusive_gate_enabled(
+                request.env_value(crate::amalgamation::EXCLUSIVE_GATE_ENV_VAR),
+            );
+        let is_c_amalgamation = crate::amalgamation::is_c_amalgamation_request(
+            request.family(),
+            request.args(),
+            request.source(),
+        );
+        let exclusive = crate::amalgamation::needs_exclusive(
+            is_c_amalgamation,
+            available_bytes,
+            self.exclusive_policy.below_available_bytes,
+            gate_enabled,
+        );
+        if let Some(log) = &self.estimate_log {
+            crate::memory_estimate::shadow_with_history(
+                log,
+                request.family() == zccache::compiler::CompilerFamily::Rustc,
+                request.args(),
+                exclusive,
+                self.unit_history.as_ref(),
+            );
+        }
+        exclusive
+    }
+}
+
+impl HostAdmissionClassifier for ResidentCompileAdmission {
+    fn requires_exclusive(
+        &self,
+        request: &HostCompilerRequest<'_>,
+    ) -> Result<bool, HostAdmissionError> {
+        Ok(self.evaluate_exclusive(
+            request,
+            soldr_platform::host::resources::effective_available_memory_bytes(),
+        ))
+    }
+
+    fn decide_exclusive(
+        &self,
+        request: &HostCompilerRequest<'_>,
+        _built_in: bool,
+    ) -> Result<Option<bool>, HostAdmissionError> {
+        // soldr#4452: override zccache's unconditional built-in predicate so
+        // Rust crates (including zccache/zccache_cli_core/zccache_daemon_core)
+        // are NEVER exclusive, and real C/C++ amalgamations take the exclusive
+        // gate only when effective available memory is below the configured
+        // floor and SOLDR_EXCLUSIVE_GATE is not off.
+        Ok(Some(self.evaluate_exclusive(
+            request,
+            soldr_platform::host::resources::effective_available_memory_bytes(),
+        )))
+    }
+
+    fn acquire<'a>(
+        &'a self,
+        request: HostCompilerRequest<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<HostAdmissionPermit, HostAdmissionError>> + Send + 'a>>
+    {
+        let rust =
+            request.family() == zccache::compiler::CompilerFamily::Rustc && !request.is_exclusive();
+        let args = request.args();
+        let weight = self.weight_for_args(rust, args);
+        let metadata = rust && metadata_only(args);
+        let target = self.capacity.target;
+        let codegen = if target.adaptive() && rust && !metadata {
+            codegen_cost(args, target.logical_cpus)
+        } else {
+            2
+        };
+        let priority = AdmissionPriority::resolve(
+            request.env_value(crate::host_slot_pool::ADMISSION_PRIORITY_ENV_VAR),
+        );
+        Box::pin(async move {
+            self.acquire_weighted(weight, metadata, codegen, priority)
+                .await
+                .map(HostAdmissionPermit::new)
+        })
+    }
+}
+
+/// A resident lease's slots; releases them (and their accounting) on drop.
+#[derive(Debug)]
+pub struct ResidentPermit {
+    _permit: Permit,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ResidentCapacityError {
+    #[error("resident capacity requires at least one permit")]
+    Zero,
+    #[error(
+        "resident capacity reservation of {requested} permits would leave no compiler slot (maximum capacity is {max})"
+    )]
+    ExhaustsCompilerCapacity { requested: u32, max: usize },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn no_reservation_allows_full_compiler_concurrency() {
+        let admission = ResidentCompileAdmission::new(4);
+        let mut compilers = Vec::new();
+        for expected_available in (0..4).rev() {
+            compilers.push(admission.acquire_compiler().await.expect("compiler permit"));
+            assert_eq!(admission.available_permits(), expected_available);
+        }
+        assert_eq!(compilers.len(), 4);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn resident_reservation_reduces_and_release_restores_compiler_capacity() {
+        let admission = ResidentCompileAdmission::new(5);
+        let resident = admission
+            .acquire_resident(2)
+            .await
+            .expect("resident reservation");
+        assert_eq!(admission.available_permits(), 3);
+
+        let mut compilers = Vec::new();
+        for expected_available in (0..3).rev() {
+            compilers.push(admission.acquire_compiler().await.expect("compiler permit"));
+            assert_eq!(admission.available_permits(), expected_available);
+        }
+
+        drop(compilers);
+        assert_eq!(admission.available_permits(), 3);
+        drop(resident);
+        assert_eq!(admission.available_permits(), 5);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn resident_reservation_rejects_zero_and_the_last_compiler_slot() {
+        let admission = ResidentCompileAdmission::new(4);
+        assert!(matches!(
+            admission.acquire_resident(0).await,
+            Err(ResidentCapacityError::Zero)
+        ));
+        assert!(matches!(
+            admission.acquire_resident(4).await,
+            Err(ResidentCapacityError::ExhaustsCompilerCapacity { .. })
+        ));
+        assert!(matches!(
+            admission.acquire_resident(5).await,
+            Err(ResidentCapacityError::ExhaustsCompilerCapacity { .. })
+        ));
+        assert_eq!(admission.available_permits(), 4);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn a_weighted_unit_holds_k_slots_and_leaves_the_rest_running() {
+        // soldr#4331: a heavy unit takes 3 of 10 slots, not the whole daemon.
+        let admission = ResidentCompileAdmission::new(10);
+        let heavy = admission
+            .acquire_weighted(3, false, 2, AdmissionPriority::Normal)
+            .await
+            .expect("weighted permit");
+        assert_eq!(admission.available_permits(), 7);
+        let mut light = Vec::new();
+        for _ in 0..7 {
+            light.push(admission.acquire_compiler().await.expect("light permit"));
+        }
+        assert_eq!(admission.available_permits(), 0);
+        drop(heavy);
+        assert_eq!(admission.available_permits(), 3);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn resident_leases_are_tracked_and_released() {
+        let admission = ResidentCompileAdmission::new(10);
+        let lease = admission.acquire_resident(4).await.expect("lease");
+        assert_eq!(admission.capacity.resident_slots(), 4);
+        drop(lease);
+        assert_eq!(admission.capacity.resident_slots(), 0);
+        assert_eq!(admission.available_permits(), 10);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn cold_start_heavy_unit_never_exceeds_usable_slots() {
+        // The cold-start weight depends on this host's memory; whatever it
+        // is, it never exceeds the slots resident leases leave free.
+        let admission = ResidentCompileAdmission::new(10);
+        let args: Vec<String> = ["--crate-name", "kernal_api", "--crate-type", "lib"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let weight = admission.weight_for_args(true, &args);
+        assert!((1..=10).contains(&weight));
+        let _lease = admission.acquire_resident(8).await.expect("lease");
+        assert!(
+            admission
+                .acquire_weighted(weight, false, 2, AdmissionPriority::Normal)
+                .await
+                .unwrap()
+                .units()
+                <= 2
+        );
+        assert_eq!(admission.weight_for_args(false, &args), 1);
+        let light: Vec<String> = ["--crate-name", "serde", "--crate-type", "lib"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(admission.weight_for_args(true, &light), 1);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn two_daemons_sharing_host_pool_never_exceed_host_cap() {
+        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+        let pool_a = Arc::new(HostSlotPool::new(dir.path().to_path_buf(), Some(2)));
+        let pool_b = Arc::new(HostSlotPool::new(dir.path().to_path_buf(), Some(2)));
+        let daemon_a = Arc::new(ResidentCompileAdmission::new(4).with_host_pool(pool_a));
+        let daemon_b = Arc::new(ResidentCompileAdmission::new(4).with_host_pool(pool_b));
+
+        let p1 = daemon_a.acquire_compiler().await.expect("a1");
+        let p2 = daemon_b.acquire_compiler().await.expect("b1");
+
+        // Each daemon still has 3 local slots free, yet a 3rd compile across the
+        // host must wait on the shared host slot pool (soldr#4332).
+        let waiter = {
+            let daemon_b = Arc::clone(&daemon_b);
+            kernal_api::rt::tokio::spawn(
+                async move { daemon_b.acquire_compiler().await.expect("b2") },
+            )
+        };
+        kernal_api::rt::tokio::task::yield_now().await;
+        assert!(
+            !waiter.is_finished(),
+            "third cross-daemon compile must wait while host cap=2 is full"
+        );
+
+        drop(p1);
+        let p3 = kernal_api::rt::tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+            .await
+            .expect("waiter unblocks after daemon A releases host slot")
+            .expect("task ok");
+        drop((p2, p3));
+    }
+}

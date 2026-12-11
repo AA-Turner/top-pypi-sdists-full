@@ -1,9 +1,10 @@
-name: Publish
+name: "Release: publish to PyPI"
 
 # Builds the wheels of a release tag and uploads them to PyPI. Uses PyPI trusted
 # publishing: PyPI trusts this workflow file in the "pypi" environment, so no
-# PyPI token is stored. Runs when a release is published. To publish an existing
-# tag, run it by hand with the tag name.
+# PyPI token is stored. PyPI knows the file by its name, publish.yml: do not
+# rename it. Runs when a release is published. To publish an existing tag, run
+# it by hand with the tag name.
 on:
   release:
     types: [published]
@@ -39,7 +40,7 @@ jobs:
       with:
         python-version: "3.10"
     - name: Set up Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '24'
     - name: Install dependencies

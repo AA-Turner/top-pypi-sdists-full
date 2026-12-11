@@ -316,6 +316,7 @@ class _Open:
     emit: bool = True
     counts_toward_depth: bool = True
     nested_trace: Session | None = None
+    nested_link: dict[str, str] | None = None
     span_type: str = "function"
     mirror: bool = False
     variant: str | None = None
@@ -740,7 +741,7 @@ def _emit_entry(
                 "span_id": nested.root_span_id,
             }
             if nested is not None
-            else None
+            else entry.nested_link
         ),
     )
 
@@ -1216,6 +1217,7 @@ class BorrowedSpan:
         parent_span_id, span_id, _ = _allocate(
             session, stack, self._name, declared=True
         )
+        nested_link = self._link_nested_root(session, span_id)
         return _Open(
             code=self._code,
             span_id=span_id,
@@ -1230,10 +1232,30 @@ class BorrowedSpan:
             variant=self._variant,
             declared=True,
             details=self._details,
+            nested_link=nested_link,
             nearest_captured_ancestor_span_id=_nearest_captured_ancestor(session, stack)
             if span_id
             else None,
         )
+
+    def _link_nested_root(
+        self, session: Session, span_id: str | None
+    ) -> dict[str, str] | None:
+        enclosing = (self._details or {}).get("enclosingTrace")
+        if (
+            span_id is None
+            or not isinstance(enclosing, dict)
+            or enclosing.get("trace_id") != session.trace_id
+        ):
+            return None
+        enclosing["span_id"] = span_id
+        return {
+            "trace_id": self._trace_id,
+            "trace_function_key": str(
+                (self._details or {}).get("traceFunctionKey") or self._name
+            ),
+            "span_id": self._span_id,
+        }
 
     def __enter__(self) -> BorrowedSpan:
         if self._code is None:
@@ -1241,10 +1263,10 @@ class BorrowedSpan:
         try:
             stacks = _open.get() or {}
             updated = dict(stacks)
-            entries: dict[Session, _Open] = {}
+            entries: dict[Session, _Open] = dict(self._entries)
             for session in _session.get():
                 stack = stacks.get(session, ())
-                entry = self._entry_for(session, stack)
+                entry = entries.get(session) or self._entry_for(session, stack)
                 if entry is None:
                     continue
                 updated[session] = (*stack, entry)

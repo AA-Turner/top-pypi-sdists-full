@@ -38,6 +38,7 @@ _INT_FIELDS = {
     "recover_turns",
     "min_interval_ms",
     "max_input_chars",
+    "timeout_seconds",
 }
 _BOOL_FIELDS = {"enabled", "context_injection"}
 _LIST_FIELDS = {"paths", "ignore_files", "exclude"}
@@ -244,8 +245,28 @@ class PluginPiConfig(PluginPlatformConfig):
     index: PluginIndexConfig = field(default_factory=PluginIndexConfig)
 
 
+@dataclass
+class PluginOpenCodeSummarizeConfig(PluginSummarizeConfig):
+    """OpenCode summarization settings."""
+
+    # Per-summary budget in seconds for both provider and native routes. A
+    # summarizer failure is retryable, so an overrun defers the turn instead of
+    # writing a permanent placeholder; the helper bounds this at 120s.
+    timeout_seconds: int = 30
+
+
+@dataclass
+class PluginOpenCodeConfig(PluginPlatformConfig):
+    """Runtime knobs for the OpenCode plugin (``[plugins.opencode]``)."""
+
+    summarize: PluginOpenCodeSummarizeConfig = field(default_factory=PluginOpenCodeSummarizeConfig)
+
+
 # Platforms whose config table is richer than the shared ``PluginPlatformConfig``.
-_PLATFORM_CONFIG_CLASSES: dict[str, type[PluginPlatformConfig]] = {"pi": PluginPiConfig}
+_PLATFORM_CONFIG_CLASSES: dict[str, type[PluginPlatformConfig]] = {
+    "opencode": PluginOpenCodeConfig,
+    "pi": PluginPiConfig,
+}
 
 
 @dataclass
@@ -257,7 +278,7 @@ class PluginsConfig:
 
     claude_code: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
     codex: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
-    opencode: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
+    opencode: PluginOpenCodeConfig = field(default_factory=PluginOpenCodeConfig)
     openclaw: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
     dsh: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
     workbuddy: PluginPlatformConfig = field(default_factory=PluginPlatformConfig)
@@ -456,13 +477,24 @@ def _dict_to_llm_config(section_data: dict[str, Any]) -> LLMConfig:
     return LLMConfig(**kwargs)
 
 
+class ConfigParseError(ValueError):
+    """A malformed TOML config, with its path and the parser's error details."""
+
+
 def load_config_file(path: Path | str) -> dict[str, Any]:
-    """Read a TOML config file, returning a nested dict (or {} if missing)."""
+    """Read a TOML config file, returning a nested dict (or {} if missing).
+
+    Raises :class:`ConfigParseError` for malformed TOML so callers can report
+    the file and the problem instead of surfacing a library traceback.
+    """
     p = Path(path).expanduser()
     if not p.is_file():
         return {}
-    with open(p, "rb") as f:
-        return tomllib.load(f)
+    text = p.read_text(encoding="utf-8")
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigParseError(f"Cannot parse {p}: {exc}") from exc
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

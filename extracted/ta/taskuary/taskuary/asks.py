@@ -44,12 +44,16 @@ AGENT_REFS = ('assistant:agent', 'assistant:handoff')      # a chat hand-off IS 
 OWNER = ('owner', 'assistant-phone')                       # who closing it means the owner did: nothing to tell them
 
 
-def _rail(store) -> list:
-    """The rail as it stands, built if it has to be - for the background check, never for a chat turn (block())."""
-    from . import funnel
-    funnel.pile(store, quiet=True)
-    rows = funnel.full_items(store) or (funnel.cached_pile(store) or {}).get('items') or []
-    return funnel.one_state(store, {'items': rows})['items']           # ...each task's row in taskstate's words, as the rail and header say it
+def _rail(store, tid: int) -> list:
+    """The ask's row as the rail draws it, read off its task's stored state (taskstate.status_of - the state every rail row wears): never a rail
+    build (the owner's live app, 2026-12-09: this watcher built the whole rail on every write to an asked task and again on each sweep, ~15% of
+    the app's work under a running agent). [] for a task that is not open."""
+    from . import taskstate
+    st = taskstate.status_of(store, tid)
+    if not st or not st.get('open'): return []
+    lane = st.get('state') or st['key']             # ...its key before the words laid over it (an unsendable draft is still his yes to give)
+    says = taskstate.said(taskstate.standing(store, tid, lane)) if lane in SAID else ''
+    return [{'tid': int(tid), 'lane': lane, 'why': says or st.get('hint') or st.get('word') or ''}]
 
 
 def _live(tid: int) -> bool:
@@ -77,7 +81,7 @@ def state(store, tid: int, rail: list = None) -> tuple:
     if t.get('Status') in ('done', 'dropped'):
         found = funnel.agent_found(store, tid)
         return 'finished', ('done' + (f': {found}' if found else '') if t.get('Status') == 'done' else 'dropped')
-    row = next((i for i in (rail if rail is not None else _rail(store)) if i.get('tid') == tid), None)
+    row = next((i for i in (rail if rail is not None else _rail(store, tid)) if i.get('tid') == tid), None)
     # ...and a task the turn's rail was built before is not quiet while its agent works: said in the rail's own words for that lane
     if not row:
         from . import lanes, taskstate
@@ -461,38 +465,6 @@ def listing(store, p: dict) -> str:
 
 # ── the Advisor never repeats what a task just said ──────────────────────────────────────
 def _since(hours: float) -> str: return (datetime.now() - timedelta(hours=hours)).isoformat(' ', 'seconds')
-
-
-def touched(store, hours: float) -> dict:
-    """What the owner's tasks already cover: every OPEN ask (its thread is being worked), and in the window every task
-    that said something at its door, sent something, or closed - their threads, and the people a task's email or reply
-    reached. The Advisor's follow-ups on any of these are not news yet."""
-    cut = _since(hours)
-    tids = {r['TaskId'] for r in store._rows(
-        # ...never a reply watch: it waits for the answer, and the chase after a quiet stretch is the Advisor's (see watch_reply)
-        "SELECT TaskId FROM task WHERE (AskedVia IS NOT NULL AND Status NOT IN ('done','dropped')) OR ClosedAt>=? "
-        f"OR (AskedToldAt>=? AND AskedTold IN ({','.join('?' * len(SAID))}))", (cut, cut, *SAID))}
-    people = set()
-    from . import ledger                                   # ...what went, off the record of it (ledger.py)
-    for r in ledger.rows(store, ('sent', 'act'), since=cut):
-        if r.get('TaskId'): tids.add(r['TaskId'])
-        people |= set(r['detail'].get('to') or [])
-    ids = sorted(tids)
-    convs = {r['ConversationId'] for r in store._rows(
-        f"SELECT DISTINCT ConversationId FROM message WHERE ConversationId IS NOT NULL AND TaskId IN ({','.join('?' * len(ids))})", ids)} if ids else set()
-    return {'tids': tids, 'convs': convs, 'people': people}
-
-
-def not_just_said(store, cands: list, hours: float) -> list:
-    """Drop the Advisor candidates a task already covers - before the model sees them. Past the window, with the other
-    side still quiet and no open ask on it, they come back: that chase is what the Advisor is for."""
-    t = touched(store, hours)
-    def covered(c):
-        a = c.get('action') or {}
-        if a.get('tid') in t['tids'] or str(c.get('key') or '').split(':', 1)[-1] in t['convs']: return True
-        m = store.get_message(a['mid']) if a.get('mid') else None
-        return bool(m and (m.get('TaskId') in t['tids'] or m.get('ConversationId') in t['convs'] or str(m.get('FromEmail') or '').lower() in t['people']))
-    return [c for c in cands if not covered(c)]
 
 
 def told_lines(store, days: float = 7) -> str:

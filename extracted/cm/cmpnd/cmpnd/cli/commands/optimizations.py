@@ -515,12 +515,17 @@ def _render_queued(payload: Any) -> None:
 def _list_queued(client: api_client.ApiClient, args: Any) -> Any:
     # A queued run waits for a slot and has no run record until it starts, so the run
     # search cannot find it. Its own route lists the org's waiting runs in line order.
-    # The list is short and unfiltered, so the search filters do not apply.
+    # The list is unfiltered, so the search filters do not apply.
     search_only = [("program_name", "--program"), ("optimizer_type", "--optimizer-type"), ("min_score", "--min-score")]
     for attr, flag in search_only:
         if getattr(args, attr, None) is not None:
             raise api_client.CliError(f"{flag} does not apply to --status queued, which lists every waiting run")
-    return client.get("/api/v1/optimizations/queued")
+    page = client.get("/api/v1/optimizations/queued")
+    runs = list(page["optimizations"])
+    while cursor := page.get("next_cursor"):
+        page = client.get("/api/v1/optimizations/queued", params={"cursor": cursor})
+        runs.extend(page["optimizations"])
+    return {"optimizations": runs}
 
 
 # The reads `show` adds to the run on request: the flag and the answer's key, the

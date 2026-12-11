@@ -40,7 +40,7 @@ long_description = long_description.replace("utm_source=github", "utm_source=pyp
 cmake_options = []
 cmake_options.append(f"-Dpybind11_DIR={pybind11.get_cmake_dir()}")
 if sys.platform == "win32":
-    cmake_options.append("-DCMAKE_SYSTEM_VERSION=10.0.19041.0")
+    cmake_options.append("-DCMAKE_SYSTEM_VERSION=10.0.22621.0")
 elif sys.platform.startswith("darwin"):
     cmake_options.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0")
 cmake_options.append(f"-DPYTHON_EXECUTABLE={sys.executable}")
@@ -58,10 +58,10 @@ skbuild.setup(
     author="Kevin Dewald",
     author_email="kevin@simpleble.org",
     url="https://github.com/simpleble/simpleble",
-    description="Python bindings for the cross-platform SimpleBLE Bluetooth Low Energy library, for Windows, macOS, and Linux. Free for non-commercial use; commercial use requires a license.",
+    description="Python bindings for the cross-platform SimpleBLE Bluetooth Low Energy library, for Windows, macOS, and Linux. Free for noncommercial use and evaluation under NCSL-1.0; commercial use requires a license.",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    license_expression="BUSL-1.1",
+    license_expression="LicenseRef-NCSL-1.0",
     license_files=["LICENSE.md"],
     packages=["simplepyble"],
     package_dir={"": "simplepyble/src"},

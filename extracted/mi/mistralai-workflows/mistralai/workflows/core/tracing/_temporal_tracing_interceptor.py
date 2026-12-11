@@ -3,7 +3,10 @@ import json
 import time
 from typing import (
     Any,
+    Awaitable,
+    Callable,
     Mapping,
+    Sequence,
     Type,
 )
 
@@ -22,7 +25,7 @@ from temporalio.converter import PayloadConverter
 
 from mistralai.workflows.core._logger import get_logger
 from mistralai.workflows.core.config.config import config
-from mistralai.workflows.core.encoding.trace_encoder import TraceEncoder
+from mistralai.workflows.core.encoding.trace_encoder import ENCRYPTED_TRACE_DATA, TraceEncoder
 from mistralai.workflows.core.logging import extract_error_context
 from mistralai.workflows.core.tracing._otel_config import (
     FORCE_SPAN_ID_ATTRIBUTE,
@@ -129,11 +132,13 @@ class _MistralTracingWorkflowInboundInterceptor(TracingWorkflowInboundIntercepto
         carrier = super()._load_workflow_context_carrier()
         info = temporalio.workflow.info()
         if carrier and _carrier_has_valid_span(self.text_map_propagator, carrier):
-            # Only the top-level workflow's first run decides sampling; children and
-            # continue-as-new/reset runs honor the propagated decision to avoid partial traces.
-            is_root_first_run = info.parent is None and info.run_id == info.first_execution_run_id
+            # The top-level workflow's first start event (also replayed by resets of that run) carries the
+            # API's header, whose sampled bit is the gateway's, so decide by rate; same trace id, same result.
+            # Children and continue-as-new runs carry a header written by a run that already decided.
+            starts_from_first_run_event = info.original_execution_run_id == info.first_execution_run_id
+            is_root_first_start = info.parent is None and starts_from_first_run_event
             user_provided = USER_TRACEPARENT_HEADER in info.headers
-            if is_root_first_run and not user_provided:
+            if is_root_first_start and not user_provided:
                 carrier = _apply_sample_rate(carrier, config.common.otel_sample_rate)
         else:
             carrier = _apply_sample_rate(
@@ -259,9 +264,12 @@ class TraceDataSerializer:
         # rather than the activity or workflow that produced it. Arguments and results are typed
         # Any and serialized by inference, which fails on anything Pydantic cannot infer a
         # serializer for.
+        trace_encoder = self._get_trace_encoder()
+        if trace_encoder.masks_all_data:
+            return ENCRYPTED_TRACE_DATA
         try:
             converted = self._converter.to_payload(obj)
-            serialized = self._get_trace_encoder().encode_trace_data(converted.data.decode())
+            serialized = trace_encoder.encode_trace_data(converted.data.decode())
         except Exception as e:
             logger.warning("Failed to serialize trace data", **extract_error_context(e))
             return UNSERIALIZABLE_TRACE_DATA
@@ -300,10 +308,26 @@ class _TracingWorkflowInboundInterceptor(temporalio.worker.WorkflowInboundInterc
         result: Any = None
         exc: Exception | None = None
         start_ns = temporalio.workflow.time_ns()
-        workflow_info = temporalio.workflow.info()
-
         custom_attributes = _get_custom_attributes_from_memo()
 
+        # Spans are not recorded during a replay: skip them and the serialization of their data.
+        if not temporalio.workflow.unsafe.is_replaying():
+            self._record_workflow_init(input, custom_attributes)
+
+        try:
+            result = await super().execute_workflow(input)
+            return result
+        except Exception as e:
+            exc = e
+            raise
+        finally:
+            if not temporalio.workflow.unsafe.is_replaying():
+                self._record_workflow_report(input, start_ns, custom_attributes, result, exc)
+
+    def _record_workflow_init(
+        self, input: temporalio.worker.ExecuteWorkflowInput, custom_attributes: dict[str, str] | None
+    ) -> None:
+        workflow_info = temporalio.workflow.info()
         workflow.completed_span(
             f"WorkflowInit:{workflow_info.workflow_type}",
             attributes={
@@ -315,55 +339,42 @@ class _TracingWorkflowInboundInterceptor(temporalio.worker.WorkflowInboundInterc
                 EventAttributes.arguments: self.trace_serializer.serialize(input.args),
                 EventAttributes.workflow_max_attempts: config.worker.retry_policy_max_attempts,
             },
-            exception=exc,
         )
 
-        try:
-            result = await super().execute_workflow(input)
-            return result
-        except Exception as e:
-            exc = e
-            raise
-        finally:
-            workflow_info = temporalio.workflow.info()
-            duration_ms = (temporalio.workflow.time_ns() - start_ns) // 1_000_000
-            attributes = {
-                EventAttributes.workflow_duration_ms: duration_ms,
-                EventAttributes.arguments: self.trace_serializer.serialize(input.args),
-                EventAttributes.workflow_attempt: workflow_info.attempt,
-                EventAttributes.workflow_max_attempts: config.worker.retry_policy_max_attempts,
-                **get_span_attributes(
-                    event_type=workflow_info.workflow_type,
-                    span_type=EventSpanType.workflow_report,
-                    custom_attributes=custom_attributes,
-                ),
-            }
-            if exc is None:
-                attributes[EventAttributes.result] = self.trace_serializer.serialize(result)
-            workflow.completed_span(
-                f"WorkflowReport:{workflow_info.workflow_type}", attributes=attributes, exception=exc
-            )
+    def _record_workflow_report(
+        self,
+        input: temporalio.worker.ExecuteWorkflowInput,
+        start_ns: int,
+        custom_attributes: dict[str, str] | None,
+        result: Any,
+        exc: Exception | None,
+    ) -> None:
+        workflow_info = temporalio.workflow.info()
+        duration_ms = (temporalio.workflow.time_ns() - start_ns) // 1_000_000
+        attributes = {
+            EventAttributes.workflow_duration_ms: duration_ms,
+            EventAttributes.arguments: self.trace_serializer.serialize(input.args),
+            EventAttributes.workflow_attempt: workflow_info.attempt,
+            EventAttributes.workflow_max_attempts: config.worker.retry_policy_max_attempts,
+            **get_span_attributes(
+                event_type=workflow_info.workflow_type,
+                span_type=EventSpanType.workflow_report,
+                custom_attributes=custom_attributes,
+            ),
+        }
+        if exc is None:
+            attributes[EventAttributes.result] = self.trace_serializer.serialize(result)
+        workflow.completed_span(f"WorkflowReport:{workflow_info.workflow_type}", attributes=attributes, exception=exc)
 
     async def handle_signal(self, input: temporalio.worker.HandleSignalInput) -> None:
-        custom_attributes = _get_custom_attributes_from_memo()
-        with self.tracer.start_as_current_span(
+        await self._traced_handler(
             f"ExecuteSignal:{input.signal}",
-            attributes={
-                **get_span_attributes(
-                    event_type=input.signal,
-                    span_type=EventSpanType.signal,
-                    custom_attributes=custom_attributes,
-                ),
-                EventAttributes.arguments: self.trace_serializer.serialize(input.args),
-            },
-        ) as span:
-            try:
-                await super().handle_signal(input)
-                span.set_status(StatusCode.OK)
-            except Exception as e:
-                span.record_exception(e)
-                span.set_status(StatusCode.ERROR)
-                raise
+            event_type=input.signal,
+            span_type=EventSpanType.signal,
+            args=input.args,
+            handler=lambda: super(_TracingWorkflowInboundInterceptor, self).handle_signal(input),
+            records_result=False,
+        )
 
     async def handle_query(self, input: temporalio.worker.HandleQueryInput) -> Any:
         custom_attributes = _get_custom_attributes_from_memo()
@@ -393,28 +404,63 @@ class _TracingWorkflowInboundInterceptor(temporalio.worker.WorkflowInboundInterc
         super().handle_update_validator(input)
 
     async def handle_update_handler(self, input: temporalio.worker.HandleUpdateInput) -> Any:
-        custom_attributes = _get_custom_attributes_from_memo()
-        with self.tracer.start_as_current_span(
+        return await self._traced_handler(
             f"ExecuteUpdate:{input.update}",
-            attributes={
-                **get_span_attributes(
-                    event_type=input.update,
-                    span_type=EventSpanType.update,
-                    custom_attributes=custom_attributes,
-                ),
-                EventAttributes.arguments: self.trace_serializer.serialize(input.args),
-            },
-        ) as span:
+            event_type=input.update,
+            span_type=EventSpanType.update,
+            args=input.args,
+            handler=lambda: super(_TracingWorkflowInboundInterceptor, self).handle_update_handler(input),
+            records_result=True,
+        )
+
+    async def _traced_handler(
+        self,
+        name: str,
+        *,
+        event_type: str,
+        span_type: EventSpanType,
+        args: Sequence[Any],
+        handler: Callable[[], Awaitable[Any]],
+        records_result: bool,
+    ) -> Any:
+        # Like Temporal's replay-safe tracer provider, the span covers the whole handler but is only ended, and so
+        # exported, outside a replay: a handler replayed to its end was traced when it ran live, while one that started
+        # in a replay and ends live is traced then. Its data is serialized only for a span that is exported.
+        arguments = None if temporalio.workflow.unsafe.is_replaying() else self.trace_serializer.serialize(args)
+        span = self.tracer.start_span(
+            name,
+            attributes=get_span_attributes(
+                event_type=event_type, span_type=span_type, custom_attributes=_get_custom_attributes_from_memo()
+            ),
+        )
+
+        with opentelemetry.trace.use_span(
+            span, end_on_exit=False, record_exception=False, set_status_on_exception=False
+        ):
             try:
-                result = await super().handle_update_handler(input)
-                span.set_attribute(EventAttributes.result, self.trace_serializer.serialize(result))
-                span.set_status(StatusCode.OK)
-            except Exception as e:
-                span.record_exception(e)
-                span.set_status(StatusCode.ERROR)
+                result = await handler()
+            except BaseException as e:
+                if self._handler_span_ends(span, args, arguments):
+                    span.record_exception(e)
+                    span.set_status(StatusCode.ERROR)
+                    span.end()
                 raise
 
+        if self._handler_span_ends(span, args, arguments):
+            if records_result:
+                span.set_attribute(EventAttributes.result, self.trace_serializer.serialize(result))
+            span.set_status(StatusCode.OK)
+            span.end()
         return result
+
+    def _handler_span_ends(self, span: opentelemetry.trace.Span, args: Sequence[Any], arguments: str | None) -> bool:
+        """Whether the handler's span is ended now, outside a replay; if so, records its arguments first."""
+        if temporalio.workflow.unsafe.is_replaying():
+            return False
+        span.set_attribute(
+            EventAttributes.arguments, arguments if arguments is not None else self.trace_serializer.serialize(args)
+        )
+        return True
 
 
 class _TracingWorkflowOutboundInterceptor(temporalio.worker.WorkflowOutboundInterceptor):

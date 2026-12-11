@@ -65,7 +65,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableDict
@@ -210,7 +210,7 @@ def _add_log(
     )
 
 
-def _stop_remaining_tasks(*, task_instance: TaskInstance, task_teardown_map=None, session: Session):
+def _stop_remaining_tasks(*, task_instance: TaskInstance, dag: SerializedDAG, session: Session):
     """
     Stop non-teardown tasks in dag.
 
@@ -218,22 +218,14 @@ def _stop_remaining_tasks(*, task_instance: TaskInstance, task_teardown_map=None
     """
     if not task_instance.dag_run:
         raise ValueError("``task_instance`` must have ``dag_run`` set")
-    tis = task_instance.dag_run.get_task_instances(session=session)
-    if TYPE_CHECKING:
-        assert task_instance.task
-        assert task_instance.task.dag
-
+    tis = task_instance.dag_run.get_task_instances(state=State.unfinished, session=session)
     for ti in tis:
-        if ti.task_id == task_instance.task_id or ti.state in (
-            TaskInstanceState.SUCCESS,
-            TaskInstanceState.FAILED,
-        ):
+        if ti.task_id == task_instance.task_id:
             continue
-        if task_teardown_map:
-            teardown = task_teardown_map[ti.task_id]
-        else:
-            teardown = task_instance.task.dag.task_dict[ti.task_id].is_teardown
-        if not teardown:
+        if (task := dag.task_dict.get(ti.task_id)) is None:
+            log.info("Task %s is no longer in the Dag; not stopping it", ti.task_id)
+            continue
+        if not task.is_teardown:
             if ti.state == TaskInstanceState.RUNNING:
                 log.info("Forcing task %s to fail due to dag's `fail_fast` setting", ti.task_id)
                 msg = "Forcing task to fail due to dag's `fail_fast` setting."
@@ -2209,16 +2201,18 @@ class TaskInstance(Base, LoggingMixin, BaseWorkload):
         :param session: SQLAlchemy ORM Session
         :return: DagRun
         """
-        info: Any = inspect(self)
         # If dag_run is loaded and not None, return it.
         # In early lifecycle phases (e.g. task_instance_mutation_hook),
         # dag_run may be marked as loaded but still be None.
-        if info.attrs.dag_run.loaded_value is not NO_VALUE and self.dag_run is not None:
+        # Not ``inspect(self).attrs``: it builds an AttributeState for every mapped attribute on first use, and
+        # this runs in the scheduler's dependency checks of every task instance.
+        loaded_dag_run: DagRun | None = inspect(self).dict.get("dag_run")
+        if loaded_dag_run is not None:
             if getattr(self, "task", None) is not None:
                 if TYPE_CHECKING:
                     assert self.task
-                self.dag_run.dag = self.task.dag
-            return self.dag_run
+                loaded_dag_run.dag = self.task.dag
+            return loaded_dag_run
 
         dr = self._get_dagrun(self.dag_id, self.run_id, session)
         if getattr(self, "task", None) is not None:
@@ -2652,9 +2646,12 @@ class TaskInstance(Base, LoggingMixin, BaseWorkload):
                 )
                 if event is None:
                     ti.log.info("Dynamically creating AssetModel %s", asset_key)
-                    session.add(AssetModel.from_serialized(asset))
-                    session.flush()  # So event can set up its asset fk.
-                    asset_manager.register_asset_change(
+                    try:
+                        with session.begin_nested():
+                            session.add(AssetModel.from_serialized(asset))
+                    except IntegrityError:
+                        ti.log.info("AssetModel %s was created concurrently; reusing it", asset_key)
+                    event = asset_manager.register_asset_change(
                         task_instance=ti,
                         asset=asset,
                         source_alias_names=event_aliase_names,
@@ -2664,6 +2661,8 @@ class TaskInstance(Base, LoggingMixin, BaseWorkload):
                         callback_sink=callback_sink,
                         session=session,
                     )
+                    if event is None:
+                        ti.log.error("Could not register asset event for %s", asset_key)
 
         return callback_sink
 
@@ -2815,8 +2814,8 @@ class TaskInstance(Base, LoggingMixin, BaseWorkload):
         if not ti.is_eligible_to_retry():
             ti.state = TaskInstanceState.FAILED
 
-            if task and fail_fast:
-                _stop_remaining_tasks(task_instance=ti, session=session)
+            if fail_fast and task and task.dag:
+                _stop_remaining_tasks(task_instance=ti, dag=task.dag, session=session)
         else:
             allocate_next_try = ti.state != TaskInstanceState.UP_FOR_RETRY
             ti.state = State.UP_FOR_RETRY

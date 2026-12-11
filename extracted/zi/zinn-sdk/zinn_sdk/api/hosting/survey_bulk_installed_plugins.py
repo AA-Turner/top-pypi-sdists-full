@@ -82,9 +82,10 @@ def sync_detailed(
 ) -> Response[BulkInstalledPlugins | Error]:
     """What is already installed across a bulk selection.
 
-     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update` —
-    read from the **sites themselves**, not from the wordpress.org directory. Installing picks from what
-    could go on; activating picks from what is already there, and those are different questions.
+     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
+    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    directory. Installing picks from what could go on; activating picks from what is already there, and
+    those are different questions.
 
     **POST, and it writes nothing.** Same reason as `previewBulkJob` beside it: an explicit selection of
     400 site ids does not survive a query string that proxies, browsers and access logs will truncate or
@@ -136,9 +137,10 @@ def sync(
 ) -> BulkInstalledPlugins | Error | None:
     """What is already installed across a bulk selection.
 
-     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update` —
-    read from the **sites themselves**, not from the wordpress.org directory. Installing picks from what
-    could go on; activating picks from what is already there, and those are different questions.
+     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
+    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    directory. Installing picks from what could go on; activating picks from what is already there, and
+    those are different questions.
 
     **POST, and it writes nothing.** Same reason as `previewBulkJob` beside it: an explicit selection of
     400 site ids does not survive a query string that proxies, browsers and access logs will truncate or
@@ -185,9 +187,10 @@ async def asyncio_detailed(
 ) -> Response[BulkInstalledPlugins | Error]:
     """What is already installed across a bulk selection.
 
-     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update` —
-    read from the **sites themselves**, not from the wordpress.org directory. Installing picks from what
-    could go on; activating picks from what is already there, and those are different questions.
+     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
+    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    directory. Installing picks from what could go on; activating picks from what is already there, and
+    those are different questions.
 
     **POST, and it writes nothing.** Same reason as `previewBulkJob` beside it: an explicit selection of
     400 site ids does not survive a query string that proxies, browsers and access logs will truncate or
@@ -237,9 +240,10 @@ async def asyncio(
 ) -> BulkInstalledPlugins | Error | None:
     """What is already installed across a bulk selection.
 
-     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update` —
-    read from the **sites themselves**, not from the wordpress.org directory. Installing picks from what
-    could go on; activating picks from what is already there, and those are different questions.
+     The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
+    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    directory. Installing picks from what could go on; activating picks from what is already there, and
+    those are different questions.
 
     **POST, and it writes nothing.** Same reason as `previewBulkJob` beside it: an explicit selection of
     400 site ids does not survive a query string that proxies, browsers and access logs will truncate or

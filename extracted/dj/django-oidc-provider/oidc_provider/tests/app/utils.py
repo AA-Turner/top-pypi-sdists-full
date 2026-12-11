@@ -1,16 +1,10 @@
 import random
 import string
+from urllib.parse import parse_qs
+from urllib.parse import urlsplit
 
 import django
 from django.contrib.auth.backends import ModelBackend
-
-try:
-    from urlparse import parse_qs
-    from urlparse import urlsplit
-except ImportError:
-    from urllib.parse import parse_qs
-    from urllib.parse import urlsplit
-
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -108,14 +102,29 @@ def userinfo(claims, user):
     """
     claims["given_name"] = "John"
     claims["family_name"] = "Doe"
-    claims["name"] = "{0} {1}".format(claims["given_name"], claims["family_name"])
+    claims["name"] = "{} {}".format(claims["given_name"], claims["family_name"])
     claims["email"] = user.email
     claims["email_verified"] = True
     claims["address"]["country"] = "Argentina"
     return claims
 
 
+def full_userinfo(claims, user):
+    """
+    Fake OIDC_USERINFO that fills every standard claim.
+    """
+    for key, value in claims.items():
+        if isinstance(value, dict):
+            for sub_key in value:
+                value[sub_key] = "x"
+        else:
+            claims[key] = "x"
+    return claims
+
+
 class FakeScopeClaims(ScopeClaims):
+    claims_supported = ["pizza"]
+
     info_pizza = (
         "Pizza",
         "Some description for the scope.",
@@ -182,3 +191,30 @@ class TestAuthBackend:
         if django.VERSION[0] >= 2 or (django.VERSION[0] == 1 and django.VERSION[1] >= 11):
             assert len(args) > 0 and args[0]
         return ModelBackend().authenticate(*args, **kwargs)
+
+
+def fake_access_token_jwt_processing_hook(claims, token, request, **kwargs):
+    claims["roles"] = ["editors"]
+    return claims
+
+
+def fake_registration_processing_hook(client, metadata, request, **kwargs):
+    """
+    Test hook: requires an initial access token and lets it set the client scope.
+    """
+    from oidc_provider.lib.errors import ClientRegistrationError
+
+    if request.META.get("HTTP_AUTHORIZATION") != "Bearer initial-token":
+        raise ClientRegistrationError("invalid_token", "Bad initial access token.", status=401)
+    client.scope = ["openid", "registered"]
+    return client
+
+
+FAKE_RSA_KEYS = []
+
+
+def fake_rsa_keys():
+    """
+    Test OIDC_RSA_KEYS_FUNCTION: keys from outside the database, set in FAKE_RSA_KEYS.
+    """
+    return FAKE_RSA_KEYS

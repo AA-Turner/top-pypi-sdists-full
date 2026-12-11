@@ -470,6 +470,38 @@ def complete_model_attachment_upload_mutation(sent: Any) -> str:
 
 COMPLETE_MODEL_ATTACHMENT_UPLOAD_MUTATION = complete_model_attachment_upload_mutation(COMPLETE_MODEL_ATTACHMENT_UPLOAD_OPTIONAL)
 
+ABORT_MODEL_ATTACHMENT_UPLOAD_MUTATION = """
+mutation AbortModelAttachmentUpload(
+  $uploadId: String!
+  $ownerKind: String!
+  $ownerId: ID!
+  $role: String!
+  $sortKey: String
+  $filename: String!
+  $mediaType: String!
+  $byteSize: Int!
+  $sha256: String
+) {
+  abortModelAttachmentUpload(
+    uploadId: $uploadId
+    ownerKind: $ownerKind
+    ownerId: $ownerId
+    role: $role
+    sortKey: $sortKey
+    filename: $filename
+    mediaType: $mediaType
+    byteSize: $byteSize
+    sha256: $sha256
+  ) {
+    ok
+    uploadId
+    attachmentId
+    storagePath
+    status
+  }
+}
+"""
+
 CREATE_MODEL_ATTACHMENT_DOWNLOAD_MUTATION = """
 mutation CreateModelAttachmentDownload($attachmentId: ID!) {
   createModelAttachmentDownload(attachmentId: $attachmentId) {
@@ -499,6 +531,11 @@ SCHEDULE_ROW_FIELDS = (
 HEAD_INDEX_ROW_FIELDS = "id tenantId lineageId versionNumber versionState versionCreatedAt stage type updatedAt"
 ITEM_DECK_ROW_FIELDS = "id tenantId lineageId versionNumber versionState type updatedAt deck metadata"
 ITEM_LANGUAGE_ROW_FIELDS = "id tenantId lineageId versionNumber versionState type updatedAt language languageGroupId"
+
+LIST_STORY_ROW_FIELDS = ("id tenantId lineageId versionNumber versionState type stage status section slug title headline deck language sourceLineageId "
+                         "starRating starRevision starRatedBy updatedAt publishedAt")
+LIST_REFERENCE_ROW_FIELDS = ("id tenantId lineageId versionNumber versionState corpusId title sourceUri medium curationStatus curationSectionId starRating starRatedBy "
+                             "feedArrivalAt createdAt predictedAcceptProbability predictionDecidedAt sourcePublishedAt captureState cardSummary updatedAt")
 
 INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
     # A signed-in person's identity by their token's subject, to read their own profile's display name (signed_in_person.py). Global, never tenant-scoped.
@@ -810,6 +847,20 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
 }
 
 
+# The indexes `stories list` and `references list` page newest first (src/papyrus_content/story_reference_list.py), each with only the fields a list row shows. They are kept
+# apart from INDEX_DEFINITIONS so that no query field has two definitions there.
+LIST_INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
+    "itemsByVersionStateForList": {"field": "listItemsByVersionStateAndUpdatedAt", "partitionKey": "versionState", "sortKey": "updatedAt", "fields": LIST_STORY_ROW_FIELDS},
+    "itemsByStageForList": {"field": "listItemsByStageAndUpdatedAt", "partitionKey": "stage", "sortKey": "updatedAt", "fields": LIST_STORY_ROW_FIELDS},
+    "itemsByTypeStatusForList": {"field": "listItemsByTypeStatusAndPublishedAt", "partitionKey": "typeStatus", "sortKey": "publishedAt", "fields": LIST_STORY_ROW_FIELDS},
+    "referencesByNewsroomFeedForList": {"field": "listReferencesByNewsroomFeedAndCreatedAt", "partitionKey": "newsroomFeedKey", "sortKey": "createdAt", "fields": LIST_REFERENCE_ROW_FIELDS},
+    "referencesByCurationStatusKeyForList": {"field": "listReferencesByCurationStatusKeyAndUpdatedAt", "partitionKey": "curationStatusKey", "sortKey": "updatedAt",
+                                            "fields": LIST_REFERENCE_ROW_FIELDS},
+    "referencesByFeedStateAndPredictionForList": {"field": "listReferencesByFeedStateAndPrediction", "partitionKey": "feedStateKey", "sortKey": "predictionSortKey",
+                                                  "fields": LIST_REFERENCE_ROW_FIELDS},
+}
+
+
 def _index_query(field: str, partition_key: str, fields: str, partition_type: str = "String", sort_key: str | None = None) -> str:
     operation = field[0].upper() + field[1:]
     # `sort_key` narrows the partition to the rows whose sort field equals one value (a key condition, not a filter: only those rows are read).
@@ -942,8 +993,24 @@ def _without_medium_fields(variables: dict[str, Any] | None) -> dict[str, Any] |
 READ_ATTEMPTS = 5
 READ_BACKOFF_SECONDS = 0.5   # the pause before the second attempt; it doubles each time (to a ceiling of 8 seconds) and is spread by random jitter
 TRANSIENT_STATUS_CODES = (408, 429, 500, 502, 503, 504)
+#: ``DynamoDB:ApiCallTimeoutException`` is AppSync's own 10-second limit on one DynamoDB call ("Client execution did not complete before the specified
+#: timeout configuration: 10000 millis"). A scan page of a large table takes longer than that now and then, and the same page answers in under a second
+#: when asked again, so it is a transient failure of a read, not a refusal (PPY-aede4b).
+STORE_TIMEOUT_ERROR_TYPE = "DynamoDB:ApiCallTimeoutException"
 TRANSIENT_ERROR_TYPES = ("DynamoDB:SdkClientException", "DynamoDB:ProvisionedThroughputExceededException", "DynamoDB:ThrottlingException",
-                         "DynamoDB:InternalServerError")
+                         "DynamoDB:InternalServerError", STORE_TIMEOUT_ERROR_TYPE)
+#: The smallest page ``list_row_owners`` shrinks to when a page keeps timing out after every attempt.
+MIN_OWNER_PAGE_SIZE = 25
+STORE_TIMEOUT_TEXT = "Client execution did not complete before the specified timeout"
+
+
+SMALLEST_LIST_PAGE = 50
+DATA_SOURCE_TIMEOUT_TEXT = "did not complete before the specified timeout"
+
+
+def _is_data_source_timeout(error: Exception) -> bool:
+    """Whether AppSync answered that its data store ran out of time on the request (a page too large to read in its limit), not that the request was wrong."""
+    return DATA_SOURCE_TIMEOUT_TEXT in str(error)
 
 
 def _only_transient_errors(errors: list[Any]) -> bool:
@@ -1183,8 +1250,14 @@ class PapyrusGraphQLAuthoringClient:
         items: list[dict[str, Any]] = []
         next_token = None
         while True:
-            with request_meter.model(model_name):
-                result = self.graphql(query, {"limit": page_size, "nextToken": next_token})
+            try:
+                with request_meter.model(model_name):
+                    result = self.graphql(query, {"limit": page_size, "nextToken": next_token})
+            except GraphQLRequestError as error:
+                if page_size <= SMALLEST_LIST_PAGE or not _is_data_source_timeout(error):
+                    raise
+                page_size = max(SMALLEST_LIST_PAGE, page_size // 2)   # the store could not read that many rows in its time limit: read fewer from the same place
+                continue
             connection = result.get(definition["field"]) or {}
             items.extend(entry for entry in connection.get("items") or [] if entry)
             next_token = connection.get("nextToken")
@@ -1237,17 +1310,28 @@ class PapyrusGraphQLAuthoringClient:
                 if not next_token:
                     return rows
 
-    def list_row_owners(self, model_name: str, *, page_size: int = SUMMARY_PAGE_SIZE) -> list[dict[str, Any]]:
-        """``id`` and ``tenantId`` of EVERY row of ``model_name``, whatever its tenant: the whole-table read the tenantId backfill makes once
-        (``tenant_field_backfill``), so call it inside a named sweep. Only the two fields travel, so a page is small even for a large table."""
+    def list_row_owners(self, model_name: str, *, page_size: int = SUMMARY_PAGE_SIZE, extra_fields: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+        """``id`` and ``tenantId`` of EVERY row of ``model_name``, whatever its tenant, plus ``extra_fields`` (the backfill reads ``updatedAt`` and
+        its composite key partners, to send them back unchanged): the whole-table read the tenantId backfill makes once (``tenant_field_backfill``),
+        so call it inside a named sweep. Only those few fields travel, so a page is small even for a large table.
+
+        No index can find a row that has no ``tenantId`` (the ``ByTenant`` index is sparse), so this is a scan; what keeps it whole is that a page which
+        times out in the store is sent again from the same ``nextToken`` (``graphql`` retries a read), and, if it still times out, with a smaller page."""
         request_meter.note_unbounded_list(model_name)
         field = LIST_DEFINITIONS[model_name]["field"]
-        query = _list_query(field, f"id {TENANT_FIELD}")
+        query = _list_query(field, " ".join(dict.fromkeys(("id", TENANT_FIELD, *extra_fields))))
         owners: list[dict[str, Any]] = []
         next_token = None
         while True:
-            with request_meter.model(model_name):
-                result = self.graphql(query, {"limit": page_size, "nextToken": next_token})
+            try:
+                with request_meter.model(model_name):
+                    result = self.graphql(query, {"limit": page_size, "nextToken": next_token})
+            except GraphQLRequestError as error:
+                # The page timed out in the store on every attempt: ask for half as many rows from the SAME token, so no row is skipped and none read twice.
+                if STORE_TIMEOUT_TEXT not in str(error) or page_size <= MIN_OWNER_PAGE_SIZE:
+                    raise
+                page_size = max(MIN_OWNER_PAGE_SIZE, page_size // 2)
+                continue
             connection = result.get(field) or {}
             owners.extend(entry for entry in connection.get("items") or [] if entry)
             next_token = connection.get("nextToken")
@@ -1455,6 +1539,21 @@ class PapyrusGraphQLAuthoringClient:
             next_token = connection.get("nextToken")
             if not next_token:
                 return
+
+    def index_page_newest_first(self, index_name: str, key_value: str, *, limit: int, next_token: str | None = None,
+                                sort_at_least: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        """One page of an index partition by its sort key, newest (largest) first, and the cursor of the next page (None at the end). ``sort_at_least`` keeps
+        only the rows whose sort value is at or after it, a key condition: no row before it is read."""
+        definition = LIST_INDEX_DEFINITIONS[index_name]
+        bounded = sort_at_least is not None
+        query = _newest_first_query(
+            definition["field"], definition["partitionKey"], definition["fields"], definition.get("partitionType", "String"), definition["sortKey"] if bounded else None
+        )
+        variables: dict[str, Any] = {definition["partitionKey"]: key_value, "limit": limit, "nextToken": next_token}
+        if bounded:
+            variables["sortBound"] = {"ge": sort_at_least}
+        connection = self.graphql(query, variables).get(definition["field"]) or {}
+        return [entry for entry in connection.get("items") or [] if entry], connection.get("nextToken")
 
     def list_assignments_by_queue_status_and_priority(self, queue_status_key: str) -> list[dict[str, Any]]:
         return self.list_by_index("assignmentsByQueueStatusAndPriority", queue_status_key)
@@ -1686,6 +1785,12 @@ class PapyrusGraphQLAuthoringClient:
                      **{key: attachment[key] for key in ("provenance", "operationId") if attachment.get(key)}}
         result = self.graphql(complete_model_attachment_upload_mutation(variables), variables)
         return result.get("completeModelAttachmentUpload") or {}
+
+    def abort_model_attachment_upload(self, upload_id: str, attachment: dict[str, Any]) -> dict[str, Any]:
+        """Delete the file an upload slot stored. The upload function holds the storage permission, so a caller with only its sign-in can remove a file that failed its checks."""
+        variables = {"uploadId": upload_id, **{key: model_attachment_upload_variables(attachment)[key]
+                                                for key in ("ownerKind", "ownerId", "role", "sortKey", "filename", "mediaType", "byteSize", "sha256")}}
+        return self.graphql(ABORT_MODEL_ATTACHMENT_UPLOAD_MUTATION, variables).get("abortModelAttachmentUpload") or {}
 
     def create_model_attachment_download(self, attachment_id: str) -> dict[str, Any]:
         result = self.graphql(CREATE_MODEL_ATTACHMENT_DOWNLOAD_MUTATION, {"attachmentId": attachment_id})

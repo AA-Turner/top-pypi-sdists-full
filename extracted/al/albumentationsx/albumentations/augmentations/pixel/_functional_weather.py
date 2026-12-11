@@ -20,7 +20,6 @@ from ._functional_shared import (
     convert_dtype,
     cv2,
     maybe_process_in_chunks,
-    non_rgb_error,
     np,
     reduce_sum,
     restore_uint8_working_image,
@@ -44,14 +43,14 @@ def add_snow_bleach(
     optional mask; used as a building block for more complex snow augmentations.
 
     This function simulates a basic snow effect by increasing the brightness of pixels
-    that are above a certain threshold (snow_point). It operates in the HLS color space
+    that are below a lightness threshold set by snow_point. It operates in the HLS color space
     to modify the lightness channel.
 
     Args:
         img (NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]): Input image. Can be either RGB uint8 or
             float32.
         snow_point (float): A float in the range [0, 1], scaled and adjusted to determine
-            the threshold for pixel modification. Higher values result in less snow effect.
+            the threshold for pixel modification. With brightness_coeff > 1, higher values result in more snow.
         brightness_coeff (float): Coefficient applied to increase the brightness of pixels
             below the snow_point threshold. Larger values lead to more pronounced snow effects.
             Should be greater than 1.0 for a visible effect.
@@ -74,16 +73,17 @@ def add_snow_bleach(
     4. Convert the image back to RGB.
 
     Mathematical Formulation:
-        Let L be the lightness channel in HLS space.
+        Let L be the lightness channel in HLS space and M = 255 for uint8 or 1.0 for float images.
         For each pixel (i, j):
-        If L[i, j] < snow_point:
+        If L[i, j] < snow_point * M / 2 + M / 3:
             L[i, j] = L[i, j] * brightness_coeff
 
     Examples:
         >>> import numpy as np
         >>> import albumentations as A
         >>> image = np.random.randint(0, 256, [100, 100, 3], dtype=np.uint8)
-        >>> snowy_image = A.functional.add_snow_v1(image, snow_point=0.5, brightness_coeff=1.5)
+        >>> from albumentations.augmentations.pixel.functional import add_snow_bleach
+        >>> snowy_image = add_snow_bleach(image, snow_point=0.5, brightness_coeff=1.5)
 
     References:
         - HLS Color Space: https://en.wikipedia.org/wiki/HSL_and_HSV
@@ -189,9 +189,11 @@ def add_snow_texture(
 
     Examples:
         >>> import numpy as np
-        >>> import albumentations as A
+        >>> from albumentations.augmentations.pixel import functional as fpixel
         >>> image = np.random.randint(0, 256, [100, 100, 3], dtype=np.uint8)
-        >>> snowy_image = A.functional.add_snow_v2(image, snow_coeff=0.5, brightness_coeff=0.2)
+        >>> random_generator = np.random.default_rng(137)
+        >>> snow_texture, sparkle_mask = fpixel.generate_snow_textures(image.shape[:2], random_generator)
+        >>> snowy_image = fpixel.add_snow_texture(image, 0.5, 0.2, snow_texture, sparkle_mask)
 
     Note:
         This function works with both uint8 and float32 image types, automatically
@@ -477,7 +479,7 @@ def add_sun_flare_overlay(
 
     Examples:
         >>> import numpy as np
-        >>> import albumentations as A
+        >>> from albumentations.augmentations.pixel import functional as fpixel
         >>> image = np.random.randint(0, 256, [100, 100, 3], dtype=np.uint8)
         >>> flare_center = (50, 50)
         >>> src_radius = 20
@@ -486,7 +488,7 @@ def add_sun_flare_overlay(
         ...     (0.1, (60, 60), 5, (255, 200, 200)),
         ...     (0.2, (70, 70), 3, (200, 255, 200))
         ... ]
-        >>> flared_image = A.functional.add_sun_flare_overlay(
+        >>> flared_image = fpixel.add_sun_flare_overlay(
         ...     image, flare_center, src_radius, src_color, circles
         ... )
 
@@ -585,7 +587,7 @@ def add_sun_flare_physics_based(
 
     Examples:
         >>> import numpy as np
-        >>> import albumentations as A
+        >>> from albumentations.augmentations.pixel import functional as fpixel
         >>> image = np.random.randint(0, 256, [1000, 1000, 3], dtype=np.uint8)
         >>> flare_center = (500, 500)
         >>> src_radius = 50
@@ -594,7 +596,7 @@ def add_sun_flare_physics_based(
         ...     (0.1, (550, 550), 10, (255, 200, 200)),
         ...     (0.2, (600, 600), 5, (200, 255, 200))
         ... ]
-        >>> flared_image = A.functional.add_sun_flare_physics_based(
+        >>> flared_image = fpixel.add_sun_flare_physics_based(
         ...     image, flare_center, src_radius, src_color, circles
         ... )
 
@@ -742,15 +744,16 @@ def add_shadow_batch(
     else:
         result = convert_dtype(images, dtype=np.dtype(np.uint8))
     max_value = MAX_VALUES_BY_DTYPE[np.uint8]
-    poly_mask = np.zeros((*images.shape[1:3], 1), dtype=np.uint8)
-    shadowed_indices = np.empty(images.shape[1:3], dtype=bool)
+    image_height, image_width = images.shape[1:3]
+    poly_mask = np.zeros((image_height, image_width, 1), dtype=np.uint8)
+    shadowed_indices = np.empty((image_height, image_width), dtype=bool)
 
     for vertices, shadow_intensity in zip(vertices_list, intensities, strict=True):
         poly_mask.fill(0)
         cv2.fillPoly(poly_mask, [vertices], (max_value,))
         x, y, width, height = cv2.boundingRect(vertices)
-        x_min, x_max = max(x, 0), min(x + width, images.shape[2])
-        y_min, y_max = max(y, 0), min(y + height, images.shape[1])
+        x_min, x_max = max(x, 0), min(x + width, image_width)
+        y_min, y_max = max(y, 0), min(y + height, image_height)
         if x_min >= x_max or y_min >= y_max:
             continue
         result_region = result[:, y_min:y_max, x_min:x_max, ...]
@@ -791,7 +794,6 @@ def add_gravel(
 
     """
     img, input_dtype = to_uint8_working_image(img)
-    non_rgb_error(img)
     image_hls = cv2.cvtColor(img, cv2.COLOR_RGB2HLS)
 
     for gravel in gravels:

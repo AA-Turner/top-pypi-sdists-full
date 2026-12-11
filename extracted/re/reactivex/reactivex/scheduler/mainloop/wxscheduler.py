@@ -1,6 +1,8 @@
 import logging
 from typing import Any, TypeVar, cast
 
+from typing_extensions import override
+
 from reactivex import abc, typing
 from reactivex.disposable import (
     CompositeDisposable,
@@ -11,6 +13,8 @@ from reactivex.disposable import (
 from ..periodicscheduler import PeriodicScheduler
 
 _TState = TypeVar("_TState")
+
+MILLISECONDS_PER_SECOND = 1000.0
 
 log = logging.getLogger("Rx")
 
@@ -32,7 +36,7 @@ class WxScheduler(PeriodicScheduler):
 
         class Timer(timer_class):
             def __init__(self, callback: typing.Action) -> None:
-                super().__init__()  # type: ignore
+                super().__init__()
                 self.callback = callback
 
             def Notify(self) -> None:
@@ -48,7 +52,7 @@ class WxScheduler(PeriodicScheduler):
         accessing dead wx objects in actions that might be pending.
         """
         for timer in self._timers:
-            timer.Stop()  # type: ignore
+            timer.Stop()
 
     def _wxtimer_schedule(
         self,
@@ -66,25 +70,29 @@ class WxScheduler(PeriodicScheduler):
             if periodic:
                 state = cast(typing.ScheduledPeriodicAction[_TState], action)(state)
             else:
+                # A one-shot timer is spent once it fires.
+                scheduler._timers.discard(timer)
                 sad.disposable = cast(typing.ScheduledAction[_TState], action)(
                     scheduler, state
                 )
 
-        msecs = max(1, int(self.to_seconds(time) * 1000.0))  # Must be non-zero
+        msecs = max(
+            1, int(self.to_seconds(time) * MILLISECONDS_PER_SECOND)
+        )  # Must be non-zero
 
         log.debug("timeout wx: %s", msecs)
 
         timer = self._timer_class(interval)
         # A timer can only be used from the main thread
         if self._wx.IsMainThread():
-            timer.Start(msecs, oneShot=not periodic)  # type: ignore
+            timer.Start(msecs, oneShot=not periodic)
         else:
-            self._wx.CallAfter(timer.Start, msecs, oneShot=not periodic)  # type: ignore
+            self._wx.CallAfter(timer.Start, msecs, oneShot=not periodic)
         self._timers.add(timer)
 
         def dispose() -> None:
-            timer.Stop()  # type: ignore
-            self._timers.remove(timer)
+            timer.Stop()
+            self._timers.discard(timer)
 
         return CompositeDisposable(sad, Disposable(dispose))
 
@@ -156,6 +164,7 @@ class WxScheduler(PeriodicScheduler):
         duetime = self.to_datetime(duetime)
         return self._wxtimer_schedule(duetime - self.now, action, state=state)
 
+    @override
     def schedule_periodic(
         self,
         period: typing.RelativeTime,

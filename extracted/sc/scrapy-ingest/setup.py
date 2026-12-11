@@ -68,7 +68,7 @@ except FileNotFoundError:
 
 setup(
     name="scrapy-ingest",
-    version="2.2.0",
+    version="2.3.0",
     description="One pipeline. Full crawl observability in SQL or Elasticsearch.",
     long_description=long_description,
     long_description_content_type="text/markdown",

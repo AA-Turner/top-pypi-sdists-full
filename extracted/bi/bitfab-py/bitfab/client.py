@@ -162,6 +162,11 @@ from bitfab.trace_metadata import (
 )
 from bitfab.trace_payload import RAW_TRACE_KEY
 from bitfab.traces import TracesClient
+from bitfab.unrecorded_tools import (
+    PLACEHOLDER_SPAN_KEY,
+    MockToolsOnReplay,
+    record_unrecorded_tool,
+)
 from bitfab.verdicts import VerdictsClient
 from bitfab.warn_once import warn_once
 
@@ -2216,7 +2221,7 @@ class Bitfab:
         trace_function_key: str,
         *,
         retell_client: Any = None,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ):
         """Get experimental recording and per-turn replay for Retell.ai voice agents.
 
@@ -2255,7 +2260,13 @@ class Bitfab:
                 with its recorded result without reaching the real tool,
                 ``False`` lets them all reach the real tool, and a list or
                 tuple of tool names mocks only those tools. A mocked tool call
-                with no recorded result fails the replay item.
+                with no recorded result fails the replay item, except under
+                ``"recorded-or-placeholder"``, which mocks every tool and
+                answers such a call with a placeholder result
+                (``{"status":"ok","mocked":true}``), never reaching the tool,
+                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                metadata, and marking its span with ``bitfab.placeholder``
+                metadata.
         """
         from bitfab.retell import BitfabRetellIntegration
 
@@ -2337,7 +2348,7 @@ class Bitfab:
         self,
         trace_function_key: str,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> BitfabLangGraphIntegration:
         """Get experimental LangGraph callbacks and replayable tool calls.
 
@@ -2357,7 +2368,14 @@ class Bitfab:
             mock_tools_on_replay: ``True`` mocks every tool call that passes
                 through the hooks or the middleware on replay, ``False`` runs
                 them all live, and a list or tuple of tool names mocks only
-                those tools
+                those tools. A mocked tool call the recorded run never made
+                fails the replay item, except under
+                ``"recorded-or-placeholder"``, which mocks every tool and
+                answers such a call with a placeholder result
+                (``{"status":"ok","mocked":true}``), never running the tool,
+                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                metadata, and marking its span with ``bitfab.placeholder``
+                metadata.
         """
         from bitfab.langgraph import BitfabLangGraphCallbackHandler
         from bitfab.langgraph_integration import BitfabLangGraphIntegration
@@ -2382,7 +2400,8 @@ class Bitfab:
         self,
         trace_function_key: str,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
+        call_trace_function_key: str | None = None,
     ) -> BitfabLiveKitIntegration:
         """Get experimental tracing and per-turn replay for LiveKit Agents.
 
@@ -2391,8 +2410,12 @@ class Bitfab:
         agent's LLM calls and tool calls beneath it and the conversation
         before the turn kept on its root. ``integration.run_turn(build_session=...,
         build_agent=...)`` is the replay registry entry point that runs one
-        recorded turn again through your own session and agent. Requires
-        ``livekit-agents`` 1.6.10 or later (``pip install 'bitfab-py[livekit]'``).
+        recorded turn again through your own session and agent, and
+        ``integration.run_call(...)`` is the one that runs a whole call from a
+        LiveKit scenario with an LLM playing the other person. Turns recorded
+        during a LiveKit simulation carry its run and scenario as trace
+        metadata. Requires ``livekit-agents`` 1.6.10 or later
+        (``pip install 'bitfab-py[livekit]'``).
         This API may change before it is stable.
 
         Args:
@@ -2400,7 +2423,19 @@ class Bitfab:
             mock_tools_on_replay: ``True`` returns every tool call's recorded
                 result on replay without running the tool, ``False`` runs them
                 all live, and a list or tuple of tool names mocks only those
-                tools
+                tools. A mocked tool call the recorded run never made fails
+                the replay item, except under
+                ``"recorded-or-placeholder"``, which mocks every tool and
+                answers such a call with a placeholder result
+                (``{"status":"ok","mocked":true}``), never running the tool,
+                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                metadata, and marking its span with ``bitfab.placeholder``
+                metadata.
+            call_trace_function_key: Also records each whole call as one trace
+                under this key, from ``session.start`` until the session
+                closes, holding each turn, while each turn stays a trace of its
+                own.
+                ``run_call`` records under this key when it is set
 
         Raises:
             ImportError: If ``livekit-agents`` is not installed
@@ -2418,13 +2453,14 @@ class Bitfab:
             client=self,
             trace_function_key=trace_function_key,
             mock_tools_on_replay=mock_tools_on_replay,
+            call_trace_function_key=call_trace_function_key,
         )
 
     def get_deep_agents_integration(
         self,
         trace_function_key: str,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> BitfabLangGraphIntegration:
         """Get experimental tracing and replay for LangChain Deep Agents.
 
@@ -2443,7 +2479,14 @@ class Bitfab:
             trace_function_key: Groups traces under this key in Bitfab
             mock_tools_on_replay: ``True`` mocks every main-agent tool call on
                 replay, ``False`` runs them all live, and a list or tuple of
-                tool names mocks only those tools
+                tool names mocks only those tools. A mocked tool call the
+                recorded run never made fails the replay item, except under
+                ``"recorded-or-placeholder"``, which mocks every tool and
+                answers such a call with a placeholder result
+                (``{"status":"ok","mocked":true}``), never running the tool,
+                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                metadata, and marking its span with ``bitfab.placeholder``
+                metadata.
 
         This API may change before it is stable.
         """
@@ -3283,6 +3326,7 @@ class Bitfab:
         owns_llm_call: bool = False,
         owns_trace_function_key: bool = False,
         offers_root_to_integration: bool = False,
+        placeholder_when_unrecorded: Callable[[], Any] | None = None,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
         explicit_name = name
@@ -3840,11 +3884,33 @@ class Bitfab:
                         return None
                 elif strategy != "all":
                     return None
+                if not mock_entry and placeholder_when_unrecorded is not None:
+                    return ("placeholder",)
                 if not mock_entry:
                     raise _missing_recording_error(
                         trace_function_key, span_name, call_index, matched_chain
                     )
                 return ("base", mock_entry, fetch_span_output)
+
+            def _placeholder_output(span_context: SpanContext) -> Any:
+                record_unrecorded_tool(span_context["traceId"], span_name)
+                CurrentSpan(span_context).set_metadata({PLACEHOLDER_SPAN_KEY: True})
+                return placeholder_when_unrecorded()  # type: ignore[misc]
+
+            def _send_placeholder(
+                new_stack: list[SpanContext], base_params: dict[str, Any]
+            ) -> Any:
+                output = _placeholder_output(new_stack[-1])
+                _safe_send_span(
+                    new_stack[-1],
+                    **base_params,
+                    result=output,
+                    error=None,
+                    ended_at=_get_ended_at(),
+                    mocked=True,
+                    mock_target="output",
+                )
+                return output
 
             def _execute_mock_plan(
                 plan: tuple[Any, ...],
@@ -3863,6 +3929,8 @@ class Bitfab:
                 race-free.
                 """
                 kind = plan[0]
+                if kind == "placeholder":
+                    return _send_placeholder(new_stack, base_params)
                 if kind == "sandbox":
                     _, session, sandbox, node = plan
 
@@ -3956,6 +4024,8 @@ class Bitfab:
                         )
                         if not should_mock:
                             return NO_MOCK_OVERRIDE
+                        if not mock_entry and placeholder_when_unrecorded is not None:
+                            return _send_placeholder(new_stack, base_params)
                         if not mock_entry:
                             raise _missing_recording_error(
                                 trace_function_key,
@@ -4226,16 +4296,24 @@ class Bitfab:
                     return_value: Any = None
                     error_msg: str | None = None
                     iterator = fn(*args, **kwargs)
+                    borrowed = subtree.borrowed_span(
+                        monitored_code,
+                        span_ctx["traceId"],
+                        span_ctx["spanId"],
+                        name=span_name if mirror_in_enclosing_traces else None,
+                        span_type=span_type,
+                        args=base_params["raw_args"],
+                        kwargs=kwargs,
+                        experiment_id=base_params["experiment_id"],
+                        variant=base_params["variant"],
+                        details=span_ctx,
+                    )
 
                     try:
                         while True:
                             token = _span_stack.set(new_stack)
                             try:
-                                with subtree.borrowed_span(
-                                    monitored_code,
-                                    span_ctx["traceId"],
-                                    span_ctx["spanId"],
-                                ):
+                                with borrowed:
                                     try:
                                         value = next(iterator)
                                     except StopIteration as stop:
@@ -4252,11 +4330,7 @@ class Bitfab:
                         token = _span_stack.set(new_stack)
                         try:
                             try:
-                                with subtree.borrowed_span(
-                                    monitored_code,
-                                    span_ctx["traceId"],
-                                    span_ctx["spanId"],
-                                ):
+                                with borrowed:
                                     iterator.close()
                             except Exception as e:
                                 error_msg = describe_error(e)
@@ -4272,6 +4346,7 @@ class Bitfab:
                                         "return": return_value,
                                     }
                                     send_error = error_msg
+                                borrowed.emit(output, send_error)
                                 _safe_send_span(
                                     span_ctx,
                                     **base_params,
@@ -4335,16 +4410,24 @@ class Bitfab:
                     error_msg: str | None = None
                     sent = False
                     iterator = fn(*args, **kwargs)
+                    borrowed = subtree.borrowed_span(
+                        monitored_code,
+                        span_ctx["traceId"],
+                        span_ctx["spanId"],
+                        name=span_name if mirror_in_enclosing_traces else None,
+                        span_type=span_type,
+                        args=base_params["raw_args"],
+                        kwargs=kwargs,
+                        experiment_id=base_params["experiment_id"],
+                        variant=base_params["variant"],
+                        details=span_ctx,
+                    )
 
                     try:
                         while True:
                             token = _span_stack.set(new_stack)
                             try:
-                                with subtree.borrowed_span(
-                                    monitored_code,
-                                    span_ctx["traceId"],
-                                    span_ctx["spanId"],
-                                ):
+                                with borrowed:
                                     try:
                                         value = await iterator.__anext__()
                                     except StopAsyncIteration:
@@ -4363,11 +4446,7 @@ class Bitfab:
                         token = _span_stack.set(new_stack)
                         try:
                             try:
-                                with subtree.borrowed_span(
-                                    monitored_code,
-                                    span_ctx["traceId"],
-                                    span_ctx["spanId"],
-                                ):
+                                with borrowed:
                                     await iterator.aclose()
                             except asyncio.CancelledError as e:
                                 error_msg = str(e) or e.__class__.__name__
@@ -4407,6 +4486,7 @@ class Bitfab:
                                         )
                                         raise
                                     else:
+                                        borrowed.emit(output, send_error)
                                         _safe_send_span(
                                             span_ctx,
                                             **base_params,
@@ -4944,6 +5024,8 @@ class Bitfab:
         instrumentation: SpanInstrumentation | None = None,
         framework_parent_span_id: str | None = None,
         keeps_own_key: bool = False,
+        placeholder_when_unrecorded: Callable[[], Any] | None = None,
+        nests_as_own_trace: bool = False,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
 
@@ -4959,6 +5041,7 @@ class Bitfab:
                     surface=surface,
                     instrumentation=instrumentation,
                     framework_parent_span_id=framework_parent_span_id,
+                    placeholder_when_unrecorded=placeholder_when_unrecorded,
                 )(fn)
                 for surface in ("opt-in", "opt-out")
             }
@@ -4980,13 +5063,151 @@ class Bitfab:
                 guard_without_session=False,
                 instrumentation=instrumentation,
                 own_trace_function_key=trace_function_key if keeps_own_key else None,
+                placeholder_when_unrecorded=placeholder_when_unrecorded,
             )
             configured._bitfab_wrapped = True  # type: ignore[attr-defined]
             configured._bitfab_options = spanned._bitfab_options  # type: ignore[attr-defined]
             configured._bitfab_trace_function_key = trace_function_key  # type: ignore[attr-defined]
-            return configured
+            if not nests_as_own_trace:
+                return configured
+            nested = self._nested_integration_root(
+                trace_function_key,
+                fn,
+                configured,
+                name=name,
+                span_type=span_type,
+                capture_when=capture_when,
+                mock_on_replay=bool(mock_on_replay),
+                finalize=finalize,
+                instrumentation=instrumentation,
+            )
+            nested._bitfab_wrapped = True  # type: ignore[attr-defined]
+            nested._bitfab_options = spanned._bitfab_options  # type: ignore[attr-defined]
+            nested._bitfab_trace_function_key = trace_function_key  # type: ignore[attr-defined]
+            return nested
 
         return decorator
+
+    def _code_free_session(
+        self,
+        trace_function_key: str,
+        trace_id: str,
+        root_span_id: str,
+        root_span_context: Any = None,
+    ) -> subtree.Session:
+        def emit(own_trace_function_key: str | None = None, **kwargs: Any) -> None:
+            self._emit_subtree_span(
+                own_trace_function_key or trace_function_key, trace_id, **kwargs
+            )
+
+        return subtree.Session(
+            trace_id=trace_id,
+            root_span_id=root_span_id,
+            label=trace_function_key,
+            emit=emit,
+            now=now_iso_timestamp,
+            roots=(),
+            root_span_context=root_span_context,
+            owner=self,
+        )
+
+    def _nests_as_own_trace(self, trace_function_key: str) -> bool:
+        return (
+            subtree.SUPPORTED
+            and bool(_get_span_stack())
+            and _active_trace_function_key() != trace_function_key
+            and not _in_replay_item()
+            and not _in_seed_scope()
+        )
+
+    def _enclosing_trace_session(self) -> subtree.Session | None:
+        stack = _get_span_stack()
+        innermost = stack[-1]
+        session = subtree.current_session()
+        if session is not None and session.trace_id == innermost["traceId"]:
+            return None
+        return self._code_free_session(
+            _active_trace_function_key() or innermost.get("traceFunctionKey", ""),
+            innermost["traceId"],
+            innermost["spanId"],
+        )
+
+    def _nested_integration_root(
+        self,
+        trace_function_key: str,
+        fn: Callable[P, T],
+        joined: Callable[P, T],
+        *,
+        name: str | None,
+        span_type: SpanType,
+        capture_when: CaptureWhen,
+        mock_on_replay: bool,
+        finalize: Callable[[Any], Any] | None,
+        instrumentation: SpanInstrumentation | None,
+    ) -> Callable[P, T]:
+        def own_session() -> subtree.Session | None:
+            current = get_current_span()
+            context = getattr(current, "_context", None)
+            if context is None:
+                return None
+            return self._code_free_session(
+                trace_function_key, context["traceId"], context["spanId"], context
+            )
+
+        if inspect.iscoroutinefunction(fn):
+
+            @functools.wraps(fn)
+            async def body(*args: P.args, **kwargs: P.kwargs) -> Any:
+                with subtree.begin(own_session()):
+                    return await fn(*args, **kwargs)
+
+        else:
+
+            @functools.wraps(fn)
+            def body(*args: P.args, **kwargs: P.kwargs) -> Any:  # type: ignore[misc]
+                with subtree.begin(own_session()):
+                    return fn(*args, **kwargs)
+
+        rooted = self._span_impl(
+            trace_function_key,
+            name=name or trace_function_key,
+            type=span_type,
+            capture_when=capture_when,
+            mock_on_replay=mock_on_replay,
+            finalize=finalize,
+            surface="opt-out",
+            mirror_in_enclosing_traces=True,
+            instrumentation=instrumentation,
+        )(body)
+
+        def scope() -> Any:
+            keys = tuple(_running_trace_function_keys(_get_span_stack()))
+            stack = contextlib.ExitStack()
+            stack.enter_context(
+                subtree.begin(self._enclosing_trace_session(), finish_on_exit=False)
+            )
+            stack.enter_context(_trace_root_scope(([], keys)))
+            return stack
+
+        if inspect.iscoroutinefunction(fn):
+
+            @functools.wraps(fn)
+            async def nested(*args: P.args, **kwargs: P.kwargs) -> Any:
+                if not self._nests_as_own_trace(trace_function_key):
+                    return await joined(*args, **kwargs)  # type: ignore[misc]
+                with scope():
+                    return await rooted(*args, **kwargs)
+
+        else:
+
+            @functools.wraps(fn)
+            def nested(*args: P.args, **kwargs: P.kwargs) -> Any:  # type: ignore[misc]
+                if not self._nests_as_own_trace(trace_function_key):
+                    return joined(*args, **kwargs)
+                with scope():
+                    return rooted(*args, **kwargs)
+
+        return nested  # type: ignore[return-value]
 
     def _subtree_node_wrapper(
         self,
@@ -5006,6 +5227,7 @@ class Bitfab:
         runs_as_trace_root: bool = False,
         owns_llm_call: bool = False,
         own_trace_function_key: str | None = None,
+        placeholder_when_unrecorded: Callable[[], Any] | None = None,
     ) -> Callable[P, T]:
         code = getattr(fn, "__code__", None)
         node_span_name = name or _function_span_name(fn)
@@ -5107,6 +5329,7 @@ class Bitfab:
                     instrumentation=instrumentation,
                     owns_llm_call=owns_llm_call,
                     owns_trace_function_key=own_trace_function_key is not None,
+                    placeholder_when_unrecorded=placeholder_when_unrecorded,
                 )(fn)
                 traced_by_policy[policy_key] = traced
                 return traced
@@ -7195,11 +7418,19 @@ class BitfabFunction:
     def get_langgraph_integration(
         self,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> BitfabLangGraphIntegration:
         """Get the experimental LangGraph integration bound to this key.
 
         This API may change before it is stable.
+
+        Args:
+            mock_tools_on_replay: Which tool calls replay answers with the
+                recorded result instead of running the tool: ``True`` every
+                tool, ``False`` none, a list or tuple of tool names only
+                those, and ``"recorded-or-placeholder"`` every tool, with a
+                placeholder result for a tool call the recorded run never
+                made instead of failing the replay item.
         """
         return self._client.get_langgraph_integration(
             self._trace_function_key,
@@ -7209,30 +7440,48 @@ class BitfabFunction:
     def get_livekit_integration(
         self,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
+        call_trace_function_key: str | None = None,
     ) -> BitfabLiveKitIntegration:
         """Get the experimental LiveKit Agents integration bound to this key.
 
         Equivalent to ``Bitfab.get_livekit_integration(key)``; see that method
         for what it records and replays. This API may change before it is
         stable.
+
+        Args:
+            mock_tools_on_replay: Which tool calls replay answers with the
+                recorded result instead of running the tool: ``True`` every
+                tool, ``False`` none, a list or tuple of tool names only
+                those, and ``"recorded-or-placeholder"`` every tool, with a
+                placeholder result for a tool call the recorded run never
+                made instead of failing the replay item.
         """
         return self._client.get_livekit_integration(
             self._trace_function_key,
             mock_tools_on_replay=mock_tools_on_replay,
+            call_trace_function_key=call_trace_function_key,
         )
 
     def get_retell_integration(
         self,
         *,
         retell_client: Any = None,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ):
         """Get the experimental Retell.ai integration bound to this key.
 
         Equivalent to ``Bitfab.get_retell_integration(key)``; see that method
         for what it records and replays. This API may change before it is
         stable.
+
+        Args:
+            mock_tools_on_replay: Which tool calls replay answers with the
+                recorded result instead of running the tool: ``True`` every
+                tool, ``False`` none, a list or tuple of tool names only
+                those, and ``"recorded-or-placeholder"`` every tool, with a
+                placeholder result for a tool call the recorded run never
+                made instead of failing the replay item.
         """
         return self._client.get_retell_integration(
             self._trace_function_key,
@@ -7243,7 +7492,7 @@ class BitfabFunction:
     def get_deep_agents_integration(
         self,
         *,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> BitfabLangGraphIntegration:
         """Get the experimental LangChain Deep Agents integration bound to this key.
 
@@ -7260,6 +7509,14 @@ class BitfabFunction:
                 tools=[internet_search],
             )
             result = agent.invoke({"messages": [{"role": "user", "content": "..."}]})
+
+        Args:
+            mock_tools_on_replay: Which tool calls replay answers with the
+                recorded result instead of running the tool: ``True`` every
+                tool, ``False`` none, a list or tuple of tool names only
+                those, and ``"recorded-or-placeholder"`` every tool, with a
+                placeholder result for a tool call the recorded run never
+                made instead of failing the replay item.
         """
         return self._client.get_deep_agents_integration(
             self._trace_function_key,

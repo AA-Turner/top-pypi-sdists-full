@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal, cast
 
+from albucore.tensor_bridge import numpy_to_tensor_storage, tensor_to_numpy_storage
 from numpy.typing import NDArray
 
 from albumentations.core.invocation import SamplingContext
@@ -42,7 +43,9 @@ class CopyAndPaste(DualTransform):
     optionally expanded to include `keypoints`), shrunk to fit the target image with aspect
     preserved (no upscaling), optionally jittered by `scale_range`, and stamped at a uniformly
     random location inside the target. Existing instances that become sufficiently occluded by
-    pasted objects are removed from annotations.
+    pasted objects are removed from annotations. An existing instance that stays but loses some
+    pixels gets the box of its remaining mask, as in the Simple Copy-Paste paper. Donors are pasted in list order,
+    and a donor is treated the same way under the donors pasted after it.
 
     All per-object **content** augmentation (rotation, flip, color jitter, scale-up beyond fit)
     is the user's responsibility — the transform only does crop -> shrink-fit -> optional scale
@@ -58,8 +61,11 @@ class CopyAndPaste(DualTransform):
 
     Args:
         min_visibility_after_paste (float): Minimum mask area ratio (area_after / area_before) for
-            an existing instance to survive after occlusion by pasted objects. Instances whose
-            remaining visible area falls below this threshold are removed from masks and bboxes.
+            an existing instance to survive after occlusion by pasted objects, and for a donor under later
+            donors. Instances whose remaining visible area falls below this threshold are removed from masks and
+            bboxes; a removed donor also takes its labels and keypoints with it. Its visible pixels stay.
+            A kept instance that lost pixels gets the tight box of its remaining mask; boxes of untouched
+            instances stay as given. An instance with no pixel left, kept by a threshold of 0.0, keeps its box.
             With `instance_binding`, a primary instance is dropped if its mask becomes fully occluded
             (empty) after pasting, regardless of `min_visibility_after_paste=0.0`.
             Default: 0.05.
@@ -87,21 +93,29 @@ class CopyAndPaste(DualTransform):
         **donor** image dimensions — exactly as you would provide them if the donor were the
         primary image. The transform handles internal coordinate conversions.
             - image (np.ndarray): Donor image (Hd, Wd, C) containing the object. Required.
-            - mask (np.ndarray): Binary **instance** mask (Hd, Wd) defining the paste footprint.
-              Optional when `bbox` is provided. Empty masks (no positive pixels) are dropped.
+            - mask (np.ndarray): **Instance** mask (Hd, Wd) or (Hd, Wd, C) defining the paste footprint:
+              the pixels positive (non-zero for unsigned masks) in any channel. Optional when `bbox` is
+              provided. Empty masks (no positive pixels) are dropped. A one-channel donor, like a
+              bbox-only donor, pastes ones into every channel of its instance in `masks`. A multi-channel
+              donor keeps its channel values inside the footprint, cast to the dtype of `masks`; it needs
+              as many channels as every `masks` target, otherwise it is skipped with a `UserWarning`.
             - bbox (np.ndarray | list): Horizontal bounding box of the object in
               `BboxParams.coord_format` on donor dims. Required for bbox-only donors; optional
               otherwise (a tight box is derived from `mask` if absent).
-            - semantic_mask (np.ndarray): Optional semantic label map (Hd, Wd), same dims as
+            - semantic_mask (np.ndarray): Optional semantic label map (Hd, Wd) or (Hd, Wd, C), same dims as
               `image`. When provided AND the pipeline passes a `mask` target, the donor's class
-              ids replace the primary semantic mask inside the paste footprint. When the pipeline
-              has a `mask` target but no donor supplies `semantic_mask`, a `UserWarning` fires
-              once.
+              ids replace the primary semantic mask inside its paste footprint. Under a donor without
+              `semantic_mask` the mask keeps what lies below: the primary class or an earlier donor's. A
+              `semantic_mask` has one channel, applied to every channel, or as many channels as every mask
+              target; other donors are skipped with a `UserWarning`. When the pipeline has a `mask` target
+              but no donor supplies `semantic_mask`, a `UserWarning` fires once.
             - keypoints (np.ndarray): Keypoints in `KeypointParams.coord_format` on donor dims.
               Optional. Keypoints outside the mask/bbox tight crop expand the crop bounds so they
               are preserved into the target.
             - bbox_labels (dict[str, Any]): Label values for this donor's bbox, keyed by the
               names declared in `BboxParams.label_fields`. E.g. `{"class_id": 3, "is_crowd": 0}`.
+              A donor without every declared label field, or without one keypoint label per keypoint, is
+              skipped with a `UserWarning`.
             - keypoint_labels (dict[str, Any]): Label values for this donor's keypoints, keyed by
               the names declared in `KeypointParams.label_fields`. A list value is accepted when
               the object has multiple keypoints.
@@ -109,8 +123,15 @@ class CopyAndPaste(DualTransform):
     Targets:
         image, mask, masks, bboxes, keypoints
 
+    Boxes vs instance masks:
+        Boxes are recomputed from `masks`, so a pipeline without `masks` keeps primary boxes as given.
+        Without `instance_binding`, box `i` belongs to mask `i`, and boxes are recomputed only when there is
+        one box per mask. `BboxParams` filters such as `min_area` then apply to the recomputed boxes.
+        Keypoints of a partly occluded instance are not moved or removed. Donor boxes need no `masks`
+        target: they follow the donors' own footprints.
+
     Keypoints vs instance masks:
-        When the pipeline supplies instance masks as `masks` (N, H, W) and
+        When the pipeline supplies instance masks as `masks` (N, H, W) or (N, H, W, C) and
         `paste_surviving_indices` is computed from them, primary keypoints are filtered only if
         `keypoints.shape[0]` equals N (one row per instance, same order as stacked masks).
         Otherwise existing keypoints are left unchanged and pasted keypoints are still appended.
@@ -148,7 +169,7 @@ class CopyAndPaste(DualTransform):
         ...         scale_range=(0.5, 1.0),  # randomly shrink donors to 50%-100% of fit
         ...         p=1.0,
         ...     ),
-        ... ], bbox_params=A.BboxParams(coord_format='pascal_voc', label_fields=['class_labels']))
+        ... ], bbox_params=A.BboxParams(coord_format='pascal_voc', label_fields=['class_labels']), seed=137)
         >>>
         >>> result = transform(
         ...     image=image,
@@ -177,6 +198,7 @@ class CopyAndPaste(DualTransform):
 
     _targets = (Targets.IMAGE, Targets.MASK, Targets.MASKS, Targets.BBOXES, Targets.KEYPOINTS)
     _skip_when_vector_fields_present = True
+    _adds_instances = True
 
     class InitSchema(BaseTransformInitSchema):
         min_visibility_after_paste: float
@@ -217,9 +239,19 @@ class CopyAndPaste(DualTransform):
         return [self.metadata_key]
 
     @staticmethod
+    def _positive_in_any_channel(masks: np.ndarray) -> np.ndarray:
+        """Reduce `(..., C)` masks to the `(...)` 0/1 uint8 map of pixels positive in any channel."""
+        positive = (masks > 0).view(np.uint8)
+        if positive.shape[-1] == 1:
+            return positive[..., 0]
+        # Torch reduces the channel axis several times faster than NumPy for a few channels.
+        return tensor_to_numpy_storage(numpy_to_tensor_storage(positive).amax(dim=-1))
+
+    @staticmethod
     def _instance_masks_to_3d(masks: np.ndarray | None) -> np.ndarray | None:
-        """Normalize a stacked masks array to `(N, H, W)` so CopyAndPaste can calculate
+        """Reduce a stacked masks array to `(N, H, W)` so CopyAndPaste can calculate
         the visible fraction of every existing instance after applying the paste footprint.
+        A multi-channel instance covers the pixels that are positive in any channel.
         """
         if masks is None:
             return None
@@ -227,27 +259,30 @@ class CopyAndPaste(DualTransform):
             raise TypeError("masks must be numpy array type")
         if masks.size == 0:
             return None
-        return masks.squeeze(-1) if masks.ndim == 4 else masks
+        if masks.ndim == 3:
+            return masks
+        return masks[..., 0] if masks.shape[-1] == 1 else CopyAndPaste._positive_in_any_channel(masks)
 
     def _compute_surviving_indices(
         self,
-        data: dict[str, Any],
+        masks_3d: np.ndarray | None,
         paste_union_mask: np.ndarray,
-    ) -> tuple[np.ndarray | None, int | None]:
-        """Return surviving indices and n_instances from stacked masks vs paste visibility,
-        or (None, None) without instance masks.
+    ) -> tuple[np.ndarray | None, int | None, np.ndarray]:
+        """Return surviving indices, n_instances and the partly occluded survivors from stacked masks vs paste
+        visibility, or (None, None, empty) without instance masks.
 
         Compares each instance mask to the opaque paste footprint for visibility ratios.
         n_instances is the stacked `masks` axis length and matches keypoint row count when filtering survivors.
+        Partly occluded survivors lost some pixels but not all of them.
         """
-        masks_3d = self._instance_masks_to_3d(data.get("masks"))
         if masks_3d is None:
-            return None, None
+            return None, None, np.empty(0, dtype=np.int64)
 
         n_instances = int(masks_3d.shape[0])
         visibility = fmixing.compute_instance_visibility(masks_3d, paste_union_mask)
-        surviving = np.where(visibility >= self.min_visibility_after_paste)[0]
-        return surviving, n_instances
+        survives = visibility >= self.min_visibility_after_paste
+        occluded = np.where(survives & (visibility > 0) & (visibility < 1))[0]
+        return np.where(survives)[0], n_instances, occluded
 
     def _bbox_instance_id_column(self, data: dict[str, Any]) -> np.ndarray | None:
         """Return the per-row `_bbox_instance_id` integer values from `data["bboxes"]`
@@ -280,6 +315,7 @@ class CopyAndPaste(DualTransform):
     def _resolve_paste_surviving_ids(
         self,
         data: dict[str, Any],
+        masks_3d: np.ndarray | None,
         surviving_indices: np.ndarray | None,
         n_instances: int | None,
     ) -> tuple[list[int] | None, int]:
@@ -303,7 +339,6 @@ class CopyAndPaste(DualTransform):
                 next_paste = 0
             return None, next_paste
 
-        masks_3d = self._instance_masks_to_3d(data.get("masks"))
         ordered = self._select_alive_ids(bbox_id_col, masks_3d, surviving_indices)
 
         candidates: list[int] = []
@@ -471,13 +506,29 @@ class CopyAndPaste(DualTransform):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _resolve_crop_bounds(
+    def _split_donor_mask(
         item: dict[str, Any],
+        instance_channels: set[int] | None,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Split a donor `mask` into its (H, W) 0/1 footprint and the (H, W, C) values to carry into `masks`.
+
+        Values are None for one-channel masks, which paste the footprint itself, and without a `masks` target.
+        """
+        mask = item.get("mask")
+        if mask is None:
+            return None, None
+        mask = np.atleast_3d(mask)
+        footprint = CopyAndPaste._positive_in_any_channel(mask)
+        return footprint, mask if instance_channels is not None and mask.shape[-1] > 1 else None
+
+    @staticmethod
+    def _resolve_crop_bounds(
+        footprint: np.ndarray | None,
         bbox_px: np.ndarray | None,
         kp_alb: np.ndarray | None,
         donor_shape: tuple[int, int],
     ) -> tuple[int, int, int, int] | None:
-        """Resolve (y0, y1, x0, x1) tight crop bounds in donor pixel coords from mask / bbox /
+        """Resolve (y0, y1, x0, x1) tight crop bounds in donor pixel coords from footprint / bbox /
         keypoints, returning None when there is no usable footprint.
 
         Mask path takes the mask tight bbox; bbox-only path uses floor/ceil of the user bbox rect.
@@ -487,13 +538,9 @@ class CopyAndPaste(DualTransform):
         height, width = donor_shape
         bounds: tuple[int, int, int, int] | None = None
 
-        mask = item.get("mask")
-        if mask is not None and np.any(mask > 0):
-            rows = np.any(mask > 0, axis=1)
-            cols = np.any(mask > 0, axis=0)
-            row_idx = np.where(rows)[0]
-            col_idx = np.where(cols)[0]
-            bounds = (int(row_idx[0]), int(row_idx[-1]) + 1, int(col_idx[0]), int(col_idx[-1]) + 1)
+        x, y, mask_width, mask_height = (0, 0, 0, 0) if footprint is None else cv2.boundingRect(footprint)
+        if mask_width:
+            bounds = (y, y + mask_height, x, x + mask_width)
         elif bbox_px is not None:
             x0_f, y0_f, x1_f, y1_f = (float(v) for v in bbox_px[:4])
             bounds = (
@@ -528,6 +575,8 @@ class CopyAndPaste(DualTransform):
     @staticmethod
     def _tight_crop(
         item: dict[str, Any],
+        footprint: np.ndarray | None,
+        instance_values: np.ndarray | None,
         bounds: tuple[int, int, int, int],
         bbox_px: np.ndarray | None,
         kp_alb: np.ndarray | None,
@@ -535,17 +584,15 @@ class CopyAndPaste(DualTransform):
         """Slice donor arrays to the resolved bounds and translate bbox/keypoints into crop-local
         pixels, synthesizing a footprint mask when the donor is bbox-only.
 
-        For bbox-only donors (no mask in item) the helper synthesizes an all-ones uint8 mask covering
+        For bbox-only donors (`footprint` is None) the helper synthesizes an all-ones uint8 mask covering
         the crop so the downstream paste pipeline has a single uniform "footprint" representation.
         """
         y0, y1, x0, x1 = bounds
         crop_h, crop_w = y1 - y0, x1 - x0
 
         image = item["image"][y0:y1, x0:x1]
-        if "mask" in item and item["mask"] is not None:
-            mask = item["mask"][y0:y1, x0:x1]
-        else:
-            mask = np.ones((crop_h, crop_w), dtype=np.uint8)
+        mask = np.ones((crop_h, crop_w), dtype=np.uint8) if footprint is None else footprint[y0:y1, x0:x1]
+        instance_mask = None if instance_values is None else instance_values[y0:y1, x0:x1]
         semantic_mask = item["semantic_mask"][y0:y1, x0:x1] if item.get("semantic_mask") is not None else None
 
         local_bbox = None if bbox_px is None else bbox_px.copy()
@@ -563,6 +610,7 @@ class CopyAndPaste(DualTransform):
         return {
             "image": image,
             "mask": mask,
+            "instance_mask": instance_mask,
             "semantic_mask": semantic_mask,
             "bbox_px": local_bbox,
             "kp_alb": local_kp,
@@ -598,21 +646,21 @@ class CopyAndPaste(DualTransform):
         mask = cropped["mask"]
         crop_h, crop_w = mask.shape[:2]
 
+        scaled_instance = cropped["instance_mask"]
+        scaled_semantic = cropped["semantic_mask"]
         if abs(scale - 1.0) < 1e-6:
             new_h, new_w = crop_h, crop_w
             scaled_image = image
             scaled_mask = mask
-            scaled_semantic = cropped["semantic_mask"]
         else:
             new_h = max(1, round(crop_h * scale))
             new_w = max(1, round(crop_w * scale))
             scaled_image = fgeometric.resize(image, (new_h, new_w), cv2.INTER_AREA)
             scaled_mask = fgeometric.resize(mask, (new_h, new_w), cv2.INTER_NEAREST)
-            scaled_semantic = (
-                fgeometric.resize(cropped["semantic_mask"], (new_h, new_w), cv2.INTER_NEAREST)
-                if cropped["semantic_mask"] is not None
-                else None
-            )
+            if scaled_instance is not None:
+                scaled_instance = fgeometric.resize(scaled_instance, (new_h, new_w), cv2.INTER_NEAREST)
+            if scaled_semantic is not None:
+                scaled_semantic = fgeometric.resize(scaled_semantic, (new_h, new_w), cv2.INTER_NEAREST)
 
         local_bbox = cropped["bbox_px"]
         if local_bbox is not None:
@@ -627,6 +675,7 @@ class CopyAndPaste(DualTransform):
         return {
             "image": scaled_image,
             "mask": scaled_mask,
+            "instance_mask": scaled_instance,
             "semantic_mask": scaled_semantic,
             "bbox_px": local_bbox,
             "kp_alb": local_kp,
@@ -659,29 +708,35 @@ class CopyAndPaste(DualTransform):
         target_shape: tuple[int, int],
         composite_image: np.ndarray,
         semantic_canvas: np.ndarray | None,
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
         """Stamp the scaled donor onto the target-shaped canvases (image + optional semantic mask)
         and shift the donor bbox / keypoints into target pixel coordinates.
 
-        Returns `(stamped_mask, bbox_target_px, kp_target_alb)` where `stamped_mask` is the
-        target-shaped binary footprint (uint8). `bbox_target_px` is in pascal_voc pixel coords on
-        target dims (None if no donor bbox). `kp_target_alb` keeps the (N, 5+) albumentations
-        layout with target-pixel x,y in cols 0,1 (None if no donor keypoints).
+        Returns `(stamped_mask, instance_mask, bbox_target_px, kp_target_alb)` where `stamped_mask` is the
+        target-shaped binary footprint (uint8) and `instance_mask` holds the carried donor channel values
+        inside it (None when the footprint is the instance mask). `bbox_target_px` is in pascal_voc pixel coords on
+        target dims (None if no donor bbox, or none of it is inside the image). `kp_target_alb` keeps the (N, 5+)
+        albumentations layout with target-pixel x,y in cols 0,1 (None if no donor keypoints).
         """
         h_s, w_s = scaled["shape"]
         stamped_mask = np.zeros(target_shape, dtype=np.uint8)
-        donor_mask = scaled["mask"]
-        stamped_mask[y0 : y0 + h_s, x0 : x0 + w_s] = (donor_mask > 0).astype(np.uint8)
+        local_bool = scaled["mask"] > 0
+        stamped_mask[y0 : y0 + h_s, x0 : x0 + w_s] = local_bool
+        fmixing.copy_and_paste_blend(composite_image, scaled["image"], local_bool, (y0, x0), inplace=True)
 
-        donor_image = scaled["image"]
-        # Use offset slicing on composite to avoid building a target-shaped copy of the donor image.
-        local_bool = donor_mask > 0
-        comp_view = composite_image[y0 : y0 + h_s, x0 : x0 + w_s]
-        comp_view[local_bool] = donor_image[local_bool]
+        instance_mask = None
+        if (values := scaled["instance_mask"]) is not None:
+            instance_mask = np.zeros((*target_shape, values.shape[-1]), values.dtype)
+            fmixing.copy_and_paste_blend(instance_mask, values, local_bool, (y0, x0), inplace=True)
 
         if semantic_canvas is not None and scaled["semantic_mask"] is not None:
-            sem_view = semantic_canvas[y0 : y0 + h_s, x0 : x0 + w_s]
-            sem_view[local_bool] = scaled["semantic_mask"][local_bool]
+            fmixing.copy_and_paste_blend(
+                semantic_canvas,
+                scaled["semantic_mask"],
+                local_bool,
+                (y0, x0),
+                inplace=True,
+            )
 
         bbox_target_px = None
         if scaled["bbox_px"] is not None:
@@ -690,39 +745,36 @@ class CopyAndPaste(DualTransform):
             bbox_target_px[1] += y0
             bbox_target_px[2] += x0
             bbox_target_px[3] += y0
+            # Resize rounds the donor size, and a donor bbox can be larger than its mask crop.
+            # Ufuncs, not np.clip: its overhead is measurable at this per-donor size.
+            height, width = target_shape
+            corners = bbox_target_px[:4]
+            np.minimum(np.maximum(corners, 0, out=corners), (width, height, width, height), out=corners)
+            # A donor bbox away from its mask can end up fully outside; the box then comes from the pasted mask.
+            if corners[2] <= corners[0] or corners[3] <= corners[1]:
+                bbox_target_px = None
 
         kp_target_alb = None
         if scaled["kp_alb"] is not None:
             kp_target_alb = scaled["kp_alb"].copy()
             kp_target_alb[:, 0] += x0
             kp_target_alb[:, 1] += y0
+            # The same rounding can push a keypoint on the donor edge past the last pixel.
+            positions = kp_target_alb[:, :2]
+            limits = (target_shape[1] - 0.5, target_shape[0] - 0.5)
+            np.minimum(np.maximum(positions, -0.5, out=positions), limits, out=positions)
 
-        return stamped_mask, bbox_target_px, kp_target_alb
+        return stamped_mask, instance_mask, bbox_target_px, kp_target_alb
 
     @classmethod
     def _derive_bbox_from_mask(cls, mask: np.ndarray, bbox_processor: BboxProcessor) -> np.ndarray:
         """Derive a tight HBB from a binary mask in BboxParams.coord_format via internal Pascal VOC pixels; OBB appends
         angle zero.
         """
-        rows = np.any(mask > 0, axis=1)
         height, width = mask.shape[:2]
-        if not np.any(rows):
-            pascal_px = np.zeros((1, 4), dtype=np.float32)
-        else:
-            cols = np.any(mask > 0, axis=0)
-            row_indices = np.where(rows)[0]
-            col_indices = np.where(cols)[0]
-            pascal_px = np.array(
-                [
-                    [
-                        float(col_indices[0]),
-                        float(row_indices[0]),
-                        float(col_indices[-1] + 1),
-                        float(row_indices[-1] + 1),
-                    ],
-                ],
-                dtype=np.float32,
-            )
+        # An empty mask gives the zero rectangle.
+        x, y, box_width, box_height = cv2.boundingRect((mask > 0).view(np.uint8))
+        pascal_px = np.array([[x, y, x + box_width, y + box_height]], dtype=np.float32)
 
         if bbox_processor.params.bbox_type == "obb":
             pascal_px = np.column_stack([pascal_px, np.zeros(1, dtype=np.float32)])
@@ -730,25 +782,66 @@ class CopyAndPaste(DualTransform):
         return cls._target_pascal_px_to_coord_format(pascal_px.reshape(-1), (height, width), bbox_processor)
 
     @staticmethod
-    def _keypoint_label_values_for_item(
-        val: Any,
-        num_keypoints: int,
-        field: str,
-        item_idx: int,
-    ) -> list[Any]:
+    def _keypoint_label_values_for_item(val: Any, num_keypoints: int) -> list[Any]:
         if isinstance(val, np.ndarray):
-            field_values = np.asarray(val).reshape(-1).tolist()
-        elif isinstance(val, list):
-            field_values = val
-        else:
-            field_values = [val] * num_keypoints
-        if len(field_values) != num_keypoints:
-            raise ValueError(
-                f"CopyAndPaste: keypoint label field '{field}' must have one value per keypoint "
-                f"for pasted object at index {item_idx}; got {len(field_values)} for "
-                f"{num_keypoints} keypoints.",
-            )
-        return field_values
+            return np.asarray(val).reshape(-1).tolist()
+        if isinstance(val, list):
+            return val
+        return [val] * num_keypoints
+
+    def _donor_label_defect(
+        self,
+        item: Any,
+        data: dict[str, Any],
+        bbox_processor: BboxProcessor | None,
+        kp_processor: KeypointsProcessor | None,
+    ) -> str | None:
+        """Say why a donor's labels cannot be pasted, or return None."""
+        if not isinstance(item, dict):
+            return None  # `_accepts_donor` drops it
+        if "bboxes" in data and bbox_processor is not None:
+            labels = item.get("bbox_labels") or {}
+            names = [
+                field.removeprefix("_ibl_bbox_")
+                for field in bbox_processor.params.label_fields or []
+                if field != _BBOX_INSTANCE_ID
+            ]
+            missing = [name for name in names if name not in labels]
+            if missing:
+                return f"missing bbox label fields {missing}"
+        if "keypoints" in data and np.size(item.get("keypoints", ())) and kp_processor is not None:
+            labels = item.get("keypoint_labels") or {}
+            names = [
+                field.removeprefix("_ibl_kp_")
+                for field in kp_processor.params.label_fields or []
+                if field != _KP_INSTANCE_ID
+            ]
+            num_keypoints = len(np.atleast_2d(item["keypoints"]))
+            unusable = [
+                name
+                for name in names
+                if name not in labels
+                or len(self._keypoint_label_values_for_item(labels[name], num_keypoints)) != num_keypoints
+            ]
+            if unusable:
+                return f"keypoint label fields {unusable} need one value per keypoint"
+        return None
+
+    def _skip_unlabelled_donors(
+        self,
+        items: list[Any],
+        data: dict[str, Any],
+        bbox_processor: BboxProcessor | None,
+        kp_processor: KeypointsProcessor | None,
+    ) -> list[Any]:
+        usable = []
+        for item in items:
+            defect = self._donor_label_defect(item, data, bbox_processor, kp_processor)
+            if defect is None:
+                usable.append(item)
+            else:
+                warnings.warn(f"CopyAndPaste skipped a donor: {defect}.", UserWarning, stacklevel=4)
+        return usable
 
     def _prepare_pasted_bboxes(
         self,
@@ -783,30 +876,8 @@ class CopyAndPaste(DualTransform):
             for field in label_fields:
                 if field == _BBOX_INSTANCE_ID:
                     all_labels[field].append(instance_ids[idx])
-                    continue
-                if field.startswith("_ibl_bbox_"):
-                    user_key = field.removeprefix("_ibl_bbox_")
-                    if user_key not in item_labels:
-                        raise ValueError(
-                            f"CopyAndPaste: missing bbox label field '{user_key}' for pasted object at index {idx}. "
-                            "Provide `bbox_labels` with every field declared in BboxParams.label_fields.",
-                        )
-                    all_labels[field].append(item_labels[user_key])
-                    continue
-                if field not in item_labels:
-                    raise ValueError(
-                        f"CopyAndPaste: missing bbox label field '{field}' for pasted object at index {idx}. "
-                        "Provide `bbox_labels` with every field declared in BboxParams.label_fields.",
-                    )
-                all_labels[field].append(item_labels[field])
-
-        num_bboxes = len(all_bboxes)
-        for field_name, field_values in all_labels.items():
-            if len(field_values) != num_bboxes:
-                raise ValueError(
-                    f"CopyAndPaste: label field '{field_name}' has {len(field_values)} values for "
-                    f"{num_bboxes} pasted bboxes; expected one label per bbox.",
-                )
+                else:
+                    all_labels[field].append(item_labels[field.removeprefix("_ibl_bbox_")])
 
         donor_item: dict[str, Any] = {
             "image": target_image,
@@ -830,28 +901,9 @@ class CopyAndPaste(DualTransform):
         for field in kp_label_fields:
             if field == _KP_INSTANCE_ID:
                 all_labels[field].extend([instance_ids[item_idx]] * num_keypoints)
-                continue
-            if field.startswith("_ibl_kp_"):
-                user_key = field.removeprefix("_ibl_kp_")
-                if user_key not in item_labels:
-                    raise ValueError(
-                        f"CopyAndPaste: missing keypoint label field '{user_key}' for pasted object at "
-                        f"index {item_idx}. Provide `keypoint_labels` with every field declared in "
-                        "KeypointParams.label_fields.",
-                    )
-                val = item_labels[user_key]
-                field_values = self._keypoint_label_values_for_item(val, num_keypoints, user_key, item_idx)
-                all_labels[field].extend(field_values)
-                continue
-            if field not in item_labels:
-                raise ValueError(
-                    f"CopyAndPaste: missing keypoint label field '{field}' for pasted object at "
-                    f"index {item_idx}. Provide `keypoint_labels` with every field declared in "
-                    "KeypointParams.label_fields.",
-                )
-            val = item_labels[field]
-            field_values = self._keypoint_label_values_for_item(val, num_keypoints, field, item_idx)
-            all_labels[field].extend(field_values)
+            else:
+                value = item_labels[field.removeprefix("_ibl_kp_")]
+                all_labels[field].extend(self._keypoint_label_values_for_item(value, num_keypoints))
 
     def _prepare_pasted_keypoints(
         self,
@@ -874,7 +926,7 @@ class CopyAndPaste(DualTransform):
         all_labels: dict[str, list[Any]] = {field: [] for field in kp_label_fields}
 
         for item_idx, item in enumerate(items):
-            if "keypoints" not in item:
+            if not np.size(item.get("keypoints", ())):
                 continue
             raw = np.asarray(item["keypoints"], dtype=np.float32)
             if raw.ndim == 1:
@@ -894,14 +946,6 @@ class CopyAndPaste(DualTransform):
             return None
 
         concatenated_keypoints = np.concatenate(all_kps, axis=0)
-        total_keypoints = concatenated_keypoints.shape[0]
-
-        for field in kp_label_fields:
-            if len(all_labels[field]) != total_keypoints:
-                raise ValueError(
-                    f"CopyAndPaste: keypoint label field '{field}' has {len(all_labels[field])} values "
-                    f"for {total_keypoints} concatenated keypoints.",
-                )
 
         donor_item: dict[str, Any] = {
             "image": target_image,
@@ -916,31 +960,85 @@ class CopyAndPaste(DualTransform):
     # conflating it with the silent-drop None return.
     _NO_FOOTPRINT: ClassVar[object] = object()
 
+    @staticmethod
+    def _accepts_donor(item: Any, instance_channels: set[int] | None) -> bool:
+        """False drops a malformed donor, or one whose multi-channel `mask` the `masks` targets cannot take.
+
+        Runs before any resize: OpenCV cannot resize the widest donor masks, and a skipped donor must not raise.
+        """
+        if not isinstance(item, dict) or "image" not in item:
+            return False
+        mask = item.get("mask")
+        channels = 1 if mask is None or mask.ndim == 2 else mask.shape[-1]
+        if channels == 1 or not instance_channels or instance_channels == {channels}:
+            return True
+        warnings.warn(
+            f"CopyAndPaste skipped a donor whose `mask` has {channels} channels, "
+            f"`masks` targets have {sorted(instance_channels)}.",
+            UserWarning,
+            stacklevel=5,
+        )
+        return False
+
+    @staticmethod
+    def _prepare_semantic_canvas(
+        scaled: dict[str, Any],
+        target_shape: tuple[int, int],
+        semantic_canvas_holder: list[np.ndarray | None],
+        mask_channels: set[int],
+    ) -> bool:
+        """Allocate or widen the semantic canvas for one donor; False skips a donor the mask targets cannot take."""
+        semantic_mask = scaled["semantic_mask"]
+        if semantic_mask is None or not mask_channels:  # only mask targets take donor class ids
+            return True
+        # Donor semantic masks may arrive as (H, W); the canvas always carries a channel axis.
+        if semantic_mask.ndim == 2:
+            scaled["semantic_mask"] = semantic_mask = semantic_mask[..., np.newaxis]
+        channels = semantic_mask.shape[-1]
+        if channels != 1 and mask_channels != {channels}:
+            warnings.warn(
+                f"CopyAndPaste skipped a donor whose `semantic_mask` has {channels} channels, "
+                f"mask targets have {sorted(mask_channels)}.",
+                UserWarning,
+                stacklevel=5,
+            )
+            return False
+        canvas = semantic_canvas_holder[0]
+        if canvas is None:
+            semantic_canvas_holder[0] = np.zeros((*target_shape, channels), semantic_mask.dtype)
+        elif channels > canvas.shape[-1]:
+            # One-channel donors stamped earlier apply to every channel of this one.
+            semantic_canvas_holder[0] = np.repeat(canvas, channels, axis=-1)
+        return True
+
     def _process_one_donor(
         self,
         item: dict[str, Any],
         target_shape: tuple[int, int],
         composite_image: np.ndarray,
         semantic_canvas_holder: list[np.ndarray | None],
+        mask_channels: set[int],
+        instance_channels: set[int] | None,
         bbox_processor: BboxProcessor | None,
         kp_processor: KeypointsProcessor | None,
         scale_jitter: float,
         sampling: SamplingContext,
-    ) -> tuple[dict[str, Any], np.ndarray] | object | None:
+    ) -> tuple[dict[str, Any], np.ndarray, np.ndarray | None] | object | None:
         """Run the per-donor pipeline (convert, crop, scale, place, stamp, back-convert) returning
         the stamped item + mask, `_NO_FOOTPRINT` sentinel, or None on drop.
 
-        Returns the stamped item + binary mask on success, the `_NO_FOOTPRINT` sentinel when the
-        donor has neither a usable mask nor a bbox (caller counts it for the UserWarning), or
-        `None` when the donor is silently dropped (invalid shape, below `min_paste_area`, etc.).
+        Returns the stamped item + binary footprint + carried instance mask values on success, the
+        `_NO_FOOTPRINT` sentinel when the donor has neither a usable mask nor a bbox (caller counts it for
+        the UserWarning), or `None` when the donor is dropped (incompatible channels, below `min_paste_area`, etc.).
         """
-        if not isinstance(item, dict) or "image" not in item:
+        if not self._accepts_donor(item, instance_channels):
             return None
 
         donor_image = item["image"]
         donor_shape = (donor_image.shape[0], donor_image.shape[1])
 
-        has_mask = item.get("mask") is not None and np.any(item["mask"] > 0)
+        footprint, instance_values = self._split_donor_mask(item, instance_channels)
+        has_mask = footprint is not None and footprint.any()
         has_bbox = "bbox" in item and bbox_processor is not None
         if not has_mask and not has_bbox:
             return self._NO_FOOTPRINT
@@ -948,25 +1046,27 @@ class CopyAndPaste(DualTransform):
         bbox_px = self._donor_bbox_to_pascal_px(item, bbox_processor, donor_shape) if has_bbox else None
         kp_alb = self._donor_keypoints_to_pixels(item, kp_processor)
 
-        bounds = self._resolve_crop_bounds(item, bbox_px, kp_alb, donor_shape)
+        bounds = self._resolve_crop_bounds(footprint, bbox_px, kp_alb, donor_shape)
         if bounds is None:
             return self._NO_FOOTPRINT
 
-        cropped = self._tight_crop(item, bounds, bbox_px, kp_alb)
+        cropped = self._tight_crop(item, footprint, instance_values, bounds, bbox_px, kp_alb)
         crop_h, crop_w = cropped["mask"].shape[:2]
         scale = self._fit_and_jitter_scale(crop_h, crop_w, target_shape, scale_jitter)
         scaled = self._resize_cropped(cropped, scale)
 
         h_s, w_s = scaled["shape"]
-        if h_s * w_s < self.min_paste_area:
+        if h_s * w_s < self.min_paste_area or not self._prepare_semantic_canvas(
+            scaled,
+            target_shape,
+            semantic_canvas_holder,
+            mask_channels,
+        ):
             return None
 
         y0, x0 = self._sample_placement(h_s, w_s, target_shape, sampling)
 
-        if scaled["semantic_mask"] is not None and semantic_canvas_holder[0] is None:
-            semantic_canvas_holder[0] = np.zeros(target_shape, dtype=scaled["semantic_mask"].dtype)
-
-        stamped_mask, bbox_target_px, kp_target_alb = self._stamp(
+        stamped_mask, instance_mask, bbox_target_px, kp_target_alb = self._stamp(
             scaled,
             y0,
             x0,
@@ -976,6 +1076,9 @@ class CopyAndPaste(DualTransform):
         )
         if not np.any(stamped_mask > 0):
             return None
+        # An empty instance binding has no channel count yet: the first pasted multi-channel donor sets it.
+        if instance_mask is not None:
+            cast("set[int]", instance_channels).add(instance_mask.shape[-1])
 
         stamped_item = self._build_stamped_item(
             item,
@@ -985,7 +1088,8 @@ class CopyAndPaste(DualTransform):
             bbox_processor,
             kp_processor,
         )
-        return stamped_item, stamped_mask
+        stamped_item["window"] = slice(y0, y0 + h_s), slice(x0, x0 + w_s)
+        return stamped_item, stamped_mask, instance_mask
 
     def _build_stamped_item(
         self,
@@ -1016,13 +1120,18 @@ class CopyAndPaste(DualTransform):
         target_shape: tuple[int, int],
         scale_jitter: float,
         sampling: SamplingContext,
-    ) -> tuple[list[dict[str, Any]], list[np.ndarray], np.ndarray, np.ndarray | None] | None:
+    ) -> (
+        tuple[
+            list[dict[str, Any]], list[np.ndarray], list[np.ndarray | None], list[bool], np.ndarray, np.ndarray | None
+        ]
+        | None
+    ):
         """Iterate donors through `_process_one_donor` to collect stamped items and masks, and
         emit the no-footprint UserWarning if any donors lacked both mask and bbox.
 
-        Returns `(stamped_items, pasted_masks_list, composite_image, semantic_canvas)` or
-        `None` when no usable donor produced a stamp. `semantic_canvas` is None when no donor
-        provided a `semantic_mask`.
+        Returns `(stamped_items, footprints, instance_values, labelled, composite_image, semantic_canvas)` or
+        `None` when no usable donor produced a stamp. `labelled` marks the donors with a `semantic_mask`;
+        `semantic_canvas` is None when no donor provided one.
         """
         metadata = data.get(self.metadata_key)
         if not isinstance(metadata, list) or not metadata:
@@ -1035,16 +1144,35 @@ class CopyAndPaste(DualTransform):
         # Wrapped in a 1-element list so `_process_one_donor` can lazily allocate it on first use
         # without forcing a separate plumbing path.
         semantic_canvas_holder: list[np.ndarray | None] = [None]
+        aliases = self._target_aliases()
+        mask_channels = {
+            1 if value.ndim == 2 else value.shape[-1]
+            for name, value in data.items()
+            if value is not None and aliases.get(name, name) == "mask"
+        }
+        instance_stacks = [
+            value for name, value in data.items() if value is not None and aliases.get(name, name) == "masks"
+        ]
+        # None without a `masks` target. The zero-size placeholder of an empty instance binding constrains nothing.
+        instance_channels = (
+            {1 if value.ndim == 3 else value.shape[-1] for value in instance_stacks if value.shape[1:3] != (0, 0)}
+            if instance_stacks
+            else None
+        )
         stamped_items: list[dict[str, Any]] = []
-        pasted_masks_list: list[np.ndarray] = []
+        footprints: list[np.ndarray] = []
+        instance_values: list[np.ndarray | None] = []
+        labelled: list[bool] = []
         dropped_no_footprint = 0
 
-        for item in metadata:
+        for item in self._skip_unlabelled_donors(metadata, data, bbox_processor, kp_processor):
             outcome = self._process_one_donor(
                 item,
                 target_shape,
                 composite_image,
                 semantic_canvas_holder,
+                mask_channels,
+                instance_channels,
                 bbox_processor,
                 kp_processor,
                 scale_jitter,
@@ -1055,9 +1183,14 @@ class CopyAndPaste(DualTransform):
             if outcome is self._NO_FOOTPRINT:
                 dropped_no_footprint += 1
                 continue
-            stamped_item, stamped_mask = cast("tuple[dict[str, Any], np.ndarray]", outcome)
+            stamped_item, stamped_mask, instance_mask = cast(
+                "tuple[dict[str, Any], np.ndarray, np.ndarray | None]",
+                outcome,
+            )
             stamped_items.append(stamped_item)
-            pasted_masks_list.append(stamped_mask)
+            footprints.append(stamped_mask)
+            instance_values.append(instance_mask)
+            labelled.append(item.get("semantic_mask") is not None)
 
         if dropped_no_footprint > 0:
             warnings.warn(
@@ -1070,7 +1203,51 @@ class CopyAndPaste(DualTransform):
 
         if not stamped_items:
             return None
-        return stamped_items, pasted_masks_list, composite_image, semantic_canvas_holder[0]
+        return stamped_items, footprints, instance_values, labelled, composite_image, semantic_canvas_holder[0]
+
+    @staticmethod
+    def _stack_instance_masks(footprints: np.ndarray, instance_values: list[np.ndarray | None]) -> np.ndarray:
+        """Stack pasted instances as (K, H, W, C). Without carried values C is 1 and the array views `footprints`."""
+        channels = next((values.shape[-1] for values in instance_values if values is not None), None)
+        if channels is None:
+            return footprints[..., np.newaxis]
+        shape = (*footprints.shape[1:], channels)
+        return np.stack(
+            [
+                np.broadcast_to(footprint[..., np.newaxis], shape) if values is None else values
+                for footprint, values in zip(footprints, instance_values, strict=True)
+            ],
+        )
+
+    def _occlude_earlier_donors(
+        self,
+        items: list[dict[str, Any]],
+        footprints: np.ndarray,
+        instance_values: list[np.ndarray | None],
+    ) -> tuple[list[dict[str, Any]], np.ndarray, list[np.ndarray | None]]:
+        """Treat each donor like an existing instance under the donors pasted after it: cut its mask, refit its box to
+        what stays visible, and drop it with its labels and keypoints below `min_visibility_after_paste`.
+        """
+        bbox_processor = cast("BboxProcessor | None", self.get_processor("bboxes"))
+        windows = [item["window"] for item in items]
+        kept, hidden_by_index = fmixing.compute_hidden_by_later_donors(
+            footprints,
+            windows,
+            self.min_visibility_after_paste,
+        )
+        for index, (hidden, visible) in hidden_by_index.items():
+            footprint, item, window = footprints[index], items[index], windows[index]
+            if visible:
+                item.pop("bbox", None)  # `_prepare_pasted_bboxes` derives it from the cut footprint
+            elif "bbox" not in item and bbox_processor is not None:
+                item["bbox"] = self._derive_bbox_from_mask(footprint, bbox_processor)  # nothing visible: keep the box
+            inside = footprint[window]
+            cv2.bitwise_xor(inside, hidden, dst=inside)  # numpy's `^=` is 10x slower on uint8
+            if (values := instance_values[index]) is not None:
+                values[window][hidden > 0] = 0
+        if len(kept) == len(items):
+            return items, footprints, instance_values
+        return [items[index] for index in kept], footprints[kept], [instance_values[index] for index in kept]
 
     def sample_parameters(
         self,
@@ -1092,23 +1269,44 @@ class CopyAndPaste(DualTransform):
         if gathered is None:
             return SampledParams(params=self._no_op_params())
 
-        valid_items, pasted_masks_list, composite_image, donor_mask = gathered
-        pasted_masks = np.stack(pasted_masks_list, axis=0)
-        paste_union_mask = np.any(pasted_masks > 0, axis=0)
+        valid_items, footprints, instance_values, labelled, composite_image, donor_mask = gathered
+        pasted_footprints = np.stack(footprints, axis=0)
+        # Stamped footprints hold 0 and 1, so their maximum is the union.
+        paste_union_mask = pasted_footprints.max(axis=0).view(bool)
+        # The semantic canvas holds labels only where a labelled donor was stamped.
+        semantic_region = paste_union_mask if all(labelled) else pasted_footprints[labelled].any(axis=0)
 
-        alpha = fmixing.create_copy_paste_alpha(pasted_masks, self.blend_mode, blend_sigma)
+        alpha = fmixing.create_copy_paste_alpha(paste_union_mask[np.newaxis], self.blend_mode, blend_sigma)
 
-        surviving_indices, paste_primary_instance_count = self._compute_surviving_indices(data, paste_union_mask)
+        masks_3d = self._instance_masks_to_3d(data.get("masks"))
+        surviving_indices, paste_primary_instance_count, occluded_ids = self._compute_surviving_indices(
+            masks_3d,
+            paste_union_mask,
+        )
+        occluded_bboxes = np.empty((0, 4), dtype=np.float32)
+        if "bboxes" in data and occluded_ids.size:
+            occluded_bboxes = fmixing.compute_visible_bboxes(
+                cast("np.ndarray", masks_3d),
+                paste_union_mask,
+                occluded_ids,
+            )
 
         paste_surviving_ids_ordered, next_paste_instance_id = self._resolve_paste_surviving_ids(
             data,
+            masks_3d,
             surviving_indices,
             paste_primary_instance_count,
+        )
+        # The union, alpha and semantic canvas above keep every stamped pixel; only annotations change here.
+        valid_items, pasted_footprints, instance_values = self._occlude_earlier_donors(
+            valid_items,
+            pasted_footprints,
+            instance_values,
         )
         paste_instance_ids = [next_paste_instance_id + k for k in range(len(valid_items))]
 
         pasted_bboxes = (
-            self._prepare_pasted_bboxes(valid_items, pasted_masks, composite_image, paste_instance_ids)
+            self._prepare_pasted_bboxes(valid_items, pasted_footprints, composite_image, paste_instance_ids)
             if "bboxes" in data
             else None
         )
@@ -1133,13 +1331,17 @@ class CopyAndPaste(DualTransform):
             params={
                 "paste_donor_image": composite_image,
                 "paste_alpha": alpha,
-                "paste_instance_masks": pasted_masks,
+                "paste_instance_masks": self._stack_instance_masks(pasted_footprints, instance_values),
+                "paste_region": paste_union_mask,
                 "paste_surviving_indices": surviving_indices,
                 "paste_surviving_ids_ordered": paste_surviving_ids_ordered,
                 "paste_primary_instance_count": paste_primary_instance_count,
+                "paste_occluded_ids": occluded_ids,
+                "paste_occluded_bboxes": occluded_bboxes,
                 "paste_bboxes": pasted_bboxes,
                 "paste_keypoints": pasted_keypoints,
                 "paste_donor_mask": donor_mask,
+                "paste_semantic_region": semantic_region,
                 "paste_instance_ids": paste_instance_ids,
             }
         )
@@ -1150,12 +1352,16 @@ class CopyAndPaste(DualTransform):
             "paste_donor_image": None,
             "paste_alpha": None,
             "paste_instance_masks": None,
+            "paste_region": None,
             "paste_surviving_indices": None,
             "paste_surviving_ids_ordered": None,
             "paste_primary_instance_count": None,
+            "paste_occluded_ids": None,
+            "paste_occluded_bboxes": None,
             "paste_bboxes": None,
             "paste_keypoints": None,
             "paste_donor_mask": None,
+            "paste_semantic_region": None,
             "paste_instance_ids": None,
         }
 
@@ -1173,44 +1379,35 @@ class CopyAndPaste(DualTransform):
     def apply_to_mask(
         self,
         mask: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
-        paste_alpha: np.ndarray | None,
         paste_donor_mask: np.ndarray | None,
-        paste_instance_masks: np.ndarray | None,
+        paste_semantic_region: np.ndarray | None,
         **params: Any,
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        if paste_alpha is None:
+        if paste_semantic_region is None or paste_donor_mask is None:
             return mask
-        if paste_donor_mask is not None:
-            result = mask.copy()
-            if paste_instance_masks is not None:
-                paste_region = np.any(paste_instance_masks > 0, axis=0)
-            else:
-                paste_region = paste_alpha > 0
-            donor = paste_donor_mask
-            if result.ndim > donor.ndim:
-                donor = donor[..., np.newaxis]
-            if result.ndim > paste_region.ndim:
-                paste_region = paste_region[..., np.newaxis]
-            result[paste_region] = donor[paste_region]
-            return result
-        return mask
+        result = mask.copy()
+        # A direct transform call may pass an (H, W) mask.
+        donor = paste_donor_mask if result.ndim == 3 else paste_donor_mask[..., 0]
+        result[paste_semantic_region] = donor[paste_semantic_region]
+        return result
 
     @staticmethod
     def _normalize_existing_masks(
         masks: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
         paste_instance_masks: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Normalize existing masks and the pasted instance-masks scratch array to the canonical
-        `(N, H, W, C)` 4-D shape that the rest of the paste path assumes.
+        """Normalize existing masks to the canonical `(N, H, W, C)` 4-D shape that the rest of the paste
+        path assumes and match the pasted `(K, H, W, 1 or C)` instances to it.
 
         Existing masks under instance binding arrive 4-D from `Compose._add_grayscale_channels`;
-        direct callers may provide a 3-D stacked array. The pasted scratch array is built internally
-        as `(N, H, W)` and always grows a trailing singleton here so downstream concatenation and
-        `_zero_out_paste_region` can stay branchless.
+        direct callers may provide a 3-D stacked array. Multi-channel stacks, empty ones included, take
+        the pasted instances in every channel.
         """
         if masks.ndim == 3:
             masks = masks[..., np.newaxis]
-        pasted = paste_instance_masks[..., np.newaxis]
+        pasted = paste_instance_masks
+        if masks.shape[-1] > 1:
+            pasted = np.broadcast_to(pasted, (*pasted.shape[:3], masks.shape[-1])).astype(masks.dtype)
         return masks, pasted
 
     @staticmethod
@@ -1226,43 +1423,68 @@ class CopyAndPaste(DualTransform):
         """
         if paste_surviving_ids_ordered is not None:
             if len(paste_surviving_ids_ordered) > 0:
-                return masks[paste_surviving_ids_ordered].copy()
+                return masks[paste_surviving_ids_ordered]
             return np.empty((0, *masks.shape[1:]), dtype=masks.dtype)
         if paste_surviving_indices is not None:
-            return masks[paste_surviving_indices].copy()
+            return masks[paste_surviving_indices]
         return masks.copy()
 
     @staticmethod
     def _zero_out_paste_region(surviving: np.ndarray, paste_region: np.ndarray) -> None:
-        region = paste_region[np.newaxis, :, :, np.newaxis]
-        np.putmask(surviving, np.broadcast_to(region, surviving.shape), 0)
+        keep = ~paste_region[..., np.newaxis]
+        if (channels := surviving.shape[-1]) > 1:
+            # A full (H, W, C) factor multiplies several times faster than broadcasting over a short channel axis.
+            keep = np.repeat(keep, channels, axis=-1)
+        surviving *= keep
 
     def apply_to_masks(
         self,
         masks: StackedMasks4D,
-        paste_alpha: np.ndarray | None,
         paste_instance_masks: np.ndarray | None,
+        paste_region: np.ndarray | None,
         paste_surviving_indices: np.ndarray | None,
         paste_surviving_ids_ordered: list[int] | None,
         **params: Any,
     ) -> StackedMasks4D:
-        if paste_alpha is None or paste_instance_masks is None:
+        if paste_instance_masks is None or paste_region is None:
             return masks
 
         existing, pasted = self._normalize_existing_masks(masks, paste_instance_masks)
-        if existing.size == 0:
-            return StackedMasks4D(pasted)
 
         # ID-driven path (instance binding active): index masks by surviving _bbox_instance_id values
         # so the output stays row-aligned with `apply_to_bboxes`. Without this, upstream bbox-only
         # filtering (e.g. Crop with min_area) leaves position != ID and mask rows attach to wrong ids.
-        surviving = self._select_surviving_masks(existing, paste_surviving_ids_ordered, paste_surviving_indices)
+        surviving = (
+            existing
+            if existing.size == 0
+            else self._select_surviving_masks(existing, paste_surviving_ids_ordered, paste_surviving_indices)
+        )
         if surviving.size == 0:
+            # The zero-size placeholder of an empty instance binding has no dtype of its own.
+            if existing.shape[1:3] != (0, 0):
+                pasted = pasted.astype(existing.dtype, copy=False)
             return StackedMasks4D(pasted)
 
-        paste_region = np.any(paste_instance_masks > 0, axis=0)
         self._zero_out_paste_region(surviving, paste_region)
-        return StackedMasks4D(np.concatenate([surviving, pasted], axis=0))
+        # The pasted footprints are uint8 and must not promote bool or int8 stacks.
+        return StackedMasks4D(np.concatenate([surviving, pasted], dtype=existing.dtype, casting="unsafe"))
+
+    def add_targets(self, additional_targets: dict[str, str]) -> None:
+        """Register aliases as the base class does, but leave boxes of a `bboxes` alias unfitted to `masks`.
+
+        Args:
+            additional_targets (dict[str, str]): New target names mapped to existing ones.
+
+        """
+        super().add_targets(additional_targets)
+        # `masks` describe the instances of `bboxes` only, so occlusion refits no other box target.
+        for alias, target in additional_targets.items():
+            if target == "bboxes" and alias != target:
+                self._key2func[alias] = self._apply_to_bbox_alias
+
+    def _apply_to_bbox_alias(self, bboxes: np.ndarray, **params: Any) -> np.ndarray:
+        params["paste_occluded_ids"] = np.empty(0, dtype=np.int64)
+        return self.apply_to_bboxes(bboxes, **params)
 
     def apply_to_bboxes(
         self,
@@ -1271,6 +1493,9 @@ class CopyAndPaste(DualTransform):
         paste_surviving_ids_ordered: list[int] | None,
         paste_bboxes: np.ndarray | None,
         paste_alpha: np.ndarray | None,
+        paste_occluded_ids: np.ndarray,
+        paste_occluded_bboxes: np.ndarray,
+        paste_primary_instance_count: int | None,
         **params: Any,
     ) -> np.ndarray:
         if paste_alpha is None:
@@ -1283,6 +1508,9 @@ class CopyAndPaste(DualTransform):
             paste_surviving_ids_ordered,
             paste_bboxes,
             bbox_processor.params.label_fields or [],
+            paste_occluded_ids,
+            paste_occluded_bboxes,
+            paste_primary_instance_count,
         )
 
     def apply_to_keypoints(

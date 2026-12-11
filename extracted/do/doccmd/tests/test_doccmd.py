@@ -1,6 +1,5 @@
 """Tests for `doccmd`."""
 
-import os
 import re
 import stat
 import subprocess
@@ -10,24 +9,19 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-import pytest
+import karva
 from ansi.colour import fg
 from ansi.colour.base import Graphic
 from ansi.colour.fx import reset
 from click.testing import CliRunner
-from pytest_regressions.file_regression import FileRegressionFixture
 
-from doccmd import main
+from doccmd import WorkerDetection, main
 
 PARALLELISM_EXIT_CODE = 2  # CLI exit when parallel writes are disallowed
 
 
-def test_help(file_regression: FileRegressionFixture) -> None:
-    """Expected help text is shown.
-
-    This help text is defined in files.
-    To update these files, run ``pytest`` with the ``--regen-all`` flag.
-    """
+def test_help() -> None:
+    """Expected help text is shown."""
     runner = CliRunner()
     arguments = ["--help"]
     result = runner.invoke(
@@ -37,10 +31,10 @@ def test_help(file_regression: FileRegressionFixture) -> None:
         color=True,
     )
     assert result.exit_code == 0, (result.stdout, result.stderr)
-    file_regression.check(contents=result.output)
+    karva.assert_snapshot(value=result.output)
 
 
-def test_run_command(tmp_path: Path) -> None:
+def test_run_command(*, tmp_path: Path) -> None:
     """
     It is possible to run a command against a code block in a
     document.
@@ -85,7 +79,7 @@ def test_run_command(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_double_language(tmp_path: Path) -> None:
+def test_double_language(*, tmp_path: Path) -> None:
     """Giving the same language twice does not run the command twice."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -149,7 +143,7 @@ def test_file_does_not_exist() -> None:
     assert "Path 'non_existent_file.rst' does not exist" in result.stderr
 
 
-def test_not_utf_8_file_given(tmp_path: Path) -> None:
+def test_not_utf_8_file_given(*, tmp_path: Path) -> None:
     """No error is given if a file is passed in which is not UTF-8."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -181,10 +175,10 @@ def test_not_utf_8_file_given(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-@pytest.mark.parametrize(
-    argnames=("fail_on_parse_error_options", "expected_exit_code"),
-    argvalues=[
-        ([], 0),
+@karva.tags.parametrize(
+    arg_names=("fail_on_parse_error_options", "expected_exit_code"),
+    arg_values=[
+        (list[str](), 0),
         (["--fail-on-parse-error"], 1),
     ],
 )
@@ -220,7 +214,7 @@ def test_unknown_encoding(
     assert result.stderr == expected_stderr
 
 
-def test_utf_16_file_given(tmp_path: Path) -> None:
+def test_utf_16_file_given(*, tmp_path: Path) -> None:
     """A UTF-16 document is processed and its newline is preserved.
 
     Newlines are detected on the decoded text rather than the raw
@@ -256,7 +250,7 @@ def test_utf_16_file_given(tmp_path: Path) -> None:
     assert result.stdout_bytes.decode(encoding="utf-16") == "block_1\r\n"
 
 
-def test_multiple_code_blocks(tmp_path: Path) -> None:
+def test_multiple_code_blocks(*, tmp_path: Path) -> None:
     """
     It is possible to run a command against multiple code blocks in a
     document.
@@ -313,7 +307,7 @@ def test_multiple_code_blocks(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_language_filters(tmp_path: Path) -> None:
+def test_language_filters(*, tmp_path: Path) -> None:
     """Languages not specified are not run."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -358,7 +352,7 @@ def test_language_filters(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_run_command_no_pad_file(tmp_path: Path) -> None:
+def test_run_command_no_pad_file(*, tmp_path: Path) -> None:
     """It is possible to not pad the file."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -397,7 +391,7 @@ def test_run_command_no_pad_file(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_multiple_files(tmp_path: Path) -> None:
+def test_multiple_files(*, tmp_path: Path) -> None:
     """It is possible to run a command against multiple files."""
     runner = CliRunner()
     rst_file1 = tmp_path / "example1.rst"
@@ -448,7 +442,7 @@ def test_multiple_files(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_multiple_files_multiple_types(tmp_path: Path) -> None:
+def test_multiple_files_multiple_types(*, tmp_path: Path) -> None:
     """
     It is possible to run a command against multiple files of multiple
     types
@@ -520,11 +514,11 @@ def test_multiple_files_multiple_types(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("write_to_file_options", "expected_content"),
-    argvalues=[
+@karva.tags.parametrize(
+    arg_names=("write_to_file_options", "expected_content"),
+    arg_values=[
         (
-            [],
+            list[str](),
             textwrap.dedent(
                 text="""\
                 .. code-block:: python
@@ -596,7 +590,7 @@ def test_modify_file(
     assert rst_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_modify_file_pycon_code_block(tmp_path: Path) -> None:
+def test_modify_file_pycon_code_block(*, tmp_path: Path) -> None:
     """Pycon code blocks can be formatted and written back."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -653,7 +647,7 @@ def test_modify_file_pycon_code_block(tmp_path: Path) -> None:
     assert rst_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_custom_pycon_language(tmp_path: Path) -> None:
+def test_custom_pycon_language(*, tmp_path: Path) -> None:
     """The --pycon-language option allows using pycon stripping for non-
     default language names.
     """
@@ -714,7 +708,7 @@ def test_custom_pycon_language(tmp_path: Path) -> None:
     assert rst_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_detect_pycon_language_pycon_block(tmp_path: Path) -> None:
+def test_detect_pycon_language_pycon_block(*, tmp_path: Path) -> None:
     """With --detect-pycon-language, a python block that looks like pycon
     gets pycon stripping applied.
     """
@@ -775,7 +769,7 @@ def test_detect_pycon_language_pycon_block(tmp_path: Path) -> None:
     assert rst_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_detect_pycon_language_non_pycon_block(tmp_path: Path) -> None:
+def test_detect_pycon_language_non_pycon_block(*, tmp_path: Path) -> None:
     """With --detect-pycon-language, a python block without pycon prompts
     is processed as a regular code block (no stripping).
     """
@@ -832,7 +826,7 @@ def test_detect_pycon_language_non_pycon_block(tmp_path: Path) -> None:
     assert rst_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_detect_pycon_language_default_python(tmp_path: Path) -> None:
+def test_detect_pycon_language_default_python(*, tmp_path: Path) -> None:
     """The default --detect-pycon-language=python detects pycon in python
     blocks without needing an explicit flag.
     """
@@ -862,7 +856,7 @@ def test_detect_pycon_language_default_python(tmp_path: Path) -> None:
     assert result.exit_code == 0, (result.stdout, result.stderr)
 
 
-def test_detect_pycon_language_disabled(tmp_path: Path) -> None:
+def test_detect_pycon_language_disabled(*, tmp_path: Path) -> None:
     """With --detect-pycon-language=., detection is disabled and pycon
     blocks are passed to the command as-is.
     """
@@ -914,7 +908,7 @@ def test_detect_pycon_language_disabled(tmp_path: Path) -> None:
     assert result.exit_code != 0, (result.stdout, result.stderr)
 
 
-def test_exit_code(tmp_path: Path) -> None:
+def test_exit_code(*, tmp_path: Path) -> None:
     """The exit code of the first failure is propagated."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -946,9 +940,9 @@ def test_exit_code(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("language", "expected_extension"),
-    argvalues=[
+@karva.tags.parametrize(
+    arg_names=("language", "expected_extension"),
+    arg_values=[
         ("python", ".py"),
         ("javascript", ".js"),
     ],
@@ -993,7 +987,7 @@ def test_file_extension(
     assert output_path.suffix == expected_extension
 
 
-def test_given_temporary_file_extension(tmp_path: Path) -> None:
+def test_given_temporary_file_extension(*, tmp_path: Path) -> None:
     """
     It is possible to specify the file extension for created temporary
     files.
@@ -1031,6 +1025,7 @@ def test_given_temporary_file_extension(tmp_path: Path) -> None:
 
 
 def test_given_temporary_file_extension_no_leading_period(
+    *,
     tmp_path: Path,
 ) -> None:
     """
@@ -1077,7 +1072,48 @@ def test_given_temporary_file_extension_no_leading_period(
     assert result.stderr == expected_stderr
 
 
-def test_given_prefix(tmp_path: Path) -> None:
+def test_temporary_root(*, tmp_path: Path) -> None:
+    """Run the example from the requested temporary root and clean up."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    rst_file = checkout / "example.rst"
+    temporary_root = tmp_path / "scratch"
+    temporary_root.mkdir()
+    _ = rst_file.write_text(
+        data=textwrap.dedent(
+            text="""\
+            .. code-block:: python
+
+                from pathlib import Path
+
+                print(Path(__file__).resolve())
+                print(Path.cwd().resolve())
+            """,
+        ),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        cli=main,
+        args=[
+            "--language",
+            "python",
+            "--temporary-root",
+            str(object=temporary_root),
+            "--command",
+            f'"{Path(sys.executable).as_posix()}"',
+            str(object=rst_file),
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    file_name, working_directory = result.stdout.splitlines()
+    assert Path(file_name).parent.parent == temporary_root.resolve()
+    assert Path(working_directory) == Path.cwd().resolve()
+    assert next(temporary_root.iterdir(), None) is None
+
+
+def test_given_prefix(*, tmp_path: Path) -> None:
     """It is possible to specify a prefix for the temporary file."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -1111,9 +1147,9 @@ def test_given_prefix(tmp_path: Path) -> None:
     assert output_path.name.startswith("myprefix_")
 
 
-@pytest.mark.parametrize(
-    argnames="prefix",
-    argvalues=["../escape", "sub/directory", "sub\\directory", "C:escape"],
+@karva.tags.parametrize(
+    arg_names="prefix",
+    arg_values=["../escape", "sub/directory", "sub\\directory", "C:escape"],
 )
 def test_prefix_cannot_escape_temporary_directory(
     *,
@@ -1147,15 +1183,15 @@ def test_prefix_cannot_escape_temporary_directory(
     ) in result.output
 
 
-@pytest.mark.parametrize(
-    argnames=("template", "expected_pattern"),
-    argvalues=[
-        pytest.param(
+@karva.tags.parametrize(
+    arg_names=("template", "expected_pattern"),
+    arg_values=[
+        karva.param(
             "{prefix}_{unique}{suffix}",
             r"^doccmd_[a-f0-9]{4}\.py$",
             id="minimal-template",
         ),
-        pytest.param(
+        karva.param(
             "test_{prefix}_{source}_line{line}_{unique}{suffix}",
             r"^test_doccmd_example_rst_line1_[a-f0-9]{4}\.py$",
             id="all-placeholders",
@@ -1203,7 +1239,7 @@ def test_custom_template(
     )
 
 
-def test_invalid_template_placeholder(tmp_path: Path) -> None:
+def test_invalid_template_placeholder(*, tmp_path: Path) -> None:
     """An error is raised for invalid placeholders in the template."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -1241,7 +1277,7 @@ def test_invalid_template_placeholder(tmp_path: Path) -> None:
     assert result.output == expected_output
 
 
-def test_empty_exclude_pattern(tmp_path: Path) -> None:
+def test_empty_exclude_pattern(*, tmp_path: Path) -> None:
     """An error is raised for an empty ``--exclude`` pattern."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -1278,11 +1314,11 @@ def test_empty_exclude_pattern(tmp_path: Path) -> None:
     assert result.output == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames=("command", "expected_message"),
-    argvalues=[
-        pytest.param("", "The command cannot be empty.", id="empty"),
-        pytest.param(
+@karva.tags.parametrize(
+    arg_names=("command", "expected_message"),
+    arg_values=[
+        karva.param("", "The command cannot be empty.", id="empty"),
+        karva.param(
             "'",
             "Malformed command: No closing quotation",
             id="malformed-quoting",
@@ -1331,12 +1367,12 @@ def test_invalid_command(
     assert result.output == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames="template",
-    argvalues=[
-        pytest.param("{prefix}_{unique}", id="missing-suffix"),
-        pytest.param("{prefix}_{{suffix}}", id="escaped-suffix"),
-        pytest.param("{prefix}_{unique}.txt", id="literal-extension"),
+@karva.tags.parametrize(
+    arg_names="template",
+    arg_values=[
+        karva.param("{prefix}_{unique}", id="missing-suffix"),
+        karva.param("{prefix}_{{suffix}}", id="escaped-suffix"),
+        karva.param("{prefix}_{unique}.txt", id="literal-extension"),
     ],
 )
 def test_template_requires_suffix_placeholder(
@@ -1381,12 +1417,12 @@ def test_template_requires_suffix_placeholder(
     assert result.output == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames="template",
-    argvalues=[
-        pytest.param("{prefix}_{suffix", id="unclosed-brace"),
-        pytest.param("{prefix.foo}{suffix}", id="attribute-access"),
-        pytest.param("{line[0]}{suffix}", id="item-access"),
+@karva.tags.parametrize(
+    arg_names="template",
+    arg_values=[
+        karva.param("{prefix}_{suffix", id="unclosed-brace"),
+        karva.param("{prefix.foo}{suffix}", id="attribute-access"),
+        karva.param("{line[0]}{suffix}", id="item-access"),
     ],
 )
 def test_template_malformed_raises_error(
@@ -1431,12 +1467,12 @@ def test_template_malformed_raises_error(
     assert result.output.startswith(expected_prefix)
 
 
-@pytest.mark.parametrize(
-    argnames="template",
-    argvalues=[
-        pytest.param("../victim{suffix}", id="parent-escape"),
-        pytest.param("sub/dir{suffix}", id="path-separator"),
-        pytest.param("/tmp/evil{suffix}", id="absolute-path"),  # noqa: S108
+@karva.tags.parametrize(
+    arg_names="template",
+    arg_values=[
+        karva.param("../victim{suffix}", id="parent-escape"),
+        karva.param("sub/dir{suffix}", id="path-separator"),
+        karva.param("/tmp/evil{suffix}", id="absolute-path"),  # noqa: S108
     ],
 )
 def test_template_escaping_directory_rejected(
@@ -1484,7 +1520,7 @@ def test_template_escaping_directory_rejected(
     assert result.output == expected_output
 
 
-def test_template_within_directory_accepted(tmp_path: Path) -> None:
+def test_template_within_directory_accepted(*, tmp_path: Path) -> None:
     """A normal template that stays within the temporary directory is
     accepted and works.
     """
@@ -1517,7 +1553,7 @@ def test_template_within_directory_accepted(tmp_path: Path) -> None:
     assert result.exit_code == 0, (result.stdout, result.stderr)
 
 
-def test_template_escape_does_not_delete_sibling(tmp_path: Path) -> None:
+def test_template_escape_does_not_delete_sibling(*, tmp_path: Path) -> None:
     """A template that escapes the isolation directory is rejected and
     leaves unrelated sibling files untouched.
     """
@@ -1555,7 +1591,7 @@ def test_template_escape_does_not_delete_sibling(tmp_path: Path) -> None:
     assert victim_file.read_text(encoding="utf-8") == sentinel
 
 
-def test_temporary_file_includes_source_name(tmp_path: Path) -> None:
+def test_temporary_file_includes_source_name(*, tmp_path: Path) -> None:
     """The temporary file name includes the sanitized source file name."""
     runner = CliRunner()
     # Use a filename with characters that get sanitized (dots and dashes)
@@ -1591,7 +1627,7 @@ def test_temporary_file_includes_source_name(tmp_path: Path) -> None:
     assert "_l1__" in output_path.name
 
 
-def test_temporary_file_name_is_valid_module_name(tmp_path: Path) -> None:
+def test_temporary_file_name_is_valid_module_name(*, tmp_path: Path) -> None:
     """
     The temporary file name is a valid Python module name even when the
     source file name is not (for example a leading digit and a space).
@@ -1628,7 +1664,7 @@ def test_temporary_file_name_is_valid_module_name(tmp_path: Path) -> None:
     assert not stem[0].isdigit(), stem
 
 
-def test_file_extension_unknown_language(tmp_path: Path) -> None:
+def test_file_extension_unknown_language(*, tmp_path: Path) -> None:
     """
     The file extension of the temporary file is `.txt` for any unknown
     language.
@@ -1663,7 +1699,7 @@ def test_file_extension_unknown_language(tmp_path: Path) -> None:
     assert output_path.suffix == ".txt"
 
 
-def test_file_given_multiple_times(tmp_path: Path) -> None:
+def test_file_given_multiple_times(*, tmp_path: Path) -> None:
     """Files given multiple times are de-duplicated."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -1715,9 +1751,9 @@ def test_file_given_multiple_times(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames="worker_flag",
-    argvalues=["--example-workers", "--document-workers"],
+@karva.tags.parametrize(
+    arg_names="worker_flag",
+    arg_values=["--example-workers", "--document-workers"],
 )
 def test_workers_requires_no_write_to_file(
     *,
@@ -1752,9 +1788,9 @@ def test_workers_requires_no_write_to_file(
     assert "--no-write-to-file" in result.stderr
 
 
-@pytest.mark.parametrize(
-    argnames="worker_flag",
-    argvalues=["--example-workers", "--document-workers"],
+@karva.tags.parametrize(
+    arg_names="worker_flag",
+    arg_values=["--example-workers", "--document-workers"],
 )
 def test_workers_runs_commands(
     *,
@@ -1799,14 +1835,13 @@ def test_workers_runs_commands(
     assert "From the second block" in result.stdout
 
 
-@pytest.mark.parametrize(
-    argnames="worker_flag",
-    argvalues=["--example-workers", "--document-workers"],
+@karva.tags.parametrize(
+    arg_names="worker_flag",
+    arg_values=["--example-workers", "--document-workers"],
 )
 def test_workers_zero_requires_no_write_when_auto_parallel(
     *,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     worker_flag: str,
 ) -> None:
     """
@@ -1823,8 +1858,8 @@ def test_workers_zero_requires_no_write_when_auto_parallel(
         """,
     )
     _ = rst_file.write_text(data=content, encoding="utf-8")
-    monkeypatch.setattr(target=os, name="cpu_count", value=lambda: 4)
     result = runner.invoke(
+        obj=WorkerDetection(cpu_count=lambda: 4),
         cli=main,
         args=[
             "--language",
@@ -1841,14 +1876,13 @@ def test_workers_zero_requires_no_write_when_auto_parallel(
     assert "--no-write-to-file" in result.stderr
 
 
-@pytest.mark.parametrize(
-    argnames="worker_flag",
-    argvalues=["--example-workers", "--document-workers"],
+@karva.tags.parametrize(
+    arg_names="worker_flag",
+    arg_values=["--example-workers", "--document-workers"],
 )
 def test_workers_zero_allows_running_when_cpu_is_single(
     *,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     worker_flag: str,
 ) -> None:
     """
@@ -1865,8 +1899,8 @@ def test_workers_zero_allows_running_when_cpu_is_single(
         """,
     )
     _ = rst_file.write_text(data=content, encoding="utf-8")
-    monkeypatch.setattr(target=os, name="cpu_count", value=lambda: 1)
     result = runner.invoke(
+        obj=WorkerDetection(cpu_count=lambda: 1),
         cli=main,
         args=[
             "--language",
@@ -1886,7 +1920,6 @@ def test_workers_zero_allows_running_when_cpu_is_single(
 def test_cpu_count_returns_none(
     *,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When os.cpu_count() returns None, workers default to 1."""
     runner = CliRunner()
@@ -1899,8 +1932,8 @@ def test_cpu_count_returns_none(
         """,
     )
     _ = rst_file.write_text(data=content, encoding="utf-8")
-    monkeypatch.setattr(target=os, name="cpu_count", value=lambda: None)
     result = runner.invoke(
+        obj=WorkerDetection(cpu_count=lambda: None),
         cli=main,
         args=[
             "--language",
@@ -1917,9 +1950,9 @@ def test_cpu_count_returns_none(
     assert "CPU count is None" in result.stdout
 
 
-@pytest.mark.parametrize(
-    argnames="worker_flag",
-    argvalues=["--example-workers", "--document-workers"],
+@karva.tags.parametrize(
+    arg_names="worker_flag",
+    arg_values=["--example-workers", "--document-workers"],
 )
 def test_parallel_execution_error(
     *,
@@ -1965,7 +1998,7 @@ def test_parallel_execution_error(
     assert f"Error running command '{non_existent_command}'" in result.stderr
 
 
-def test_document_with_no_examples(tmp_path: Path) -> None:
+def test_document_with_no_examples(*, tmp_path: Path) -> None:
     """Documents with no matching code blocks are handled correctly."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -1996,10 +2029,10 @@ def test_document_with_no_examples(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("worker_options", "num_blocks"),
-    argvalues=[
-        ([], 1),  # Single example, no workers
+@karva.tags.parametrize(
+    arg_names=("worker_options", "num_blocks"),
+    arg_values=[
+        (list[str](), 1),  # Single example, no workers
         (["--no-write-to-file", "--example-workers", "1"], 2),  # Sequential
         (
             ["--no-write-to-file", "--example-workers", "2"],
@@ -2046,14 +2079,14 @@ def test_execution_error_handling(
     assert f"Error running command '{non_existent_command}'" in result.stderr
 
 
-@pytest.mark.parametrize(
-    argnames=(
+@karva.tags.parametrize(
+    arg_names=(
         "command",
         "should_succeed",
         "expected_stdout",
         "expected_stderr",
     ),
-    argvalues=[
+    arg_values=[
         ("cat", True, "Only one block", ""),
         (uuid.uuid4().hex, False, "", "Error running command"),
     ],
@@ -2103,7 +2136,7 @@ def test_single_example_with_parallel_workers(
     assert expected_stderr in result.stderr
 
 
-def test_verbose_running(tmp_path: Path) -> None:
+def test_verbose_running(*, tmp_path: Path) -> None:
     """``--verbose`` shows what is running."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2160,7 +2193,7 @@ def test_verbose_running(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_verbose_running_with_stderr(tmp_path: Path) -> None:
+def test_verbose_running_with_stderr(*, tmp_path: Path) -> None:
     """``--verbose`` shows what is running before any stderr output."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2238,7 +2271,7 @@ def test_main_entry_point() -> None:
     assert "Usage:" in result.stderr
 
 
-def test_command_not_found(tmp_path: Path) -> None:
+def test_command_not_found(*, tmp_path: Path) -> None:
     """An error is shown when the command is not found."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2274,7 +2307,7 @@ def test_command_not_found(tmp_path: Path) -> None:
     assert result.stderr.startswith(expected_stderr)
 
 
-def test_not_executable(tmp_path: Path) -> None:
+def test_not_executable(*, tmp_path: Path) -> None:
     """An error is shown when the command is a non-executable file."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2312,7 +2345,7 @@ def test_not_executable(tmp_path: Path) -> None:
     assert result.stderr.startswith(expected_stderr)
 
 
-def test_multiple_languages(tmp_path: Path) -> None:
+def test_multiple_languages(*, tmp_path: Path) -> None:
     """
     It is possible to run a command against multiple code blocks in a
     document
@@ -2364,7 +2397,7 @@ def test_multiple_languages(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_default_skip_rst(tmp_path: Path) -> None:
+def test_default_skip_rst(*, tmp_path: Path) -> None:
     """
     By default, the next code block after a 'skip doccmd: next' comment
     in a
@@ -2416,10 +2449,10 @@ def test_default_skip_rst(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("fail_on_parse_error_options", "expected_exit_code"),
-    argvalues=[
-        ([], 0),
+@karva.tags.parametrize(
+    arg_names=("fail_on_parse_error_options", "expected_exit_code"),
+    arg_values=[
+        (list[str](), 0),
         (["--fail-on-parse-error"], 1),
     ],
 )
@@ -2471,10 +2504,10 @@ def test_skip_no_arguments(
     assert result.stderr == expected_stderr
 
 
-@pytest.mark.parametrize(
-    argnames=("fail_on_parse_error_options", "expected_exit_code"),
-    argvalues=[
-        ([], 0),
+@karva.tags.parametrize(
+    arg_names=("fail_on_parse_error_options", "expected_exit_code"),
+    arg_values=[
+        (list[str](), 0),
         (["--fail-on-parse-error"], 1),
     ],
 )
@@ -2526,7 +2559,7 @@ def test_skip_bad_arguments(
     assert result.stderr == expected_stderr
 
 
-def test_custom_skip_markers_rst(tmp_path: Path) -> None:
+def test_custom_skip_markers_rst(*, tmp_path: Path) -> None:
     """
     The next code block after a custom skip marker comment in a rST
     document is
@@ -2581,7 +2614,7 @@ def test_custom_skip_markers_rst(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_default_skip_myst(tmp_path: Path) -> None:
+def test_default_skip_myst(*, tmp_path: Path) -> None:
     """
     By default, the next code block after a 'skip doccmd: next' comment
     in a
@@ -2641,7 +2674,7 @@ def test_default_skip_myst(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_custom_skip_markers_myst(tmp_path: Path) -> None:
+def test_custom_skip_markers_myst(*, tmp_path: Path) -> None:
     """
     The next code block after a custom skip marker comment in a MyST
     document
@@ -2704,7 +2737,7 @@ def test_custom_skip_markers_myst(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_multiple_skip_markers(tmp_path: Path) -> None:
+def test_multiple_skip_markers(*, tmp_path: Path) -> None:
     """
     All given skip markers, including the default one, are
     respected.
@@ -2768,7 +2801,7 @@ def test_multiple_skip_markers(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_skip_start_end(tmp_path: Path) -> None:
+def test_skip_start_end(*, tmp_path: Path) -> None:
     """Skip start and end markers are respected."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2828,7 +2861,7 @@ def test_skip_start_end(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_duplicate_skip_marker(tmp_path: Path) -> None:
+def test_duplicate_skip_marker(*, tmp_path: Path) -> None:
     """Duplicate skip markers are respected."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2882,7 +2915,7 @@ def test_duplicate_skip_marker(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_default_skip_marker_given(tmp_path: Path) -> None:
+def test_default_skip_marker_given(*, tmp_path: Path) -> None:
     """No error is shown when the default skip marker is given."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -2934,7 +2967,7 @@ def test_default_skip_marker_given(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_skip_multiple(tmp_path: Path) -> None:
+def test_skip_multiple(*, tmp_path: Path) -> None:
     """
     It is possible to mark a code block as to be skipped by multiple
     markers.
@@ -3011,30 +3044,33 @@ def test_skip_multiple(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_skip_with_parallel_workers(tmp_path: Path) -> None:
+def test_skip_with_parallel_workers(*, tmp_path: Path) -> None:
     """Skip directives are honored under concurrent example evaluation.
 
     Exercises sybil-extras' ``ThreadSafeSkipParser``: a single document
     with many code blocks, ``skip: next`` directives, and a ``skip:
     start``/``skip: end`` interval is evaluated with
     ``--example-workers`` greater than one. The exact set of non-skipped
-    blocks must execute on every iteration; output ordering may
-    interleave so membership (not ordering) is asserted. The loop shakes
-    out skip-state races such as simplistix/sybil#166.
+    blocks must execute on every iteration. Each block creates its own
+    marker file so interleaved command output cannot affect the result.
+    The loop shakes out skip-state races such as simplistix/sybil#166.
     """
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
+    markers = tmp_path / "markers"
+    markers.mkdir()
     block_lines: list[str] = []
     expected_run: set[str] = set()
-    expected_skipped: set[str] = set()
 
-    def _block(name: str) -> str:
-        """Return an rST code block printing ``name``."""
+    def _block(*, name: str) -> str:
+        """Return an rST code block that creates a marker."""
+        marker = markers / name
         return textwrap.dedent(
             text=f"""\
             .. code-block:: python
 
-                print("{name}")
+                from pathlib import Path
+                Path({str(object=marker)!r}).touch()
 
             """,
         )
@@ -3047,15 +3083,12 @@ def test_skip_with_parallel_workers(tmp_path: Path) -> None:
         if index in skip_next_indices:
             block_lines.append(".. skip doccmd[all]: next\n\n")
             block_lines.append(_block(name=name))
-            expected_skipped.add(name)
         elif index == skip_start_index:
             block_lines.append(".. skip doccmd[all]: start\n\n")
             block_lines.append(_block(name=name))
-            expected_skipped.add(name)
         elif index == skip_end_index:
             block_lines.append(_block(name=name))
             block_lines.append(".. skip doccmd[all]: end\n\n")
-            expected_skipped.add(name)
         else:
             block_lines.append(_block(name=name))
             expected_run.add(name)
@@ -3079,15 +3112,13 @@ def test_skip_with_parallel_workers(tmp_path: Path) -> None:
             catch_exceptions=False,
         )
         assert result.exit_code == 0, (result.stdout, result.stderr)
-        printed = set(result.stdout.split())
-        assert expected_run <= printed, (expected_run - printed, result.stdout)
-        assert len(expected_skipped & printed) == 0, (
-            expected_skipped & printed,
-            result.stdout,
-        )
+        observed = list(markers.iterdir())
+        assert {marker.name for marker in observed} == expected_run
+        for marker in observed:
+            marker.unlink()
 
 
-def test_bad_skips(tmp_path: Path) -> None:
+def test_bad_skips(*, tmp_path: Path) -> None:
     """Bad skip orders are flagged."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -3129,7 +3160,7 @@ def test_bad_skips(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_empty_file(tmp_path: Path) -> None:
+def test_empty_file(*, tmp_path: Path) -> None:
     """No error is shown when an empty file is given."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -3153,9 +3184,9 @@ def test_empty_file(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("source_newline", "expect_crlf", "expect_cr", "expect_lf"),
-    argvalues=[
+@karva.tags.parametrize(
+    arg_names=("source_newline", "expect_crlf", "expect_cr", "expect_lf"),
+    arg_values=[
         ("\n", False, False, True),
         ("\r\n", True, True, True),
         ("\r", False, True, False),
@@ -3205,7 +3236,7 @@ def test_detect_line_endings(
     assert (b"\n" in result.stdout_bytes) == expect_lf
 
 
-def test_one_supported_markup_in_another_extension(tmp_path: Path) -> None:
+def test_one_supported_markup_in_another_extension(*, tmp_path: Path) -> None:
     """
     Code blocks in a supported markup language in a file with an
     extension
@@ -3245,7 +3276,7 @@ def test_one_supported_markup_in_another_extension(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(argnames="extension", argvalues=[".unknown", ""])
+@karva.tags.parametrize(arg_names="extension", arg_values=[".unknown", ""])
 def test_unknown_file_suffix(*, extension: str, tmp_path: Path) -> None:
     """An error is shown when the file suffix is not known."""
     runner = CliRunner()
@@ -3286,7 +3317,7 @@ def test_unknown_file_suffix(*, extension: str, tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_custom_rst_file_suffixes(tmp_path: Path) -> None:
+def test_custom_rst_file_suffixes(*, tmp_path: Path) -> None:
     """ReStructuredText files with custom suffixes are recognized."""
     runner = CliRunner()
     rst_file = tmp_path / "example.customrst"
@@ -3334,7 +3365,7 @@ def test_custom_rst_file_suffixes(tmp_path: Path) -> None:
     assert result.stdout == expected_output
 
 
-def test_multi_part_rst_extension_direct_file(tmp_path: Path) -> None:
+def test_multi_part_rst_extension_direct_file(*, tmp_path: Path) -> None:
     """A direct file with a multi-dot configured suffix is processed.
 
     This is a regression test for a bug where a direct file ending in a
@@ -3373,7 +3404,7 @@ def test_multi_part_rst_extension_direct_file(tmp_path: Path) -> None:
     assert "multi_part_block" in result.stdout
 
 
-def test_multi_part_rst_extension_in_directory(tmp_path: Path) -> None:
+def test_multi_part_rst_extension_in_directory(*, tmp_path: Path) -> None:
     """A multi-dot configured suffix is discovered in a directory.
 
     This is a regression test for a bug where directory discovery found a
@@ -3414,7 +3445,7 @@ def test_multi_part_rst_extension_in_directory(tmp_path: Path) -> None:
     assert "multi_part_block" in result.stdout
 
 
-def test_markdown_code_block_line_number(tmp_path: Path) -> None:
+def test_markdown_code_block_line_number(*, tmp_path: Path) -> None:
     """Line numbers in error messages for Markdown code blocks are correct.
 
     When a command reports an error with a line number from a padded
@@ -3470,7 +3501,7 @@ def test_markdown_code_block_line_number(tmp_path: Path) -> None:
     assert "line 4" in result.stderr
 
 
-def test_norg(tmp_path: Path) -> None:
+def test_norg(*, tmp_path: Path) -> None:
     """It is possible to run a command against a Norg file."""
     runner = CliRunner()
     source_file = tmp_path / "example.norg"
@@ -3518,7 +3549,7 @@ def test_norg(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_norg_in_directory(tmp_path: Path) -> None:
+def test_norg_in_directory(*, tmp_path: Path) -> None:
     """Norg files in a directory are discovered and processed."""
     runner = CliRunner()
     norg_file = tmp_path / "example.norg"
@@ -3549,7 +3580,7 @@ def test_norg_in_directory(tmp_path: Path) -> None:
     assert "norg_block" in result.stdout
 
 
-def test_custom_norg_extension(tmp_path: Path) -> None:
+def test_custom_norg_extension(*, tmp_path: Path) -> None:
     """It is possible to use a custom extension for Norg files."""
     runner = CliRunner()
     source_file = tmp_path / "example.custom_norg"
@@ -3587,11 +3618,11 @@ def test_custom_norg_extension(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("group_padding_options", "expect_padding"),
-    argvalues=[
-        pytest.param(["--pad-groups"], True, id="pad-groups"),
-        pytest.param(["--no-pad-groups"], False, id="no-pad-groups"),
+@karva.tags.parametrize(
+    arg_names=("group_padding_options", "expect_padding"),
+    arg_values=[
+        karva.param(["--pad-groups"], True, id="pad-groups"),
+        karva.param(["--no-pad-groups"], False, id="no-pad-groups"),
     ],
 )
 def test_group_mdx_by_attribute(
@@ -3907,14 +3938,14 @@ def test_group_mdx_by_attribute_only_mdx_files(
     assert result.stdout == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames=(
+@karva.tags.parametrize(
+    arg_names=(
         "fail_on_group_write_options",
         "expected_exit_code",
         "message_colour",
     ),
-    argvalues=[
-        ([], 1, fg.red),
+    arg_values=[
+        (list[str](), 1, fg.red),
         (["--fail-on-group-write"], 1, fg.red),
         (["--no-fail-on-group-write"], 0, fg.yellow),
     ],
@@ -4190,10 +4221,10 @@ def test_group_mdx_by_attribute_default_markers_in_rst(
     assert result.stdout == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames=("fail_on_parse_error_options", "expected_exit_code"),
-    argvalues=[
-        ([], 0),
+@karva.tags.parametrize(
+    arg_names=("fail_on_parse_error_options", "expected_exit_code"),
+    arg_values=[
+        (list[str](), 0),
         (["--fail-on-parse-error"], 1),
     ],
 )
@@ -4243,7 +4274,7 @@ def test_group_start_without_end(
     assert result.stderr == expected_error + "\n"
 
 
-def test_group_nested_start_without_end(tmp_path: Path) -> None:
+def test_group_nested_start_without_end(*, tmp_path: Path) -> None:
     """Error if nested group start directives are not properly closed."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -4448,7 +4479,7 @@ def test_group_file_with_sphinx_jinja2_no_language(
     assert result.stdout == expected_output
 
 
-def test_custom_myst_file_suffixes(tmp_path: Path) -> None:
+def test_custom_myst_file_suffixes(*, tmp_path: Path) -> None:
     """MyST files with custom suffixes are recognized."""
     runner = CliRunner()
     myst_file = tmp_path / "example.custommyst"
@@ -4497,9 +4528,9 @@ def test_custom_myst_file_suffixes(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("options", "expected_output"),
-    argvalues=[
+@karva.tags.parametrize(
+    arg_names=("options", "expected_output"),
+    arg_values=[
         # We cannot test the actual behavior of using a pseudo-terminal,
         # as CI (e.g. GitHub Actions) does not support it.
         # Therefore we do not test the `--use-pty yes` option.
@@ -4559,9 +4590,9 @@ def test_pty(
     assert result.stdout.strip() == expected_output
 
 
-@pytest.mark.parametrize(
-    argnames="option",
-    argvalues=[
+@karva.tags.parametrize(
+    arg_names="option",
+    arg_values=[
         "--rst-extension",
         "--myst-extension",
         "--markdown-extension",
@@ -4611,7 +4642,7 @@ def test_source_given_extension_no_leading_period(
     assert result.stderr == expected_stderr
 
 
-def test_overlapping_extensions(tmp_path: Path) -> None:
+def test_overlapping_extensions(*, tmp_path: Path) -> None:
     """
     An error is shown if there are overlapping extensions between --rst-
     extension and --myst-extension.
@@ -4660,7 +4691,7 @@ def test_overlapping_extensions(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_overlapping_markdown_mdx_extensions(tmp_path: Path) -> None:
+def test_overlapping_markdown_mdx_extensions(*, tmp_path: Path) -> None:
     """
     An error is shown if there are overlapping extensions for Markdown
     and MDX.
@@ -4705,7 +4736,7 @@ def test_overlapping_markdown_mdx_extensions(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_overlapping_markdown_djot_extensions(tmp_path: Path) -> None:
+def test_overlapping_markdown_djot_extensions(*, tmp_path: Path) -> None:
     """
     An error is shown if there are overlapping extensions for Markdown
     and
@@ -4751,7 +4782,7 @@ def test_overlapping_markdown_djot_extensions(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_overlapping_extensions_dot(tmp_path: Path) -> None:
+def test_overlapping_extensions_dot(*, tmp_path: Path) -> None:
     """No error is shown if multiple extension types are '.'."""
     runner = CliRunner()
     source_file = tmp_path / "example.custom"
@@ -4793,7 +4824,7 @@ def test_overlapping_extensions_dot(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_markdown(tmp_path: Path) -> None:
+def test_markdown(*, tmp_path: Path) -> None:
     """It is possible to run a command against a Markdown file."""
     runner = CliRunner()
     source_file = tmp_path / "example.md"
@@ -4888,7 +4919,7 @@ def test_markdown(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_djot(tmp_path: Path) -> None:
+def test_djot(*, tmp_path: Path) -> None:
     """It is possible to run a command against a Djot file."""
     runner = CliRunner()
     source_file = tmp_path / "example.djot"
@@ -4936,7 +4967,7 @@ def test_djot(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_djot_implicit_code_block_closure(tmp_path: Path) -> None:
+def test_djot_implicit_code_block_closure(*, tmp_path: Path) -> None:
     """Djot code blocks are correctly parsed when implicitly closed."""
     runner = CliRunner()
     source_file = tmp_path / "example.djot"
@@ -4978,7 +5009,7 @@ def test_djot_implicit_code_block_closure(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_mdx(tmp_path: Path) -> None:
+def test_mdx(*, tmp_path: Path) -> None:
     """It is possible to run a command against an MDX file."""
     runner = CliRunner()
     source_file = tmp_path / "example.mdx"
@@ -5020,7 +5051,7 @@ def test_mdx(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_mdx_parametrized_code_blocks(tmp_path: Path) -> None:
+def test_mdx_parametrized_code_blocks(*, tmp_path: Path) -> None:
     """
     MDX code blocks with parameters (like title) are correctly
     parsed.
@@ -5063,7 +5094,7 @@ def test_mdx_parametrized_code_blocks(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_directory(tmp_path: Path) -> None:
+def test_directory(*, tmp_path: Path) -> None:
     """All source files in a given directory are worked on."""
     runner = CliRunner()
     rst_file = tmp_path / "example.rst"
@@ -5129,7 +5160,7 @@ def test_directory(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_de_duplication_source_files_and_dirs(tmp_path: Path) -> None:
+def test_de_duplication_source_files_and_dirs(*, tmp_path: Path) -> None:
     """
     If a file is given which is within a directory that is also given,
     the file
@@ -5188,7 +5219,7 @@ def test_de_duplication_source_files_and_dirs(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_max_depth(tmp_path: Path) -> None:
+def test_max_depth(*, tmp_path: Path) -> None:
     """
     The --max-depth option limits the depth of directories to search for
     files.
@@ -5316,7 +5347,7 @@ def test_max_depth(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_exclude_files_from_recursed_directories(tmp_path: Path) -> None:
+def test_exclude_files_from_recursed_directories(*, tmp_path: Path) -> None:
     """
     Files with names matching the exclude pattern are not processed when
     recursing directories.
@@ -5385,7 +5416,7 @@ def test_exclude_files_from_recursed_directories(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_multiple_exclude_patterns(tmp_path: Path) -> None:
+def test_multiple_exclude_patterns(*, tmp_path: Path) -> None:
     """
     Files matching any of the exclude patterns are not processed when
     recursing
@@ -5463,10 +5494,10 @@ def test_multiple_exclude_patterns(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=("fail_on_parse_error_options", "expected_exit_code"),
-    argvalues=[
-        ([], 0),
+@karva.tags.parametrize(
+    arg_names=("fail_on_parse_error_options", "expected_exit_code"),
+    arg_values=[
+        (list[str](), 0),
         (["--fail-on-parse-error"], 1),
     ],
 )
@@ -5517,24 +5548,24 @@ def test_lexing_exception(
     assert result.stderr == expected_stderr
 
 
-@pytest.mark.parametrize(
-    argnames="file_padding_options",
-    argvalues=[
-        [],
+@karva.tags.parametrize(
+    arg_names="file_padding_options",
+    arg_values=[
+        list[str](),
         ["--no-pad-file"],
     ],
 )
-@pytest.mark.parametrize(
-    argnames=("group_marker", "group_marker_options"),
-    argvalues=[
-        ("all", []),
+@karva.tags.parametrize(
+    arg_names=("group_marker", "group_marker_options"),
+    arg_values=[
+        ("all", list[str]()),
         ("custom-marker", ["--group-marker", "custom-marker"]),
     ],
 )
-@pytest.mark.parametrize(
-    argnames=("group_padding_options", "expect_padding"),
-    argvalues=[
-        ([], True),
+@karva.tags.parametrize(
+    arg_names=("group_padding_options", "expect_padding"),
+    arg_values=[
+        (list[str](), True),
         (["--no-pad-groups"], False),
     ],
 )
@@ -5643,14 +5674,14 @@ def test_group_blocks(
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    argnames=(
+@karva.tags.parametrize(
+    arg_names=(
         "fail_on_group_write_options",
         "expected_exit_code",
         "message_colour",
     ),
-    argvalues=[
-        ([], 1, fg.red),
+    arg_values=[
+        (list[str](), 1, fg.red),
         (["--fail-on-group-write"], 1, fg.red),
         (["--no-fail-on-group-write"], 0, fg.yellow),
     ],
@@ -5736,14 +5767,14 @@ def test_modify_file_single_group_block(
     assert result.stderr == expected_stderr
 
 
-@pytest.mark.parametrize(
-    argnames=(
+@karva.tags.parametrize(
+    arg_names=(
         "fail_on_group_write_options",
         "expected_exit_code",
         "message_colour",
     ),
-    argvalues=[
-        ([], 1, fg.red),
+    arg_values=[
+        (list[str](), 1, fg.red),
         (["--fail-on-group-write"], 1, fg.red),
         (["--no-fail-on-group-write"], 0, fg.yellow),
     ],
@@ -5919,7 +5950,7 @@ def test_empty_language_given(*, tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_continue_on_error_multiple_files(tmp_path: Path) -> None:
+def test_continue_on_error_multiple_files(*, tmp_path: Path) -> None:
     """With --continue-on-error, execution continues across files when
     errors
     occur.
@@ -5985,7 +6016,7 @@ def test_continue_on_error_multiple_files(tmp_path: Path) -> None:
     )
 
 
-def test_continue_on_error_encoding_error(tmp_path: Path) -> None:
+def test_continue_on_error_encoding_error(*, tmp_path: Path) -> None:
     """
     With --continue-on-error and --fail-on-parse-error, encoding errors
     are
@@ -6029,7 +6060,7 @@ def test_continue_on_error_encoding_error(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_continue_on_error_parse_error(tmp_path: Path) -> None:
+def test_continue_on_error_parse_error(*, tmp_path: Path) -> None:
     """
     With --continue-on-error and --fail-on-parse-error, parse errors are
     collected and execution continues.
@@ -6082,7 +6113,7 @@ def test_continue_on_error_parse_error(tmp_path: Path) -> None:
     assert result.stderr == expected_stderr
 
 
-def test_continue_on_error_group_write_error(tmp_path: Path) -> None:
+def test_continue_on_error_group_write_error(*, tmp_path: Path) -> None:
     """
     With --continue-on-error and --fail-on-group-write, group write
     errors are
@@ -6146,7 +6177,7 @@ def test_continue_on_error_group_write_error(tmp_path: Path) -> None:
     assert result.exit_code == 1, (result.stdout, result.stderr)
 
 
-def test_continue_on_error_command_not_found(tmp_path: Path) -> None:
+def test_continue_on_error_command_not_found(*, tmp_path: Path) -> None:
     """With --continue-on-error, OSError (command not found) is collected
     and
     execution continues.
@@ -6195,7 +6226,7 @@ def test_continue_on_error_command_not_found(tmp_path: Path) -> None:
     assert f"Error running command '{non_existent_command}'" in result.stderr
 
 
-def test_continue_on_error_vs_default_behavior(tmp_path: Path) -> None:
+def test_continue_on_error_vs_default_behavior(*, tmp_path: Path) -> None:
     """Without --continue-on-error, execution stops at first error.
 
     With --continue-on-error, it continues.
@@ -6266,18 +6297,18 @@ def test_continue_on_error_vs_default_behavior(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    argnames=("group_file_options", "expect_grouped"),
-    argvalues=[
-        pytest.param(["--group-file"], True, id="group-file"),
-        pytest.param(["--no-group-file"], False, id="no-group-file"),
+@karva.tags.parametrize(
+    arg_names=("group_file_options", "expect_grouped"),
+    arg_values=[
+        karva.param(["--group-file"], True, id="group-file"),
+        karva.param(["--no-group-file"], False, id="no-group-file"),
     ],
 )
-@pytest.mark.parametrize(
-    argnames=("group_padding_options", "expect_padding"),
-    argvalues=[
-        pytest.param(["--pad-groups"], True, id="pad-groups"),
-        pytest.param(["--no-pad-groups"], False, id="no-pad-groups"),
+@karva.tags.parametrize(
+    arg_names=("group_padding_options", "expect_padding"),
+    arg_values=[
+        karva.param(["--pad-groups"], True, id="pad-groups"),
+        karva.param(["--no-pad-groups"], False, id="no-pad-groups"),
     ],
 )
 def test_group_file(
@@ -6388,7 +6419,7 @@ def test_group_file(
     assert result.stdout == expected_output
 
 
-def test_respect_gitignore_default(tmp_path: Path) -> None:
+def test_respect_gitignore_default(*, tmp_path: Path) -> None:
     """
     By default, files matching .gitignore patterns are not processed
     when
@@ -6453,7 +6484,7 @@ def test_respect_gitignore_default(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_no_respect_gitignore(tmp_path: Path) -> None:
+def test_no_respect_gitignore(*, tmp_path: Path) -> None:
     """
     When --no-respect-gitignore is given, files matching .gitignore
     patterns
@@ -6519,7 +6550,7 @@ def test_no_respect_gitignore(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_respect_gitignore_direct_file_not_affected(tmp_path: Path) -> None:
+def test_respect_gitignore_direct_file_not_affected(*, tmp_path: Path) -> None:
     """
     Files passed directly are not affected by .gitignore filtering,
     even when --respect-gitignore is enabled.
@@ -6573,7 +6604,7 @@ def test_respect_gitignore_direct_file_not_affected(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_respect_gitignore_no_git_repo(tmp_path: Path) -> None:
+def test_respect_gitignore_no_git_repo(*, tmp_path: Path) -> None:
     """When no git repository is found, all files are processed."""
     runner = CliRunner()
 
@@ -6608,7 +6639,7 @@ def test_respect_gitignore_no_git_repo(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_respect_gitignore_nested_gitignore(tmp_path: Path) -> None:
+def test_respect_gitignore_nested_gitignore(*, tmp_path: Path) -> None:
     """Nested .gitignore files are respected."""
     runner = CliRunner()
 
@@ -6687,7 +6718,7 @@ def test_respect_gitignore_nested_gitignore(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_respect_gitignore_caching(tmp_path: Path) -> None:
+def test_respect_gitignore_caching(*, tmp_path: Path) -> None:
     """
     When the same directory is passed via different paths that resolve
     to the same location, the gitignore spec is cached and reused.
@@ -6742,7 +6773,7 @@ def test_respect_gitignore_caching(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_respect_gitignore_symlink_outside_repo(tmp_path: Path) -> None:
+def test_respect_gitignore_symlink_outside_repo(*, tmp_path: Path) -> None:
     """
     Symlinks pointing outside the git repository are processed normally,
     even when --respect-gitignore is enabled.
@@ -6800,7 +6831,7 @@ def test_respect_gitignore_symlink_outside_repo(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
-def test_invalid_pycon_code_block(tmp_path: Path) -> None:
+def test_invalid_pycon_code_block(*, tmp_path: Path) -> None:
     """An error is shown when a pycon code block has lines before the
     first ``>>>`` prompt.
     """
@@ -6833,7 +6864,7 @@ def test_invalid_pycon_code_block(tmp_path: Path) -> None:
     assert result.stderr.startswith(expected_stderr)
 
 
-def test_continue_on_error_invalid_pycon(tmp_path: Path) -> None:
+def test_continue_on_error_invalid_pycon(*, tmp_path: Path) -> None:
     """With --continue-on-error, InvalidPyconError is collected and
     execution continues.
     """

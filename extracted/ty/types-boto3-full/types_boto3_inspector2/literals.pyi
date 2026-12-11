@@ -570,6 +570,7 @@ RuntimeType = Literal[
     "NODEJS_20_X",
     "NODEJS_22_X",
     "NODEJS_24_X",
+    "NODEJS_26_X",
     "PYTHON_3_10",
     "PYTHON_3_11",
     "PYTHON_3_12",

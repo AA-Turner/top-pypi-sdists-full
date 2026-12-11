@@ -5028,6 +5028,12 @@ class BillingUpdateResponseTypedDict(TypedDict):
     r"""The ID of the entity, if the plan was attached to an entity."""
     invoice: NotRequired[BillingUpdateInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    client_secret: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+    stripe_account_id: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    stripe_publishable_key: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
     required_action: NotRequired[BillingUpdateRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
@@ -5047,13 +5053,38 @@ class BillingUpdateResponse(BaseModel):
     invoice: Optional[BillingUpdateInvoice] = None
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
+    client_secret: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+
+    stripe_account_id: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+
+    stripe_publishable_key: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+
     required_action: Optional[BillingUpdateRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["entity_id", "invoice", "required_action"])
-        nullable_fields = set(["payment_url"])
+        optional_fields = set(
+            [
+                "entity_id",
+                "invoice",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+                "required_action",
+            ]
+        )
+        nullable_fields = set(
+            [
+                "payment_url",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+            ]
+        )
         serialized = handler(self)
         m = {}
 

@@ -14,7 +14,7 @@ and properly handle all target types including images, masks, bounding boxes, an
 
 from collections.abc import Mapping
 from numbers import Real
-from typing import Any, ClassVar, Literal, Self
+from typing import Any, ClassVar, Literal, Self, cast
 
 import cv2
 import numpy as np
@@ -37,7 +37,7 @@ from albumentations.core.transforms_interface import (
 from albumentations.core.type_definitions import ALL_GEOMETRIC_TARGETS, CV2_BORDER_CONSTANT, BorderModeType
 
 from . import functional as fgeometric
-from ._border_copies import BorderCopyInstances, translation
+from ._border_copies import BorderCopyInstances, bbox_copy_id_stride, keypoint_copy_id_stride, translation
 from ._functional_vector_fields import translate_vector_field
 
 __all__ = [
@@ -181,7 +181,7 @@ class Pad(BorderCopyInstances, DualTransform):
         ...     ),
         ... ])
         >>>
-        >>> padded_mask_result = mask_transform(image=image, mask=binary_mask)
+        >>> padded_mask_result = mask_transform(image=np.zeros((50, 50, 3), dtype=np.uint8), mask=binary_mask)
         >>> padded_binary_mask = padded_mask_result['mask']  # Shape will be (70, 70)
 
     """
@@ -274,7 +274,6 @@ class Pad(BorderCopyInstances, DualTransform):
         pad_right: int,
         shape: tuple[int, int],
         bbox_type: Literal["hbb", "obb"],
-        copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         image_shape = shape[:2]
@@ -289,7 +288,7 @@ class Pad(BorderCopyInstances, DualTransform):
             self.border_mode,
             image_shape=image_shape,
             bbox_type=bbox_type,
-            copy_id_stride=copy_id_stride,
+            copy_id_stride=bbox_copy_id_stride(),
         )
 
         rows, cols = shape[:2]
@@ -306,7 +305,6 @@ class Pad(BorderCopyInstances, DualTransform):
         pad_left: int,
         pad_right: int,
         shape: tuple[int, int],
-        copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         return fgeometric.pad_keypoints(
@@ -317,7 +315,7 @@ class Pad(BorderCopyInstances, DualTransform):
             pad_right,
             self.border_mode,
             image_shape=shape[:2],
-            copy_id_stride=copy_id_stride,
+            copy_id_stride=keypoint_copy_id_stride(),
         )
 
     def apply_to_images(
@@ -348,20 +346,13 @@ class Pad(BorderCopyInstances, DualTransform):
     ) -> SampledParams:
         if isinstance(self.padding, Real):
             pad_top = pad_bottom = pad_left = pad_right = self.padding
-        elif isinstance(self.padding, (tuple, list)):
-            if len(self.padding) == NUM_PADS_XY:
-                pad_left = pad_right = self.padding[0]
-                pad_top = pad_bottom = self.padding[1]
-            elif len(self.padding) == NUM_PADS_ALL_SIDES:
-                pad_left, pad_top, pad_right, pad_bottom = self.padding  # type: ignore[misc]
-            else:
-                raise TypeError(
-                    "Padding must be a single number, a pair of numbers, or a quadruple of numbers",
-                )
         else:
-            raise TypeError(
-                "Padding must be a single number, a pair of numbers, or a quadruple of numbers",
-            )
+            padding = cast("tuple[int, ...]", self.padding)
+            if len(padding) == NUM_PADS_XY:
+                pad_left = pad_right = padding[0]
+                pad_top = pad_bottom = padding[1]
+            else:
+                pad_left, pad_top, pad_right, pad_bottom = padding
 
         return SampledParams(
             params={
@@ -454,6 +445,8 @@ class PadIfNeeded(Pad):
         >>> # This ensures the output dimensions are divisible by the specified values
         >>> transform_divisor = A.Compose([
         ...     A.PadIfNeeded(
+        ...         min_height=None,
+        ...         min_width=None,
         ...         pad_height_divisor=32,
         ...         pad_width_divisor=32,
         ...         border_mode=cv2.BORDER_CONSTANT,
@@ -533,10 +526,10 @@ class PadIfNeeded(Pad):
         ... ], bbox_params=A.BboxParams(coord_format='pascal_voc', label_fields=['bbox_labels']))
         >>>
         >>> padded_mask_result = mask_transform(
-        ...     image=image,
+        ...     image=np.zeros((50, 50, 3), dtype=np.uint8),
         ...     mask=binary_mask,
-        ...     bboxes=bboxes,
-        ...     bbox_labels=bbox_labels
+        ...     bboxes=np.array([[10, 10, 40, 40]], dtype=np.float32),
+        ...     bbox_labels=['square']
         ... )
         >>> padded_binary_mask = padded_mask_result['mask']  # Shape will be (100, 100)
         >>> padded_result_bboxes = padded_mask_result['bboxes']  # Adjusted for padding

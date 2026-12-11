@@ -8,12 +8,12 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 from onnxruntime import OrtValue
 
-from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_device
-from onnx_asr.utils import is_float32_array, is_int32_array
+from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
 
 
 @typing.no_type_check
@@ -64,12 +64,8 @@ class _Whisper(BaseAsr):
         self._detect_lang_input = np.array([[self._bos_token_id]], dtype=np.int64)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        return {"vocab": "vocab.json", "added_tokens": "added_tokens.json"}
 
     def _encode(self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]) -> OrtValue:
         input_features, _ = self._preprocessor(waveforms, waveforms_len)
@@ -94,7 +90,10 @@ class _Whisper(BaseAsr):
 
         language = kwargs.get("language")
         if language:
-            input_tokens[:, 1] = self._tokens[f"<|{language}|>"]
+            code = str(language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            input_tokens[:, 1] = token
         else:
             input_tokens_detect_lang = np.repeat(self._detect_lang_input, len(waveforms), axis=0)
             input_tokens[:, 1] = self._decoding(input_encoding, input_tokens_detect_lang, 3)[:, 1]
@@ -112,12 +111,7 @@ class WhisperOrt(_Whisper):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"whisper-*_beamsearch{suffix}.onnx"} | _Whisper._get_model_files(quantization)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @property
     def _preprocessor_name(self) -> str:
@@ -153,17 +147,9 @@ class WhisperHf(_Whisper):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
         self._device_type, self._device_id = get_onnx_device(self._encoder)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"**/encoder_model{suffix}.onnx",
-            "decoder": f"**/decoder_model_merged{suffix}.onnx",
-        } | _Whisper._get_model_files(suffix)
 
     @property
     def _preprocessor_name(self) -> str:

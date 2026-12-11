@@ -33,7 +33,7 @@ from . import __version__
 PYPI_URL = "https://pypi.org/pypi/exuvia/json"
 REPO_URL = "https://github.com/rlancer/exuvia"
 IMAGE = "ghcr.io/rlancer/exuvia"
-DOCS_URL = "https://exuvia.lobster.mp/"
+DOCS_URL = "https://exuvia.run/"
 CHECK_EVERY = 6 * 3600  # seconds between checks that answered
 RETRY_AFTER = 15 * 60  # seconds before a failed check is tried again
 REFRESH_MIN = 60  # "Check again" asks PyPI at most this often
@@ -132,6 +132,14 @@ async def latest_version(refresh: bool = False) -> tuple[str | None, str | None,
         return _cache["latest"], _cache["error"], _cache["checked_at"]
 
 
+def readme_url() -> str:
+    """The docs on GitHub, for networks whose web filter blocks the docs site:
+    the README at this release's tag (the docs as they were for this
+    version), or on main for a development build."""
+    ref = f"v{__version__}" if parse(__version__) is not None else "main"
+    return f"{REPO_URL}/blob/{ref}/README.md"
+
+
 async def about(refresh: bool = False, command: str = "serve", target: str = "<folder>") -> dict[str, Any]:
     """What ``GET /api/about`` answers.
 
@@ -157,6 +165,7 @@ async def about(refresh: bool = False, command: str = "serve", target: str = "<f
         "changes_url": None,
         "repo_url": REPO_URL,
         "docs_url": DOCS_URL,
+        "readme_url": readme_url(),
         "issues_url": f"{REPO_URL}/issues",
     }
     if not check_enabled():

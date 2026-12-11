@@ -12,7 +12,7 @@ One list, one policy, two walls:
   - the agent home (~/.taskuary-agent): its own CLI config, sign-ins, temp - read+write, outside the home so the deny stays one rule.
 macOS builds it as a Seatbelt profile (sandbox_mac), Windows as a low-privilege user with ACLs (sandbox_win).
 """
-import os, sys
+import os, sys, time
 from pathlib import Path
 
 class WallError(OSError):
@@ -101,15 +101,15 @@ def _under(p, root) -> bool:
 _HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'))   # ...gh's own, empty: the gate's gh runs with his card's (shellgate.host_run)
 def walled_env(env=None) -> dict:
     """A walled agent's environment: what Taskuary put there for it (its session's variables, a card's key, the CLI's switches) and, of his
-    own, only terminal.STRICT_ENV's names - a GITHUB_TOKEN he has set would otherwise ride along. TASKUARY_TOKEN only where it is the agent
-    token or a stranger's, never the owner's. Its CLI's config, the agent browser's home and temp in the agent home - a CLAUDE_CONFIG_DIR or
+    own, only terminal.STRICT_ENV's names - a GITHUB_TOKEN he has set would otherwise ride along. TASKUARY_TOKEN only where it is one
+    bound to its task (launchkey.SESSION_TOKEN), never the owner's or the app's. Its CLI's config, the agent browser's home and temp in the agent home - a CLAUDE_CONFIG_DIR or
     CODEX_HOME the caller set inside back() kept (an AI card's Codex home is harness/card-N)."""
-    from . import config, guard, launchkey
+    from . import guard, launchkey
     from .terminal import strict_ok
     env, h = dict(os.environ if env is None else env), agent_home()
     out = {k: v for k, v in env.items() if strict_ok(k) or os.environ.get(k) != v or k.upper().startswith('TASKUARY_') and 'SECRET' not in k.upper()}
     tok = out.get(guard.AGENT_ENV)
-    if tok and not (launchkey.STRANGER_TOKEN.fullmatch(tok) or guard.token_matches(tok, config.load()['server'].get('agent_token'))):
+    if tok and not launchkey.SESSION_TOKEN.fullmatch(tok):
         out.pop(guard.AGENT_ENV)
     for k, d in _HOMES:
         if not (out.get(k) and any(_under(out[k], p) for p, _ in back())): out[k] = str(h / d)
@@ -119,16 +119,45 @@ def walled_env(env=None) -> dict:
     git = {'GIT_CONFIG_COUNT': str(n + 1), f'GIT_CONFIG_KEY_{n}': 'safe.directory', f'GIT_CONFIG_VALUE_{n}': '*'}
     return {**out, **git, **dict.fromkeys(('TMP', 'TEMP', 'TMPDIR'), str(h / 'tmp')), WALLED_ENV: '1'}
 
+def home_ready() -> list:
+    "The agent home as a walled start needs it: its folders there, his settings, skills and MCP servers in it where they changed -> the copies made."
+    for d in ('claude', 'codex', 'agent-browser', 'gh', 'tmp'): (agent_home() / d).mkdir(parents=True, exist_ok=True)
+    from . import sandboxsetup
+    return sandboxsetup.sync()
+
+def stands() -> None:
+    """What a start asks of the wall before its process runs (popen), asked again before a process started ahead is handed its task
+    (agents._acp_spare) - it was walled as it started, and its task starts now: the wall can be built now (NoWall, WallError - while it is
+    still going on his folders too), his settings in the agent home are today's, and on Windows a place made since is walled."""
+    if not platform(): raise NoWall(NO_WALL)
+    if (why := why_not(fresh=True)): raise WallError(why)
+    home_ready()
+    if platform() == 'win': from . import sandbox_win; sandbox_win.stands(policy())
+
+def stamp() -> str:
+    "Whose wall a process started now runs behind: one started ahead behind another's (a Set up since made the agents' user again) is never handed out."
+    if platform() != 'win': return platform()
+    from . import sandbox_win as m
+    return m.sid_str(s) if (s := m.sid()) else ''
+
+SLOW = 1.0      # a walled start that took this long before its process ran says where the time went (the log's slow lines)
+
 def popen(argv, task=None, **kw):
     "Start `argv` inside the wall (kw as spawn.popen takes). WallError where it cannot be built now, NoWall where none exists."
     if not platform(): raise NoWall(NO_WALL)
+    t0 = time.monotonic()
     if (why := why_not(fresh=True)): raise WallError(why)
     kw['env'] = walled_env(kw.get('env'))
-    for d in ('claude', 'codex', 'agent-browser', 'gh', 'tmp'): (agent_home() / d).mkdir(parents=True, exist_ok=True)
-    from . import sandboxsetup
-    sandboxsetup.sync()                  # ...his settings, skills and MCP servers there, where they changed since the last start
-    if platform() == 'mac':
-        from . import sandbox_mac
-        return sandbox_mac.popen(argv, policy(), task=task, **kw)
-    from . import sandbox_win
-    return sandbox_win.popen(argv, policy(), task=task, **kw)
+    t1 = time.monotonic(); copied = home_ready(); t2 = time.monotonic()
+    if platform() == 'mac': from . import sandbox_mac as m
+    else: from . import sandbox_win as m
+    p = m.popen(argv, policy(), task=task, **kw)
+    # ...WHERE A SLOW START'S TIME WENT, SAID (the real loop, 2026-12-09: a first start sat 20 s to two minutes here on every AI's road, and
+    # the log's slow lines named no cause): the wall looked at, his settings copied, the wall mended and the process started as the agents' user
+    if (took := time.monotonic() - t0) >= SLOW:
+        from loguru import logger
+        logger.info(f"wall: an agent's process took {took:.1f}s to start - slow: the wall looked at {t1 - t0:.1f}s, his settings copied {t2 - t1:.1f}s "
+                    f"({', '.join(copied) or 'nothing had changed'}), the wall mended and the process started {time.monotonic() - t2:.1f}s"
+                    + (f" (the wall's check {last['mend_ms']} ms, {len(last.get('mended') or ())} place(s) mended; the start as the agents' user "
+                       f"{last.get('ms', '?')} ms)" if 'mend_ms' in (last := getattr(m, 'LAST', {})) else ''))
+    return p

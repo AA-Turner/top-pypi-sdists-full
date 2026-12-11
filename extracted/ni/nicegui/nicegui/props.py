@@ -1,7 +1,7 @@
 import ast
 import re
 import weakref
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
@@ -55,12 +55,11 @@ PROPS_PATTERN = re.compile(r'''
 T = TypeVar('T', bound='Element')
 
 
-class Props(ObservableDict, Generic[T]):
+class Props(ObservableDict[str, Any], Generic[T]):
     __slots__ = ('_element', '_suspend_count', '_warnings')
 
     def __init__(self, *args, element: T, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self._change_handlers.append((self._update, False))  # _update takes no arguments, so skip the signature check
         self._element = weakref.ref(element)
         self._warnings: dict[str, str] = {}
         self._suspend_count = 0
@@ -95,6 +94,10 @@ class Props(ObservableDict, Generic[T]):
         if element is None:
             raise RuntimeError('The element this props object belongs to has been deleted.')
         return element
+
+    @property
+    def _own_update(self) -> Callable[[], None] | None:
+        return self._update
 
     def _update(self) -> None:
         if self._suspend_count > 0:
@@ -160,9 +163,6 @@ class Props(ObservableDict, Generic[T]):
                         props[key] = match_groups[group]  # Vue bindings may be JS rather than Python literals (#6493)
                     break
             else:
-                if match_groups['unquoted'] is not None:
-                    props[key] = match_groups['unquoted']
-                else:
-                    props[key] = True
+                props[key] = match_groups['unquoted'] or True
 
         return props

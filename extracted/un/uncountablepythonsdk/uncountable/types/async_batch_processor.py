@@ -21,6 +21,7 @@ import uncountable.types.api.runsheet.complete_async_upload as complete_async_up
 import uncountable.types.api.recipes.create_mix_order as create_mix_order_t
 import uncountable.types.api.entity.create_or_update_entity as create_or_update_entity_t
 import uncountable.types.api.recipes.create_recipe as create_recipe_t
+import uncountable.types.api.recipe_links.create_recipe_link as create_recipe_link_t
 from uncountable.types import data_pipeline_t
 from uncountable.types import dataset_measurements_t
 import uncountable.types.api.recipes.edit_recipe_inputs as edit_recipe_inputs_t
@@ -39,6 +40,7 @@ from uncountable.types import notices_t
 from uncountable.types import notifications_t
 import uncountable.types.api.integrations.push_notification as push_notification_t
 from uncountable.types import recipe_identifiers_t
+from uncountable.types import recipe_links_t
 from uncountable.types import recipe_metadata_t
 from uncountable.types import recipe_workflow_step_types_t
 from uncountable.types import recipe_workflow_steps_t
@@ -479,6 +481,48 @@ class AsyncBatchProcessorBase(ABC):
 
         req = async_batch_t.AsyncBatchRequest(
             path=async_batch_t.AsyncBatchRequestPath.CREATE_RECIPE,
+            data=json_data,
+            depends_on=depends_on,
+            batch_reference=batch_reference,
+        )
+
+        self._enqueue(req)
+
+        return async_batch_t.QueuedAsyncBatchRequest(
+            path=req.path,
+            batch_reference=req.batch_reference,
+        )
+
+    def create_recipe_link(
+        self,
+        *,
+        recipe_from_key: identifier_t.IdentifierKey,
+        recipe_to_key: identifier_t.IdentifierKey,
+        link_type: typing.Literal[recipe_links_t.RecipeLinkType.CHILD, recipe_links_t.RecipeLinkType.CONTROL, recipe_links_t.RecipeLinkType.USER_LINK, recipe_links_t.RecipeLinkType.PREVIOUS_EXPERIMENT],
+        name: str | None = None,
+        depends_on: list[str] | None = None,
+        _request_options: client_config_t.RequestOptions | None = None,
+    ) -> async_batch_t.QueuedAsyncBatchRequest:
+        """Creates a directional link between two recipes of the specified type (child, control, user_link, or previous_experiment). Skips without error if the link already exists. A name is required for child and user_link types; control and previous_experiment links do not accept a name. Returns whether a modification was made.
+
+        :param recipe_from_key: Identifier for the recipe the link comes from
+        :param recipe_to_key: Identifier for the recipe the link goes to
+        :param link_type: The type of link being created
+        :param name: The name used for the link
+        :param depends_on: A list of batch reference keys to process before processing this request
+        """
+        args = create_recipe_link_t.Arguments(
+            recipe_from_key=recipe_from_key,
+            recipe_to_key=recipe_to_key,
+            link_type=link_type,
+            name=name,
+        )
+        json_data = serialize_for_api(args)
+
+        batch_reference = str(uuid.uuid4())
+
+        req = async_batch_t.AsyncBatchRequest(
+            path=async_batch_t.AsyncBatchRequestPath.CREATE_RECIPE_LINK,
             data=json_data,
             depends_on=depends_on,
             batch_reference=batch_reference,

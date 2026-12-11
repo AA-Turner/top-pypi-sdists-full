@@ -145,9 +145,9 @@ def test_system_reads_refuse_a_non_admin_principal_and_allow_the_operator():
 
 
 def test_the_configured_commands_follow_the_environment():
-    assert configured_system_commands({}) == {"system config show", "system corpora status"}
-    assert configured_system_commands({"PAPYRUS_CMS_AMPLIFY_APP_ID": "a"}) >= {"system deployments status"}
-    assert "system costs summary" not in configured_system_commands({"PAPYRUS_TENANT_ID": "t"})
+    assert configured_system_commands({}) == {"system config show", "system corpora show"}
+    assert configured_system_commands({"PAPYRUS_CMS_AMPLIFY_APP_ID": "a"}) >= {"system deployments show"}
+    assert "system costs show" not in configured_system_commands({"PAPYRUS_TENANT_ID": "t"})
     assert configured_system_commands(ENVIRONMENT) == SYSTEM_READ_COMMANDS
 
 
@@ -177,15 +177,14 @@ def test_an_operator_command_answers_help_from_its_usage_entry_and_runs_nothing(
     assert capsys.readouterr().out.startswith("Usage: papyrus system site copy")
 
 
-def test_every_operator_function_names_a_real_old_command_and_a_usage_entry():
-    from papyrus.operator.command_usage import usage_for_path
-
+def test_every_operator_function_names_a_real_old_command_and_a_typed_verb():
     from .cli import PORTED_COMMANDS
-    from .command_registry import GRAMMAR
+    from .command_registry import BY_PATH, GRAMMAR, OPERATOR_WRITE
     from .system_cli import CONTENT_COMMANDS
 
     for name, (key, group, command, leading) in CONTENT_COMMANDS.items():
         assert f"{group}:{command}" in PORTED_COMMANDS, name
-        assert usage_for_path(key.split()) is not None and usage_for_path(key.split()).lane in ("operator", "unverified"), key
+        verb = BY_PATH[tuple(key.split())]
+        assert verb.cli_function == f"system_cli:{name}" and verb.lane == OPERATOR_WRITE and verb.options is not None, key
     functions = {verb.cli_function.split(":")[1] for verb in GRAMMAR if verb.cli_function.startswith("system_cli:")}
     assert functions == set(CONTENT_COMMANDS) | {"site_copy", "content_convert_guideline_files"}

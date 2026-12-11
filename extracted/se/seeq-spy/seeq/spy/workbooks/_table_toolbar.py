@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import textwrap
 from abc import ABC, abstractmethod
 from collections.abc import MutableSequence
@@ -13,6 +14,30 @@ from seeq.spy._errors import *
 from seeq.spy.workbooks._context_switchable import ContextSwitchable
 
 ColsT = TypeVar('ColsT', bound='Columns')
+
+# Mirrors headers in TableBuilderStore.initialize(); keys are TableBuilderState property names. Both are in
+# client/packages/webserver/app/src/tableBuilder/tableBuilder.store.ts.
+_DEFAULT_TABLE_STATE: Dict[str, Any] = {
+    'headers': {
+        'condition': {
+            'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
+            'format': 'lll'
+        },
+        'simple': {
+            'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
+            'format': 'lll'
+        }
+    },
+    'columns': {
+        'condition': [],
+        'simple': []
+    }
+}
+
+_DEFAULT_COLUMN_DEFINITION: Dict[str, Any] = {
+    'headerTextStyle': ['bold'],
+    'headerTextAlign': 'center'
+}
 
 
 # refer client/packages/webserver/app/src/tableBuilder
@@ -29,23 +54,9 @@ class TableToolbar(ContextSwitchable, Generic[ColsT]):
         STRIPED = 'isTableStriped'
         AUTO_GROUP_COLUMN = 'autoGroupColumn'
 
-        # Most strings below are frontend property names; see TableBuilderState in tableBuilder.store.ts.
-        DEFAULT_TABLE_STATE = {
-            'headers': {
-                'condition': {
-                    'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
-                    'format': 'lll'
-                },
-                'simple': {
-                    'type': _shared_definition_constants.TABLE_BUILDER_HEADER_TYPE.START_END,
-                    'format': 'lll'
-                }
-            },
-            'columns': {
-                'condition': [],
-                'simple': []
-            }
-        }
+        @staticmethod
+        def default_table_state() -> Dict[str, Any]:
+            return copy.deepcopy(_DEFAULT_TABLE_STATE)
 
     TABLE_MODE = None
 
@@ -143,7 +154,7 @@ class TableToolbar(ContextSwitchable, Generic[ColsT]):
         workstep_stores = workstep.get_workstep_stores()
         return _common.get(
             workstep_stores, TableToolbar.CONSTANTS.TABLE_STORE_NAME,
-            default=TableToolbar.CONSTANTS.DEFAULT_TABLE_STATE,
+            default=TableToolbar.CONSTANTS.default_table_state(),
             assign_default=True
         )
 
@@ -841,10 +852,9 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
     """
 
     class CONSTANTS:
-        DEFAULT_COLUMN_DEFINITION: Dict[str, Any] = {
-            'headerTextStyle': ['bold'],
-            'headerTextAlign': 'center'
-        }
+        @staticmethod
+        def default_column_definition() -> Dict[str, Any]:
+            return copy.deepcopy(_DEFAULT_COLUMN_DEFINITION)
 
     TABLE_MODE = TableToolbar.CONSTANTS.CONDITION_TABLE_MODE
 
@@ -875,7 +885,7 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
             The name of the property to add as a column
 
         """
-        column_definition = self.CONSTANTS.DEFAULT_COLUMN_DEFINITION.copy()
+        column_definition = self.CONSTANTS.default_column_definition()
         # There are four 'Condition Extra Columns' that are treated differently by the frontend
         # Start Time, End Time, Name, and Asset have special keys and do not have type 'capsuleProperty'
         # To prevent users from having to know that you have to put nameExpression to get the condition name
@@ -960,7 +970,7 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
         if statistic.lower() not in TableColumn.CONSTANTS.SIGNAL_STATISTICS:
             raise SPyValueError(f"'statistic' must be one of {list(TableColumn.CONSTANTS.SIGNAL_STATISTICS.keys())}")
 
-        column_definition = self.CONSTANTS.DEFAULT_COLUMN_DEFINITION.copy()
+        column_definition = self.CONSTANTS.default_column_definition()
 
         statistic_key = TableColumn.CONSTANTS.SIGNAL_STATISTICS[statistic.lower()]
         column_definition['key'] = f"{statistic_key}_{item_id}"
@@ -1008,7 +1018,7 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
                 cells[self[i].key] = value
         if isinstance(column_values, dict):
             cells = column_values
-        column_definition = self.CONSTANTS.DEFAULT_COLUMN_DEFINITION.copy()
+        column_definition = self.CONSTANTS.default_column_definition()
         column_definition['type'] = 'text'
         column_definition['key'] = _common.new_placeholder_guid()
         column_definition['cells'] = cells
@@ -1030,7 +1040,7 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
         Enable and return the row that displays column labels in the table.
         Once returned, the row can be manipulated to adjust the appearance of the column labels.
         """
-        column_definition = self.CONSTANTS.DEFAULT_COLUMN_DEFINITION.copy()
+        column_definition = self.CONSTANTS.default_column_definition()
         column_definition['key'] = ConditionTableRow.CONSTANTS.COLUMN_LABELS
         return cast(ConditionTableRow, self._add_column(column_definition))
 
@@ -1049,7 +1059,7 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
         When the row is present, units will be moved from within each cell to the row.
         Once returned, this row can be manipulated to adjust the appearance of the units of measure.
         """
-        column_definition = self.CONSTANTS.DEFAULT_COLUMN_DEFINITION.copy()
+        column_definition = self.CONSTANTS.default_column_definition()
         column_definition['key'] = ConditionTableRow.CONSTANTS.UNIT_OF_MEASURE
         return cast(ConditionTableRow, self._add_column(column_definition))
 

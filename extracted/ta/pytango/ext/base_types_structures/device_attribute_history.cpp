@@ -12,8 +12,5 @@ void export_device_attribute_history(py::module &m) {
         .def(py::init<>())
 
         // Copy constructor
-        .def(py::init<const Tango::DeviceAttributeHistory &>())
-
-        // Methods
-        .def("has_failed", &Tango::DeviceAttributeHistory::has_failed);
+        .def(py::init<const Tango::DeviceAttributeHistory &>());
 }

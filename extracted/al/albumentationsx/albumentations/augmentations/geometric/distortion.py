@@ -42,7 +42,7 @@ from pydantic import (
 )
 
 import albumentations.augmentations.pixel.functional as fpixel
-from albumentations.augmentations.utils import check_range
+from albumentations.augmentations.utils import check_range, fit_fill
 from albumentations.core.bbox_utils import BboxProcessor
 from albumentations.core.invocation import SamplingContext
 from albumentations.core.pydantic import (
@@ -135,7 +135,7 @@ class BaseRemapTransform(DualTransform):
             map_y,
             interpolation=self.interpolation,
             border_mode=self.border_mode,
-            border_value=self.fill,
+            border_value=fit_fill(self.fill, img.shape[-1], "fill"),
         )
         return fgeometric.clip_if_interpolation_can_overshoot(result, self.interpolation, source=img)
 
@@ -155,7 +155,7 @@ class BaseRemapTransform(DualTransform):
             map_y,
             interpolation=self.mask_interpolation,
             border_mode=self.border_mode,
-            border_value=self.fill_mask,
+            border_value=fit_fill(self.fill_mask, mask.shape[-1], "fill_mask"),
         )
 
     def apply_to_bboxes(
@@ -689,9 +689,16 @@ class OpticalDistortion(BaseDistortion):
 
     Examples:
         >>> import albumentations as A
+        >>> import numpy as np
+        >>> image = np.zeros((100, 100, 3), dtype=np.uint8)
+        >>> mask = np.zeros((100, 100), dtype=np.uint8)
+        >>> bboxes = np.array([[10, 10, 60, 60]], dtype=np.float32)
+        >>> keypoints = np.array([[30, 30]], dtype=np.float32)
+        >>>
         >>> transform = A.Compose([
         ...     A.OpticalDistortion(distort_range=(-0.1, 0.1), p=1.0),
-        ... ])
+        ... ], bbox_params=A.BboxParams(coord_format="pascal_voc"),
+        ...    keypoint_params=A.KeypointParams(coord_format="xy"))
         >>> transformed = transform(image=image, mask=mask, bboxes=bboxes, keypoints=keypoints)
         >>> transformed_image = transformed['image']
         >>> transformed_mask = transformed['mask']
@@ -875,9 +882,16 @@ class GridDistortion(BaseDistortion):
 
     Examples:
         >>> import albumentations as A
+        >>> import numpy as np
+        >>> image = np.zeros((100, 100, 3), dtype=np.uint8)
+        >>> mask = np.zeros((100, 100), dtype=np.uint8)
+        >>> bboxes = np.array([[10, 10, 60, 60]], dtype=np.float32)
+        >>> keypoints = np.array([[30, 30]], dtype=np.float32)
+        >>>
         >>> transform = A.Compose([
         ...     A.GridDistortion(num_steps=5, distort_range=(-0.3, 0.3), p=1.0),
-        ... ])
+        ... ], bbox_params=A.BboxParams(coord_format="pascal_voc"),
+        ...    keypoint_params=A.KeypointParams(coord_format="xy"))
         >>> transformed = transform(image=image, mask=mask, bboxes=bboxes, keypoints=keypoints)
         >>> transformed_image = transformed['image']
         >>> transformed_mask = transformed['mask']

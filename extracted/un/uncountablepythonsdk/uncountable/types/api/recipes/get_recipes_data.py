@@ -15,6 +15,7 @@ from ... import base_t
 from ... import experiment_groups_t
 from ... import inputs_t
 from ... import outputs_t
+from ... import recipe_inputs_t
 from ... import recipe_metadata_t
 from ... import recipe_step_relationships_t
 from ... import recipe_tags_t
@@ -139,8 +140,10 @@ class RecipeInput(msgspec.Struct, kw_only=True):
     input_lot_recipe_id: base_t.ObjectId | None
     recipe_step_id: base_t.ObjectId
     quantity_json: base_t.JsonValue
+    quantity_basis: recipe_inputs_t.QuantityBasis
     curve_id: base_t.ObjectId | None
     actual_quantity_json: base_t.JsonValue
+    actual_quantity_basis: recipe_inputs_t.QuantityBasis | None
     behavior: str
     ingredient_role_id: base_t.ObjectId | None
     recipe_ingredient_placeholder_id: base_t.ObjectId | None

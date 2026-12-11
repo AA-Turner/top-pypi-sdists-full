@@ -247,12 +247,6 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     #   * This would allow for each column to capture the `"html"` type hint properly
     #     for object and unknown columns. Currently, there is no way to determine which
     #     cells are HTML-like during orjson serialization.
-    # * Even better, would be to move `orjson` serialization to the websocket
-    #   serialization.
-    #   * No need to serialize to JSON, then unserialize, then serialize again when
-    #     sending it to the client!
-    #   * The only serialization would occur during "send to browser"
-    #   * This approach would lose the ability to upgrade the column type hints to "html"
 
     # Faster than `data.rows()` for tall frames, and pandas' nullable dtypes stay
     # Python scalars (`itertuples()` yields numpy scalars, which orjson can't encode).
@@ -297,10 +291,6 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
         default=default_orjson_serializer,
         # option=(orjson.OPT_NAIVE_UTC),
     )
-    # Free the row tuples before decoding, so that they are not held in memory
-    # alongside the decoded rows
-    del data_rows
-    data_val = orjson.loads(payload)
 
     deduped_html_deps = (
         _resolve_processed_dependencies(html_deps) if len(html_deps) > 1 else html_deps
@@ -308,7 +298,7 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
 
     return {
         "columns": data.columns,
-        "data": data_val,
+        "data": orjson.Fragment(payload),
         "typeHints": type_hints,
         "htmlDeps": deduped_html_deps,
     }
@@ -418,15 +408,11 @@ def subset_frame(
     narwhals 2.24.0)
     """
     # The nested if-else structure is used to navigate around narwhals' typing system and lack of `:` operator outside of `[`, `]`.
-
-    # Note: pyright resolves `DataFrame.__getitem__` to the overload returning `Self`
-    # (i.e. `DataFrameT`), but pyrefly resolves `Self` to the type variable's bound
-    # (`DataFrame[Any]`), hence the pyrefly ignores on the subsetted returns.
     if cols is None:
         if rows is None:
             return data
         else:
-            return data[rows, :]  # pyrefly: ignore[bad-return]
+            return data[rows, :]
     else:
         # `cols` is not None. Resolve names to positions once, here, so that the
         # subsetting below only ever deals with positions.
@@ -435,12 +421,12 @@ def subset_frame(
         # Return a DataFrame with no rows or columns
         # If there are no columns, there are no Series objects to support any rows
         if len(col_indexes) == 0:
-            return data[[], []]  # pyrefly: ignore[bad-return]
+            return data[[], []]
 
         if rows is None:
-            return data[:, col_indexes]  # pyrefly: ignore[bad-return]
+            return data[:, col_indexes]
         else:
-            return data[rows, col_indexes]  # pyrefly: ignore[bad-return]
+            return data[rows, col_indexes]
 
 
 class ScatterValues(TypedDict):

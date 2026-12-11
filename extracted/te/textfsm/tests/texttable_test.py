@@ -543,6 +543,16 @@ a,b, c, d  # Trim comment
         t.LabelValueTable(['c', 'a']))
     self.assertRaises(texttable.TableError, t.LabelValueTable, ['a', 'z'])
 
+  def testTableWithLabelsDefaultMultiCharHeader(self):
+    t = texttable.TextTable()
+    t.header = ('Interface', 'Status')
+    t.Append(('ge-0/0/0', 'up'))
+    t.Append(('ge-0/0/1', 'down'))
+    self.assertEqual(
+        '# LABEL Interface\nge-0/0/0.Status up\nge-0/0/1.Status down\n',
+        t.LabelValueTable())
+    self.assertEqual(t.LabelValueTable(['Interface']), t.LabelValueTable())
+
   def testTextJustify(self):
     t = texttable.TextTable()
     self.assertEqual([' a    '], t._TextJustify('a', 6))
@@ -818,6 +828,26 @@ a,b, c, d  # Trim comment
     self.assertEqual(['duis', 'aute', 'irure'], table[1].values)
     self.assertEqual(['lorem', 'ipsum', 'dolor'], table[2].values)
     self.assertEqual(['ut', 'enim', 'ad'], table[3].values)
+
+    # Numbers sort numerically and before text in the same column.
+    table = texttable.TextTable()
+    table.header = ('Col1', 'Col2')
+    table.Append(('eth0', 'auto'))
+    table.Append(('eth0', '9000'))
+    table.Append(('eth0', '1500'))
+    table.sort()
+    self.assertEqual(['eth0', '1500'], table[1].values)
+    self.assertEqual(['eth0', '9000'], table[2].values)
+    self.assertEqual(['eth0', 'auto'], table[3].values)
+
+    # List values.
+    table = texttable.TextTable()
+    table.header = ('Col1', 'Col2')
+    table.Append(('eth0', ['b']))
+    table.Append(('eth0', ['a']))
+    table.sort()
+    self.assertEqual(['eth0', ['a']], table[1].values)
+    self.assertEqual(['eth0', ['b']], table[2].values)
 
     # Test with different key
     table = MakeTable()

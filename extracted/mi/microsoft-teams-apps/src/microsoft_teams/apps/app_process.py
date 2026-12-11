@@ -4,15 +4,13 @@ Licensed under the MIT License.
 """
 
 import logging
-import warnings
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, TypeGuard, Union, cast
 
 from microsoft_teams.api import (
+    Account,
     ActivityBase,
-    ActivityParams,
     ActivityTypeAdapter,
-    AgenticIdentity,
     ApiClient,
     ApiClientSettings,
     ConversationReference,
@@ -25,7 +23,6 @@ from microsoft_teams.api.activities import Activity as ValidatedActivity
 from microsoft_teams.api.activities.invoke_activity import InvokeActivity as InvokeActivityBase
 from microsoft_teams.api.auth.cloud_environment import PUBLIC, CloudEnvironment
 from microsoft_teams.api.clients.user.params import GetUserTokenParams
-from microsoft_teams.cards import AdaptiveCard
 from microsoft_teams.common import Client, LocalStorage, Storage
 from opentelemetry.trace import Span
 
@@ -45,11 +42,17 @@ from .diagnostics._helpers import (
     record_turn_duration,
 )
 from .events import ActivityEvent, ActivityResponseEvent, ActivitySentEvent, ErrorEvent
-from .files_credential import select_files_credential, select_inline_image_credential
+from .files_credential import (
+    is_agentic_user_turn,
+    select_files_credential,
+    select_inline_image_credential,
+    select_sharepoint_credential,
+)
 from .oauth_flow import OAuthFlowRegistry
 from .plan import Plan
 from .plugins import PluginActivityEvent, PluginBase
-from .routing.activity_context import CONVERSATION_REF_SEND_DEPRECATION, ActivityContext
+from .plugins.streamer import StreamerProtocol
+from .routing.activity_context import ActivityContext, ReplyMode
 from .routing.router import ActivityHandler, ActivityRouter
 from .state import TurnStateLoader
 from .token_provider import AppTokenProvider
@@ -76,7 +79,7 @@ class ActivityProcessor:
         http_client: Client,
         token_provider: AppTokenProvider,
         get_app_graph_token: Callable[[Optional[str]], Awaitable[Optional[TokenProtocol]]],
-        get_agentic_graph_token: Callable[[AgenticIdentity, Optional[str]], Awaitable[Optional[TokenProtocol]]],
+        get_agentic_graph_token: Callable[[Account, Optional[str]], Awaitable[Optional[TokenProtocol]]],
         api_client_settings: Optional[ApiClientSettings],
         cloud: CloudEnvironment = PUBLIC,
         graph_base_url_root: Optional[str] = None,
@@ -84,6 +87,16 @@ class ActivityProcessor:
         agent365_baggage_options: Agent365BaggageOptions | bool | None = None,
         state_loader: Optional[TurnStateLoader] = None,
         oauth_registry: Optional[OAuthFlowRegistry] = None,
+        reply_mode: ReplyMode = "combined",
+        *,
+        # Gets the bot's app-only SharePoint token, never with a client secret.
+        # Returns None when the app has no other credential.
+        get_sharepoint_token: Callable[[str, Optional[str]], Awaitable[Optional[TokenProtocol]]],
+        # Gets an agentic app instance's own app-only SharePoint token, as
+        # get_agentic_sharepoint_token(scope, agentic_app_id, tenant).
+        get_agentic_sharepoint_token: Callable[[str, str, str], Awaitable[Optional[TokenProtocol]]],
+        # The kind of credential get_sharepoint_token uses, for telemetry.
+        get_sharepoint_credential_kind: Optional[Callable[[], str]] = None,
     ) -> None:
         self.router = router
         self.id = id
@@ -93,6 +106,9 @@ class ActivityProcessor:
         self.token_provider = token_provider
         self.get_app_graph_token = get_app_graph_token
         self.get_agentic_graph_token = get_agentic_graph_token
+        self.get_sharepoint_token = get_sharepoint_token
+        self.get_sharepoint_credential_kind = get_sharepoint_credential_kind
+        self.get_agentic_sharepoint_token = get_agentic_sharepoint_token
         self.api_client_settings = api_client_settings
         self.cloud = cloud
         self.graph_base_url_root = graph_base_url_root
@@ -100,6 +116,7 @@ class ActivityProcessor:
         self.agent365_baggage_options = agent365_baggage_options
         self.state_loader = state_loader
         self.oauth_registry = oauth_registry
+        self.reply_mode: ReplyMode = reply_mode
 
         # This will be set after the EventManager is initialized due to
         # a circular dependency
@@ -166,12 +183,15 @@ class ActivityProcessor:
         # Resolved at fetch time rather than eagerly, so a turn that never touches files pays nothing for it.
         #
         # An Agentic User reads as itself. An app-only token sees what the app may read tenant-wide, a different set
-        # from what was shared with the agent, so it would 403 on exactly the files the agent was given.
+        # from what was shared with the agentic user, so it would 403 on exactly the files the agentic user was given.
+        # Without its agentic app ID and agentic user ID it gets no token, never the app's. Any other turn gets no Graph
+        # credential.
+        agentic_user_turn = is_agentic_user_turn(activity.recipient)
         files_credential = select_files_credential(
-            agentic_identity=activity.recipient.agentic_identity,
+            recipient=activity.recipient,
+            agentic_user_turn=agentic_user_turn,
             graph_base_url_root=self.graph_base_url_root,
-            get_app_graph_token=lambda: self.get_app_graph_token(tenant_id),
-            get_agentic_graph_token=lambda identity: self.get_agentic_graph_token(identity, tenant_id),
+            get_agentic_graph_token=lambda recipient: self.get_agentic_graph_token(recipient, tenant_id),
         )
 
         # Inline images are read with the turn's Bot API token, not Graph.
@@ -179,6 +199,18 @@ class ActivityProcessor:
             agentic_identity=activity.recipient.agentic_identity,
             service_url=activity.service_url,
             get_token=lambda: api_client.http.token,
+        )
+
+        # On a Teams turn, a personal file's download URL is sent the bot's SharePoint token on a bot's turn, or the
+        # agentic app instance's own on an agentic app instance's turn. An agentic user's turn gets none.
+        files_sharepoint_credential = select_sharepoint_credential(
+            channel_id=activity.channel_id,
+            recipient=activity.recipient,
+            agentic_user_turn=agentic_user_turn,
+            tenant_id=tenant_id,
+            get_sharepoint_token=lambda scope, tenant: self.get_sharepoint_token(scope, tenant),
+            credential_kind=self.get_sharepoint_credential_kind() if self.get_sharepoint_credential_kind else None,
+            get_agentic_sharepoint_token=self.get_agentic_sharepoint_token,
         )
 
         activityCtx = ActivityContext(
@@ -195,31 +227,18 @@ class ActivityProcessor:
             oauth_connection_names=list(self.oauth_registry) if self.oauth_registry is not None else None,
             files_credential=files_credential,
             files_bot_api_credential=files_bot_api_credential,
+            reply_mode=self.reply_mode,
+            files_sharepoint_credential=files_sharepoint_credential,
         )
 
-        send = activityCtx._send  # pyright: ignore[reportPrivateUsage]
-
-        async def updated_send(
-            message: str | ActivityParams | AdaptiveCard,
-            conversation_ref: Optional[ConversationReference] = None,
-        ) -> SentActivity:
-            if conversation_ref is not None:
-                warnings.warn(CONVERSATION_REF_SEND_DEPRECATION, DeprecationWarning, stacklevel=2)
-            res = await send(message, conversation_ref)
-
+        async def handle_sent(event: ActivitySentEvent) -> None:
             if not self.event_manager:
                 raise ValueError("EventManager was not initialized properly")
 
             logger.debug("Calling on_activity_sent for plugins")
-            ref = conversation_ref or activityCtx.conversation_ref
+            await self.event_manager.on_activity_sent(event, plugins=plugins)
 
-            await self.event_manager.on_activity_sent(
-                ActivitySentEvent(activity=res, conversation_ref=ref),
-                plugins=plugins,
-            )
-            return res
-
-        activityCtx.send = updated_send
+        activityCtx._sent_handlers.append(handle_sent)  # pyright: ignore[reportPrivateUsage]
 
         plan_attached = False
         get_plan = activityCtx.plan
@@ -258,8 +277,12 @@ class ActivityProcessor:
                     plugins=plugins,
                 )
 
-        activityCtx.stream.on_chunk(handle_chunk)
-        activityCtx.stream.on_close(handle_close)
+        def subscribe_to_stream(stream: StreamerProtocol) -> None:
+            stream.on_chunk(handle_chunk)
+            stream.on_close(handle_close)
+
+        subscribe_to_stream(activityCtx.stream)
+        activityCtx._on_stream_created(subscribe_to_stream)  # pyright: ignore[reportPrivateUsage]
 
         return activityCtx
 

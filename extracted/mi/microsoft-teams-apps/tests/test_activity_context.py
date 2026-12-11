@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Generator, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from httpx2 import AsyncClient, ConnectError, HTTPStatusError, MockTransport, Request, Response
@@ -41,8 +41,19 @@ from microsoft_teams.api import (
 from microsoft_teams.api.activities.typing import TypingActivityInput
 from microsoft_teams.api.auth.cloud_environment import PUBLIC
 from microsoft_teams.api.clients.conversation import ConversationClient
-from microsoft_teams.api.models.entity import QuotedReplyData, QuotedReplyEntity
-from microsoft_teams.apps import ActivityEvent, App, StreamOptions, StreamReplyChain, TurnState, TurnStateContainer
+from microsoft_teams.api.models.entity import ClientInfoEntity, QuotedReplyData, QuotedReplyEntity
+from microsoft_teams.apps import (
+    ActivityEvent,
+    App,
+    ContextStreamerProtocol,
+    ReplyMode,
+    StreamOptions,
+    StreamPlacement,
+    StreamReplyChain,
+    TurnState,
+    TurnStateContainer,
+)
+from microsoft_teams.apps.context_streamer import ContextStreamer
 from microsoft_teams.apps.events import CoreActivity
 from microsoft_teams.apps.oauth_state import get_pending_oauth_sign_ins
 from microsoft_teams.apps.routing.activity_context import ActivityContext, SignInOptions
@@ -75,6 +86,7 @@ def _create_activity_context(
     user_token: str | None = None,
     activity: Any = None,
     oauth_connection_names: list[str] | None = None,
+    reply_mode: Optional[ReplyMode] = None,
 ) -> tuple[ActivityContext[Any], MagicMock]:
     mock_activity = activity if activity is not None else MagicMock()
 
@@ -138,6 +150,8 @@ def _create_activity_context(
         service_url="https://service.example",
     )
 
+    # The context's own default applies unless a test sets a reply mode.
+    extra: dict[str, Any] = {} if reply_mode is None else {"reply_mode": reply_mode}
     ctx = ActivityContext(
         activity=mock_activity,
         app_id="test-app-id",
@@ -150,6 +164,7 @@ def _create_activity_context(
         app_token=MagicMock(),
         cloud=PUBLIC,
         oauth_connection_names=oauth_connection_names,
+        **extra,
     )
     return ctx, mock_activity_sender
 
@@ -371,10 +386,12 @@ class TestActivityContextSendTargeted:
 
         await ctx.send(activity)
 
-        ctx.api.conversations.activities.return_value.update.assert_called_once_with(
-            "existing-msg-id",
-            activity,
-        )
+        update = ctx.api.conversations.activities.return_value.update
+        update.assert_called_once()
+        activity_id, sent_activity = update.call_args.args
+        assert activity_id == "existing-msg-id"
+        assert sent_activity.id == "existing-msg-id"
+        assert sent_activity.text == "Updated message"
         mock_sender.send.assert_not_called()
 
     @pytest.mark.asyncio
@@ -386,7 +403,11 @@ class TestActivityContextSendTargeted:
 
         await ctx.send(activity)
 
-        ctx.api.conversations.activities.return_value.create_targeted.assert_called_once_with(activity)
+        create_targeted = ctx.api.conversations.activities.return_value.create_targeted
+        create_targeted.assert_called_once()
+        sent_activity = create_targeted.call_args.args[0]
+        assert sent_activity.text == "Private reply"
+        assert sent_activity.recipient == activity.recipient
         ctx.api.conversations.activities.return_value.create.assert_not_called()
         mock_sender.send.assert_not_called()
 
@@ -437,6 +458,92 @@ class TestActivityContextSendTargeted:
 
         # Verify recipient was NOT set for non-targeted messages
         assert sent_activity.recipient is None
+
+
+class TestActivityContextSendDoesNotChangeCallerMessage:
+    """send() and reply() leave the message object the caller passed in unchanged."""
+
+    @staticmethod
+    def _targeted_turn(sender: Account, message_id: str) -> tuple[ActivityContext[Any], MagicMock]:
+        activity = MessageActivity(
+            id=message_id,
+            text="Incoming message",
+            from_=sender,
+            recipient=Account(id="bot-id", name="Test Bot", is_targeted=True),
+            conversation=ConversationAccount(id="test-conversation"),
+        )
+        return _create_activity_context(activity=activity)
+
+    @staticmethod
+    def _assert_unchanged(message: MessageActivityInput, text: str) -> None:
+        assert message.text == text
+        assert message.recipient is None
+        assert message.entities is None
+        assert message.from_ is None
+        assert message.conversation is None
+
+    @pytest.mark.asyncio
+    async def test_reused_message_targets_each_turn_and_stays_unchanged(self) -> None:
+        """A message reused across targeted turns targets the current sender and the current inbound message."""
+        template = MessageActivityInput(text="noted")
+        first_sender = Account(id="user-1", name="First User")
+        second_sender = Account(id="user-2", name="Second User")
+
+        first_ctx, _ = self._targeted_turn(first_sender, "1793257586001")
+        await first_ctx.send(template)
+        self._assert_unchanged(template, "noted")
+
+        second_ctx, _ = self._targeted_turn(second_sender, "1793257586002")
+        await second_ctx.send(template)
+        self._assert_unchanged(template, "noted")
+
+        sent = second_ctx.api.conversations.activities.return_value.create_targeted.call_args.args[0]
+        assert sent.recipient is not None
+        assert sent.recipient.id == "user-2"
+        assert sent.recipient.is_targeted is True
+        assert sent.entities is not None
+        infos = [entity for entity in sent.entities if isinstance(entity, TargetedMessageInfoEntity)]
+        assert [info.message_id for info in infos] == ["1793257586002"]
+
+    @pytest.mark.asyncio
+    async def test_reply_without_quote_leaves_message_unchanged(self) -> None:
+        """reply() without a quote sends like send() and leaves the caller's message unchanged."""
+        template = MessageActivityInput(text="noted")
+        # A non-numeric inbound id is not quotable, so reply() goes straight to send().
+        ctx, _ = self._targeted_turn(Account(id="user-1", name="First User"), "f:inbound-message")
+
+        await ctx.reply(template)
+
+        self._assert_unchanged(template, "noted")
+
+    @pytest.mark.asyncio
+    async def test_targeted_send_does_not_share_caller_entities(self) -> None:
+        """A caller's existing entities list keeps only its own entity and is not the list that was sent."""
+        caller_entity = ClientInfoEntity(locale="en-US")
+        template = MessageActivityInput(text="noted", entities=[caller_entity])
+        ctx, _ = self._targeted_turn(Account(id="user-1", name="First User"), "1793257586001")
+
+        await ctx.send(template)
+
+        sent = ctx.api.conversations.activities.return_value.create_targeted.call_args.args[0]
+        assert template.entities == [caller_entity]
+        assert sent.entities is not None
+        assert sent.entities is not template.entities
+        assert caller_entity in sent.entities
+        assert any(isinstance(entity, TargetedMessageInfoEntity) for entity in sent.entities)
+
+    @pytest.mark.asyncio
+    async def test_non_targeted_send_does_not_share_caller_entities(self) -> None:
+        """Without targeting, the sent activity still gets its own entities list."""
+        caller_entity = ClientInfoEntity(locale="en-US")
+        template = MessageActivityInput(text="noted", entities=[caller_entity])
+        ctx, mock_sender = _create_activity_context()
+
+        await ctx.send(template)
+
+        sent = mock_sender.send.call_args[0][0]
+        assert sent.entities == [caller_entity]
+        assert sent.entities is not template.entities
 
 
 class TestActivityContextSend:
@@ -559,8 +666,8 @@ def _inbound_message(
     )
 
 
-def _context_with_reply_chain_methods(activity: Any) -> ActivityContext[Any]:
-    ctx, _ = _create_activity_context(activity=activity)
+def _context_with_reply_chain_methods(activity: Any, reply_mode: Optional[ReplyMode] = None) -> ActivityContext[Any]:
+    ctx, _ = _create_activity_context(activity=activity, reply_mode=reply_mode)
     ctx.api.conversations._create_reply_chain_activity = AsyncMock(
         return_value=SentActivity(id="reply-id", activity_params=MessageActivityInput(text="sent"))
     )
@@ -568,6 +675,62 @@ def _context_with_reply_chain_methods(activity: Any) -> ActivityContext[Any]:
         return_value=SentActivity(id="targeted-reply-id", activity_params=MessageActivityInput(text="sent"))
     )
     return ctx
+
+
+class TestActivityContextStreamFactory:
+    @pytest.mark.parametrize("reply_mode", ["combined", "quote", "thread"])
+    @pytest.mark.parametrize(
+        "case,conversation_type,activity_id,channel_data,thread_root,match_root",
+        [
+            ("personal", "personal", "100", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, "100", None),
+            ("group", "groupChat", "100", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, "100", None),
+            ("existing", "personal", "105", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, "100", "100"),
+            ("group-thread", "groupChat", "105", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, "100", "100"),
+            ("channel", "channel", "100", {"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "100"}}, "100", "100"),
+            ("missing", "personal", "100", {"chat": {"id": CHAT_ID}}, None, None),
+            ("blank-chat", "personal", "100", {"chat": {"id": " "}, "replyChain": {"id": "100"}}, None, None),
+            ("blank-root", "groupChat", "100", {"chat": {"id": CHAT_ID}, "replyChain": {"id": " "}}, None, None),
+            ("targeted", "groupChat", "100", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, None, None),
+            (
+                "acted-on",
+                "personal",
+                "f:callback",
+                {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}, "source": {"name": "message"}},
+                "100",
+                None,
+            ),
+        ],
+    )
+    def test_factory_reuses_placement_rules_with_the_thread_default(
+        self, reply_mode, case, conversation_type, activity_id, channel_data, thread_root, match_root
+    ):
+        activity = _inbound_message(activity_id, channel_data, conversation_type=conversation_type)
+        if case == "targeted":
+            activity.recipient.is_targeted = True
+        if case == "acted-on":
+            activity.reply_to_id = "100"
+        ctx = _context_with_reply_chain_methods(activity, reply_mode=reply_mode)
+        transports = [MagicMock() for _ in range(4)]
+        placements: list[StreamPlacement] = ["thread", "match_level"]
+
+        with patch("microsoft_teams.apps.routing.activity_context.HttpStream", side_effect=transports) as transport:
+            stream: ContextStreamerProtocol = ctx.stream
+            children = [stream.create(placement=placement) for placement in placements]
+            children.append(stream.create())
+            assert ctx.stream is stream
+            assert children == transports[1:]
+            assert all(child is not stream for child in children)
+
+        scope_id = CHANNEL_ID if conversation_type == "channel" else CHAT_ID
+        expected = [
+            call(
+                ctx.api,
+                ctx.conversation_ref,
+                StreamOptions(StreamReplyChain(scope_id, root)) if root is not None else None,
+            )
+            for root in (thread_root, thread_root, match_root, thread_root)
+        ]
+        assert transport.call_args_list == expected
 
 
 class TestActivityContextReplyChainPlacement:
@@ -677,7 +840,11 @@ class TestActivityContextReplyChainPlacement:
         )
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            stream = ctx.stream
+            assert isinstance(stream, ContextStreamer)
+            assert ctx.stream is stream
+            stream.emit("Answer")
+            http_stream.return_value.emit.assert_called_once_with("Answer")
 
         http_stream.assert_called_once_with(
             ctx.api, ctx.conversation_ref, StreamOptions(StreamReplyChain(CHAT_ID, "root-1"))
@@ -695,7 +862,7 @@ class TestActivityContextReplyChainPlacement:
         )
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            assert isinstance(ctx.stream, ContextStreamer)
 
         http_stream.assert_called_once_with(
             ctx.api, ctx.conversation_ref, StreamOptions(StreamReplyChain(CHANNEL_ID, "root-1"))
@@ -718,7 +885,7 @@ class TestActivityContextReplyChainPlacement:
         )
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            assert isinstance(ctx.stream, ContextStreamer)
 
         http_stream.assert_called_once_with(
             ctx.api, ctx.conversation_ref, StreamOptions(StreamReplyChain(CHAT_ID, "root-1"))
@@ -740,7 +907,7 @@ class TestActivityContextReplyChainPlacement:
         )
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            assert isinstance(ctx.stream, ContextStreamer)
 
         http_stream.assert_called_once_with(ctx.api, ctx.conversation_ref, None)
 
@@ -887,6 +1054,31 @@ class TestActivityContextReplyChainPlacement:
         ctx.api.conversations.create_activity.assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("method", ["send", "reply"])
+    async def test_raises_the_error_of_the_retry_when_the_retry_after_a_channel_404_fails(self, method: str) -> None:
+        suffixed = f"{CHANNEL_ID};messageid=root-1"
+        ctx = _context_with_reply_chain_methods(
+            _inbound_message(
+                "reply-2",
+                {"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "root-1"}},
+                suffixed,
+                conversation_type="channel",
+            )
+        )
+        ctx.conversation_ref.conversation.id = suffixed
+        ctx.api.conversations._create_reply_chain_activity = AsyncMock(side_effect=_http_status_error(404))
+        retry_error = _http_status_error(500)
+        ctx.api.conversations.create_activity = AsyncMock(side_effect=retry_error)
+
+        with pytest.raises(HTTPStatusError) as raised:
+            await getattr(ctx, method)("hi")
+
+        assert raised.value is retry_error
+        ctx.api.conversations._create_reply_chain_activity.assert_awaited_once()
+        ctx.api.conversations.create_activity.assert_awaited_once()
+        assert ctx.api.conversations.create_activity.call_args.args[0] == suffixed
+
+    @pytest.mark.asyncio
     async def test_does_not_place_an_update_of_an_existing_message(self) -> None:
         ctx = _context_with_reply_chain_methods(
             _inbound_message("reply-2", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "root-1"}})
@@ -898,17 +1090,6 @@ class TestActivityContextReplyChainPlacement:
 
         ctx.api.conversations.update_activity.assert_called_once()
         assert ctx.api.conversations.update_activity.call_args.args[:2] == ("test-conversation", "existing-1")
-        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_does_not_place_a_typing_activity(self) -> None:
-        ctx = _context_with_reply_chain_methods(
-            _inbound_message("reply-2", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "root-1"}})
-        )
-
-        await ctx.send(TypingActivityInput())
-
-        ctx.api.conversations.create_activity.assert_called_once()
         ctx.api.conversations._create_reply_chain_activity.assert_not_called()
 
     @pytest.mark.asyncio
@@ -978,6 +1159,289 @@ class TestActivityContextReplyChainPlacement:
         await ctx.send("hi")
 
         assert ctx.conversation_ref.conversation.id == "test-conversation"
+
+
+class TestActivityContextReplyChainPlacementOfTyping:
+    """A typing activity is placed in the reply chain like a message."""
+
+    @staticmethod
+    def _typing_context(activity_id: str, conversation_type: str = "personal") -> ActivityContext[Any]:
+        return _context_with_reply_chain_methods(
+            _inbound_message(
+                activity_id,
+                {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}},
+                conversation_type=conversation_type,
+            )
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("conversation_type", ["personal", "groupChat"])
+    async def test_places_a_typing_activity_in_the_reply_chain_when_the_inbound_is_inside_a_thread(
+        self, conversation_type: str
+    ) -> None:
+        ctx = self._typing_context("105", conversation_type)
+
+        await ctx.send(TypingActivityInput())
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (CHAT_ID, "100")
+        sent = reply.call_args.args[2]
+        assert sent.type == "typing"
+        assert sent.conversation.id == CHAT_ID
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_sends_a_typing_activity_to_the_inbound_conversation_for_a_top_level_message(self) -> None:
+        ctx = self._typing_context("100")
+
+        await ctx.send(TypingActivityInput())
+
+        ctx.api.conversations.create_activity.assert_called_once()
+        assert ctx.api.conversations.create_activity.call_args.args[0] == "test-conversation"
+        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_places_a_typing_activity_sent_with_reply_like_send_without_a_quote(self) -> None:
+        ctx = self._typing_context("105")
+
+        await ctx.reply(TypingActivityInput())
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (CHAT_ID, "100")
+        sent = reply.call_args.args[2]
+        assert sent.type == "typing"
+        assert sent.entities is None
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [400, 404])
+    async def test_does_not_fall_back_in_a_chat_after_an_error_from_the_reply_chain_route(
+        self, status_code: int
+    ) -> None:
+        ctx = self._typing_context("105")
+        ctx.api.conversations._create_reply_chain_activity = AsyncMock(side_effect=_http_status_error(status_code))
+
+        with pytest.raises(HTTPStatusError):
+            await ctx.send(TypingActivityInput())
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (CHAT_ID, "100")
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_places_a_typing_activity_in_a_channel_thread_and_falls_back_after_a_404(self) -> None:
+        suffixed = f"{CHANNEL_ID};messageid=100"
+        ctx = _context_with_reply_chain_methods(
+            _inbound_message(
+                "105",
+                {"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "100"}},
+                suffixed,
+                conversation_type="channel",
+            )
+        )
+        ctx.conversation_ref.conversation.id = suffixed
+        ctx.api.conversations._create_reply_chain_activity = AsyncMock(side_effect=_http_status_error(404))
+
+        await ctx.send(TypingActivityInput())
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (CHANNEL_ID, "100")
+        ctx.api.conversations.create_activity.assert_called_once()
+        conversation_id, sent = ctx.api.conversations.create_activity.call_args.args
+        assert conversation_id == suffixed
+        assert sent.type == "typing"
+        assert sent.conversation.id == suffixed
+
+
+_REPLY_MODE_SHAPES = [
+    pytest.param(
+        lambda: _inbound_message(
+            "105", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, conversation_type="personal"
+        ),
+        id="message-inside-a-chat-thread",
+    ),
+    pytest.param(
+        lambda: _inbound_message(
+            "100",
+            {"chat": {"id": "19:group@thread.v2"}, "replyChain": {"id": "100"}},
+            "19:group@thread.v2",
+            "groupChat",
+        ),
+        id="top-level-chat-message",
+    ),
+    pytest.param(
+        lambda: _inbound_message(
+            "105",
+            {"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "100"}},
+            f"{CHANNEL_ID};messageid=100",
+            "channel",
+        ),
+        id="channel-message",
+    ),
+    pytest.param(
+        lambda: _shape(
+            "messageUpdate",
+            activity_id="105",
+            conversation_type="channel",
+            channel_data={"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "100"}},
+        ),
+        id="channel-edit",
+    ),
+]
+
+
+class TestActivityContextReplyMode:
+    """The reply mode decides whether `reply` quotes the inbound activity."""
+
+    @staticmethod
+    def _chat_thread_inbound() -> MessageActivity:
+        return _inbound_message(
+            "105", {"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, conversation_type="personal"
+        )
+
+    @staticmethod
+    def _quoted(ctx: ActivityContext[Any]) -> bool:
+        conversations = ctx.api.conversations
+        if conversations._create_reply_chain_activity.called:
+            sent = conversations._create_reply_chain_activity.call_args.args[2]
+        else:
+            sent = conversations.create_activity.call_args.args[1]
+        return any(isinstance(entity, QuotedReplyEntity) for entity in sent.entities or [])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("inbound", _REPLY_MODE_SHAPES)
+    async def test_leaves_out_the_quote_in_thread_mode(self, inbound: Any) -> None:
+        ctx = _context_with_reply_chain_methods(inbound(), reply_mode="thread")
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("inbound", _REPLY_MODE_SHAPES)
+    @pytest.mark.parametrize("reply_mode", ["combined", "quote"])
+    async def test_keeps_the_quote_in_combined_and_quote_mode(self, inbound: Any, reply_mode: ReplyMode) -> None:
+        ctx = _context_with_reply_chain_methods(inbound(), reply_mode=reply_mode)
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is True
+
+    @pytest.mark.asyncio
+    async def test_still_places_a_thread_mode_reply_inside_a_chat_thread(self) -> None:
+        ctx = _context_with_reply_chain_methods(self._chat_thread_inbound(), reply_mode="thread")
+
+        await ctx.reply("hi")
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (CHAT_ID, "100")
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("channel_data", "conversation_type", "destination"),
+        [
+            pytest.param({"chat": {"id": CHAT_ID}}, "personal", CHAT_ID, id="message-inside-a-chat-thread"),
+            pytest.param({"channel": {"id": CHANNEL_ID}}, "channel", CHANNEL_ID, id="channel-message"),
+        ],
+    )
+    async def test_keeps_a_quote_mode_reply_in_the_thread(
+        self, channel_data: dict[str, Any], conversation_type: str, destination: str
+    ) -> None:
+        inbound = _inbound_message(
+            "105", {**channel_data, "replyChain": {"id": "100"}}, conversation_type=conversation_type
+        )
+        ctx = _context_with_reply_chain_methods(inbound, reply_mode="quote")
+
+        await ctx.reply("hi")
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (destination, "100")
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_quote_in_thread_mode_for_a_channel_inbound_without_a_reply_chain_id(self) -> None:
+        ctx = _context_with_reply_chain_methods(
+            _inbound_message("105", {"channel": {"id": CHANNEL_ID}}, f"{CHANNEL_ID};messageid=100", "channel"),
+            reply_mode="thread",
+        )
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is True
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_quote_in_thread_mode_when_the_inbound_has_no_chat_or_reply_chain_id(self) -> None:
+        meeting_chat = "19:meeting_abc@thread.v2"
+        ctx = _context_with_reply_chain_methods(
+            _inbound_message("105", {"meeting": {"id": "meeting-1"}}, meeting_chat, "groupChat"),
+            reply_mode="thread",
+        )
+        ctx.conversation_ref.conversation.id = meeting_chat
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is True
+        ctx.api.conversations.create_activity.assert_called_once()
+        assert ctx.api.conversations.create_activity.call_args.args[0] == meeting_chat
+        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("app_mode", "call_mode", "quoted"),
+        [("quote", "thread", False), ("thread", "quote", True)],
+        ids=["thread-call-over-quote-app", "quote-call-over-thread-app"],
+    )
+    async def test_lets_the_per_call_reply_mode_override_the_app_setting(
+        self, app_mode: ReplyMode, call_mode: ReplyMode, quoted: bool
+    ) -> None:
+        ctx = _context_with_reply_chain_methods(self._chat_thread_inbound(), reply_mode=app_mode)
+
+        await ctx.reply("hi", reply_mode=call_mode)
+
+        assert self._quoted(ctx) is quoted
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("channel_data", "conversation_type"),
+        [
+            ({"channel": {"id": " "}, "replyChain": {"id": "100"}}, "channel"),
+            ({"chat": {"id": CHAT_ID}, "replyChain": {"id": "100"}}, "channel"),
+            ({"channel": {"id": CHANNEL_ID}, "replyChain": {"id": "100"}}, None),
+        ],
+        ids=[
+            "channel-type-with-a-blank-channel-id",
+            "channel-type-with-a-chat-id-instead-of-a-channel-id",
+            "channel-id-without-a-conversation-type",
+        ],
+    )
+    async def test_keeps_the_quote_in_thread_mode_when_the_channel_and_reply_chain_ids_do_not_place_the_reply(
+        self, channel_data: dict[str, Any], conversation_type: Optional[str]
+    ) -> None:
+        ctx = _context_with_reply_chain_methods(
+            _inbound_message("105", channel_data, conversation_type=conversation_type), reply_mode="thread"
+        )
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is True
+        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
+        assert ctx.api.conversations.create_activity.call_args.args[0] == "test-conversation"
+
+    @pytest.mark.asyncio
+    async def test_treats_an_unknown_reply_mode_like_combined(self) -> None:
+        unknown: Any = "threads"
+        ctx = _context_with_reply_chain_methods(self._chat_thread_inbound(), reply_mode=unknown)
+
+        await ctx.reply("hi")
+
+        assert self._quoted(ctx) is True
 
 
 class TestActivityContextReplyChainOverTransport:
@@ -1072,7 +1536,7 @@ _THREAD_SHAPES = [
     pytest.param(
         dict(type_="invoke", value=SimpleNamespace(message_payload=SimpleNamespace(id="{id}"))), {}, id="message-action"
     ),
-    pytest.param(dict(type_="messageReaction", activity_id="f:9f78d1f3", reply_to_id="{id}"), {}, id="reaction"),
+    pytest.param(dict(type_="messageReaction", activity_id="{id}", reply_to_id="{id}"), {}, id="reaction"),
     pytest.param(dict(type_="messageUpdate", activity_id="{id}"), {}, id="edit"),
     pytest.param(dict(type_="messageDelete", activity_id="{id}"), {}, id="delete"),
 ]
@@ -1134,6 +1598,14 @@ class TestActivityContextReplyChainPlacementByShape:
         ctx = await self._send(_shape("messageReaction", activity_id="105", channel_data=_chat_data("100")))
 
         self._assert_in_inbound_conversation(ctx)
+
+    @pytest.mark.asyncio
+    async def test_places_a_reaction_by_its_reply_to_id_when_its_own_id_differs(self) -> None:
+        ctx = await self._send(
+            _shape("messageReaction", activity_id="100", reply_to_id="105", channel_data=_chat_data("100"))
+        )
+
+        self._assert_in_thread(ctx)
 
     @pytest.mark.asyncio
     async def test_compares_a_message_action_with_the_message_payload_id_not_the_reply_id(self) -> None:
@@ -1258,6 +1730,345 @@ class TestActivityContextReplyChainPlacementByShape:
         reply = ctx.api.conversations._create_reply_chain_activity
         reply.assert_called_once()
         assert reply.call_args.args[:2] == (CHANNEL_ID, "100")
+
+
+_GROUP_CHAT_ID = "19:group@thread.v2"
+_CHAT_SCOPES = [pytest.param("personal", id="personal"), pytest.param("groupChat", id="group")]
+_ORIGINS = [
+    pytest.param(dict(type_="message", activity_id="100"), id="message"),
+    pytest.param(dict(type_="message", reply_to_id="100", extra=_FROM_CARD), id="card-button-message"),
+    pytest.param(dict(type_="invoke", reply_to_id="100"), id="card-invoke"),
+    pytest.param(
+        dict(type_="invoke", value=SimpleNamespace(message_payload=SimpleNamespace(id="100"))), id="message-action"
+    ),
+    pytest.param(dict(type_="messageReaction", activity_id="100", reply_to_id="100"), id="reaction"),
+    pytest.param(dict(type_="messageUpdate", activity_id="100"), id="edit"),
+    pytest.param(dict(type_="messageDelete", activity_id="100"), id="delete"),
+]
+
+
+class TestActivityContextReplyAtTopLevelInAChat:
+    """`reply` at top level in a chat starts a thread under the origin message, except in `quote` mode."""
+
+    @staticmethod
+    def _context(
+        conversation_type: str,
+        reply_mode: Optional[ReplyMode] = None,
+        *,
+        type_: str,
+        activity_id: str = "f:client-id",
+        reply_to_id: Optional[str] = None,
+        value: Any = None,
+        extra: Optional[dict[str, Any]] = None,
+        reply_chain_id: str = "100",
+    ) -> tuple[ActivityContext[Any], str, str]:
+        """A context for an inbound activity at top level, with its conversation id and the chat id of a thread."""
+        conversation_id = "a:encrypted-conversation" if conversation_type == "personal" else _GROUP_CHAT_ID
+        chat_id = CHAT_ID if conversation_type == "personal" else _GROUP_CHAT_ID
+        activity = SimpleNamespace(
+            type=type_,
+            id=activity_id,
+            reply_to_id=reply_to_id,
+            value=value,
+            text="Hello world",
+            from_=Account(id="user-id", name="Test User"),
+            recipient=Account(id="bot-id", name="Test Bot"),
+            conversation=ConversationAccount(id=conversation_id, conversation_type=conversation_type),
+            channel_data=ChannelData.model_validate(
+                {"chat": {"id": chat_id}, "replyChain": {"id": reply_chain_id}, **(extra or {})}
+            ),
+        )
+        ctx = _context_with_reply_chain_methods(activity, reply_mode=reply_mode)
+        ctx.conversation_ref.conversation.id = conversation_id
+        return ctx, conversation_id, chat_id
+
+    @staticmethod
+    def _assert_threaded(ctx: ActivityContext[Any], chat_id: str) -> None:
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (chat_id, "100")
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @staticmethod
+    def _assert_top_level(ctx: ActivityContext[Any], conversation_id: str) -> None:
+        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
+        ctx.api.conversations.create_activity.assert_called_once()
+        assert ctx.api.conversations.create_activity.call_args.args[0] == conversation_id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("conversation_type", _CHAT_SCOPES)
+    @pytest.mark.parametrize("origin", _ORIGINS)
+    async def test_starts_a_thread_under_the_origin_message_by_default(
+        self, origin: dict[str, Any], conversation_type: str
+    ) -> None:
+        ctx, _, chat_id = self._context(conversation_type, **origin)
+
+        await ctx.reply("hi")
+
+        self._assert_threaded(ctx, chat_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("conversation_type", _CHAT_SCOPES)
+    @pytest.mark.parametrize("origin", _ORIGINS)
+    async def test_starts_a_thread_under_the_origin_message_in_thread_mode(
+        self, origin: dict[str, Any], conversation_type: str
+    ) -> None:
+        ctx, _, chat_id = self._context(conversation_type, "thread", **origin)
+
+        await ctx.reply("hi")
+
+        self._assert_threaded(ctx, chat_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("conversation_type", _CHAT_SCOPES)
+    @pytest.mark.parametrize("origin", _ORIGINS)
+    async def test_keeps_the_reply_at_top_level_in_quote_mode(
+        self, origin: dict[str, Any], conversation_type: str
+    ) -> None:
+        ctx, conversation_id, _ = self._context(conversation_type, "quote", **origin)
+
+        await ctx.reply("hi")
+
+        self._assert_top_level(ctx, conversation_id)
+
+    @pytest.mark.asyncio
+    async def test_starts_a_thread_when_the_call_passes_thread_mode_over_an_app_set_to_quote(self) -> None:
+        ctx, _, chat_id = self._context("groupChat", "quote", type_="message", activity_id="100")
+
+        await ctx.reply("hi", reply_mode="thread")
+
+        self._assert_threaded(ctx, chat_id)
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_reply_at_top_level_when_the_call_passes_quote_mode_over_an_app_set_to_thread(
+        self,
+    ) -> None:
+        ctx, conversation_id, _ = self._context("groupChat", "thread", type_="message", activity_id="100")
+
+        await ctx.reply("hi", reply_mode="quote")
+
+        self._assert_top_level(ctx, conversation_id)
+        assert ctx.api.conversations.create_activity.call_args.args[1].text == '<quoted messageId="100"/> hi'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("reply_mode", "text"), [("combined", '<quoted messageId="100"/> hi'), ("thread", "hi")])
+    async def test_quotes_the_inbound_message_in_the_new_thread_only_in_combined_mode(
+        self, reply_mode: ReplyMode, text: str
+    ) -> None:
+        ctx, _, chat_id = self._context("groupChat", reply_mode, type_="message", activity_id="100")
+
+        await ctx.reply("hi")
+
+        self._assert_threaded(ctx, chat_id)
+        assert ctx.api.conversations._create_reply_chain_activity.call_args.args[2].text == text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply_mode", "text"),
+        [pytest.param(None, '<quoted messageId="100"/> hi', id="default"), pytest.param("thread", "hi", id="thread")],
+    )
+    async def test_quotes_the_reacted_message_in_the_new_thread_only_in_combined_mode(
+        self, reply_mode: Optional[ReplyMode], text: str
+    ) -> None:
+        ctx, _, chat_id = self._context(
+            "groupChat", reply_mode, type_="messageReaction", activity_id="100", reply_to_id="100"
+        )
+
+        await ctx.reply("hi")
+
+        self._assert_threaded(ctx, chat_id)
+        assert ctx.api.conversations._create_reply_chain_activity.call_args.args[2].text == text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply_mode", [None, "thread"], ids=["default", "thread"])
+    @pytest.mark.parametrize(
+        ("origin", "text"),
+        [
+            pytest.param(
+                dict(type_="message", reply_to_id="f:7be43fc9", extra=_FROM_CARD), "hi", id="card-message-f-id"
+            ),
+            pytest.param(dict(type_="message", extra=_FROM_CARD), "hi", id="card-message-without-reply-to-id"),
+            pytest.param(dict(type_="invoke", reply_to_id="1:abc"), "hi", id="invoke-with-encrypted-reply-to-id"),
+            pytest.param(
+                dict(type_="messageReaction", activity_id="100"),
+                '<quoted messageId="100"/> hi',
+                id="reaction-without-reply-to-id",
+            ),
+        ],
+    )
+    async def test_keeps_the_reply_at_top_level_when_the_origin_message_cannot_start_a_thread(
+        self, origin: dict[str, Any], text: str, reply_mode: Optional[ReplyMode]
+    ) -> None:
+        """A reply that does not land in a thread keeps the quote in `thread` mode too."""
+        ctx, conversation_id, _ = self._context("personal", reply_mode, **origin)
+
+        await ctx.reply("hi")
+
+        self._assert_top_level(ctx, conversation_id)
+        assert ctx.api.conversations.create_activity.call_args.args[1].text == text
+
+    @pytest.mark.asyncio
+    async def test_updates_a_reply_that_started_a_thread_in_a_personal_chat_through_the_inbound_conversation(
+        self,
+    ) -> None:
+        """Covers a 1:1 chat only, since in a group chat the chat id is the inbound conversation id."""
+        ctx, conversation_id, chat_id = self._context("personal", type_="message", activity_id="100")
+        sent = await ctx.reply("hi")
+        self._assert_threaded(ctx, chat_id)
+
+        await ctx.send(MessageActivityInput(id=sent.id, text="Done"))
+
+        ctx.api.conversations._create_reply_chain_activity.assert_called_once()
+        ctx.api.conversations.create_activity.assert_not_called()
+        update = ctx.api.conversations.update_activity
+        update.assert_called_once()
+        assert update.call_args.args[:2] == (conversation_id, sent.id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "root", ["f:abc", "000", "\u0661\u0660\u0660"], ids=["f-id", "all-zeros", "non-ascii-digits"]
+    )
+    async def test_keeps_the_reply_at_top_level_when_the_origin_and_root_ids_match_but_are_not_message_ids(
+        self, root: str
+    ) -> None:
+        ctx, conversation_id, _ = self._context("personal", type_="invoke", reply_to_id=root, reply_chain_id=root)
+
+        await ctx.reply("hi")
+
+        self._assert_top_level(ctx, conversation_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply_mode", [None, "thread"], ids=["default", "thread"])
+    async def test_does_not_start_a_thread_for_a_typing_activity_sent_with_reply(
+        self, reply_mode: Optional[ReplyMode]
+    ) -> None:
+        ctx, conversation_id, _ = self._context("personal", reply_mode, type_="message", activity_id="100")
+
+        await ctx.reply(TypingActivityInput())
+
+        self._assert_top_level(ctx, conversation_id)
+        assert ctx.api.conversations.create_activity.call_args.args[1].type == "typing"
+
+    @pytest.mark.asyncio
+    async def test_send_and_quote_stay_at_level_while_the_default_stream_threads(self) -> None:
+        ctx, conversation_id, _ = self._context("groupChat", type_="message", activity_id="100")
+        ctx.api.from_service_url.return_value = ctx.api
+        ctx.api.conversations.create_activity = AsyncMock(
+            side_effect=lambda _conversation_id, activity: SentActivity(id="answer", activity_params=activity)
+        )
+
+        await ctx.send("hi")
+        await ctx.quote("100", "hi")
+        with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
+            _ = ctx.stream
+
+        ctx.api.conversations._create_reply_chain_activity.assert_not_called()
+        calls = ctx.api.conversations.create_activity.call_args_list
+        assert [call.args[0] for call in calls] == [conversation_id] * 2
+        http_stream.assert_called_once_with(
+            ctx.api, ctx.conversation_ref, StreamOptions(StreamReplyChain(conversation_id, "100"))
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("targeted", [False, True])
+    async def test_standalone_plan_completion_threads_while_plan_updates_stay_at_level(self, targeted: bool) -> None:
+        ctx, conversation_id, chat_id = self._context("groupChat", type_="message", activity_id="100")
+        if targeted:
+            ctx.activity.recipient.is_targeted = True
+        ctx.api.from_service_url.return_value = ctx.api
+        sent = AsyncMock(side_effect=lambda *args: SentActivity(id="sent", activity_params=args[-1]))
+        ctx.api.conversations.create_activity = sent
+        ctx.api.conversations._create_reply_chain_activity = sent
+
+        await ctx.plan().start([])
+        await ctx.plan().complete("Done")
+
+        routes = [call.args[:-1] for call in sent.call_args_list]
+        if targeted:
+            assert routes == [(conversation_id,), (conversation_id,)]
+        else:
+            assert routes == [(conversation_id,), (chat_id, "100")]
+        assert sent.call_args.args[-1].text == "Done"
+
+    @pytest.mark.asyncio
+    async def test_does_not_start_a_thread_for_send_when_the_app_reply_mode_is_thread(self) -> None:
+        ctx, conversation_id, _ = self._context("groupChat", "thread", type_="message", activity_id="100")
+
+        await ctx.send("hi")
+
+        self._assert_top_level(ctx, conversation_id)
+        assert ctx.api.conversations.create_activity.call_args.args[1].text == "hi"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [404, 400])
+    async def test_raises_after_an_error_from_the_reply_chain_route_without_sending_at_top_level(
+        self, status_code: int
+    ) -> None:
+        ctx, _, chat_id = self._context("groupChat", type_="message", activity_id="100")
+        ctx.api.conversations._create_reply_chain_activity = AsyncMock(side_effect=_http_status_error(status_code))
+
+        with pytest.raises(HTTPStatusError):
+            await ctx.reply("hi")
+
+        reply = ctx.api.conversations._create_reply_chain_activity
+        reply.assert_called_once()
+        assert reply.call_args.args[:2] == (chat_id, "100")
+        ctx.api.conversations.create_activity.assert_not_called()
+
+    @staticmethod
+    def _targeted_context(reply_mode: ReplyMode) -> ActivityContext[Any]:
+        inbound = _inbound_message(
+            "100", {"chat": {"id": _GROUP_CHAT_ID}, "replyChain": {"id": "100"}}, _GROUP_CHAT_ID, "groupChat"
+        )
+        inbound.recipient.is_targeted = True
+        ctx = _context_with_reply_chain_methods(inbound, reply_mode=reply_mode)
+        ctx.conversation_ref.conversation.id = _GROUP_CHAT_ID
+        return ctx
+
+    @staticmethod
+    def _assert_targeted_to_the_sender(sent: Any) -> None:
+        assert sent.recipient is not None
+        assert sent.recipient.id == "user-id"
+        assert sent.recipient.is_targeted is True
+        assert all(not isinstance(entity, QuotedReplyEntity) for entity in sent.entities or [])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply_mode", ["combined", "thread"])
+    async def test_does_not_start_a_thread_for_a_targeted_inbound_message_at_top_level_in_a_group_chat(
+        self, reply_mode: ReplyMode
+    ) -> None:
+        ctx = self._targeted_context(reply_mode)
+
+        await ctx.reply("hi")
+
+        conversations = ctx.api.conversations
+        conversations.create_targeted_activity.assert_called_once()
+        assert conversations.create_targeted_activity.call_args.args[0] == _GROUP_CHAT_ID
+        self._assert_targeted_to_the_sender(conversations.create_targeted_activity.call_args.args[1])
+        conversations._create_targeted_reply_chain_activity.assert_not_called()
+        conversations._create_reply_chain_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_keeps_a_targeted_reply_at_top_level_in_quote_mode(self) -> None:
+        ctx = self._targeted_context("quote")
+
+        await ctx.reply("hi")
+
+        conversations = ctx.api.conversations
+        conversations.create_targeted_activity.assert_called_once()
+        assert conversations.create_targeted_activity.call_args.args[0] == _GROUP_CHAT_ID
+        self._assert_targeted_to_the_sender(conversations.create_targeted_activity.call_args.args[1])
+        conversations._create_targeted_reply_chain_activity.assert_not_called()
+        conversations._create_reply_chain_activity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_places_an_unknown_reply_mode_like_combined(self) -> None:
+        unknown: Any = "threads"
+        ctx, _, chat_id = self._context("personal", unknown, type_="message", activity_id="100")
+
+        await ctx.reply("hi")
+
+        self._assert_threaded(ctx, chat_id)
 
 
 def _payload(fields: dict[str, Any], reply_chain_id: str, source: str | None = None) -> dict[str, Any]:
@@ -1393,19 +2204,20 @@ def _null_and_empty_payload(
     return payload
 
 
-# (activity fields, source, replyChain.id, expected). The chat reply chain is 100 and the message is 105 unless stated.
+# Expected columns distinguish send placement from the thread-default stream placement.
 _NULL_AND_EMPTY_CASES: list[Any] = [
-    pytest.param({"type": "message", "id": "105"}, _ABSENT, "100", True, id="1-message-without-source"),
-    pytest.param({"type": "message", "id": "105"}, None, "100", True, id="2-message-source-null"),
-    pytest.param({"type": "message", "id": "100"}, None, "100", False, id="3-root-message-source-null"),
-    pytest.param({"type": "message", "id": "100"}, {}, "100", False, id="3b-root-message-source-empty-object"),
+    pytest.param({"type": "message", "id": "105"}, _ABSENT, "100", True, True, id="1-message-without-source"),
+    pytest.param({"type": "message", "id": "105"}, None, "100", True, True, id="2-message-source-null"),
+    pytest.param({"type": "message", "id": "100"}, None, "100", False, True, id="3-root-message-source-null"),
+    pytest.param({"type": "message", "id": "100"}, {}, "100", False, True, id="3b-root-message-source-empty-object"),
     pytest.param(
-        {"type": "message", "id": "105", "replyToId": "100"}, {}, "100", True, id="4-message-source-empty-object"
+        {"type": "message", "id": "105", "replyToId": "100"}, {}, "100", True, True, id="4-message-source-empty-object"
     ),
     pytest.param(
         {"type": "message", "id": "105", "replyToId": "100"},
         {"name": ""},
         "100",
+        True,
         True,
         id="4b-message-source-name-empty-string",
     ),
@@ -1414,12 +2226,14 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         {"foo": 1},
         "100",
         True,
+        True,
         id="4c-message-source-unknown-key-only",
     ),
     pytest.param(
         {"type": "message", "id": "105", "replyToId": "100"},
         {"name": 5},
         "100",
+        True,
         True,
         id="4d-message-source-name-not-a-string",
     ),
@@ -1428,27 +2242,54 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         {"name": ""},
         "100",
         False,
+        True,
         id="4e-root-message-source-name-empty-string",
     ),
     pytest.param(
-        {"type": "message", "id": "105", "replyToId": "105"}, {}, "100", True, id="5-message-source-empty-object-other"
+        {"type": "message", "id": "105", "replyToId": "105"},
+        {},
+        "100",
+        True,
+        True,
+        id="5-message-source-empty-object-other",
     ),
     pytest.param(
-        {"type": "message", "id": "f:1", "replyToId": "100"}, _FROM_CARD_SOURCE, "100", False, id="6-card-top-level"
+        {"type": "message", "id": "f:1", "replyToId": "100"},
+        _FROM_CARD_SOURCE,
+        "100",
+        False,
+        True,
+        id="6-card-top-level",
     ),
     pytest.param(
-        {"type": "message", "id": "f:1", "replyToId": "105"}, _FROM_CARD_SOURCE, "100", True, id="7-card-in-thread"
+        {"type": "message", "id": "f:1", "replyToId": "105"},
+        _FROM_CARD_SOURCE,
+        "100",
+        True,
+        True,
+        id="7-card-in-thread",
     ),
     pytest.param(
-        {"type": "invoke", "name": "task/fetch", "value": {}}, _ABSENT, "100", True, id="8-invoke-without-reply-to-id"
+        {"type": "invoke", "name": "task/fetch", "value": {}},
+        _ABSENT,
+        "100",
+        True,
+        True,
+        id="8-invoke-without-reply-to-id",
     ),
     pytest.param(
-        {"type": "invoke", "name": "task/fetch", "value": {}}, _ABSENT, None, False, id="9-invoke-without-reply-chain"
+        {"type": "invoke", "name": "task/fetch", "value": {}},
+        _ABSENT,
+        None,
+        False,
+        False,
+        id="9-invoke-without-reply-chain",
     ),
     pytest.param(
         {"type": "invoke", "name": "task/fetch", "replyToId": None, "value": {}},
         _ABSENT,
         "100",
+        True,
         True,
         id="10-invoke-reply-to-id-null",
     ),
@@ -1457,21 +2298,23 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         _ABSENT,
         "100",
         False,
+        False,
         id="11-invoke-reply-to-id-empty",
     ),
     pytest.param(
-        _untyped_message_action(None, "105"), _COMPOSE_SOURCE, "100", True, id="12-message-action-id-null-other"
+        _untyped_message_action(None, "105"), _COMPOSE_SOURCE, "100", True, True, id="12-message-action-id-null-other"
     ),
     pytest.param(
-        _untyped_message_action(None, "100"), _COMPOSE_SOURCE, "100", False, id="13-message-action-id-null-root"
+        _untyped_message_action(None, "100"), _COMPOSE_SOURCE, "100", False, True, id="13-message-action-id-null-root"
     ),
-    pytest.param(_message_action("", "105"), _COMPOSE_SOURCE, "100", False, id="14-message-action-id-empty"),
-    pytest.param(_message_action("105"), _COMPOSE_SOURCE, "100", True, id="15-message-action-in-thread"),
-    pytest.param(_message_action("100"), _COMPOSE_SOURCE, "100", False, id="16-message-action-top-level"),
+    pytest.param(_message_action("", "105"), _COMPOSE_SOURCE, "100", False, False, id="14-message-action-id-empty"),
+    pytest.param(_message_action("105"), _COMPOSE_SOURCE, "100", True, True, id="15-message-action-in-thread"),
+    pytest.param(_message_action("100"), _COMPOSE_SOURCE, "100", False, True, id="16-message-action-top-level"),
     pytest.param(
         {"type": "invoke", "name": "adaptiveCard/action", "replyToId": "105", "value": _EXECUTE_VALUE},
         _FROM_CARD_SOURCE,
         "100",
+        True,
         True,
         id="card-invoke-in-thread",
     ),
@@ -1480,12 +2323,14 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         _FROM_CARD_SOURCE,
         "100",
         False,
+        True,
         id="card-invoke-top-level",
     ),
     pytest.param(
         {"type": "invoke", "name": "composeExtension/selectItem", "value": {"messagePayload": {"id": "105"}}},
         _COMPOSE_SOURCE,
         "100",
+        True,
         True,
         id="untyped-value-payload-id-in-thread",
     ),
@@ -1494,12 +2339,14 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         _COMPOSE_SOURCE,
         "100",
         False,
+        True,
         id="untyped-value-payload-id-top-level",
     ),
     pytest.param(
         {"type": "invoke", "name": "composeExtension/selectItem", "value": {"messagePayload": {"id": ""}}},
         _COMPOSE_SOURCE,
         "100",
+        False,
         False,
         id="untyped-value-payload-id-empty",
     ),
@@ -1513,6 +2360,7 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         _COMPOSE_SOURCE,
         "100",
         False,
+        True,
         id="untyped-value-payload-id-number-with-reply-to-id",
     ),
     pytest.param(
@@ -1520,13 +2368,14 @@ _NULL_AND_EMPTY_CASES: list[Any] = [
         _COMPOSE_SOURCE,
         "100",
         True,
+        True,
         id="untyped-value-payload-id-not-a-string",
     ),
 ]
 
 
 class TestActivityContextReplyChainPlacementFromNullAndEmptyFields:
-    """Null and empty fields in a parsed payload classify the same way for sends and for streams."""
+    """Null and empty fields preserve send placement and eligible default-stream origin placement."""
 
     @staticmethod
     def _activity(fields: dict[str, Any], source: Any, reply_chain: Optional[str]) -> Any:
@@ -1539,9 +2388,11 @@ class TestActivityContextReplyChainPlacementFromNullAndEmptyFields:
         return activity
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("fields", "source", "reply_chain", "in_thread"), _NULL_AND_EMPTY_CASES)
+    @pytest.mark.parametrize(
+        ("fields", "source", "reply_chain", "in_thread", "stream_in_thread"), _NULL_AND_EMPTY_CASES
+    )
     async def test_send_places_the_response_when_the_activity_is_inside_a_thread(
-        self, fields: dict[str, Any], source: Any, reply_chain: Optional[str], in_thread: bool
+        self, fields: dict[str, Any], source: Any, reply_chain: Optional[str], in_thread: bool, stream_in_thread: bool
     ) -> None:
         ctx = _context_with_reply_chain_methods(self._activity(fields, source, reply_chain))
         ctx.conversation_ref.conversation.id = "a:opaque-conversation"
@@ -1557,19 +2408,21 @@ class TestActivityContextReplyChainPlacementFromNullAndEmptyFields:
             reply.assert_not_called()
             ctx.api.conversations.create_activity.assert_called_once()
 
-    @pytest.mark.parametrize(("fields", "source", "reply_chain", "in_thread"), _NULL_AND_EMPTY_CASES)
-    def test_stream_starts_in_the_reply_chain_when_the_activity_is_inside_a_thread(
-        self, fields: dict[str, Any], source: Any, reply_chain: Optional[str], in_thread: bool
+    @pytest.mark.parametrize(
+        ("fields", "source", "reply_chain", "in_thread", "stream_in_thread"), _NULL_AND_EMPTY_CASES
+    )
+    def test_default_stream_uses_the_eligible_origin_or_existing_thread(
+        self, fields: dict[str, Any], source: Any, reply_chain: Optional[str], in_thread: bool, stream_in_thread: bool
     ) -> None:
         ctx = _context_with_reply_chain_methods(self._activity(fields, source, reply_chain))
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            assert isinstance(ctx.stream, ContextStreamer)
 
         http_stream.assert_called_once_with(
             ctx.api,
             ctx.conversation_ref,
-            StreamOptions(StreamReplyChain(CHAT_ID, "100")) if in_thread else None,
+            StreamOptions(StreamReplyChain(CHAT_ID, "100")) if stream_in_thread else None,
         )
 
 
@@ -1634,7 +2487,7 @@ class TestActivityContextReplyChainPlacementWithBlankIds:
         ctx = _context_with_reply_chain_methods(self._activity(conversation_type, scope_id, reply_chain_id))
 
         with patch("microsoft_teams.apps.routing.activity_context.HttpStream") as http_stream:
-            assert ctx.stream is http_stream.return_value
+            assert isinstance(ctx.stream, ContextStreamer)
 
         http_stream.assert_called_once_with(ctx.api, ctx.conversation_ref, None)
 
@@ -1914,7 +2767,7 @@ class TestActivityContextReplyChainPlacementThroughDispatch:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("level", ["L1", "L2"])
-    async def test_a_stream_started_by_a_card_invoke_follows_the_same_rule(self, level: str) -> None:
+    async def test_a_default_stream_started_by_a_card_invoke_uses_its_origin_thread(self, level: str) -> None:
         payload = _from_card("adaptiveCard/action", _EXECUTE_ACTION_VALUE, "message", level)
 
         (_, http_stream), calls = await self._dispatch(payload, "on_card_action", AdaptiveCardInvokeActivity, "stream")
@@ -1922,7 +2775,9 @@ class TestActivityContextReplyChainPlacementThroughDispatch:
         assert calls == ["adaptiveCard/action"]
         http_stream.assert_called_once()
         options = http_stream.call_args.args[2]
-        assert options == (StreamOptions(StreamReplyChain(CHAT_ID, _DISPATCH_ROOT_L2)) if level == "L2" else None)
+        assert options == StreamOptions(
+            StreamReplyChain(CHAT_ID, _DISPATCH_ROOT_L2 if level == "L2" else _DISPATCH_ROOT_L1)
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("payload_id", [None, 100], ids=["missing", "number"])
@@ -2129,6 +2984,33 @@ class TestActivityContextReply:
             service_url=ctx.conversation_ref.service_url,
             agentic_identity=recipient.agentic_identity,
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method", ["reply", "quote"])
+    async def test_does_not_add_the_quote_to_the_message_passed_in(self, method: str) -> None:
+        """reply() and quote() quote a copy, so the caller's message keeps its text and entities."""
+        mock_activity = MagicMock()
+        mock_activity.type = "message"
+        mock_activity.id = "1793257586722"
+        mock_activity.channel_data = None
+        ctx, mock_sender = _create_activity_context(activity=mock_activity)
+        message = MessageActivityInput(text="What is up?").add_mention(
+            Account(id="user-1", name="User"), add_text=False
+        )
+        entities = list(message.entities or [])
+
+        if method == "reply":
+            await ctx.reply(message)
+        else:
+            await ctx.quote("1793257586722", message)
+
+        assert message.text == "What is up?"
+        assert message.entities == entities
+        sent_activity = mock_sender.send.call_args[0][0]
+        assert sent_activity.text == '<quoted messageId="1793257586722"/> What is up?'
+        assert sent_activity.entities is not None
+        assert sent_activity.entities[:1] == entities
+        assert isinstance(sent_activity.entities[1], QuotedReplyEntity)
 
 
 class TestActivityContextUserGraph:
@@ -3027,7 +3909,7 @@ class TestSignInOverrideActivity:
         assert await ctx.sign_in(SignInOptions(override_sign_in_activity=lambda *_: override)) is None
 
         sent = sender.send.call_args[0][0]
-        assert sent is override
+        assert sent.text == "custom sign-in prompt"
         assert sent.attachments is None
 
     @pytest.mark.asyncio

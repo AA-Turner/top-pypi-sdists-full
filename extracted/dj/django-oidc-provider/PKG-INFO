@@ -1,38 +1,58 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: django-oidc-provider
-Version: 0.9.0
+Version: 1.0.0
 Summary: OpenID Connect Provider implementation for Django.
-Home-page: http://github.com/juanifioren/django-oidc-provider
-Author: Juan Ignacio Fiorentino
-Author-email: juanifioren@gmail.com
-License: MIT License
+Project-URL: Homepage, https://github.com/juanifioren/django-oidc-provider
+Project-URL: Documentation, https://django-oidc-provider.readthedocs.io/
+Project-URL: Changelog, https://django-oidc-provider.readthedocs.io/en/latest/sections/changelog.html
+Author-email: Juan Ignacio Fiorentino <juanifioren@gmail.com>
+License-Expression: MIT
+License-File: LICENSE
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Django
+Classifier: Framework :: Django :: 3.2
+Classifier: Framework :: Django :: 4.2
+Classifier: Framework :: Django :: 5.2
+Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
-License-File: LICENSE
-Requires-Dist: PyJWT>=2.8.0
+Requires-Python: >=3.10
 Requires-Dist: cryptography>=3.4.0
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: home-page
-Dynamic: license
-Dynamic: license-file
-Dynamic: requires-dist
-Dynamic: summary
+Requires-Dist: pyjwt>=2.8.0
+Description-Content-Type: text/markdown
 
-http://github.com/juanifioren/django-oidc-provider
+# Django OpenID Connect Provider
+
+[![Python Versions](https://img.shields.io/pypi/pyversions/django-oidc-provider.svg)](https://pypi.python.org/pypi/django-oidc-provider)
+[![Django Versions](https://img.shields.io/badge/Django-3.2%20%7C%204.2%20%7C%205.2%20%7C%206.0%20%7C%206.1-green)](https://pypi.python.org/pypi/django-oidc-provider)
+[![PyPI Versions](https://img.shields.io/pypi/v/django-oidc-provider.svg)](https://pypi.python.org/pypi/django-oidc-provider)
+[![Documentation Status](https://readthedocs.org/projects/django-oidc-provider/badge/?version=master)](http://django-oidc-provider.readthedocs.io/)
+
+## About OpenID
+
+OpenID Connect is a simple identity layer on top of the OAuth 2.0 protocol, which allows computing clients to verify the identity of an end-user based on the authentication performed by an authorization server, as well as to obtain basic profile information about the end-user in an interoperable and REST-like manner. Like [Google](https://developers.google.com/identity/protocols/OpenIDConnect) for example.
+
+## About the package
+
+`django-oidc-provider` can help you providing out of the box all the endpoints, data and logic needed to add OpenID Connect (and OAuth2) capabilities to your Django projects.
+
+Supports Python 3.10 to 3.14 and Django 3.2, 4.2, 5.2, 6.0 and 6.1 (Django 6.x requires Python 3.12+).
+
+[Read documentation for more info.](http://django-oidc-provider.readthedocs.org/)
+
+[Do you want to contribute? Please read this.](http://django-oidc-provider.readthedocs.io/en/master/sections/contribute.html)
+
+## Thanks to our sponsors
+
+[![Agilentia](https://avatars.githubusercontent.com/u/1707212?s=60&v=4)](https://github.com/agilentia)

@@ -17,7 +17,7 @@ def using_(
     sequence's lifetime.
 
     Example:
-        >>> res = reactivex.using(lambda: AsyncSubject(), lambda: s: s)
+        >>> res = reactivex.using(lambda: AsyncSubject(), lambda s: s)
 
     Args:
         resource_factory: Factory function to obtain a resource object.
@@ -40,7 +40,7 @@ def using_(
                 disp = resource
 
             source = observable_factory(resource)
-        except Exception as exception:  # pylint: disable=broad-except
+        except Exception as exception:
             source = reactivex.throw(exception)
 
         try:

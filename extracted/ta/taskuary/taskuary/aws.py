@@ -3,7 +3,7 @@ access key); leave everything blank and boto3's default chain takes over (env va
 ~/.aws/credentials, an instance role). Three report/tool types: 'aws' calls ANY service
 operation, 's3_object' reads or lists a bucket, 'cloudwatch_logs' greps a log group.
 """
-import json
+import json, re
 from datetime import datetime, timedelta
 from loguru import logger
 
@@ -220,9 +220,27 @@ def poll_source(store, cfg: dict, src: dict, since, llm=None, file_only=False) -
     return n
 
 
-def dot_path(data, path):
+EMPTY = {'list': list, 'map': dict}
+def dot_path(data, path, shape=None):
+    """What sits at `path` ("a.0.b") in an answer - the one walk every `path` takes (an AWS call, an ARM object, a JSON file).
+
+    A PATH THAT NAMES NOTHING IS NOT AN ANSWER OF NOTHING (the replay, 2026-12-09: ten reads in a row came back "ok" over `null` - the key was
+    not in the answer, and the agent went reading this file to find out why): it raises with what the answer does hold there. AWS leaves an
+    empty list or map out of its answer altogether (SQS's Attributes of a queue with none asked), so with the operation's `shape` (botocore's
+    model) a list or map the model names is the empty one it is, and the refusal names what that operation answers."""
     for k in (path or '').split('.'):
-        if k: data = data[int(k)] if isinstance(data, list) else (data or {}).get(k)
+        if not k: continue
+        if isinstance(data, list):
+            if not k.lstrip('-').isdigit() or not -len(data) <= int(k) < len(data):
+                raise LookupError(f"`path` {path!r} names nothing: there is no item {k!r} - the list there holds {len(data)}")
+            data, shape = data[int(k)], getattr(shape, 'member', None)
+            continue
+        held, m = data if isinstance(data, dict) else {}, getattr(shape, 'members', None) or {}
+        nxt = m.get(k) or getattr(shape, 'value', None)
+        if k in held: data, shape = held[k], nxt
+        elif (kind := getattr(m.get(k), 'type_name', '')) in EMPTY: data, shape = EMPTY[kind](), nxt
+        else: raise LookupError(f"`path` {path!r} names nothing: the answer has no {k!r} there - it holds {', '.join(map(str, held)) or 'nothing'}"
+                                + (f"; this operation answers {', '.join(m)}" if m else ''))
     return data
 
 
@@ -234,6 +252,72 @@ def dot_path(data, path):
 READS = ('list_', 'describe_', 'get_', 'head_', 'batch_get_', 'filter_', 'search_', 'lookup_', 'query', 'scan', 'select_', 'start_query')
 PRESIGN = 'generate_presigned_url'
 SQL_OPS = {'start_query_execution': 'QueryString', 'execute_statement': ('Sql', 'sql', 'Statement')}
+
+
+# EVERY OPERATION OF AWS'S OWN MODEL IS A TOOL (systemtools.MODELLED; the owner, 2026-12-09): botocore ships each service's operations and
+# their input shapes on disk, so what a call takes is read from AWS's own definition - never guessed from a shell, never written here
+from functools import lru_cache
+# ...read from its index, kept on disk for the botocore it was built from: built from every model, ~2 s that a find_tools waited on in each process
+@lru_cache(maxsize=1)
+def operations() -> dict:
+    "{'<service>_<operation>': (service, operation)} for every operation botocore's models hold - local metadata, no credentials, no request."
+    from botocore import xform_name
+    load = _session().get_component('data_loader').load_service_model
+    return {k: tuple(v) for k, v in _kept('operations', lambda: {f'{s}_{xform_name(o)}': (s, xform_name(o)) for s in _session().get_available_services()
+                                                                 for o in load(s, 'service-2')['operations']}).items()}
+def _kept(name: str, build) -> dict:
+    "`build()`'s JSON, read from where it is kept for this botocore - built and kept there the once it is not."
+    import botocore
+    from . import config
+    f = config.home() / 'agent-tools' / f'aws-{name}-{botocore.__version__}.json'
+    try: return json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError): pass
+    got = build()
+    try: f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(got), encoding='utf-8')
+    except OSError as e: logger.debug(f'aws: {name} of its model was not kept - {e}')
+    return got
+_SCALAR = {'integer': 'integer', 'long': 'integer', 'float': 'number', 'double': 'number', 'boolean': 'boolean'}
+def _schema(shape, deep: int = 3) -> dict:
+    "botocore `shape` as a JSON schema, `deep` levels of its structures - below that an object is an object."
+    kind = shape.type_name
+    if kind == 'structure':
+        if not deep: return {'type': 'object'}
+        return {'type': 'object', 'properties': {k: _schema(m, deep - 1) for k, m in shape.members.items()}, 'required': list(shape.required_members)}
+    if kind == 'list': return {'type': 'array', 'items': _schema(shape.member, deep - 1) if deep else {}}
+    if kind == 'map': return {'type': 'object'}
+    return {'type': _SCALAR.get(kind, 'string'), **({'enum': list(shape.enum)} if getattr(shape, 'enum', None) else {})}
+# ...AND EACH SERVICE'S MODEL READ ONCE, FROM ONE SESSION (his profile, 2026-12-09: find_tools took tens of seconds - every operation it named
+# opened a new botocore session and parsed its service's whole model again, EC2's twice in one answer)
+@lru_cache(maxsize=None)
+def _model(service: str):
+    "botocore's model of `service`, read once - {xform name: its API name} beside it."
+    from botocore import xform_name
+    m = _session().get_service_model(service)
+    return m, {xform_name(o): o for o in m.operation_names}
+@lru_cache(maxsize=1)
+def _session():
+    import botocore.session
+    return botocore.session.get_session()
+# ...AND WHAT A SERVICE'S OPERATIONS DO AND TAKE IS KEPT LIKE THE INDEX OF THEM (the walk, 2026-12-10: find_tools took 6.6 s - every query names
+# operations of other services, and each process that asked parsed those services' whole models again): read from the model once for a botocore
+@lru_cache(maxsize=None)
+def _service(service: str) -> dict:
+    "{operation: [what it does - its model's first sentence - and its input as a JSON schema]} of every operation of `service`."
+    def build():
+        model, api = _model(service)
+        def one(m):
+            doc = ' '.join(re.sub(r'<[^>]+>', ' ', m.documentation or '').split())
+            return [doc.split('. ')[0].rstrip('.') + '.', _schema(m.input_shape) if m.input_shape else {'type': 'object', 'properties': {}, 'required': []}]
+        return {op: one(model.operation_model(name)) for op, name in api.items()}
+    return _kept(f'service-{service}', build)
+def operation(key: str) -> tuple:
+    "(what operation `key` of `operations` does, and its input as a JSON schema) - of what is kept (_service)."
+    s, op = operations()[key]
+    return tuple(_service(s)[op])
+def call(key: str, params: dict) -> dict:
+    "Operation `key` with `params` as run_aws takes it."
+    s, op = operations()[key]
+    return {'service': s, 'operation': op, 'params': params}
 
 
 def is_read(cfg: dict) -> bool:
@@ -283,12 +367,15 @@ def run_aws(cfg: dict):
     if not is_read(cfg) and not cfg.get('_write'):
         raise PermissionError(f"{cfg.get('service')} {op} is not a read - it runs only on your press, as a card on a task")
     cl = client(cfg, cfg['service'])
-    out = unmarked(getattr(cl, op)(**(cfg.get('params') or {})), _answer_shape(cl, op))
+    shape = _answer_shape(cl, op)
+    out = unmarked(getattr(cl, op)(**(cfg.get('params') or {})), shape)
     if isinstance(out, dict): out.pop('ResponseMetadata', None)
-    data = dot_path(out, cfg.get('path')) if cfg.get('path') else out
+    data = dot_path(out, cfg.get('path'), shape)
     if isinstance(data, dict) and not cfg.get('path'):
         lists = [v for v in data.values() if isinstance(v, list)]
         if len(lists) == 1 and len(data) == 1: data = lists[0]   # the one-key list envelope
+        # ...which AWS leaves out when it is empty: an answer of nothing, from an operation whose model answers one list, is none of them
+        elif not data and [s.type_name for s in (getattr(shape, 'members', None) or {}).values()].count('list') == 1: data = []
     if isinstance(data, list):
         lim, mine = row_limit(cfg)
         return rows_out(data, lim, unit='items', mine=mine)

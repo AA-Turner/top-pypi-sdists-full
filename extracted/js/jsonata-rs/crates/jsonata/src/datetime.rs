@@ -62,13 +62,14 @@ const ERR_MSG_MISSING_FORMAT: &str =
 /// we default the formatting-side throws to "D3137" and the parsing-side throws
 /// to "D3141"; the dynamic message is the load-bearing, test-validated part.
 fn runtime_err(code: &str, message: String) -> JError {
-    JError {
+    crate::error::JErrorInner {
         error: code.to_string(),
         location: 0,
         current: Some(JValue::string(message)),
         expected: None,
         error_type: None,
     }
+    .into()
 }
 
 fn format_err(message: String) -> JError {

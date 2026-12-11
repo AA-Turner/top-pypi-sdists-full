@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -22,11 +22,15 @@ class GetLeadStoreShareOutboundRoomResponse200:
     Attributes:
         day (datetime.date):
         at (datetime.datetime):
+        launch_countries (list[str]): Countries the `zh_launch` copy covers (own language or English). Not a gate since
+            2026-12-11; any other country is queued (a non-English one with no copy waits at the feed as
+            `held_no_language_copy`), and only an embargoed country (RU BY IR KP SY CU) is refused `country_not_allowed`.
         pools (list[GetLeadStoreShareOutboundRoomResponse200PoolsItem]):
     """
 
     day: datetime.date
     at: datetime.datetime
+    launch_countries: list[str]
     pools: list[GetLeadStoreShareOutboundRoomResponse200PoolsItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -34,6 +38,8 @@ class GetLeadStoreShareOutboundRoomResponse200:
         day = self.day.isoformat()
 
         at = self.at.isoformat()
+
+        launch_countries = self.launch_countries
 
         pools = []
         for pools_item_data in self.pools:
@@ -46,6 +52,7 @@ class GetLeadStoreShareOutboundRoomResponse200:
             {
                 "day": day,
                 "at": at,
+                "launch_countries": launch_countries,
                 "pools": pools,
             }
         )
@@ -63,6 +70,8 @@ class GetLeadStoreShareOutboundRoomResponse200:
 
         at = datetime.datetime.fromisoformat(d.pop("at"))
 
+        launch_countries = cast(list[str], d.pop("launch_countries"))
+
         pools = []
         _pools = d.pop("pools")
         for pools_item_data in _pools:
@@ -73,6 +82,7 @@ class GetLeadStoreShareOutboundRoomResponse200:
         get_lead_store_share_outbound_room_response_200 = cls(
             day=day,
             at=at,
+            launch_countries=launch_countries,
             pools=pools,
         )
 

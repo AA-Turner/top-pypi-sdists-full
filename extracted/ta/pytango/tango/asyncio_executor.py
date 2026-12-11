@@ -124,26 +124,57 @@ def _switch_global_executor_to_thread():
 
 def get_global_executor():
     global _MAIN_EXECUTOR
-    if _MAIN_EXECUTOR is None:
-        _MAIN_EXECUTOR = AsyncioExecutor()
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
     # the following patch is used for correct behavior of TestDeviceContext,
     # which has two different executors for main and device threads
-    if not _MAIN_EXECUTOR.in_executor_context():
-        ident = threading.get_ident(), os.getpid()
-        if ident in _THREAD_EXECUTORS:
-            return _THREAD_EXECUTORS[ident]
-        # If running in a pool thread spawned by an AsyncioExecutor's delegate(),
-        # recover the owning executor from the thread-local set by that delegate().
-        thread_executor = getattr(_delegate_thread_local, "executor", None)
+    thread_executor = _THREAD_EXECUTORS.get((threading.get_ident(), os.getpid()))
+    # If running in a pool thread spawned by an AsyncioExecutor's delegate(),
+    # the owning executor is in the thread-local set by that delegate().
+    delegating_executor = getattr(_delegate_thread_local, "executor", None)
+
+    if running_loop is not None:
+        # An executor schedules work on its own loop, so only an executor of
+        # the running loop can serve a caller inside that loop.
+        for executor in (_MAIN_EXECUTOR, thread_executor, delegating_executor):
+            if executor is not None and executor.loop is running_loop:
+                return executor
+        executor = AsyncioExecutor(loop=running_loop)
+        if _MAIN_EXECUTOR is None or _MAIN_EXECUTOR.is_closed():
+            _MAIN_EXECUTOR = executor
+        # Otherwise it is built per call: caching it would keep its loop alive.
+        return executor
+
+    if _MAIN_EXECUTOR is not None and not _MAIN_EXECUTOR.in_executor_context():
         if thread_executor is not None:
             return thread_executor
-
+        if delegating_executor is not None:
+            return delegating_executor
+    # A closed executor is replaced also when another thread created it,
+    # for example in an event loop that it ran with asyncio.run()
+    if _MAIN_EXECUTOR is None or _MAIN_EXECUTOR.is_closed():
+        _MAIN_EXECUTOR = AsyncioExecutor()
     return _MAIN_EXECUTOR
 
 
 def set_global_executor(executor):
     global _MAIN_EXECUTOR
     _MAIN_EXECUTOR = executor
+
+
+def _is_event_loop_running():
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+async def _wait_until(future, deadline):
+    async with asyncio.timeout_at(deadline):
+        return await future
 
 
 def _get_function_name(fn: Callable) -> str:
@@ -173,6 +204,9 @@ class AsyncioExecutor(AbstractExecutor):
         self.loop = loop
         self.subexecutor = subexecutor if subexecutor is not None else get_thread_pool_executor()
 
+    def is_closed(self):
+        return self.loop.is_closed()
+
     def delegate(self, fn, *args, **kwargs):
         """Return the given operation as an asyncio future."""
         if hasattr(fn, "__trace_kwargs__"):
@@ -183,11 +217,30 @@ class AsyncioExecutor(AbstractExecutor):
         executor_ref = self
 
         def _callback_with_executor():
+            previous_executor = getattr(_delegate_thread_local, "executor", None)
             _delegate_thread_local.executor = executor_ref
-            return callback()
+            try:
+                return callback()
+            finally:
+                _delegate_thread_local.executor = previous_executor
 
         coro = self.loop.run_in_executor(self.subexecutor, _callback_with_executor)
         return asyncio.ensure_future(coro)
+
+    def run(self, fn, args=(), kwargs=None, wait=None, timeout=None):
+        if wait is None:
+            wait = self.default_wait
+        # Checked before anything is delegated, so that no request is sent
+        if wait and _is_event_loop_running():
+            raise RuntimeError(
+                "wait=True cannot be used inside a running event loop: "
+                "await the call instead, with a timeout to limit the wait if needed"
+            )
+        if wait or timeout is None or not self.in_executor_context():
+            return super().run(fn, args, kwargs, wait=wait, timeout=timeout)
+        deadline = self.loop.time() + timeout
+        future = self.delegate(fn, *args, **(kwargs or {}))
+        return self.loop.create_task(_wait_until(future, deadline))
 
     def access(self, accessor, timeout=None):
         """Return a result from an asyncio future."""

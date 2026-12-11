@@ -79,6 +79,9 @@ OPERATOR_NAME_ROUTED_TYPES = {
     "generation_environment_create",
     "generation_environment_install",
     "generation_environment_check",
+    "operator_environment_create",
+    "operator_environment_install",
+    "operator_environment_check",
     "generation_restart",
     "topology_route_lookup",
 }
@@ -1099,6 +1102,9 @@ def _handle_tcp_message(
         "generation_environment_create",
         "generation_environment_install",
         "generation_environment_check",
+        "operator_environment_create",
+        "operator_environment_install",
+        "operator_environment_check",
         "generation_restart",
     }:
         business_executor = target_executor
@@ -1153,7 +1159,17 @@ def _handle_tcp_message(
             })
         )
         try:
-            if message_type == "generation_environment_create":
+            if message_type == "operator_environment_create":
+                result = business_executor.create_operator_environment()
+            elif message_type == "operator_environment_install":
+                result = business_executor.install_operator_package(
+                    message.get("package"), message.get("version"),
+                )
+            elif message_type == "operator_environment_check":
+                result = business_executor.check_operator_package(
+                    message.get("package"), message.get("version"),
+                )
+            elif message_type == "generation_environment_create":
                 result = business_executor.create_generation_environment(
                     expected_generation
                 )

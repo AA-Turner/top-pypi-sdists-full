@@ -8,20 +8,23 @@ Twisted based VNC client protocol and factory.
 from __future__ import annotations
 
 import logging
-import math
 import socket
-import warnings
+import time
+from functools import partial
 from pathlib import Path
 from struct import pack
-from typing import IO, Any, Callable, Iterator, TypeVar, Union
+from typing import IO, Any, Callable, Generator, Sequence, TypeVar, Union, cast
 
 from twisted.internet import reactor
 from twisted.internet.defer import Deferred, inlineCallbacks, returnValue
 from twisted.internet.endpoints import HostnameEndpoint, UNIXClientEndpoint
-from twisted.internet.interfaces import IConnector, ITCPTransport
+from twisted.internet.interfaces import IAddress, IConnector, ITCPTransport
+from twisted.internet.protocol import connectionDone
 from twisted.python.failure import Failure
 
-from . import rfb
+from . import decoders, pixelformat, rfb, websocket
+from .const import JPEG_QUALITY_ENCODINGS
+from .cursor import CursorMode
 from .keys import KEYMAP
 
 TClient = TypeVar("TClient", bound="VNCDoToolClient")
@@ -39,15 +42,25 @@ try:
     # in a thread.
     Image.preinit()
     Image.init()
+
+    from . import imagematch
 except ImportError:
-    # If there is no PIL, raise ImportError where someone tries to use
-    # it.
     class _RuntimeImportError:
         def __getattr__(self, _: str) -> Any:
             raise ImportError("PIL")
 
     Image = _RuntimeImportError()  # type: ignore[assignment]
+    imagematch = _RuntimeImportError()  # type: ignore[assignment]
     PIL = _RuntimeImportError()
+
+UNICODE_KEYSYM_OFFSET = 0x01000000
+
+
+def _char_keysym(char: str) -> int:
+    codepoint = ord(char)
+    if codepoint <= 0xFF:
+        return codepoint
+    return UNICODE_KEYSYM_OFFSET + codepoint
 
 
 class VNCDoException(Exception):
@@ -62,32 +75,192 @@ class ProtocolError(VNCDoException):
     """VNC Server sent something we cannot handle"""
 
 
-RGB32 = rfb.PixelFormat(32, 24, False, True, 255, 255, 255, 0, 8, 16)
-RGB24 = rfb.PixelFormat(24, 24, False, True, 255, 255, 255, 0, 8, 16)
-BGR16 = rfb.PixelFormat(16, 16, False, True, 31, 63, 31, 11, 5, 0)
-PF2IM = {
-    RGB24: "RGB",
-    RGB32: "RGBX",
-    BGR16: "BGR;16",
-    rfb.PixelFormat(24, 24, False, True, 255, 255, 255, 16, 8, 0): "BGR",
-    rfb.PixelFormat(32, 24, False, True, 255, 255, 255, 16, 8, 0): "BGRX",
-}
+class RegionError(VNCDoException):
+    """A region to compare or capture is not on the screen"""
+
+
+class DesktopResizeError(VNCDoException):
+    """A server would not resize its desktop, or never said whether it had"""
+
+
+class ConnectionLostError(VNCDoException):
+    """The connection dropped while a capture, expect, refresh or stable
+    watch was still waiting on the server"""
+
+
+class _StableWatch:
+    """Bookkeeping for one :meth:`VNCDoToolClient.stableScreen` call.
+
+    Waits for a trailing window of ``seconds`` in which no framebuffer update
+    moved the screen further than ``fuzz`` from the frame before it.  See
+    ``specs/screen-stability.md``.
+    """
+
+    def __init__(
+        self,
+        client: "VNCDoToolClient",
+        seconds: float,
+        fuzz: int,
+        blur: int,
+        render: Callable[[], Image.Image],
+    ) -> None:
+        self.client = client
+        self.seconds = seconds
+        self.fuzz = fuzz
+        self.blur = blur
+        self.render = render
+        self.baseline: Image.Image | None = None
+        self.settled: Deferred = Deferred()
+        self.timer: Any = None
+
+    def start(self) -> Deferred:
+        if self.client.screen is not None:
+            self.baseline = self.render()
+            self._restart()
+            self._request(incremental=True)
+        else:
+            # Nothing to compare against yet; ask for the whole screen and
+            # start the window once a frame has arrived.
+            self._request(incremental=False)
+        return self.settled
+
+    def _request(self, incremental: bool) -> None:
+        self.client.refreshScreen(incremental).addCallbacks(self._update, self._disconnected)
+
+    def _disconnected(self, failure: Failure) -> None:
+        if self.settled.called:
+            return
+        if self.timer is not None and self.timer.active():
+            self.timer.cancel()
+        self.settled.errback(failure)
+
+    def _update(self, _: object) -> None:
+        if self.settled.called:
+            return
+        frame = self.render()
+        if self.baseline is None or self._changed(frame):
+            self.baseline = frame
+            self._restart()
+        self._request(incremental=True)
+
+    def _changed(self, frame: Image.Image) -> bool:
+        assert self.baseline is not None
+        return not imagematch.matches(frame, self.baseline, self.fuzz, self.blur)
+
+    def _restart(self) -> None:
+        if self.timer is not None and self.timer.active():
+            self.timer.reset(self.seconds)
+        else:
+            self.timer = reactor.callLater(self.seconds, self._settle)
+
+    def _settle(self) -> None:
+        self.settled.callback(self.client)
+
+
+class _FullScreenReceived:
+    """RFC 6143 section 7.5.3 has the server answer a non-incremental
+    FramebufferUpdateRequest with the entire requested area, across as many
+    FramebufferUpdate messages as it likes.
+    """
+
+    def __init__(self, width: int, height: int) -> None:
+        self.painted = False
+        self.requests = 1
+        self.remaining = Image.new("1", (width, height), 1)
+        self._unpainted_at_last_request = self._unpainted()
+
+    @classmethod
+    def awaiting(cls, width: int, height: int) -> "_FullScreenReceived":
+        """For a non-incremental refresh, which is promised the whole area."""
+        return cls(width, height)
+
+    @classmethod
+    def satisfied(cls) -> "_FullScreenReceived":
+        """For a refresh promised no area: an incremental one, or none at all."""
+        return cls(0, 0)
+
+    def _unpainted(self) -> int:
+        return sum(self.remaining.histogram()[1:])
+
+    def retry(self) -> bool:
+        """Whether the server is worth asking again, counting this attempt."""
+        if self.painted:
+            unpainted = self._unpainted()
+            if unpainted >= self._unpainted_at_last_request:
+                return False
+            self._unpainted_at_last_request = unpainted
+        self.requests += 1
+        return True
+
+    def paintRect(self, x: int, y: int, width: int, height: int) -> None:
+        self.painted = True
+        # Image.paste clips a box that runs off the mask.
+        self.remaining.paste(0, (x, y, x + width, y + height))
+
+    @property
+    def complete(self) -> bool:
+        return self.remaining.getbbox() is None
+
+    @property
+    def pending(self) -> bool:
+        """Whether a non-incremental refresh is still riding on this."""
+        return self.remaining.size != (0, 0)
+
+    def __str__(self) -> str:
+        width, height = self.remaining.size
+        return (
+            f"the server left {self._unpainted()} of the {width}x{height} "
+            f"framebuffer unpainted after {self.requests} full-screen update "
+            f"requests; capturing it as black"
+        )
+
+
+class _PendingResize:
+    """Bookkeeping for one in-flight `resizeScreen` call.
+
+    `target` is cleared once SetDesktopSize is actually sent, so it also
+    marks whether a repeated server-reason advertisement needs a resend.
+    """
+
+    def __init__(self, target: tuple[int, int]) -> None:
+        self.deferred: Deferred = Deferred()
+        self.target: tuple[int, int] | None = target
 
 
 class VNCDoToolClient(rfb.RFBClient):
-    encoding = rfb.Encoding.RAW
+    requested_encodings: list[rfb.Encoding] | None = None
+    requested_pixel_format: rfb.PixelFormat | None = None
+    requested_jpeg_quality: int | None = None
+    fuzz: int | None = None
+    blur: int = 0
     x = 0
     y = 0
     buttons = 0
     screen: Image.Image | None = None
-    _image_mode = PF2IM[rfb.PixelFormat()]
+    _image_mode = pixelformat.raw_mode(rfb.PixelFormat())
+    _raw_mode_format: rfb.PixelFormat | None = None
+    _raw_mode = ""
     deferred: Deferred | None = None
 
     cursor: Image.Image | None = None
     cmask: Image.Image | None = None
 
+    screens: tuple[rfb.Screen, ...] = ()
+    _resize: _PendingResize | None = None
+    _saw_extended_desktop_size: bool = False
+
     SPECIAL_KEYS_US = '~!@#$%^&*()_+{}|:"<>?'
     MAX_DESKTOP_SIZE = 0x10000
+
+    # A server can report a pointer position from before the move it has
+    # already acted on. How long one is given to catch up before its reports
+    # are believed again.
+    POINTER_POS_SETTLE = 1.0
+    _moved_at: float | None = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._fullscreen = _FullScreenReceived.satisfied()
 
     def connectionMade(self) -> None:
         super().connectionMade()
@@ -95,8 +268,13 @@ class VNCDoToolClient(rfb.RFBClient):
         if isinstance(self.transport, ITCPTransport):
             self.transport.setTcpNoDelay(True)
 
-    def connectionLost(self, reason: Failure) -> None:
+    def connectionLost(self, reason: Failure = connectionDone) -> None:
         super().connectionLost(reason)
+        if self._resize is not None:
+            self._resizeFailed("connection lost before the server answered")
+        if self.deferred is not None:
+            d, self.deferred = self.deferred, None
+            d.errback(Failure(ConnectionLostError("connection lost while waiting for a screen update")))
         self.factory.clientConnectionLost(self, reason)
 
     def _decodeKey(self, key: str) -> list[int]:
@@ -109,10 +287,10 @@ class VNCDoToolClient(rfb.RFBClient):
         else:
             keys = key.split("-")
 
-        return [KEYMAP.get(k) or ord(k) for k in keys]
+        return [KEYMAP.get(k) or _char_keysym(k) for k in keys]
 
     def pause(self, duration: float) -> Deferred:
-        d = Deferred()
+        d: Deferred = Deferred()
         reactor.callLater(duration, d.callback, self)
         return d
 
@@ -182,18 +360,13 @@ class VNCDoToolClient(rfb.RFBClient):
     def captureScreen(
         self, fp: TFile, incremental: bool = False, format: str | None = None
     ) -> Deferred:
-        """
-        Capture and save the current VNC screen display to a file.
+        """Capture and save the current VNC screen display to a file.
 
-        Parameters:
-            fp (TFile): The destination where the screenshot will be saved.
-                        It can be a string path, a `pathlib.Path` object, or a file-like object opened in binary mode.
-            incremental (bool, optional):
-                - `False` (default): Captures the entire screen.
-                - `True`: Captures only the regions of the screen that have changed since the last capture.
-            format (str | None, optional):
-                - See Pillow's list of image formats: https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html
-                - If set to `None`, Pillow will determine the format based on the provided file name.
+        :param incremental: if True, only wait for regions that have changed
+            since the last capture, rather than the whole screen.
+        :param format: a Pillow image format; see Pillow's list of `image
+            file formats <https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html>`_.
+            Defaults to whatever Pillow infers from ``fp``'s file name.
         """
         log.debug("captureScreen %s", fp)
         return self._capture(fp, incremental, format=format)
@@ -203,83 +376,202 @@ class VNCDoToolClient(rfb.RFBClient):
     ) -> Deferred:
         """Save a region of the current display to filename"""
         log.debug("captureRegion %s", fp)
-        return self._capture(fp, incremental, x, y, x + w, y + h)
+        self._requireOnScreen((x, y, x + w, y + h))
+        return self._capture(fp, incremental, (x, y, x + w, y + h))
 
     def refreshScreen(self, incremental: bool = False) -> Deferred:
         d = self.deferred = Deferred()
-        self.framebufferUpdateRequest(incremental=incremental)
+        self._requestRefresh(incremental)
         return d
+
+    def _requestRefresh(self, incremental: bool) -> None:
+        if incremental:
+            self._fullscreen = _FullScreenReceived.satisfied()
+        else:
+            self._fullscreen = _FullScreenReceived.awaiting(self.width, self.height)
+        self.framebufferUpdateRequest(incremental=incremental)
 
     def _capture(
-        self, fp: TFile, incremental: bool, *args: int, format: str | None = None
+        self,
+        fp: TFile,
+        incremental: bool,
+        box: tuple[int, int, int, int] | None = None,
+        format: str | None = None,
     ) -> Deferred:
         d = self.refreshScreen(incremental)
-        kwargs = {"format": format} if format else {}
-        d.addCallback(self._captureSave, fp, *args, **kwargs)
+        d.addCallback(self._captureSave, fp, box, format=format)
         return d
 
+    def _requireOnScreen(self, box: tuple[int, int, int, int]) -> None:
+        """Raise unless a region to crop lies on the screen.
+
+        ``Image.crop`` pads whatever falls outside the image with black
+        rather than failing, so an off-screen region compares against black
+        and captures it.
+        """
+        width, height = self.screen.size if self.screen else (self.width, self.height)
+        if box[0] < 0 or box[1] < 0 or box[2] > width or box[3] > height:
+            raise RegionError(f"region {box} is not inside the {width}x{height} screen")
+
+    def renderScreen(self) -> Image.Image:
+        """The display as a capture or a comparison sees it.
+
+        Returns a new image of the framebuffer as it already stands, with the
+        ``--cursor local`` pointer drawn on it. Nothing is asked of the
+        server; call :meth:`refreshScreen` first for anything newer than the
+        last update to arrive.
+        """
+        return self._render()
+
+    def renderRegion(self, x: int, y: int, w: int, h: int) -> Image.Image:
+        """A region of the display, as :meth:`renderScreen` gives the whole."""
+        box = (x, y, x + w, y + h)
+        self._requireOnScreen(box)
+        return self._render(box)
+
+    def _render(self, box: tuple[int, int, int, int] | None = None) -> Image.Image:
+        assert self.screen is not None
+        rendered = self.screen.crop(box) if box else self.screen.copy()
+
+        if self.factory.cursor is not CursorMode.LOCAL or not self.cursor:
+            return rendered
+
+        x = self.x - self.cfocus[0]
+        y = self.y - self.cfocus[1]
+        if box:
+            x -= box[0]
+            y -= box[1]
+        rendered.paste(self.cursor, (x, y), self.cmask)
+
+        return rendered
+
     def _captureSave(
-        self: TClient, data: object, fp: TFile, *args: int, format: str | None = None
+        self: TClient,
+        data: object,
+        fp: TFile,
+        box: tuple[int, int, int, int] | None = None,
+        format: str | None = None,
     ) -> TClient:
         log.debug("captureSave %s", fp)
-        assert self.screen is not None
-        if args:
-            capture = self.screen.crop(args)  # type: ignore[arg-type]
-        else:
-            capture = self.screen
-        capture.save(fp, format=format)
+        if box:
+            self._requireOnScreen(box)
+        self._render(box).save(fp, format=format)
 
         return self
 
-    def expectScreen(self, filename: str, maxrms: float = 0) -> Deferred:
+    def expectScreen(
+        self, filename: str, fuzz: int | None = None, blur: int | None = None
+    ) -> Deferred | VNCDoToolClient:
         """Wait until the display matches a target image
 
         :param filename: an image file to read and compare against.
-        :param maxrms: the maximum root mean square between histograms of the screen and target image.
+        :param fuzz: how far any one pixel may sit from the target, a whole
+            number from 0 (exact) to 255, as a perceived colour difference
+            where 255 is the furthest apart two pixels can be. Defaults to
+            what the negotiated pixel format cannot express.
+        :param blur: blur both screens by this radius before comparing, which
+            is what carries a match through a lossy encoding.
         """
         log.debug("expectScreen %s", filename)
-        return self._expectFramebuffer(filename, 0, 0, maxrms)
+        return self._expectFramebuffer(filename, 0, 0, fuzz, blur)
 
     def expectRegion(
-        self, filename: str, x: int, y: int, maxrms: float = 0
-    ) -> Deferred:
+        self, filename: str, x: int, y: int, fuzz: int | None = None, blur: int | None = None
+    ) -> Deferred | VNCDoToolClient:
         """Wait until a portion of the screen matches the target image
 
         The region compared is defined by the box
         (x, y), (x + image.width, y + image.height)
+
+        :param fuzz: how far any one pixel may sit from the target, a whole
+            number from 0 (exact) to 255, as a perceived colour difference
+            where 255 is the furthest apart two pixels can be. Defaults to
+            what the negotiated pixel format cannot express.
+        :param blur: blur both screens by this radius before comparing, which
+            is what carries a match through a lossy encoding.
         """
         log.debug("expectRegion %s (%s, %s)", filename, x, y)
-        return self._expectFramebuffer(filename, x, y, maxrms)
+        return self._expectFramebuffer(filename, x, y, fuzz, blur)
+
+    def stableScreen(
+        self, seconds: float, fuzz: int | None = None, blur: int | None = None
+    ) -> Deferred:
+        """Wait until the display stops changing
+
+        :param seconds: length of the trailing window during which the screen
+            must not have changed.  The call takes at least this long, and
+            longer whenever an update restarts the window.
+        :param fuzz: how far any one pixel may sit from where it was in the
+            previous frame and still count as unchanged, on the scale
+            :meth:`expectScreen` takes, and with the same default.
+        :param blur: blur both frames by this radius before comparing.
+        """
+        log.debug("stableScreen %f", seconds)
+        return _StableWatch(
+            self, seconds, self._fuzz(fuzz), self._blur(blur), self.renderScreen
+        ).start()
+
+    def stableRegion(
+        self,
+        seconds: float,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        fuzz: int | None = None,
+        blur: int | None = None,
+    ) -> Deferred:
+        """Wait until a region of the display stops changing"""
+        log.debug("stableRegion %f (%s, %s)", seconds, x, y)
+        self._requireOnScreen((x, y, x + w, y + h))
+        return _StableWatch(
+            self,
+            seconds,
+            self._fuzz(fuzz),
+            self._blur(blur),
+            partial(self.renderRegion, x, y, w, h),
+        ).start()
 
     def _expectFramebuffer(
-        self, filename: str, x: int, y: int, maxrms: float
-    ) -> Deferred:
+        self, filename: str, x: int, y: int, fuzz: int | None, blur: int | None
+    ) -> Deferred | VNCDoToolClient:
         image = Image.open(filename)
         w, h = image.size
-        self.expected = image.histogram()
+        self.expected_image = image.convert("RGB")
 
-        return self._expectCompare(None, (x, y, x + w, y + h), maxrms)
+        return self._expectCompare(
+            None, (x, y, x + w, y + h), self._fuzz(fuzz), self._blur(blur)
+        )
 
-    def _expectCompare(self, data: object, box: rfb.Rect, maxrms: float) -> Deferred:
+    def _fuzz(self, fuzz: int | None) -> int:
+        """A server sending 5-bit red cannot reproduce most 8-bit values, so an
+        exact comparison never comes true however long it is polled for.
+        """
+        if fuzz is not None:
+            return fuzz
+        if self.fuzz is not None:
+            return self.fuzz
+        try:
+            return imagematch.fuzz_for_format(self.pixel_format)
+        except pixelformat.UnsupportedPixelFormat:
+            return 0
+
+    def _blur(self, blur: int | None) -> int:
+        return self.blur if blur is None else blur
+
+    def _expectCompare(
+        self, data: object, box: tuple[int, int, int, int], fuzz: int, blur: int
+    ) -> Deferred | VNCDoToolClient:
+        self._requireOnScreen(box)
         incremental = False
         if self.screen:
             incremental = True
-            image = self.screen.crop(box)
-
-            hist = image.histogram()
-            if len(hist) == len(self.expected):
-                sum_ = sum((h - e) ** 2 for h, e in zip(hist, self.expected))
-                rms = math.sqrt(sum_ / len(hist))
-
-                log.debug("rms:%f maxrms:%f", rms, maxrms)
-                if rms <= maxrms:
-                    return self
+            if imagematch.matches(self._render(box), self.expected_image, fuzz, blur):
+                return self
 
         self.deferred = Deferred()
-        self.deferred.addCallback(self._expectCompare, box, maxrms)
-        self.framebufferUpdateRequest(
-            incremental=incremental
-        )  # use box ~(x, y, w - x, h - y)?
+        self.deferred.addCallback(self._expectCompare, box, fuzz, blur)
+        self._requestRefresh(incremental)
 
         return self.deferred
 
@@ -287,11 +579,12 @@ class VNCDoToolClient(rfb.RFBClient):
         """Move the mouse pointer to position (x, y)"""
         log.debug("mouseMove %d,%d", x, y)
         self.x, self.y = x, y
+        self._moved_at = time.monotonic()
         self.pointerEvent(x, y, self.buttons)
         return self
 
     @inlineCallbacks
-    def mouseDrag(self: TClient, x: int, y: int, step: int = 1) -> Iterator[Deferred]:
+    def mouseDrag(self, x: int, y: int, step: int = 1) -> Generator[Deferred, Any, None]:
         """Move the mouse point to position (x, y) in increments of step"""
         log.debug("mouseDrag %d,%d", x, y)
         ox, oy = self.x, self.y
@@ -305,37 +598,107 @@ class VNCDoToolClient(rfb.RFBClient):
 
         returnValue(self)
 
-    @property
-    def image_mode(self) -> str:
-        warnings.warn(
-            "image_mode will change in a future release; please comment on "
-            "https://github.com/sibson/vncdotool/issues/385 if you rely on it",
-            FutureWarning,
-            stacklevel=2,
-        )
-        return self._image_mode
+    def resizeScreen(self, width: int, height: int) -> Deferred:
+        """Ask the server to change its desktop to `width` x `height`."""
+        log.debug("resize %dx%d", width, height)
+        if width <= 0 or width >= self.MAX_DESKTOP_SIZE or height <= 0 or height >= self.MAX_DESKTOP_SIZE:
+            raise ValueError((width, height))
+        if self._resize is not None:
+            raise DesktopResizeError("a resize is already in flight")
+
+        pending = self._resize = _PendingResize((width, height))
+        if rfb.Encoding.PSEUDO_EXTENDED_DESKTOP_SIZE in self.negotiated_encodings:
+            self._sendResize()
+        else:
+            self.framebufferUpdateRequest(incremental=False)
+        return pending.deferred
+
+    def _sendResize(self) -> None:
+        assert self._resize is not None and self._resize.target is not None
+        width, height = self._resize.target
+        self._resize.target = None
+        if (self.width, self.height) == (width, height):
+            self._resizeSucceeded()
+            return
+        first = self.screens[0] if self.screens else rfb.Screen(0, 0, 0, 0, 0, 0)
+        layout = [rfb.Screen(first.id, 0, 0, width, height, first.flags)]
+        self.setDesktopSize(width, height, layout)
+        self.framebufferUpdateRequest(incremental=True)
+
+    def _resizeSucceeded(self) -> None:
+        pending, self._resize = self._resize, None
+        if pending is None:
+            return
+        pending.deferred.callback(self)
+
+    def _resizeFailed(self, reason: str) -> None:
+        pending, self._resize = self._resize, None
+        if pending is None:
+            return
+        pending.deferred.errback(Failure(DesktopResizeError(reason)))
+
+    def updateExtendedDesktopSize(
+        self,
+        reason: int,
+        result: int,
+        width: int,
+        height: int,
+        screens: Sequence[rfb.Screen],
+    ) -> None:
+        self._saw_extended_desktop_size = True
+        if reason != rfb.DesktopSizeReason.THIS_CLIENT:
+            self.screens = tuple(screens)
+            super().updateExtendedDesktopSize(reason, result, width, height, screens)
+            if self._resize is not None and self._resize.target is not None:
+                self._sendResize()
+            return
+
+        super().updateExtendedDesktopSize(reason, result, width, height, screens)
+        if result != rfb.DesktopSizeResult.SUCCESS:
+            self._resizeFailed(
+                f"server refused the resize: {rfb.DesktopSizeResult.lookup(result)!r}"
+            )
+            return
+        self.screens = tuple(screens)
+        self._resizeSucceeded()
+
+    def _rawModeFor(self, pixel_format: rfb.PixelFormat) -> str:
+        # Called once per rectangle. A PixelFormat is a frozen dataclass, so
+        # hashing one for a cache lookup costs more than the identity check
+        # a decoder handing back the same instance every time satisfies.
+        if pixel_format is not self._raw_mode_format:
+            self._raw_mode_format = pixel_format
+            self._raw_mode = pixelformat.raw_mode(pixel_format)
+        return self._raw_mode
 
     def setImageMode(self) -> None:
         """Check support for PixelFormats announced by server or select client supported alternative."""
+        pixel_format = self.requested_pixel_format
+        if pixel_format is None:
+            try:
+                self._image_mode = pixelformat.raw_mode(self.pixel_format)
+                return
+            except pixelformat.UnsupportedPixelFormat as exc:
+                log.debug("cannot unpack the server's format (%s), asking for another", exc)
+                pixel_format = pixelformat.PIXEL_FORMATS["rgbx8888"]
+
+        # Resolved before the request goes out: failing afterwards would
+        # leave the server sending pixels in a format we cannot read.
         try:
-            self._image_mode = PF2IM[self.pixel_format]
-        except LookupError:
-            if self._version_server == (3, 889):  # Apple Remote Desktop
-                pixel_format = BGR16
-            else:
-                pixel_format = RGB32
+            image_mode = pixelformat.raw_mode(pixel_format)
+        except pixelformat.UnsupportedPixelFormat as exc:
+            self.vncProtocolError(f"cannot decode the requested pixel format: {exc}")
+            self.transport.loseConnection()
+            return
 
-            self.setPixelFormat(pixel_format)
-            self._image_mode = PF2IM[pixel_format]
+        self.setPixelFormat(pixel_format)
+        self._image_mode = image_mode
 
-    #
-    # base customizations
-    #
     def vncRequestPassword(self) -> None:
         if self.factory.password is None:
             self.transport.loseConnection()
             self.factory.clientConnectionFailed(
-                self, AuthenticationError("password required, but none provided")
+                None, Failure(AuthenticationError("password required, but none provided"))
             )
             return
         self.sendPassword(self.factory.password)
@@ -344,23 +707,31 @@ class VNCDoToolClient(rfb.RFBClient):
         super().vncAuthFailed(reason)
         if isinstance(reason, bytes):
             reason = reason.decode("utf-8", "replace")
-        self.factory.clientConnectionFailed(self, Failure(AuthenticationError(reason)))
+        self.factory.clientConnectionFailed(None, Failure(AuthenticationError(reason)))
 
     def vncProtocolError(self, reason: str) -> None:
         super().vncProtocolError(reason)
-        self.factory.clientConnectionFailed(self, Failure(ProtocolError(reason)))
+        self.factory.clientConnectionFailed(None, Failure(ProtocolError(reason)))
 
     def vncConnectionMade(self) -> None:
         self.setImageMode()
-        encodings = [self.encoding]
-        if self.factory.pseudocursor or self.factory.nocursor:
+        encodings = list(self.requested_encodings or decoders.DEFAULT_ENCODINGS)
+        # A server that paints the pointer into the framebuffer stops once a
+        # client asks for Cursor, so `none` offers it too, and discards it.
+        if self.factory.cursor is not CursorMode.SERVER:
             encodings.append(rfb.Encoding.PSEUDO_CURSOR)
+            encodings.append(rfb.Encoding.PSEUDO_POINTER_POS)
         if self.factory.pseudodesktop:
             encodings.append(rfb.Encoding.PSEUDO_DESKTOP_SIZE)
+            encodings.append(rfb.Encoding.PSEUDO_EXTENDED_DESKTOP_SIZE)
         if self.factory.last_rect:
             encodings.append(rfb.Encoding.PSEUDO_LAST_RECT)
         if self.factory.qemu_extended_key:
             encodings.append(rfb.Encoding.PSEUDO_QEMU_EXTENDED_KEY_EVENT)
+        if self.factory.fence:
+            encodings.append(rfb.Encoding.PSEUDO_FENCE)
+        if self.requested_jpeg_quality is not None:
+            encodings.append(JPEG_QUALITY_ENCODINGS[self.requested_jpeg_quality])
         self.setEncodings(encodings)
         self.factory.clientConnectionMade(self)
 
@@ -375,16 +746,24 @@ class VNCDoToolClient(rfb.RFBClient):
         return self
 
     def updateRectangle(
-        self, x: int, y: int, width: int, height: int, data: bytes
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        data: bytes,
+        pixel_format: rfb.PixelFormat,
     ) -> None:
-        # ignore empty updates
         if not data:
             return
 
         size = (width, height)
-        update = Image.frombytes("RGB", size, data, "raw", self._image_mode)
+        update = Image.frombytes(
+            "RGB", size, data, "raw", self._rawModeFor(pixel_format)
+        )
         if not self.screen:
-            self.screen = update
+            self.screen = Image.new("RGB", (self.width, self.height), "black")
+            self.screen.paste(update, (x, y))
         # track upward screen resizes, often occurs during os boot of VMs
         # When the screen is sent in chunks (as observed on VMWare ESXi), the canvas
         # needs to be resized to fit all existing contents and the update.
@@ -400,15 +779,35 @@ class VNCDoToolClient(rfb.RFBClient):
         else:
             self.screen.paste(update, (x, y))
 
-        self.drawCursor()
+        self._fullscreen.paintRect(x, y, width, height)
 
-    def commitUpdate(self, rectangles: list[rfb.Rect] | None = None) -> None:
+    def copyRectangle(
+        self, srcx: int, srcy: int, x: int, y: int, width: int, height: int
+    ) -> None:
+        if self.screen is None:
+            return
+        region = self.screen.crop((srcx, srcy, srcx + width, srcy + height))
+        self.screen.paste(region, (x, y))
+        self._fullscreen.paintRect(x, y, width, height)
+
+    def beginUpdate(self) -> None:
+        self._saw_extended_desktop_size = False
+
+    def commitUpdate(self, rectangles: list[tuple[int, int, int, int]] | None = None) -> None:
         if self.deferred:
-            if not rectangles:
+            if not rectangles or self.screen is None:
                 # No rectangle in this update painted self.screen; wait for
                 # one that does before completing the refresh.
-                self.framebufferUpdateRequest()
+                self.framebufferUpdateRequest(
+                    incremental=self._saw_extended_desktop_size
+                )
                 return
+            if not self._fullscreen.complete:
+                if self._fullscreen.retry():
+                    self.framebufferUpdateRequest()
+                    return
+                log.warning("%s", self._fullscreen)
+            self._fullscreen = _FullScreenReceived.satisfied()
             d = self.deferred
             self.deferred = None
             d.callback(self)
@@ -416,29 +815,26 @@ class VNCDoToolClient(rfb.RFBClient):
     def updateCursor(
         self, x: int, y: int, width: int, height: int, image: bytes, mask: bytes
     ) -> None:
-        if self.factory.nocursor:
+        if self.factory.cursor is not CursorMode.LOCAL:
             return
 
         if not width or not height:
             self.cursor = None
+            self.cmask = None
+            return
 
         self.cursor = Image.frombytes(
             "RGB", (width, height), image, "raw", self._image_mode
         )
         self.cmask = Image.frombytes("1", (width, height), mask)
         self.cfocus = x, y
-        self.drawCursor()
 
-    def drawCursor(self) -> None:
-        if not self.cursor:
+    def updatePointerPos(self, x: int, y: int) -> None:
+        """The server moved the pointer to (x, y), unless we just did."""
+        if self._moved_at is not None and time.monotonic() - self._moved_at < self.POINTER_POS_SETTLE:
             return
 
-        if not self.screen:
-            return
-
-        x = self.x - self.cfocus[0]
-        y = self.y - self.cfocus[1]
-        self.screen.paste(self.cursor, (x, y), self.cmask)
+        self.x, self.y = x, y
 
     def updateDesktopSize(self, width: int, height: int) -> None:
         if not (
@@ -449,10 +845,22 @@ class VNCDoToolClient(rfb.RFBClient):
         if self.screen:
             new_screen.paste(self.screen, (0, 0))
         self.screen = new_screen
+        self.width, self.height = width, height
+        if self._fullscreen.pending:
+            self._fullscreen = _FullScreenReceived.awaiting(width, height)
 
 
-class VMWareClient(VNCDoToolClient):
-    SINGLE_PIXLE_UPDATE = pack(
+class KasmVNCDialect(rfb.RFBClient):
+    def pointerEvent(self, x: int, y: int, buttonmask: int = 0) -> None:
+        # KasmVNC reads a U16 button mask and a trailing pair of scroll deltas:
+        # eleven bytes where RFB 6143 defines six.
+        self.transport.write(
+            pack("!BHHHhh", rfb.MsgC2S.POINTER_EVENT, buttonmask, x, y, 0, 0)
+        )
+
+
+class VMWareDialect(rfb.RFBClient):
+    SINGLE_PIXEL_UPDATE = pack(
         "!BxHHHHHixxxx",
         rfb.MsgS2C.FRAMEBUFFER_UPDATE,  # message-type
         # padding
@@ -480,6 +888,34 @@ class VMWareClient(VNCDoToolClient):
             super().dataReceived(data)
 
 
+class KasmVNCClient(KasmVNCDialect, VNCDoToolClient):
+    pass
+
+
+class VMWareClient(VMWareDialect, VNCDoToolClient):
+    pass
+
+
+DIALECTS: dict[str, type | None] = {
+    "standard": None,
+    "kasmvnc": KasmVNCDialect,
+    "vmware": VMWareDialect,
+}
+
+
+def apply_dialect(factory: VNCDoToolFactory, name: str) -> None:
+    """The CLI and the library each bring their own client subclass, so a
+    dialect mixes into `factory.protocol` rather than replacing it.
+    """
+    dialect = DIALECTS[name]
+    if dialect is None:
+        return
+    factory.protocol = cast(
+        "type[VNCDoToolClient]",
+        type(dialect.__name__ + factory.protocol.__name__, (dialect, factory.protocol), {}),
+    )
+
+
 class VNCDoToolFactory(rfb.RFBFactory):
     username: str | None = None
     password: str | None = None
@@ -487,27 +923,47 @@ class VNCDoToolFactory(rfb.RFBFactory):
     protocol = VNCDoToolClient
     shared = True
 
-    pseudocursor = False
-    nocursor = False
+    cursor = CursorMode.OMIT
     pseudodesktop = True
     qemu_extended_key = True
     last_rect = True
+    # Nothing here initiates a fence or waits on one, so offering the encoding
+    # would only invite traffic the client discards.
+    fence = False
     force_caps = False
+    pixel_format: rfb.PixelFormat | None = None
+    encodings: list[rfb.Encoding] | None = None
+    jpeg_quality: int | None = None
+    fuzz: int | None = None
+    blur: int = 0
 
     def __init__(self) -> None:
-        self.deferred = Deferred()
+        self.deferred: Deferred = Deferred()
         self._disconnect_callbacks: list[Callable[[Failure], None]] = []
+
+    def buildProtocol(self, addr: IAddress | None) -> VNCDoToolClient:
+        protocol = cast("VNCDoToolClient", super().buildProtocol(addr))
+        protocol.requested_pixel_format = self.pixel_format
+        protocol.requested_encodings = self.encodings
+        protocol.requested_jpeg_quality = self.jpeg_quality
+        protocol.fuzz = self.fuzz
+        protocol.blur = self.blur
+        return protocol
 
     def clientConnectionLost(self, connector: IConnector, reason: Failure) -> None:
         for cb in self._disconnect_callbacks:
             cb(reason)
         self._disconnect_callbacks.clear()
 
-    def clientConnectionFailed(self, connector: IConnector, reason: Failure) -> None:
+    def clientConnectionFailed(self, connector: IConnector | None, reason: Failure) -> None:
         self.deferred.errback(reason)
 
     def clientConnectionMade(self, protocol: VNCDoToolClient) -> None:
         self.deferred.callback(protocol)
+
+
+class KasmVNCFactory(VNCDoToolFactory):
+    protocol = KasmVNCClient
 
 
 class VMWareFactory(VNCDoToolFactory):
@@ -515,15 +971,20 @@ class VMWareFactory(VNCDoToolFactory):
 
 
 def factory_connect(
-    factory: VNCDoToolFactory, host: str, port: int, family: socket.AddressFamily
+    factory: VNCDoToolFactory, host: str, port: int, family: websocket.AddressFamily
 ) -> None:
-    if family in {socket.AF_UNSPEC, socket.AF_INET, socket.AF_INET6}:
-        ep = HostnameEndpoint(reactor, host, port)
+    if family is websocket.WEBSOCKET:
+        # host carries the whole URL: the path and query select the session.
+        conn = websocket.connect(reactor, factory, host)
+    elif family in {socket.AF_UNSPEC, socket.AF_INET, socket.AF_INET6}:
+        # A connected transport keeps only the resolved address, so the name
+        # an X509 certificate must be issued for is recorded before dialling.
+        factory.tls_hostname = host
+        conn = HostnameEndpoint(reactor, host, port).connect(factory)
     elif hasattr(socket, "AF_UNIX") and family == socket.AF_UNIX:
-        ep = UNIXClientEndpoint(reactor, host)
+        conn = UNIXClientEndpoint(reactor, host).connect(factory)
     else:
         raise ValueError(family)
 
-    conn = ep.connect(factory)
     # conn.addCallback(factory.clientConnectionMade) already called by VNCDoToolClient.vncConnectionMade()
     conn.addErrback(lambda reason: factory.clientConnectionFailed(None, reason))

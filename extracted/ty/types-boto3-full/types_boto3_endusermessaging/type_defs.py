@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_endusermessaging.type_defs import BlobTypeDef
+    from types_boto3_endusermessaging.type_defs import AgreementTypeDef
 
-    data: BlobTypeDef = ...
+    data: AgreementTypeDef = ...
     ```
 """
 
@@ -24,6 +24,8 @@ from typing import IO, Any, Union
 from botocore.response import StreamingBody
 
 from .literals import (
+    AcceptanceStatusType,
+    AgreementStatusType,
     BrandProfileAttributeTypeType,
     CodeTypeType,
     JobResourceTypeType,
@@ -42,6 +44,8 @@ else:
 
 
 __all__ = (
+    "AgreementAcceptanceTypeDef",
+    "AgreementTypeDef",
     "BlobTypeDef",
     "BrandProfileAttributeInputTypeDef",
     "BrandProfileAttributeOutputTypeDef",
@@ -51,6 +55,8 @@ __all__ = (
     "ChannelParametersTypeDef",
     "ChannelParametersUnionTypeDef",
     "CodeConfigurationParametersTypeDef",
+    "CreateAgreementAcceptanceInputTypeDef",
+    "CreateAgreementAcceptanceOutputTypeDef",
     "CreateBrandProfileAttributesInputTypeDef",
     "CreateBrandProfileAttributesOutputTypeDef",
     "CreateBrandProfileFromRegistrationInputTypeDef",
@@ -61,11 +67,17 @@ __all__ = (
     "CreateNotifyCodeConfigurationOutputTypeDef",
     "CreateRegistrationsFromBrandProfileInputTypeDef",
     "CreateRegistrationsFromBrandProfileOutputTypeDef",
+    "DeleteAgreementAcceptanceInputTypeDef",
     "DeleteBrandProfileAttributeInputTypeDef",
     "DeleteBrandProfileAttributeOutputTypeDef",
     "DeleteBrandProfileInputTypeDef",
     "DeleteBrandProfileOutputTypeDef",
     "DeleteNotifyCodeConfigurationInputTypeDef",
+    "FilterTypeDef",
+    "GetAgreementAcceptanceInputTypeDef",
+    "GetAgreementAcceptanceOutputTypeDef",
+    "GetAgreementInputTypeDef",
+    "GetAgreementOutputTypeDef",
     "GetBrandProfileAttributeInputTypeDef",
     "GetBrandProfileAttributeOutputTypeDef",
     "GetBrandProfileInputTypeDef",
@@ -79,6 +91,12 @@ __all__ = (
     "JobResultTypeDef",
     "JobSummaryTypeDef",
     "JobTypeDef",
+    "ListAgreementAcceptancesInputPaginateTypeDef",
+    "ListAgreementAcceptancesInputTypeDef",
+    "ListAgreementAcceptancesOutputTypeDef",
+    "ListAgreementsInputPaginateTypeDef",
+    "ListAgreementsInputTypeDef",
+    "ListAgreementsOutputTypeDef",
     "ListBrandProfileAttributesInputPaginateTypeDef",
     "ListBrandProfileAttributesInputTypeDef",
     "ListBrandProfileAttributesOutputTypeDef",
@@ -108,6 +126,8 @@ __all__ = (
     "TextParametersOutputTypeDef",
     "TextParametersTypeDef",
     "UntagResourceInputTypeDef",
+    "UpdateAgreementAcceptanceInputTypeDef",
+    "UpdateAgreementAcceptanceOutputTypeDef",
     "UpdateBrandProfileAttributeInputTypeDef",
     "UpdateBrandProfileAttributeOutputTypeDef",
     "UpdateBrandProfileFromRegistrationInputTypeDef",
@@ -130,6 +150,22 @@ __all__ = (
     "WaiterConfigTypeDef",
     "WhatsAppParametersTypeDef",
 )
+
+
+class AgreementTypeDef(TypedDict):
+    agreementName: str
+    agreementVersion: str
+    agreementStatus: AgreementStatusType
+    agreementUrl: NotRequired[str]
+    archivedAt: NotRequired[datetime]
+    effectiveAt: NotRequired[datetime]
+    expiresAt: NotRequired[datetime]
+
+
+class TagTypeDef(TypedDict):
+    key: str
+    value: str
+
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 
@@ -201,11 +237,6 @@ class ResponseMetadataTypeDef(TypedDict):
     HostId: NotRequired[str]
 
 
-class TagTypeDef(TypedDict):
-    key: str
-    value: str
-
-
 class JobResultTypeDef(TypedDict):
     jobId: str
     resourceIdentifier: str
@@ -216,6 +247,10 @@ class CreateRegistrationsFromBrandProfileInputTypeDef(TypedDict):
     registrationTypes: Sequence[str]
     smartMatch: NotRequired[bool]
     clientToken: NotRequired[str]
+
+
+class DeleteAgreementAcceptanceInputTypeDef(TypedDict):
+    acceptanceId: str
 
 
 class DeleteBrandProfileAttributeInputTypeDef(TypedDict):
@@ -229,6 +264,21 @@ class DeleteBrandProfileInputTypeDef(TypedDict):
 
 class DeleteNotifyCodeConfigurationInputTypeDef(TypedDict):
     notifyCodeConfigurationId: str
+
+
+class FilterTypeDef(TypedDict):
+    name: str
+    values: Sequence[str]
+
+
+class GetAgreementAcceptanceInputTypeDef(TypedDict):
+    acceptanceId: str
+    includeAgreement: NotRequired[bool]
+
+
+class GetAgreementInputTypeDef(TypedDict):
+    agreementName: str
+    agreementVersion: NotRequired[str]
 
 
 class GetBrandProfileAttributeInputTypeDef(TypedDict):
@@ -311,6 +361,12 @@ class UntagResourceInputTypeDef(TypedDict):
     tagKeys: Sequence[str]
 
 
+class UpdateAgreementAcceptanceInputTypeDef(TypedDict):
+    acceptanceId: str
+    acceptanceStatus: NotRequired[AcceptanceStatusType]
+    acceptedAgreementVersion: NotRequired[str]
+
+
 class UpdateBrandProfileFromRegistrationInputTypeDef(TypedDict):
     brandProfileId: str
     registrationId: str
@@ -366,6 +422,45 @@ class ValidateNotifyCodeVerificationInputTypeDef(TypedDict):
     destinationIdentity: str
     code: str
     referenceId: NotRequired[str]
+
+
+class AgreementAcceptanceTypeDef(TypedDict):
+    acceptanceId: str
+    acceptanceArn: str
+    accountId: str
+    acceptanceStatus: AcceptanceStatusType
+    agreementName: str
+    acceptedAgreementVersion: str
+    createdAt: datetime
+    homeRegion: NotRequired[str]
+    agreement: NotRequired[AgreementTypeDef]
+    updatedAt: NotRequired[datetime]
+    tags: NotRequired[list[TagTypeDef]]
+
+
+class CreateAgreementAcceptanceInputTypeDef(TypedDict):
+    agreementName: str
+    tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateBrandProfileFromRegistrationInputTypeDef(TypedDict):
+    registrationId: str
+    brandProfileName: str
+    smartMatch: NotRequired[bool]
+    tags: NotRequired[Sequence[TagTypeDef]]
+    clientToken: NotRequired[str]
+
+
+class CreateBrandProfileInputTypeDef(TypedDict):
+    brandProfileName: str
+    clientToken: NotRequired[str]
+    deletionProtectionEnabled: NotRequired[bool]
+    tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class TagResourceInputTypeDef(TypedDict):
+    resourceArn: str
+    tags: Sequence[TagTypeDef]
 
 
 class BrandProfileAttributeInputTypeDef(TypedDict):
@@ -429,6 +524,11 @@ class DeleteBrandProfileOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetAgreementOutputTypeDef(TypedDict):
+    agreement: AgreementTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetBrandProfileAttributeOutputTypeDef(TypedDict):
     attributeName: str
     attributeType: BrandProfileAttributeTypeType
@@ -454,6 +554,12 @@ class GetBrandProfileOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ListAgreementsOutputTypeDef(TypedDict):
+    agreements: list[AgreementTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
 class ListBrandProfileAttributesOutputTypeDef(TypedDict):
     brandProfileAttributes: list[BrandProfileAttributeSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -464,6 +570,11 @@ class ListBrandProfilesOutputTypeDef(TypedDict):
     brandProfiles: list[BrandProfileInfoTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class ListTagsForResourceOutputTypeDef(TypedDict):
+    tags: list[TagTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class SendNotifyCodeVerificationOutputTypeDef(TypedDict):
@@ -501,31 +612,6 @@ class ValidateNotifyCodeVerificationOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class CreateBrandProfileFromRegistrationInputTypeDef(TypedDict):
-    registrationId: str
-    brandProfileName: str
-    smartMatch: NotRequired[bool]
-    tags: NotRequired[Sequence[TagTypeDef]]
-    clientToken: NotRequired[str]
-
-
-class CreateBrandProfileInputTypeDef(TypedDict):
-    brandProfileName: str
-    clientToken: NotRequired[str]
-    deletionProtectionEnabled: NotRequired[bool]
-    tags: NotRequired[Sequence[TagTypeDef]]
-
-
-class ListTagsForResourceOutputTypeDef(TypedDict):
-    tags: list[TagTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class TagResourceInputTypeDef(TypedDict):
-    resourceArn: str
-    tags: Sequence[TagTypeDef]
-
-
 class CreateBrandProfileFromRegistrationOutputTypeDef(TypedDict):
     results: list[JobResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -544,6 +630,18 @@ class UpdateBrandProfileFromRegistrationOutputTypeDef(TypedDict):
 class UpdateRegistrationsFromBrandProfileOutputTypeDef(TypedDict):
     results: list[JobResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAgreementAcceptancesInputTypeDef(TypedDict):
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+    filters: NotRequired[Sequence[FilterTypeDef]]
+
+
+class ListAgreementsInputTypeDef(TypedDict):
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+    filters: NotRequired[Sequence[FilterTypeDef]]
 
 
 class GetBrandProfileInputWaitTypeDef(TypedDict):
@@ -579,6 +677,16 @@ class JobTypeDef(TypedDict):
     errorMessage: str
     resources: list[JobResourceTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAgreementAcceptancesInputPaginateTypeDef(TypedDict):
+    filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAgreementsInputPaginateTypeDef(TypedDict):
+    filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListBrandProfileAttributesInputPaginateTypeDef(TypedDict):
@@ -617,6 +725,27 @@ class UpdateChannelParametersTypeDef(TypedDict):
     voice: NotRequired[UpdateVoiceParametersTypeDef]
     notify: NotRequired[UpdateNotifyParametersTypeDef]
     whatsApp: NotRequired[UpdateWhatsAppParametersTypeDef]
+
+
+class CreateAgreementAcceptanceOutputTypeDef(TypedDict):
+    agreementAcceptance: AgreementAcceptanceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetAgreementAcceptanceOutputTypeDef(TypedDict):
+    agreementAcceptance: AgreementAcceptanceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAgreementAcceptancesOutputTypeDef(TypedDict):
+    agreementAcceptances: list[AgreementAcceptanceTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class UpdateAgreementAcceptanceOutputTypeDef(TypedDict):
+    agreementAcceptance: AgreementAcceptanceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CreateBrandProfileAttributesInputTypeDef(TypedDict):

@@ -28,7 +28,10 @@ _DYNAMIC_HANDLERS = "_tango_direct_handlers"
 
 
 def _is_high_level_attribute(value) -> bool:
-    return any(base.__module__ == "tango.server" and base.__name__ == "attribute" for base in value.__class__.__mro__)
+    # Imported here because tango.server imports this module.
+    from tango.server import attribute
+
+    return isinstance(value, attribute)
 
 
 def _unbound(method: Callable | None) -> Callable | None:

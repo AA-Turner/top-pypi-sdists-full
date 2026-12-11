@@ -1,16 +1,13 @@
 Metadata-Version: 2.4
 Name: ezc3d
-Version: 1.7.2
+Version: 1.7.3
 Summary: Easy to use C3D reader/writer for C++, Python, and Matlab
-Home-page: https://github.com/pyomeca/ezc3d
 Author: Michaud, Benjamin, Begon, Mickaël
+License-File: LICENSE
 Project-URL: Homepage, https://github.com/pyomeca/ezc3d
 Requires-Python: >=3.10
-Description-Content-Type: text/markdown
-License-File: LICENSE
 Requires-Dist: numpy
-Dynamic: home-page
-Dynamic: license-file
+Description-Content-Type: text/markdown
 
 # EZC3D
 

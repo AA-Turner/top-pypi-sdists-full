@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: prowler
-Version: 5.54.0
+Version: 5.55.0
 Summary: Prowler is an Open Source security tool to perform AWS, GCP and Azure security best practices assessments, audits, incident response, continuous monitoring, hardening and forensics readiness. It contains hundreds of controls covering CIS, NIST 800, NIST CSF, CISA, RBI, FedRAMP, PCI-DSS, GDPR, HIPAA, FFIEC, SOC2, GXP, AWS Well-Architected Framework Security Pillar, AWS Foundational Technical Review (FTR), ENS (Spanish National Security Scheme) and your custom security frameworks.
 Project-URL: Changelog, https://github.com/prowler-cloud/prowler/releases
 Project-URL: Documentation, https://docs.prowler.com
@@ -251,7 +251,7 @@ Every AWS provider scan will enqueue an Attack Paths ingestion job automatically
 | GCP | 110 | 20 | 22 | 12 | Official | UI, API, CLI |
 | Kubernetes | 92 | 7 | 11 | 11 | Official | UI, API, CLI |
 | GitHub | 24 | 3 | 2 | 5 | Official | UI, API, CLI |
-| M365 | 144 | 10 | 10 | 10 | Official | UI, API, CLI |
+| M365 | 144 | 10 | 12 | 10 | Official | UI, API, CLI |
 | OCI | 52 | 14 | 5 | 10 | Official | UI, API, CLI |
 | Alibaba Cloud | 63 | 9 | 6 | 9 | Official | UI, API, CLI |
 | Cloudflare | 43 | 5 | 3 | 9 | Official | UI, API, CLI |

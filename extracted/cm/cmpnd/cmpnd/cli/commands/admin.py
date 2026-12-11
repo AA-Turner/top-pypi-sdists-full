@@ -489,13 +489,25 @@ def handle_org_set_owner(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_org_list(client: api_client.ApiClient, args: Any) -> Any:
     plan = getattr(args, "plan", None)
-    if plan:
-        return client.get("/api/v1/admin/organizations", params={"plan": plan})
-    return client.get("/api/v1/admin/organizations")
+    path = "/api/v1/admin/organizations"
+    params = {"plan": plan} if plan else {}
+    page = client.get(path, params=params) if params else client.get(path)
+    organizations = list(page["organizations"])
+    while cursor := page.get("next_cursor"):
+        page = client.get(path, params={**params, "cursor": cursor})
+        organizations.extend(page["organizations"])
+    return {"organizations": organizations}
 
 
 def handle_org_show(client: api_client.ApiClient, args: Any) -> Any:
-    return client.get(f"/api/v1/admin/organizations/{args.org_id}")
+    path = f"/api/v1/admin/organizations/{args.org_id}"
+    detail = client.get(path)
+    cursor = detail.pop("next_members_cursor", None)
+    while cursor:
+        page = client.get(path, params={"members_cursor": cursor})
+        detail["members"].extend(page["members"])
+        cursor = page.get("next_members_cursor")
+    return detail
 
 
 _ORG_SUPPORT_PATH = "/api/v1/admin/org-support"

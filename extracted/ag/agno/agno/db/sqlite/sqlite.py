@@ -9631,8 +9631,9 @@ class SqliteDb(BaseDb):
         with self.Session() as sess:
             return goal_counts(sess, goals, projects, tasks, sources, goal_ids)
 
-    def delete_goal(self, goal_id: str, user_id: Optional[str] = None) -> bool:
+    def delete_goal(self, goal_id: str, user_id: Optional[str] = None, *, schedule_db: Any = None) -> bool:
         from agno.db.sql.company import archive_goal
+        from agno.db.sql.goal_routines import archive_external_goal_schedules, shares_goal_transaction
 
         table = self._get_table(table_type="goals")
         if table is None:
@@ -9640,8 +9641,15 @@ class SqliteDb(BaseDb):
         goals = table
         projects = self._get_table(table_type="projects", create_table_if_not_found=True)
         tasks = self._get_table(table_type="tasks", create_table_if_not_found=True)
+        scheduler = self if schedule_db is None else schedule_db
+        local = shares_goal_transaction(self, scheduler)
         with self.Session() as sess, sess.begin():
-            return archive_goal(sess, goals, projects, tasks, goal_id, user_id)
+            archived = archive_goal(sess, goals, projects, tasks, goal_id, user_id, scheduler if local else None)
+            if archived and not local:
+                from agno.agents.base import run_coroutine_sync
+
+                run_coroutine_sync(archive_external_goal_schedules(scheduler, goal_id))
+            return archived
 
     def restore_goal(self, goal_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         from agno.db.sql.company import restore_goal
@@ -10265,10 +10273,11 @@ class SqliteDb(BaseDb):
         expected_job_id: Optional[str] = None,
         start_on_request: bool = False,
         expected_transitions: Optional[List[Dict[str, Any]]] = None,
+        expected_revision: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Apply a lifecycle transition only if the observed state still matches."""
         from agno.db.schemas.tasks import _acceptance_count, task_transition_fields
-        from agno.db.sql.company import lock_child, require_open_room, require_project
+        from agno.db.sql.company import checked_task_transition, lock_child, require_open_room, require_project
 
         table = self._get_table(table_type="tasks")
         if table is None:
@@ -10340,4 +10349,4 @@ class SqliteDb(BaseDb):
             if user_id is not None:
                 update = update.where(table.c.user_id == user_id)
             result = sess.execute(update.values(**fields).returning(table)).fetchone()
-            return dict(result._mapping) if result else None
+            return checked_task_transition(result, expected_revision)

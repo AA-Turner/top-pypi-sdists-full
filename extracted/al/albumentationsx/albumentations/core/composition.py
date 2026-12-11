@@ -9,6 +9,7 @@ proper data flow and maintaining consistent behavior across the augmentation pip
 import contextlib
 import copy
 import inspect
+import itertools
 import types
 import warnings
 from collections import defaultdict
@@ -42,9 +43,11 @@ from .invocation import (
     get_current_invocation,
 )
 from .keypoints_utils import KeypointParams, KeypointsProcessor
-from .label_manager import LabelReplayRecord
+from .label_manager import LabelReplayState, restore_label_array
 from .serialization import (
     Serializable,
+    decode_replay_value,
+    encode_replay_value,
     get_shortest_class_fullname,
     instantiate_nonserializable,
     register_additional_transforms,
@@ -67,10 +70,9 @@ from .transforms_interface import BasicTransform, DualTransform
 from .type_definitions import (
     VECTOR_FIELD_TARGET_INFO_BY_NAME,
     VECTOR_FIELD_TARGET_NAMES,
-    StackedMasks4D,
     Targets,
 )
-from .utils import DataProcessor, format_args, get_shape
+from .utils import DataProcessor, coordinate_dtype, format_args, get_shape, split_channels
 
 __all__ = [
     "BaseCompose",
@@ -152,6 +154,16 @@ def _normalize_semantic_mask_label_mappings(mappings: Any) -> dict[str, dict[int
 
         normalized[transform_name] = normalized_mapping
     return normalized
+
+
+# Marks a record that `ReplayCompose.to_json_ready` encoded.
+_JSON_RECORD_KEY = "__replay_json__"
+
+
+def _plain_replay_record(record: Any) -> Any:
+    if not isinstance(record, Mapping) or _JSON_RECORD_KEY not in record:
+        return record
+    return decode_replay_value({key: value for key, value in record.items() if key != _JSON_RECORD_KEY})
 
 
 def _get_replay_param_annotations(cls: type) -> dict[str, Any]:
@@ -323,24 +335,6 @@ def _describe_annotation(value: Any) -> str:
     return type(value).__name__
 
 
-def _make_stacked_masks(rows: list[np.ndarray]) -> StackedMasks4D:
-    """Sole construction site for stacked instance masks; only place the canonical 4-D
-    `(N, H, W, C)` shape brand is minted from raw per-instance arrays.
-
-    Input rows may be `(H, W)` or `(H, W, C)`; output is always `(N, H, W, C)` with the canonical
-    trailing channel dim added here so every consumer can index `masks.shape[3]` without rank
-    checks.
-
-    Empty `rows` returns a zero-row 4-D placeholder with `C=1` since no per-instance shape is known.
-    """
-    if not rows:
-        return StackedMasks4D(np.empty((0, 0, 0, 1), dtype=np.uint8))
-    arr = np.stack(rows, axis=0)
-    if arr.ndim == 3:
-        arr = arr[..., np.newaxis]
-    return StackedMasks4D(arr)
-
-
 class BaseCompose(InvocationRngOwner, Serializable):
     """Base class for composing multiple transforms. Supports +, __radd__, - for pipeline
     modification; serialization; add_targets, set_deterministic.
@@ -457,6 +451,10 @@ class BaseCompose(InvocationRngOwner, Serializable):
         dispatch metadata, never call-local state or serialized random streams.
         """
         self._compiled_children = tuple(self._compile_child(transform) for transform in self.transforms)
+        self._adds_instances: bool = any(
+            transform._adds_instances  # noqa: SLF001 - compiled graph metadata
+            for transform in self.transforms
+        )
         self._requires_frame_binding_params: bool = any(
             bool(transform._runtime_binding_params)  # noqa: SLF001 - compiled leaf metadata
             if isinstance(transform, BasicTransform)
@@ -703,7 +701,7 @@ class BaseCompose(InvocationRngOwner, Serializable):
         for child in selective.transforms:
             sub_image = cls._apply_unactivated_node(child, {"image": sub_image}, invocation)["image"]
         output_image = image.copy()
-        for channel_index, channel in zip(selective.channels, cv2.split(sub_image), strict=True):
+        for channel_index, channel in zip(selective.channels, split_channels(sub_image), strict=True):
             output_image[:, :, channel_index] = channel
         data["image"] = np.ascontiguousarray(output_image)
         return data
@@ -1497,10 +1495,17 @@ class BaseCompose(InvocationRngOwner, Serializable):
         if "masks" in binding:
             masks = data.get("masks")
             if isinstance(masks, np.ndarray) and len(masks) == instance_count:
-                return np.any(masks, axis=tuple(range(1, masks.ndim)))
+                axes = tuple(range(1, masks.ndim))
+                # For uint8, `max` is vectorized and `any` is not.
+                if masks.dtype == np.uint8 and masks.size:
+                    return masks.max(axis=axes) != 0
+                return np.any(masks, axis=axes)
         elif "mask" in binding:
             mask = data.get("mask")
             if isinstance(mask, np.ndarray) and mask.ndim >= 3 and mask.shape[-1] == instance_count:
+                # Reducing a few interleaved channels is slow in NumPy; splitting stops paying off with many.
+                if mask.dtype == np.uint8 and mask.ndim == 3 and 1 < instance_count <= 16 and mask.size:
+                    return np.array([cv2.hasNonZero(plane) for plane in cv2.split(mask)])
                 return np.any(mask, axis=tuple(range(mask.ndim - 1)))
 
         mask_with_axis = self._bound_mask_with_instance_axis(data, binding, instance_count)
@@ -1648,6 +1653,8 @@ class BaseCompose(InvocationRngOwner, Serializable):
             TypeError: If other is not a valid transform or sequence of transforms
 
         Examples:
+            >>> import albumentations as A
+            >>> compose = A.Compose([A.RandomBrightnessContrast()])
             >>> new_compose = compose + A.HorizontalFlip()
             >>> new_compose = compose + [A.HorizontalFlip(), A.VerticalFlip()]
 
@@ -1668,6 +1675,8 @@ class BaseCompose(InvocationRngOwner, Serializable):
             TypeError: If other is not a valid transform or sequence of transforms
 
         Examples:
+            >>> import albumentations as A
+            >>> compose = A.Compose([A.RandomBrightnessContrast()])
             >>> new_compose = A.HorizontalFlip() + compose
             >>> new_compose = [A.HorizontalFlip(), A.VerticalFlip()] + compose
 
@@ -1694,13 +1703,16 @@ class BaseCompose(InvocationRngOwner, Serializable):
             only the first occurrence will be removed.
 
         Examples:
+            >>> import albumentations as A
             >>> # Remove by transform class
+            >>> compose = A.Compose([A.HorizontalFlip(), A.VerticalFlip()])
             >>> new_compose = compose - A.HorizontalFlip
             >>>
             >>> # With duplicates - only first occurrence removed
             >>> compose = A.Compose([A.HorizontalFlip(p=0.5), A.VerticalFlip(), A.HorizontalFlip(p=1.0)])
             >>> result = compose - A.HorizontalFlip  # Removes first HorizontalFlip (p=0.5)
-            >>> len(result.transforms)  # 2 (VerticalFlip and second HorizontalFlip remain)
+            >>> len(result.transforms)  # VerticalFlip and the second HorizontalFlip remain
+            2
 
         """
         # Return NotImplemented for unsupported operand types (Python data model convention)
@@ -1742,6 +1754,8 @@ class BaseCompose(InvocationRngOwner, Serializable):
                 runtime_context=self._rng_context,
                 manual=self._manual_random_state,
             )
+            # The handed-over sources are as final as this instance's, which a child process may not confirm yet.
+            new_instance._rng_process_id = self._rng_process_id  # noqa: SLF001 - same configured-graph class
 
         return new_instance
 
@@ -1860,7 +1874,10 @@ class Compose(BaseCompose, HubMixin):
 
     Examples:
         >>> # Basic usage:
+        >>> import numpy as np
         >>> import albumentations as A
+        >>> image = np.zeros((300, 300, 3), dtype=np.uint8)
+        >>> mask = np.zeros((300, 300), dtype=np.uint8)
         >>> transform = A.Compose([
         ...     A.RandomCrop(width=256, height=256),
         ...     A.HorizontalFlip(p=0.5),
@@ -1948,12 +1965,22 @@ class Compose(BaseCompose, HubMixin):
         for proc in self.processors.values():
             proc.ensure_transforms_valid(self.transforms)
 
-        if self._frame_binding == ("images", "frame_annotations") and instance_binding:
-            instance_binding = ["masks" if name == "mask" else name for name in instance_binding]
+        # Frame annotations and added instances need one stacked mask per instance, not packed channels.
+        requested_binding = instance_binding
+        stacks_masks = self._frame_binding == ("images", "frame_annotations") or self._adds_instances
+        # With both names present the list stays as given, and validation rejects it.
+        rewrite = stacks_masks and instance_binding is not None and "masks" not in instance_binding
+        if rewrite:
+            instance_binding = ["masks" if name == "mask" else name for name in cast("Sequence[str]", instance_binding)]
+        self._unpacks_instance_masks = (
+            self._adds_instances and self._frame_binding is None and "mask" in (requested_binding or ())
+        )
         self._instance_binding = self._setup_instance_binding(instance_binding)
+        self._requested_instance_binding = None if requested_binding is None else tuple(sorted(set(requested_binding)))
         if self._frame_binding == ("images", "masks") and self._instance_binding is not None:
             raise ValueError("instance_binding with frame_binding requires per-frame `frame_annotations`")
 
+        self._shared_label_fields = self._find_shared_label_fields()
         self.add_targets(additional_targets)
         normalized_mask_mappings = _normalize_semantic_mask_label_mappings(semantic_mask_label_mappings)
         self.semantic_mask_label_mappings = normalized_mask_mappings
@@ -1979,6 +2006,13 @@ class Compose(BaseCompose, HubMixin):
 
         # Telemetry runs after nested composes so main_compose=False is already set on them.
         self._maybe_send_telemetry(telemetry)
+
+    def _find_shared_label_fields(self) -> tuple[str, ...]:
+        """Return the label fields that both `bbox_params` and `keypoint_params` read."""
+        if len(self.processors) < 2:
+            return ()
+        bbox_fields, keypoint_fields = (processor.params.label_fields or () for processor in self.processors.values())
+        return tuple(field for field in bbox_fields if field in keypoint_fields)
 
     @staticmethod
     def _setup_frame_binding(frame_binding: Sequence[str] | None) -> tuple[str, str] | None:
@@ -2039,7 +2073,8 @@ class Compose(BaseCompose, HubMixin):
             return
         with contextlib.suppress(Exception):
             client = get_telemetry_client()
-            telemetry_data = {**get_environment_info(), **collect_pipeline_info(self)}
+            # An opted-out pipeline reaches the client, which drops it, without paying for collection.
+            telemetry_data = {**get_environment_info(), **collect_pipeline_info(self)} if telemetry else {}
             client.track_compose_init(telemetry_data, telemetry=telemetry)
 
     @property
@@ -2116,6 +2151,7 @@ class Compose(BaseCompose, HubMixin):
         if not isinstance(bbox_proc, BboxProcessor):
             msg = "expected bbox processor"
             raise TypeError(msg)
+        bbox_proc.binds_instance_masks = "masks" in targets
         bbox_proc.params = copy.deepcopy(bbox_proc.params)
         bbox_params = bbox_proc.params
         user_fields = list(bbox_params.label_fields or [])
@@ -3009,7 +3045,10 @@ class Compose(BaseCompose, HubMixin):
             if isinstance(bbox_processor, BboxProcessor) and bbox_processor.params.filter_invalid_bboxes
             else None
         )
+        # A processor removes the label fields it encodes, so the next one gets the shared inputs back.
+        shared_labels = {field: data[field] for field in self._shared_label_fields if field in data}
         for processor in active:
+            data.update(shared_labels)
             processor.preprocess(data)
         if (
             bboxes_before is not None
@@ -3078,7 +3117,8 @@ class Compose(BaseCompose, HubMixin):
                 processors = self.processors
                 if invocation is not None and invocation.frame_state is not None:
                     self._detach_frame_columns(data, invocation.frame_state)
-                for name, configured_processor in self._configured_processors.items():
+                # Bboxes run last, so a label field shared with keypoints returns their labels.
+                for name, configured_processor in reversed(self._configured_processors.items()):
                     processors[name].postprocess(
                         data,
                         filter_already_applied=(
@@ -3219,7 +3259,15 @@ class Compose(BaseCompose, HubMixin):
         state: FrameBinding,
         frames: list[dict[str, Any]],
     ) -> None:
-        for name in state.frame_columns:
+        # A shared label field takes the labels of the first target present in the frame: `bboxes`, their aliases,
+        # `keypoints`, their aliases.
+        names = [
+            name
+            for processor in self.processors.values()
+            for name in processor.data_fields
+            if name in state.frame_columns
+        ]
+        for name in names:
             owners = state.rows[name].frame_ids
             values = data.pop(name)
             canonical = self._additional_targets.get(name, name)
@@ -3231,21 +3279,16 @@ class Compose(BaseCompose, HubMixin):
                 selected = owners == index
                 frames[index][name] = self._restore_frame_coordinate_layout(values[selected], original[name], canonical)
                 for field, label_values in () if labels is None else labels.items():
-                    selected_labels = [value for value, keep in zip(label_values, selected, strict=True) if keep]
                     if field in frames[index]:
-                        previous_labels = frames[index][field]
-                        if isinstance(previous_labels, np.ndarray):
-                            previous_labels = previous_labels.tolist()
-                        if previous_labels != selected_labels:
-                            raise ValueError(
-                                f"Frame {index} label field `{field}` has conflicting outputs across targets",
-                            )
                         continue
+                    selected_labels = [value for value, keep in zip(label_values, selected, strict=True) if keep]
                     original_labels = original.get(field)
-                    frames[index][field] = (
-                        np.asarray(selected_labels, dtype=original_labels.dtype)
-                        if isinstance(original_labels, np.ndarray)
-                        else selected_labels
+                    if not isinstance(original_labels, np.ndarray):
+                        frames[index][field] = selected_labels
+                        continue
+                    frames[index][field] = restore_label_array(
+                        np.array(selected_labels, dtype=object),
+                        original_labels.dtype,
                     )
 
     @staticmethod
@@ -3254,6 +3297,9 @@ class Compose(BaseCompose, HubMixin):
         original: Any,
         canonical: str,
     ) -> np.ndarray | torch.Tensor:
+        # Frames are flattened as float32, so each one gets the dtype of its own input back here.
+        if isinstance(original, np.ndarray):
+            value = value.astype(coordinate_dtype(original.dtype), copy=False)
         if not len(value):
             if isinstance(original, (np.ndarray, torch.Tensor)) and original.ndim == 2:
                 width = original.shape[1]
@@ -3406,10 +3452,11 @@ class Compose(BaseCompose, HubMixin):
         if not isinstance(keypoints, np.ndarray) or not len(keypoints):
             return
 
-        keypoint_ids = keypoints[:, -1].tolist()
+        id_column = keypoints[:, -1]
         n = len(bbox_ids)
-        if not rebase and all(0 <= keypoint_id < n for keypoint_id in keypoint_ids):
+        if not rebase and id_column.min() >= 0 and id_column.max() < n:
             return
+        keypoint_ids = id_column.tolist()
         if rebase:
             positions = {bbox_id: index for index, bbox_id in enumerate(bbox_ids)}
             ids = [positions.get(keypoint_id, -1) for keypoint_id in keypoint_ids]
@@ -3499,7 +3546,8 @@ class Compose(BaseCompose, HubMixin):
 
     def _init_empty_instance_data(self, data: dict[str, Any], binding: frozenset[str]) -> None:
         if "masks" in binding:
-            data["masks"] = _make_stacked_masks([])
+            # (N, H, W) like a non-empty stack, so preprocessing records the channel axis to remove from pasted masks.
+            data["masks"] = np.empty((0, 0, 0), dtype=np.uint8)
         if "bboxes" in binding:
             bbox_proc = self.processors["bboxes"]
             if isinstance(bbox_proc, BboxProcessor):
@@ -3705,17 +3753,24 @@ class Compose(BaseCompose, HubMixin):
             raise RuntimeError(msg)
         bound_mask = self._bound_mask_with_instance_axis(data, binding, n)
         mask_instance_axis = bound_mask[1] if bound_mask is not None else None
+        if channel_restorations is None:
+            channel_restorations = invocation_state.channel_restorations
+
+        # Group keypoint rows by instance once instead of scanning every row for every instance.
+        keypoint_rows: list[np.ndarray] | None = None
+        if kp_ids.size:
+            order = np.argsort(kp_ids, kind="stable")
+            bounds = np.searchsorted(kp_ids[order], np.arange(n + 1)).tolist()
+            keypoint_rows = [order[start:stop] for start, stop in itertools.pairwise(bounds)]
 
         data["instances"] = [
             self._repack_one_instance(
                 data,
                 binding,
-                bbox_row_idx=row_idx,
-                mask_row_idx=row_idx,
-                kp_group_id=row_idx,
-                kp_ids=kp_ids,
-                mask_instance_axis=mask_instance_axis,
-                channel_restorations=channel_restorations,
+                row_idx,
+                None if keypoint_rows is None else keypoint_rows[row_idx],
+                mask_instance_axis,
+                channel_restorations,
             )
             for row_idx in range(n)
         ]
@@ -3726,19 +3781,17 @@ class Compose(BaseCompose, HubMixin):
         self,
         data: dict[str, Any],
         binding: frozenset[str],
-        bbox_row_idx: int,
-        mask_row_idx: int,
-        kp_group_id: int,
-        kp_ids: np.ndarray,
+        row_idx: int,
+        keypoint_rows: np.ndarray | None,
         mask_instance_axis: int | None,
-        channel_restorations: Mapping[str, ChannelRestorationState] | None = None,
+        channel_restorations: Mapping[str, ChannelRestorationState],
     ) -> dict[str, Any]:
         inst: dict[str, Any] = {}
-        self._repack_mask_into(inst, data, binding, mask_row_idx, mask_instance_axis, channel_restorations)
-        self._repack_bbox_into(inst, data, binding, bbox_row_idx)
-        self._repack_keypoints_into(inst, data, binding, kp_group_id, kp_ids)
-        self._repack_bbox_labels_into(inst, data, bbox_row_idx)
-        self._repack_kp_labels_into(inst, data, binding, kp_group_id, kp_ids)
+        self._repack_mask_into(inst, data, binding, row_idx, mask_instance_axis, channel_restorations)
+        self._repack_bbox_into(inst, data, binding, row_idx)
+        self._repack_keypoints_into(inst, data, binding, keypoint_rows)
+        self._repack_bbox_labels_into(inst, data, row_idx)
+        self._repack_kp_labels_into(inst, data, binding, keypoint_rows)
         return inst
 
     def _repack_mask_into(
@@ -3748,15 +3801,24 @@ class Compose(BaseCompose, HubMixin):
         binding: frozenset[str],
         original_instance_idx: int,
         mask_instance_axis: int | None,
-        channel_restorations: Mapping[str, ChannelRestorationState] | None = None,
+        channel_restorations: Mapping[str, ChannelRestorationState],
     ) -> None:
         if "masks" in binding and "masks" in data:
             mask = data["masks"][original_instance_idx]
-            restorations = (
-                self._invocation_state().channel_restorations if channel_restorations is None else channel_restorations
+            added = "masks" in channel_restorations
+            # (1, H, W) from `ToTensorV2(transpose_mask=True)`, told from (H, W, 1) by the output image size. Only a
+            # 1x1 image leaves both possible, and then the configured value decides.
+            image = data.get("image", data.get("images"))
+            channel_first = (
+                isinstance(mask, torch.Tensor)
+                and isinstance(image, torch.Tensor)
+                and mask.shape == (1, *image.shape[-2:])
+                and (image.shape[-2:] != (1, 1) or self._configured_tensor_mask_instance_axis(self.transforms) == 0)
             )
-            added = "masks" in restorations
-            if added and mask.shape[-1] == 1:
+            if channel_first:
+                if self._unpacks_instance_masks:  # packed `mask` gives (H, W) instances
+                    mask = mask[0]
+            elif added and mask.shape[-1] == 1:
                 mask = mask.squeeze(-1)
             inst["mask"] = mask
         elif "mask" in binding and "mask" in data and mask_instance_axis is not None:
@@ -3777,13 +3839,12 @@ class Compose(BaseCompose, HubMixin):
         inst: dict[str, Any],
         data: dict[str, Any],
         binding: frozenset[str],
-        old_idx: int,
-        kp_ids: np.ndarray,
+        keypoint_rows: np.ndarray | None,
     ) -> None:
         if "keypoints" not in binding or "keypoints" not in data:
             return
-        if kp_ids.size > 0:
-            inst["keypoints"] = data["keypoints"][kp_ids == old_idx]
+        if keypoint_rows is not None:
+            inst["keypoints"] = data["keypoints"][keypoint_rows]
         else:
             kp_proc = self.processors.get("keypoints")
             if isinstance(kp_proc, KeypointsProcessor):
@@ -3805,21 +3866,16 @@ class Compose(BaseCompose, HubMixin):
         inst: dict[str, Any],
         data: dict[str, Any],
         binding: frozenset[str],
-        old_idx: int,
-        kp_ids: np.ndarray,
+        keypoint_rows: np.ndarray | None,
     ) -> None:
         if not (self._kp_label_map and "keypoints" in binding):
             return
-        inst["keypoint_labels"] = {}
-        for internal_name, user_name in self._kp_label_map.items():
-            if internal_name not in data:
-                continue
-            field_values = data[internal_name]
-            if kp_ids.size > 0:
-                kp_mask = kp_ids == old_idx
-                inst["keypoint_labels"][user_name] = [field_values[i] for i, keep in enumerate(kp_mask) if keep]
-            else:
-                inst["keypoint_labels"][user_name] = []
+        rows = [] if keypoint_rows is None else keypoint_rows.tolist()
+        inst["keypoint_labels"] = {
+            user_name: [data[internal_name][row] for row in rows]
+            for internal_name, user_name in self._kp_label_map.items()
+            if internal_name in data
+        }
 
     def _cleanup_instance_data(self, data: dict[str, Any], binding: frozenset[str]) -> None:
         for key in ("mask", "masks", "bboxes", "keypoints"):
@@ -3877,7 +3933,7 @@ class Compose(BaseCompose, HubMixin):
             "seed": self._base_seed,
             "save_applied_params": self.save_applied_params,
             "telemetry": self.telemetry,
-            "instance_binding": sorted(self._instance_binding) if self._instance_binding else None,
+            "instance_binding": list(self._requested_instance_binding) if self._requested_instance_binding else None,
             "frame_binding": None if self._frame_binding is None else list(self._frame_binding),
         }
 
@@ -3889,7 +3945,12 @@ class Compose(BaseCompose, HubMixin):
             dict[str, Any]: Dictionary with composition data and object IDs.
 
         """
-        return super().get_dict_with_id()
+        serialized = super().get_dict_with_id()
+        keypoint_params = serialized["keypoint_params"]
+        if keypoint_params and keypoint_params.get("label_mapping"):
+            # label_mapping keeps its key and tuple types even through a plain json.dumps of the record.
+            keypoint_params["label_mapping"] = encode_replay_value(keypoint_params["label_mapping"])
+        return serialized
 
     @staticmethod
     def _check_shape_consistency(
@@ -4392,7 +4453,7 @@ class SelectiveChannelTransform(BaseCompose):
         def build_snapshot(sub_data: Mapping[str, Any]) -> Mapping[str, Any]:
             snapshot = data.copy()
             output_image = image.copy()
-            for channel_index, channel in zip(self.channels, cv2.split(sub_data["image"]), strict=True):
+            for channel_index, channel in zip(self.channels, split_channels(sub_data["image"]), strict=True):
                 output_image[:, :, channel_index] = channel
             snapshot_image = np.ascontiguousarray(output_image)
             snapshot["image"] = numpy_to_tensor_spatial(snapshot_image, "image") if tensor_image else snapshot_image
@@ -4421,7 +4482,7 @@ class SelectiveChannelTransform(BaseCompose):
                     )["image"]
 
         output_image = image.copy()
-        for channel_index, channel in zip(self.channels, cv2.split(sub_image), strict=True):
+        for channel_index, channel in zip(self.channels, split_channels(sub_image), strict=True):
             output_image[:, :, channel_index] = channel
         output_image = np.ascontiguousarray(output_image)
         data["image"] = numpy_to_tensor_spatial(output_image, "image") if tensor_image else output_image
@@ -4477,6 +4538,24 @@ class ReplayCompose(Compose):
         Parameter replay, constructor serialization, and applied-configuration replay have distinct guarantees.
         See https://github.com/albumentations-team/AlbumentationsX/blob/main/docs/determinism.md.
 
+        A record holds sampled values as they are, NumPy arrays included. To store it as JSON, pass it through
+        `ReplayCompose.to_json_ready` first; `ReplayCompose.replay` takes either form.
+
+    Examples:
+        >>> import json
+        >>> import numpy as np
+        >>> import albumentations as A
+        >>> image = np.random.randint(0, 256, (64, 64, 3), dtype=np.uint8)
+        >>> transform = A.ReplayCompose([A.GaussNoise(p=1.0)], seed=137)
+        >>> result = transform(image=image)
+        >>> replayed = A.ReplayCompose.replay(result["replay"], image=image)
+        >>> bool(np.array_equal(result["image"], replayed["image"]))
+        True
+        >>> text = json.dumps(A.ReplayCompose.to_json_ready(result["replay"]))
+        >>> restored = A.ReplayCompose.replay(json.loads(text), image=image)
+        >>> bool(np.array_equal(result["image"], restored["image"]))
+        True
+
     """
 
     def __init__(
@@ -4516,7 +4595,7 @@ class ReplayCompose(Compose):
         self.set_deterministic(True, save_key=save_key)
         self.save_key = save_key
         self._available_keys.add(save_key)
-        self._replay_label_state: dict[str, LabelReplayRecord] | None = None
+        self._replay_label_state: dict[str, LabelReplayState] | None = None
         self._capture_replay_visits = self._requires_replay_visits()
         self._record_replay = self._capture_replay_visits
 
@@ -4546,9 +4625,9 @@ class ReplayCompose(Compose):
             name: processor.label_manager.get_replay_state() for name, processor in processors.items()
         }
         if self._replay_label_state is not None:
-            for name, record in self._replay_label_state.items():
+            for name, recorded in self._replay_label_state.items():
                 processor = processors[name]
-                processor.label_manager.restore_replay_state(record)
+                processor.restore_replay_labels(data, recorded)
                 if isinstance(processor, KeypointsProcessor):
                     processor.convert_label_mappings_to_encoded()
 
@@ -4560,12 +4639,12 @@ class ReplayCompose(Compose):
             state.replay_applied = True
             data[self.save_key].setdefault(id(self), {})["_execution"] = self._replay_snapshot(self, invocation)
         if self.main_compose and state is not None and state.replay_label_metadata is not None:
-            recorded: dict[str, LabelReplayRecord] = {}
+            recorded: dict[str, LabelReplayState] = {}
             for name, processor in self.processors.items():
                 initial = state.replay_label_metadata[name]
                 changed = processor.label_manager.get_replay_changes(initial)
                 if changed:
-                    recorded[name] = {"initial": initial, "final": changed}
+                    recorded[name] = changed
             if recorded:
                 data[self.save_key].setdefault(id(self), {})["label_metadata"] = recorded
         return super().postprocess(data)
@@ -4677,18 +4756,37 @@ class ReplayCompose(Compose):
         return trace_result
 
     @staticmethod
+    def to_json_ready(replay: dict[str, Any]) -> dict[str, Any]:
+        """Convert a replay record into a copy that `json.dumps` accepts. `replay` and `replay_with_trace` take
+        either form.
+
+        NumPy arrays and scalars keep their dtype and shape, and tuples, `bytes` and non-string mapping keys keep
+        their types. A value of any other type, such as a tensor or a custom object, is kept as is, and such a record
+        needs `pickle`.
+
+        Args:
+            replay (dict[str, Any]): The record a `ReplayCompose` call returned under its `save_key`.
+
+        Returns:
+            dict[str, Any]: The JSON-ready record. The given record is not changed.
+
+        """
+        return {**encode_replay_value(_plain_replay_record(replay)), _JSON_RECORD_KEY: True}
+
+    @staticmethod
     def replay(saved_augmentations: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         """Replay saved augmentations. Restores pipeline from saved_augmentations via
         _restore_for_replay; runs with force_apply=True. Use for TTA or reproducibility.
 
         Args:
-            saved_augmentations (dict[str, Any]): Previously saved augmentation parameters.
+            saved_augmentations (dict[str, Any]): A replay record, plain or from `to_json_ready`.
             **kwargs (Any): Dict with data to transform.
 
         Returns:
             dict[str, Any]: Dictionary with transformed data using saved parameters.
 
         """
+        saved_augmentations = _plain_replay_record(saved_augmentations)
         augs = ReplayCompose._restore_for_replay(saved_augmentations)
         result = augs(force_apply=True, **kwargs)
         if isinstance(augs, ReplayCompose):
@@ -4706,6 +4804,7 @@ class ReplayCompose(Compose):
         probabilities or storing observation configuration.
 
         """
+        saved_augmentations = _plain_replay_record(saved_augmentations)
         augs = ReplayCompose._restore_for_replay(saved_augmentations)
         if not isinstance(augs, Compose):
             msg = "A replay trace requires a serialized Compose or ReplayCompose pipeline"
@@ -4719,6 +4818,7 @@ class ReplayCompose(Compose):
     def _restore_for_replay(
         transform_dict: dict[str, Any],
         lambda_transforms: dict[str, Any] | None = None,
+        under_visits: bool = False,
     ) -> TransformType:
         """Restore transform from replay dict; pass lambda_transforms for Lambda in pipeline.
         Recursively restores nested composes; sets replay_mode, params.
@@ -4726,6 +4826,7 @@ class ReplayCompose(Compose):
         Args:
             transform_dict (dict[str, Any]): A dictionary that contains transform data.
             lambda_transforms (dict[str, Any] | None): Optional dict of Lambda instances keyed by transform name.
+            under_visits (bool): The node sits below a selector with recorded visits, which hold its parameters.
 
         """
         require_serialized_fields(transform_dict, "replay", "__class_fullname__", "applied", "params")
@@ -4740,13 +4841,18 @@ class ReplayCompose(Compose):
             transform = lmbd
         else:
             name = transform_dict["__class_fullname__"]
-            args = {k: v for k, v in transform_dict.items() if k not in ["__class_fullname__", "applied", "params"]}
+            args = {
+                k: decode_replay_value(v) if k == "keypoint_params" else v
+                for k, v in transform_dict.items()
+                if k not in ["__class_fullname__", "applied", "params"]
+            }
             cls = resolve_serialized_class(name, "replay")
             if "transforms" in args:
                 if not isinstance(args["transforms"], (list, tuple)):
                     raise TypeError("replay.transforms must be a list or tuple of serialized transforms")
+                child_under_visits = under_visits or (params is not None and "visits" in params)
                 args["transforms"] = [
-                    ReplayCompose._restore_for_replay(t, lambda_transforms=lambda_transforms)
+                    ReplayCompose._restore_for_replay(t, lambda_transforms, child_under_visits)
                     for t in args["transforms"]
                 ]
             transform = cls(**args)
@@ -4758,7 +4864,7 @@ class ReplayCompose(Compose):
         transform = cast("BasicTransform", transform)
         if isinstance(transform, BasicTransform) and params is not None:
             transform.params = params
-        elif isinstance(transform, BasicTransform) and applied:
+        elif isinstance(transform, BasicTransform) and applied and not under_visits:
             raise ValueError("replay.params is required for an applied transform. Use the original replay record.")
         transform.replay_mode = True
         transform.applied_in_replay = applied
@@ -4819,9 +4925,19 @@ class ReplayCompose(Compose):
         for index, child in enumerate(templates):
             ReplayCompose._fill_with_execution(child, by_index.get(index))
         if ordered:
+            for index, snapshot in snapshots:
+                ReplayCompose._mark_applied(templates[index], snapshot)
             serialized["params"] = {
                 "visits": [{"index": index, "execution": snapshot} for index, snapshot in snapshots]
             }
+
+    @staticmethod
+    def _mark_applied(serialized: dict[str, Any], execution: dict[str, Any]) -> None:
+        """Flag the configured nodes that a selector's visit ran. Their parameters stay in the visit alone."""
+        if execution["applied"]:
+            serialized["applied"] = True
+        for index, child in execution.get("children", ()):
+            ReplayCompose._mark_applied(serialized["transforms"][index], child)
 
     def fill_with_params(
         self,
@@ -4901,17 +5017,17 @@ class Sequential(BaseCompose):
     Examples:
         >>> import albumentations as A
         >>> transform = A.Compose([
-        >>>    A.OneOf([
-        >>>        A.Sequential([
-        >>>            A.HorizontalFlip(p=0.5),
-        >>>            A.ShiftScaleRotate(p=0.5),
-        >>>        ]),
-        >>>        A.Sequential([
-        >>>            A.VerticalFlip(p=0.5),
-        >>>            A.RandomBrightnessContrast(p=0.5),
-        >>>        ]),
-        >>>    ], p=1)
-        >>> ])
+        ...    A.OneOf([
+        ...        A.Sequential([
+        ...            A.HorizontalFlip(p=0.5),
+        ...            A.ShiftScaleRotate(p=0.5),
+        ...        ]),
+        ...        A.Sequential([
+        ...            A.VerticalFlip(p=0.5),
+        ...            A.RandomBrightnessContrast(p=0.5),
+        ...        ]),
+        ...    ], p=1)
+        ... ])
 
     """
 

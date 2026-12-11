@@ -6,6 +6,7 @@ from pandas import DataFrame
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
 
+from sagemaker_studio._user_agent import USER_AGENT
 from sagemaker_studio.sql_engine._sqlalchemy_athena import dbapi
 from sagemaker_studio.sql_engine._sqlalchemy_athena.dialect import AthenaDialect
 from sagemaker_studio.sql_engine.sql_executor import SingleStatementResult, SqlExecutor
@@ -230,6 +231,7 @@ class TestExecutorConstruction(unittest.TestCase):
         self.session.create_client.assert_called_once_with(
             "athena", region_name="us-west-2", endpoint_url="https://athena.example"
         )
+        self.assertIn(USER_AGENT, self.client.meta.config.user_agent_extra.split())
 
     def test_requires_workgroup_and_region(self):
         with self.assertRaisesRegex(dbapi.InterfaceError, "work_group and region"):

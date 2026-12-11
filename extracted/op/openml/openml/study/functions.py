@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, Any, overload
+from functools import partial
+from typing import Any, Callable, overload
 from typing_extensions import Literal
 
 import pandas as pd
@@ -12,10 +13,7 @@ import xmltodict
 import openml._api_calls
 import openml.config
 import openml.utils
-from openml.study.study import OpenMLBenchmarkSuite, OpenMLStudy
-
-if TYPE_CHECKING:
-    from openml.study.study import BaseStudy
+from openml.study.study import BaseStudy, OpenMLBenchmarkSuite, OpenMLStudy
 
 
 def get_suite(suite_id: int | str) -> OpenMLBenchmarkSuite:
@@ -41,9 +39,10 @@ def get_suite(suite_id: int | str) -> OpenMLBenchmarkSuite:
 def get_study(
     study_id: int | str,
     arg_for_backwards_compat: str | None = None,  # noqa: ARG001
-) -> OpenMLStudy:  # F401
+) -> BaseStudy:  # F401
     """
     Retrieves all relevant information of an OpenML study from the server.
+    Use this for any study that has runs, flows, datasets, or setups associated.
 
     Parameters
     ----------
@@ -73,12 +72,12 @@ def get_study(
 
         return study  # type: ignore
 
-    study = _get_study(study_id, entity_type="run")
-    assert isinstance(study, OpenMLStudy)
+    study = _get_study(study_id)
+    assert isinstance(study, BaseStudy)
     return study
 
 
-def _get_study(id_: int | str, entity_type: str) -> BaseStudy:
+def _get_study(id_: int | str, entity_type: str | None = None) -> BaseStudy:
     xml_string = openml._api_calls._perform_api_call(f"study/{id_}", "get")
     force_list_tags = (
         "oml:data_id",
@@ -93,7 +92,7 @@ def _get_study(id_: int | str, entity_type: str) -> BaseStudy:
     alias = result_dict.get("oml:alias", None)
     main_entity_type = result_dict["oml:main_entity_type"]
 
-    if entity_type != main_entity_type:
+    if entity_type is not None and entity_type != main_entity_type:
         raise ValueError(
             f"Unexpected entity type '{main_entity_type}' reported by the server"
             f", expected '{entity_type}'"
@@ -137,12 +136,17 @@ def _get_study(id_: int | str, entity_type: str) -> BaseStudy:
     datasets = get_nested_ids_from_result_dict("oml:data", "oml:data_id")
     tasks = get_nested_ids_from_result_dict("oml:tasks", "oml:task_id")
 
-    if main_entity_type in ["runs", "run"]:
+    if main_entity_type in ["run", "study", "implementation", "dataset", "setup"]:
         flows = get_nested_ids_from_result_dict("oml:flows", "oml:flow_id")
         setups = get_nested_ids_from_result_dict("oml:setups", "oml:setup_id")
         runs = get_nested_ids_from_result_dict("oml:runs", "oml:run_id")
+        study_cls = (
+            OpenMLStudy
+            if main_entity_type == "run"
+            else partial(BaseStudy, main_entity_type=main_entity_type)
+        )
 
-        study = OpenMLStudy(
+        study = study_cls(
             study_id=study_id,
             alias=alias,
             benchmark_suite=benchmark_suite,
@@ -159,7 +163,7 @@ def _get_study(id_: int | str, entity_type: str) -> BaseStudy:
             runs=runs,
         )  # type: BaseStudy
 
-    elif main_entity_type in ["tasks", "task"]:
+    elif main_entity_type in ["task"]:
         study = OpenMLBenchmarkSuite(
             suite_id=study_id,
             alias=alias,
@@ -172,7 +176,6 @@ def _get_study(id_: int | str, entity_type: str) -> BaseStudy:
             data=datasets,
             tasks=tasks,
         )
-
     else:
         raise ValueError(f"Unknown entity type {main_entity_type}")
 
@@ -298,7 +301,7 @@ def update_study_status(study_id: int, status: str) -> None:
     """
     legal_status = {"active", "deactivated"}
     if status not in legal_status:
-        raise ValueError("Illegal status value. " f"Legal values: {legal_status}")
+        raise ValueError(f"Illegal status value. Legal values: {legal_status}")
     data = {"study_id": study_id, "status": status}  # type: openml._api_calls.DATA_TYPE
     result_xml = openml._api_calls._perform_api_call("study/status/update", "post", data=data)
     result = xmltodict.parse(result_xml)
@@ -504,7 +507,7 @@ def list_suites(
     """
     if output_format not in ["dataframe", "dict"]:
         raise ValueError(
-            "Invalid output format selected. " "Only 'dict' or 'dataframe' applicable.",
+            "Invalid output format selected. Only 'dict' or 'dataframe' applicable.",
         )
     # TODO: [0.15]
     if output_format == "dict":
@@ -534,6 +537,7 @@ def list_studies(
     uploader: list[str] | None = ...,
     benchmark_suite: int | None = ...,
     output_format: Literal["dict"] = "dict",
+    main_entity_type: Literal["dataset", "task", "run", "flow", "study"] | None = "run",
 ) -> dict: ...
 
 
@@ -545,6 +549,7 @@ def list_studies(
     uploader: list[str] | None = ...,
     benchmark_suite: int | None = ...,
     output_format: Literal["dataframe"] = "dataframe",
+    main_entity_type: Literal["dataset", "task", "run", "flow", "study"] | None = "run",
 ) -> pd.DataFrame: ...
 
 
@@ -555,6 +560,7 @@ def list_studies(
     uploader: list[str] | None = None,
     benchmark_suite: int | None = None,
     output_format: Literal["dict", "dataframe"] = "dict",
+    main_entity_type: Literal["dataset", "task", "run", "flow", "study"] | None = "run",
 ) -> dict | pd.DataFrame:
     """
     Return a list of all studies which are on OpenML.
@@ -575,6 +581,10 @@ def list_studies(
         The parameter decides the format of the output.
         - If 'dict' the output is a dict of dict
         - If 'dataframe' the output is a pandas DataFrame
+    main_entity_type: str, optional (default='run')
+        Filter studies for type of objects that are associated with the listed studies.
+        If `None`, no filter is applied and studies of all kinds are returned.
+
 
     Returns
     -------
@@ -607,7 +617,7 @@ def list_studies(
     """
     if output_format not in ["dataframe", "dict"]:
         raise ValueError(
-            "Invalid output format selected. " "Only 'dict' or 'dataframe' applicable.",
+            "Invalid output format selected. Only 'dict' or 'dataframe' applicable.",
         )
     # TODO: [0.15]
     if output_format == "dict":
@@ -618,12 +628,22 @@ def list_studies(
         )
         warnings.warn(msg, category=FutureWarning, stacklevel=2)
 
+    if main_entity_type not in [None, "dataset", "task", "run", "flow", "study"]:
+        msg = (
+            "`main_entity_type` must be one of dataset, task, run, flow, or study, "
+            "is {main_entity_type!r}."
+        )
+        raise ValueError(msg)
+
+    # The REST API uses the term 'implementation' for flows
+    study_type = "implementation" if main_entity_type == "flow" else main_entity_type
+
     return openml.utils._list_all(  # type: ignore
         list_output_format=output_format,  # type: ignore
         listing_call=_list_studies,
         offset=offset,
         size=size,
-        main_entity_type="run",
+        main_entity_type=study_type,
         status=status,
         uploader=uploader,
         benchmark_suite=benchmark_suite,
@@ -707,10 +727,13 @@ def __list_studies(
     studies = {}
     for study_ in study_dict["oml:study_list"]["oml:study"]:
         # maps from xml name to a tuple of (dict name, casting fn)
-        expected_fields = {
+        expected_fields: dict[str, tuple[str, Callable]] = {
             "oml:id": ("id", int),
             "oml:alias": ("alias", str),
-            "oml:main_entity_type": ("main_entity_type", str),
+            "oml:main_entity_type": (
+                "main_entity_type",
+                lambda m: "flow" if m == "implementation" else m,
+            ),
             "oml:benchmark_suite": ("benchmark_suite", int),
             "oml:name": ("name", str),
             "oml:status": ("status", str),

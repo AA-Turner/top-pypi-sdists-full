@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: wreq
-Version: 0.13.0
+Version: 0.13.1
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -19,7 +19,7 @@ Requires-Dist: pytest==9.1.1 ; extra == 'bench'
 Requires-Dist: ry==0.0.101 ; extra == 'bench'
 Requires-Dist: pyreqwest==0.14.0 ; extra == 'bench'
 Requires-Dist: httpx[http2]==0.28.1 ; extra == 'bench'
-Requires-Dist: aiohttp==3.14.3 ; extra == 'bench'
+Requires-Dist: aiohttp==3.14.4 ; extra == 'bench'
 Requires-Dist: niquests==3.21.2 ; extra == 'bench'
 Requires-Dist: curl-cffi==0.16.3 ; extra == 'bench'
 Requires-Dist: requests==2.34.2 ; extra == 'bench'
@@ -122,9 +122,10 @@ Due to the complexity of TLS encryption and the widespread adoption of HTTP/2, b
 
 ## Building
 
-1. Platforms
+1. Platforms with prebuilt wheels
 
-- Linux(**glibc**/**musl**): `x86_64`, `aarch64`, `armv7`, `i686`
+- Linux (glibc): `x86_64`, `aarch64`, `armv7`
+- Linux (musl): `x86_64`, `aarch64`, `armv7`, `i686`
 - macOS: `x86_64`,`aarch64`
 - Windows: `x86_64`,`i686`,`aarch64`
 - Android: `aarch64`, `x86_64`
@@ -176,6 +177,20 @@ UK-based **[Byteful](https://byteful.com/?utm_source=github_python&utm_medium=gi
 With free geo-targeting and ~0.5s response times, Byteful helps you collect data at scale. Use code **`WREQ10`** for **10% off residential proxies**.
 
 **[Dashboard](https://dashboard.byteful.com/)** | **[Docs](https://documentation.byteful.com/)** | **[Discord](https://discord.com/invite/ping-proxies-584021352940568578)**
+
+---
+
+<a href="https://www.lundproxy.com?utm_source=github&utm_medium=sponsorship&utm_campaign=wreq_python&utm_content=description" target="_blank"><img src="./.github/assets/lundproxy.svg" width="170" height="47" alt="LundProxy"></a>
+
+**Unlimited residential traffic, billed by bandwidth**
+
+**[LundProxy](https://www.lundproxy.com?utm_source=github&utm_medium=sponsorship&utm_campaign=wreq_python&utm_content=description)** provides unlimited residential traffic and concurrent connections on 50 Mbps to 1 Gbps plans, billed by download bandwidth with no monthly GB allowance. Use standard HTTP(S) or SOCKS5 clients without a proprietary SDK for price monitoring, public web data collection, and AI datasets.
+
+**100M+ residential IPs** • **190+ countries** • **Country targeting** • **Rotating and sticky sessions**
+
+**[Free 50 Mbps, 2-hour trial](https://t.me/lundproxy?text=Hi%20LundProxy%2C%20I%20found%20you%20on%20wreq-python%20GitHub%20and%20would%20like%20the%20free%2050%20Mbps%2C%202-hour%20Unlimited%20Residential%20trial).** Subject to support approval; no payment method required.
+
+**[Dashboard](https://www.lundproxy.com/app/login.html)** | **[Pricing](https://www.lundproxy.com/pricing.html?utm_source=github&utm_medium=sponsorship&utm_campaign=wreq_python&utm_content=pricing)** | **[Docs](https://www.lundproxy.com/developers/?utm_source=github&utm_medium=sponsorship&utm_campaign=wreq_python&utm_content=docs)**
 
 ---
 

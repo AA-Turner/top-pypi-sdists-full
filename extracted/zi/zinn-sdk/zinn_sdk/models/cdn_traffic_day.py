@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -16,15 +16,20 @@ class CdnTrafficDay:
         date (str):  Example: 2026-08-22.
         requests (int):  Example: 1821.
         bytes_ (int):  Example: 5642542.
-        threats (int): Requests the edge classified as a threat and acted on. Example: 8.
-        uniques (int):  Example: 80.
+        threats (int | None): Requests the edge classified as a threat and acted on. `null` when the site's CDN does not
+            count threats (for example Bunny), never `0`: a zero would read as "nothing was blocked" when nothing was
+            measured. Example: 8.
+        uniques (int | None): Unique visitors; `null` when the site's CDN does not count them. Example: 80.
+        cached_requests (int | None): Requests the edge answered from its cache; `null` when not reported. Example:
+            1402.
     """
 
     date: str
     requests: int
     bytes_: int
-    threats: int
-    uniques: int
+    threats: int | None
+    uniques: int | None
+    cached_requests: int | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,9 +39,14 @@ class CdnTrafficDay:
 
         bytes_ = self.bytes_
 
+        threats: int | None
         threats = self.threats
 
+        uniques: int | None
         uniques = self.uniques
+
+        cached_requests: int | None
+        cached_requests = self.cached_requests
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -47,6 +57,7 @@ class CdnTrafficDay:
                 "bytes": bytes_,
                 "threats": threats,
                 "uniques": uniques,
+                "cached_requests": cached_requests,
             }
         )
 
@@ -61,9 +72,26 @@ class CdnTrafficDay:
 
         bytes_ = d.pop("bytes")
 
-        threats = d.pop("threats")
+        def _parse_threats(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
 
-        uniques = d.pop("uniques")
+        threats = _parse_threats(d.pop("threats"))
+
+        def _parse_uniques(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        uniques = _parse_uniques(d.pop("uniques"))
+
+        def _parse_cached_requests(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        cached_requests = _parse_cached_requests(d.pop("cached_requests"))
 
         cdn_traffic_day = cls(
             date=date,
@@ -71,6 +99,7 @@ class CdnTrafficDay:
             bytes_=bytes_,
             threats=threats,
             uniques=uniques,
+            cached_requests=cached_requests,
         )
 
         cdn_traffic_day.additional_properties = d

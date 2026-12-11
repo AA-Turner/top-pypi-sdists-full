@@ -29,12 +29,17 @@ fn load_skips() -> HashSet<String> {
     }
     let v = read_json_file(&path);
     let mut out = HashSet::new();
-    if let Some(arr) = v.as_object().and_then(|o| o.get("skip")).cloned() {
-        if let JValue::Array(items, _) = arr {
-            for item in items.iter() {
-                if let Some(name) = item.as_object().and_then(|o| o.get("name")) {
-                    if let Some(s) = name.as_str() {
-                        out.insert(s.to_string());
+    // `skip` = deliberate divergences from the Java oracle; `nondeterministic`
+    // = cases whose recorded expectation depends on when the corpus was
+    // generated (the port agrees with Java, the frozen value just goes stale).
+    for key in ["skip", "nondeterministic"] {
+        if let Some(arr) = v.as_object().and_then(|o| o.get(key)).cloned() {
+            if let JValue::Array(items, _) = arr {
+                for item in items.iter() {
+                    if let Some(name) = item.as_object().and_then(|o| o.get("name")) {
+                        if let Some(s) = name.as_str() {
+                            out.insert(s.to_string());
+                        }
                     }
                 }
             }

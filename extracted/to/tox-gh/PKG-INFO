@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tox-gh
-Version: 1.9.6
+Version: 1.9.7
 Import-Name: tox_gh
 Summary: Seamless integration of tox into GitHub Actions.
 Project-URL: Changelog, https://github.com/tox-dev/tox-gh/blob/main/CHANGELOG.md
@@ -375,7 +375,8 @@ env:
 
 **Optional**: Explicitly specify which tox environments to run.
 
-When set, tox-gh is completely bypassed and tox runs the specified environments.
+When set, tox-gh skips its Python mapping. Commands that accept `-e` use the specified environments. `tox list` and
+`tox depends` use the project configuration.
 
 **Example**:
 

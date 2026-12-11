@@ -16,7 +16,9 @@ from numpy.typing import NDArray
 
 import albumentations.augmentations.geometric.functional as fgeometric
 from albumentations.augmentations.crops.transforms import Crop
-from albumentations.augmentations.geometric.resize import LongestMaxSize, SmallestMaxSize
+from albumentations.augmentations.dropout.functional import CV2_MAX_CHANNELS
+from albumentations.augmentations.geometric.resize import LetterBox, SmallestMaxSize
+from albumentations.augmentations.utils import cycle_to_channels
 from albumentations.core.bbox_utils import BboxProcessor, denormalize_bboxes, normalize_bboxes
 from albumentations.core.composition import (
     _BBOX_INSTANCE_ID,
@@ -52,6 +54,8 @@ def copy_and_paste_blend(
     overlay_image: np.ndarray,
     overlay_mask: np.ndarray,
     offset: tuple[int, int],
+    *,
+    inplace: bool = False,
 ) -> np.ndarray:
     """Copy overlay pixels onto the base image where mask > 0, at the given (y, x) offset.
     Same shape as base_image; overlay and mask must match.
@@ -61,25 +65,38 @@ def copy_and_paste_blend(
     from the top-left corner of the base image.
 
     Args:
-        base_image (np.ndarray): The destination image that will be modified.
+        base_image (np.ndarray): The destination image.
         overlay_image (np.ndarray): The source image containing pixels to copy.
         overlay_mask (np.ndarray): Binary mask indicating which pixels to copy from the overlay.
             Pixels are copied where mask > 0.
         offset (tuple[int, int]): The (y, x) offset specifying where to place the
             top-left corner of the overlay relative to the base image.
+        inplace (bool): Write into base_image, which must then be C-contiguous. Default: False.
 
     Returns:
         np.ndarray: The blended image with the overlay applied to the base image.
 
     """
     y_offset, x_offset = offset
+    blended_image = base_image if inplace else base_image.copy()
+    paste = overlay_mask > 0
+    if paste.ndim == 3 and paste.shape[-1] == 1:
+        paste = paste[..., 0]
+    height, width = paste.shape[:2]
+    region = blended_image[y_offset : y_offset + height, x_offset : x_offset + width]
 
-    blended_image = base_image.copy()
-    mask_indices = np.where(overlay_mask > 0)
-    blended_image[mask_indices[0] + y_offset, mask_indices[1] + x_offset] = overlay_image[
-        mask_indices[0],
-        mask_indices[1],
-    ]
+    # OpenCV needs the whole overlay inside the base image with the same dtype and channels.
+    if (
+        overlay_image.shape == region.shape
+        and paste.shape == region.shape[:2]
+        and overlay_image.dtype == region.dtype
+        and region.dtype in (np.uint8, np.float16, np.float32)
+        and (region.ndim == 2 or region.shape[-1] <= CV2_MAX_CHANNELS)
+    ):
+        cv2.copyTo(overlay_image, paste.view(np.uint8), region)
+    else:
+        rows, columns = np.nonzero(paste)[:2]
+        blended_image[rows + y_offset, columns + x_offset] = overlay_image[rows, columns]
     return blended_image
 
 
@@ -90,10 +107,19 @@ def combine_copy_paste_bboxes(
     paste_surviving_ids_ordered: list[int] | None,
     paste_bboxes: np.ndarray | None,
     bbox_label_fields: Sequence[str],
+    occluded_ids: np.ndarray,
+    occluded_bboxes: np.ndarray,
+    primary_instance_count: int | None,
 ) -> np.ndarray:
-    """Filter primary boxes by selected surviving instances, append usable donor boxes, and re-stamp bound instance IDs densely."""
+    """Refit partly occluded primary boxes, filter them by surviving instances, append usable donor boxes, and re-stamp
+    bound instance IDs densely.
+    """
     if paste_alpha is None:
         return bboxes
+    if occluded_ids.size:
+        bboxes = _refit_occluded_bboxes(
+            bboxes, occluded_ids, occluded_bboxes, primary_instance_count, bbox_label_fields
+        )
     surviving = _select_copy_paste_bboxes(
         bboxes, paste_surviving_indices, paste_surviving_ids_ordered, bbox_label_fields
     )
@@ -102,6 +128,29 @@ def combine_copy_paste_bboxes(
         id_col = combined.shape[1] - len(bbox_label_fields) + bbox_label_fields.index(_BBOX_INSTANCE_ID)
         combined[:, id_col] = np.arange(combined.shape[0], dtype=combined.dtype)
     return combined
+
+
+def _refit_occluded_bboxes(
+    bboxes: np.ndarray,
+    occluded_ids: np.ndarray,
+    occluded_bboxes: np.ndarray,
+    primary_instance_count: int | None,
+    bbox_label_fields: Sequence[str],
+) -> np.ndarray:
+    """Replace the coordinates of the rows whose instance ID is in the sorted `occluded_ids`. Without instance binding
+    the ID is the row position, which names an instance only when there is one box per mask.
+    """
+    if _BBOX_INSTANCE_ID in bbox_label_fields and bboxes.size:
+        id_col = bboxes.shape[1] - len(bbox_label_fields) + bbox_label_fields.index(_BBOX_INSTANCE_ID)
+        ids = bboxes[:, id_col].astype(np.int64, copy=False)
+    elif len(bboxes) == primary_instance_count:
+        ids = np.arange(len(bboxes))
+    else:
+        return bboxes
+    rows = np.isin(ids, occluded_ids)
+    refitted = bboxes.copy()
+    refitted[rows, :4] = occluded_bboxes[np.searchsorted(occluded_ids, ids[rows])]
+    return refitted
 
 
 def _select_copy_paste_bboxes(
@@ -113,7 +162,7 @@ def _select_copy_paste_bboxes(
     if paste_surviving_indices is None or bboxes.size == 0:
         return bboxes
     if _BBOX_INSTANCE_ID not in bbox_label_fields:
-        return bboxes[paste_surviving_indices]
+        return bboxes[paste_surviving_indices[paste_surviving_indices < len(bboxes)]]
     id_col = bboxes.shape[1] - len(bbox_label_fields) + bbox_label_fields.index(_BBOX_INSTANCE_ID)
     surviving_ids = [] if paste_surviving_ids_ordered is None else paste_surviving_ids_ordered
     return bboxes[np.isin(bboxes[:, id_col].astype(np.int64, copy=False), np.asarray(surviving_ids, dtype=np.int64))]
@@ -253,12 +302,8 @@ def blend_images_using_alpha(
     """
     img_dtype = base_image.dtype
 
-    is_hard = np.all((alpha == 0) | (alpha == 1))
-    if is_hard:
-        result = base_image.copy()
-        paste_mask = alpha > 0
-        result[paste_mask] = donor_image[paste_mask]
-        return result
+    if cv2.countNonZero(alpha) == cv2.countNonZero((alpha == 1).view(np.uint8)):
+        return copy_and_paste_blend(base_image, donor_image, alpha, (0, 0))
 
     alpha_3d = alpha[..., np.newaxis].astype(np.float32)
     blended: NDArray[np.float32]
@@ -323,8 +368,11 @@ def compute_instance_visibility(
         np.ndarray: (N,) array of visibility ratios in [0, 1]. 1.0 = fully visible, 0.0 = fully occluded.
 
     """
-    binary_masks = np.ascontiguousarray(existing_masks > 0, dtype=np.uint8)
-    opaque_region = np.ascontiguousarray(paste_mask > 0, dtype=np.uint8)
+    # uint8 masks need no binarization: countNonZero and `& 255` accept any nonzero foreground value.
+    binary_masks = np.ascontiguousarray(
+        existing_masks if existing_masks.dtype == np.uint8 else existing_masks > 0, dtype=np.uint8
+    )
+    opaque_region = np.ascontiguousarray(paste_mask > 0, dtype=np.uint8) * np.uint8(255)
     overlap = np.empty_like(opaque_region)
     visibility = np.empty(existing_masks.shape[0], dtype=np.float64)
 
@@ -339,6 +387,78 @@ def compute_instance_visibility(
         visibility[mask_idx] = (original_area - occluded_area) / original_area
 
     return visibility
+
+
+def compute_visible_bboxes(
+    existing_masks: np.ndarray,
+    paste_mask: np.ndarray,
+    indices: np.ndarray,
+) -> np.ndarray:
+    """Box the pixels of selected instance masks that the pasted objects do not cover, for CopyAndPaste.
+
+    Args:
+        existing_masks (np.ndarray): (N, H, W) binary masks of existing instances.
+        paste_mask (np.ndarray): (H, W) binary mask of the pasted instance union (opaque region).
+        indices (np.ndarray): (K,) rows of `existing_masks` that keep at least one pixel.
+
+    Returns:
+        np.ndarray: (K, 4) float32 `x_min, y_min, x_max, y_max` normalized to the image size.
+
+    """
+    height, width = paste_mask.shape
+    outside = np.ascontiguousarray(paste_mask == 0, dtype=np.uint8) * np.uint8(255)
+    visible = np.empty_like(outside)
+    bboxes = np.empty((len(indices), 4), dtype=np.float32)
+
+    for row, index in enumerate(indices):
+        instance_mask = existing_masks[index]
+        if instance_mask.dtype != np.uint8:
+            instance_mask = instance_mask > 0
+        cv2.bitwise_and(np.ascontiguousarray(instance_mask, dtype=np.uint8), outside, dst=visible)
+        # Objects span few rows, so boxing that band is faster than cv2.boundingRect on the whole mask.
+        rows = np.flatnonzero(visible.max(axis=1))
+        y_min, y_max = rows[0], rows[-1] + 1
+        x_min, _, box_width, _ = cv2.boundingRect(visible[y_min:y_max])
+        bboxes[row] = x_min, y_min, x_min + box_width, y_max
+
+    bboxes /= (width, height, width, height)
+    return bboxes
+
+
+def compute_hidden_by_later_donors(
+    footprints: np.ndarray,
+    windows: list[tuple[slice, slice]],
+    min_visibility: float,
+) -> tuple[list[int], dict[int, tuple[np.ndarray, bool]]]:
+    """Compare each pasted footprint with the union of those pasted after it, for CopyAndPaste.
+
+    Args:
+        footprints (np.ndarray): (K, H, W) uint8 donor footprints of 0 and 1, in paste order.
+        windows (list[tuple[slice, slice]]): Row and column slices that hold each footprint. Only they are scanned.
+        min_visibility (float): Smallest visible fraction of its footprint that keeps a donor.
+
+    Returns:
+        tuple[list[int], dict[int, tuple[np.ndarray, bool]]]: Indices of the kept donors in paste order, and for
+            each kept donor that lost pixels the hidden pixels inside its window and whether any pixel stays visible.
+
+    """
+    covered = np.zeros_like(footprints[0])
+    covered[windows[-1]] = footprints[-1][windows[-1]]
+    kept = [len(footprints) - 1]
+    hidden_by_index: dict[int, tuple[np.ndarray, bool]] = {}
+    for index in range(len(footprints) - 2, -1, -1):
+        footprint = footprints[index][windows[index]]
+        below = covered[windows[index]]
+        hidden = cv2.bitwise_and(footprint, below)
+        hidden_area = cv2.countNonZero(hidden)
+        cv2.bitwise_or(below, footprint, dst=below)
+        if hidden_area:
+            area = cv2.countNonZero(footprint)
+            if (area - hidden_area) / area < min_visibility:
+                continue
+            hidden_by_index[index] = hidden, hidden_area < area
+        kept.append(index)
+    return kept[::-1], hidden_by_index
 
 
 def calculate_mosaic_center_point(
@@ -636,20 +756,23 @@ def _ensure_mosaic_keypoint_binding_fields(item: dict[str, Any], required_labels
                 item[field] = item[user_key]
 
 
-def _validate_mosaic_item_label_fields(
+def mosaic_label_defect(
     item: dict[str, Any],
-    required_labels: Sequence[str],
+    processor: BboxProcessor | KeypointsProcessor | None,
     data_key: str,
-    params_cls_name: str,
-) -> None:
-    missing = [field for field in required_labels if field not in item]
-    if not missing:
-        return
-    raise ValueError(
-        f"Item contains '{data_key}' but is missing required label fields: {missing}. "
-        f"Ensure all label fields declared in {params_cls_name} ({required_labels}) are present "
-        f"in the item dictionary when '{data_key}' is present.",
-    )
+) -> str | None:
+    """Say why the labels of one donor's `data_key` annotations are unusable, or return None."""
+    if processor is None or item.get(data_key) is None:
+        return None
+    required_labels = processor.params.label_fields or []
+    item = dict(item)
+    if data_key == "bboxes":
+        _ensure_mosaic_bbox_binding_fields(item, required_labels)
+    else:
+        _ensure_mosaic_keypoint_binding_fields(item, required_labels)
+    rows = (len(item[data_key]),)
+    unusable = [field for field in required_labels if field not in item or np.shape(item[field])[:1] != rows]
+    return f"has '{data_key}' without one value per row for label fields {unusable}" if unusable else None
 
 
 def _preprocess_item_annotations(
@@ -658,7 +781,7 @@ def _preprocess_item_annotations(
     data_key: Literal["bboxes", "keypoints"],
 ) -> np.ndarray | None:
     """Preprocess bboxes or keypoints for one item with given processor. Returns processed
-    array or original if no processor; validates label fields.
+    array or original if no processor.
     """
     original_data = item.get(data_key)
 
@@ -666,12 +789,11 @@ def _preprocess_item_annotations(
         return original_data
 
     required_labels = processor.params.label_fields or []
+    item = dict(item)  # the binding fields below must not stay in the caller's metadata
     if data_key == "bboxes":
         _ensure_mosaic_bbox_binding_fields(item, required_labels)
     else:
         _ensure_mosaic_keypoint_binding_fields(item, required_labels)
-
-    _validate_mosaic_item_label_fields(item, required_labels, data_key, type(processor.params).__name__)
 
     temp_data: dict[str, Any] = {"image": item["image"], data_key: item[data_key]}
     for field in required_labels:
@@ -693,12 +815,13 @@ def preprocess_copy_paste_annotations(
     return _preprocess_item_annotations(item, processor, data_key)
 
 
-def unpack_label_wrappers(item: dict[str, Any]) -> dict[str, Any]:
+def unpack_label_wrappers(item: dict[str, Any], preferred: str = "keypoint_labels") -> dict[str, Any]:
     """Unpack `bbox_labels` and `keypoint_labels` wrapper dicts into top-level label fields so processors can find them directly.
 
     Both Mosaic and CopyAndPaste store per-item label values under `bbox_labels` and
     `keypoint_labels` (dicts mapping label-field-name → value). This helper flattens
-    them so that `_preprocess_item_annotations` can find the fields at the top level.
+    them so that `_preprocess_item_annotations` can find the fields at the top level. A field present in both
+    dicts takes its value from the `preferred` one.
 
     Raises:
         TypeError: If `bbox_labels` or `keypoint_labels` is present but is not a dict
@@ -710,7 +833,7 @@ def unpack_label_wrappers(item: dict[str, Any]) -> dict[str, Any]:
     if "bbox_labels" not in item and "keypoint_labels" not in item:
         return item
     unpacked = {k: v for k, v in item.items() if k not in ("bbox_labels", "keypoint_labels")}
-    for wrapper_key in ("bbox_labels", "keypoint_labels"):
+    for wrapper_key in sorted(("bbox_labels", "keypoint_labels"), key=preferred.__eq__):
         if wrapper_key not in item:
             continue
         labels = item[wrapper_key]
@@ -749,7 +872,8 @@ def preprocess_selected_mosaic_items(
 
     for item in selected_raw_items:
         flat_item = unpack_label_wrappers(item)
-        processed_bboxes = _preprocess_item_annotations(flat_item, bbox_processor, "bboxes")
+        bbox_item = unpack_label_wrappers(item, preferred="bbox_labels")
+        processed_bboxes = _preprocess_item_annotations(bbox_item, bbox_processor, "bboxes")
         processed_keypoints = _preprocess_item_annotations(flat_item, keypoint_processor, "keypoints")
 
         # Construct the final processed item dict
@@ -829,6 +953,7 @@ def get_opposite_crop_coords(
 
 
 def _mosaic_cell_geometry_compose(
+    image_shape: tuple[int, int],
     cell_shape: tuple[int, int],
     target_shape: tuple[int, int],
     fill: float | tuple[float, ...],
@@ -842,13 +967,15 @@ def _mosaic_cell_geometry_compose(
     with_keypoint_params: bool,
     additional_targets: dict[str, str] | None = None,
 ) -> Compose:
-    """Build a Compose pipeline for one Mosaic cell, sharing resize, crop, and optional padding across image and mask
+    """Build a Compose pipeline for one Mosaic cell, sharing resize, fit to the cell, and crop across image and mask
     aliases.
 
     Registered aliases receive the same geometry as the canonical image. Image aliases use `interpolation` and `fill`;
-    semantic mask aliases use `mask_interpolation` and `fill_mask`. Contain mode pads the crop when needed.
+    semantic mask aliases use `mask_interpolation` and `fill_mask`. The resized image is center cropped ("cover") or
+    center padded ("contain") to `cell_shape`, so that the placement crop is taken in cell coordinates.
 
     Args:
+        image_shape (tuple[int, int]): Height and width of the item image before resizing.
         cell_shape (tuple[int, int]): Intermediate cell height and width.
         target_shape (tuple[int, int]): Final placement height and width to crop from the cell.
         fill (float | tuple[float, ...]): Padding value for images and image aliases.
@@ -866,55 +993,50 @@ def _mosaic_cell_geometry_compose(
         Compose: Cell pipeline with shared geometry for images, semantic masks, and registered aliases.
 
     """
-    compose_kwargs: dict[str, Any] = {"p": 1.0, "additional_targets": additional_targets}
+    # An internal per-cell pipeline is not a user pipeline, so it reports no telemetry.
+    compose_kwargs: dict[str, Any] = {"p": 1.0, "additional_targets": additional_targets, "telemetry": False}
+    # Annotations are filtered once, against the final crop: clipping them to the whole cell first can change OBBs.
     if bbox_type is not None:
-        compose_kwargs["bbox_params"] = {"coord_format": "albumentations", "bbox_type": bbox_type}
+        compose_kwargs["bbox_params"] = {
+            "coord_format": "albumentations",
+            "bbox_type": bbox_type,
+            "check_each_transform": False,
+        }
     if with_keypoint_params:
-        compose_kwargs["keypoint_params"] = {"coord_format": "xy"}
+        compose_kwargs["keypoint_params"] = {"coord_format": "xy", "check_each_transform": False}
 
-    crop_coords = get_opposite_crop_coords(cell_shape, target_shape, cell_position)
-
+    x_min, y_min, x_max, y_max = get_opposite_crop_coords(cell_shape, target_shape, cell_position)
+    cell_height, cell_width = cell_shape
+    steps: list[SmallestMaxSize | LetterBox | Crop]
     if fit_mode == "cover":
-        return Compose(
-            [
-                SmallestMaxSize(
-                    max_size_hw=cell_shape,
-                    interpolation=interpolation,
-                    mask_interpolation=mask_interpolation,
-                    p=1.0,
-                ),
-                Crop(
-                    x_min=crop_coords[0],
-                    y_min=crop_coords[1],
-                    x_max=crop_coords[2],
-                    y_max=crop_coords[3],
-                ),
-            ],
-            **compose_kwargs,
-        )
-    if fit_mode == "contain":
-        return Compose(
-            [
-                LongestMaxSize(
-                    max_size_hw=cell_shape,
-                    interpolation=interpolation,
-                    mask_interpolation=mask_interpolation,
-                    p=1.0,
-                ),
-                Crop(
-                    x_min=crop_coords[0],
-                    y_min=crop_coords[1],
-                    x_max=crop_coords[2],
-                    y_max=crop_coords[3],
-                    pad_if_needed=True,
-                    fill=fill,
-                    fill_mask=fill_mask,
-                    p=1.0,
-                ),
-            ],
-            **compose_kwargs,
-        )
-    raise ValueError(f"Invalid fit_mode: {fit_mode}. Must be 'cover' or 'contain'.")
+        steps = [
+            SmallestMaxSize(
+                max_size_hw=cell_shape,
+                interpolation=interpolation,
+                mask_interpolation=mask_interpolation,
+                p=1.0,
+            )
+        ]
+        # The center crop to the cell is folded into the placement crop, using the output size of SmallestMaxSize.
+        height, width = image_shape
+        scale = max(cell_height / height, cell_width / width)
+        left = (round(width * scale) - cell_width) // 2
+        top = (round(height * scale) - cell_height) // 2
+        x_min, y_min, x_max, y_max = x_min + left, y_min + top, x_max + left, y_max + top
+    else:
+        steps = [
+            LetterBox(
+                size=cell_shape,
+                interpolation=interpolation,
+                mask_interpolation=mask_interpolation,
+                fill=fill,
+                fill_mask=fill_mask,
+                p=1.0,
+            )
+        ]
+
+    steps.append(Crop(x_min=x_min, y_min=y_min, x_max=x_max, y_max=y_max, p=1.0))
+    return Compose(steps, **compose_kwargs)
 
 
 def process_cell_geometry(
@@ -954,6 +1076,7 @@ def process_cell_geometry(
     additional_images = item.get("additional_images", {})
     additional_masks = item.get("additional_masks", {})
     geom_pipeline = _mosaic_cell_geometry_compose(
+        item["image"].shape[:2],
         cell_shape,
         target_shape,
         fill,
@@ -974,6 +1097,10 @@ def process_cell_geometry(
         if value is not None:
             geom_input[name] = value
 
+    instance_masks = item.get("masks")
+    if isinstance(instance_masks, np.ndarray) and len(instance_masks) > 0:
+        geom_input["masks"] = instance_masks
+
     # Apply the pipeline (`force_apply` explicit so **geom_input cannot bind to it under mypy)
     processed_item = geom_pipeline(force_apply=False, **geom_input)
 
@@ -988,34 +1115,8 @@ def process_cell_geometry(
     if additional_masks:
         result["additional_masks"] = {name: processed_item[name] for name in additional_masks}
 
-    raw_masks = item.get("masks")
-    if raw_masks is not None and isinstance(raw_masks, np.ndarray) and raw_masks.size > 0:
-        m = raw_masks
-        if m.ndim == 4 and m.shape[-1] == 1:
-            m = np.squeeze(m, axis=-1)
-        if m.ndim == 3 and m.shape[0] > 0:
-            geom_masks_only = _mosaic_cell_geometry_compose(
-                cell_shape,
-                target_shape,
-                fill,
-                fill_mask,
-                fit_mode,
-                interpolation,
-                mask_interpolation,
-                cell_position,
-                bbox_type=None,
-                with_keypoint_params=False,
-            )
-            ref_dtype = item["image"].dtype
-            planes: list[np.ndarray] = []
-            for i in range(m.shape[0]):
-                layer = m[i]
-                img3 = np.stack([layer, layer, layer], axis=-1)
-                if img3.dtype != ref_dtype:
-                    img3 = img3.astype(ref_dtype, copy=False)
-                out_img = geom_masks_only(force_apply=False, image=img3)["image"]
-                planes.append(out_img[..., 0])
-            result["masks"] = np.stack(planes, axis=0)
+    if "masks" in geom_input:
+        result["masks"] = processed_item["masks"]
 
     return result
 
@@ -1059,8 +1160,9 @@ def assemble_mosaic_from_processed_cells(
     actual_fill = fill if fill is not None else 0
 
     fill_value = np.array(actual_fill, dtype=dtype)
-    # If fill_value shape is incompatible with target_shape, np.full will raise ValueError.
-    canvas = np.full(target_shape, fill_value=fill_value, dtype=dtype)
+    # If fill_value shape is incompatible with target_shape, np.full will raise ValueError. A zero-channel
+    # canvas has nothing to fill, whatever the per-channel fill length.
+    canvas = np.full(target_shape, fill_value=fill_value if 0 not in target_shape else 0, dtype=dtype)
 
     # Iterate and paste segments onto the pre-filled canvas
     for placement_coords, cell_data in processed_cells.items():
@@ -1096,38 +1198,42 @@ def assemble_mosaic_instance_masks_stack(
     canvas_hw: tuple[int, int],
     dtype: np.dtype,
     fill: float | tuple[float, ...] | None,
+    channels: int = 1,
 ) -> np.ndarray:
     """Build one full-canvas mask per instance from per-cell stacks; output preserves the
     canonical 4-D `(N, H, W, C)` mask-stack shape brand.
 
     Iteration order over `processed_cells` matches `Mosaic.apply_to_bboxes` /
     `apply_to_masks` (dict insertion order). Output is always `(N, H, W, C)` to preserve the
-    canonical 4-D mask-stack shape Compose sets up via `_add_grayscale_channels`.
+    canonical 4-D mask-stack shape Compose sets up via `_add_grayscale_channels`. `channels` shapes
+    the output when no cell has instances.
     """
     canvas_h, canvas_w = canvas_hw
     actual_fill = fill if fill is not None else 0
     fill_value = np.array(actual_fill, dtype=dtype)
 
-    layers: list[np.ndarray] = []
-    channels = 1
+    placed_stacks: list[tuple[tuple[int, int, int, int], np.ndarray]] = []
     for placement_coords, cell_data in processed_cells.items():
         stack = cell_data.get("masks")
-        if stack is None or not isinstance(stack, np.ndarray) or stack.size == 0:
+        if stack is None or not isinstance(stack, np.ndarray) or len(stack) == 0:
             continue
         if stack.ndim == 3:
             stack = stack[..., np.newaxis]
         if stack.ndim != 4:
             continue
         channels = stack.shape[-1]
-        tgt_x1, tgt_y1, tgt_x2, tgt_y2 = placement_coords
-        for i in range(stack.shape[0]):
-            canvas = np.full((canvas_h, canvas_w, channels), fill_value=fill_value, dtype=dtype)
-            canvas[tgt_y1:tgt_y2, tgt_x1:tgt_x2, :] = stack[i]
-            layers.append(canvas)
+        placed_stacks.append((placement_coords, stack))
+    fill_value = cycle_to_channels(fill_value.ravel(), channels, "Mosaic fill_mask")
 
-    if not layers:
-        return np.empty((0, canvas_h, canvas_w, channels), dtype=dtype)
-    return np.stack(layers, axis=0)
+    count = sum(len(stack) for _, stack in placed_stacks)
+    canvas = np.zeros((count, canvas_h, canvas_w, channels), dtype=dtype)
+    if canvas.size and fill_value.any():
+        canvas[...] = fill_value
+    start = 0
+    for (tgt_x1, tgt_y1, tgt_x2, tgt_y2), stack in placed_stacks:
+        canvas[start : start + len(stack), tgt_y1:tgt_y2, tgt_x1:tgt_x2] = stack
+        start += len(stack)
+    return canvas
 
 
 def _mosaic_cell_local_instance_ids(

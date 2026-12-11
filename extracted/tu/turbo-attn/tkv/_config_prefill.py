@@ -11,6 +11,16 @@ from tkv._config_parsers import (
     _spec,
 )
 
+
+def _parse_nonneg_int(raw, default):
+    if raw is None or not str(raw).strip():
+        return default
+    v = int(str(raw).strip())
+    if v < 0:
+        raise ValueError(f"must be >= 0, got {raw!r}")
+    return v
+
+
 #: Arms of the int8 prefill P-scale ablation seam. ``auto`` is the shipped
 #: kernel default; the rest are the values the kernel's ``static_assert``
 #: admits for ``NI8_JBOUND``.
@@ -205,6 +215,15 @@ PREFILL_FLAG_SPECS: dict[str, FlagSpec] = {
         "(in-loop batches, split-KV beside a fresh chunk the loader refuses "
         "anyway, requests wider than the scratch) keep the bf16 fresh phase.",
         _parse_bool,
+    ),
+    "prefill_int8_first_chunk_min_len": _spec(
+        "TKV_PREFILL_INT8_FIRST_CHUNK",
+        2048,
+        "int",
+        "Minimum first-chunk query length routed to the int8 prefill kernel instead of "
+        "the bf16 first-chunk bypass (0 disables and keeps bf16 bypass for all first chunks). "
+        "At >= 2048 tokens on sm_89/sm_120, ni8 int8 runs ~3x faster than bf16 bypass.",
+        _parse_nonneg_int,
     ),
     "prefill_int8_relbias_mma": _spec(
         "TKV_PREFILL_INT8_RELBIAS_MMA",

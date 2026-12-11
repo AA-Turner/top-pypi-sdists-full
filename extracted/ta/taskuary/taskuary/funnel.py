@@ -13,7 +13,7 @@ from .card import view as card_view, waiting_row
 from datetime import datetime, timedelta
 from loguru import logger
 
-from . import kinds as task_kinds
+from . import kinds as task_kinds, turnend
 from .timewords import plural
 from .store import task_ref, auto_code_enabled
 from . import buttons, categories, lanes
@@ -129,7 +129,7 @@ _LOCK = threading.Lock()
 # THE RAIL LAST BUILT, kept past invalidate() (2026-11-09): every write empties _CACHE, and a press or the Advisor that found it empty waited
 # behind the next build - Mark done 67 s, the Advisor 84 s, while a busy agent's writes and two tabs rebuilt it in turn. What only needs
 # the rail as it stood (known) reads this, and never takes _LOCK. `began`: when the build behind it started (pile's convoy check).
-_KNOWN = {'store': None, 'pile': None, 'full': None, 'began': 0.0}
+_KNOWN = {'store': None, 'pile': None, 'full': None, 'began': 0.0, 'wall': 0.0, 'stood': False}   # wall: began, on the clock; stood: a read took it while a build ran
 
 
 MUTES_KEY = 'funnel_mutes'            # the owner's standing "never show me these again" rules
@@ -603,11 +603,6 @@ def run_failed(store, tid, live_too: bool = False, st=None) -> dict | None:
     return failure(last.get('Text'), tid)
 
 
-def failure_of(ev: dict, tid=None) -> dict:
-    "A `failed` worker event in plain words: {sentence, fix} - the one reading run_failed and the chat's failed turn share."
-    return failure((ev or {}).get('Text'), tid)
-
-
 def failure(text, tid=None) -> dict:
     "{sentence, fix} of a run's failure, from the words it failed with - what run_failed says, and what a failed turn keeps (general.file_turn)."
     from .failures import classify
@@ -645,7 +640,7 @@ def idle_state(store, tid, st=None) -> dict:
     `st`: the task's record (taskstate.TaskState), when the caller holds one. The facts are its own - this words them, in this order.
     """
     from . import taskstate
-    from .blackboard import is_permanent, failed_line
+    from .blackboard import failed_line
     st = st or taskstate.task_state(store, tid=tid)
     t = st.t
     agent = agent_word(t.get('Kind'))
@@ -660,25 +655,21 @@ def idle_state(store, tid, st=None) -> dict:
         return out('interrupted', f'Taskuary closed while {agent} had this, so its work stopped there. Nothing restarts by itself.' + old)
     if held_for_repo(t):
         # plain words: "repository" is on the jargon list (words.json) - the row's own Choose where the code is answers it
-        # ...and a run that found the work is in other code asked to move it (wrapup.asks_to_move): it did start, so it never says "before it can start"
-        if st.transcript:
-            return out('held', f'Waiting for you. {agent[:1].upper() + agent[1:]} found the work is not in this code and asks where to move it - '
-                               'change where the code is and it starts there.', 'asks to move - where is the code?')
         return out('held', f'Waiting for you. It needs to know where the code is before {agent} can start.' + old, 'not started - it needs to know where the code is')
     # THE QUEUE SAYS WHY (A3, 2026-09-25): a full house, a start that keeps failing and a CLI that is not installed all
     # read "nothing has started it" - only the Tasks list showed the queue
     q = store.get_dispatch(tid) or {}
     from . import general
-    if q.get('Turn') == general.RETRY_TURN and general.at_work(tid): q = {}        # ...its try is at work now: said as live, below
+    if q.get('Turn') == general.SETUP_TURN and general.at_work(store, tid): q = {}        # ...its try is at work now: said as live, below
     if q:
         err = ' '.join(str(q.get('LastError') or '').split()).rstrip('.')[:160]
         short = err.split(': ', 1)[0] if len(err) > 60 else err
         if q.get('State') == 'failed':
-            return out('failed', failed_line(err or 'the start failed', is_permanent(err), int(q.get('Attempts') or 0)) + old,
+            return out('failed', failed_line(err or 'the start failed') + old,
                        f"couldn't start: {short or 'the start failed'}")
         # ...the AI's own try again (general.queue_retry): what is wrong and when, as the newest failed try's line says it
-        if q.get('Turn') == general.RETRY_TURN:
-            said = general.retry_said(err or 'The AI could not answer', q.get('NextAt'), tid)
+        if q.get('Turn') == general.SETUP_TURN:
+            said = general.retry_said(err or 'The AI could not answer', q.get('NextAt'))
             return out('retrying', said, said[:1].lower() + said[1:].rstrip('.'))
         if q.get('State') == 'retrying':
             at = str(q.get('NextAt') or '')[11:16]
@@ -708,20 +699,11 @@ def idle_state(store, tid, st=None) -> dict:
     if (f := st.failed): return out('failed', f"Failed - {f['sentence']}", f"failed - {f['sentence'][:1].lower()}{f['sentence'][1:]}")
     if any(r.get('Status') in ('stopped', 'failed', 'error') for r in st.runs):
         return out('left', f'{_cap(agent)} ran on this and stopped without finishing it.' + old)
-    # ...and a pty worker leaves NO run row at all - it writes a transcript on the way out, which is
-    # the very thing the task card reads to offer "Continue previous work". Only runs were consulted
-    # here, so two tasks an agent had actually worked and walked away from reported "it was handed to
-    # an agent and nothing has started it" for six hours (TQ-0588/0589, 2026-09-16: transcripts from
-    # copilot and from the coding profile, no run rows, no live session). A transcript IS proof that it ran.
-    # ...but a session that FINISHED did not leave anything: it said it was done and wrote its report, and the task came
-    # back only because somebody wrote again (TQ-1040, 2026-10-12: an agent closed its task, the reply went out, the sender
-    # answered, and the step said the agent "left without finishing" over its own finished record)
-    # ...and nothing came in since, or news_since_agent would have said so above: "Nothing has started on what came in since" was
-    # said over a batch whose session closed with nothing new on it at all (TQ-1112 shape) - the task is simply still open
-    if st.finished:
+    # ...and a pty worker leaves NO run row at all - it writes a transcript on the way out (TQ-0588/0589, 2026-09-16): a transcript IS proof
+    # that it ran. A SESSION THAT ENDED IS OVER, WHATEVER IT SAID OF ITS JOB (the owner, 2026-12-09, of "left without finishing it": "we
+    # should never ever have that"): its record is below, and the task is simply still open
+    if st.finished or st.transcript:
         return out('left', f'{_cap(agent)} finished its work - its record is below. The task is still open.' + old)
-    if st.transcript:
-        return out('left', f'{_cap(agent)} ran on this and left without finishing it.' + old)
     msg, lifted = st.inbound, False
     for r in reversed(store.message_routes(msg.get('MessageId')) or []) if msg.get('MessageId') else []:
         said = held_clause(r.get('Reason'))
@@ -764,7 +746,7 @@ def idle_state(store, tid, st=None) -> dict:
         # ...as it stands NOW where the home held it (ingest.gate_why: the day's ceiling, the switch, no AI): "No AI is set up" stood after one
         # was connected, "switched off" after it was switched on. Cleared, it says so - and that the start is the owner's, as a lifted hold does
         from . import ingest
-        # ...whichever kind's start it held: a reply task keeps its kind while the agent its verdict named is held (agent_on_reply)
+        # ...whichever kind's start it held: a reply task keeps its kind while the agent its verdict named is held (ingest.first_agent)
         own = 'coding' if t.get('Kind') == 'coding' else 'general'
         gate = next((k for k in (own, *({'coding', 'general'} - {own})) if ingest.gated(said, k)), '')
         if gate and (now := ingest.gate_why(store, gate)) != said:
@@ -964,7 +946,7 @@ def agent_found(store, tid) -> str:
     """What the agent that worked this task said it found - the AGENT REPORT's summary line - so the
     assistant can say 'the agent looked; here is what it found' before asking for the yes."""
     if not tid: return ''
-    rep = next((c for c in reversed(store.list_comments(tid)) if str(c.get('Body') or '').startswith((*REPORTS, 'HANDOVER NOTE'))), None)
+    rep = store.last_comment_of(tid, (*REPORTS, 'HANDOVER NOTE'))
     if not rep: return ''
     m = _REPORT_SUMMARY.search(rep['Body'])
     return _short(m.group(1) if m else rep['Body'].split('\n', 1)[-1], 300)
@@ -1000,7 +982,7 @@ def paused_conversation(store, item: dict, st=None) -> dict:
     if task.get('Status') not in ('open', 'waiting', 'in_progress') or not store.saved_session(tid): return item
     try:
         from . import general
-        if not general.handles(task) or tid in general.OPENING or general.session_for(tid): return item
+        if not general.handles(task) or turnend.starting(store, tid) or general.session_for(tid): return item
         # ...nor one that IDLED OUT (general.idle_out): nothing stopped and nothing was saved - its agent is just not running until the next
         # input, and the task reads as the task (a reply ready, on you), never "agent stopped" or "conversation saved" (the owner, 2026-11-05)
         # ...and AS IT READ LIVE (the owner, 2026-11-07): its open question still asks you, and a turn that asked nothing is done for now
@@ -1089,7 +1071,7 @@ def from_agents(store, live_state=_LIVE_UNSET, now: datetime = None) -> list:
             out.append(_item(f"agent:{tid}", 'agent', 'blocked', task.get('Title') or f'task {tid}', who=agent, when=t.get('started'),
                              tid=tid, agent=agent, priority=task.get('Priority'), since=req.get('at') or t.get('started'), asking=req.get('kind') == 'input_needed', tail=[str(req.get('text') or '')[:300]], sid=t.get('sid'),
                              channel=src, mode=t.get('mode') or 'terminal', request_id=req.get('request_id'), request_kind=req.get('kind'), choices=list(req.get('choices') or []),
-                             why=rail_line(agent, req), questions=list(t.get('questions') or []), held=bool(t.get('held'))))
+                             why=rail_line(agent, req), questions=list(t.get('questions') or [])))
             continue
         # ONE READING of "is it asking" (A15, 2026-09-25): the session's own state and sentence (terminal.worker_fields,
         # general.info) - the rail read the screen with a question regex of its own, and could say "asked you" where the
@@ -1340,6 +1322,31 @@ def _moved(store, workers) -> bool:
     _CACHE['mark'] = top; return False                 # ...the Assistant's own words only: the build stands, at the new mark
 
 
+def _patched(store, top, workers) -> dict | None:
+    """THE RAIL AFTER AN AGENT'S STEP IS THE RAIL WITH ITS TASK'S ROWS MADE AGAIN (the replay on his data, 2026-12-09: every line, comment and
+    run an agent wrote rebuilt all ~380 rows - 0.6-1.2 s a read on a quiet copy, 5-27 s under load - for the one row that moved). Where every
+    write since the last build moves only its own task's card (processing_rail.CARD_ONLY), the rows that read those tasks are carded again by
+    a keyed build and put where they stand. None - the whole rail is built - where that cannot be told: another kind of write, a worker that
+    moved, an FYI mail among them (its thread folds with others), or a whole build older than a cached pile may be (PILE_EVERY: a row's age)."""
+    from .processing_unread import reads_of, _fyi_mail
+    folds = lambda i: _fyi_mail(i) or bool(i.get('thread'))
+    full, mark, reads = _CACHE.get('full'), _CACHE.get('mark'), reads_of(store)
+    if (not full or reads is None or _CACHE.get('store') is not store or None in (mark, top, workers) or top == mark
+            or workers != _CACHE.get('workers') or time.time() - _CACHE.get('whole', 0.0) >= PILE_EVERY): return None
+    try:
+        if not store.rail_cards_only(mark, top) or (tids := store.rail_touched_tasks(mark, top)) is None: return None
+    except Exception: return None
+    stale = [i for i in full if i.get('tid') in tids or i['key'] in reads and (reads[i['key']] is None or reads[i['key']] & tids)]
+    if any(map(folds, stale)): return None
+    names = {k for i in stale for k in (i['key'], *(i.get('aliases') or ()))} | {f'task:{t}' for t in tids}
+    got = build(store, keep_surfaced=True, keys=sorted(names))
+    new = {i['key']: i for i in got['items'] if i.get('kind') == 'meeting' or names & {i['key'], *(i.get('aliases') or ())}}
+    if any(map(folds, new.values())): return None
+    gone = {i['key'] for i in stale} | {i['key'] for i in full if i.get('kind') == 'meeting'}
+    items = [new.pop(i['key'], i) for i in full if i['key'] not in gone or i['key'] in new]
+    return {**got, 'items': _order(items + list(new.values())), 'counts': _CACHE.get('counts') or got['counts'], 'patched': True}
+
+
 def warm(store) -> bool:
     """A read of the pile now is served from the cache: built for this store, in its time, and nothing written or moved since."""
     try: workers = workers_signature(observe())
@@ -1352,7 +1359,7 @@ def warm(store) -> bool:
     finally: _LOCK.release()
 
 
-def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, seen=None) -> dict:
+def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, seen=None, wait: bool = True) -> dict:
     """The pile, cached for a few seconds: it is polled while the page is open, and every look
     is a dozen queries.
 
@@ -1360,7 +1367,12 @@ def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, see
     (the store's dirty-row top, rail_top, says so) and no change among the live workers (`observed`,
     the sessions as seen now - taken here when not handed in). So a turn can take its selection from
     here instead of building the rail a second time (design B, 2026-09-17). `quiet` skips the
-    watcher: a Next that turns out stale must reach no write, and announce() writes notices."""
+    watcher: a Next that turns out stale must reach no write, and announce() writes notices.
+
+    `wait` False - A READ THAT ONLY DRAWS THE RAIL NEVER WAITS BEHIND A BUILD (the walk of 2026-12-10: every rail, Assistant and phone read
+    stood on _LOCK holding a thread while one build ran, each then checking the rail again in turn): while one runs it is answered with
+    the rail last built, at once, wearing that build's own stamps (`stood`: when it began) - and the build, done, wakes the page (FEED),
+    which reads the new one. A read that must hold a write (a press, its selection, force) waits as ever, and is never told this."""
     from . import live
     seen_generation, asked = _CACHE.get('generation', 0), time.perf_counter()
     # the newest write stamp a build begun now has seen (live.seq: the page's reload check) - taken before the workers are, whose
@@ -1371,10 +1383,18 @@ def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, see
         try: observed = observe()
         except Exception: observed = None            # unobservable: never compare, always rebuild (the build says why)
     workers = workers_signature(observed)
-    with _LOCK:
+    if not _LOCK.acquire(blocking=wait):
+        _KNOWN['stood'] = True                       # ...said BEFORE the rail is taken: a build that ended unseen of it is the rail taken
+        if _KNOWN.get('store') is store and (p := _KNOWN['pile']): return {**_fresh_tails(p, observed), 'stood': _KNOWN['wall']}
+        _LOCK.acquire()                              # ...no rail built yet in this run: the first is waited for (the page draws funnel.kept)
+    try:
         same_store = _CACHE.get('store') is store
         moved = lambda: _moved(store, workers)
-        if same_store and _CACHE['pile'] and not force and moved(): _CACHE.update(at=0.0); force = True
+        # ...A FORCED READ OF A RAIL NOTHING MOVED UNDER IS THAT RAIL (the replay on his data, 2026-12-09: the page's force=1 polls rebuilt it
+        # whole each time, 3 s apiece while nothing had changed): fresh is what the dirty rows and the workers say, never the asking
+        if same_store and _CACHE['pile']:
+            if moved(): _CACHE.update(at=0.0); force = True
+            elif _CACHE.get('mark') is not None and _rail_top(store) is not None: force = False
         # One websocket event wakes every open browser. If they all arrive while the first forced
         # rebuild is running, that one result satisfies all of them; rebuilding once per tab is a
         # thundering herd that can hold every other API request behind this lock for a minute. A
@@ -1404,22 +1424,21 @@ def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, see
             try: observed = observe()
             except Exception: observed = None
             workers = workers_signature(observed)
-        mark, began = _rail_top(store), time.perf_counter()   # taken BEFORE the build: a write during it counts as after
         # the watcher speaks first: a transition changes the pile too. Quiet, it keeps what it last said.
         events = ((_CACHE['pile'] or {}).get('events') or [] if same_store else []) if quiet else announce(store)
+        # ...and the mark is taken after it, BEFORE the build: what the watcher wrote is in this build (a read of a rail with an agent at work
+        # built it again at the next read for its own notice, 2026-12-09), a write during the build counts as after
+        mark, began, wall = _rail_top(store), time.perf_counter(), time.time()
         # ONE build serves the pile and the item the page is holding: the builder computes
         # every card's read state anyway, and the pile is its unread subset (processing_unread.build)
         from .processing_unread import rail_of
-        full = build(store, keep_surfaced=True)
-        items = rail_of(full['items'])
-        p = {**full, 'items': items, 'lanes': [{**l, 'n': sum(i['lane'] == l['lane'] for i in items)} for l in full['lanes']],
-             'counts': {**full['counts'], 'unread': len(items), 'actionable': sum(i['actionable'] for i in items)}}
+        full = _patched(store, mark, workers) or build(store, keep_surfaced=True)
+        p = _of(full, rail_of(full['items']))
         # A CLOSE ON ITS WAY IS CLOSED (the owner, 2026-11-09: "i marked task done, the one before came back and then disappeared again"):
         # Mark done on an agent's task writes it up first and closes after (writeup.closing); a read meanwhile drew it again for a read or two
         from . import writeup
         if (gone := {i['tid'] for i in p['items'] if i.get('tid') and writeup.closing(i['tid'])}):
-            items = [i for i in p['items'] if i.get('tid') not in gone]
-            p = {**p, 'items': items, 'lanes': [{**l, 'n': sum(i['lane'] == l['lane'] for i in items)} for l in p.get('lanes') or []]}
+            p = _of(p, [i for i in p['items'] if i.get('tid') not in gone])
         for i in p['items']: _attach(i)                  # how each row reads, once, for the rail and the phone alike
         _label_workstreams(store, p['items'])            # ...and which workstream each task row is under, for its small label
         p['alerts'] = alerts(store, p['items'])
@@ -1442,11 +1461,17 @@ def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, see
             logger.debug(f'batch progress did not reach the rail: {e}'); p['batch_progress'] = {}
         p['events'] = events
         p['live_seq'] = seen
-        _CACHE.update(at=time.time(), pile=p, store=store, full=full['items'],
-                      generation=_CACHE.get('generation', 0) + 1, mark=mark, workers=workers)
-        _KNOWN.update(store=store, pile=p, full=_CACHE['full'], began=began)
+        _CACHE.update(at=time.time(), pile=p, store=store, full=full['items'], generation=_CACHE.get('generation', 0) + 1, mark=mark,
+                      workers=workers, whole=_CACHE.get('whole', 0.0) if full.get('patched') else time.time(), counts=full['counts'])
+        _KNOWN.update(store=store, pile=p, full=_CACHE['full'], began=began, wall=wall)
         _keep_threads(store, [*full['items'], *p['items']])
+        # ...a page drew a rail from before this one - the last run's (kept), or the last built while this was made (`wait` False): woken, it reads this
+        if _KEPT['served'] or _KNOWN['stood']:
+            _KEPT['served'] = _KNOWN['stood'] = False
+            from . import live
+            live.emit(live.FEED)
         return p
+    finally: _LOCK.release()
 
 
 # THE FYI TAIL IS PAGED FOR THE PAGE (the owner approved, 2026-10-20: "first page at once, more as the owner scrolls or asks;
@@ -1455,7 +1480,6 @@ def pile(store, force: bool = False, quiet: bool = False, observed=_OBSERVE, see
 # `fyi_tail`, the few fields the page COUNTS by (its headings, the day's opener, "in today", the channel picker), one short
 # list per row. A plain FYI row is one in the fyi lane and band with nothing else about it - the row on the table, the
 # walk's next pick and its batch are always sent whole, wherever they sit.
-FYI_PAGE = 50
 TAIL_FIELDS = ('key', 'kind', 'title', 'who', 'agent', 'shows_who', 'ref', 'tid', 'when', 'category', 'status', 'channel')
 
 
@@ -1531,6 +1555,18 @@ def rail_item(store, key: str) -> dict | None:
     return next((i for i in full or () if i['key'] == key or key in i.get('aliases', [])), None)
 
 
+def _of(p: dict, items: list) -> dict:
+    "The rail `p` with `items` as its rows, its headings and counts saying them."
+    return {**p, 'items': items, 'lanes': [{**l, 'n': sum(i['lane'] == l['lane'] for i in items)} for l in p.get('lanes') or []],
+            'counts': {**p['counts'], 'unread': len(items), 'actionable': sum(i['actionable'] for i in items)}}
+
+
+def known_with(store, rows: list) -> dict | None:
+    """The rail last built with `rows` as its rows - the ones a walk move holds, its own effect in them - under that build's own stamps
+    (`stood`, as a read answered while a build runs): the page knows how old it is. None before the first build. Never a build, never a wait."""
+    return {**_of(p, list(rows)), 'stood': _KNOWN['wall']} if (p := known(store)) else None
+
+
 def cached_pile(store) -> dict | None:
     """The rail as last built, or None - never a build (the Tasks list asks, and must not pay for one)."""
     return _CACHE['pile'] if _CACHE.get('store') is store else None
@@ -1538,11 +1574,83 @@ def cached_at(store) -> float: return _CACHE.get('at', 0.0) if _CACHE.get('store
 def known(store) -> dict | None:
     """The rail as last built, however much was written since - None only before the first build. Never a build, never a wait."""
     return _KNOWN['pile'] if _KNOWN.get('store') is store else None
+def began(store) -> float:
+    "When the build behind the rail last built began (time.perf_counter) - 0 before the first: what was held before it, it holds too."
+    return _KNOWN.get('began', 0.0) if _KNOWN.get('store') is store else 0.0
 def building() -> bool: return _LOCK.locked()          # a pile build (or its cache check) holds the lock right now
+
+
+# THE RAIL KEPT ACROSS A RESTART (the frozen-copy walk, 2026-12-08): the first rail of a run was built from nothing - every root projected
+# and carded, 6-7 s behind the start's other work - and the page drew nothing until it came (11 s). The rail last sent to the page is kept
+# beside the database as it was sent (keep), and while no rail is built yet in this run the page draws that one at once (kept): nothing is
+# worked out again for it, behind a start that has every request of the page's first draw in flight (2.6 s, 2026-12-09). The build behind it,
+# done, wakes the page with a stamp (live FEED) and the page reads the fresh rail. Kept is never a selection: a press and a lookup read the
+# built one.
+KEEP_EVERY = 5.0                 # ...written at most this often: a busy run builds after every write
+_KEPT = {'file': None, 'pile': None, 'timer': None, 'served': False}
+_KEEP_LOCK = threading.Lock()
+
+
+def _kept_file(store):
+    cx = getattr(store, '_rail_cx', None)            # ...a database on disk; a memory one has nowhere to keep it
+    if cx is None: return None
+    from pathlib import Path
+    with store._rail_lock: db = next((r[2] for r in cx.execute('PRAGMA database_list') if r[1] == 'main'), '')
+    return Path(db).with_name('rail.json') if db else None
+
+
+def keep(store, p):
+    "The page's rail as it was sent - kept, at most every KEEP_EVERY seconds, for the next run's first draw (kept)."
+    try: f = _kept_file(store)
+    except Exception: f = None
+    if f is None: return
+    with _KEEP_LOCK:
+        _KEPT.update(file=f, pile=p)
+        if _KEPT['timer'] is None:
+            _KEPT['timer'] = t = threading.Timer(KEEP_EVERY, _write_kept); t.daemon = True; t.start()
+
+
+def _write_kept():
+    with _KEEP_LOCK: f, p, _KEPT['timer'] = _KEPT['file'], _KEPT['pile'], None
+    try:
+        tmp = f.with_name(f.name + '.tmp')
+        tmp.write_text(json.dumps({k: v for k, v in p.items() if k not in ('alerts', 'events')}, ensure_ascii=False, default=str), encoding='utf-8')
+        tmp.replace(f)
+    except Exception as e: logger.debug(f'the rail was not kept: {e}')
+
+
+def kept(store) -> dict | None:
+    """The rail the last run built, for the page to draw while none is built in this one - None once one is (known), or where none was kept.
+    Its live_seq is 0: any stamp is newer, so the page reads the rail again at the first wake-up - the build's own, at the latest."""
+    if known(store) is not None: return None
+    try: f = _kept_file(store)
+    except Exception: return None
+    if f is None or not f.exists(): return None
+    try: p = json.loads(f.read_text(encoding='utf-8'))
+    except Exception as e: logger.debug(f'the kept rail was not read: {e}'); return None
+    _KEPT['served'] = True
+    return {**p, 'live_seq': 0, 'kept': True}
+
+
+def cold(store) -> bool:
+    """No rail built yet in this run, and one on its way (a pile build, or the store's own first rail): a read of the rail now waits out the
+    whole first build, where an item's own rows answer at once (item_for_key). Past the store's own build the pile's cards are still made."""
+    return known(store) is None and (building() or getattr(store, 'rail_cold_building', lambda: False)())
+
+
 def known_full(store) -> list | None: return _KNOWN['full'] if _KNOWN.get('store') is store else None
 
 
-def invalidate(): _CACHE.update(at=0.0, pile=None, store=None, full=None, mark=None, workers=None); _SOURCES.update(at=0.0, by={})
+def invalidate(written: bool = False, store=None):
+    """The cached pile let go. `written`: by a write the store's dirty rows name (store._poke) - the last build is kept, so the next read
+    makes again only what that write moved (_patched); else whatever moved is not in them, and the next read builds the whole rail. `store`:
+    the store written - another's write (a second store in the process) never lets this one's rail go."""
+    if store is not None and _CACHE.get('store') not in (None, store): return
+    # ...a write the dirty rows name leaves the pile standing where they can tell what it moved (_moved: the Assistant's own chat moves nothing)
+    if written and _CACHE.get('mark') is not None: pass
+    elif written: _CACHE.update(at=0.0, pile=None)
+    else: _CACHE.update(at=0.0, pile=None, store=None, full=None, mark=None, workers=None)
+    _SOURCES.update(at=0.0, by={})
 def forget_states(): _STATE.clear(); _SEEN.clear(); _WATCHED[0] = False; _THREADS.update(store=None, by={})
 
 
@@ -1591,6 +1699,12 @@ def one_state(store, payload: dict, observed=_OBSERVE) -> dict:
         elif st['key'] in LANES: i['lane'] = st['key']
         i['State'] = st
     return payload
+
+
+def worn(store, row: dict | None) -> dict | None:
+    """ONE ROW AS THE RAIL DRAWS IT (one_state): the row on the table - the chat's card, the pile's `current` - read off the raw build wore its
+    arrival's lane with no State, the header drawing "on you" under a rail row "you answered" for the same task (rule-checks truth.no_flicker)."""
+    return one_state(store, {'items': [row]})['items'][0] if isinstance(row, dict) else row
 
 
 def _present_one(store, item: dict | None) -> dict | None:
@@ -1756,7 +1870,7 @@ def next_item(store, key: str = None, include_surfaced: bool = False, items: lis
         if key.startswith('fyis:'): return batch_item(store, key)
         # ...and a task or a message opened while the first rail after a restart is still being built is drawn from its own rows
         # (item_for_key), not held until that build ends: opening a task waited up to 28 s on it (2026-10-21)
-        if items is None and getattr(store, 'rail_cold_building', lambda: False)():
+        if items is None and cold(store):
             quick = item_for_key(store, key)
             if quick: return quick
         # ...and a key is looked up, never the rail rebuilt for it: the keyed build cards only what answers to it (the

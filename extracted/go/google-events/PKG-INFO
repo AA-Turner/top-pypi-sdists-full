@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: google-events
-Version: 0.14.0
+Version: 0.15.0
 Summary: Google Cloudevents library
 Home-page: https://github.com/googleapis/google-cloudevents-python/
 Author: Google LLC
@@ -23,8 +23,10 @@ Classifier: Topic :: Internet
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: googleapis-common-protos>=1.56.2
 Requires-Dist: proto-plus>=1.22.0
 Requires-Dist: protobuf>=4.21.5
+Dynamic: license-file
 
 # Google CloudEvents - Python
 

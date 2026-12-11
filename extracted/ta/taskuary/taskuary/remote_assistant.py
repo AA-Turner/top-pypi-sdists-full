@@ -2208,13 +2208,14 @@ def card_picks(store, item: dict | None) -> list:
     # whoever it then named - the desk's press sends what it drew (DecideBody.shown), and the phone's sent nothing to check by
     from . import verdicts
     rid, pin = int(rv['ReviewId']), {'shown': verdicts.draft_revision(store, rv)}
-    if rv.get('Kind') == 'action':
-        return [(buttons.label('approve', 'action'), {'t': 'card', 'rid': rid, 'verb': 'approve', **pin}), (DISMISS, {'t': 'card', 'rid': rid, 'verb': 'reject'})]
-    if rv.get('Kind') not in LETTER_KINDS: return []
     # ...and only the presses its card draws (card.presses): a letter its channel cannot deliver has no Send here either (walk 21: the poll
-    # offered Send under "draft to copy"), and its words are on the card above to copy
+    # offered Send under "draft to copy"), and its words are on the card above to copy - and an act's card with no Approve (the agent's
+    # questions, a signature to add) has none here, only its Dismiss
     from . import card
-    if 'approve' not in card.presses(store, rv): return []
+    yes = 'approve' in card.presses(store, rv)
+    if rv.get('Kind') == 'action':
+        return [(buttons.label('approve', 'action'), {'t': 'card', 'rid': rid, 'verb': 'approve', **pin})] * yes + [(DISMISS, {'t': 'card', 'rid': rid, 'verb': 'reject'})]
+    if rv.get('Kind') not in LETTER_KINDS or not yes: return []
     rows = [(buttons.label('approve'), {'t': 'card', 'rid': rid, 'verb': 'approve', **pin}), (EDIT, {'t': 'card', 'rid': rid, 'verb': 'edit', **pin})]
     from . import slots
     if rv.get('Kind') == slots.KIND and (sid := slots.of_review(rv)) and rv.get('TaskId'):
@@ -2602,12 +2603,12 @@ def card_lines(store, item: dict | None) -> list:
     return out
 
 
-def held(item: dict | None) -> bool:
+def held(item: dict | None, store=None) -> bool:
     """An agent is on this task right now (workerstate.on_task, the one answer) - the row's lane only for a row with no task to ask about."""
     it = item or {}
     if not str(it.get('tid') or '').isdigit(): return it.get('lane') == 'working'
     from .workerstate import on_task
-    return on_task(it['tid'])
+    return on_task(it['tid'], store)
 
 
 def subject_of(store, item: dict | None) -> str:
@@ -2840,7 +2841,7 @@ def _after_the_run(store, out: dict, item: dict) -> tuple[dict, list]:
     from . import concierge
     tid = item.get('tid')
     if store is None or not str(tid or '').isdigit() or item.get('kind') not in ('agent', *_TASKISH): return out, []
-    if held(item) and item.get('kind') != 'agent': return out, []
+    if held(item, store) and item.get('kind') != 'agent': return out, []
     state = run_state(store, item)['key']
     have = {c.get('verb'): c['label'] for c in out.get('chips') or [] if isinstance(c, dict) and c.get('verb')}
     if state == 'failed':
@@ -2956,7 +2957,7 @@ def turn_text(out: dict, lead: str = '', store=None, extra: list = None, full: b
         gone = {concierge.CHIP_WORDS['reply'], concierge.CHIP_WORDS['not_ours']}
         out = {**out, 'chips': [c for c in out.get('chips') or [] if not (isinstance(c, dict) and c.get('verb') in ('reply', 'not_ours'))],
                'options': [o for o in out.get('options') or [] if str(o) not in gone]}
-    if item and item.get('kind') != 'agent' and held(item):
+    if item and item.get('kind') != 'agent' and held(item, store):
         # ...and a task an agent already holds is not handed to another: the server refuses a second start (Continue that session)
         from . import concierge
         hand = {concierge.CHIP_WORDS[v] for v in _HAND}

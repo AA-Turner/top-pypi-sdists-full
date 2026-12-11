@@ -135,6 +135,8 @@ quality:
   iac_generated: blocking    # iac.generated entries: regenerate, fail on a diff
   compose_config: blocking   # `docker compose config` resolution GATE
   compose_pins: blocking     # image-pin GATE - an image resolving to `latest` fails
+  actionlint: warn           # GitHub Actions workflows: expressions, contexts, inputs, secrets, run: scripts
+  runner_rules: blocking     # every runs-on reads HYPERCI_RUNNERS (docs/runtime/runners.md); quality.iac does not cap it
 
   # Rust rustflags a repo declares but cannot ship (issue #178). `warn` first
   # per the ratchet: promote once the fleet's count is zero.
@@ -225,6 +227,9 @@ quality:
   rust:
     fmt: blocking
     clippy: blocking
+    # `cargo clippy --examples` with the test relaxations, never above `clippy`.
+    # Ships `warn` per the ratchet, and goes blocking once the fleet is clean.
+    clippy_examples: warn
     # Public-API break detector for library crates, on the release path only
     # (issue #186). `warn` first per the ratchet; promote at zero violations.
     # `warn` covers a break only: a run that reaches no verdict fails in CI

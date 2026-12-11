@@ -14,13 +14,10 @@ __all__ = [
     "GuardrailConfig",
     "HandbookConfig",
     "HandbookConfigAIDisclosure",
-    "HandbookConfigAIDisclosureHandbookEntryConfig",
     "HandbookConfigConversational",
     "HandbookConfigCustomerSupport",
     "HandbookConfigHighEmpathy",
-    "HandbookConfigHighEmpathyHandbookEntryConfig",
     "HandbookConfigScopeBoundaries",
-    "HandbookConfigScopeBoundariesHandbookEntryConfig",
     "PiiConfig",
     "PostChatAnalysisData",
     "PostChatAnalysisDataStringAnalysisData",
@@ -74,7 +71,7 @@ __all__ = [
 
 class ChatAgentUpdateParams(TypedDict, total=False):
     version: Union[str, int]
-    """Optional version of the API to use for this request. Default to latest version."""
+    """Chat agent version to update. Defaults to the latest version."""
 
     agent_name: Optional[str]
     """The name of the chat agent. Only used for your own reference."""
@@ -445,16 +442,13 @@ class GuardrailConfig(TypedDict, total=False):
     """
 
 
-class HandbookConfigAIDisclosureHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigAIDisclosure(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-HandbookConfigAIDisclosure: TypeAlias = Union[bool, HandbookConfigAIDisclosureHandbookEntryConfig]
 
 
 class HandbookConfigConversational(TypedDict, total=False):
@@ -469,7 +463,7 @@ class HandbookConfigCustomerSupport(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-class HandbookConfigHighEmpathyHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigHighEmpathy(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -478,19 +472,13 @@ class HandbookConfigHighEmpathyHandbookEntryConfig(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-HandbookConfigHighEmpathy: TypeAlias = Union[bool, HandbookConfigHighEmpathyHandbookEntryConfig]
-
-
-class HandbookConfigScopeBoundariesHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigScopeBoundaries(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-HandbookConfigScopeBoundaries: TypeAlias = Union[bool, HandbookConfigScopeBoundariesHandbookEntryConfig]
 
 
 class HandbookConfig(TypedDict, total=False):
@@ -500,32 +488,31 @@ class HandbookConfig(TypedDict, total=False):
     """
 
     ai_disclosure: HandbookConfigAIDisclosure
-    """When asked, acknowledge being a virtual assistant."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     conversational: HandbookConfigConversational
     """Conversational handbook."""
 
-    conversational_personality: bool
-    """Legacy name for conversational.
-
-    Cannot be sent together with conversational. Colloquial rewriting is not
-    available for chat.
-    """
-
     customer_support: HandbookConfigCustomerSupport
     """Customer Support handbook."""
 
-    default_personality: bool
-    """Legacy name for customer_support.
+    high_empathy: HandbookConfigHighEmpathy
+    """Configuration for an enabled handbook.
 
-    Cannot be sent together with customer_support.
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
     """
 
-    high_empathy: HandbookConfigHighEmpathy
-    """Warm acknowledgment of caller concerns."""
-
     scope_boundaries: HandbookConfigScopeBoundaries
-    """Stay within prompt/context scope, don't invent details."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
 
 class PiiConfig(TypedDict, total=False):
@@ -705,6 +692,8 @@ PostChatAnalysisData: TypeAlias = Union[
 
 
 class PostSessionToolAppToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -844,7 +833,7 @@ class PostSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -898,6 +887,14 @@ class PostSessionToolAppTool(TypedDict, total=False):
     when the result of the tool is obtained.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Only applies to during conversation functions; ignored by the pre/post
@@ -906,6 +903,8 @@ class PostSessionToolAppTool(TypedDict, total=False):
 
 
 class PostSessionToolCustomToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1006,9 +1005,10 @@ class PostSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1078,6 +1078,14 @@ class PostSessionToolCustomTool(TypedDict, total=False):
     get update for the function call.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Determines whether the agent would say sentence like "One moment, let me check
@@ -1097,6 +1105,8 @@ class PostSessionToolCustomTool(TypedDict, total=False):
 
 
 class PostSessionToolCodeToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1238,6 +1248,8 @@ PostSessionToolSendSMSToolSMSContent: TypeAlias = Union[
 
 
 class PostSessionToolSendSMSToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1479,7 +1491,7 @@ class PreSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1531,6 +1543,14 @@ class PreSessionToolAppTool(TypedDict, total=False):
     Only applies to during conversation functions; ignored by the pre/post
     conversation. Determines whether the agent would call LLM another time and speak
     when the result of the tool is obtained.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool
@@ -1608,9 +1628,10 @@ class PreSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1678,6 +1699,14 @@ class PreSessionToolCustomTool(TypedDict, total=False):
     Determines whether the agent would call LLM another time and speak when the
     result of function is obtained. Usually this needs to get turned on so user can
     get update for the function call.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool

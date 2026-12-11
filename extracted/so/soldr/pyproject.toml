@@ -1,0 +1,192 @@
+# soldr dogfoods itself as its own PEP 517 build backend. The requirement
+# is a floor, not an exact pin: the backend presets RUSTC_WRAPPER=soldr and
+# hands the build to any strictly newer global soldr on PATH, so an exact pin
+# that lags the global install splits one build across two soldr versions.
+# The older pinned binary then served as the per-crate wrapper and the broker
+# refused every compile with "wanted_version is below min_version" (the
+# `pip install .` failure fixed alongside this floor). Floating to the latest
+# release keeps backend and global soldr aligned. The floor must carry the
+# fast-dev profile default (`--profile dev`; 0.8.18 and older fall back to a
+# ~15 min cold RELEASE build) and catalogue-v2 support (0.9.5+).
+# Bootstrap-cycle history: soldr#1264/#1269. See README "Use soldr as your
+# PEP 517 build backend".
+[build-system]
+requires = [
+    "soldr>=0.9.22",
+    # No patchelf requirement here: liblzma is statically linked into soldr
+    # (see Cargo.toml's xz2 comment) and `[tool.maturin] auditwheel = "check"`
+    # below means the build fails loudly if a future dependency reintroduces
+    # a linked shared library instead of maturin silently vendoring it.
+]
+build-backend = "soldr"
+
+[project]
+name = "soldr"
+# Version source of truth: Cargo.toml [workspace.package].version.
+# maturin derives the Python package version from the Rust package metadata.
+dynamic = ["version"]
+description = "Instant tools. Instant builds. One command."
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+authors = [
+    { name = "Zach Vorhies" },
+]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: 3",
+]
+keywords = ["rust", "build", "cache", "install", "tools"]
+
+[project.urls]
+Repository = "https://github.com/zackees/soldr"
+
+[dependency-groups]
+dev = [
+    "soldr-maturin==1.14.1.post1",
+    "pillow==11.3.0",
+    "pytest>=8.0",
+    "pytest-xdist>=3.0",
+    "PyYAML>=6.0,<7",
+    "types-PyYAML>=6.0,<7",
+    "ruff>=0.12,<0.13",
+    "pyright>=1.1.400,<2",
+    "matplotlib>=3.10,<4",
+]
+
+[tool.uv.extra-build-dependencies]
+# soldr-maturin ships only a Windows wheel, so Linux/macOS build its sdist.
+# Its setup.py imports `wheel.bdist_wheel` and falls back to None, which
+# setuptools-rust then dereferences. setuptools >= 84 stopped vendoring
+# `wheel`, so the import fails and `uv sync --group dev` dies with
+# "'NoneType' object has no attribute 'user_options'". Provide `wheel`
+# to that one build.
+soldr-maturin = ["wheel"]
+
+[tool.uv.extra-build-variables]
+# The sdist compiles in uv's cache dir, outside this checkout, so a soldr
+# `cargo` shim on PATH finds no rust-toolchain.toml and refuses to pick a
+# toolchain. Name this repo's pin explicitly; a guard in
+# tests/test_install_soldr_maturin.py keeps it equal to rust-toolchain.toml.
+soldr-maturin = { RUSTUP_TOOLCHAIN = "1.98.1" }
+
+[tool.maturin]
+manifest-path = "crates/soldr-cli/Cargo.toml"
+module-name = "soldr._native"
+python-source = "src"
+# Fail the build instead of bundling: with liblzma statically linked (see
+# Cargo.toml's xz2 comment), the wheel should never need an external shared
+# library vendored into soldr.libs/. "check" audits for manylinux compliance
+# but refuses to repair, so any future dynamic dependency on a non-system
+# library is a build failure, not a silently-materialized soldr.libs/ that
+# breaks soldr's relocated shim images (see
+# crates/soldr-cli/tests/guards/static_liblzma.rs).
+auditwheel = "check"
+# tokio-console is compiled into every published wheel so it is always
+# available on demand. The subscriber only starts when the daemon sees
+# `SOLDR_DAEMON_TOKIO_CONSOLE=1`, so this adds no runtime cost to normal
+# builds — only Tokio's task-tracing hooks, which require the matching
+# `--cfg tokio_unstable` set in .cargo/config.toml. Attach at runtime
+# with `tokio-console` (default 127.0.0.1:6669).
+features = ["tokio-console"]
+# soldr#4202: make the PyPI sdist self-contained and compact (<= 20 MiB).
+# Cargo parses every [workspace].members and [patch.crates-io] path in the
+# root Cargo.toml, and `.cargo/config.toml` supplies `--cfg tokio_unstable`
+# required by `features = ["tokio-console"]`.
+include = [
+    { path = ".cargo/config.toml", format = "sdist" },
+    { path = "rust-toolchain.toml", format = "sdist" },
+    { path = "LICENSE", format = "sdist" },
+    { path = "LICENSE-BSD-3-Clause", format = "sdist" },
+    { path = "crates/soldr-nextest-wrapper/Cargo.toml", format = "sdist" },
+    { path = "crates/soldr-nextest-wrapper/src/**/*", format = "sdist" },
+    { path = "_vender/kernal-api/**/*", format = "sdist" },
+    { path = "_vender/notify/**/*", format = "sdist" },
+    { path = "_vender/patches/**/*", format = "sdist" },
+    { path = "_vender/winx/**/*", format = "sdist" },
+    { path = "_vender/cap-primitives/**/*", format = "sdist" },
+    { path = "_vender/cap-fs-ext/**/*", format = "sdist" },
+    { path = "_vender/cap-std/**/*", format = "sdist" },
+    { path = "_vender/fs-set-times/**/*", format = "sdist" },
+    { path = "_vender/io-extras/**/*", format = "sdist" },
+    { path = "_vender/petgraph/**/*", format = "sdist" },
+    { path = "_vender/protox-parse/**/*", format = "sdist" },
+    { path = "_vender/hashlink/**/*", format = "sdist" },
+    { path = "_vender/zccache/Cargo.toml", format = "sdist" },
+    { path = "_vender/zccache/crates/**/*", format = "sdist" },
+]
+exclude = [
+    "target/**",
+    "perf/**",
+    "tests/fixtures/**",
+    "docs/images/**",
+    "_vender/zccache/.github/**",
+    "_vender/zccache/docs/**",
+    "_vender/zccache/tasks/**",
+    "_vender/zccache/python/**",
+    "_vender/zccache/tests/**",
+    "**/*.png",
+    "**/*.tar.zst",
+    "**/*.whl",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+markers = [
+    "act_integration: Docker-based integration tests that reproduce the nektos/act bootstrap path (deselect with '-m \"not act_integration\"'); skipped unless explicitly selected via '-m act_integration' or '--act-integration'.",
+    "cacheability_integration: Docker-based cacheability tests that build the full nextest archive twice; skipped unless explicitly selected via '-m cacheability_integration' or '--cacheability-integration'.",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+# soldr#2102. ruff ran on its default rule set (E4/E7/E9 + F), which is a
+# narrow slice of what it can catch. These four families were measured against
+# the tree before being enabled, and all four now report zero:
+#
+#   B    flake8-bugbear -- real bug patterns. Found two: a `zip()` without
+#        `strict=`, which silently truncates to the shorter operand, and a
+#        `setattr` with a constant name.
+#   C4   comprehension misuse -- already clean.
+#   RET  return-path smells -- already clean.
+#   RUF  ruff's own checks. Found a dead `# noqa` for a rule that is not
+#        enabled, i.e. a suppression suppressing nothing.
+#
+# Deliberately NOT enabled, having measured them: PL (69 findings, 42 of them
+# magic-value comparisons in tests), SIM (34, mostly nested `with`), UP (47,
+# mostly Optional -> `|` rewrites). Those are style migrations, not defects,
+# and each would need its own reviewed diff rather than riding along here.
+#
+#   C901 the function-complexity ratchet (zackees/ci.yml#229, PY-004): every
+#        function stays at or under mccabe's default complexity of 10. The
+#        functions already over carry a line-level `# noqa: C901` on their
+#        `def`; RUF100 flags one that stops suppressing anything, so a refactor
+#        deletes it in the same change and the list only shrinks.
+[tool.ruff.lint]
+# Flake8 requires E402 annotations after source-relative sys.path setup;
+# Ruff recognizes that setup itself, so retain the external tool's annotation.
+external = ["E402"]
+select = ["E4", "E7", "E9", "F", "B", "C4", "RET", "RUF", "C901"]
+
+# RUF001/2/3 flag characters that could be a homoglyph attack. `×` is not one
+# -- it is the multiplication sign, used in prose comments that describe unit
+# arithmetic ("perf-script periods × Hz"). Rewriting it to the letter `x` makes
+# the comment worse to read in order to satisfy a rule aimed at a threat that
+# does not apply to a maths symbol, so it is allowed by name rather than
+# suppressed per-site.
+allowed-confusables = ["×"]
+
+
+[tool.ruff.lint.isort]
+# CI tooling runs on Python 3.13, while the shipped package supports 3.10.
+extra-standard-library = ["tomllib"]
+
+[tool.basedpyright]
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+include = ["src", "tests", ".github/scripts", ".github/actions", "ci", "tools", ".claude/hooks"]
+extraPaths = ["src", "ci", ".github/scripts", ".github/actions/setup-soldr"]
+executionEnvironments = [{ root = "src", pythonVersion = "3.10" }]

@@ -15,8 +15,8 @@ def return_value_(
     There is an alias called 'just'.
 
     Examples:
-        >>> res = return(42)
-        >>> res = return(42, rx.Scheduler.timeout)
+        >>> res = reactivex.return_value(42)
+        >>> res = reactivex.return_value(42, TimeoutScheduler())
 
     Args:
         value: Single element in the resulting observable sequence.
@@ -54,7 +54,7 @@ def from_callable_(
             try:
                 observer.on_next(supplier())
                 observer.on_completed()
-            except Exception as e:  # pylint: disable=broad-except
+            except Exception as e:
                 observer.on_error(e)
 
         return _scheduler.schedule(action)
@@ -62,4 +62,4 @@ def from_callable_(
     return Observable(subscribe)
 
 
-__all__ = ["return_value_", "from_callable_"]
+__all__ = ["from_callable_", "return_value_"]

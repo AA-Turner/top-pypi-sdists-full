@@ -1,5 +1,6 @@
 import abc
 import dataclasses
+import enum
 import functools
 import importlib
 import inspect
@@ -48,7 +49,13 @@ from crosshair.statespace import (
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
-from crosshair.util import CrossHairInternal, set_debug
+from crosshair.util import (
+    CrossHairInternal,
+    CrosshairUnsupported,
+    IgnoreAttempt,
+    PathTimeout,
+    set_debug,
+)
 
 try:
     import icontract
@@ -305,6 +312,23 @@ def test_get_constructor_signature_with_new():
     assert len(params) == 1
     assert params["num"].name == "num"
     assert params["num"].annotation == int
+
+
+class NewAndInitWithVarargs:
+    def __new__(cls, *args, x: int = 1, **kwargs):
+        return super().__new__(cls)
+
+    def __init__(self, x: int, *args, **kwargs):
+        self.x = x
+
+
+def test_get_constructor_signature_intersects_new_and_init():
+    params = get_constructor_signature(NewAndInitWithVarargs).parameters
+    assert [(p.name, p.kind) for p in params.values()] == [
+        ("args", inspect.Parameter.VAR_POSITIONAL),
+        ("x", inspect.Parameter.KEYWORD_ONLY),
+        ("kwargs", inspect.Parameter.VAR_KEYWORD),
+    ]
 
 
 def test_proxy_alone() -> None:
@@ -930,6 +954,68 @@ def test_newtype() -> None:
     assert isinstance(x, SymbolicInt)
 
 
+class Color(enum.Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+
+class IntColor(enum.IntEnum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+
+class Permission(enum.Flag):
+    READ = 1
+    WRITE = 2
+    EXECUTE = 4
+
+
+@pytest.mark.parametrize("enum_type", [Color, IntColor, Permission])
+def test_enum_parameter_reaches_first_and_last_members(enum_type):
+    def first(value: enum_type) -> object:
+        """
+        post: _ is not list(type(_))[0]
+        """
+        return value
+
+    def last(value: enum_type) -> object:
+        """
+        post: _ is not list(type(_))[-1]
+        """
+        return value
+
+    check_states(first, POST_FAIL)
+    check_states(last, POST_FAIL)
+
+
+def test_literal_parameter_reaches_each_value():
+    def f(value: Literal["a", "b", 3]) -> object:
+        """
+        post: _ != "b"
+        """
+        return value
+
+    check_states(f, POST_FAIL)
+
+
+def test_literal_in_container():
+    def f(values: List[Optional[Literal[1, 2]]]) -> Sequence[Optional[int]]:
+        """
+        post: 2 not in _
+        """
+        return values
+
+    check_states(f, POST_FAIL)
+
+
+def test_unparameterized_literal_is_unsupported():
+    with standalone_statespace:
+        with pytest.raises(CrosshairUnsupported):
+            proxy_for_type(Literal, "value")
+
+
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements added in 3.12")
 def test_type_statement() -> None:
     env: dict[str, Any] = {}
@@ -1210,6 +1296,38 @@ def test_exception_with_symbolic_arg_in_precondition() -> None:
     assert 'possibly because it raised "ValueError(' in messages[0].message
 
 
+def test_expected_exception_in_precondition_fails_precondition() -> None:
+    def f(x: int):
+        """
+        pre: raise_value_error(x)
+        raises: ValueError
+        post: True
+        """
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.state for m in messages] == [MessageType.PRE_UNSAT]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        CrosshairUnsupported(),
+        PathTimeout(),
+        IgnoreAttempt(),
+        TypeError("expected string or bytes-like object"),  # proxy intolerance
+    ],
+)
+def test_aborted_path_after_precondition_is_not_pre_unsat(exc) -> None:
+    def f(x: int) -> int:
+        """
+        pre: x > 0
+        post: True
+        """
+        raise exc
+
+    check_states(f, CANNOT_CONFIRM)
+
+
 def test_unicode_decode_error_on_symbolic_bytes() -> None:
     def f(b: bytes) -> str:
         """post: True"""
@@ -1284,6 +1402,25 @@ def test_recursive_fn_fail() -> None:
 
 def test_recursive_fn_ok() -> None:
     check_states(recursive_example, CONFIRMED)
+
+
+def test_spurious_recursion_error_is_not_reported() -> None:
+    def f(x: int) -> int:
+        """post: True"""
+        with NoTracing():
+            if isinstance(x, SymbolicInt):
+                raise RecursionError
+        return x
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_real_recursion_error_is_reported() -> None:
+    def f(x: int) -> int:
+        """post: True"""
+        return f(x)
+
+    check_states(f, EXEC_ERR)
 
 
 def test_recursive_postcondition_ok() -> None:
@@ -1755,6 +1892,19 @@ def test_is_deeply_immutable(o):
 def test_is_not_deeply_immutable(o):
     with standalone_statespace:
         assert not is_deeply_immutable(o)
+
+
+class CachesHash:
+    def __hash__(self):
+        self.cached_hash = 1
+        return 1
+
+
+def test_is_deeply_immutable_does_not_run_python_hash():
+    o = CachesHash()
+    with standalone_statespace:
+        assert not is_deeply_immutable(o)
+    assert not hasattr(o, "cached_hash")
 
 
 def test_crosshair_modules_can_be_reloaded():

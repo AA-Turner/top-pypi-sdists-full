@@ -15,17 +15,18 @@ from meteostat.api.monthly import DEFAULT_PARAMETERS, monthly
 from meteostat.api.timeseries import TimeSeries
 from meteostat.typing import Station
 from meteostat.api.point import Point
-from meteostat.utils.data import reshape_by_source
+from meteostat.utils.data import aggregate_sources, reshape_by_source
 from meteostat.utils.parsers import parse_year
 
 
 def normals(
     station: str | Station | Point | List[str | Station | Point] | pd.DataFrame,
-    start: int = 1961,
-    end: int = 1990,
+    start: int = 1991,
+    end: int = 2020,
     parameters: Optional[List[Parameter]] = None,
     providers: Optional[List[Provider]] = None,
     max_missing: int = 3,
+    model: Optional[bool] = None,
 ) -> TimeSeries:
     """
     Access climate normals data.
@@ -37,15 +38,19 @@ def normals(
         Points are converted to virtual stations (with IDs like $0001, $0002, etc.) and only work
         with geo-location providers.
     start : int, optional
-        Start year for the data query. Defaults to 1961.
+        Start year for the data query. Defaults to 1991.
     end : int, optional
-        End year for the data query. Defaults to 1990.
+        End year for the data query. Defaults to 2020.
     parameters : List[Parameter], optional
         List of parameters to include in the data query. Defaults to a set of common parameters.
     providers : List[Provider], optional
         List of data providers to use for the query. Defaults to the monthly provider.
     max_missing : int, optional
         Maximum number of missing values allowed in a month to calculate the mean. Defaults to 3.
+    model : bool, optional
+        Include model, forecast and reanalysis data (e.g. DWD MOSMIX, ERA5),
+        whether it comes from a provider directly or from Meteostat's
+        merged data. Defaults to ``config.include_model_data``.
 
     Returns
     -------
@@ -73,6 +78,7 @@ def normals(
         parse_year(end, True),
         parameters=parameters,
         providers=providers,
+        model=model,
     )
     df = ts.fetch(sources=True)
 
@@ -93,8 +99,7 @@ def normals(
         agg_funcs = {}
         for col in df.columns:
             if col.endswith("_source"):
-                # For source columns, concatenate unique values
-                agg_funcs[col] = lambda x: ", ".join(x.dropna().unique())
+                agg_funcs[col] = aggregate_sources
             elif col == "txmx":
                 # For temperature maximum, use max function
                 agg_funcs[col] = lambda x: x.max() if not x.isna().all() else np.nan

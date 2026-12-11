@@ -50,6 +50,7 @@ class MarketplaceListing:
         field_schema (list[MarketplaceFieldDefinition] | Unset): Present on the detail read; the schema THIS listing is
             authored against.
         published_at (datetime.datetime | None | Unset):
+        updated_at (datetime.datetime | Unset):
         inclusion_items (list[MarketplaceInclusionItem] | Unset): What comes with the asset, as the seller composed it.
             Rows carrying `zinn_asset` were added by the platform because the listing sells a site or domain hosted with us;
             a seller cannot remove, rename or reorder them.
@@ -82,6 +83,7 @@ class MarketplaceListing:
     category_id: None | Unset | UUID = UNSET
     field_schema: list[MarketplaceFieldDefinition] | Unset = UNSET
     published_at: datetime.datetime | None | Unset = UNSET
+    updated_at: datetime.datetime | Unset = UNSET
     inclusion_items: list[MarketplaceInclusionItem] | Unset = UNSET
     inclusion_revision: int | Unset = UNSET
     description: str | Unset = UNSET
@@ -149,6 +151,10 @@ class MarketplaceListing:
         else:
             published_at = self.published_at
 
+        updated_at: str | Unset = UNSET
+        if not isinstance(self.updated_at, Unset):
+            updated_at = self.updated_at.isoformat()
+
         inclusion_items: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.inclusion_items, Unset):
             inclusion_items = []
@@ -211,6 +217,8 @@ class MarketplaceListing:
             field_dict["field_schema"] = field_schema
         if published_at is not UNSET:
             field_dict["published_at"] = published_at
+        if updated_at is not UNSET:
+            field_dict["updated_at"] = updated_at
         if inclusion_items is not UNSET:
             field_dict["inclusion_items"] = inclusion_items
         if inclusion_revision is not UNSET:
@@ -315,6 +323,13 @@ class MarketplaceListing:
 
         published_at = _parse_published_at(d.pop("published_at", UNSET))
 
+        _updated_at = d.pop("updated_at", UNSET)
+        updated_at: datetime.datetime | Unset
+        if isinstance(_updated_at, Unset):
+            updated_at = UNSET
+        else:
+            updated_at = datetime.datetime.fromisoformat(_updated_at)
+
         _inclusion_items = d.pop("inclusion_items", UNSET)
         inclusion_items: list[MarketplaceInclusionItem] | Unset = UNSET
         if _inclusion_items is not UNSET:
@@ -391,6 +406,7 @@ class MarketplaceListing:
             category_id=category_id,
             field_schema=field_schema,
             published_at=published_at,
+            updated_at=updated_at,
             inclusion_items=inclusion_items,
             inclusion_revision=inclusion_revision,
             description=description,

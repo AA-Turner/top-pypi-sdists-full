@@ -693,13 +693,16 @@ class AccessConnectionManager:
                 connector=connector, middlewares=self._session_middlewares(pin_variable=self._api_pin_variable)
             )
             self._api_client = UnifiAccessApiClient(
-                host=f"https://{self.host}:{self._api_port}",
+                host=f"{self._origin(self._api_port)}",
                 api_token=self._api_key,
                 session=self._api_session,
                 # Pinned: the SDK sends ssl=True per request and the session's
                 # connector applies the fingerprint (aiohttp checks a connector
                 # pin even when the request asks for no verification).
                 verify_ssl=not isinstance(context, ssl.SSLContext),
+                # Unchecked: hand the SDK this unverified context. Building its own,
+                # it logs a warning naming the host; startup has already warned without it.
+                ssl_context=context if isinstance(context, ssl.SSLContext) else None,
             )
             # Tools return the SDK's error text to callers; keep the controller's
             # address out of it and keep the class.
@@ -771,7 +774,7 @@ class AccessConnectionManager:
 
         The session's cookie jar automatically stores the auth cookie.
         """
-        url = f"https://{self.host}:{self.port}/api/auth/login"
+        url = f"{self._origin(self.port)}/api/auth/login"
         payload = {"username": self.username, "password": self.password}
 
         async with self._proxy_session.post(url, json=payload) as resp:
@@ -823,7 +826,7 @@ class AccessConnectionManager:
             )
 
         check_request_path(path)
-        url = f"https://{self.host}:{self._api_port}/api/v1/developer/{path.lstrip('/')}"
+        url = f"{self._origin(self._api_port)}/api/v1/developer/{path.lstrip('/')}"
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -971,6 +974,13 @@ class AccessConnectionManager:
                 self._raise_for_api_error(payload, method, self._safe_text(url), label)
                 return payload
 
+    def _origin(self, port: int) -> str:
+        """``https://<host>:<port>``, with an IPv6 address in brackets as a URL needs it."""
+        host = self.host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"https://{host}:{port}"
+
     def _hosts(self) -> tuple[str, ...]:
         """The configured console address, as error text may quote it bare."""
         return (self.host,) if isinstance(self.host, str) and self.host else ()
@@ -1064,7 +1074,7 @@ class AccessConnectionManager:
             raise self.unavailable_error("Proxy session is not available")
 
         check_request_path(path)
-        url = f"https://{self.host}:{self.port}/proxy/access/api/v2/{path.lstrip('/')}"
+        url = f"{self._origin(self.port)}/proxy/access/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "Proxy", **kwargs)
 
     async def proxy_request_ulp(self, method: str, path: str, **kwargs: Any) -> Dict[str, Any]:
@@ -1098,7 +1108,7 @@ class AccessConnectionManager:
             raise self.unavailable_error("Proxy session is not available")
 
         check_request_path(path)
-        url = f"https://{self.host}:{self.port}/proxy/access/ulp-go/api/v2/{path.lstrip('/')}"
+        url = f"{self._origin(self.port)}/proxy/access/ulp-go/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "ULP proxy", **kwargs)
 
     async def proxy_request_users(self, method: str, path: str, **kwargs: Any) -> Dict[str, Any]:
@@ -1131,7 +1141,7 @@ class AccessConnectionManager:
             raise self.unavailable_error("Proxy session is not available")
 
         check_request_path(path)
-        url = f"https://{self.host}:{self.port}/proxy/users/api/v2/{path.lstrip('/')}"
+        url = f"{self._origin(self.port)}/proxy/users/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "Users proxy", **kwargs)
 
     # ------------------------------------------------------------------
@@ -1215,7 +1225,7 @@ class AccessConnectionManager:
             # avoiding collection materialization for this connectivity check.
             request = (
                 self._api_session,
-                f"https://{self.host}:{self._api_port}/api/v1/developer/doors/settings/emergency",
+                f"{self._origin(self._api_port)}/api/v1/developer/doors/settings/emergency",
                 {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"},
             )
             path_context = self._api_ssl_context
@@ -1223,7 +1233,7 @@ class AccessConnectionManager:
             path_context = self._ssl_context
             request = (
                 self._proxy_session,
-                f"https://{self.host}:{self.port}/proxy/access/api/v2/access/info",
+                f"{self._origin(self.port)}/proxy/access/api/v2/access/info",
                 {"X-CSRF-Token": self._csrf_token},
             )
         if request is None:

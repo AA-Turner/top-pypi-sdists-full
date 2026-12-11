@@ -57,6 +57,8 @@ __all__ = (
     "MitigationInEffectEnumType",
     "PaginatorName",
     "ProtocolEnumType",
+    "QuicCidEncryptionSecretReasonEnumType",
+    "QuicCidEncryptionSecretStatusEnumType",
     "RedirectActionStatusCodeEnumType",
     "RegionName",
     "RemoveIpamPoolEnumType",
@@ -122,6 +124,8 @@ MitigationInEffectEnumType = Literal["no", "yes"]
 ProtocolEnumType = Literal[
     "GENEVE", "HTTP", "HTTPS", "QUIC", "TCP", "TCP_QUIC", "TCP_UDP", "TLS", "UDP"
 ]
+QuicCidEncryptionSecretReasonEnumType = Literal["Secret.AccessDenied", "Secret.Deleted"]
+QuicCidEncryptionSecretStatusEnumType = Literal["active", "impaired"]
 RedirectActionStatusCodeEnumType = Literal["HTTP_301", "HTTP_302"]
 RemoveIpamPoolEnumType = Literal["ipv4"]
 RevocationTypeType = Literal["CRL"]
@@ -671,6 +675,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

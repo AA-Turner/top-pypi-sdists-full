@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,6 +22,10 @@ import httpx
 from cmpnd_ingest import client_floor, network, retry, user_agent
 
 from . import kernel_lines
+
+# QueryParams is a request's query: each name's value, or its values when the
+# route takes the parameter once per value.
+QueryParams = Mapping[str, str | Sequence[str]]
 
 _STEP_FIELDS = ("command", "language", "snippet", "method", "path", "body", "url")
 
@@ -336,10 +341,10 @@ class ApiClient:
         except ValueError:
             raise ApiError(f"Invalid CMPND_HTTP_TIMEOUT={raw_timeout!r}; expected a number of seconds.")
 
-    def get(self, path: str, params: dict[str, str] | None = None) -> Any:
+    def get(self, path: str, params: QueryParams | None = None) -> Any:
         return self._request("GET", path, params=params)
 
-    def get_text(self, path: str, params: dict[str, str] | None = None) -> str:
+    def get_text(self, path: str, params: QueryParams | None = None) -> str:
         """GET a route that does not answer JSON, returning its decoded text.
 
         Most of this API is JSON and `get` is right for it; a handful of routes
@@ -351,7 +356,7 @@ class ApiClient:
         """
         return self._request("GET", path, params=params, decode=False)
 
-    def get_bytes(self, path: str, params: dict[str, str] | None = None) -> bytes:
+    def get_bytes(self, path: str, params: QueryParams | None = None) -> bytes:
         """GET a route whose response bytes must survive unchanged."""
         return self._request("GET", path, params=params, decode=None)
 
@@ -378,7 +383,7 @@ class ApiClient:
         self,
         method: str,
         path: str,
-        params: dict[str, str] | None = None,
+        params: QueryParams | None = None,
         json: dict[str, Any] | None = None,
         decode: bool | None = True,
         return_response: bool = False,

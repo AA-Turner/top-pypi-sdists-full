@@ -1,10 +1,3 @@
-"""Unit coverage for the vnclog --capture-raw kit.
-
-Drives HandshakeScrubber/CaptureWriter directly, and the two proxy protocol
-classes through a scripted handshake on mocked transports, so both raw
-streams and the challenge/response scrub are covered without a reactor.
-"""
-
 from __future__ import annotations
 
 import json
@@ -24,8 +17,9 @@ from vncdotool.capture import (
     HandshakeScrubber,
     check_capture_target,
 )
-from vncdotool.const import AuthTypes, Encoding
+from vncdotool.const import AuthTypes, Encoding, FenceFlags, MsgC2S
 from vncdotool.loggingproxy import (
+    RFBServer,
     VNCLoggingClientProxy,
     VNCLoggingServerFactory,
     VNCLoggingServerProxy,
@@ -142,8 +136,8 @@ class TestHandshakeScrubber(TestCase):
         watches the wrong 16 bytes and lets the real ones through.
         """
         s = HandshakeScrubber()
-        s.s2c.feed(VERSION_38)  # server greets 3.8
-        s.c2s.feed(VERSION_33)  # client downgrades to 3.3
+        s.s2c.feed(VERSION_38)
+        s.c2s.feed(VERSION_33)
         self.assertEqual(s.negotiated_version, (3, 3))
 
         # pre-3.7 path: a direct 4-byte auth type announcement, no
@@ -553,9 +547,39 @@ class TestCaptureWriter(TestCase):
         cw.write_archive(self.archive, cw.meta("9.9.9"))  # connectionLost fires right now
 
         s2c = self.read_archive("s2c.bin")
-        # the 6 partial challenge bytes must never land on disk
         self.assertNotIn(CHALLENGE[:6], s2c)
         self.assertEqual(s2c, VERSION_33 + NONE_AUTH_33)
+
+
+class TestRFBServer(TestCase):
+
+    def test_connectionMade_sets_tcp_nodelay(self) -> None:
+        server = RFBServer()
+        server.transport = mock.Mock()
+
+        server.connectionMade()
+
+        server.transport.setTcpNoDelay.assert_called_once_with(True)
+
+    def test_client_fence_is_parsed_without_desyncing_the_next_message(self) -> None:
+        """A ptype absent from TYPE_LEN reads a zero-length header and never
+        advances the buffer, desyncing every message after it (see
+        CLIENT_CUT_TEXT). CLIENT_FENCE carries a variable payload the same
+        way, so it must consume exactly what it declares.
+        """
+        server = RFBServer()
+        server.transport = mock.Mock()
+        server.buffer = bytearray()
+        server._handler = (server._handle_protocol, 1)
+        server.handle_clientFence = mock.Mock()  # type: ignore[method-assign]
+        server.handle_keyEvent = mock.Mock()  # type: ignore[method-assign]
+
+        fence = pack("!BxxxIB", MsgC2S.CLIENT_FENCE, int(FenceFlags.REQUEST), 3) + b"abc"
+        key_event = pack("!BBxxI", MsgC2S.KEY_EVENT, 1, ord("a"))
+        server.dataReceived(fence + key_event)
+
+        server.handle_clientFence.assert_called_once_with(FenceFlags.REQUEST, b"abc")
+        server.handle_keyEvent.assert_called_once_with(ord("a"), 1)
 
 
 class TestProxyCaptureWiring(TestCase):
@@ -610,7 +634,6 @@ class TestProxyCaptureWiring(TestCase):
         sp.transport.write.assert_any_call(VERSION_33)
         cp.transport.write.assert_any_call(RESPONSE)
 
-        # the client-init handoff still happened
         cp.startLogging.assert_called_once_with(sp)
 
     def test_no_capture_configured_is_a_no_op(self) -> None:
@@ -640,8 +663,6 @@ class TestProxyCaptureWiring(TestCase):
         self.assertEqual(bytes(sp.capture.c2s), VERSION_38 + NONE_CHOICE + b"\x01")
         self.assertEqual(bytes(sp.capture.s2c), VERSION_38 + NONE_OFFER + SECURITY_RESULT_OK)
 
-        # ClientInit was reached (not desynced into _handle_protocol on the
-        # response bytes), so the client-init handoff fired normally.
         cp.startLogging.assert_called_once_with(sp)
 
     def test_unstrippable_auth_aborts_and_writes_nothing(self) -> None:
@@ -688,6 +709,20 @@ class TestProxyCaptureWiring(TestCase):
             capture.encodings_seen,
             {int(Encoding.ZRLE): 2, int(Encoding.HEXTILE): 1},
         )
+
+    def test_shadow_client_vncConnectionMade_survives_a_real_factory(self) -> None:
+        """VNCDoToolClient.vncConnectionMade reads factory.fence; the shadow
+        client's factory is VNCLoggingServerFactory, which must carry every
+        flag VNCDoToolFactory does or this raises AttributeError -- silently,
+        since startLogging's caller only logs it as a parse failure.
+        """
+        from vncdotool.loggingproxy import VNCLoggingClient
+
+        vnclog = VNCLoggingClient()
+        vnclog.transport = mock.Mock()
+        vnclog.factory = VNCLoggingServerFactory("localhost", 5900)
+
+        vnclog.vncConnectionMade()
 
     def test_forwarding_failures_are_not_swallowed(self) -> None:
         """Only the observers are wrapped.
@@ -799,6 +834,20 @@ class TestProxyCaptureWiring(TestCase):
         self.assertFalse(factory.session_taken)
         self.assertIsNone(probe.capture)
         factory.sessionFinished.assert_not_called()
+
+    def test_connectionLost_accepts_no_argument(self) -> None:
+        """Protocol.connectionLost has a default reason; an override that
+        drops the default breaks any caller relying on that contract.
+        """
+        factory = mock.Mock()
+
+        proxy = VNCLoggingServerProxy()
+        proxy.factory = factory
+        proxy.transport = mock.Mock()
+
+        proxy.connectionLost()
+
+        factory.clientConnectionLost.assert_called_once_with(proxy)
 
     def test_greeting_only_session_is_still_written(self) -> None:
         """A server rejecting the client before it speaks (TigerVNC's "Too

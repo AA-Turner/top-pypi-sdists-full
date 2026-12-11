@@ -17,11 +17,13 @@ from typing import Any, TypeVar, overload
 
 from twisted.internet import reactor
 from twisted.internet.defer import Deferred, maybeDeferred
+from twisted.internet.interfaces import IReactorThreads
 from twisted.python.failure import Failure
 from twisted.python.log import PythonLoggingObserver
 
-from . import command
+from . import command, websocket
 from .client import TClient, VNCDoToolClient, VNCDoToolFactory, factory_connect
+from .cursor import CursorMode
 
 V = TypeVar("V")
 TProxy = TypeVar("TProxy", bound="ThreadedVNCClientProxy")
@@ -38,7 +40,7 @@ def shutdown() -> None:
     if not reactor.running:
         return
 
-    reactor.callFromThread(reactor.stop)
+    IReactorThreads(reactor).callFromThread(reactor.stop)
     global _THREAD
     if _THREAD is not None:
         _THREAD.join()
@@ -47,10 +49,9 @@ def shutdown() -> None:
 
 class ThreadedVNCClientProxy:
     def __init__(
-        self, factory: type[VNCDoToolFactory], timeout: float | None = 60 * 60
+        self, factory: VNCDoToolFactory, timeout: float | None = 60 * 60
     ) -> None:
         self.factory = factory
-        self.queue: queue.Queue[Any] = queue.Queue()
         self.timeout = timeout
         self.protocol: VNCDoToolClient | None = None
 
@@ -61,14 +62,17 @@ class ThreadedVNCClientProxy:
         self.disconnect()
 
     def connect(
-        self, host: str, port: int = 5900, family: socket.AddressFamily = socket.AF_INET
+        self,
+        host: str,
+        port: int = 5900,
+        family: websocket.AddressFamily = socket.AF_INET,
     ) -> None:
         def capture_protocol(protocol: TClient) -> TClient:
             self.protocol = protocol
             return protocol
 
         self.factory.deferred.addCallback(capture_protocol)
-        reactor.callFromThread(factory_connect, self.factory, host, port, family)
+        IReactorThreads(reactor).callFromThread(factory_connect, self.factory, host, port, family)
 
     def disconnect(self) -> None:
         event = threading.Event()
@@ -76,11 +80,14 @@ class ThreadedVNCClientProxy:
         def on_disconnected(reason: Any) -> None:
             event.set()
 
-        def disconnector(protocol: VNCDoToolClient) -> None:
+        def disconnector(_: Any) -> None:
+            if self.protocol is None:
+                event.set()
+                return
             self.factory._disconnect_callbacks.append(on_disconnected)
-            protocol.transport.loseConnection()
+            self.protocol.transport.loseConnection()
 
-        reactor.callFromThread(self.factory.deferred.addCallback, disconnector)
+        IReactorThreads(reactor).callFromThread(self.factory.deferred.addBoth, disconnector)
         event.wait(timeout=self.timeout)
 
     def __getattr__(self, attr: str) -> Any:
@@ -88,25 +95,25 @@ class ThreadedVNCClientProxy:
         if not callable(method):
             return getattr(self.protocol, attr)
 
-        def threaded_call(
-            protocol: VNCDoToolClient, *args: Any, **kwargs: Any
-        ) -> Deferred:
-            def result_callback(result: V) -> V:
-                self.queue.put(result)
-                return result
-
-            d = maybeDeferred(method, protocol, *args, **kwargs)
-            d.addBoth(result_callback)
-            return d
-
-        def errback_not_connected(
-            reason: Failure, *args: Any, **kwargs: Any
-        ) -> Failure:
-            self.queue.put(reason)
-            return reason
-
         def callable_threaded_proxy(*args: Any, **kwargs: Any) -> Any:
-            reactor.callFromThread(
+            results: queue.Queue[Any] = queue.Queue()
+
+            def threaded_call(
+                protocol: VNCDoToolClient, *args: Any, **kwargs: Any
+            ) -> Deferred:
+                def deliver(result: Any) -> VNCDoToolClient:
+                    results.put(result)
+                    return protocol
+
+                return maybeDeferred(method, protocol, *args, **kwargs).addBoth(deliver)
+
+            def errback_not_connected(
+                reason: Failure, *args: Any, **kwargs: Any
+            ) -> Failure:
+                results.put(reason)
+                return reason
+
+            IReactorThreads(reactor).callFromThread(
                 self.factory.deferred.addCallbacks,  # ensure we're connected
                 threaded_call,
                 errback_not_connected,
@@ -114,7 +121,7 @@ class ThreadedVNCClientProxy:
                 kwargs,
             )
             try:
-                result = self.queue.get(timeout=self.timeout)
+                result = results.get(timeout=self.timeout)
             except queue.Empty:
                 raise TimeoutError("Timeout while waiting for client response")
 
@@ -156,6 +163,7 @@ def connect(
     proxy: type[ThreadedVNCClientProxy] = ThreadedVNCClientProxy,
     timeout: float | None = None,
     username: str | None = None,
+    cursor: CursorMode | str = CursorMode.OMIT,
 ) -> ThreadedVNCClientProxy:
     """Connect to a VNCServer and return a Client instance that is usable
     in the main thread of non-Twisted Python Applications,
@@ -206,6 +214,17 @@ def connect(
 
     if password is not None:
         factory.password = password
+
+    # ThreadedVNCClientProxy defines __getattr__ but no __setattr__, so
+    # setting this on the returned client assigns a dead attribute on the
+    # proxy and returns. It has to be set here or not at all.
+    #
+    # CursorMode(cursor) is a no-op on an existing member and a lookup on a
+    # plain string ('local', not just CursorMode.LOCAL). Without it, a bare
+    # string here would fail every `is`/`is not` check in client.py -- for
+    # 'local' and 'server' that's silently wrong rather than a raised error,
+    # since 'none' happens to come out the same way by coincidence.
+    factory.cursor = CursorMode(cursor)
 
     family, host, port = command.parse_server(server)
     client = proxy(factory, timeout)

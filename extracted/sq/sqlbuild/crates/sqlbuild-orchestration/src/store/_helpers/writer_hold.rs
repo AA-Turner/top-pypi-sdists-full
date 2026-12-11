@@ -7,26 +7,35 @@ use sqlx_core::executor::Executor;
 
 use crate::platform::constants::WORK_PROGRESS_INTERVAL;
 use crate::store::_helpers::database::{postgres_query, sqlite_query};
+use crate::store::_helpers::writer_gate::postgres_writer_turn;
 use crate::store::constants::{RECORD_HOLD_SQL, WRITER_LOCK_KEYS, WRITER_SAVEPOINT};
 use crate::store::errors::ControlError;
 use crate::store::main::query::query;
 use crate::store::main::refresh_clock::refresh_clock;
 use crate::store::models::{
     Connection, ControlTransaction, Parameter, PostgresSession, TransactionMode, WriterHold,
+    WriterTurn,
 };
 
 /// Record when this transaction's long hold ends, on the database clock, just before it commits.
 pub(crate) async fn record_long_hold(
     transaction: ControlTransaction,
 ) -> Result<ControlTransaction, ControlError> {
-    let long: bool = transaction
+    let held = transaction
         .connection
         .as_ref()
         .and_then(Connection::hold)
-        .is_some_and(|hold| hold.taken.elapsed() > WORK_PROGRESS_INTERVAL);
+        .map(|hold| hold.taken.elapsed());
+    #[cfg(test)]
+    if let Some(held) = held {
+        crate::store::_helpers::statement_count::note_hold(held);
+    }
+    let long = held.is_some_and(|held| held > WORK_PROGRESS_INTERVAL);
     if !long {
         return Ok(transaction);
     }
+    #[cfg(test)]
+    let counted = crate::store::_helpers::statement_count::statements_so_far();
     let transaction = refresh_clock(transaction).await?;
     let ended_at: DateTime<Utc> = transaction.now;
     let (transaction, _) = query(
@@ -35,6 +44,8 @@ pub(crate) async fn record_long_hold(
         vec![Parameter::Time(ended_at)],
     )
     .await?;
+    #[cfg(test)]
+    crate::store::_helpers::statement_count::restore_statements(counted);
     Ok(transaction)
 }
 
@@ -46,10 +57,11 @@ pub(crate) fn record_abandoned_sqlite(connection: &rusqlite::Connection, hold: O
     drop(rollback_and_record_sqlite(connection, abandoned_at(hold)));
 }
 
-/// A PostgreSQL writer dropped uncommitted after a long `hold` undoes its work and records the hold in a task that still holds the transaction's lock.
+/// A PostgreSQL writer dropped uncommitted after a long `hold` undoes its work and records the hold in a task that still holds the transaction's lock and this process's writer `turn`.
 pub(crate) fn record_abandoned_postgres(
     hold: Option<WriterHold>,
     transaction: Option<sqlx_core::transaction::Transaction<'static, sqlx_postgres::Postgres>>,
+    turn: Option<WriterTurn>,
 ) {
     let (Some(hold), Some(transaction)) = (long_hold(hold), transaction) else {
         return;
@@ -57,7 +69,11 @@ pub(crate) fn record_abandoned_postgres(
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    let task = rollback_and_record_postgres(transaction, hold);
+    let task = async move {
+        let recorded = rollback_and_record_postgres(transaction, hold).await;
+        drop(turn);
+        recorded
+    };
     #[cfg(test)]
     if let Some(now) = crate::store::tests::clock_helpers::database_clock() {
         drop(
@@ -111,11 +127,15 @@ async fn rollback_and_record_postgres(
     Ok(())
 }
 
-/// Open a PostgreSQL transaction in `mode`; a writer takes the writer lock and, unless migrating, sets the writer savepoint in the same simple-query batch, so the savepoint costs no round trip.
+/// Open a PostgreSQL transaction in `mode`; a writer first waits for this process's turn without a connection, then takes the writer lock and, unless migrating, sets the writer savepoint in the same simple-query batch, so the savepoint costs no round trip.
 pub(crate) async fn postgres_session(
     pool: &sqlx_postgres::PgPool,
     mode: TransactionMode,
 ) -> Result<Connection, ControlError> {
+    let turn: Option<WriterTurn> = match mode {
+        TransactionMode::Read => None,
+        _ => Some(postgres_writer_turn(pool).await?),
+    };
     let mut transaction = pool.begin().await?;
     if mode == TransactionMode::Read {
         sqlx_core::query::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -134,11 +154,15 @@ pub(crate) async fn postgres_session(
     Ok(Connection::Postgres(PostgresSession {
         transaction: Some(transaction),
         hold: None,
+        turn,
     }))
 }
 
-/// `transaction` with its writer hold, taken at `taken`, armed to record itself if abandoned; a read or a migration has none.
+/// `transaction` with its writer hold, taken at `taken`, armed to record itself if abandoned, and its gate turn's lock stamped; a read or a migration has no hold.
 pub(crate) fn holding(mut transaction: ControlTransaction, taken: Instant) -> ControlTransaction {
+    if let Some(turn) = transaction.connection.as_ref().and_then(Connection::turn) {
+        turn.holder.locked.get_or_init(|| taken);
+    }
     let hold = WriterHold {
         now: transaction.now,
         taken,

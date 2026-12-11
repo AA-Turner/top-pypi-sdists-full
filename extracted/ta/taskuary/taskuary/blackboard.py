@@ -376,14 +376,6 @@ def likely_overlap(store, tid: int, ps: list) -> tuple:
 
 
 _DRAINING = threading.Lock()
-MAX_ATTEMPTS = 3                 # the first try and two automatic retries (owner, PW-085)
-BACKOFF = (30, 120)              # seconds before attempt 2, then before attempt 3
-# a failure the next attempt cannot fix: configuration, a missing repository or worker, a permission
-# problem. It becomes "needs you" at once instead of burning the budget (PW-086).
-PERMANENT = ('unknown agent', 'no coding agent is set up', 'repositor', 'repo:', 'checkout', 'permission', 'not configured', 'no such', 'not found',
-             'needs a', 'pick one', 'kind must be', 'assistant view is for', 'no task ', 'not installed')   # (a stranger's refusal is a hold: record_failure)
-
-
 def live_count() -> int:
     """The sessions WORKING right now - what the agent cap is read against. One parked at its prompt, waiting on the owner's answer or an
     approval, holds no slot (the owner, 2026-11-08: "some are waiting on me and that still holds up another agent being opened?? we can't have
@@ -393,8 +385,15 @@ def live_count() -> int:
     return len([t for t in list(term.SESSIONS.values()) if t.alive and _working(t)])
 
 def _working(t) -> bool:
-    try: return t.phase() != 'parked'
+    try:
+        if t.phase() == 'parked': return False
     except Exception: return True              # a session that cannot say counts, as before
+    # ...AND A TURN HELD AT THE CARD IT RAISED IS NOT AT WORK - the one reading every surface draws (general.needs_him): it is busy until his
+    # press, and counted by its process four agents that had drafted their replies filled the house; every arrival after them queued behind
+    # turns that no end would ever free
+    from .general import needs_him
+    try: return not (getattr(t, 'store', None) is not None and needs_him(t.store, t.task_id))
+    except Exception: return True
 
 def _at_work(tid) -> bool:
     from . import terminal as term
@@ -412,13 +411,6 @@ def subagent_count() -> int:
     return sum(len(getattr(t, 'subagents', None) or ()) for t in list(term.SESSIONS.values()) if t.alive)
 
 
-def is_permanent(err) -> bool:
-    from . import general, sandbox
-    if isinstance(err, BaseException) and any(isinstance(x, sandbox.NoWall) for x in general._chain(err)): return True      # ...no wall here (Linux): refused, never tried again
-    s = str(err or '').lower()
-    return any(k in s for k in PERMANENT)
-
-
 def _why(err, n: int = 200) -> str:
     """The reason, one line and at most n characters - cut at a sentence end, else a word, never mid-word (a start-failure note
     ended "...the reposit", the email walk 2026-10-29)."""
@@ -429,20 +421,15 @@ def _why(err, n: int = 200) -> str:
     return head[:end] if end > n // 2 else head.rsplit(' ', 1)[0].rstrip(',;:-') + '…'
 
 
-def failed_line(err, permanent: bool, tries: int = 0) -> str:
-    """What a start that gave up says, wherever it is said (the task's note, the agent step). A configuration error
-    said "Press Start now to try again" over "unknown agent: coder" - and Start fails the same way every time until
-    the agent is fixed (the owner, 2026-10-16), so a permanent one says what is wrong and that Start waits on the fix."""
-    why = _why(err) or 'no reason was given'
-    if permanent: return (f"Couldn't start: {why}. This is a setup problem, so Start fails the same way until it is fixed - "
-                          'check the agent and the repository this task uses.')
-    return f"Couldn't start{f' after {tries} tries' if tries else ''}: {why}. Press Start to try again, or Cancel."
+def failed_line(err) -> str:
+    """What a start that failed says, wherever it is said (the task's note, the agent step): what is wrong, and that Start tries again once
+    that is put right - one line for every cause, never "press Start now" over an error Start would only repeat (the owner, 2026-10-16)."""
+    return f"Couldn't start: {_why(err) or 'no reason was given'}. Start tries again once that is put right, or Cancel."
 
 
 def record_failure(store, tid: int, err, agent: str = '', label: str = 'The agent') -> dict | None:
-    """One failed start, wherever it happened - the queue drain or a direct auto-start: the attempt is
-    counted on the queue row (made if the task was not queued yet), the owner reads what happened and
-    what comes next, and the retry is scheduled rather than left to an unrelated session ending."""
+    """One failed start, wherever it happened - the queue drain or a direct auto-start: kept on the queue row (made if the task was not
+    queued yet) as failed, and the owner reads what happened and the press that tries again."""
     # ...A START A STRANGER'S WORDS MAY NOT HAVE IS HELD, NEVER FAILED (the owner, 2026-11-10: "this is also weird bug?" - "couldn't start" over
     # a monitor's task, naming a Trust press that was nowhere): the task's one hold, said once, its Trust the way on (ingest.not_started)
     from .ingest import held_start
@@ -456,22 +443,21 @@ def record_failure(store, tid: int, err, agent: str = '', label: str = 'The agen
     if general._unfinished(err):
         if not (store.get_dispatch(tid) or {}).get('Turn'): store.clear_dispatch(tid)
         return None
-    if not store.get_dispatch(tid): store.enqueue_dispatch(tid, None, agent, 'start failed - retrying')
-    row = store.dispatch_failed(tid, str(err), is_permanent(err), BACKOFF, MAX_ATTEMPTS)
-    if not row: return None
-    n, short = row['Attempts'], _why(err)
-    if row['State'] == 'failed': store.add_comment(tid, 'router', 'agent', failed_line(err, is_permanent(err), n))
-    else:
-        at = str(row.get('NextAt') or '')[11:16]
-        store.add_comment(tid, 'router', 'agent', f"{label} couldn't start: {short} - trying again {f'at {at}' if at else 'shortly'} (try {n} of {MAX_ATTEMPTS}).")
-        drain_later(store, float(row['wait']) + 0.5)
+    # ...A START THAT FAILED IS FAILED, SAID ONCE, with Start lit (locked rule 3: Taskuary starts nothing by itself - no tries on a clock)
+    if not store.get_dispatch(tid): store.enqueue_dispatch(tid, None, agent, 'start failed')
+    if (row := store.dispatch_failed(tid, str(err), True)): store.add_comment(tid, 'router', 'agent', failed_line(err))
     return row
 
 
-def freed(store):
+def freed(store, tid: int = None):
     """A slot came free - an assistant's turn ended or it idled out: what waits in the queue starts now (the stress round, 2026-11-10: a turn
-    queued behind a full house of assistants waited for a coding session to end), never on the freeing session's own thread."""
-    if store.queued_dispatches(): drain_later(store, 0.1)
+    queued behind a full house of assistants waited for a coding session to end), never on the freeing session's own thread. `tid`: the task
+    whose turn just ended - the turn owed to its own agent for what came in meanwhile (general.to_agent) goes to it now, waiting for no slot."""
+    if not (qs := store.queued_dispatches()): return
+    from . import general
+    if tid and any(q['TaskId'] == tid and q.get('Turn') == general.TURN_OWED for q in qs):
+        threading.Thread(target=general.run_owed, args=(store, tid), daemon=True, name=f'owed-{tid}').start()
+    drain_later(store, 0.1)
 
 
 def schedule_due(store, startup: bool = False):
@@ -514,15 +500,18 @@ def drain(store):
         qs.sort(key=lambda q: -(rank.aged(q['Value'], q.get('CreatedAt')) if q.get('Value') is not None else 0.5))
         for q in qs:
             if q.get('State') == 'failed' or not _due(q, now) or q['TaskId'] in _STARTING: continue   # exhausted, backing off, or starting now
-            if not has_room(store): return                                        # a capacity wait is not an attempt (PW-086)
             t = store.get_task(q['TaskId']) or {}
             from . import general
-            # ...a queued TURN is a stopped agent's next one (ingest.queue_turn): a task waiting on someone still hears it, and an
+            # ...A TURN OWED TO AN AGENT AT WORK IS ITS OWN TURN'S END'S TO RUN (general.to_agent): it holds the session already, so it waits
+            # for no room and is passed by while that turn works - the turn's end drains again (freed)
+            if q.get('Turn') == general.TURN_OWED and general.at_work(store, q['TaskId']): continue
+            if not (q.get('Turn') and general.session_for(q['TaskId'])) and not has_room(store): return      # a capacity wait is not an attempt (PW-086)
+            # ...a queued TURN is a stopped agent's next one (general.to_agent): a task waiting on someone still hears it, and an
             # assistant the owner opened meanwhile takes it next - only a coding session already open makes it moot
             if t.get('Status') not in ('open', 'in_progress', *(('waiting',) if q.get('Turn') else ())) or (_occupied(q['TaskId']) and not (q.get('Turn') and general.handles(t))):
                 store.clear_dispatch(q['TaskId']); continue
-            # ...A TRY AGAIN THE AI OWES (general.queue_retry) runs in its own thread, its row kept until a turn answers
-            if q.get('Turn') == general.RETRY_TURN: general.retry_turn(store, q['TaskId']); continue
+            # ...A CHAT'S START THAT WAITED ON HIS SETUP (general.queue_retry) runs in its own thread, its row kept until a turn answers
+            if q.get('Turn') == general.SETUP_TURN: general.retry_turn(store, q['TaskId']); continue
             # ...and every other start runs on its own thread too: the drain waits only until it is at work (or done), then fills the next slot
             tid, done, said = q['TaskId'], threading.Event(), [False]
             _STARTING.add(tid)
@@ -543,6 +532,7 @@ def _started(store, q, said) -> None:
         if said[0]: return
         said[0] = True
     b = q.get('BehindTaskId')         # history now: likely overlap is advisory and rides into the briefing at startup (PW-171)
+    if q.get('Turn'): return                                  # ...a turn owed is its own road's to clear and say (general.run_owed)
     store.clear_dispatch(q['TaskId'])
     store.add_comment(q['TaskId'], 'router', 'agent', 'Started - ' + ('it was waiting behind ' + task_ref(b) + ' for likely overlap, which no longer holds work back.'
                                                                       if b else 'an agent slot freed up and it was next in line.'))
@@ -556,8 +546,10 @@ def _start_queued(store, q, t, done, said):
     try:
         went = True
         if turn:
-            from .ingest import queued_turn
-            queued_turn(store, tid, turn, q.get('Brief') or '')
+            # ...told or woken, its row is through (run_owed); still owed (its agent took another turn meanwhile), the row stays as it is
+            if general.run_owed(store, tid) in ('told', 'woke') and q.get('Reason'):
+                store.add_comment(tid, 'router', 'agent', 'Started - an agent slot freed up and it was next in line.')
+            return
         elif general.handles(t):
             from .ingest import _start_general
             # a queued GENERAL task opens its assistant session, not a CLI (PW-069). Its failure is counted and

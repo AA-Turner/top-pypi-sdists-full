@@ -10,7 +10,7 @@ and the other CLIs' one-shots) leaves the tokens blank - never a guess. An agent
 
 Tokens follow sessionrecord's convention: `in` is every input token, cached ones included; `cached` is how many of them were.
 """
-import contextvars, functools, statistics, time, weakref
+import contextvars, functools, time, weakref
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from loguru import logger
@@ -25,7 +25,7 @@ _ASKED = contextvars.ContextVar('tq_ai_asked', default=None)
 # the fixed names, one per asker - a new one is added here, so the breakdown's lines are a closed list
 CALLERS = ('triage.classify', 'triage.report', 'triage.idea', 'triage.proof', 'triage.eval', 'triage.repomap',
            'advisor.idea', 'advisor.think', 'advisor.run', 'advisor.lookout',
-           'reports.judge', 'reports.summary', 'reports.agent','sent.judge', 'draft.reply', 'summary.report', 'summary.pause', 'memory.learn', 'memory.reflect', 'rank.rerank')
+           'reports.judge', 'reports.summary', 'reports.agent', 'sent.judge', 'memory.learn', 'memory.reflect', 'rank.rerank')
 
 
 class Asked:
@@ -92,56 +92,32 @@ def ran_model(store, tid, picks=()) -> str:
 
 # ── A MODEL ANSWERING SLOWER THAN ITS USUAL (the owner, 2026-12-04: a card's hard model took 45-60 s a call for a day of demand at its provider,
 # where it answers in a few; "leave it but notify users") ─────────────────────────────────────────────────────────────────────────────
-# From the route rows alone - each call's own time, from the moment it was asked until it answered (Metered) - never a model call. The task's
-# agent's newest run names its brain and model; that model's newest calls (PACE_RECENT, within PACE_WINDOW) are set against its own median over
-# the days before (PACE_USUAL). Too few calls either side says nothing. A session in a CLI's pane (Sid) keeps one time for its whole run, not a
-# time per call, so it is never weighed. One answer, read once a PACE_EVERY for every task: the status every surface draws carries it (taskstate).
-PACE_RECENT, PACE_WINDOW, PACE_USUAL, PACE_MIN_RECENT, PACE_MIN_USUAL = 10, timedelta(minutes=30), timedelta(days=7), 3, 20
-PACE_TIMES, PACE_MORE_MS, PACE_EVERY = 2.0, 5000, 20     # slow: twice its usual and 5 s a call more; the rows read again after 20 s
+# ANOTHER MODEL TOOK THE STEP is a fact of the route rows (fell_from), said while the task works; HOW FAST a model answers is never said: a
+# CLI or agent road's "call" is a whole step of its work, 3 s or 3 min by what the step does, so set against its "usual" it read "answering
+# slowly" on a normal turn (the owner, 2026-12-10: "it always says answering slowly. It's just false. It's normal"). Read once a PACE_EVERY.
+PACE_SINCE, PACE_EVERY = timedelta(days=7), 20     # ...the week fell_from reads a model's usual answerer in
 _PACES = weakref.WeakKeyDictionary()
 
 
-def _paces(store) -> list:
+def _paces(store) -> dict:
+    "{task: its newest run row that another model answered} - read once a PACE_EVERY."
     got = _PACES.get(store)
     if got and time.time() - got[0] < PACE_EVERY: return got[1]
-    since = (datetime.now() - PACE_USUAL - PACE_WINDOW).strftime('%Y-%m-%d %H:%M:%S')
-    rows = [r for r in store.brain_paces(since) if not r.get('Sid')]
+    since = (datetime.now() - PACE_SINCE).strftime('%Y-%m-%d %H:%M:%S')
+    rows = {r['TaskId']: {**r, 'since': since} for r in store.brain_fell(since, RUN_JOBS)}
     _PACES[store] = (time.time(), rows)
     return rows
 
 
-def _secs(ms) -> str: return f'{max(1, round(ms / 1000))} s'
-
-
 def pace(store, tid) -> str:
-    """'' or one line saying the model task `tid`'s agent runs on is not answering as it usually does, from its route rows alone: another model
-    took its step (the gateway fell back - fell_from), else it answers slower than its usual, in its own numbers: "HIPAA AI's hard model
-    (gemini-4-neon) is answering slowly right now - about 45 s a call, usually 3 s"."""
-    try: rows = _paces(store)
+    "'' or the line saying another model took the newest step of task `tid`'s agent - from its route rows alone."
+    try: mine = _paces(store).get(int(tid))
     except Exception as e:
-        logger.debug(f'aiusage: the pace of the calls was not read - {e}'); return ''
-    key = lambda r: (r.get('Pick') or '', r.get('Ran') or r.get('Model') or '')
-    mine = next((r for r in rows if r.get('TaskId') == int(tid) and r.get('Job') in RUN_JOBS and key(r)[1]), None)
-    if not mine: return ''
-    if (took := fell_from(rows, mine)): return took
-    timed = [r for r in rows if key(r) == key(mine) and r.get('Ms') is not None and (r.get('Calls') or 0) > 0]
-    cut = (datetime.now() - PACE_WINDOW).strftime('%Y-%m-%d %H:%M:%S')
-    recent = []
-    for r in timed:
-        if sum(x['Calls'] for x in recent) >= PACE_RECENT or str(r.get('At') or '') < cut: break
-        recent.append(r)
-    n = sum(r['Calls'] for r in recent)
-    usual = [r['Ms'] / r['Calls'] for r in timed[len(recent):] for _ in range(r['Calls'])]
-    if n < PACE_MIN_RECENT or len(usual) < PACE_MIN_USUAL: return ''
-    now, was = sum(r['Ms'] for r in recent) / n, statistics.median(usual)
-    if now < was * PACE_TIMES or now - was < PACE_MORE_MS: return ''
-    from .brainroute import _said
-    tier = TIER_WORDS.get(mine.get('Tier'))
-    which = f"{tier} model ({key(mine)[1]})" if tier in ('quick', 'normal', 'hard') else f'model {key(mine)[1]}'
-    return f"{_said(store, key(mine)[0])}'s {which} is answering slowly right now - about {_secs(now)} a call, usually {_secs(was)}"
+        logger.debug(f'aiusage: the route rows were not read - {e}'); return ''
+    return fell_from(store, mine) if mine else ''
 
 
-def fell_from(rows: list, mine: dict) -> str:
+def fell_from(store, mine: dict) -> str:
     """'' or the line saying another model answered route row `mine`'s newest call ("Neon did not answer - Hydrogen took this step"; the owner,
     2026-12-04: "If it errors out, agent says so and moves on to Hydrogen"). Its row keeps the model asked for once one fell back (FellFrom) and the
     model that answered last (Ran); the model that usually answers that ask is the one asked by name, else - an alias the gateway resolves - the
@@ -149,8 +125,9 @@ def fell_from(rows: list, mine: dict) -> str:
     from .llm import _FAMILY, _model_id, took_line
     asked, ran = str(mine.get('FellFrom') or ''), str(mine.get('Ran') or '')
     if not asked or not ran: return ''
-    usual = asked if _FAMILY.search(_model_id(asked)) else next(
-        (str(r['Ran']) for r in rows if r.get('Pick') == mine.get('Pick') and r.get('Model') == mine.get('Model') and r.get('Ran') and not r.get('FellFrom')), '')
+    if _FAMILY.search(_model_id(asked)): usual = asked
+    elif 'usual' in mine: usual = mine['usual']
+    else: usual = mine['usual'] = store.brain_usual(mine.get('since') or '', mine.get('Pick'), mine.get('Model'))
     if not usual or _model_id(usual) == _model_id(ran): return ''
     return took_line(usual, ran)
 
@@ -282,12 +259,7 @@ class Metered:
                          f"out {m.get('out', f'~{est(out)} (est.)')}, {ms} ms")
     def __bool__(self): return bool(object.__getattribute__(self, '_brain'))
     def __getattr__(self, k):
-        v = getattr(object.__getattribute__(self, '_brain'), k)
-        # EVERY STEP OF AN AGENT'S LOOP IS A CALL (apiagent.turn's brain.chat): only the one-shot call was metered, so a turn of thirty
-        # steps on an AI card read as one row with no tokens - the calls that cost the most were the ones nobody counted (2026-11-10)
-        if k != 'chat' or not callable(v): return v
-        def chat(*a, **kw): return self._metered(v, a, kw)
-        return chat
+        return getattr(object.__getattribute__(self, '_brain'), k)
     def __setattr__(self, k, v): setattr(object.__getattribute__(self, '_brain'), k, v)
 
 

@@ -19,7 +19,7 @@ class GeneratorsMixin:
         low: Any,
         high: Any,
         *,
-        center: Any = '#f2f2f2',
+        center: Any = "#f2f2f2",
         n: int = 256,
         name: str | None = None,
     ) -> Colormap: ...

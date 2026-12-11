@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: overturemaps
-Version: 2.1.1
+Version: 2.1.2
 Summary: Python tools for interacting with Overture Maps (overturemaps.org) data.
 Project-URL: Homepage, https://overturemaps.org
 Project-URL: Source, https://github.com/OvertureMaps/overturemaps-py
@@ -13,8 +13,8 @@ Keywords: GIS,geojson,geospatial,mapping,maps,opendata,overture,parquet,shapely
 Requires-Python: >=3.11
 Requires-Dist: click>=8.3.0
 Requires-Dist: colorama>=0.4.6
+Requires-Dist: msgspec<1,>=0.20.0
 Requires-Dist: numpy>=1.26.4
-Requires-Dist: orjson>=3.9.0
 Requires-Dist: pyarrow>=15.0.2
 Requires-Dist: pyfiglet>=1.0.2
 Requires-Dist: shapely>=2.1.0

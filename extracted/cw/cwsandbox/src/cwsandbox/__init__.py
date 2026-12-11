@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.28.0"
+__version__ = "1.30.0"
 
 import asyncio
 from typing import TYPE_CHECKING, Any, TypeVar, overload
@@ -38,6 +38,7 @@ from cwsandbox._types import (
     CidrBlock,
     Container,
     DataPlaneMode,
+    DirectoryUploadResult,
     DNSEgressMode,
     EgressRule,
     Endpoint,
@@ -64,6 +65,7 @@ from cwsandbox._types import (
     PortRange,
     Process,
     ProcessResult,
+    PurgeResult,
     RegisteredVolumeOptions,
     ResourceOptions,
     SandboxControl,
@@ -84,7 +86,14 @@ from cwsandbox._types import (
     TlsPassthroughEndpointStatus,
     VolumeMount,
 )
-from cwsandbox._volume import PvcVolumeSource, Volume, VolumeLocality, VolumeState
+from cwsandbox._volume import (
+    ManagedVolumeSource,
+    PvcVolumeSource,
+    Volume,
+    VolumeLocality,
+    VolumeSource,
+    VolumeState,
+)
 from cwsandbox.exceptions import (
     AsyncFunctionError,
     CWSandboxAuthenticationError,
@@ -351,6 +360,7 @@ __all__ = [
     "DataPlaneMode",
     "DiscoveryError",
     "DiscoveryValidationError",
+    "DirectoryUploadResult",
     "DNSEgressMode",
     "DNSEgressUnavailableError",
     "EgressRule",
@@ -386,9 +396,11 @@ __all__ = [
     "PlacementSpillover",
     "PortRange",
     "Process",
+    "ManagedVolumeSource",
     "PvcVolumeSource",
     "RegisteredVolumeOptions",
     "ProcessResult",
+    "PurgeResult",
     "RemoteFunction",
     "ResourceOptions",
     "Runner",
@@ -454,6 +466,7 @@ __all__ = [
     "VolumeInUseError",
     "VolumeLocality",
     "VolumeMount",
+    "VolumeSource",
     "VolumeNotFoundError",
     "VolumeNotReadyError",
     "VolumeNotSnapshottableError",

@@ -148,6 +148,24 @@ def _has_lib_target(project_dir: Path | None = None) -> bool:
     return (cwd / "src" / "lib.rs").exists()
 
 
+def _has_example_target(project_dir: Path | None = None) -> bool:
+    """Return True if any workspace package has an example target.
+
+    cargo only warns on ``--examples`` with no example, so the pass is skipped.
+    """
+    cwd = project_dir or Path.cwd()
+    if not (cwd / "Cargo.toml").exists():
+        return False
+    metadata = cargo_metadata(cwd)
+    if metadata is None:
+        return (cwd / "examples").is_dir()
+    for package in metadata.get("packages", []):
+        for target in package.get("targets", []):
+            if "example" in target.get("kind", []):
+                return True
+    return False
+
+
 def _package_lib_map(project_dir: Path | None = None) -> dict[str, bool]:
     """Map each workspace package name to whether it exposes a lib target.
 
@@ -319,6 +337,9 @@ def run_package_check(config: CIConfig) -> bool:
 def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:
     """Run clippy once per feature set: production code strict, tests and benches relaxed.
 
+    Examples get the relaxed lints in a pass of their own, whose mode is
+    ``quality.rust.clippy_examples`` (``warn`` by default) and never above clippy's.
+
     Args:
         config: Merged CI configuration.
         extra_env: ``RUST_FEATURES`` from the stage.
@@ -334,6 +355,13 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     workspace_args = ["--workspace"] if is_root_package_workspace() else []
     target_args = ["--lib", "--bins"] if _has_lib_target() else ["--bins"]
     deny = ["-D", "warnings", "-D", "clippy::dbg_macro"]
+    examples_mode = (
+        resolve_tool_mode("clippy_examples", config, language="rust", default="warn")
+        if mode != "disabled" and _has_example_target()
+        else "disabled"
+    )
+    if mode == "warn" and examples_mode == "blocking":
+        examples_mode = "warn"
 
     passed = True
     for feature_set in split_feature_sets(features):
@@ -352,6 +380,13 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
         allow_flags = [f"-A{rule}" for rule in test_ignore]
         test_cmd.extend(["--", *deny, *allow_flags, *user_allows])
         passed &= run_gate_tool(f"clippy tests ({feature_set})", test_cmd, mode)
+
+        if examples_mode != "disabled":
+            example_cmd = ["cargo", "clippy", *workspace_args, "--examples"]
+            example_cmd.extend(feature_args)
+            example_cmd.extend(["--", *deny, *allow_flags, *user_allows])
+            label = f"clippy examples ({feature_set})"
+            passed &= run_gate_tool(label, example_cmd, examples_mode)
     return passed
 
 
@@ -795,10 +830,37 @@ def _run_matrix_pass(
     return True
 
 
+def _doc_feature_args(config: CIConfig, project_dir: Path | None = None) -> list[str]:
+    """Return cargo doc's feature flags: every feature less the matrix's excludes.
+
+    cargo doc has no ``--exclude-features``, so an exclude list becomes an
+    explicit ``--features`` of each member's other features, as ``pkg/feature``.
+    A feature that directly enables an excluded one is left out with it.
+    """
+    exclude = config.setting("quality.rust.feature_matrix.exclude")
+    if not isinstance(exclude, list) or not exclude:
+        return ["--all-features"]
+    metadata = cargo_metadata(project_dir or Path.cwd())
+    if metadata is None:
+        return ["--all-features"]
+    excluded = {str(name) for name in exclude}
+    members = set(metadata.get("workspace_members", []))
+    wanted = []
+    for package in metadata.get("packages", []):
+        if package.get("id") not in members:
+            continue
+        for feature, enables in (package.get("features") or {}).items():
+            if feature in excluded or excluded & set(enables):
+                continue
+            wanted.append(f"{package['name']}/{feature}")
+    return ["--features", ",".join(sorted(wanted))] if wanted else []
+
+
 def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
     """Run cargo doc on every feature and report doc warnings by the gate's mode.
 
-    ``quality.rust.rustdoc`` sets the mode, ``warn`` by default.
+    Features in ``quality.rust.feature_matrix.exclude`` are left out
+    (:func:`_doc_feature_args`). ``quality.rust.rustdoc`` sets the mode, ``warn`` by default.
     ``quality.rust.rustdoc_hint.enabled: false`` turns it off as ``disabled``
     does. A cargo doc that fails is reported with its first error.
 
@@ -828,7 +890,7 @@ def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
             *(["--workspace"] if workspace else []),
             "--no-deps",
             "--lib",
-            "--all-features",
+            *_doc_feature_args(config),
         ],
         check=False,
         capture=True,

@@ -933,8 +933,8 @@ export const api = {
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {
-  /** How the server identifies people: a sign-in proxy's `headers`, a shared `token`, or `none`. */
-  auth: "headers" | "token" | "none";
+  /** How the server identifies people: a sign-in proxy's `headers`, its own OIDC sign-in (`oidc`), a shared `token`, or `none`. */
+  auth: "headers" | "oidc" | "token" | "none";
   user: {
     /** The name records show: the user name, else the email. */
     id: string;
@@ -1139,6 +1139,8 @@ export interface About {
   changes_url: string | null;
   repo_url: string;
   docs_url: string;
+  /** The README on GitHub at this version's tag: the docs where a web filter blocks the docs site. */
+  readme_url: string;
   issues_url: string;
 }
 
@@ -1209,6 +1211,17 @@ export interface HubProject {
   opened_at?: number | null;
   edited_at?: number | null;
   changed_at?: number | null;
+  /** An outside agent (MCP) working in it now (exuvia/agentwork.py); null: none. */
+  working?: HubWorking | null;
+}
+
+/** What an outside agent is doing in a hub project now: its latest call, who it signed in as, how many calls go on. */
+export interface HubWorking {
+  tool: string;
+  node: string | null;
+  by: string | null;
+  at: number | null;
+  calls: number;
 }
 
 /** `GET /api/projects`. `sharing` is null on a hub nobody has to get in to. */
@@ -1629,6 +1642,8 @@ export const hubApi = {
   /** Every project and template; `token` checks a token before the browser keeps it. */
   projects: async (token?: string) =>
     (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
+  /** The projects an outside agent is working in now, by id: cheap, for the home page to ask often. */
+  working: async () => ((await sendTo("GET", "/api/working")).json() as Promise<{ working: Record<string, HubWorking> }>),
   /** `group`: a group the caller edits, to create the project in. */
   create: async (b: { id?: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", "/api/projects", b)).json() as Promise<{ id: string; name: string; group?: GroupRef | null }>,

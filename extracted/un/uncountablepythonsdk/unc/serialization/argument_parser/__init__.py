@@ -6,6 +6,7 @@ __all__ = [
     "ParserBase",
     "ParserEnumError",
     "ParserError",
+    "ParserExpectedObjectError",
     "ParserExtraFieldsError",
     "ParserFunction",
     "ParserOptions",
@@ -43,6 +44,7 @@ from .parser_builder import build_parser as build_parser
 from .parser_error import (
     ParserEnumError as ParserEnumError,
     ParserError as ParserError,
+    ParserExpectedObjectError as ParserExpectedObjectError,
     ParserExtraFieldsError as ParserExtraFieldsError,
     ParserTypeError as ParserTypeError,
 )

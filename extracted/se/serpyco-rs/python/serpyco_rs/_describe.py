@@ -7,6 +7,7 @@ from decimal import Decimal
 from enum import Enum, IntEnum
 from functools import cache
 from typing import (
+    Annotated,
     Any,
     ForwardRef,
     Generic,
@@ -54,6 +55,7 @@ from ._type_info import (
     NeverType,
     NoneType,
     OptionalType,
+    PostLoadType,
     RecursionHolder,
     StringType,
     TimeType,
@@ -62,6 +64,7 @@ from ._type_info import (
     UnionType,
     UUIDType,
     _NotSet,
+    unwrap_post_load,
 )
 from ._type_utils import get_type_hints  # type: ignore[attr-defined]
 from ._utils import _MergeStack, _Stack, get_attributes_doc, to_camelcase
@@ -80,7 +83,9 @@ from .metadata import (
     NoneAsDefaultForOptional,
     NoneFormat,
     OmitNone,
+    Pattern,
     _Flatten,
+    _PostLoad,
 )
 
 
@@ -119,6 +124,12 @@ class _TypeResolver:
         return type_info
 
     def _resolve_with_meta(self, t: Any) -> tuple[BaseType, Annotations]:
+        t, post_load = _split_post_load(t)
+        type_info, metadata = self._resolve_without_post_load(t)
+        # A hook nested in an alias stays in the metadata; an outer one overrides it, as in a flat `Annotated`.
+        return _with_post_load(type_info, post_load or metadata.get(_PostLoad)), metadata
+
+    def _resolve_without_post_load(self, t: Any) -> tuple[BaseType, Annotations]:
         # Compute cache key BEFORE unwrapping to handle recursive type aliases.
         # For TypeAliasType[args], use id of the TypeAliasType itself (stable across calls).
         origin = get_origin(t)
@@ -158,9 +169,16 @@ class _TypeResolver:
 
             if isinstance(t, ForwardRef):
                 t = _evaluate_forwardref(t, self.resolver_context.get())
-                return self._resolve_with_meta(t)
+                post_load = metadata.get(_PostLoad)
+                type_info, metadata = self._resolve_with_meta(t)
+                return _with_post_load(type_info, post_load), metadata
 
             type_info = self._resolve_type(t, ref=ref)
+            if metadata.get(Pattern) and not isinstance(type_info, StringType):
+                raise RuntimeError(
+                    f'Pattern applies only to `str`, got {t!r}. '
+                    f'For optionals annotate the string: Annotated[str, Pattern(...)] | None'
+                )
             if isinstance(type_info, ContainerBaseType):
                 type_info.set_usages(context.get_usage_count(ref))
             context.cache_type(ref, type_info)
@@ -213,10 +231,15 @@ class _TypeResolver:
             )
 
         if origin in {Mapping, dict}:
+            min_length_meta = annotations.get(MinLength)
+            max_length_meta = annotations.get(MaxLength)
+
             return DictionaryType(
                 key_type=(self.resolve(args[0]) if args else AnyType(custom_encoder=None)),
                 value_type=(self.resolve(args[1]) if args else AnyType(custom_encoder=None)),
                 omit_none=annotations.get(NoneFormat, KeepNone).omit,
+                min_length=min_length_meta.value if min_length_meta else None,
+                max_length=max_length_meta.value if max_length_meta else None,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -273,11 +296,21 @@ class _TypeResolver:
             with self.resolver_context.push(
                 dataclasses.replace(self.resolver_context.get(), discriminator_field=discriminator.name)
             ):
+                item_types: dict[str, BaseType] = {}
+                members: dict[str, Any] = {}
+                for arg in args:
+                    value = _get_discriminator_value(get_origin(arg) or arg, discriminator.name)
+                    # A repeated value would silently shadow the earlier member on load.
+                    if value in members:
+                        raise RuntimeError(
+                            f'Types {members[value]} and {arg} have the same discriminator value '
+                            f'"{value}" for field "{discriminator.name}"'
+                        )
+                    members[value] = arg
+                    item_types[value] = self.resolve(arg)
+
                 return DiscriminatedUnionType(
-                    item_types={
-                        _get_discriminator_value(get_origin(arg) or arg, discriminator.name): self.resolve(arg)
-                        for arg in args
-                    },
+                    item_types=item_types,
                     ref_name=name,
                     dump_discriminator=discriminator.name,
                     load_discriminator=_apply_format(annotations.get(FieldFormat, NoFormat), discriminator.name),
@@ -344,10 +377,12 @@ class _TypeResolver:
         if t is str:
             min_length_meta = annotations.get(MinLength)
             max_length_meta = annotations.get(MaxLength)
+            pattern_meta = annotations.get(Pattern)
 
             return StringType(
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                pattern=pattern_meta.pattern if pattern_meta else None,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -365,14 +400,20 @@ class _TypeResolver:
         regular_field_keys = set()
 
         for field in fields:
+            field_type = unwrap_post_load(field.field_type)
             if field.is_flattened:
-                if isinstance(field.field_type, DictionaryType):
+                if isinstance(field_type, DictionaryType):
+                    if field_type.min_length is not None or field_type.max_length is not None:
+                        raise RuntimeError(
+                            f"Flatten dict field '{field.name}' cannot have MinLength/MaxLength: "
+                            f'it only holds the keys left over after the other fields.'
+                        )
                     dict_flatten_fields.append(field)
-                elif isinstance(field.field_type, (EntityType, TypedDictType)):
+                elif isinstance(field_type, (EntityType, TypedDictType)):
                     struct_flatten_fields.append(field)
                 else:
                     raise RuntimeError(
-                        f"Flatten field '{field.name}' has type '{type(field.field_type).__name__}' "
+                        f"Flatten field '{field.name}' has type '{type(field_type).__name__}' "
                         f'which cannot be flattened. Only dataclasses, TypedDict, and dict types '
                         f'can be used with Flatten annotation.'
                     )
@@ -388,7 +429,7 @@ class _TypeResolver:
             )
 
         for struct_field in struct_flatten_fields:
-            struct_type = cast(EntityType | TypedDictType, struct_field.field_type)
+            struct_type = cast(EntityType | TypedDictType, unwrap_post_load(struct_field.field_type))
             for nested_field in struct_type.fields:
                 if nested_field.dict_key in regular_field_keys:
                     raise RuntimeError(
@@ -405,8 +446,8 @@ class _TypeResolver:
         used_keys: set[str] = set()
 
         for field in fields:
-            if field.is_flattened and isinstance(field.field_type, (EntityType, TypedDictType)):
-                struct_type = field.field_type
+            struct_type = unwrap_post_load(field.field_type)
+            if field.is_flattened and isinstance(struct_type, (EntityType, TypedDictType)):
                 for nested_field in struct_type.fields:
                     used_keys.add(nested_field.dict_key)
             else:
@@ -459,7 +500,7 @@ class _TypeResolver:
 
                     default = field.default
                     if (
-                        isinstance(field_type, OptionalType)
+                        isinstance(unwrap_post_load(field_type), OptionalType)
                         and required
                         and none_as_default_for_optional
                         and none_as_default_for_optional.use
@@ -468,7 +509,7 @@ class _TypeResolver:
                         required = False
 
                     is_flattened = flatten is not None
-                    is_dict_flatten = is_flattened and isinstance(field_type, DictionaryType)
+                    is_dict_flatten = is_flattened and isinstance(unwrap_post_load(field_type), DictionaryType)
 
                     fields.append(
                         EntityField(
@@ -517,6 +558,23 @@ class _TypeResolver:
                 used_keys=used_keys,
                 json_schema_extensions=json_schema_extensions,
             )
+
+
+def _split_post_load(t: Any) -> tuple[Any, _PostLoad[Any] | None]:
+    """Take `post_load` off the outer `Annotated` layer, so the rest resolves (and caches) as without it."""
+    if get_origin(t) is not Annotated:
+        return t, None
+    hooks = [m for m in t.__metadata__ if isinstance(m, _PostLoad)]
+    if not hooks:
+        return t, None
+    rest = tuple(m for m in t.__metadata__ if not isinstance(m, _PostLoad))
+    return (Annotated[(t.__origin__, *rest)] if rest else t.__origin__), hooks[-1]
+
+
+def _with_post_load(type_info: BaseType, post_load: _PostLoad[Any] | None) -> BaseType:
+    if post_load is None:
+        return type_info
+    return PostLoadType(inner=unwrap_post_load(type_info), func=post_load.func)
 
 
 def describe_type(

@@ -2,7 +2,6 @@
 classifiers = [
   "Programming Language :: Rust",
   "Programming Language :: Python :: Implementation :: CPython",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -18,7 +17,7 @@ license = "MIT"
 description = "Probably the fastest Python package to convert longitude/latitude to timezone name"
 readme = "README.md"
 name = "tzfpy"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 maintainers = [{ name = "ringsaturn", email = "ringsaturn.me@gmail.com" }]
 authors = [{ name = "ringsaturn", email = "ringsaturn.me@gmail.com" }]
 keywords = [
@@ -52,11 +51,11 @@ requires = ["maturin<2,>=1"]
 
 [dependency-groups]
 dev = [
-  "ruff==0.16.9",
+  "ruff==0.17.6",
   "citiespy>=0.6.13",
-  "maturin==1.15.0",
+  "maturin==1.16.0",
   "pytest>=9.0.2",
-  "pytest-benchmark>=5.2.3",
+  "pytest-benchmark>=5.3.1",
   # pytest-benchmark 5.3 made py-cpuinfo optional, but --benchmark-json
   # (used by scripts/benchmark_index_modes.py and `make bench`) still needs it.
   "py-cpuinfo>=9.0.0",

@@ -22,7 +22,6 @@ _DASH_KEYS = (
     "finished",
     "total_items",
     "total_requests",
-    "failed_requests",
     "total_errors",
     "spider_count",
 )
@@ -207,7 +206,6 @@ def _search_dashboard(client, index, query, *, spiders_index=None):
             "finished": {"filter": {"term": {"status": "finished"}}},
             "total_items": {"sum": {"field": "items_count"}},
             "total_requests": {"sum": {"field": "requests_count"}},
-            "failed_requests": {"sum": {"field": "failed_requests"}},
             "total_errors": {"sum": {"field": "errors_count"}},
             "spiders_by_id": {"cardinality": {"field": "spider_id"}},
             "spiders_by_name": {"cardinality": {"field": "spider_name.keyword"}},
@@ -231,7 +229,6 @@ def _search_dashboard(client, index, query, *, spiders_index=None):
         "finished": int(aggs.get("finished", {}).get("doc_count") or 0),
         "total_items": int(aggs.get("total_items", {}).get("value") or 0),
         "total_requests": int(aggs.get("total_requests", {}).get("value") or 0),
-        "failed_requests": int(aggs.get("failed_requests", {}).get("value") or 0),
         "total_errors": int(aggs.get("total_errors", {}).get("value") or 0),
         "spider_count": spider_count,
     }
@@ -345,7 +342,6 @@ class IngestReader:
                     SUM(CASE WHEN LOWER(COALESCE(j.status, '')) = 'finished' THEN 1 ELSE 0 END),
                     COALESCE(SUM(j.items_count), 0),
                     COALESCE(SUM(j.requests_count), 0),
-                    COALESCE(SUM(j.failed_requests), 0),
                     COALESCE(SUM(j.errors_count), 0),
                     COUNT(DISTINCT j.spider_id)
                 FROM {jobs_from_clause(self.settings)}{where}
@@ -400,6 +396,28 @@ class IngestReader:
         return _page_payload(
             _search_jobs_payload(self._search, self.settings, rows), page, page_size, total
         )
+
+    def live_payload(self, sub: dict[str, Any]) -> dict[str, Any] | None:
+        """Payload for ``/ws/live`` (same data as REST list/detail endpoints)."""
+        channel = sub.get("channel")
+        status = sub.get("status") or None
+        spider = sub.get("spider") or None
+        if channel == "home":
+            page, page_size = _clamp_page(
+                int(sub.get("page") or 1),
+                int(sub.get("page_size") or 25),
+                max_size=200,
+            )
+            return {
+                "channel": "home",
+                "jobs": self.list_jobs(
+                    page=page, page_size=page_size, status=status, spider=spider
+                ),
+                "dashboard": self.jobs_dashboard(status=status, spider=spider),
+            }
+        if channel == "job" and sub.get("job_id"):
+            return {"channel": "job", "job": self.get_job(str(sub["job_id"]))}
+        return None
 
     def get_job(self, job_id: str):
         stats_raw = None

@@ -6,16 +6,16 @@ from numtag import NoWriterError, UnsupportedFormError, capabilities, languages,
 
 
 def test_the_language_lists():
-    assert "pt-PT" in languages() and "fi" in languages()
-    assert "pt-PT" in writer_languages() and "fi" not in writer_languages()
+    assert "pt-PT" in languages() and "mt" in languages()
+    assert "pt-PT" in writer_languages() and "mt" not in writer_languages()
     assert set(writer_languages()) < set(languages())
     assert list(languages()) == sorted(languages())
 
 
 def test_a_language_with_no_writer():
-    assert capabilities("fi") == {"lang": "fi", "writer": False, "negative": False}
+    assert capabilities("mt") == {"lang": "mt", "writer": False, "negative": False}
     with pytest.raises(NoWriterError):
-        spell("1", "fi")
+        spell("1", "mt")
 
 
 def test_a_tag_resolves_to_its_lexicon():
@@ -55,6 +55,16 @@ def test_scientific_is_not_true_for_each_language():
     assert capabilities("ja")["scientific"] is False
 
 
+# The cells that a writer refuses until its reader gap is fixed: he writes no masculine ordinal 2 (#782).
+REFUSED_CELLS = {("he", "ordinal", None), ("he", "ordinal", "masculine")}
+
+
+@pytest.mark.xfail(strict=True, raises=UnsupportedFormError, reason="#782: the masculine ordinal 2 of he reads as the cardinal 2")
+def test_the_refused_cells_spell():
+    for lang, form, gender in sorted(REFUSED_CELLS, key=str):
+        assert spell("2", lang, form=form, **({"gender": gender} if gender else {}))
+
+
 @pytest.mark.parametrize("lang", writer_languages())
 def test_each_cell_of_the_table_spells_and_each_missing_cell_raises(lang):
     table = capabilities(lang)
@@ -64,9 +74,11 @@ def test_each_cell_of_the_table_spells_and_each_missing_cell_raises(lang):
                 spell("2", lang, form=form)
             continue
         spec = table["forms"][form]
-        assert spell("2", lang, form=form)
+        if (lang, form, None) not in REFUSED_CELLS:
+            assert spell("2", lang, form=form)
         for gender in spec["genders"]:
-            assert spell("2", lang, form=form, gender=gender)
+            if (lang, form, gender) not in REFUSED_CELLS:
+                assert spell("2", lang, form=form, gender=gender)
         for case, genders in spec["cases"].items():
             for gender in genders:
                 assert spell("2", lang, form=form, case=case, gender=gender), (form, case, gender)

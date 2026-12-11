@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
 from ecdsa.ecdsa import generator_secp256k1
+
+try:
+    import coincurve
+except ImportError:  # optional, installed with `pip install hdwallet[coincurve]`
+    coincurve = None
 
 from ....consts import SLIP10_SECP256K1_CONST
 from ...iecc import IEllipticCurveCryptography
@@ -26,7 +31,7 @@ class SLIP10Secp256k1ECCCoincurve(IEllipticCurveCryptography):
     GENERATOR = SLIP10Secp256k1PointCoincurve.from_coordinates(
         0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
         0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
-    )
+    ) if coincurve is not None else None
     POINT = SLIP10Secp256k1PointCoincurve
     PUBLIC_KEY = SLIP10Secp256k1PublicKeyCoincurve
     PRIVATE_KEY = SLIP10Secp256k1PrivateKeyCoincurve

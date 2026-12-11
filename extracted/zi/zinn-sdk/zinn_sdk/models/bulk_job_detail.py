@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 from ..models.bulk_job_status import BulkJobStatus
 from ..models.bulk_operation import BulkOperation
 from ..models.bulk_selector import BulkSelector
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.bulk_job_counts import BulkJobCounts
@@ -91,7 +92,15 @@ class BulkJobDetail:
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
             the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
             from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
-            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
+            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
+
+            `cdn_move` and `dns_move` (P6e-021) start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`)
+            and DNS tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes
+            `params.to_kind` `platform` (optionally `params.to_vendor`, one pool network) or `own` with
+            `params.to_account_id`, plus `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its
+            target differs per site. `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its
+            purchase). An item succeeds when the move has started; a site already there is `already_set`; any refusal of the
+            single-site door is `refused` with its sentence. Example: plugin_install.
         params (BulkJobParams): The operation's arguments. Which keys are read depends on `operation`: `plugin_install`
             takes `slugs` + `activate`; `plugin_activate`, `plugin_deactivate` and `plugin_remove` take a single `slug`;
             `plugin_update` takes `slugs` and treats an empty list as *"everything with an update waiting"*, which is what a
@@ -151,6 +160,12 @@ class BulkJobDetail:
         delete_refusal (None | str): For a `find_file` job: the refusal key (e.g. `refusal.bulk.fileProtected`) a
             `delete_file` of the same path would get, so a report never offers a delete the engine will refuse. `null` when
             the delete is allowed, and for every other operation.
+        run_at (datetime.datetime | None | Unset): When a scheduled (`pending`) job will start; null for one that
+            started at once.
+        undo_of (None | Unset | UUID): P3-155 - set on a job that is the Undo of another job.
+        undone_by (None | Unset | UUID): P3-155 - the Undo job that already reversed this job, else `null`.
+        undoable_count (int | Unset): P3-155 - how many sites "Undo this job" would put back (succeeded, with a recorded
+            previous value). `0` while the job runs, once undone, or for an operation that keeps no previous value.
     """
 
     id: UUID
@@ -171,6 +186,10 @@ class BulkJobDetail:
     reasons: list[BulkJobReason]
     items: list[BulkJobItem]
     delete_refusal: None | str
+    run_at: datetime.datetime | None | Unset = UNSET
+    undo_of: None | Unset | UUID = UNSET
+    undone_by: None | Unset | UUID = UNSET
+    undoable_count: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -221,6 +240,32 @@ class BulkJobDetail:
         delete_refusal: None | str
         delete_refusal = self.delete_refusal
 
+        run_at: None | str | Unset
+        if isinstance(self.run_at, Unset):
+            run_at = UNSET
+        elif isinstance(self.run_at, datetime.datetime):
+            run_at = self.run_at.isoformat()
+        else:
+            run_at = self.run_at
+
+        undo_of: None | str | Unset
+        if isinstance(self.undo_of, Unset):
+            undo_of = UNSET
+        elif isinstance(self.undo_of, UUID):
+            undo_of = str(self.undo_of)
+        else:
+            undo_of = self.undo_of
+
+        undone_by: None | str | Unset
+        if isinstance(self.undone_by, Unset):
+            undone_by = UNSET
+        elif isinstance(self.undone_by, UUID):
+            undone_by = str(self.undone_by)
+        else:
+            undone_by = self.undone_by
+
+        undoable_count = self.undoable_count
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -245,6 +290,14 @@ class BulkJobDetail:
                 "delete_refusal": delete_refusal,
             }
         )
+        if run_at is not UNSET:
+            field_dict["run_at"] = run_at
+        if undo_of is not UNSET:
+            field_dict["undo_of"] = undo_of
+        if undone_by is not UNSET:
+            field_dict["undone_by"] = undone_by
+        if undoable_count is not UNSET:
+            field_dict["undoable_count"] = undoable_count
 
         return field_dict
 
@@ -321,6 +374,59 @@ class BulkJobDetail:
 
         delete_refusal = _parse_delete_refusal(d.pop("delete_refusal"))
 
+        def _parse_run_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                run_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return run_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        run_at = _parse_run_at(d.pop("run_at", UNSET))
+
+        def _parse_undo_of(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undo_of_type_0 = UUID(data)
+
+                return undo_of_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        undo_of = _parse_undo_of(d.pop("undo_of", UNSET))
+
+        def _parse_undone_by(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undone_by_type_0 = UUID(data)
+
+                return undone_by_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        undone_by = _parse_undone_by(d.pop("undone_by", UNSET))
+
+        undoable_count = d.pop("undoable_count", UNSET)
+
         bulk_job_detail = cls(
             id=id,
             org_id=org_id,
@@ -340,6 +446,10 @@ class BulkJobDetail:
             reasons=reasons,
             items=items,
             delete_refusal=delete_refusal,
+            run_at=run_at,
+            undo_of=undo_of,
+            undone_by=undone_by,
+            undoable_count=undoable_count,
         )
 
         bulk_job_detail.additional_properties = d

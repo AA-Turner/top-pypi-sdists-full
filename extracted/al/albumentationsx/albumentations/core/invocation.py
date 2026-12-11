@@ -21,6 +21,7 @@ from albumentations.core.random_utils import (
     _restore_runtime_rng_state,
     _RuntimeRngContext,
     _should_sync_runtime_rng,
+    _synced_process_id,
 )
 
 if TYPE_CHECKING:
@@ -157,7 +158,7 @@ class InvocationRngOwner:
             self._concurrent_random_generator = copy.deepcopy(self._configured_random_generator)
             self._concurrent_py_random = copy.copy(self._configured_py_random)
             # None defers an unseeded owner's worker stream to its first use, so construction takes no stream number.
-            self._rng_process_id = None if self._base_seed is None else os.getpid()
+            self._rng_process_id = None if self._base_seed is None else _synced_process_id(runtime_context)
             self._rng_source_thread_id = threading.get_ident()
             self._thread_rng_streams = threading.local()
             self._rng_initialized = True
@@ -384,7 +385,7 @@ class InvocationRngOwner:
         self._thread_rng_streams = threading.local()
         self._rng_initialized = True
         # Written last: other threads read it without the lock to skip synchronization.
-        self._rng_process_id = os.getpid()
+        self._rng_process_id = os.getpid() if manual else _synced_process_id(runtime_context)
 
     def set_random_seed(self, seed: int | None) -> None:
         """Sets the configured seed for reproducible call-local streams. A DataLoader worker seed is combined when
@@ -532,6 +533,7 @@ class InvocationContext:
     has_tensor_inputs: bool | None = None
     vector_fields_validated: bool = False
     frame_state: FrameBinding | None = None
+    copy_id_strides: tuple[int, int] = (0, 0)  # (boxes, keypoints) while a border copies bound instances
     _py_random: random.Random | None = None
     _random_generator: np.random.Generator | None = None
     _reserved_random_streams: _ReservedRandomStreams | None = None
@@ -693,8 +695,14 @@ class InvocationContext:
 
         sessions = {}
         for name, processor in configured_processors.items():
-            session = copy.copy(processor)
+            if hasattr(processor, "__slots__"):  # slot values are not in __dict__
+                session = copy.copy(processor)
+            else:
+                # A shallow clone without the copy protocol, which costs three times as much on every call.
+                session = object.__new__(type(processor))
+                session.__dict__.update(processor.__dict__)
             session.label_manager = LabelManager()
+            session.coordinate_dtypes = {}
             sessions[name] = session
         self._processor_sessions[configured_id] = sessions
         return sessions

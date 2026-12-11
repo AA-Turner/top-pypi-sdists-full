@@ -10,6 +10,8 @@ from attrs import field as _attrs_field
 from ..models.cdn_cache_level_reported import CdnCacheLevelReported
 from ..models.cdn_ssl_mode import CdnSslMode
 from ..models.site_cdn_settings_edge_cache_ttl import SiteCdnSettingsEdgeCacheTtl
+from ..models.site_cdn_settings_min_tls_version import SiteCdnSettingsMinTlsVersion
+from ..models.site_cdn_settings_price_class import SiteCdnSettingsPriceClass
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -89,6 +91,15 @@ class SiteCdnSettings:
             header of its own, in seconds (a header from your site always wins). `provider_default` means nothing is set and
             the network's built-in default applies; it is read-only. Present only when `edge_cache_ttl` is in
             `supported_fields`; the values this network can take are in `supported_values.edge_cache_ttl`. Example: 86400.
+        price_class (SiteCdnSettingsPriceClass): Which edge locations serve the site (CloudFront's price class): `100` =
+            North America, Europe and Israel; `200` adds Asia, the Middle East and Africa; `all` = every edge location. A
+            cost lever on the customer's own AWS bill. Present only when `price_class` is in `supported_fields`. Example:
+            all.
+        min_tls_version (SiteCdnSettingsMinTlsVersion): The oldest TLS version the edge accepts from visitors, on a
+            network where this is a zone setting (CloudFront: the viewer certificate's security policy). A site on
+            CloudFront's own `*.cloudfront.net` certificate reads `1.0`, which AWS fixes there. Present only when
+            `min_tls_version` is in `supported_fields`; on Cloudflare the same control is on the security settings instead.
+            Example: 1.2.
         strip_tracking_params (bool): Advert and campaign tracking parameters (gclid, gbraid, wbraid, utm tags, fbclid,
             msclkid and similar) are dropped at the CDN edge before the cache, so a visitor arriving from an advert is
             served the cached page instead of a slow uncached one. The address bar keeps them, so browser tags still read
@@ -122,6 +133,8 @@ class SiteCdnSettings:
     hotlink_protection: bool
     browser_check: bool
     edge_cache_ttl: SiteCdnSettingsEdgeCacheTtl
+    price_class: SiteCdnSettingsPriceClass
+    min_tls_version: SiteCdnSettingsMinTlsVersion
     strip_tracking_params: bool
     supported_fields: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -161,6 +174,10 @@ class SiteCdnSettings:
 
         edge_cache_ttl = self.edge_cache_ttl.value
 
+        price_class = self.price_class.value
+
+        min_tls_version = self.min_tls_version.value
+
         strip_tracking_params = self.strip_tracking_params
 
         supported_fields: list[str] | Unset = UNSET
@@ -188,6 +205,8 @@ class SiteCdnSettings:
                 "hotlink_protection": hotlink_protection,
                 "browser_check": browser_check,
                 "edge_cache_ttl": edge_cache_ttl,
+                "price_class": price_class,
+                "min_tls_version": min_tls_version,
                 "strip_tracking_params": strip_tracking_params,
             }
         )
@@ -235,6 +254,10 @@ class SiteCdnSettings:
 
         edge_cache_ttl = SiteCdnSettingsEdgeCacheTtl(d.pop("edge_cache_ttl"))
 
+        price_class = SiteCdnSettingsPriceClass(d.pop("price_class"))
+
+        min_tls_version = SiteCdnSettingsMinTlsVersion(d.pop("min_tls_version"))
+
         strip_tracking_params = d.pop("strip_tracking_params")
 
         supported_fields = cast(list[str], d.pop("supported_fields", UNSET))
@@ -257,6 +280,8 @@ class SiteCdnSettings:
             hotlink_protection=hotlink_protection,
             browser_check=browser_check,
             edge_cache_ttl=edge_cache_ttl,
+            price_class=price_class,
+            min_tls_version=min_tls_version,
             strip_tracking_params=strip_tracking_params,
             supported_fields=supported_fields,
         )

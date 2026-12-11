@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pigeon-home-runner"
-version = "4.1.46.5"
+version = "4.1.48.2"
 description = "Self-hosted, email-driven agent: tell your cloud SI to send signed jobs via email that execute on your machine."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -109,6 +109,7 @@ pytest_add_cli_args_test_selection = [
     "runner/tests/test_audience.py",
     "runner/tests/test_audience_transport_record.py",
     "runner/tests/test_audit_chain.py",
+    "runner/tests/test_audit_mirror.py",
     "runner/tests/test_audit_report.py",
     "runner/tests/test_binary_writes.py",
     "runner/tests/test_blackbox_findings.py",

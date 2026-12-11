@@ -526,6 +526,8 @@ def _create_temporal_workers(
             "max_cached_workflows": config.worker.max_cached_workflows,
             "graceful_shutdown_timeout": timedelta(seconds=config.worker.graceful_shutdown_timeout_seconds),
         }
+        if config.worker.max_concurrent_workflow_tasks is not None:
+            worker_kwargs["max_concurrent_workflow_tasks"] = config.worker.max_concurrent_workflow_tasks
         worker_kwargs["workflow_task_poller_behavior"] = PollerBehaviorSimpleMaximum(
             maximum=config.worker.max_workflow_task_pollers
         )

@@ -11,10 +11,17 @@ Utility helpers shared by resharding implementations.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any, TypeVar
 
 import torch
 
+from .distributed_metadata import (
+    DistributedItemMetadata,
+    GlobalObjectMetadata,
+    ShardingMetadata,
+    UnannotatedTensorShardingMetadata,
+)
 from .resharding import LoadPlan
 from .types import NestedPath
 
@@ -120,8 +127,8 @@ def deduplicate_source_chunks(
 
 def dedupe_aliased_targets(
     targets: dict[_K, Any],
-    load_plans: dict[_K, _V],
-) -> tuple[dict[_K, Any], dict[_K, _V], list[tuple[_K, _K]]]:
+    load_plans: Mapping[_K, _V],
+) -> tuple[dict[_K, Any], Mapping[_K, _V], list[tuple[_K, _K]]]:
     """Drop keys whose target tensor aliases another key's target tensor.
 
     When two keys reference the same tensor (tied weights, or a parameter also
@@ -160,3 +167,61 @@ def dedupe_aliased_targets(
         key: plans for key, plans in load_plans.items() if key not in aliased_keys
     }
     return deduped_targets, deduped_plans, aliased_pairs
+
+
+def _describe_source_group(group: GlobalObjectMetadata) -> str:
+    """The ranks of ``group`` and what they saved, for error messages."""
+    ranks = list(group.ranks[:8])
+    more = len(group.ranks) - len(ranks)
+    rank_text = f"{ranks} and {more} more" if more else f"{ranks}"
+    metadata = group.sharding_metadata
+    kind = (
+        "an unannotated tensor"
+        if isinstance(metadata, UnannotatedTensorShardingMetadata)
+        else type(metadata).__name__
+    )
+    shape = getattr(metadata, "global_shape", None)
+    dtype = getattr(metadata, "dtype", None)
+    return f"ranks {rank_text} saved {kind} of shape {shape} and dtype {dtype}"
+
+
+def check_unannotated_tensor_sources(
+    target_metadata: Mapping[NestedPath, ShardingMetadata],
+    source_metadata: DistributedItemMetadata,
+) -> None:
+    """Raise if the ranks that saved a requested unannotated tensor disagree.
+
+    Every rank that holds an unannotated tensor saves the whole tensor, so all
+    of them record equal metadata and the path has a single rank group. More
+    than one group means that ranks saved the path with different shapes or
+    dtypes, or saved it as different kinds of tensor. Neither a direct read
+    nor a planned load can tell which copy is right, so loading the path
+    fails instead.
+
+    Args:
+        target_metadata: Target sharding of the paths being loaded.
+        source_metadata: The checkpoint's distributed metadata for the item.
+
+    Raises:
+        ValueError: If a requested path's saved metadata includes unannotated
+            tensor metadata and has more than one rank group.
+    """
+    checked: set[int] = set()
+    for nested_path in target_metadata:
+        groups = source_metadata.nested_path_to_metadata.get(nested_path)
+        if groups is None or len(groups) < 2 or id(groups) in checked:
+            continue
+        # Many requested paths can share this list; the source keeps it alive.
+        checked.add(id(groups))
+        if not any(
+            isinstance(group.sharding_metadata, UnannotatedTensorShardingMetadata)
+            for group in groups
+        ):
+            continue
+        saved = "; ".join(_describe_source_group(group) for group in groups)
+        raise ValueError(
+            f"Cannot load {get_fqn_from_nested_path(nested_path)!r}: the ranks "
+            f"that saved it disagree about the tensor ({saved}). Every rank "
+            "that saves an unannotated tensor must save the same shape and "
+            "dtype, and no rank may save that path as a sharded tensor."
+        )

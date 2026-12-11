@@ -543,16 +543,18 @@ constexpr int SMEM_SPK = (NI8_SPARSE && !NI8_PREDEC) ? 4 * SPK_WORDS * 4 : 0;
 constexpr bool RB_MMA = NI8_RELBIAS == 3;
 constexpr int RB_OFFS = 16;                                   // token offsets of one m-tile, at most
 constexpr int RB_BAND = TN + RB_OFFS;                         // band rows (distances) of one tile for one m-tile
-constexpr int RB_ROW = NI8_RB_RANK * 2;                       // bytes of one band row (rank fp16)
-constexpr int SMEM_RB = RB_MMA ? NWARPS * MT * RB_BAND * RB_ROW : 0;
-static_assert(!RB_MMA || NI8_PREDEC, "the tensor-core relative bias is the pre-decoded mainloop's");
-static_assert(NI8_RB_RANK == 16, "one m16n8k16 step spans the bias rank");
-constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_RB;
-// The build arch's opt-in SMEM per block (tkv/kernels/_smem_budget.py passes
-// it with the -gencode archs; absent, the 99 KB tier every arch can launch).
+// Pad 32-byte (8-bank) band rows to 48 bytes (12 banks) when SMEM allows:
+// gcd(12, 32) = 4, so all 8 rows of every ldmatrix.x4 hit disjoint bank groups
+// regardless of token offset `o` (zero bank conflicts on RB_MMA).
+constexpr int RB_ROW_BASE = NI8_RB_RANK * 2;
 #ifndef TKV_SMEM_OPTIN
 #define TKV_SMEM_OPTIN 101376
 #endif
+constexpr int RB_ROW = (SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + NWARPS * RB_BAND * 48 <= TKV_SMEM_OPTIN) ? 48 : RB_ROW_BASE;
+constexpr int SMEM_RB = RB_MMA ? NWARPS * RB_BAND * RB_ROW : 0;
+static_assert(!RB_MMA || NI8_PREDEC, "the tensor-core relative bias is the pre-decoded mainloop's");
+static_assert(NI8_RB_RANK == 16, "one m16n8k16 step spans the bias rank");
+constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_RB;
 static_assert(SMEM_BYTES <= TKV_SMEM_OPTIN, "past the build arch's opt-in dynamic SMEM per block");
 constexpr int KSTEPS_S8 = D / 32;               // s8 k32 steps over head_dim
 constexpr int KSTEPS_BF = D / 16;               // bf16 k16 steps over head_dim
@@ -583,7 +585,7 @@ static_assert(!NI8_RELBIAS || !(NI8_SOFTCAP || NI8_ALIBI || NI8_FRESH),
 static_assert(!NI8_FRESH || !(NI8_SOFTCAP || NI8_ALIBI),
               "the fresh-quantized build folds the V scale into the score before any score modifier");
 static_assert(TN % 32 == 0, "codec P.V walks the keys in k32 steps");
-static_assert(NI8_RELBIAS != 3 || (TN % 16 == 0 && !NI8_CODEC_ONLY), "the tensor-core bias reads two score n-tiles a ldmatrix");
+static_assert(NI8_RELBIAS != 3 || (TN % 16 == 0), "the tensor-core bias reads two score n-tiles a ldmatrix");
 constexpr bool SPARSE = NI8_SPARSE;
 static_assert(!SPARSE || !(NI8_FRESH || NI8_RING || NI8_PAIR || NI8_ALIBI || NI8_RELBIAS || NI8_PERSIST),
               "the block-sparse walk is an in-loop codec build with no position-dependent score modifier");
@@ -755,6 +757,7 @@ struct Ni8Params {
   // and no table; a separate instantiation, so the factors build is the same code as before.
   const float* __restrict__ rel_r;
   const float* __restrict__ rel_p;
+  const uint32_t* __restrict__ rel_pt;
   int rel_e;
   // 1: `sink` is per token, (total_q, Hq), indexed by the flat (token, head) row of q;
   // 0: per head, (Hq,).
@@ -921,12 +924,13 @@ __device__ __forceinline__ void mma_bf16(float (&c)[4], const uint32_t (&a)[4], 
 }
 
 // The same atom on fp16 operands (the relative-bias product, RB_MMA).
-__device__ __forceinline__ void mma_f16(float (&c)[4], const uint32_t (&a)[4], uint32_t b0,
-                                        uint32_t b1) {
+// FP16-accumulate runs at 2x throughput on sm_89 (330 vs 165 TFLOPS) and
+// sm_120 (419 vs 209 TFLOPS) for the rank-16 additive bias.
+__device__ __forceinline__ void mma_f16_f16acc(uint32_t (&c)[2], const uint32_t (&a)[4], uint32_t b0,
+                                               uint32_t b1) {
   asm volatile(
-      "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-      "{%8,%9}, {%0,%1,%2,%3};\n"
-      : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+      "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, {%0,%1};\n"
+      : "+r"(c[0]), "+r"(c[1])
       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
@@ -1001,6 +1005,15 @@ __device__ __forceinline__ void mbar_arrive(uint32_t bar) {
 }
 // Wait until the phase of parity `parity` has completed.
 __device__ __forceinline__ void mbar_wait(uint32_t bar, uint32_t parity) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  asm volatile(
+      "{\n\t.reg .pred done;\n"
+      "MBAR_WAIT:\n\t"
+      "mbarrier.try_wait.parity.shared::cta.b64 done, [%0], %1;\n\t"
+      "@!done bra MBAR_WAIT;\n\t}\n" ::"r"(bar),
+      "r"(parity)
+      : "memory");
+#else
   asm volatile(
       "{\n\t.reg .pred done;\n"
       "MBAR_WAIT:\n\t"
@@ -1008,7 +1021,26 @@ __device__ __forceinline__ void mbar_wait(uint32_t bar, uint32_t parity) {
       "@!done bra MBAR_WAIT;\n\t}\n" ::"r"(bar),
       "r"(parity)
       : "memory");
+#endif
 }
+
+// sm_90+ TMA 1D bulk copy into shared memory, tracked by mbarrier::complete_tx::bytes.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#define NI8_TMA (NI8_VT && RINGN)
+__device__ __forceinline__ void mbar_arrive_expect_tx(uint32_t bar, uint32_t tx_bytes) {
+  asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;\n" ::"r"(bar), "r"(tx_bytes) : "memory");
+}
+__device__ __forceinline__ void tma_bulk_1d(uint32_t dst, const void* src, uint32_t bytes, uint32_t bar) {
+  asm volatile(
+      "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];\n"
+      ::"r"(dst), "l"(src), "r"(bytes), "r"(bar)
+      : "memory");
+}
+#else
+#define NI8_TMA 0
+__device__ __forceinline__ void mbar_arrive_expect_tx(uint32_t, uint32_t) {}
+__device__ __forceinline__ void tma_bulk_1d(uint32_t, const void*, uint32_t, uint32_t) {}
+#endif
 
 __device__ __forceinline__ uint32_t pack_bf16x2(float lo, float hi) {
   __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi);
@@ -1953,9 +1985,21 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
   // The V rows of one 32-key pass, staged in logical dim order, then written
   // to the scratch transposed into the slab layout (see NI8_VT).
   __shared__ __align__(16) uint8_t vstage[KPB][D + 16];
+  // Pad to whole TN-key tiles inside pd_vpad so every tile (including the last
+  // partial tile) is a complete contiguous slab for linear cp.async / TMA bulk.
+  const int n_loop = min(kv_lo + ((max(n - kv_lo, 0) + TN - 1) / TN) * TN, kv_lo + p.pd_vpad);
+#else
+  const int n_loop = n;
 #endif
-  for (int t0 = pd_lo + blockIdx.z * KPB; t0 < n; t0 += gridDim.z * KPB) {
+  for (int t0 = pd_lo + blockIdx.z * KPB; t0 < n_loop; t0 += gridDim.z * KPB) {
     const int t = t0 + threadIdx.x / GROUPS;
+    const long long pd_row = NI8_VT ? ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (t - kv_lo)
+                                    : ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
+    const int k_sw = NI8_VT ? ((t - kv_lo) & 7) : 0;
+    const bool k_swap = NI8_VT ? ((k_sw & 1) != 0) : false;
+    auto kdst = [&](long long row) -> int8_t* {
+      return const_cast<int8_t*>(p.pd_k) + row * D + (part ^ (k_sw >> 1)) * GROUP;
+    };
     auto vdst = [&](long long row) -> int8_t* {
 #if NI8_VT
       return reinterpret_cast<int8_t*>(&vstage[threadIdx.x / GROUPS][part * GROUP]);
@@ -1965,9 +2009,9 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
     };
     auto vswap = [](bool sw) { return NI8_VT ? false : sw; };
     auto one_key = [&]() {
+      const long long row = pd_row;
       if (t < win_lo) {
-        const long long row = ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
-        int8_t* dk = const_cast<int8_t*>(p.pd_k) + row * D + part * GROUP;
+        int8_t* dk = kdst(row);
         int8_t* dv = vdst(row);
         *reinterpret_cast<uint4*>(dk) = make_uint4(0u, 0u, 0u, 0u);
         *reinterpret_cast<uint4*>(dk + 16) = make_uint4(0u, 0u, 0u, 0u);
@@ -1984,10 +2028,9 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         // is what the codec tile's score reads through pd_kn (the codec's
         // norm * k_unit); V = code * pd_vn * v_unit, so pd_vn carries
         // amax / (127 * v_unit) and joins the V-norm max the P scale reads.
-        const long long row = ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
         const int frow = max(min(t + fresh_off, p.total_fresh - 1), 0);
         const size_t src = ((size_t)frow * p.num_kv_heads + kvh) * D + part * GROUP;
-        const float ka = quantize_group_s8(p.fresh_k + src, const_cast<int8_t*>(p.pd_k) + row * D + part * GROUP, false);
+        const float ka = quantize_group_s8(p.fresh_k + src, kdst(row), k_swap);
         const float va = quantize_group_s8(p.fresh_v + src, vdst(row), vswap(s8_chunk(2 * part) & 1));
         if (part == 0) {
           const float vn = va * (1.f / 127.f) / p.v_unit;
@@ -2006,7 +2049,6 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
       const uint8_t* base =
           p.kv + (long long)page * p.page_stride + (lt % p.page_size) * p.code_stride;
       const int nrel = -(lt % p.page_size) * p.norm_pull;
-      const long long row = ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
   #if NI8_RING
       // A ring key: its ring row's bytes and scales in the decoded row's place,
       // the chunk placement the codec decode below would have written.
@@ -2016,11 +2058,11 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         const long long rv = ((long long)p.ring_entries + ri) * p.num_kv_heads + kvh;
         const uint4* kq = reinterpret_cast<const uint4*>(p.ring_q + rk * D + part * GROUP);
         const uint4* vq = reinterpret_cast<const uint4*>(p.ring_q + rv * D + part * GROUP);
-        int8_t* dk = const_cast<int8_t*>(p.pd_k) + row * D + part * GROUP;
+        int8_t* dk = kdst(row);
         int8_t* dv = vdst(row);
         const bool vsw = vswap(s8_chunk(2 * part) & 1);
-        *reinterpret_cast<uint4*>(dk) = __ldg(kq);
-        *reinterpret_cast<uint4*>(dk + 16) = __ldg(kq + 1);
+        *reinterpret_cast<uint4*>(dk + (k_swap ? 16 : 0)) = __ldg(kq);
+        *reinterpret_cast<uint4*>(dk + (k_swap ? 0 : 16)) = __ldg(kq + 1);
         *reinterpret_cast<uint4*>(dv + (vsw ? 16 : 0)) = __ldg(vq);
         *reinterpret_cast<uint4*>(dv + (vsw ? 0 : 16)) = __ldg(vq + 1);
         if (part == 0) {
@@ -2040,12 +2082,10 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
       // its group down in predecode_group's chunk placement.
       float krs = 1.f, vrs = 1.f;
       if constexpr (RQ_K) {
-        krs = requant_group<BWK>(wk, reinterpret_cast<const float*>(p.k_tab),
-                                 const_cast<int8_t*>(p.pd_k) + row * D + part * GROUP, false) *
+        krs = requant_group<BWK>(wk, reinterpret_cast<const float*>(p.k_tab), kdst(row), k_swap) *
               (1.f / 127.f);
       } else {
-        predecode_group<BWK, PAIR_K, DEC_K>(wk, p.k_lut, ktab, const_cast<int8_t*>(p.pd_k) + row * D + part * GROUP,
-                                            false);
+        predecode_group<BWK, PAIR_K, DEC_K>(wk, p.k_lut, ktab, kdst(row), k_swap);
       }
       if constexpr (RQ_V) {
         vrs = requant_group<BWV>(wv, reinterpret_cast<const float*>(p.v_tab), vdst(row),
@@ -2066,8 +2106,15 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
     if (t < n) {
       one_key();
     } else if (NI8_VT) {
+      int8_t* dk = kdst(pd_row);
+      *reinterpret_cast<uint4*>(dk) = make_uint4(0u, 0u, 0u, 0u);
+      *reinterpret_cast<uint4*>(dk + 16) = make_uint4(0u, 0u, 0u, 0u);
       *reinterpret_cast<uint4*>(vdst(0)) = make_uint4(0u, 0u, 0u, 0u);  // past the walk: P is 0 there
       *reinterpret_cast<uint4*>(vdst(0) + 16) = make_uint4(0u, 0u, 0u, 0u);
+      if (part == 0) {
+        const_cast<float*>(p.pd_kn)[pd_row] = 0.f;
+        const_cast<float*>(p.pd_vn)[pd_row] = 0.f;
+      }
     }
 #if NI8_VT
     __syncthreads();
@@ -2098,6 +2145,18 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
     if ((threadIdx.x & 31) == 0)
       atomicMax(reinterpret_cast<int*>(const_cast<float*>(p.vmax) + b * p.num_kv_heads + kvh), __float_as_int(m));
   }
+#if NI8_RELBIAS == 3
+  if (p.rel_pt != nullptr && b == 0 && kvh == 0) {
+    const int kp = threadIdx.x & 7;
+    const int r0_d = threadIdx.x >> 3;
+    const float* const t0 = p.rel_p + (size_t)(2 * kp) * p.rel_e;
+    const float* const t1 = t0 + p.rel_e;
+    uint32_t* const dst = const_cast<uint32_t*>(p.rel_pt);
+    for (int d = (int)blockIdx.z * 32 + r0_d; d < p.rel_e; d += (int)gridDim.z * 32) {
+      dst[(size_t)d * 8 + kp] = pack_f16x2(__ldg(t0 + d), __ldg(t1 + d));
+    }
+  }
+#endif
 }
 #else   // NI8_FRESH
 // 32 bf16 of a fresh row as fp32.
@@ -2423,31 +2482,21 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   constexpr bool DYN = NI8_PERSIST && NI8_SCHED == 1;
   __shared__ int s_item;
 #if NI8_PREDEC && NI8_STAGES == 3
-  // The pre-decoded ring's handshake (RINGN), one pair of mbarriers per stage:
-  // FULL[s] completes when every thread's cp.async of the tile in stage s has
-  // landed (raised by the copies themselves), EMPTY[s] when every thread has
-  // finished reading it; NTHREADS arrivals each. Each warp waits only for what
-  // it is about to touch, so a slow warp costs the others nothing until they
-  // would read a tile it has not fetched or refill a stage it still reads.
-  // Named barriers cannot express this: every warp both produces and consumes,
-  // and a warp may not bar.arrive and then bar.sync one barrier in the same
-  // phase (PTX ISA, barrier), so its wait would be its arrival.
   __shared__ __align__(8) unsigned long long s_ring_bar[2 * STAGES];
   const uint32_t full_bar = smem_u32(s_ring_bar);
   const uint32_t empty_bar = full_bar + STAGES * 8;
+  const bool use_tma = NI8_TMA && (NI8_CODEC_ONLY || p.has_fresh == 0);
   if (threadIdx.x == 0) {
 #pragma unroll
     for (int s = 0; s < STAGES; ++s) {
-      mbar_init(full_bar + 8 * s, NTHREADS);
+      mbar_init(full_bar + 8 * s, use_tma ? 1 : NTHREADS);
       mbar_init(empty_bar + 8 * s, NTHREADS);
     }
   }
-  // Bit s: parity of this thread's next FULL[s] wait / of its EMPTY[s] arrivals.
-  // Every issued tile is consumed by every warp, so both stay in step with the
-  // barriers across work items.
   uint32_t full_ph = 0, empty_ph = 0;
 #else
   constexpr uint32_t full_bar = 0, empty_bar = 0;
+  constexpr bool use_tma = false;
   uint32_t full_ph = 0, empty_ph = 0;
 #endif
   for (int item = blockIdx.x + (blockIdx.y + blockIdx.z * gridDim.y) * gridDim.x; DYN || item < p.n_items;
@@ -2758,6 +2807,19 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   const float* rb_r[2 * MT];
 #pragma unroll
   for (int h = 0; h < 2 * MT; ++h) rb_r[h] = NI8_RELBIAS ? p.rel_r + qrow_r[h] * (NI8_RELBIAS == 2 ? p.rel_e : NI8_RB_RANK) : nullptr;
+  // RB_MMA: hoist each m-tile's fp16 factor fragments (with log2(e) folded in) out of the tile loop.
+  uint32_t rb_a_g[MT][2], rb_a_g8[MT][2];
+  if constexpr (RB_MMA) {
+#pragma unroll
+    for (int mt = 0; mt < MT; ++mt) {
+      const float* const ra = rb_r[2 * mt];
+      const float* const rb8 = rb_r[2 * mt + 1];
+      rb_a_g[mt][0] = pack_f16x2(__ldg(ra + 2 * c) * NI8_LOG2E, __ldg(ra + 2 * c + 1) * NI8_LOG2E);
+      rb_a_g[mt][1] = pack_f16x2(__ldg(ra + 2 * c + 8) * NI8_LOG2E, __ldg(ra + 2 * c + 9) * NI8_LOG2E);
+      rb_a_g8[mt][0] = pack_f16x2(__ldg(rb8 + 2 * c) * NI8_LOG2E, __ldg(rb8 + 2 * c + 1) * NI8_LOG2E);
+      rb_a_g8[mt][1] = pack_f16x2(__ldg(rb8 + 2 * c + 8) * NI8_LOG2E, __ldg(rb8 + 2 * c + 9) * NI8_LOG2E);
+    }
+  }
   // RB_MMA: the bias of m-tile `mt` against the codec tile at `key0`, accumulated onto its scores (log2 domain).
   auto rel_bias_mma = [&](float (&sc_t)[NT_S][4], int key0, int mt) {
     const int row0 = r0 + warp * WROWS + mt * 16;
@@ -2768,8 +2830,19 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     const int d_base = q_pos0 + tok0 - key0 + (RB_OFFS - 1);
     // Near: some row and key of the tile sit inside [0, E). Warp-uniform.
     if (d_base - (RB_OFFS - 1) + (noff - 1) < 0 || d_base - (RB_BAND - 1) >= p.rel_e) return;
-    uint8_t* const band = rb_sm + (warp * MT + mt) * (RB_BAND * RB_ROW);
-    {  // stage: lane (kp, i mod 4) writes the rank pair 2kp, 2kp + 1 of every fourth band row
+    uint8_t* const band = rb_sm + warp * (RB_BAND * RB_ROW);
+    if (p.rel_pt != nullptr) {
+      // Coalesced 16-byte loads from pre-transposed (E, 16) fp16 table: 2 lanes per band row (16 rows / iter).
+      const int half = lane & 1;
+      const uint4 zero4 = make_uint4(0u, 0u, 0u, 0u);
+      for (int i = (lane >> 1) + ((RB_OFFS - noff) & ~15); i < RB_BAND; i += 16) {
+        const int d = d_base - i;
+        const bool in = d >= 0 && d < p.rel_e;
+        *reinterpret_cast<uint4*>(band + i * RB_ROW + half * 16) =
+            in ? __ldg(reinterpret_cast<const uint4*>(p.rel_pt + (size_t)d * 8 + half * 4)) : zero4;
+      }
+    } else {
+      // Fallback: stage from (16, E) fp32 table when scratch had no room for rel_pt.
       const int kp = lane & 7;
       const float* const t0 = p.rel_p + (size_t)(2 * kp) * p.rel_e;
       const float* const t1 = t0 + p.rel_e;
@@ -2780,16 +2853,14 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       }
     }
     __syncwarp();
-    // A: this lane's rows g and g + 8 of the m-tile, rank columns 2c, 2c + 1 and 2c + 8, 2c + 9.
-    const float* const ra = rb_r[2 * mt];
-    const float* const rb8 = rb_r[2 * mt + 1];
-    const uint32_t a_g[2] = {pack_f16x2(__ldg(ra + 2 * c) * NI8_LOG2E, __ldg(ra + 2 * c + 1) * NI8_LOG2E),
-                             pack_f16x2(__ldg(ra + 2 * c + 8) * NI8_LOG2E, __ldg(ra + 2 * c + 9) * NI8_LOG2E)};
-    const uint32_t a_g8[2] = {pack_f16x2(__ldg(rb8 + 2 * c) * NI8_LOG2E, __ldg(rb8 + 2 * c + 1) * NI8_LOG2E),
-                              pack_f16x2(__ldg(rb8 + 2 * c + 8) * NI8_LOG2E, __ldg(rb8 + 2 * c + 9) * NI8_LOG2E)};
+    const uint32_t (&a_g)[2] = rb_a_g[mt];
+    const uint32_t (&a_g8)[2] = rb_a_g8[mt];
     const int off_g = node_r[2 * mt] - tok0, off_g8 = node_r[2 * mt + 1] - tok0;
     // ldmatrix x4: lanes 0-7 name the rows of n-tile nt (rank 0-7), 8-15 the same rows (rank 8-15), 16-31 nt + 1.
     const uint32_t ld0 = smem_u32(band) + ((lane & 7) + ((lane >> 4) << 3)) * RB_ROW + ((lane >> 3) & 1) * 16;
+    uint32_t rb_c[NT_S][2];
+#pragma unroll
+    for (int nt = 0; nt < NT_S; ++nt) { rb_c[nt][0] = 0u; rb_c[nt][1] = 0u; }
     for (int o = 0; o < noff; ++o) {
       const uint32_t a[4] = {off_g == o ? a_g[0] : 0u, off_g8 == o ? a_g8[0] : 0u,
                              off_g == o ? a_g[1] : 0u, off_g8 == o ? a_g8[1] : 0u};
@@ -2797,9 +2868,18 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       for (int nt = 0; nt < NT_S; nt += 2) {
         uint32_t bq[4];
         ldsm_x4(bq, ld0 + (nt * 8 + (RB_OFFS - 1) - o) * RB_ROW);
-        mma_f16(sc_t[nt], a, bq[0], bq[1]);
-        mma_f16(sc_t[nt + 1], a, bq[2], bq[3]);
+        mma_f16_f16acc(rb_c[nt], a, bq[0], bq[1]);
+        mma_f16_f16acc(rb_c[nt + 1], a, bq[2], bq[3]);
       }
+    }
+#pragma unroll
+    for (int nt = 0; nt < NT_S; ++nt) {
+      const float2 f0 = __half22float2(*reinterpret_cast<const __half2*>(&rb_c[nt][0]));
+      const float2 f1 = __half22float2(*reinterpret_cast<const __half2*>(&rb_c[nt][1]));
+      sc_t[nt][0] += f0.x;
+      sc_t[nt][1] += f0.y;
+      sc_t[nt][2] += f1.x;
+      sc_t[nt][3] += f1.y;
     }
     __syncwarp();
   };
@@ -3053,6 +3133,26 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   auto predec_issue = [&](int j, int stage) {
     const uint32_t kst = smem_u32(k_sm + stage * K_STAGE);
     const uint32_t vst = smem_u32(v_sm + stage * V_STAGE);
+#if NI8_VT
+    // NI8_VT: K, V, kn, vn are all (b, kvh, key)-major in whole TN-key slabs,
+    // with K already swizzled and V already transposed into ring order.
+    const long long tile_base = ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (j * TN - p.kv_lo);
+    const int8_t* srck = p.pd_k + tile_base * D;
+    const int8_t* srcv = p.pd_v + tile_base * D;
+    static_assert(TN * D / 16 % NTHREADS == 0, "the K/V slab splits evenly over the CTA");
+#pragma unroll
+    for (int k = 0; k < TN * D / 16 / NTHREADS; ++k) {
+      const int i = tid_ + k * NTHREADS;
+      cp_async_16(kst + i * 16, srck + i * 16);
+      cp_async_16(vst + i * 16, srcv + i * 16);
+    }
+    static_assert(TN % 4 == 0 && TN / 4 <= NTHREADS, "contiguous norm copy: 16-byte bursts");
+    if (tid_ < TN / 4) {
+      cp_async_16(smem_u32(ks_sm + stage * TN + tid_ * 4), p.pd_kn + tile_base + tid_ * 4);
+      cp_async_16(smem_u32(vf_sm + stage * TN + tid_ * 4), p.pd_vn + tile_base + tid_ * 4);
+    }
+    cp_async_commit();
+#else
     // Every tile but the walk's last lies wholly inside the codec keys and the
     // scratch: its rows sit one stride apart from a per-tile (warp-uniform)
     // base, and only the last one needs the per-key clamp.
@@ -3073,15 +3173,13 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       if (KEYS_PER_PASS * PASSES > TN && key >= TN) break;
       const long long row = key_row(key);
       const int8_t* srck = p.pd_k + row * D;
-      const int8_t* srcv = NI8_VT ? nullptr : p.pd_v + row * D;
+      const int8_t* srcv = p.pd_v + row * D;
       const int sw = key & 7;
       const int ch0 = 2 * p_part, ch1 = 2 * p_part + 1;
       cp_async_16(kst + key * K8_ROW + (ch0 ^ sw) * 16, srck + ch0 * 16);
       cp_async_16(kst + key * K8_ROW + (ch1 ^ sw) * 16, srck + ch1 * 16);
-      if (!NI8_VT) {
-        cp_async_16(vst + key * K8_ROW + (ch0 ^ sw) * 16, srcv + ch0 * 16);
-        cp_async_16(vst + key * K8_ROW + (ch1 ^ sw) * 16, srcv + ch1 * 16);
-      }
+      cp_async_16(vst + key * K8_ROW + (ch0 ^ sw) * 16, srcv + ch0 * 16);
+      cp_async_16(vst + key * K8_ROW + (ch1 ^ sw) * 16, srcv + ch1 * 16);
     }
     // The per-key norms: thread `key` of the first TN threads (whole warps, so
     // the branch never diverges inside a warp).
@@ -3093,17 +3191,19 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       cp_async_4(smem_u32(vf_sm + stage * TN + key), p.pd_vn + row);
       if (NI8_FRESH) cp_async_4(smem_u32(iv_sm + stage * TN + key), p.pd_iv + row);
     }
-    if (NI8_VT) {
-      // The tile's V slabs are one contiguous TN * D run, already in ring order.
-      const int8_t* srcv = p.pd_v + (((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (j * TN - p.kv_lo)) * D;
-      static_assert(TN * D / 16 % NTHREADS == 0, "the V slab splits evenly over the CTA");
-#pragma unroll
-      for (int k = 0; k < TN * D / 16 / NTHREADS; ++k) {
-        const int i = tid_ + k * NTHREADS;
-        cp_async_16(vst + i * 16, srcv + i * 16);
-      }
-    }
     cp_async_commit();
+#endif
+  };
+  auto tma_issue = [&](int j, int stage) {
+    const uint32_t bar = full_bar + 8 * stage;
+    const long long tile_base = ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (j * TN - p.kv_lo);
+    constexpr uint32_t K_BYTES = TN * D;
+    constexpr uint32_t N_BYTES = TN * 4;
+    tma_bulk_1d(smem_u32(k_sm + stage * K_STAGE), p.pd_k + tile_base * D, K_BYTES, bar);
+    tma_bulk_1d(smem_u32(v_sm + stage * V_STAGE), p.pd_v + tile_base * D, K_BYTES, bar);
+    tma_bulk_1d(smem_u32(ks_sm + stage * TN), p.pd_kn + tile_base, N_BYTES, bar);
+    tma_bulk_1d(smem_u32(vf_sm + stage * TN), p.pd_vn + tile_base, N_BYTES, bar);
+    mbar_arrive_expect_tx(bar, 2 * K_BYTES + 2 * N_BYTES);
   };
 
   // Fresh tile (bf16 K and V rows of 2D bytes): cp.async straight into the
@@ -3342,7 +3442,13 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   };
   if (RINGN) {
 #pragma unroll
-    for (int i = 0; i < STAGES - 1; ++i) ring_issue(t_begin + i);
+    for (int i = 0; i < STAGES - 1; ++i) {
+      if (use_tma) {
+        if (tid == 0 && t_begin + i < n_tiles) tma_issue(t_begin + i, (t_begin + i) % STAGES);
+      } else {
+        ring_issue(t_begin + i);
+      }
+    }
   } else if (t_begin < n_tiles) {
     if (NI8_PREDEC && t_begin < n_codec) {
       predec_issue(t_begin, t_begin & 1);
@@ -3867,9 +3973,17 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       if (RINGN) {
         if (j + STAGES - 1 < n_tiles) {
           const int s2 = (j + STAGES - 1) % STAGES;  // tile j-1's stage
-          mbar_wait(empty_bar + 8 * s2, ((empty_ph >> s2) & 1u) ^ 1u);
-          prof_mark(7);  // EMPTY wait (the issue itself lands in slot 1)
-          ring_issue(j + STAGES - 1);
+          if (use_tma) {
+            if (tid == 0) {
+              mbar_wait(empty_bar + 8 * s2, ((empty_ph >> s2) & 1u) ^ 1u);
+              prof_mark(7);  // EMPTY wait (the issue itself lands in slot 1)
+              tma_issue(j + STAGES - 1, s2);
+            }
+          } else {
+            mbar_wait(empty_bar + 8 * s2, ((empty_ph >> s2) & 1u) ^ 1u);
+            prof_mark(7);  // EMPTY wait (the issue itself lands in slot 1)
+            ring_issue(j + STAGES - 1);
+          }
         }
       } else if (j + 1 < n_tiles) {
         if (NI8_PREDEC && j + 1 < n_codec) {

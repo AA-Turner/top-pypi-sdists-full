@@ -1,0 +1,33 @@
+import numpy as np
+from collections.abc import Iterable, Sequence
+from typing import Any
+from _typeshed import Incomplete
+
+__all__ = [
+    "INK_SIGNATURES",
+    "MAX_ENCODEABLE_XYZ",
+    "default_device_domain",
+    "from_unit",
+    "is_ink_signature",
+    "is_unit_domain",
+    "pack_circular_channels",
+    "pack_device_domain",
+    "split_domain",
+    "to_unit",
+    "unpack_circular_channels",
+    "unpack_device_domain",
+]
+
+INK_SIGNATURES: Incomplete
+MAX_ENCODEABLE_XYZ: float
+
+def is_ink_signature(signature: bytes | str) -> bool: ...
+def default_device_domain(signature: bytes | str, n_channels: int) -> list[tuple[float, float]]: ...
+def pack_device_domain(domain: Sequence[tuple[float, float]]) -> bytes: ...
+def unpack_device_domain(tag: bytes, n_channels: int | None = None) -> list[tuple[float, float]]: ...
+def pack_circular_channels(channels: Iterable[int]) -> bytes: ...
+def unpack_circular_channels(tag: bytes) -> frozenset[int]: ...
+def is_unit_domain(domain: Sequence[tuple[float, float]]) -> bool: ...
+def split_domain(domain: Any) -> tuple[np.ndarray, np.ndarray]: ...
+def to_unit(values: Any, lo: np.ndarray, span: np.ndarray, *, inplace: bool = False) -> np.ndarray: ...
+def from_unit(values: Any, lo: np.ndarray, span: np.ndarray, *, inplace: bool = False) -> np.ndarray: ...

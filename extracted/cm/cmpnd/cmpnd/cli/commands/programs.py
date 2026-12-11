@@ -55,13 +55,27 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         description=(
             "List your organization's live programs, newest first, with each program's name and p_ id. A named "
             "program lists from its creation on, before anything runs under it, and an unnamed one once it has a "
-            "version or a trace. With --trashed, list the Trash instead."
+            "version or a trace. --tag keeps the programs whose traces carry every tag named, and --untagged those "
+            "whose traces carry none. With --trashed, list the Trash instead."
         ),
     )
     ls.add_argument(
         "--trashed",
         action="store_true",
         help="List the programs in the Trash instead, with when each is purged",
+    )
+    ls.add_argument(
+        "--tag",
+        dest="tags",
+        action="append",
+        default=None,
+        metavar="TAG",
+        help="Only the programs whose traces carry this tag. Repeat it to require every tag named",
+    )
+    ls.add_argument(
+        "--untagged",
+        action="store_true",
+        help="Only the programs whose traces carry no tag, with or without traffic",
     )
     pagination.add_args(ls, with_page_aliases=True, default_limit=50)
     # The optimized-program filters and sort moved to `programs optimized list`. They stay declared so that a
@@ -123,6 +137,19 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         ),
     )
     show.add_argument("program", metavar="PROGRAM", help="Program name or p_ id")
+    show.add_argument(
+        "--include",
+        dest="sections",
+        action="append",
+        choices=SHOW_SECTIONS,
+        default=None,
+        metavar="SECTION",
+        help=(
+            "Show only this section beside the program's identity: "
+            + ", ".join(SHOW_SECTIONS)
+            + ". Repeat it to show several. Without it, show activity, optimized_programs and default_tag"
+        ),
+    )
     show.set_defaults(func=handle_show)
 
     tr = sub.add_parser(
@@ -388,7 +415,13 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
                 f"{flag} filters the optimized programs, which `{top.hint_programs('optimized', 'list')}` lists. "
                 f"`{top.hint_programs('list')}` lists your organization's programs by name and p_ id."
             )
+    tags: list[str] = getattr(args, "tags", None) or []
+    untagged = bool(getattr(args, "untagged", False))
+    if tags and untagged:
+        raise api_client.CliError("--untagged lists the programs with no tag, so it cannot be combined with --tag")
     if getattr(args, "trashed", False):
+        if tags or untagged:
+            raise api_client.CliError("--tag and --untagged do not apply to --trashed, which lists the whole Trash")
         # The Trash is its own short list, unpaged and newest first, so paging does not apply. A flag left at its
         # default cannot be told apart from one not passed.
         for attr, flag, default in [
@@ -401,6 +434,9 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
                 raise api_client.CliError(f"{flag} does not apply to --trashed, which lists the whole Trash")
         return _trash_listing(client)
     params = pagination.wire(args, "limit_offset", as_str=True)
+    if tags or untagged:
+        query: dict[str, str | list[str]] = {**params, "untagged": "true"} if untagged else {**params, "tags": tags}
+        return client.get("/api/v1/programs", params=query)
     # Read as text: a server from before the program list, such as self-host release 2026-001, redirects this
     # path to its dispatcher, and the redirect's body is HTML.
     try:
@@ -541,9 +577,17 @@ def _read(client: api_client.ApiClient, verb: str, path: str, params: dict[str, 
         raise
 
 
+# The sections `programs show --include` asks for, in the order the route documents them: the program's traffic and
+# lifetime figures, the compiled programs its runs produced, its default tag, and the version that tag points at with
+# its kernel line.
+SHOW_SECTIONS = ("activity", "optimized_programs", "default_tag", "default_version")
+
+
 def handle_show(client: api_client.ApiClient, args: Any) -> Any:
     program_id = _resolve_for_read(client, args.program, "show", trashed_ok=True)
-    return _read(client, "show", f"/api/v1/programs/{program_id}")
+    sections: list[str] | None = getattr(args, "sections", None)
+    params = None if sections is None else {"include": ",".join(dict.fromkeys(sections))}
+    return _read(client, "show", f"/api/v1/programs/{program_id}", params)
 
 
 # Trace search reads a page_size above this as its default of 50, which would answer other rows than the ones asked

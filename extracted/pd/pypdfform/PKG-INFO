@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: PyPDFForm
-Version: 7.0.0
+Version: 7.1.0
 Summary: The Python library & CLI for PDF forms.
 Author: Jinge Li
 License-Expression: MIT
@@ -24,9 +24,9 @@ Classifier: Topic :: Utilities
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: cryptography<51.0.0,>=50.0.0
+Requires-Dist: cryptography<52.0.0,>=50.0.0
 Requires-Dist: fonttools<5.0.0,>=4.63.0
-Requires-Dist: pikepdf<11.0.0,>=10.7.2
+Requires-Dist: pikepdf<11.0.0,>=10.17.0
 Requires-Dist: pillow<14.0.0,>=13.0.0
 Requires-Dist: pypdf<8.0.0,>=6.19.0
 Requires-Dist: reportlab<6.0.0,>=4.5.1
@@ -116,9 +116,3 @@ After running this snippet, `output.pdf` will be written to the location you spe
 ## Documentation
 
 The official documentation can be found on [the GitHub page](https://chinapandaman.github.io/PyPDFForm/) of this repository.
-
-## Other Resources
-
-<!-- TODO: remove WIP when finish recording -->
-* [(WIP) Video Tutorials](https://youtube.com/playlist?list=PLNz_PBu1QA-gzYg5BvyOO98q15u5Xve1L&si=8MWasKEckBzY-NRQ)
-* [Chicago Python User Group - Dec 14, 2023](https://youtu.be/8t1RdAKwr9w?si=TLgumBNXv9H8szSn)

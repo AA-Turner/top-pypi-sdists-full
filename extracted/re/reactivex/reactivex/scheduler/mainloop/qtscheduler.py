@@ -2,6 +2,8 @@ import logging
 from datetime import timedelta
 from typing import Any, TypeVar
 
+from typing_extensions import override
+
 from reactivex import abc, typing
 from reactivex.disposable import (
     CompositeDisposable,
@@ -13,13 +15,15 @@ from ..periodicscheduler import PeriodicScheduler
 
 _TState = TypeVar("_TState")
 
+MILLISECONDS_PER_SECOND = 1000.0
+
 log = logging.getLogger(__name__)
 
 
 class QtScheduler(PeriodicScheduler):
     """A scheduler for a PyQt5/PySide2 event loop."""
 
-    def __init__(self, qtcore: Any):
+    def __init__(self, qtcore: Any) -> None:
         """Create a new QtScheduler.
 
         Args:
@@ -62,7 +66,7 @@ class QtScheduler(PeriodicScheduler):
             The disposable object used to cancel the scheduled action
             (best effort).
         """
-        msecs = max(0, int(self.to_seconds(duetime) * 1000.0))
+        msecs = max(0, int(self.to_seconds(duetime) * MILLISECONDS_PER_SECOND))
         sad = SingleAssignmentDisposable()
         is_disposed = False
 
@@ -102,6 +106,7 @@ class QtScheduler(PeriodicScheduler):
         delta: timedelta = self.to_datetime(duetime) - self.now
         return self.schedule_relative(delta, action, state=state)
 
+    @override
     def schedule_periodic(
         self,
         period: typing.RelativeTime,
@@ -119,7 +124,7 @@ class QtScheduler(PeriodicScheduler):
              The disposable object used to cancel the scheduled action
              (best effort).
         """
-        msecs = max(0, int(self.to_seconds(period) * 1000.0))
+        msecs = max(0, int(self.to_seconds(period) * MILLISECONDS_PER_SECOND))
         sad = SingleAssignmentDisposable()
 
         def interval() -> None:

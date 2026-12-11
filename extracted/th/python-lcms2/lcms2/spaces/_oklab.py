@@ -41,12 +41,13 @@ class OKLabSpace(ColorSpace):
     Examples
     --------
     >>> from lcms2.spaces import srgb, oklab
-    >>> srgb.to(oklab, [1.0, 1.0, 1.0]).round(2).tolist()
+    >>> srgb.transform([1.0, 1.0, 1.0], oklab).round(2).tolist()
     [1.0, 0.0, 0.0]
     """
 
     name = "oklab"
     icc_colour_space_signature = b"3CLR"
+    channel_names = ("l", "a", "b")
     device_domain = [(0.0, 1.0), (-0.4, 0.4), (-0.4, 0.4)]
 
     def to_xyz(self, oklab: np.ndarray) -> np.ndarray:

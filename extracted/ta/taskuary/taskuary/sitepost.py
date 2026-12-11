@@ -97,11 +97,11 @@ def session(tid: int) -> str:
     return str(getattr(ws._live(int(tid)), 'sid', '') or f'post{int(tid)}')
 
 
-def _note(store, rid: int, **got) -> dict:
-    "Write `got` into the result of post `rid` as it stands (None takes a key out). -> the post."
+def _note(store, rid: int, post: str = None, **got) -> dict:
+    "Write `got` into the result of post `rid` as it stands (None takes a key out) - and where it stands now (`post`, cardqueue's). -> the post."
     p = cq._pressed(store.get_review(int(rid)) or {})
     res = {k: v for k, v in {**(p.get('result') or {}), **got}.items() if v is not None}
-    store.review_result(int(rid), json.dumps({**p, 'result': res}))
+    store.review_result(int(rid), json.dumps({**p, 'result': res}), post)
     return {**p, 'result': res}
 
 
@@ -110,7 +110,7 @@ def start(store, rid: int) -> bool:
     to write it on, no browser on this computer): its agent takes it, as before."""
     r = store.get_review(int(rid)) or {}
     if not ((page := compose(p := cq._pressed(r))) and can()): return False
-    _note(store, rid, posting=page, sid=session(r['TaskId']))
+    _note(store, rid, cq.POSTING, sid=session(r['TaskId']))
     threading.Thread(target=run, args=(store, int(rid)), daemon=True, name=f'sitepost-{rid}').start()
     return True
 
@@ -141,9 +141,9 @@ RESTARTED = {'signin': 'Taskuary restarted while it waited on your sign-in, so n
 def sweep(store) -> list:
     "Every post left posting by a process that is gone, moved on to its agent (_left), the sign-in it waited on closed. -> their ids."
     from . import pagestep, workerstate as ws
-    rows = [r for r in store._rows("SELECT * FROM review WHERE Kind='action' AND Status IN ('approved','edited') AND FinalText LIKE '%\"posting\"%'") if cq.posting(r)]
+    rows = store._rows("SELECT * FROM review WHERE Kind='action' AND Status IN ('approved','edited') AND Post=?", (cq.POSTING,))
     for r in rows:
-        tid, res = int(r['TaskId']), cq._pressed(r)['result']
+        tid, res = int(r['TaskId']), cq._pressed(r).get('result') or {}
         why = RESTARTED['signin' if res.get('signin') else 'sent' if res.get('sent') else 'writing']
         own = lambda q: q['Sid'] == res.get('sid') and ((c := pagestep.card_id(store, tid, q['RequestId'])) is None
                                                         or str(cq._p(store.get_review(c) or {}).get('card')) == str(r['ReviewId']))
@@ -197,22 +197,19 @@ def _run(store, rid: int) -> None:
         while not (s := seen(c, words))['up'] and time.time() < end: time.sleep(.5)
     finally: c.close()
     if s.get('held'): return _left(store, rid, f"after its Post was pressed {net}'s composer still holds the words, so it may not have gone", typed=True)
-    if s['up'] and went(store, rid, tid, s.get('link') or '', pic, sid): return
+    if s['up'] and went(store, rid, s.get('link') or '', pic): return
     # ...SENT, NOT YET SEEN ON THE SITE: its Post was pressed and the words left the composer, but the page does not show the post (a redirect to
     # a sign-in or an error page reads so too) - its agent checks it, and its check settles it (cardqueue.unfinished)
     cq.went_up(store, store.get_review(int(rid)) or {}, '', pic, seen=False)
     _left(store, rid, "its Post was pressed and the words left the composer, but the page does not show the post", typed=True)
 
 
-def went(store, rid: int, tid: int, link: str, pic, sid: str) -> bool:
+def went(store, rid: int, link: str, pic) -> bool:
     "Post `rid` is up on its site at `link`: its record says so, and the one wake its row is owed. False where its record did not take it."
     if not cq.went_up(store, store.get_review(int(rid)) or {}, link, pic): return False
-    from . import general
-    # ...wakes its agent only where a step follows (card.carries_on), and only once nothing of the task waits for his press (locked rule 3:
-    # a set is one action card - walk 5: X's tab went up and woke it under Bluesky, LinkedIn and Reddit still waiting); the press that ends
-    # the row is owed that one wake then (verdicts._row_ended: cardqueue.unheard)
-    if cq.row_over(store, tid): general.approved(store, tid, '', '', 'owner', review=int(rid))
-    browserview.done_with(store, tid, sid)                                 # ...and with nothing left waiting, its browser closes
+    # ...its call gone, its agent is woken once with what came of it (verdicts.told) - a set's tabs together, once the last is settled
+    from . import verdicts
+    verdicts.told(store, store.get_review(int(rid)))
     return True
 
 
@@ -245,7 +242,7 @@ def _sign_in(store, rid: int, sid: str, net: str) -> None:
     from . import pagestep
     r = store.get_review(int(rid)) or {}
     _note(store, rid, signin=True)
-    signin.needs(store, int(r['TaskId']), sid, signin.site_of(browserview.state(sid, fresh=True).get('url')), what=f'Sign in to {net}', ended=False)
+    signin.needs(store, int(r['TaskId']), sid, signin.site_of(browserview.state(sid, fresh=True).get('url')), what=f'Sign in to {net}')
     pagestep.sync(store, int(r['TaskId']))
 
 

@@ -16,8 +16,8 @@ class CIECAM02:
         white_point: ArrayLike,
         adapting_luminance: float = 64.0,
         background: float = 20.0,
-        surround: str = 'average',
-        degree: float | str = 'auto',
+        surround: str = "average",
+        degree: float | str = "auto",
     ) -> None: ...
     def forward(self, xyz: ArrayLike) -> np.ndarray: ...
     def reverse(self, jch: ArrayLike) -> np.ndarray: ...

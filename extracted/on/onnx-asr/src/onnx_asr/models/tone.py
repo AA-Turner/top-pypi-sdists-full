@@ -6,10 +6,10 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.asr import _AsrWithCtcDecoding
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float16_array, is_float32_array
 
 
@@ -23,9 +23,7 @@ class TOneCtc(_AsrWithCtcDecoding):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
 
         shapes = {x.name: x.shape for x in self._model.get_inputs()}
         self._chunk_size = shapes["signal"][1]
@@ -36,13 +34,8 @@ class TOneCtc(_AsrWithCtcDecoding):
         self._blank_idx = int(self.config["pad_token_id"])  # type: ignore[typeddict-item]
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return ["CoreMLExecutionProvider"]
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx"}
 
     @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:
@@ -71,7 +64,7 @@ class TOneCtc(_AsrWithCtcDecoding):
         return logprobs, new_state
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         waveforms = np.pad(
             waveforms, ((0, 0), (self._chunk_size, self._chunk_size + (-waveforms.shape[1]) % self._chunk_size))

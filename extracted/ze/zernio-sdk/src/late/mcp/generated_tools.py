@@ -20648,7 +20648,7 @@ def register_generated_tools(mcp, _get_client):
             account_id: The ID of the LinkedIn personal account (required)
             aggregation: TOTAL (default, lifetime totals) or DAILY (time series). MEMBERS_REACHED not available with DAILY.
             from_date: Start date (YYYY-MM-DD). If omitted, returns lifetime analytics.
-            to_date: End date (YYYY-MM-DD, exclusive). Defaults to today if omitted.
+            to_date: End date (YYYY-MM-DD, inclusive). Defaults to today if omitted.
             start_date: Alias of fromDate, kept for existing callers
             end_date: Alias of toDate, kept for existing callers
             metrics: Comma-separated metrics: IMPRESSION, MEMBERS_REACHED, REACTION, COMMENT, RESHARE, POST_SAVE, POST_SEND. Omit for all."""
@@ -51408,7 +51408,7 @@ def register_generated_tools(mcp, _get_client):
             cursor: With groupBy=keyword or a Search Console account: pagination.nextCursor of the previous page, sent with the same query.
             limit: Search Console accounts only: rows per page. Defaults to 1,000.
             include: With platformPostId on YouTube: retentionCurve adds the audience retention curve.
-            from_date: First day, inclusive (YYYY-MM-DD, UTC). Defaults to 30 days before toDate. The window is at most 541 days.
+            from_date: First day, inclusive (YYYY-MM-DD, UTC). Defaults to 30 days before toDate. The window is at most 551 days.
             to_date: Last day, inclusive (YYYY-MM-DD, UTC). Defaults to today."""
         client = _get_client()
         try:

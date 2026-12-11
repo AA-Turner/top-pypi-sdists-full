@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,9 +19,9 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.protobuf import wrappers_pb2  # type: ignore
-from google.type import dayofweek_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.protobuf.wrappers_pb2 as wrappers_pb2  # type: ignore
+import google.type.dayofweek_pb2 as dayofweek_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -60,7 +60,7 @@ class Federation(proto.Message):
         name (str):
             Immutable. The relative resource name of the federation, of
             the form:
-            projects/{project_number}/locations/{location_id}/federations/{federation_id}`.
+            projects/{project_number}/locations/{location_id}/federations/{federation_id}\`.
         create_time (google.protobuf.timestamp_pb2.Timestamp):
             Output only. The time when the metastore
             federation was created.
@@ -186,13 +186,13 @@ class BackendMetastore(proto.Message):
             federated. The formats of the relative resource names for
             the currently supported metastores are listed below:
 
-            -  BigQuery
+            - BigQuery
 
-               -  ``projects/{project_id}``
+              - ``projects/{project_id}``
 
-            -  Dataproc Metastore
+            - Dataproc Metastore
 
-               -  ``projects/{project_id}/locations/{location}/services/{service_id}``
+              - ``projects/{project_id}/locations/{location}/services/{service_id}``
         metastore_type (google.events.cloud.metastore_v1.types.BackendMetastore.MetastoreType):
             The type of the backend metastore.
     """

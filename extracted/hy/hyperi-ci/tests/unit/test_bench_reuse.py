@@ -1,0 +1,749 @@
+# Project:   HyperI CI
+# File:      tests/unit/test_bench_reuse.py
+# Purpose:   table --reuse over a bundle built from a real git repo
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+"""A built bundle compares by arm, and the standard's failures exit 1."""
+
+import csv
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hyperi_ci.cli import app
+from hyperi_ci.languages.rust import bench_bundle as bb
+from hyperi_ci.languages.rust import bench_reuse as br
+from hyperi_ci.languages.rust import bench_tsv as bt
+from hyperi_ci.languages.rust.bench_config import BenchConfigError
+from tests.git_helpers import git, init_repo
+
+_ROW = {
+    "kind": "instructions",
+    "tool": "perf",
+    "build_class": "release",
+    "n": 10,
+    "b": 1,
+    "unit": "record",
+    "path_label": "p",
+    "metric": "instructions",
+}
+
+# The build copies rows.py into BENCH_OUT. It prints one BENCH_ROW per arm in arms.json.
+_RUNNER = "import json, pathlib; [print('BENCH_ROW ' + json.dumps(r)) for r in json.loads(pathlib.Path('arms.json').read_text())]"
+_BUILD = (
+    "import os, pathlib, shutil; out = pathlib.Path(os.environ['BENCH_OUT']); "
+    "shutil.copy('arms.json', out); (out / 'rows.py').write_text("
+    + json.dumps(_RUNNER)
+    + ")"
+)
+_CONFIG = (
+    "bench:\n  version: 1\n  sources:\n    - kind: command\n      name: rows\n"
+    f"      build: [{json.dumps(sys.executable)}, -c, {json.dumps(_BUILD)}]\n"
+    f"      run: [{json.dumps(sys.executable)}, rows.py]\n"
+)
+
+
+def _commit(
+    repo: Path,
+    values: dict[str, float],
+    required: list[str] | None,
+    prints: dict[str, str | None] | None = None,
+    extra: dict[str, dict] | None = None,
+    dropped: dict[str, str] | None = None,
+    inventory: list[str] | None = None,
+) -> str:
+    prints = prints or {}
+    arms: list[dict] = [{**_INVENTORY, "id": arm} for arm in inventory or []]
+    for arm, value in values.items():
+        row = {**_ROW, "id": arm, "value": value, "record": "result"}
+        row.update((extra or {}).get(arm, {}))
+        fingerprint = prints.get(arm, f"fp-{arm}")
+        if fingerprint is not None:
+            row["fingerprint"] = fingerprint
+        arms.append(row)
+    (repo / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
+    (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
+    if required is not None:
+        (repo / "docs").mkdir(exist_ok=True)
+        lines = ["id\tunit\trequired\tdropped_reason"]
+        lines += [f"{arm}\trecord\ttrue\t" for arm in required]
+        lines += [f"{arm}\trecord\ttrue\t{why}" for arm, why in (dropped or {}).items()]
+        (repo / "docs" / "performance.tsv").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chore: arms")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def _table(text: str) -> dict[str, dict[str, str]]:
+    return {row["id"]: row for row in csv.DictReader(io.StringIO(text), delimiter="\t")}
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return init_repo(tmp_path / "repo")
+
+
+def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
+    before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
+    after = _commit(
+        repo, {"W1/a": 110.0, "W2/b": 200.0, "W3/new": 5.0}, ["W1/a", "W2/b"]
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=2)
+    assert rc == 0
+    rows = _table(text)
+    assert rows["W1/a"]["status"] == "ok"
+    assert (
+        rows["W1/a"]["before"],
+        rows["W1/a"]["after"],
+        rows["W1/a"]["delta_pct"],
+    ) == ("100.0", "110.0", "10.000")
+    assert (rows["W1/a"]["noise_floor"], rows["W1/a"]["gate"]) == (
+        "0.000",
+        "gated (no build floor)",
+    )
+    assert rows["W1/a"]["pairs"] == "10.000,10.000,10.000,10.000"
+    assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
+    assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
+    assert rows["W1/a"]["before_revision"] == before[:12]
+
+
+@pytest.mark.parametrize(
+    ("drops", "rc", "status"),
+    [
+        pytest.param(None, 1, "missing on after", id="unapproved"),
+        pytest.param(
+            {"W2/b": "merged into W1/a"},
+            0,
+            "dropped (approved: merged into W1/a)",
+            id="approved",
+        ),
+    ],
+)
+def test_a_dropped_arm_fails_unless_the_owner_approved_it(
+    repo: Path, tmp_path: Path, drops: dict[str, str] | None, rc: int, status: str
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
+    after = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1, drops=drops)
+    assert got_rc == rc
+    assert _table(text)["W2/b"]["status"] == status
+    if drops:
+        written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+        assert written["W2/b"]["dropped_reason"] == "merged into W1/a"
+
+
+@pytest.mark.parametrize(
+    "item",
+    ["W2/b", "W2/b=", "=merged", "W2/b=  "],
+    ids=["no-sep", "no-reason", "no-id", "blank"],
+)
+def test_the_drop_flag_needs_an_id_and_a_reason(tmp_path: Path, item: str) -> None:
+    result = CliRunner().invoke(
+        app, ["bench", "table", "--reuse", str(tmp_path), "--drop", item]
+    )
+    assert result.exit_code == 2
+    assert "--drop needs ID=REASON" in result.output
+
+
+@pytest.mark.parametrize(
+    "drops",
+    [
+        pytest.param({"W9/typo": "gone"}, id="not-required"),
+        pytest.param({"W1/a": " "}, id="no-reason"),
+    ],
+)
+def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
+    repo: Path, tmp_path: Path, drops: dict[str, str]
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, drops=drops) == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("inventory", "values", "rc", "statuses"),
+    [
+        pytest.param(
+            ["W1/a", "W2/b"],
+            {"W1/a": 90.0, "W2/b": 20.0},
+            0,
+            {"W1/a": "ok (first baseline)", "W2/b": "ok (first baseline)"},
+            id="agrees",
+        ),
+        pytest.param(
+            ["W1/a", "W2/gone"],
+            {"W1/a": 90.0, "W3/stray": 1.0},
+            1,
+            {
+                "W1/a": "ok (first baseline)",
+                "W2/gone": "in the static inventory, never observed",
+                "W3/stray": "observed, not in the static inventory",
+            },
+            id="disagrees",
+        ),
+        pytest.param([], {"W1/a": 90.0}, 1, {}, id="empty-inventory"),
+    ],
+)
+def test_a_first_baseline_requires_the_static_inventory(
+    repo: Path,
+    tmp_path: Path,
+    inventory: list[str],
+    values: dict[str, float],
+    rc: int,
+    statuses: dict[str, str],
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, None)
+    after = _commit(repo, values, None, inventory=inventory)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1, first_baseline=True)
+    assert got_rc == rc
+    rows = _table(text)
+    assert {i: r["status"] for i, r in rows.items()} == statuses
+    if rc == 0:
+        assert rows["W1/a"]["delta_pct"] == ""
+        written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+        assert {i: r["required"] for i, r in written.items()} == {
+            "W1/a": "true",
+            "W2/b": "true",
+        }
+
+
+def test_a_first_baseline_refuses_a_revision_with_a_baseline(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "noise", "median", "split", "verdict"),
+    [
+        pytest.param(
+            [100.0] * 6,
+            [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
+            1.5,
+            3.5,
+            False,
+            "inconclusive",
+            id="median-of-six-is-the-middle-two-mean",
+        ),
+        pytest.param(
+            [100.0] * 6,
+            [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
+            1.0,
+            3.5,
+            False,
+            "inconclusive",
+            id="halves-apart-by-exactly-the-floor",
+        ),
+        pytest.param(
+            [100.0, 104.0, 100.0, 104.0, 100.0, 104.0],
+            [102.0] * 6,
+            0.5,
+            0.038,
+            True,
+            br.SPLIT,
+            id="steady-drift-is-split",
+        ),
+        pytest.param(
+            [103.0, 100.0, 103.0, 100.0, 103.0, 100.0],
+            [100.0] * 6,
+            0.5,
+            -1.456,
+            True,
+            br.SPLIT,
+            id="interference-on-a1-is-split-never-a-win",
+        ),
+    ],
+)
+def test_abba_deltas(
+    before: list[float],
+    after: list[float],
+    noise: float,
+    median: float,
+    split: bool,
+    verdict: str,
+) -> None:
+    deltas = br.abba_deltas(before, after, noise=noise)
+    assert (round(deltas.median, 3), deltas.split) == (median, split)
+    assert len(deltas.pairs) == 6
+    columns = br._delta_columns({"before": before, "after": after}, None, noise, 0.1)
+    assert columns["verdict"] == verdict
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "match"),
+    [
+        pytest.param([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], "3 before", id="odd"),
+        pytest.param([1.0, 2.0], [1.0, 2.0, 3.0, 4.0], "2 before", id="uneven"),
+        pytest.param([0.0, 2.0], [1.0, 2.0], "zero", id="zero-before"),
+    ],
+)
+def test_abba_deltas_rejects_unpaired_reads(
+    before: list[float], after: list[float], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        br.abba_deltas(before, after, noise=0.0)
+
+
+@pytest.mark.parametrize(
+    ("before_print", "after_print", "allow", "rc", "status"),
+    [
+        pytest.param("7", "7", False, 0, "ok", id="same"),
+        pytest.param(
+            "7", "8", False, 1, "fingerprint differs (before 7, after 8)", id="differ"
+        ),
+        pytest.param(
+            "7",
+            "8",
+            True,
+            1,
+            "fingerprint differs (before 7, after 8)",
+            id="differ-allowed",
+        ),
+        pytest.param("7", None, False, 1, "no fingerprint on after", id="missing"),
+        pytest.param(
+            None,
+            None,
+            True,
+            0,
+            "ok (no fingerprint on before and after)",
+            id="missing-allowed",
+        ),
+    ],
+)
+def test_both_sides_must_read_the_same_input(
+    repo: Path,
+    tmp_path: Path,
+    before_print: str | None,
+    after_print: str | None,
+    allow: bool,
+    rc: int,
+    status: str,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], {"W1/a": before_print})
+    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"], {"W1/a": after_print})
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1, allow_no_fingerprint=allow)
+    assert got_rc == rc
+    assert _table(text)["W1/a"]["status"] == status
+
+
+def test_fingerprint_changing_between_repeats_fails() -> None:
+    status, failed, _ = br.fingerprint_check(
+        {"before": {"1", "2"}, "after": {"1"}}, allow_missing=True
+    )
+    assert (status, failed) == ("fingerprint changes between repeats on before", True)
+
+
+_INVENTORY = {
+    "record": "inventory",
+    "id": "b",
+    "kind": "instructions",
+    "tool": "perf",
+    "build_class": "bench",
+    "n": 4,
+    "b": 1,
+    "unit": "record",
+    "workload": "W",
+    "fingerprint": 1,
+}
+
+
+def test_fingerprints_read_observed_and_result_rows_only() -> None:
+    output = "\n".join(
+        [
+            'BENCH_ROW {"id": "a", "record": "observed", "fingerprint": 18446744073709551615}',
+            "BENCH_ROW " + json.dumps(_INVENTORY),
+            "BENCH_ROW " + json.dumps({**_ROW, "id": "c", "value": 1}),
+            'noise {"id": "d", "fingerprint": 2}',
+        ]
+    )
+    assert br.fingerprints(output) == {"a": "18446744073709551615"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param('{"id": "a", "record": "observed"}', id="observed-no-fingerprint"),
+        pytest.param(
+            '{"id": "b", "record": "inventory", "n": 1}', id="inventory-short"
+        ),
+        pytest.param('{"id": "c", "record": "result"}', id="result-no-metric"),
+        pytest.param('{"id": "d", "record": "teardown"}', id="unknown-record"),
+        pytest.param("[1, 2]", id="not-an-object"),
+        pytest.param(
+            json.dumps({**_INVENTORY, "sink_arm": ""}), id="inventory-empty-sink-arm"
+        ),
+        pytest.param(
+            json.dumps({**_ROW, "id": "e", "value": 1, "sink_arm": 7}),
+            id="result-sink-arm-not-text",
+        ),
+    ],
+)
+def test_a_malformed_record_fails(line: str) -> None:
+    with pytest.raises(BenchConfigError):
+        br.fingerprints("BENCH_ROW " + line)
+
+
+_SINK = {"W1/a": {"sink_arm": "W1/sink"}}
+
+
+@pytest.mark.parametrize(
+    ("metric", "judged", "gross"),
+    [
+        pytest.param(
+            "instructions",
+            ("100.0", "40.0", "-60.000"),
+            ("300.0", "250.0", "-16.667"),
+            id="instructions-less-the-sink",
+        ),
+        pytest.param(
+            "task-clock",
+            ("300.0", "250.0", "-16.667"),
+            ("", "", ""),
+            id="cpu-time-judged-whole",
+        ),
+    ],
+)
+def test_a_sink_arm_is_taken_off_instruction_rows_only(
+    repo: Path,
+    tmp_path: Path,
+    metric: str,
+    judged: tuple[str, str, str],
+    gross: tuple[str, str, str],
+) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink", "metric": metric}}
+    before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    after = _commit(repo, {"W1/a": 250.0, "W1/sink": 210.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["before"], row["after"], row["delta_pct"]) == judged
+    assert (row["gross_before"], row["gross_after"], row["gross_delta_pct"]) == gross
+    assert row["net_floor"] == ("0.000" if metric == "instructions" else "")
+    assert (row["sink_arm"], row["sink_before"], row["sink_after"]) == (
+        "W1/sink",
+        "200.0",
+        "210.0",
+    )
+    assert _table(text)["W1/sink"]["sink_arm"] == ""
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["median"] == "250.0"
+
+
+@pytest.mark.parametrize(
+    ("before_values", "after_extra", "status"),
+    [
+        pytest.param(
+            {"W1/a": 300.0},
+            {},
+            "sink arm W1/sink has 0 of 2 reads on before",
+            id="absent",
+        ),
+        pytest.param(
+            {"W1/a": 300.0, "W1/sink": 300.0},
+            {},
+            "before reads at or below sink arm W1/sink",
+            id="at-the-sink",
+        ),
+        pytest.param(
+            {"W1/a": 300.0, "W1/sink": 200.0},
+            {"W1/sink": {"control": True}},
+            "sink arm W1/sink is the workload's control",
+            id="sink-is-the-control",
+        ),
+    ],
+)
+def test_a_sink_arm_that_cannot_be_taken_off_fails(
+    repo: Path,
+    tmp_path: Path,
+    before_values: dict[str, float],
+    after_extra: dict[str, dict],
+    status: str,
+) -> None:
+    before = _commit(repo, before_values, ["W1/a"], extra=_SINK)
+    after = _commit(
+        repo,
+        {"W1/a": 250.0, "W1/sink": 200.0},
+        ["W1/a"],
+        extra={**_SINK, **after_extra},
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 1
+    assert _table(text)["W1/a"]["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("noise", "build", "expected"),
+    [
+        pytest.param(0.5, 0.5, "gated", id="both-under"),
+        pytest.param(1.0, 1.0, "gated", id="at-the-limit"),
+        pytest.param(1.5, 0.2, "ungated (noise floor 1.500% over 1%)", id="noise-over"),
+        pytest.param(0.2, 1.2, "ungated (build floor 1.200% over 1%)", id="build-over"),
+        pytest.param(
+            1.5,
+            1.2,
+            "ungated (noise floor 1.500% and build floor 1.200% over 1%)",
+            id="both-over",
+        ),
+        pytest.param(0.5, None, "gated (no build floor)", id="no-build-floor"),
+        pytest.param(
+            1.5, None, "ungated (noise floor 1.500% over 1%)", id="no-build-noisy"
+        ),
+        pytest.param(None, 0.5, "ungated (no noise floor)", id="no-noise-floor"),
+    ],
+)
+def test_an_arm_is_ungated_by_either_floor(
+    noise: float | None, build: float | None, expected: str
+) -> None:
+    assert br.gate(noise, build) == expected
+
+
+_COUNTS = (200.0, 100.0, 100.0)
+
+
+@pytest.mark.parametrize(
+    ("arm_floors", "sink_floors", "counts", "expected"),
+    [
+        pytest.param((0.5, None), (0.5, None), _COUNTS, 1.5, id="worked-example"),
+        pytest.param((0.2, 0.5), (0.5, 0.1), _COUNTS, 1.5, id="each-larger-floor"),
+        pytest.param((0.0, 0.0), (0.0, 0.0), _COUNTS, 0.0, id="still"),
+        pytest.param(
+            (0.5, 0.1), (0.0, 0.0), (1000.0, 990.0, 10.0), 50.0, id="small-net"
+        ),
+        pytest.param((None, None), (0.5, 0.5), _COUNTS, None, id="no-arm-floor"),
+        pytest.param((0.5, 0.5), (None, None), _COUNTS, None, id="no-sink-floor"),
+    ],
+)
+def test_a_net_row_takes_each_arms_larger_floor(
+    arm_floors: tuple[float | None, float | None],
+    sink_floors: tuple[float | None, float | None],
+    counts: tuple[float, float, float],
+    expected: float | None,
+) -> None:
+    assert br.net_floor(arm_floors, sink_floors, *counts) == expected
+
+
+@pytest.mark.parametrize(
+    ("noise", "build", "net", "expected"),
+    [
+        pytest.param(2.0, 2.0, 0.8, "gated", id="net-under-arm-over"),
+        pytest.param(
+            0.1, 0.1, 1.5, "ungated (net floor 1.500% over 1%)", id="net-over"
+        ),
+        pytest.param(0.1, None, 0.8, "gated (no build floor)", id="net-no-build"),
+    ],
+)
+def test_a_net_row_is_gated_on_its_net_floor(
+    noise: float, build: float | None, net: float, expected: str
+) -> None:
+    assert br.gate(noise, build, net) == expected
+
+
+def test_build_floor_overlay_free_bundle_writes_the_baseline(
+    repo: Path, tmp_path: Path
+) -> None:
+    before = _commit(
+        repo,
+        {"W1/a": 100.0, "W1/ctl": 50.0},
+        ["W1/a", "W1/ctl"],
+        dropped={"W0/old": "merged into W1/a"},
+    )
+    after = _commit(
+        repo,
+        {"W1/a": 90.0, "W1/ctl": 50.0, "W2/new": 7.0},
+        ["W1/a"],
+        extra={"W1/a": {"workload": "W1", "digest": "d1", "allocator": "mimalloc"}},
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert all((out / side / bb.MANIFEST).is_file() for side in bb.FLOOR_SIDES)
+    rc, text = br.reuse(out, repeats=2, host_class="x86_64 hybrid")
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["delta_min"], row["delta_max"]) == (
+        "0.000",
+        "-10.000",
+        "-10.000",
+    )
+    assert (row["verdict"], row["gate"]) == ("win", "gated")
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert list(next(iter(written.values()))) == list(bt.COLUMNS)
+    assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
+    baseline = written["W1/a"]
+    assert (baseline["median"], baseline["workload"], baseline["allocator"]) == (
+        "90.0",
+        "W1",
+        "mimalloc",
+    )
+    assert (baseline["required"], baseline["revision"]) == ("true", after[:12])
+    assert baseline["host_class"] == "x86_64 hybrid"
+    assert written["W2/new"]["required"] == "false"
+    assert written["W0/old"]["dropped_reason"] == "merged into W1/a"
+
+
+def test_without_floor_rebuilds_a_win_stays_unproven(
+    repo: Path, tmp_path: Path
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert bb.build_only(repo, before, after, out) == 0
+    assert not any((out / side).exists() for side in bb.FLOOR_SIDES)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["verdict"]) == (
+        "",
+        "pass, win unproven (no build floor)",
+    )
+
+
+def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
+    repo: Path, tmp_path: Path
+) -> None:
+    control = {"W1/ctl": {"control": True}}
+    before = _commit(
+        repo, {"W1/a": 100.0, "W1/ctl": 50.0}, ["W1/a", "W1/ctl"], extra=control
+    )
+    after = _commit(
+        repo, {"W1/a": 100.0, "W1/ctl": 60.0}, ["W1/a", "W1/ctl"], extra=control
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["verdict"] == "inconclusive (control W1/ctl drifted)"
+
+
+@pytest.mark.parametrize(
+    ("pairs", "noise", "build", "expected"),
+    [
+        pytest.param([1.0, 1.9], 0.1, 0.1, "pass", id="under-2"),
+        pytest.param([2.0, 4.0], 0.1, 0.1, "owner's call", id="2-to-5"),
+        pytest.param([5.1, 9.0], 0.1, 0.1, "rework", id="over-5"),
+        pytest.param([1.0, 6.0], 0.1, 0.1, "inconclusive", id="crosses-thresholds"),
+        pytest.param([-3.0, -2.0], 0.5, 1.0, "win", id="clears-both-floors"),
+        pytest.param([-3.0, -0.8], 0.5, 1.0, "pass", id="inside-build-floor"),
+        pytest.param([-3.0, 0.5], 0.1, 0.1, "pass", id="crosses-zero"),
+    ],
+)
+def test_verdict(pairs: list[float], noise: float, build: float, expected: str) -> None:
+    assert br.verdict(pairs, noise, build) == expected
+
+
+@pytest.mark.parametrize(
+    ("required", "tamper"),
+    [
+        pytest.param(None, False, id="no-baseline-tsv"),
+        pytest.param([], False, id="nothing-required"),
+        pytest.param(["W1/a"], True, id="tampered-bundle"),
+    ],
+)
+def test_a_bundle_that_cannot_compare_fails(
+    repo: Path, tmp_path: Path, required: list[str] | None, tamper: bool
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, required)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    if tamper:
+        (out / "after" / "cmd" / "rows" / "rows.py").write_text(
+            "print()", encoding="utf-8"
+        )
+    assert br.reuse(out, repeats=1) == (1, "")
+
+
+def test_gungraun_counts_sum_instruction_events_over_n() -> None:
+    summary = {
+        "module_path": "instr::loader",
+        "id": "parse",
+        "profiles": [
+            {
+                "tool": "Perf",
+                "data": {
+                    "parts": [
+                        {
+                            "metrics": {
+                                "cpu_core/instructions/u": {
+                                    "values": {"new": {"value": 9000, "unit": ""}}
+                                },
+                                "task-clock:u": {
+                                    "values": {"new": {"value": 5, "unit": "ms"}}
+                                },
+                            }
+                        }
+                    ]
+                },
+            },
+            {
+                "tool": "Callgrind",
+                "data": {
+                    "parts": [{"metrics": {"Ir": {"values": {"new": {"value": 1}}}}}]
+                },
+            },
+        ],
+    }
+    output = "Running bench\n" + json.dumps(summary) + "\n"
+    assert br.gungraun_counts(output, {"instr::loader::parse": 9}) == {
+        "instr::loader::parse": 1000.0
+    }
+
+
+@pytest.mark.parametrize(
+    ("summary", "key"),
+    [
+        pytest.param({"module_path": "instr::g", "id": "w"}, "instr::g::w", id="both"),
+        pytest.param(
+            {"module_path": "instr::g::f", "id": None}, "instr::g::f", id="no-id"
+        ),
+        pytest.param({"module_path": "instr::g::f"}, "instr::g::f", id="id-absent"),
+        pytest.param({"id": "w"}, "w", id="no-module-path"),
+    ],
+)
+def test_bench_key_joins_module_path_and_id(summary: dict, key: str) -> None:
+    assert br.bench_key(summary) == key
+
+
+def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None:
+    path = tmp_path / br.INVENTORY
+    bare = {k: v for k, v in _INVENTORY.items() if k != "record"}
+    path.write_text(
+        json.dumps(bare) + "\n\nBENCH_ROW " + json.dumps({**bare, "id": "c"}) + "\n",
+        encoding="utf-8",
+    )
+    got = [data for _, data in br.records(br.inventory_lines(path))]
+    assert [(d["id"], d["record"]) for d in got] == [
+        ("b", "inventory"),
+        ("c", "inventory"),
+    ]
+
+
+def test_an_inventory_line_that_is_not_json_fails(tmp_path: Path) -> None:
+    path = tmp_path / br.INVENTORY
+    path.write_text("not json\n", encoding="utf-8")
+    with pytest.raises(BenchConfigError, match="not JSON"):
+        br.inventory_lines(path)

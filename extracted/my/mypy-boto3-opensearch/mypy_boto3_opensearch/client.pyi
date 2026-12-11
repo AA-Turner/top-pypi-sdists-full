@@ -20,13 +20,17 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, overload
 
 from botocore.client import BaseClient, ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .paginator import ListApplicationsPaginator
+from .paginator import (
+    ListApplicationsPaginator,
+    ListIngestionJobsPaginator,
+    ListIngestionStreamsPaginator,
+)
 from .type_defs import (
     AcceptInboundConnectionRequestTypeDef,
     AcceptInboundConnectionResponseTypeDef,
@@ -47,6 +51,8 @@ from .type_defs import (
     AuthorizeVpcEndpointAccessResponseTypeDef,
     CancelDomainConfigChangeRequestTypeDef,
     CancelDomainConfigChangeResponseTypeDef,
+    CancelIngestionJobRequestTypeDef,
+    CancelIngestionJobResponseTypeDef,
     CancelServiceSoftwareUpdateRequestTypeDef,
     CancelServiceSoftwareUpdateResponseTypeDef,
     CompareDomainConfigurationRequestTypeDef,
@@ -57,6 +63,10 @@ from .type_defs import (
     CreateDomainResponseTypeDef,
     CreateIndexRequestTypeDef,
     CreateIndexResponseTypeDef,
+    CreateIngestionJobRequestTypeDef,
+    CreateIngestionJobResponseTypeDef,
+    CreateIngestionStreamRequestTypeDef,
+    CreateIngestionStreamResponseTypeDef,
     CreateOutboundConnectionRequestTypeDef,
     CreateOutboundConnectionResponseTypeDef,
     CreatePackageRequestTypeDef,
@@ -73,6 +83,8 @@ from .type_defs import (
     DeleteInboundConnectionResponseTypeDef,
     DeleteIndexRequestTypeDef,
     DeleteIndexResponseTypeDef,
+    DeleteIngestionStreamRequestTypeDef,
+    DeleteIngestionStreamResponseTypeDef,
     DeleteOutboundConnectionRequestTypeDef,
     DeleteOutboundConnectionResponseTypeDef,
     DeletePackageRequestTypeDef,
@@ -141,6 +153,10 @@ from .type_defs import (
     GetDomainMaintenanceStatusResponseTypeDef,
     GetIndexRequestTypeDef,
     GetIndexResponseTypeDef,
+    GetIngestionJobRequestTypeDef,
+    GetIngestionJobResponseTypeDef,
+    GetIngestionStreamRequestTypeDef,
+    GetIngestionStreamResponseTypeDef,
     GetMigrationRequestTypeDef,
     GetMigrationResponseTypeDef,
     GetPackageVersionHistoryRequestTypeDef,
@@ -165,6 +181,10 @@ from .type_defs import (
     ListDomainNamesResponseTypeDef,
     ListDomainsForPackageRequestTypeDef,
     ListDomainsForPackageResponseTypeDef,
+    ListIngestionJobsRequestTypeDef,
+    ListIngestionJobsResponseTypeDef,
+    ListIngestionStreamsRequestTypeDef,
+    ListIngestionStreamsResponseTypeDef,
     ListInsightsRequestTypeDef,
     ListInsightsResponseTypeDef,
     ListInstanceTypeDetailsRequestTypeDef,
@@ -394,6 +414,16 @@ class OpenSearchServiceClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#cancel_domain_config_change)
         """
 
+    def cancel_ingestion_job(
+        self, **kwargs: Unpack[CancelIngestionJobRequestTypeDef]
+    ) -> CancelIngestionJobResponseTypeDef:
+        """
+        Cancels an in-progress ingestion job.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/cancel_ingestion_job.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#cancel_ingestion_job)
+        """
+
     def cancel_service_software_update(
         self, **kwargs: Unpack[CancelServiceSoftwareUpdateRequestTypeDef]
     ) -> CancelServiceSoftwareUpdateResponseTypeDef:
@@ -444,6 +474,28 @@ class OpenSearchServiceClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_index.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#create_index)
+        """
+
+    def create_ingestion_job(
+        self, **kwargs: Unpack[CreateIngestionJobRequestTypeDef]
+    ) -> CreateIngestionJobResponseTypeDef:
+        """
+        Creates an ingestion job that performs a one-time bulk ingestion of data from
+        an Amazon S3 bucket into an index in an OpenSearch Service domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_ingestion_job.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#create_ingestion_job)
+        """
+
+    def create_ingestion_stream(
+        self, **kwargs: Unpack[CreateIngestionStreamRequestTypeDef]
+    ) -> CreateIngestionStreamResponseTypeDef:
+        """
+        Creates an ingestion stream that continuously ingests data from Amazon S3
+        buckets into an index in an OpenSearch Service domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_ingestion_stream.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#create_ingestion_stream)
         """
 
     def create_outbound_connection(
@@ -537,6 +589,16 @@ class OpenSearchServiceClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/delete_index.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#delete_index)
+        """
+
+    def delete_ingestion_stream(
+        self, **kwargs: Unpack[DeleteIngestionStreamRequestTypeDef]
+    ) -> DeleteIngestionStreamResponseTypeDef:
+        """
+        Deletes an ingestion stream.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/delete_ingestion_stream.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#delete_ingestion_stream)
         """
 
     def delete_outbound_connection(
@@ -897,6 +959,28 @@ class OpenSearchServiceClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#get_index)
         """
 
+    def get_ingestion_job(
+        self, **kwargs: Unpack[GetIngestionJobRequestTypeDef]
+    ) -> GetIngestionJobResponseTypeDef:
+        """
+        Returns information about an ingestion job, including its configuration,
+        status, and processing state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_ingestion_job.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#get_ingestion_job)
+        """
+
+    def get_ingestion_stream(
+        self, **kwargs: Unpack[GetIngestionStreamRequestTypeDef]
+    ) -> GetIngestionStreamResponseTypeDef:
+        """
+        Returns information about an ingestion stream, including its configuration,
+        status, and processing state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_ingestion_stream.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#get_ingestion_stream)
+        """
+
     def get_migration(
         self, **kwargs: Unpack[GetMigrationRequestTypeDef]
     ) -> GetMigrationResponseTypeDef:
@@ -1025,6 +1109,26 @@ class OpenSearchServiceClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_domains_for_package.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#list_domains_for_package)
+        """
+
+    def list_ingestion_jobs(
+        self, **kwargs: Unpack[ListIngestionJobsRequestTypeDef]
+    ) -> ListIngestionJobsResponseTypeDef:
+        """
+        Returns a list of ingestion jobs in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_ingestion_jobs.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#list_ingestion_jobs)
+        """
+
+    def list_ingestion_streams(
+        self, **kwargs: Unpack[ListIngestionStreamsRequestTypeDef]
+    ) -> ListIngestionStreamsResponseTypeDef:
+        """
+        Returns a list of ingestion streams in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_ingestion_streams.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#list_ingestion_streams)
         """
 
     def list_insights(
@@ -1373,9 +1477,32 @@ class OpenSearchServiceClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#upgrade_domain)
         """
 
+    @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_applications"]
     ) -> ListApplicationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_ingestion_jobs"]
+    ) -> ListIngestionJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_opensearch/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_ingestion_streams"]
+    ) -> ListIngestionStreamsPaginator:
         """
         Create a paginator for an operation.
 

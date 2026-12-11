@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,9 +19,9 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import struct_pb2  # type: ignore
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.type import latlng_pb2  # type: ignore
+import google.protobuf.struct_pb2 as struct_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.type.latlng_pb2 as latlng_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -184,12 +184,12 @@ class PartitionId(proto.Message):
 
     Partition dimensions:
 
-    -  May be ``""``.
-    -  Must be valid UTF-8 bytes.
-    -  Must have values that match regex ``[A-Za-z\d\.\-_]{1,100}`` If
-       the value of any dimension matches regex ``__.*__``, the
-       partition is reserved/read-only. A reserved/read-only partition
-       ID is forbidden in certain documented contexts.
+    - May be ``""``.
+    - Must be valid UTF-8 bytes.
+    - Must have values that match regex ``[A-Za-z\d\.\-_]{1,100}`` If
+      the value of any dimension matches regex ``__.*__``, the partition
+      is reserved/read-only. A reserved/read-only partition ID is
+      forbidden in certain documented contexts.
 
     Foreign partition IDs (in which the project ID does not match the
     context project ID ) are discouraged. Reads and writes of foreign

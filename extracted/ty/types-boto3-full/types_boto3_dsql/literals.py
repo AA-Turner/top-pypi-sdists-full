@@ -26,6 +26,7 @@ __all__ = (
     "AuroraDSQLServiceName",
     "ClusterActiveWaiterName",
     "ClusterNotExistsWaiterName",
+    "ClusterStatusReasonCodeType",
     "ClusterStatusType",
     "EncryptionStatusType",
     "EncryptionTypeType",
@@ -47,6 +48,18 @@ __all__ = (
 
 ClusterActiveWaiterName = Literal["cluster_active"]
 ClusterNotExistsWaiterName = Literal["cluster_not_exists"]
+ClusterStatusReasonCodeType = Literal[
+    "CLUSTER_CMK_INACCESSIBLE",
+    "INTERNAL_ERROR",
+    "REMOTE_CLUSTER_CMK_INACCESSIBLE",
+    "REMOTE_CLUSTER_SOURCE_CMK_INACCESSIBLE",
+    "REMOTE_CLUSTER_SOURCE_TIME_OUT_OF_RANGE",
+    "REMOTE_SOURCE_CLUSTER_ID_MISMATCH",
+    "REMOTE_SOURCE_PRESENCE_MISMATCH",
+    "REMOTE_SOURCE_TIME_MISMATCH",
+    "SOURCE_CMK_INACCESSIBLE",
+    "SOURCE_TIME_OUT_OF_RANGE",
+]
 ClusterStatusType = Literal[
     "ACTIVE",
     "CREATING",

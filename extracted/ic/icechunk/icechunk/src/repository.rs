@@ -12,7 +12,7 @@ use async_stream::try_stream;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     future::ready,
-    ops::RangeBounds as _,
+    ops::{Bound, RangeBounds as _},
     sync::Arc,
 };
 
@@ -1887,6 +1887,7 @@ impl Repository {
         {
             return;
         }
+        let preload_if = preload_config.preload_if().compile();
         crate::rt::spawn(async move {
             let mut loaded_manifests: HashSet<ManifestId> = HashSet::new();
             let mut loaded_refs: u32 = 0;
@@ -1915,8 +1916,7 @@ impl Repository {
                                             .flatten()
                                             && loaded_refs + manifest_info.num_chunk_refs
                                                 <= preload_config.max_total_refs()
-                                            && preload_config
-                                                .preload_if()
+                                            && preload_if
                                                 .matches(&node.path, &manifest_info)
                                         {
                                             let size_bytes = manifest_info.size_bytes;
@@ -1975,9 +1975,12 @@ async fn raise_if_cant_write(
 }
 
 struct AncestryIteratorV2 {
-    // we need to keep the Arc alive
-    _repo_info: Arc<RepoInfo>,
+    // SAFETY: field order matters. Struct fields are dropped in declaration
+    // order (top to bottom), and `it` borrows from the `RepoInfo` owned by
+    // `_repo_info`, so `it` must be declared (and therefore dropped) first.
     it: Box<dyn Iterator<Item = RepositoryResult<SnapshotInfo>> + Send>,
+    // keeps the RepoInfo alive while `it` borrows from it
+    _repo_info: Arc<RepoInfo>,
 }
 
 impl Iterator for AncestryIteratorV2 {
@@ -1993,42 +1996,73 @@ impl AncestryIteratorV2 {
     fn new(repo_info: Arc<RepoInfo>, snapshot_id: &SnapshotId) -> RepositoryResult<Self> {
         // SAFETY: we create a reference from the Arc's raw pointer to build an iterator
         // that borrows from repo_info. The Arc is moved into _repo_info, keeping the
-        // data alive for the lifetime of the iterator. The struct must not be reordered
-        // (drop order is declaration order, so _repo_info outlives it).
+        // data alive for the lifetime of the iterator. `it` is declared before
+        // `_repo_info` in the struct, so it is dropped first (fields drop in
+        // declaration order); do not reorder the fields.
         let it = unsafe {
             let repo_info_ref = &*Arc::as_ptr(&repo_info);
             Box::new(repo_info_ref.ancestry(snapshot_id).inject()?.map(|e| e.inject()))
         };
-        Ok(Self { _repo_info: repo_info, it })
+        Ok(Self { it, _repo_info: repo_info })
     }
 }
 
 impl ManifestPreloadCondition {
     pub fn matches(&self, path: &Path, info: &ManifestFileInfo) -> bool {
+        self.compile().matches(path, info)
+    }
+
+    pub fn compile(&self) -> PreloadMatcher {
         match self {
             ManifestPreloadCondition::Or(vec) => {
-                vec.iter().any(|c| c.matches(path, info))
+                PreloadMatcher::Or(vec.iter().map(Self::compile).collect())
             }
             ManifestPreloadCondition::And(vec) => {
-                vec.iter().all(|c| c.matches(path, info))
+                PreloadMatcher::And(vec.iter().map(Self::compile).collect())
             }
-            // TODO: precompile the regex
-            ManifestPreloadCondition::PathMatches { regex } => Regex::new(regex)
-                .map(|regex| regex.is_match(path.to_string().as_bytes()))
-                .unwrap_or(false),
-            // TODO: precompile the regex
-            ManifestPreloadCondition::NameMatches { regex } => Regex::new(regex)
-                .map(|regex| {
-                    path.name()
-                        .map(|name| regex.is_match(name.as_bytes()))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false),
+            ManifestPreloadCondition::PathMatches { regex } => {
+                PreloadMatcher::PathMatches(Regex::new(regex).ok())
+            }
+            ManifestPreloadCondition::NameMatches { regex } => {
+                PreloadMatcher::NameMatches(Regex::new(regex).ok())
+            }
             ManifestPreloadCondition::NumRefs { from, to } => {
+                PreloadMatcher::NumRefs(*from, *to)
+            }
+            ManifestPreloadCondition::True => PreloadMatcher::Constant(true),
+            ManifestPreloadCondition::False => PreloadMatcher::Constant(false),
+        }
+    }
+}
+
+/// Preload checks every manifest of up to `max_arrays_to_scan` arrays. A regex compile
+/// for each check blocks the runtime for about a second on a repo with split manifests.
+#[derive(Debug)]
+pub enum PreloadMatcher {
+    Or(Vec<PreloadMatcher>),
+    And(Vec<PreloadMatcher>),
+    PathMatches(Option<Regex>),
+    NameMatches(Option<Regex>),
+    NumRefs(Bound<u32>, Bound<u32>),
+    Constant(bool),
+}
+
+impl PreloadMatcher {
+    pub fn matches(&self, path: &Path, info: &ManifestFileInfo) -> bool {
+        match self {
+            PreloadMatcher::Or(vec) => vec.iter().any(|m| m.matches(path, info)),
+            PreloadMatcher::And(vec) => vec.iter().all(|m| m.matches(path, info)),
+            PreloadMatcher::PathMatches(regex) => regex
+                .as_ref()
+                .is_some_and(|regex| regex.is_match(path.to_string().as_bytes())),
+            PreloadMatcher::NameMatches(regex) => regex
+                .as_ref()
+                .zip(path.name())
+                .is_some_and(|(regex, name)| regex.is_match(name.as_bytes())),
+            PreloadMatcher::NumRefs(from, to) => {
                 (*from, *to).contains(&info.num_chunk_refs)
             }
-            ManifestPreloadCondition::True => true,
-            ManifestPreloadCondition::False => false,
+            PreloadMatcher::Constant(value) => *value,
         }
     }
 }
@@ -4744,5 +4778,79 @@ mod tests {
         let repo = Repository::open(storage).execute().await?;
         assert_eq!(repo.spec_version(), SpecVersionBin::V2);
         Ok(())
+    }
+
+    /// `AncestryIteratorV2::it` borrows from the `RepoInfo` behind
+    /// `_repo_info`, so the iterator must be dropped while that `RepoInfo` is
+    /// still alive. When the struct holds the last strong `Arc`, a wrong field
+    /// order frees the `RepoInfo` first and the iterator is dropped holding
+    /// dangling borrows.
+    #[test]
+    fn test_ancestry_iterator_v2_drops_iterator_before_repo_info() {
+        use std::sync::{
+            Weak,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        /// Stands in for the borrowing iterator: on drop, it records whether the
+        /// `RepoInfo` it would borrow from is still alive.
+        struct DropProbe {
+            repo_info: Weak<RepoInfo>,
+            repo_info_alive_at_drop: Arc<AtomicBool>,
+        }
+        impl Iterator for DropProbe {
+            type Item = RepositoryResult<SnapshotInfo>;
+            fn next(&mut self) -> Option<Self::Item> {
+                None
+            }
+        }
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.repo_info_alive_at_drop
+                    .store(self.repo_info.upgrade().is_some(), Ordering::SeqCst);
+            }
+        }
+
+        let snapshot = SnapshotInfo {
+            id: SnapshotId::random(),
+            parent_id: None,
+            flushed_at: Utc::now(),
+            message: "initial".to_string(),
+            metadata: Default::default(),
+            pruned_ancestor_tx_logs: vec![],
+        };
+        let snapshot_id = snapshot.id.clone();
+        let repo_info = Arc::new(RepoInfo::initial(
+            SpecVersionBin::current(),
+            snapshot,
+            100,
+            None::<&()>,
+            None,
+        ));
+
+        // The real constructor works and yields the initial snapshot.
+        let ancestry: Vec<_> =
+            AncestryIteratorV2::new(Arc::clone(&repo_info), &snapshot_id)
+                .unwrap()
+                .map(|s| s.unwrap().id)
+                .collect();
+        assert_eq!(ancestry, vec![snapshot_id.clone()]);
+
+        // Swap in the probe so the drop order is observable, and make the
+        // iterator hold the only strong reference to the RepoInfo.
+        let alive = Arc::new(AtomicBool::new(false));
+        let mut iter =
+            AncestryIteratorV2::new(Arc::clone(&repo_info), &snapshot_id).unwrap();
+        iter.it = Box::new(DropProbe {
+            repo_info: Arc::downgrade(&repo_info),
+            repo_info_alive_at_drop: Arc::clone(&alive),
+        });
+        drop(repo_info);
+
+        drop(iter);
+        assert!(
+            alive.load(Ordering::SeqCst),
+            "AncestryIteratorV2 freed its RepoInfo before dropping the iterator that borrows from it"
+        );
     }
 }

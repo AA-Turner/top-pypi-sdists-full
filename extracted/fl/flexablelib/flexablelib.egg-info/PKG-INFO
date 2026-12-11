@@ -1,26 +1,30 @@
 Metadata-Version: 2.4
 Name: flexablelib
-Version: 3.7.18
+Version: 3.7.19
 Summary: Fast, dependency-free terminal tables for Python: 54 border styles, ANSI colors, cell merges, decimal alignment, width fitting, and CSV/Markdown/HTML/Excel/LaTeX I/O.
 Home-page: https://github.com/Opus-Perpetuus/flexablelib
 Author: Benjamin Ramirez
 Author-email: chilerito12@gmail.com
 License: MIT
-Project-URL: Documentation, https://github.com/Opus-Perpetuus/flexablelib#readme
+Project-URL: Documentation, https://github.com/Opus-Perpetuus/flexablelib/wiki
 Project-URL: Source, https://github.com/Opus-Perpetuus/flexablelib
 Project-URL: Issues, https://github.com/Opus-Perpetuus/flexablelib/issues
+Project-URL: Discussions, https://github.com/Opus-Perpetuus/flexablelib/discussions
 Project-URL: Changelog, https://github.com/Opus-Perpetuus/flexablelib/blob/main/CHANGELOG.md
 Project-URL: Releases, https://github.com/Opus-Perpetuus/flexablelib/releases
-Keywords: table,tables,terminal,console,cli,ascii-table,pretty-print,prettytable,tabulate,tabular-data,ansi,ansi-colors,unicode,box-drawing,markdown,html,csv,excel,latex,formatting
+Keywords: table,tables,terminal,console,cli,ascii-table,pretty-print,prettytable,tabulate,tabular-data,ansi,ansi-colors,unicode,box-drawing,markdown,html,csv,excel,latex,formatting,text-table,console-table,cli-table,data-table,tui,terminal-ui,grid,layout,pandas,east-asian-width,wcwidth
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: System Administrators
 Classifier: Intended Audience :: Science/Research
+Classifier: Natural Language :: English
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: C
 Classifier: Topic :: Terminals
+Classifier: Topic :: Scientific/Engineering :: Visualization
+Classifier: Topic :: Software Development :: User Interfaces
 Classifier: Topic :: Text Processing
 Classifier: Topic :: Text Processing :: Markup
 Classifier: Topic :: Software Development :: Libraries
@@ -46,15 +50,15 @@ Requires-Dist: openpyxl>=3.0; extra == "excel"
 Provides-Extra: html
 Requires-Dist: lxml>=4.0; extra == "html"
 Provides-Extra: tui
-Requires-Dist: flexablelib-tui==3.7.18; extra == "tui"
+Requires-Dist: flexablelib-tui==3.7.19; extra == "tui"
 Provides-Extra: components
-Requires-Dist: flexablelib-components==3.7.18; extra == "components"
+Requires-Dist: flexablelib-components==3.7.19; extra == "components"
 Provides-Extra: speed
-Requires-Dist: flexablelib-speedups==3.7.18; extra == "speed"
+Requires-Dist: flexablelib-speedups==3.7.19; extra == "speed"
 Provides-Extra: images
 Requires-Dist: Pillow>=8; extra == "images"
-Requires-Dist: flexablelib-tui==3.7.18; extra == "images"
-Requires-Dist: flexablelib-components==3.7.18; extra == "images"
+Requires-Dist: flexablelib-tui==3.7.19; extra == "images"
+Requires-Dist: flexablelib-components==3.7.19; extra == "images"
 Provides-Extra: svg
 Requires-Dist: cairosvg>=2.5; extra == "svg"
 Provides-Extra: all
@@ -62,9 +66,9 @@ Requires-Dist: pandas>=1.0; extra == "all"
 Requires-Dist: openpyxl>=3.0; extra == "all"
 Requires-Dist: lxml>=4.0; extra == "all"
 Requires-Dist: Pillow>=8; extra == "all"
-Requires-Dist: flexablelib-tui==3.7.18; extra == "all"
-Requires-Dist: flexablelib-components==3.7.18; extra == "all"
-Requires-Dist: flexablelib-speedups==3.7.18; extra == "all"
+Requires-Dist: flexablelib-tui==3.7.19; extra == "all"
+Requires-Dist: flexablelib-components==3.7.19; extra == "all"
+Requires-Dist: flexablelib-speedups==3.7.19; extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -96,13 +100,24 @@ Dynamic: summary
   <a href="https://pypi.org/project/flexablelib/"><img alt="Development status" src="https://img.shields.io/pypi/status/flexablelib?style=flat-square&color=F59E0B"></a>
   <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/pypi/l/flexablelib?style=flat-square&color=64748B"></a>
   <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/flexablelib/py.typed"><img alt="Typed" src="https://img.shields.io/badge/typing-py.typed-64748B?style=flat-square"></a>
+  <a href="https://pypi.org/project/flexablelib/#files"><img alt="Wheels" src="https://img.shields.io/pypi/wheel/flexablelib?style=flat-square&color=64748B"></a>
+  <a href="https://pepy.tech/project/flexablelib"><img alt="Total downloads" src="https://img.shields.io/pepy/dt/flexablelib?style=flat-square&color=F59E0B&label=downloads%20total"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/wiki"><b>Documentation (wiki)</b></a> ·
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/discussions">Discussions</a> ·
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/docs/COMPARISON.md">Comparison</a> ·
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/Opus-Perpetuus/flexablelib/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>
 </p>
 
 ---
 
 **flexablelib** turns rows and columns into readable tables for terminals, logs,
 reports and docs. It has **no runtime dependencies**, ships **prebuilt wheels
-with an optional C speed-up**, and is covered by **4,500+ tests** on Python
+with an optional C speed-up**, and is covered by **5,400+ tests** on Python
 3.8 – 3.14 (Linux, Windows, macOS).
 
 Since 3.3.0 the same library builds **complete interactive terminal
@@ -312,7 +327,7 @@ not a claim that it is impossible there.
 | Text written on borders | ✓ | — | — | — |
 | Wrap / truncate / ellipsis overflow | ✓ | — | max width | ✓ |
 | Sorting, pagination | ✓ | — | ✓ | — |
-| Exports | CSV, MD, HTML, Excel, RST, AsciiDoc, LaTeX | HTML, LaTeX, MD, RST, org, jira, … | HTML, CSV, JSON, LaTeX | — (console) |
+| Exports | CSV, MD, HTML, Excel, RST, AsciiDoc, LaTeX | HTML, LaTeX, MD, RST, org, jira, … | HTML, CSV, JSON, LaTeX | console capture as HTML / SVG / text |
 | Readers | CSV, Markdown, HTML, dicts, pandas, Excel | — | CSV, DB cursor, HTML | — |
 | Nested tables | ✓ | — | — | ✓ (renderables) |
 
@@ -349,9 +364,13 @@ one place.
   without a deprecation period; new features arrive in minor/patch releases
   and every release is listed in the
   [CHANGELOG](https://github.com/Opus-Perpetuus/flexablelib/blob/main/CHANGELOG.md).
-- **Support.** Bugs and requests: [issues](https://github.com/Opus-Perpetuus/flexablelib/issues). Security reports:
-  [SECURITY.md](https://github.com/Opus-Perpetuus/flexablelib/blob/main/SECURITY.md). Contributions:
-  [CONTRIBUTING.md](https://github.com/Opus-Perpetuus/flexablelib/blob/main/CONTRIBUTING.md).
+- **Support.** Guides, recipes and the API reference: the [wiki](https://github.com/Opus-Perpetuus/flexablelib/wiki).
+  Questions: [Discussions](https://github.com/Opus-Perpetuus/flexablelib/discussions) and
+  [SUPPORT.md](https://github.com/Opus-Perpetuus/flexablelib/blob/main/SUPPORT.md). Bugs and requests:
+  [issues](https://github.com/Opus-Perpetuus/flexablelib/issues/new/choose) (forms for bugs, features and docs).
+  Security reports: [SECURITY.md](https://github.com/Opus-Perpetuus/flexablelib/blob/main/SECURITY.md).
+  Contributions: [CONTRIBUTING.md](https://github.com/Opus-Perpetuus/flexablelib/blob/main/CONTRIBUTING.md) and the
+  [Code of Conduct](https://github.com/Opus-Perpetuus/flexablelib/blob/main/CODE_OF_CONDUCT.md).
 
 ### Windows console encoding
 

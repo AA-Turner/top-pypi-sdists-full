@@ -1139,18 +1139,26 @@ class TrajectoryRun(BaseAction):
         rear axle's own track, which pure pursuit then steers the rear axle
         along, so that the origin keeps to the path -- steering the rear axle
         along the origin's path put the origin 0.1-0.17 m outside a junction's
-        8 m corner."""
+        8 m corner.  On a closed path *distance* may run past the lap (a
+        speed profile's is the distance driven across laps, the plan's
+        horizon runs past the seam): it is taken modulo the lap, as
+        :meth:`ResolvedTrajectory.at_distance` takes it; clamped, the rear
+        axle's heading froze at the lap's end (#3321)."""
         from carla_driver_interface.geometry import Pose  # noqa: PLC0415
 
         if self._rig_offset == 0.0:
             return Pose.from_xyz_yaw(
                 sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
             )
+        resolved = self._resolved
+        assert resolved is not None
         if self._rear_track is None:
-            resolved = self._resolved
-            assert resolved is not None
             self._rear_track = rear_axle_track(resolved, self._rig_offset)
         track: _SmoothPath = self._rear_track
+        if resolved.closed and track.length > 1e-9:
+            # The track runs over the resolved path's points, the closing
+            # one included, so track.length == resolved.length.
+            distance = distance % track.length
         return rear_axle_pose(track, self._rig_offset, distance, sample)
 
     def _plan(self, here: float) -> "_Plan":
@@ -1986,13 +1994,18 @@ def rear_axle_track(
     runs along while the origin keeps to *resolved*, for
     :func:`rear_axle_pose`: from behind its start on the path's first
     tangent, or on *start_heading_deg* (deg, CARLA's yaw), the heading the
-    vehicle really has there, where given."""
+    vehicle really has there, where given.  On a closed path, with no
+    *start_heading_deg*, from where the axle is at the end of a lap, so
+    that its track runs on across the seam (#3323); the track still runs
+    over *resolved*'s points, the closing one included, so its length is
+    *resolved*'s."""
     from ._path_crossing import _SmoothPath  # noqa: PLC0415
 
     return _SmoothPath(
         [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
         -rig_offset,
         start_heading_deg,
+        lap=resolved.closed and start_heading_deg is None,
     )
 
 

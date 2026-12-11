@@ -61,6 +61,7 @@ class StringType(Schema):
     type: str = 'string'  # pyright: ignore[reportIncompatibleVariableOverride]
     minLength: int | None = None
     maxLength: int | None = None
+    pattern: str | None = None
     format: str | None = None
 
     def dump(self, definitions: dict[str, Any]) -> dict[str, Any]:
@@ -68,6 +69,7 @@ class StringType(Schema):
         data = {
             'minLength': self.minLength,
             'maxLength': self.maxLength,
+            'pattern': self.pattern,
             'format': self.format,
             **data,
         }
@@ -109,6 +111,8 @@ class ObjectType(Schema):
     properties: dict[str, Schema] | None = None
     additionalProperties: bool | Schema | None = None
     required: list[str] | None = None
+    minProperties: int | None = None
+    maxProperties: int | None = None
 
     @property
     def ref(self) -> str:
@@ -120,6 +124,8 @@ class ObjectType(Schema):
             'properties': {k: v.dump(definitions) for k, v in self.properties.items()} if self.properties else None,
             'additionalProperties': self._resolve_additional_properties(definitions),
             'required': self.required,
+            'minProperties': self.minProperties,
+            'maxProperties': self.maxProperties,
             **data,
         }
         data = {k: v for k, v in data.items() if v is not None}

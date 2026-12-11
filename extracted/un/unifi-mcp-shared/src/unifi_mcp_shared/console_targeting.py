@@ -74,12 +74,40 @@ _targeted_tools: dict[str, Operation] = {}
 _registry: ConsoleRegistry | None = None
 
 # A single-console server's own console, when setup named it and recorded its
-# identity. Published for gateways only; it changes nothing about how the server runs.
+# identity. Published for gateways, and confirmed before every login by the server's
+# connection manager; otherwise the server runs as a single-console one.
 _lone_console: dict[str, str | None] | None = None
 
 
 class ConsoleTargetMissing(RuntimeError):
     """A console-routed object was used outside a targeted call while more than one console is configured."""
+
+
+_console_log_records_installed = False
+
+
+def _name_console_in_log_records() -> None:
+    """Prefix every log line written during a call on one of several consoles with that console's handle.
+
+    Core's connection managers and the vendor SDKs do not know which console
+    they serve; the running call does. A record factory reaches every logger,
+    whatever its handlers. Handles are lower-case letters, digits and hyphens,
+    so the prefix cannot disturb ``%`` formatting.
+    """
+    global _console_log_records_installed
+    if _console_log_records_installed:
+        return
+    _console_log_records_installed = True
+    build = logging.getLogRecordFactory()
+
+    def console_named_record(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = build(*args, **kwargs)
+        target = _current_target.get()
+        if target is not None and multi_console() and isinstance(record.msg, str):
+            record.msg = f"[console {target.console}] {record.msg}"
+        return record
+
+    logging.setLogRecordFactory(console_named_record)
 
 
 def set_console_registry(registry: ConsoleRegistry | None) -> None:
@@ -88,6 +116,8 @@ def set_console_registry(registry: ConsoleRegistry | None) -> None:
     if registry is not None and not isinstance(registry, ConsoleRegistry):
         raise TypeError("set_console_registry takes a ConsoleRegistry or None")
     _registry = registry
+    if multi_console():
+        _name_console_in_log_records()
 
 
 def set_lone_console(handle: str | None, identity: str | None = None, default_site: str | None = None) -> None:
@@ -313,7 +343,12 @@ def targeting_tool_decorator(
                     else:
                         entry.update({"success": True, "data": outcome})
                     entries.append(entry)
-                return {"success": True, "data": {"results": entries}}
+                # The same two counts the cloud worker reports for a fan-out.
+                succeeded = sum(1 for entry in entries if entry.get("success") is True)
+                return {
+                    "success": True,
+                    "data": {"results": entries, "consoles_total": len(entries), "consoles_succeeded": succeeded},
+                }
 
             _targeted_tools[tool_name] = operation
             targeted_call.__signature__ = _with_console_parameter(  # type: ignore[attr-defined]

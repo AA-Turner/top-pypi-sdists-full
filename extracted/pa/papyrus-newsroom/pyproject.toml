@@ -1,6 +1,6 @@
 [project]
 name = "papyrus-newsroom"
-version = "6.6.1"
+version = "6.12.0"
 description = "Papyrus newsroom Python tools and CLI."
 readme = "README.md"
 license = "MIT"

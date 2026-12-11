@@ -1,13 +1,10 @@
-from __future__ import absolute_import, print_function, division
-
-
 import math
-from decimal import localcontext
+from decimal import Decimal, localcontext
+from fractions import Fraction
 
-
-from petl.compat import Decimal, integer_types, numeric_types
-from petl.util.base import Table, asindices
+from petl.compat import integer_types, numeric_types
 from petl.errors import FieldSelectionError
+from petl.util.base import Table, asindices
 
 
 def standardize(table, fields, newfields=None, ddof=0):
@@ -36,6 +33,7 @@ def standardize(table, fields, newfields=None, ddof=0):
     standard deviation. The default, 0, uses the population standard
     deviation; use 1 for the sample standard deviation.
 
+    Finite ``int``, ``float``, ``Decimal`` and ``Fraction`` values are supported.
     Non-numeric and non-finite values, including ``None``, booleans, NaN and
     infinities, are passed through unchanged. Constant fields are standardized
     to 0.0.
@@ -148,6 +146,8 @@ def _as_decimal(value):
         return value
     if isinstance(value, integer_types):
         return Decimal(value)
+    if isinstance(value, Fraction):
+        return Decimal(value.numerator) / Decimal(value.denominator)
     return Decimal(repr(value))
 
 

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bedrock-agentcore-starter-toolkit"
-version = "0.3.14"
-description = "A starter toolkit for using Bedrock AgentCore"
+version = "0.3.15"
+description = "DEPRECATED: Bedrock AgentCore Starter Toolkit. Use the AgentCore CLI (@aws/agentcore) for new projects."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}

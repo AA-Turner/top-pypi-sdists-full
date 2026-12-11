@@ -1,22 +1,29 @@
+from collections.abc import Iterator
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+import temporalio.workflow
 from opentelemetry import baggage, context, trace
 from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+from opentelemetry.trace import NonRecordingSpan, SpanContext, StatusCode, TraceFlags
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel
 from structlog.testing import capture_logs
+from temporalio.client import Interceptor
 from temporalio.converter import PayloadConverter
+from temporalio.worker import Replayer, Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
-from mistralai.workflows import get_workflow_definition, workflow
+from mistralai.workflows import get_workflow_definition, prepare_workflows, workflow
 from mistralai.workflows.core.activity import activity
+from mistralai.workflows.core.sandbox import get_sandbox_restrictions
 from mistralai.workflows.core.tracing._temporal_tracing_interceptor import (
     UNSERIALIZABLE_TRACE_DATA,
     MistralTemporalTracingInterceptor,
@@ -35,6 +42,7 @@ from mistralai.workflows.core.tracing._temporal_tracing_interceptor import (
 from mistralai.workflows.core.tracing.utils import GEN_AI_WORKFLOW_NAME_ATTRIBUTE, USER_TRACEPARENT_HEADER
 from mistralai.workflows.models import EventAttributes, SearchAttributes
 
+from .fixtures import GreetingParams, ParamsModel, UpdateInput, WorkflowWithPydanticHandlers
 from .utils import create_test_worker
 
 _UNSAMPLED_TRACEPARENT = f"00-{'a' * 31}1-{'b' * 15}1-00"
@@ -181,6 +189,7 @@ def _fake_info(
     parent: object | None = None,
     run_id: str = "run-1",
     first_execution_run_id: str = "run-1",
+    original_execution_run_id: str | None = None,
     workflow_id: str = "wf",
 ) -> SimpleNamespace:
     carrier = {"traceparent": traceparent, **(carrier_extra or {})}
@@ -192,6 +201,7 @@ def _fake_info(
         parent=parent,
         run_id=run_id,
         first_execution_run_id=first_execution_run_id,
+        original_execution_run_id=original_execution_run_id or run_id,
         namespace="ns",
         workflow_id=workflow_id,
     )
@@ -250,6 +260,41 @@ def test_child_workflow_honors_propagated_sampling() -> None:
 def test_continue_as_new_run_honors_propagated_sampling() -> None:
     carrier = _load_carrier(
         _fake_info(traceparent=_UNSAMPLED_TRACEPARENT, run_id="run-2", first_execution_run_id="run-1")
+    )
+    assert _flags(carrier["traceparent"]) == "00"
+
+
+def _reset_of_first_run_info(*, user_provided: bool = False) -> SimpleNamespace:
+    return _fake_info(
+        traceparent=_UNSAMPLED_TRACEPARENT,
+        user_provided=user_provided,
+        run_id="run-2",
+        first_execution_run_id="run-1",
+        original_execution_run_id="run-1",
+    )
+
+
+def test_reset_of_first_run_samples_by_rate_like_the_first_run() -> None:
+    first_run = _load_carrier(_fake_info(traceparent=_UNSAMPLED_TRACEPARENT))
+    reset_run = _load_carrier(_reset_of_first_run_info())
+
+    assert _flags(reset_run["traceparent"]) == "01"
+    assert reset_run["traceparent"] == first_run["traceparent"]
+
+
+def test_reset_of_first_run_with_user_traceparent_honors_unsampled_bit() -> None:
+    carrier = _load_carrier(_reset_of_first_run_info(user_provided=True))
+    assert _flags(carrier["traceparent"]) == "00"
+
+
+def test_reset_of_continued_run_honors_propagated_sampling() -> None:
+    carrier = _load_carrier(
+        _fake_info(
+            traceparent=_UNSAMPLED_TRACEPARENT,
+            run_id="run-3",
+            first_execution_run_id="run-1",
+            original_execution_run_id="run-2",
+        )
     )
     assert _flags(carrier["traceparent"]) == "00"
 
@@ -425,6 +470,135 @@ async def test_workflow_spans_carry_the_workflow_name(temporal_env: Any) -> None
     ):
         attributes = spans_by_prefix[prefix].attributes or {}
         assert attributes.get(GEN_AI_WORKFLOW_NAME_ATTRIBUTE) == workflow_def.name, prefix
+
+
+@activity(name="tracing_probe_echo_activity")
+async def tracing_probe_echo_activity(value: str) -> str:
+    return value
+
+
+@workflow.define(name="tracing-update-probe-workflow")
+class TracingUpdateProbeWorkflow:
+    def __init__(self) -> None:
+        self.echoed = False
+
+    @workflow.update(name="echo")
+    async def echo(self, value: str) -> str:
+        result = await tracing_probe_echo_activity(value)
+        self.echoed = True
+        return result
+
+    @workflow.entrypoint
+    async def run(self) -> None:
+        await workflow.wait_condition(lambda: self.echoed)
+
+
+@pytest.fixture
+def recording_tracer() -> Iterator[tuple[InMemorySpanExporter, list[Interceptor]]]:
+    """Records the spans of both interceptors: the workflow's handler spans use the process-global provider."""
+    provider = trace.get_tracer_provider()
+    if not isinstance(provider, TracerProvider):
+        provider = TracerProvider()
+        trace.set_tracer_provider(provider)
+    exporter = InMemorySpanExporter()
+    processor = SimpleSpanProcessor(exporter)
+    provider.add_span_processor(processor)
+    tracer = provider.get_tracer("test-replay-trace-data")
+    try:
+        yield (
+            exporter,
+            [
+                MistralTemporalTracingInterceptor(tracer=tracer, always_create_workflow_spans=True),
+                MistralWorkflowTracingInterceptor(tracer=tracer),
+            ],
+        )
+    finally:
+        processor.shutdown()
+
+
+def _span_names(exporter: InMemorySpanExporter, *prefixes: str) -> list[str]:
+    return sorted(span.name for span in exporter.get_finished_spans() if span.name.startswith(prefixes))
+
+
+_WORKFLOW_SPAN_PREFIXES = ("WorkflowInit", "WorkflowReport", "ExecuteSignal", "ExecuteUpdate")
+
+
+class TestReplayTracing:
+    @pytest.mark.asyncio
+    async def test_replay_neither_exports_nor_serializes_workflow_spans(
+        self, temporal_env: Any, recording_tracer: tuple[InMemorySpanExporter, list[Interceptor]]
+    ) -> None:
+        exporter, interceptors = recording_tracer
+        in_workflow_calls: list[bool] = []
+        serialize = TraceDataSerializer.serialize
+
+        def recording_serialize(self: TraceDataSerializer, obj: Any) -> str:
+            in_workflow_calls.append(temporalio.workflow.in_workflow())
+            return serialize(self, obj)
+
+        with patch.object(TraceDataSerializer, "serialize", recording_serialize):
+            async with create_test_worker(
+                temporal_env, workflows=[WorkflowWithPydanticHandlers], interceptors=interceptors
+            ):
+                handle = await temporal_env.client.start_workflow(
+                    "workflow_with_pydantic_handlers",
+                    ParamsModel(name="probe"),
+                    id="test-replay-trace-data",
+                    task_queue="test-task-queue",
+                )
+                await handle.execute_update("update_value", UpdateInput(new_value="updated"))
+                await handle.signal("add_greeting", GreetingParams(name="hello"))
+                await handle.result()
+            live_spans = _span_names(exporter, *_WORKFLOW_SPAN_PREFIXES)
+            assert live_spans == [
+                "ExecuteSignal:add_greeting",
+                "ExecuteUpdate:update_value",
+                "WorkflowInit:workflow_with_pydantic_handlers",
+                "WorkflowReport:workflow_with_pydantic_handlers",
+            ]
+
+            in_workflow_calls.clear()
+            with prepare_workflows([WorkflowWithPydanticHandlers], replay_only=True) as prepared:
+                await Replayer(
+                    workflows=prepared,
+                    interceptors=interceptors,
+                    data_converter=temporal_env.client.data_converter,
+                    workflow_runner=SandboxedWorkflowRunner(restrictions=get_sandbox_restrictions()),
+                ).replay_workflow(await handle.fetch_history())
+
+        assert _span_names(exporter, *_WORKFLOW_SPAN_PREFIXES) == live_spans
+        assert in_workflow_calls == []
+
+    @pytest.mark.asyncio
+    async def test_update_started_in_a_replay_and_ended_live_is_traced_once(
+        self, temporal_env: Any, recording_tracer: tuple[InMemorySpanExporter, list[Interceptor]]
+    ) -> None:
+        exporter, interceptors = recording_tracer
+
+        # Without a workflow cache, every workflow task replays the history: the update handler starts in the
+        # replay of the task that accepted it and ends live, in the task that delivers the activity result.
+        with patch("mistralai.workflows.testing.test_worker.Worker", partial(Worker, max_cached_workflows=0)):
+            async with create_test_worker(
+                temporal_env,
+                workflows=[TracingUpdateProbeWorkflow],
+                activities=[tracing_probe_echo_activity],
+                interceptors=interceptors,
+            ):
+                handle = await temporal_env.client.start_workflow(
+                    "tracing-update-probe-workflow", id="test-update-straddles-replay", task_queue="test-task-queue"
+                )
+                assert await handle.execute_update("echo", "hello") == "hello"
+                await handle.result()
+
+        succeeded = [
+            span
+            for span in exporter.get_finished_spans()
+            if span.name == "ExecuteUpdate:echo" and span.status.status_code == StatusCode.OK
+        ]
+        assert len(succeeded) == 1
+        attributes = succeeded[0].attributes or {}
+        assert attributes[EventAttributes.arguments] == '["hello"]'
+        assert attributes[EventAttributes.result] == '"hello"'
 
 
 class _NeverBuilt(BaseModel):

@@ -30,6 +30,7 @@ from .paginator import (
     ListAttachPointsPaginator,
     ListConnectionsPaginator,
     ListEnvironmentsPaginator,
+    ListPartnerAvailabilitySearchesPaginator,
 )
 from .type_defs import (
     AcceptConnectionProposalRequestTypeDef,
@@ -44,14 +45,20 @@ from .type_defs import (
     GetConnectionResponseTypeDef,
     GetEnvironmentRequestTypeDef,
     GetEnvironmentResponseTypeDef,
+    GetPartnerAvailabilitySearchRequestTypeDef,
+    GetPartnerAvailabilitySearchResponseTypeDef,
     ListAttachPointsRequestTypeDef,
     ListAttachPointsResponseTypeDef,
     ListConnectionsRequestTypeDef,
     ListConnectionsResponseTypeDef,
     ListEnvironmentsRequestTypeDef,
     ListEnvironmentsResponseTypeDef,
+    ListPartnerAvailabilitySearchesRequestTypeDef,
+    ListPartnerAvailabilitySearchesResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    StartPartnerAvailabilitySearchRequestTypeDef,
+    StartPartnerAvailabilitySearchResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateConnectionRequestTypeDef,
@@ -69,6 +76,7 @@ __all__ = ("InterconnectClient",)
 class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InterconnectClientException: type[BotocoreClientError]
     InterconnectServerException: type[BotocoreClientError]
     InterconnectValidationException: type[BotocoreClientError]
@@ -136,7 +144,7 @@ class InterconnectClient(BaseClient):
         self, **kwargs: Unpack[DeleteConnectionRequestTypeDef]
     ) -> DeleteConnectionResponseTypeDef:
         """
-        Deletes an existing Connection with the supplied identifier.
+        Deletes an existing <a>Connection</a> with the supplied identifier.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/delete_connection.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#delete_connection)
@@ -173,12 +181,23 @@ class InterconnectClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#get_environment)
         """
 
+    def get_partner_availability_search(
+        self, **kwargs: Unpack[GetPartnerAvailabilitySearchRequestTypeDef]
+    ) -> GetPartnerAvailabilitySearchResponseTypeDef:
+        """
+        Retrieves the status and results of a partner availability search started with
+        <a>StartPartnerAvailabilitySearch</a>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/get_partner_availability_search.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#get_partner_availability_search)
+        """
+
     def list_attach_points(
         self, **kwargs: Unpack[ListAttachPointsRequestTypeDef]
     ) -> ListAttachPointsResponseTypeDef:
         """
-        Lists all Attach Points the caller has access to that are valid for the
-        specified <a>Environment</a>.
+        Lists all <a>AttachPoint</a> options the caller has access to that are valid
+        for the specified <a>Environment</a>.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/list_attach_points.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#list_attach_points)
@@ -198,11 +217,20 @@ class InterconnectClient(BaseClient):
         self, **kwargs: Unpack[ListEnvironmentsRequestTypeDef]
     ) -> ListEnvironmentsResponseTypeDef:
         """
-        Lists all of the environments that can produce connections that will land in
-        the called AWS region.
+        Provides the list of all <a>Environment</a> objects known to the service.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/list_environments.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#list_environments)
+        """
+
+    def list_partner_availability_searches(
+        self, **kwargs: Unpack[ListPartnerAvailabilitySearchesRequestTypeDef]
+    ) -> ListPartnerAvailabilitySearchesResponseTypeDef:
+        """
+        Lists the partner availability searches that you started in the last 24 hours.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/list_partner_availability_searches.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#list_partner_availability_searches)
         """
 
     def list_tags_for_resource(
@@ -213,6 +241,17 @@ class InterconnectClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/list_tags_for_resource.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#list_tags_for_resource)
+        """
+
+    def start_partner_availability_search(
+        self, **kwargs: Unpack[StartPartnerAvailabilitySearchRequestTypeDef]
+    ) -> StartPartnerAvailabilitySearchResponseTypeDef:
+        """
+        Starts a search for Last Mile partners that can provide connectivity at the
+        specified address.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/start_partner_availability_search.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#start_partner_availability_search)
         """
 
     def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
@@ -267,6 +306,17 @@ class InterconnectClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_environments"]
     ) -> ListEnvironmentsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_partner_availability_searches"]
+    ) -> ListPartnerAvailabilitySearchesPaginator:
         """
         Create a paginator for an operation.
 

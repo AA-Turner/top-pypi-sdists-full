@@ -1,0 +1,124 @@
+//! Per-root daemon ownership: the single `root-owner.lock` one daemon holds for
+//! its whole lifetime across all generations on a `SOLDR_CACHE_DIR`
+//! (soldr#3374/#3456/#4339), plus the stop-then-relaunch acquisition grace window.
+//! Split out of `lifecycle/mod.rs` for the per-file LOC ratchet.
+
+use crate::core::SoldrPaths;
+use crate::daemon::other_generations::{recorded_generation_owners, GenerationOwner};
+use kernal_api::log::tracing;
+use std::fs::{self, OpenOptions};
+use std::time::{Duration, Instant};
+
+const ROOT_OWNER_LOCK_NAME: &str = "root-owner.lock";
+
+/// The one spelling of this `SOLDR_CACHE_DIR`'s root-owner lock path
+/// (soldr#4339). One daemon owns a root at a time across all generations;
+/// route claims remain per generation under `generations/<service>/`.
+pub(crate) fn root_owner_lock_path(paths: &SoldrPaths) -> std::path::PathBuf {
+    crate::cache_lib::soldr_daemon_dir(paths).join(ROOT_OWNER_LOCK_NAME)
+}
+
+/// Exclusive ownership of one `SOLDR_CACHE_DIR` root across all daemon
+/// generations (soldr#4339). Only one daemon is live per root at a time;
+/// a second generation fails loudly with the holder's identity and recovery
+/// steps instead of spawning duplicate slots on the same cache directory.
+pub struct RootOwnershipGuard {
+    _lock: kernal_api::platform::fs::OwnedFileLock,
+}
+
+impl RootOwnershipGuard {
+    pub fn try_acquire(paths: &SoldrPaths) -> std::io::Result<Option<Self>> {
+        Self::try_acquire_in(&crate::cache_lib::soldr_daemon_dir(paths))
+    }
+
+    /// Alias for [`Self::try_acquire`]: since soldr#4339 the per-root lock and
+    /// the legacy global lock are the same single file under `soldr-daemon/`.
+    pub fn try_acquire_legacy_root(paths: &SoldrPaths) -> std::io::Result<Option<Self>> {
+        Self::try_acquire(paths)
+    }
+
+    fn try_acquire_in(dir: &std::path::Path) -> std::io::Result<Option<Self>> {
+        fs::create_dir_all(dir)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join(ROOT_OWNER_LOCK_NAME))?;
+        match kernal_api::platform::fs::try_lock_exclusive_owned(file) {
+            Ok(lock) => Ok(Some(Self { _lock: lock })),
+            Err(error) if crate::cache_lib::cargo_lock::lock_is_held(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// [`Self::try_acquire`] with a bounded grace window for a lock still
+    /// held by an exiting daemon.
+    ///
+    /// `soldr daemon stop` acknowledges before the stopped daemon's process
+    /// fully exits, and the root-owner lock is only released when its handle
+    /// closes at exit. A daemon launched into that window — the broker
+    /// relaunches on the very next compile — used to fail its single
+    /// acquisition attempt and die with "root ownership is busy", failing the
+    /// whole build (observed as the Windows
+    /// `cargo_test_recovers_after_daemon_stop_without_herd_spawning` CI
+    /// failure).
+    ///
+    /// The retry is deliberately conditional: `is_serving` reports whether a
+    /// live daemon currently serves this root. While one does, the busy lock
+    /// means a healthy owner and the caller gets `AlreadyServing` immediately
+    /// — a redundant spawn must keep backing off fast (issue #1814). Only a
+    /// busy lock with *nobody serving* is the exit-in-progress window worth
+    /// waiting out.
+    pub fn acquire_with_grace(
+        paths: &SoldrPaths,
+        budget: Duration,
+        poll: Duration,
+        mut is_serving: impl FnMut() -> Option<u32>,
+    ) -> std::io::Result<RootAcquireOutcome> {
+        let deadline = Instant::now() + budget;
+        let mut waited = false;
+        loop {
+            if let Some(guard) = Self::try_acquire(paths)? {
+                return Ok(RootAcquireOutcome::Acquired(guard));
+            }
+            if let Some(pid) = is_serving() {
+                return Ok(RootAcquireOutcome::AlreadyServing(pid));
+            }
+            if let Some(owner) = recorded_generation_owners(paths)
+                .into_iter()
+                .find(|owner| super::pid_is_alive(owner.pid))
+            {
+                return Ok(RootAcquireOutcome::HeldByOtherGeneration(owner));
+            }
+            if Instant::now() >= deadline {
+                return Ok(RootAcquireOutcome::TimedOut);
+            }
+            if !waited {
+                waited = true;
+                let pid = std::process::id();
+                let lock = root_owner_lock_path(paths);
+                let message = format!(
+                    "root ownership is busy with no daemon serving; lock={} pid={pid} \
+                     waiting up to {budget:?} for the previous owner to finish exiting",
+                    lock.display()
+                );
+                eprintln!("soldr-daemon: {message}");
+                tracing::info!("{message}");
+            }
+            std::thread::sleep(poll);
+        }
+    }
+}
+
+/// Result of [`RootOwnershipGuard::acquire_with_grace`].
+pub enum RootAcquireOutcome {
+    /// This process now owns the root.
+    Acquired(RootOwnershipGuard),
+    /// A live daemon of this generation already serves this root.
+    AlreadyServing(u32),
+    /// A live daemon of another generation holds this root's lock (soldr#4339).
+    HeldByOtherGeneration(GenerationOwner),
+    /// The lock stayed busy with nobody serving for the whole budget.
+    TimedOut,
+}

@@ -16,7 +16,7 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import croniter as croniter_mod
-import orjson
+import meteorjson
 import structlog
 from langgraph.checkpoint.serde.jsonplus import _msgpack_ext_hook_to_json
 from langgraph.pregel.debug import CheckpointPayload
@@ -2441,12 +2441,12 @@ class Threads(Authenticated):
                     return False
                 if "lifecycle" in stream_modes and event_name == "metadata":
                     try:
-                        message_data = orjson.loads(message_bytes)
+                        message_data = meteorjson.loads(message_bytes)
                         if message_data.get("status") == "run_done":
                             return False
                         if "attempt" in message_data and "run_id" in message_data:
                             return False
-                    except (orjson.JSONDecodeError, TypeError):
+                    except (meteorjson.JSONDecodeError, TypeError):
                         pass
                 return True
 
@@ -2494,7 +2494,7 @@ class Threads(Authenticated):
                             if event_bytes == b"control":
                                 if message_bytes == b"done":
                                     event_bytes = b"metadata"
-                                    message_bytes = orjson.dumps(
+                                    message_bytes = meteorjson.dumps(
                                         {"status": "run_done", "run_id": run_id}
                                     )
                             if not should_filter_event(
@@ -2554,7 +2554,7 @@ class Threads(Authenticated):
                             payload = decoded.message_bytes
                             if event == b"control" and payload == b"done":
                                 event = b"metadata"
-                                payload = orjson.dumps(
+                                payload = meteorjson.dumps(
                                     {"status": "run_done", "run_id": str(run_id)}
                                 )
                             if not should_filter_event(event.decode("utf-8"), payload):

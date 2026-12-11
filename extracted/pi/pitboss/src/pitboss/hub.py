@@ -10,15 +10,15 @@ from . import based, learn, outcomes, pulls, seen, trust, vouching, waiting, wri
 from .runner import Runner as Runner, get as get
 from . import handles
 from .kinds import Action as Verb
-from .outcomes import Unpinning
 
 
-def call_program(program: str, args: Sequence[str]) -> str:
+def call_program(program: str, args: Sequence[str], directory: str = ".") -> str:
     """Run a program and return what it printed.
 
     Args:
         program: ``gh`` or ``git``.
         args: the arguments after the program.
+        directory: where it runs, the process's own directory by default.
 
     Returns:
         Standard output.
@@ -26,7 +26,9 @@ def call_program(program: str, args: Sequence[str]) -> str:
     Raises:
         outcomes.Failure: the program exited non-zero; it carries what it said.
     """
-    done = subprocess.run([program, *args], check=False, capture_output=True, text=True)
+    done = subprocess.run(
+        [program, *args], check=False, capture_output=True, text=True, cwd=directory
+    )
     if done.returncode:
         raise outcomes.Failure.of(status=done.returncode, message=done.stderr.strip())
     return done.stdout
@@ -54,6 +56,22 @@ def call_shell(command: str) -> str:
 call_gh: Runner = functools.partial(call_program, "gh")
 call_git: Runner = functools.partial(call_program, "git")
 call_bats: Runner = functools.partial(call_program, "bats")
+
+
+def program_in(program: str, directory: str) -> Runner:
+    """Run a program in a directory, as ``bats build`` of the package there needs.
+
+    Args:
+        program: the program.
+        directory: where it runs.
+
+    Returns:
+        The runner.
+    """
+    return functools.partial(call_program, program, directory=directory)
+
+
+bats_in = functools.partial(program_in, "bats")
 
 
 def at(run: Runner, root: str, name: str, tail: str) -> str:
@@ -163,6 +181,9 @@ def fetch(run: Runner, repo: str, number: int) -> seen.Texts:
 
 
 Route = tuple[str, str, Sequence[str]]
+# What ``gh`` says, with no HTTP status, of a 2xx answer whose body is empty: the
+# write was made (pitboss#698). An HTTP error carries its status after the words.
+EMPTY_BODY = "unexpected end of JSON input"
 ROUTES: Mapping[Verb, Route] = {
     Verb.MERGE: ("PUT", "pulls/{n}/merge", ("merge_method=merge", "sha={head}")),
     Verb.ENQUEUE: ("PUT", "pulls/{n}/ccr/auto_merge", ("merge_method=merge",)),
@@ -199,6 +220,27 @@ ROUTES: Mapping[Verb, Route] = {
 }
 
 
+def answered(run: Runner, args: Sequence[str]) -> str:
+    """Run one REST call; an answer with an empty body is an answer of nothing.
+
+    Args:
+        run: runs ``gh``.
+        args: the arguments of ``gh``.
+
+    Returns:
+        What GitHub answered, an empty text when ``gh`` could only say it read no body.
+
+    Raises:
+        outcomes.Failure: ``gh`` failed for any other reason, an HTTP error included.
+    """
+    try:
+        return run(args)
+    except outcomes.Failure as failure:
+        if failure.message != EMPTY_BODY:
+            raise
+        return ""
+
+
 def send(run: Runner, repo: str, route: Route, w: writes.Write) -> str:
     """Write one REST call.
 
@@ -218,7 +260,7 @@ def send(run: Runner, repo: str, route: Route, w: writes.Write) -> str:
         f.format(text=w.text, branch=w.branch, body=w.body, label=w.label, head=w.head)
         for f in fields
     ]
-    return run([*base, *[x for f in filled for x in ("-f", f)]])
+    return answered(run, [*base, *[x for f in filled for x in ("-f", f)]])
 
 
 def routed(w: writes.Write) -> Route:
@@ -287,46 +329,6 @@ class Dry:
             w: the write.
         """
         self._held.append(w)
-
-
-def pins_checked(git: Runner, bats: Runner, w: writes.Write) -> None:
-    """Fetch a PR's base and head, then run ``bats pins-check`` on them.
-
-    The check reads the base as ``origin/<base>`` and the head as its sha; only
-    the exit status of each program is read.
-
-    Args:
-        git: runs ``git``.
-        bats: runs ``bats``.
-        w: the write; ``branch`` is the base, ``number`` the PR, ``head`` its sha.
-
-    Raises:
-        Unpinning: the pins-check exited non-zero; it carries what it said.
-    """
-    git(["fetch", "origin", w.branch, f"pull/{w.number}/head"])
-    try:
-        bats(["pins-check", f"origin/{w.branch}", w.head])
-    except outcomes.Failure as failure:
-        raise Unpinning(failure.message) from failure
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Pinning:
-    """The edge of a relock's merge: ``pins-check`` in the checkout, else GitHub."""
-
-    _github: writes.Hub
-    _git: Runner
-    _bats: Runner
-
-    def write(self, w: writes.Write) -> None:
-        """Write one action: the pins-check runs here, any other write goes to GitHub.
-
-        Args:
-            w: the write.
-        """
-        {Verb.PINS_CHECK: lambda x: pins_checked(self._git, self._bats, x)}.get(
-            w.do, self._github.write
-        )(w)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

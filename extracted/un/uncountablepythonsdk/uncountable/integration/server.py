@@ -87,13 +87,18 @@ class IntegrationServer:
                                 kwargs=job_kwargs,
                                 misfire_grace_time=None,
                             )
-                            existing_job.reschedule(
-                                CronTrigger.from_crontab(job_defn.cron_spec)
-                            )
-                            if not job_defn.enabled:
-                                existing_job.pause()
-                            else:
+                            trigger = CronTrigger.from_crontab(job_defn.cron_spec)
+                            is_paused = existing_job.next_run_time is None
+                            if (
+                                existing_job.trigger.__getstate__()
+                                != trigger.__getstate__()
+                            ):
+                                existing_job.reschedule(trigger)
+                                is_paused = False
+                            if job_defn.enabled and is_paused:
                                 existing_job.resume()
+                            elif not job_defn.enabled and not is_paused:
+                                existing_job.pause()
                         else:
                             job_opts: dict[str, base_t.JsonValue] = {}
                             if not job_defn.enabled:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: skypilot-nightly
-Version: 1.0.0.dev20261210
+Version: 1.0.0.dev20261211
 Summary: SkyPilot: Manage all your AI compute.
 Author: SkyPilot Team
 License: Apache 2.0
@@ -197,7 +197,7 @@ Requires-Dist: awscli>=1.27.10; extra == "coreweave"
 Requires-Dist: botocore>=1.29.10; extra == "coreweave"
 Requires-Dist: boto3>=1.26.1; extra == "coreweave"
 Requires-Dist: colorama<0.4.7; extra == "coreweave"
-Requires-Dist: kubernetes!=32.0.0,<36.0.0,>=20.0.0; extra == "coreweave"
+Requires-Dist: kubernetes!=32.0.0,!=36.0.0,>=20.0.0; extra == "coreweave"
 Requires-Dist: websockets; extra == "coreweave"
 Requires-Dist: python-dateutil; extra == "coreweave"
 Requires-Dist: sqlalchemy>=2.0.16; extra == "coreweave"
@@ -264,7 +264,7 @@ Requires-Dist: anyio; extra == "oci"
 Requires-Dist: grpcio>=1.63.0; extra == "oci"
 Requires-Dist: protobuf<7.0.0,>=5.29.6; extra == "oci"
 Provides-Extra: kubernetes
-Requires-Dist: kubernetes!=32.0.0,<36.0.0,>=20.0.0; extra == "kubernetes"
+Requires-Dist: kubernetes!=32.0.0,!=36.0.0,>=20.0.0; extra == "kubernetes"
 Requires-Dist: websockets; extra == "kubernetes"
 Requires-Dist: python-dateutil; extra == "kubernetes"
 Requires-Dist: sqlalchemy>=2.0.16; extra == "kubernetes"
@@ -282,7 +282,7 @@ Requires-Dist: anyio; extra == "kubernetes"
 Requires-Dist: grpcio>=1.63.0; extra == "kubernetes"
 Requires-Dist: protobuf<7.0.0,>=5.29.6; extra == "kubernetes"
 Provides-Extra: ssh
-Requires-Dist: kubernetes!=32.0.0,<36.0.0,>=20.0.0; extra == "ssh"
+Requires-Dist: kubernetes!=32.0.0,!=36.0.0,>=20.0.0; extra == "ssh"
 Requires-Dist: websockets; extra == "ssh"
 Requires-Dist: python-dateutil; extra == "ssh"
 Requires-Dist: sqlalchemy>=2.0.16; extra == "ssh"
@@ -623,7 +623,7 @@ Requires-Dist: ibm-cloud-sdk-core; extra == "all"
 Requires-Dist: ibm-cos-sdk; extra == "all"
 Requires-Dist: ibm-platform-services>=0.48.0; extra == "all"
 Requires-Dist: ibm-vpc>=0.26.3; extra == "all"
-Requires-Dist: kubernetes!=32.0.0,<36.0.0,>=20.0.0; extra == "all"
+Requires-Dist: kubernetes!=32.0.0,!=36.0.0,>=20.0.0; extra == "all"
 Requires-Dist: modal>=1.6.0; python_version >= "3.10" and extra == "all"
 Requires-Dist: msgraph-sdk; extra == "all"
 Requires-Dist: msrestazure; extra == "all"

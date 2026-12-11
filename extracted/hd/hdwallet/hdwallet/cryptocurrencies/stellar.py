@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -69,7 +69,7 @@ class Stellar(ICryptocurrency):
         "PRIVATE_KEY": "private_key",
         "PUBLIC_KEY": "public_key"
     })
-    DEFAULT_ADDRESS_TYPE = ADDRESS_TYPES.PRIVATE_KEY
+    DEFAULT_ADDRESS_TYPE = ADDRESS_TYPES.PUBLIC_KEY
     PARAMS = Params({
         "CHECKSUM_LENGTH": 2,
         "ADDRESS_TYPES": {

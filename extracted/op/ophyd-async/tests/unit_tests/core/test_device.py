@@ -1,6 +1,9 @@
 import asyncio
+import gc
 import os
 import time
+import weakref
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
@@ -245,6 +248,51 @@ async def test_device_with_init_devices():
     assert parent.dict_with_children[123].connected
 
 
+def test_init_devices_does_not_keep_caller_locals_alive(RE):
+    class Thing:
+        pass
+
+    def make_devices_and_thing() -> weakref.ref:
+        with init_devices(mock=True):
+            parent = DummyDeviceGroup("parent")  # noqa: F841
+        thing = Thing()
+        return weakref.ref(thing)
+
+    gc.collect()
+    gc.disable()  # so only reference counting frees things
+    try:
+        ref = make_devices_and_thing()
+        assert ref() is None
+    finally:
+        gc.enable()
+
+
+@pytest.mark.parametrize(
+    "make_current_frame, match",
+    [
+        (lambda processor: None, "Can't get current frame"),
+        (
+            # Every frame up the stack has the processor as self
+            lambda processor: SimpleNamespace(
+                f_back=SimpleNamespace(f_locals={"self": processor}, f_back=None)
+            ),
+            "No previous frame to the one with self in it",
+        ),
+    ],
+)
+def test_init_devices_errors_if_caller_frame_is_none(
+    monkeypatch, make_current_frame, match
+):
+    processor = init_devices(mock=True)
+    monkeypatch.setattr(
+        "ophyd_async.core._device.inspect.currentframe",
+        lambda: make_current_frame(processor),
+    )
+    with pytest.raises(RuntimeError, match=match):
+        with processor:
+            pass
+
+
 async def test_wait_for_connection():
     class DummyDeviceWithSleep(DummyBaseDevice):
         def __init__(self, name) -> None:
@@ -393,6 +441,14 @@ def test_setitem_with_non_device_value(collection_cls, key):
     collection = collection_cls(children={})
     with pytest.raises(TypeError, match="Expected Device, got"):
         collection[key] = "not_a_device"
+
+
+@pytest.mark.parametrize("key", ["a.b", "a:b"])
+def test_device_map_rejects_keys_with_dots_or_colons(key):
+    with pytest.raises(ValueError, match="must not contain"):
+        DeviceMap({key: Device()})
+    with pytest.raises(ValueError, match="must not contain"):
+        DeviceMap()[key] = Device()
 
 
 def test_device_map_bans_device_attributes():

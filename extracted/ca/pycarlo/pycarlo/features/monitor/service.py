@@ -116,13 +116,15 @@ class MonitorService:
         :param timeout_in_minutes: Polling timeout in minutes
         :param poll_interval_seconds: Seconds between poll attempts
         :return: True if breached, False otherwise
-        :raises TimeoutError: If polling times out before completion
-        :raises ValueError: If monitor execution fails
+        :raises TimeoutError: If polling times out before the run completes with a breach result
+        :raises ValueError: If the execution does not succeed, e.g. it failed, timed out or was
+            cancelled
         """
         execution_uuid = self.run_monitor(monitor_uuid, runtime_variables)
 
         timeout_start = time.time()
         timeout_seconds = timeout_in_minutes * 60
+        awaiting_breach_result = False
 
         while time.time() < timeout_start + timeout_seconds:
             status = self.get_execution_status(execution_uuid)
@@ -131,15 +133,32 @@ class MonitorService:
                 f"completed: {status.completed}, breached: {status.breached}"
             )
 
-            if status.completed:
-                if status.status == "FAILURE":
-                    raise ValueError(f"Monitor execution failed: {execution_uuid}")
-                return status.breached is True
+            # Only a successful run evaluated the monitor; any other outcome is not a pass.
+            # The backend reports a cancelled run as not completed.
+            if status.status == "CANCELLED" or (status.completed and status.status != "SUCCESS"):
+                raise ValueError(
+                    f"Monitor execution {execution_uuid} did not succeed: {status.status}"
+                )
 
-            self._print_func(f"Execution not complete. Polling again in {poll_interval_seconds}s.")
+            if status.completed and status.breached is not None:
+                return status.breached
+
+            awaiting_breach_result = status.completed
+            waiting_for = "breach result" if awaiting_breach_result else "completion"
+            self._print_func(
+                f"Waiting for {waiting_for}. Polling again in {poll_interval_seconds}s."
+            )
             time.sleep(poll_interval_seconds)
 
-        raise TimeoutError(f"Monitor execution timed out after {timeout_in_minutes} minutes")
+        if awaiting_breach_result:
+            raise TimeoutError(
+                f"Monitor execution {execution_uuid} completed but sent no breach result "
+                f"within {timeout_in_minutes} minutes. If this is a metric monitor, "
+                "its manual runs don't send a breach result yet."
+            )
+        raise TimeoutError(
+            f"Monitor execution {execution_uuid} timed out after {timeout_in_minutes} minutes"
+        )
 
     def get_agent_monitor_config(self, monitor_uuid: str) -> AgentMonitorConfig:
         """

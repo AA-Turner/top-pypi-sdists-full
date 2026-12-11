@@ -5,9 +5,9 @@ each) after ANY write, because the display cache was keyed on one write counter 
 writes (its receipts, the surfaced mark), so every press paid two full rebuilds, 1.5-2 s each
 (2026-09-17, docs/superpowers/specs/2026-09-17-rail-ranks-assistant-takes-design.md).
 
-The triggers below record WHICH row changed (`processing_dirty_row`) beside the generation counter
-the census already bumps. They live in the database, so a write from the sync process or the
-membership worker is seen exactly as the counter is. `touched()` turns those rows into the roots
+The triggers below - one a table and action, its rail rows and its chat's mark in one body - record WHICH
+row changed (`processing_dirty_row`); the generation counters beside them are bumped once a transaction by
+the store's writer (store._Writer._flush), whatever process writes. `touched()` turns those rows into the roots
 whose projection can have changed; the store re-projects those and hands back the others by
 reference.
 """
@@ -34,6 +34,9 @@ DIRTY_ROWS = {
     'connector': [("'connector'", 'ConnectorId')],
     'task_artifact': [("'task'", 'TaskId')],
     'transcript': [("'task'", 'TaskId')],
+    # ...and A TURN'S ROW (turnend, its one writer): a task's state is read off it, so its beginning, each change of its State and its end
+    # leave a row - never a step, a line or a card of the chat (ROW_WHEN)
+    'chatlog': [("'task'", 'TaskId')],
     'report_run': [("'message'", 'MessageId')],
     'funnel_state': [("'state'", 'Key')],
     'processing_display_summary': [("'state'", 'Key')],
@@ -50,7 +53,9 @@ DIRTY_ROWS = {
 # other than the stamp moved, or the connector is failing (once the rail's "stopped answering" row; that row is gone, 2026-10-26).
 # Every other column stays in: a column added to the table must be added here (test_rail_incremental pins the list).
 CONNECTOR_COLUMNS = ('ConnectorId', 'Type', 'Name', 'ConfigJson', 'Secret', 'Active', 'LastError', 'LastErrorAt', 'Roles', 'Scope', 'Workstream')
-UPDATE_WHEN = {'connector': 'NEW.LastError IS NOT NULL OR ' + ' OR '.join(f'OLD.{c} IS NOT NEW.{c}' for c in CONNECTOR_COLUMNS)}
+UPDATE_WHEN = {'connector': 'NEW.LastError IS NOT NULL OR ' + ' OR '.join(f'OLD.{c} IS NOT NEW.{c}' for c in CONNECTOR_COLUMNS),
+               'chatlog': 'OLD.State IS NOT NEW.State'}
+ROW_WHEN = {'chatlog': "{r}.Kind='turn' AND {r}.Parent IS NULL"}       # which of a table's rows leave one, on every action
 KEEP_ROWS = 10_000     # a rail older than this many dirty rows rebuilds in full
 # WHAT A WRITE CAN MOVE, BY ITS TABLE (his live app, 2026-12-02: an agent at work writes a comment, a transcript or a run every few seconds,
 # and each one counted the census and walked the window again, and made every Advisor and report row's card again - ~1 s behind every
@@ -59,7 +64,7 @@ KEEP_ROWS = 10_000     # a rail older than this many dirty rows rebuilds in full
 CENSUS_TABLES = ('message', 'task', 'review', 'idea', 'processing_item', 'processing_member')
 # ...and these move nothing but the card of the task they belong to: what its own row reads (its comments, its agent's transcript and
 # runs, its files, its place in the queue)
-CARD_ONLY = ('comment', 'transcript', 'run', 'task_artifact', 'waitroom', 'dispatchq')
+CARD_ONLY = ('comment', 'transcript', 'run', 'task_artifact', 'waitroom', 'dispatchq', 'chatlog')
 
 
 def census_moved(cur, mark) -> bool:
@@ -90,39 +95,51 @@ def _ref(kind, row):
     return kind if kind.startswith("'") else f'{row}.{kind}'
 
 
-def triggers(setting_names):
-    """The CREATE TRIGGER statements: one per table and action, each writing the row's (kind, id) pairs."""
+def triggers(chat_inputs):
+    """ONE TRIGGER A TABLE AND ACTION, ONE STATEMENT A FACT (the owner, 2026-12-09: "46 trigger steps"): what only the row itself can say - the
+    (kind, id) pairs the rail re-projects (DIRTY_ROWS) and the task whose chat it moves (store.CHAT_INPUTS) - written by the row's one trigger.
+    Every generation a write moves is the writer's to mark once a transaction (store._Writer._flush), and a setting's marks too: each trigger
+    on a table cost a statement a row, whether it fired or not."""
+    chat = {t: (of, only) for t, of, only in chat_inputs if t != 'setting'}
     out = []
-    for table, pairs in DIRTY_ROWS.items():
+    for table in [*DIRTY_ROWS, *(t for t in chat if t not in DIRTY_ROWS)]:
         for action, rows in (('INSERT', ('NEW',)), ('UPDATE', ('NEW', 'OLD')), ('DELETE', ('OLD',))):
-            # an UPDATE names its old key only when the key moved: a plain edit is one dirty row, not two
-            body = ''.join(f"INSERT INTO processing_dirty_row(Kind, LocalId, Tbl) SELECT {_ref(k, r)}, CAST({r}.{i} AS TEXT), '{table}' WHERE {r}.{i} IS NOT NULL"
-                           + (f" AND OLD.{i} IS NOT NEW.{i}" if action == 'UPDATE' and r == 'OLD' else '') + ";\n"
-                           for r in rows for k, i in pairs)
-            when = f' WHEN {UPDATE_WHEN[table]}' if action == 'UPDATE' and table in UPDATE_WHEN else ''
-            out.append(f'CREATE TRIGGER IF NOT EXISTS rail_dirty_{table}_{action.lower()} AFTER {action} ON {table}{when} BEGIN\n{body}END')
-    names = ','.join("'" + n + "'" for n in setting_names)
-    for action, row in (('INSERT', 'NEW'), ('UPDATE', 'NEW'), ('DELETE', 'OLD')):
-        out.append(f'''CREATE TRIGGER IF NOT EXISTS rail_dirty_setting_{action.lower()} AFTER {action} ON setting
-            WHEN {row}.Name IN ({names}) BEGIN
-              INSERT INTO processing_dirty_row(Kind, LocalId, Tbl) VALUES ('setting', {row}.Name, 'setting');
-            END''')
+            body, conds = [], []
+            if (pairs := DIRTY_ROWS.get(table)):
+                # an UPDATE names its old key only when the key moved: a plain edit is one dirty row, not two
+                part = ' UNION ALL '.join(f"SELECT {_ref(k, r)} AS k, CAST({r}.{i} AS TEXT) AS i WHERE {r}.{i} IS NOT NULL"
+                                          + (f" AND OLD.{i} IS NOT NEW.{i}" if action == 'UPDATE' and r == 'OLD' else '') for r in rows for k, i in pairs)
+                cond = ' AND '.join(f'({c})' for c in (ROW_WHEN.get(table, '').format(r=rows[0]), UPDATE_WHEN.get(table) if action == 'UPDATE' else '') if c)
+                body.append(f"INSERT INTO processing_dirty_row(Kind, LocalId, Tbl) SELECT k, i, '{table}' FROM ({part}){' WHERE ' + cond if cond else ''};")
+                conds.append(cond)
+            if table in chat:
+                of, only = chat[table]
+                ids = ' UNION '.join(f"SELECT {of.format(r=r)} AS x{' WHERE ' + only.format(r=r) if only else ''}" for r in rows)
+                body.append(f'INSERT INTO chatlog_task (TaskId, Rev) SELECT x, 1 FROM ({ids}) WHERE x IS NOT NULL ON CONFLICT(TaskId) DO UPDATE SET Rev=Rev+1;')
+                conds.append(' OR '.join(only.format(r=r) for r in rows) if only else '')
+            when = f" WHEN {' OR '.join(f'({c})' for c in conds)}" if all(conds) else ''
+            out.append(f"CREATE TRIGGER IF NOT EXISTS row_marks_{table}_{action.lower()} AFTER {action} ON {table}{when} BEGIN\n" + '\n'.join(body) + '\nEND')
     return out
 
 
-def install(cx, setting_names):
-    """Create the triggers, replacing any whose stored text is not today's. CREATE TRIGGER IF NOT EXISTS never reaches
-    an existing database, so the connector's new WHEN (2026-10-12) - or a setting added to the dirty list - would
-    otherwise never arrive on an install made before it. SQLite keeps the text as written, minus IF NOT EXISTS."""
-    have = dict(cx.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'rail_dirty_%'"))
-    for sql in triggers(setting_names):
-        name = sql.split()[5]
-        if have.get(name, sql.replace(' IF NOT EXISTS', '', 1)) != sql.replace(' IF NOT EXISTS', '', 1):
-            # one savepoint: a write from another process between the DROP and the CREATE would leave no dirty row
-            cx.execute('SAVEPOINT rail_trigger')
-            try: cx.execute(f'DROP TRIGGER {name}'); cx.execute(sql); cx.execute('RELEASE rail_trigger')
-            except Exception: cx.execute('ROLLBACK TO rail_trigger'); cx.execute('RELEASE rail_trigger'); raise
-        else: cx.execute(sql)
+# the triggers the writer's marks replaced (store._Writer._flush), and the rail's and the chat's before they were one
+GONE = ('processing_dirty_%', 'trust_gen_%', 'census_dirty_%', 'connector_gen_%', 'chat_rev_%', 'rail_dirty_%')
+
+
+def install(cx, chat_inputs):
+    """Create the triggers, replacing any whose stored text is not today's, and drop the ones the writer's marks replaced. CREATE TRIGGER IF
+    NOT EXISTS never reaches an existing database, so a new WHEN would otherwise never arrive on an install made before it. One savepoint: a
+    write from another process between a DROP and its CREATE would leave no mark. SQLite keeps the text as written, minus IF NOT EXISTS."""
+    have = dict(cx.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND (" + ' OR '.join(['name LIKE ?'] * (len(GONE) + 1)) + ')',
+                           (*GONE, 'row_marks_%')).fetchall())
+    want = {sql.split()[5]: sql for sql in triggers(chat_inputs)}
+    if all(have.get(n) == sql.replace(' IF NOT EXISTS', '', 1) for n, sql in want.items()) and set(have) == set(want): return
+    cx.execute('SAVEPOINT rail_trigger')
+    try:
+        for name in have: cx.execute(f'DROP TRIGGER {name}')
+        for sql in want.values(): cx.execute(sql)
+        cx.execute('RELEASE rail_trigger')
+    except Exception: cx.execute('ROLLBACK TO rail_trigger'); cx.execute('RELEASE rail_trigger'); raise
 
 
 def dirty_since(cur, mark):
@@ -167,16 +184,24 @@ def touched(cur, rows, follow):
             entities.add((kind, local))
     # an entity's root, and the roots of whatever is related to it: a related idea is read into the
     # projection of the item it points at, member or not
-    for kind, local in list(entities):
-        for r in cur.execute('''SELECT FromEntityKind, FromLocalId, ToEntityKind, ToLocalId FROM processing_relation
-            WHERE RetiredAt IS NULL AND ((FromEntityKind=? AND FromLocalId=?) OR (ToEntityKind=? AND ToLocalId=?))''',
-                             (kind, local, kind, local)):
+    # ...ONE READ A FEW HUNDRED ROWS, by index (store.INDEXES): a read per written row, each a scan of the members, was most of a rebuild after a sync
+    for part in _parts(entities):
+        rel = lambda end: (f'SELECT r.FromEntityKind, r.FromLocalId, r.ToEntityKind, r.ToLocalId FROM ({_pairs(part)}) v CROSS JOIN processing_relation r '
+                           f'WHERE r.RetiredAt IS NULL AND r.{end}EntityKind=v.column1 AND r.{end}LocalId=v.column2')
+        for r in cur.execute(f"{rel('From')} UNION {rel('To')}", [*_flat(part), *_flat(part)]):
             entities.add((r[0], r[1])); entities.add((r[2], r[3]))
-    for kind, local in entities:
-        for r in cur.execute('SELECT ItemId FROM processing_member WHERE EntityKind=? AND LocalId=?', (kind, local)):
+    for part in _parts(entities):
+        for r in cur.execute(f'SELECT pm.ItemId FROM ({_pairs(part)}) v CROSS JOIN processing_member pm '
+                             'WHERE pm.EntityKind=v.column1 AND pm.LocalId=v.column2', _flat(part)):
             root = follow(r[0])
             if root: roots.add(root)
     return roots, structural
+
+
+# ...the pairs first (CROSS JOIN keeps that order): each is then one index search, where `(a, b) IN (VALUES ...)` scanned the table
+def _parts(pairs, n=200): ps = list(pairs); return [ps[o:o + n] for o in range(0, len(ps), n)]
+def _pairs(part): return 'VALUES ' + ','.join(['(?,?)'] * len(part))
+def _flat(part): return [x for p in part for x in p]
 
 
 def revision(snapshot, hashes):

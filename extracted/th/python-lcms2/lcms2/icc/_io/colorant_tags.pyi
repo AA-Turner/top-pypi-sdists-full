@@ -1,0 +1,6 @@
+from collections.abc import Iterable, Sequence
+
+__all__ = ["decode_colorant_table", "encode_colorant_table"]
+
+def decode_colorant_table(body: bytes) -> list[tuple[str, tuple[int, int, int]]]: ...
+def encode_colorant_table(entries: Iterable[tuple[str, Sequence[int]]]) -> bytes: ...

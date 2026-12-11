@@ -79,10 +79,10 @@ class Agent(APIModel):
     """
     template: Optional[AgentTemplateRef]
     """
-    The template this agent was created from, and which version of it. This is a record
-    only: the agent is not kept in sync with later changes to the template. Null when
-    the agent was not created from a template. Set when the agent is created and cannot
-    be changed afterwards.
+    The template this agent was created from, and which version of it. This is a
+    record only: the agent is not kept in sync with later changes to the template. Null
+    when the agent was not created from a template. Set when the agent is created and
+    cannot be changed afterwards.
     """
     created_at: str
     updated_at: str
@@ -94,6 +94,11 @@ class AgentBackgroundSound(APIModel):
     duration_seconds: float
     size_bytes: int
     created_at: str
+
+
+class AgentBackgroundSoundPreview(APIModel):
+    url: str = Field(repr=False)
+    expires_at: str
 
 
 class AgentPromptConfigView(APIModel):
@@ -136,13 +141,6 @@ class AgentPromptConfigView(APIModel):
 
 
 class AgentBackgroundSoundConfig(APIModel):
-    """
-    Stored/read shape. Lenient like the rest of voice: a broken shape (a pairing a later
-    write could never produce) reads as off rather than raising, so a row never fails to
-    load. An asset later soft-deleted is not a broken shape — the session build drops it
-    and logs a warning, this config keeps naming it.
-    """
-
     preset: Optional[
         Union[
             Literal[
@@ -366,14 +364,14 @@ class AgentReengageConfig(APIModel):
     The follow-ups the agent makes while the caller stays silent, in order, 1 to 10
     steps. Used only while `enabled` is true. A new agent starts with two steps, after 8
     and 10 seconds. When the caller speaks, the sequence starts over from the first
-    step. Agents created before these settings existed keep their earlier behavior until
-    changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later.
+    step. Agents created before these settings existed keep their earlier behavior
+    until changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later.
     """
     exhausted_action: Optional[Union[Literal["wait", "hangup"], str]] = None
     """
     What happens when the last follow-up goes unanswered. `wait` (what a new agent
-    starts with): the agent stays quiet until hangup_after_seconds ends the call.
-    `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
+    starts with): the agent stays quiet until hangup_after_seconds ends the
+    call. `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
     silence. hangup_farewell_mode applies to either hangup. Agents created before this
     setting existed are on `hangup` until changed.
     """
@@ -425,12 +423,12 @@ class AgentTransferDestination(APIModel):
     Destination for type `sip`: the SIP address to transfer the call to, written
     `sip:user@host[:port][;transport=udp|tcp|tls]`, for example
     `sip:support@pbx.example.com`. The host must be a public domain name or IP address,
-    and a `sips:` URI uses TLS. The URI holds only the address, in at most 512
-    characters: a password, headers or any other parameter is rejected, so use
+    and a `sips:` URI uses TLS. The URI holds only the address, in at most
+    512 characters: a password, headers or any other parameter is rejected, so use
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
     object of header names and values, up to 20. A name starts with `X-` followed by
@@ -952,7 +950,7 @@ class AgentLLMCustomConfigRedacted(APIModel):
     base_url: str
     model: str
     api_key: Any = None
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
 
 
 class AgentLLMParallel(APIModel):
@@ -1136,10 +1134,10 @@ class AgentCustomLLMTestResult(APIModel):
         ]
     ] = None
     """
-    Kind of failure, with the same values as `type` in a session's
-    `llm_endpoint_errors`: `http_error` (your endpoint answered with a non-2xx status),
-    `timeout`, `connection_error` (no answer) or `invalid_response` (a 2xx reply that
-    was not usable). Null when the test succeeded.
+    Kind of failure, with the same values as `type` in a
+    session's `llm_endpoint_errors`: `http_error` (your endpoint answered with a non-2xx
+    status), `timeout`, `connection_error` (no answer) or `invalid_response` (a 2xx
+    reply that was not usable). Null when the test succeeded.
     """
     reason: Optional[
         Union[
@@ -1205,8 +1203,8 @@ class AgentIntegrationAttachment(APIModel):
     """
     What the caller hears as one of this attachment's tools starts, one setting for all
     of them. `auto` (the default for a new attachment): the platform decides for each
-    call whether a line is worth saying, and the model writes the line when one is said.
-    `off`: nothing (what an attachment made before this field reads as).
+    call whether a line is worth saying, and the model writes the line when one is
+    said. `off`: nothing (what an attachment made before this field reads as).
     """
     settings: dict[str, Any]
     agent_id: str
@@ -1547,8 +1545,8 @@ class AgentSessionTransferItem(APIModel):
         ]
     ] = None
     """
-    merged: how the call between the caller and the transfer target ended.
-    caller_hangup: the caller hung up (on an outbound call, the person the agent
+    merged: how the call between the caller and the transfer target
+    ended. caller_hangup: the caller hung up (on an outbound call, the person the agent
     called). transfer_target_hangup: the transfer target hung up. conversation_timeout:
     the call reached the agent's maximum call duration, counted from the start of the
     call. connection_lost: a line dropped, nobody hung up. Null when it cannot be told,
@@ -1955,13 +1953,13 @@ class AgentSessionListenToken(APIModel):
     expires_at: str
     transport: Optional[Literal["livekit"]] = None
     livekit_url: str
-    token: str
+    token: str = Field(repr=False)
 
 
 class AgentSessionRecordingTrack(APIModel):
     role: Union[Literal["agent", "user", "human"], str]
     status: Union[Literal["requested", "active", "complete", "failed"], str]
-    url: Optional[str] = None
+    url: Optional[str] = Field(default=None, repr=False)
     expires_at: Optional[str] = None
     duration_ms: Optional[int] = None
     started_at: Optional[str] = None
@@ -2116,7 +2114,7 @@ class AgentSessionToken(APIModel):
     max_duration_seconds: int
     transport: Literal["livekit"]
     livekit_url: str
-    token: str
+    token: str = Field(repr=False)
 
 
 class AgentTemplateFieldText(APIModel):
@@ -2405,15 +2403,15 @@ class AgentReengagePatch(APIModel):
     The follow-ups the agent makes while the caller stays silent, in order, 1 to 10
     steps. Used only while `enabled` is true. A new agent starts with two steps, after 8
     and 10 seconds. When the caller speaks, the sequence starts over from the first
-    step. Agents created before these settings existed keep their earlier behavior until
-    changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later. Replaces
-    the whole list. Cannot be sent together with `schedule`.
+    step. Agents created before these settings existed keep their earlier behavior
+    until changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later.
+    Replaces the whole list. Cannot be sent together with `schedule`.
     """
     exhausted_action: Optional[Union[Literal["wait", "hangup"], str]] = None
     """
     What happens when the last follow-up goes unanswered. `wait` (what a new agent
-    starts with): the agent stays quiet until hangup_after_seconds ends the call.
-    `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
+    starts with): the agent stays quiet until hangup_after_seconds ends the
+    call. `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
     silence. hangup_farewell_mode applies to either hangup. Agents created before this
     setting existed are on `hangup` until changed.
     """
@@ -2473,12 +2471,12 @@ class AgentTransferDestinationPatch(APIModel):
     Destination for type `sip`: the SIP address to transfer the call to, written
     `sip:user@host[:port][;transport=udp|tcp|tls]`, for example
     `sip:support@pbx.example.com`. The host must be a public domain name or IP address,
-    and a `sips:` URI uses TLS. The URI holds only the address, in at most 512
-    characters: a password, headers or any other parameter is rejected, so use
+    and a `sips:` URI uses TLS. The URI holds only the address, in at most
+    512 characters: a password, headers or any other parameter is rejected, so use
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
     object of header names and values, up to 20. A name starts with `X-` followed by
@@ -2553,7 +2551,7 @@ class AgentTransferDestinationPatch(APIModel):
     same SIP URI) while it stays a warm SIP destination on the same host and port, and
     loses them otherwise.
     """
-    auth_password: Optional[str] = None
+    auth_password: Optional[str] = Field(default=None, repr=False)
     """
     Write-only digest password that goes with `auth_username`. It is stored encrypted
     and no response ever returns it. Omit it, or send an empty string, to keep the
@@ -2775,7 +2773,7 @@ class AgentToolsPatch(APIModel):
 
 class ConversationInitWebhookPayload(APIModel):
     url: str
-    secret: Optional[str] = None
+    secret: Optional[str] = Field(default=None, repr=False)
     """
     Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
     report `has_secret` instead of the value. Omit it (or send null) to keep the secret
@@ -2798,7 +2796,7 @@ class ConversationInitWebhookPayload(APIModel):
 
 class PostCallWebhookPayload(APIModel):
     url: str
-    secret: Optional[str] = None
+    secret: Optional[str] = Field(default=None, repr=False)
     """
     Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
     report `has_secret` instead of the value. Omit it (or send null) to keep the secret
@@ -2943,12 +2941,12 @@ class AgentContextPatch(APIModel):
 class AgentLLMCustomConfig(APIModel):
     base_url: str
     model: str
-    api_key: Optional[str] = None
+    api_key: Optional[str] = Field(default=None, repr=False)
     """
     Sent to your endpoint as the Authorization bearer token; write-only, reads return
     null. Required when introducing `custom`; omit to keep the stored key when updating.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Extra headers sent on every request to your endpoint, such as
     `x-vercel-protection-bypass`. Reads return the stored map. Omit to keep the stored
@@ -3411,9 +3409,9 @@ class AgentTestToolMock(APIModel):
 
 class AgentTestToolMocks(APIModel):
     """
-    all: every tool answers from a mock, except real_tools, which run for real.
-    selected: only the listed tools do, the rest follow fallback. none: every tool hits
-    its real endpoint.
+    all: every tool answers from a mock, except real_tools, which run for
+    real. selected: only the listed tools do, the rest follow fallback. none: every tool
+    hits its real endpoint.
     """
 
     strategy: Optional[Union[Literal["all", "selected", "none"], str]] = None
@@ -3606,8 +3604,8 @@ class AgentTestSimulationResult(APIModel):
 
 class AgentTestMockGap(APIModel):
     """
-    Calls of one tool the test prepared no answer for. A run with a gap never passes
-    cleanly: it fails with needs_review.
+    Calls of one tool the test prepared no answer for. A run with a gap never
+    passes cleanly: it fails with needs_review.
     """
 
     tool_name: str
@@ -3983,7 +3981,7 @@ class AgentWebhookArgumentPayload(APIModel):
 class ToolHeader(APIModel):
     name: str
     kind: Union[Literal["custom", "authorization_bearer", "authorization_basic"], str]
-    value: Optional[str] = None
+    value: Optional[str] = Field(default=None, repr=False)
     """
     Header value; null for write-only headers: the credential kinds
     (authorization_bearer / authorization_basic) and custom headers whose name looks
@@ -4094,8 +4092,8 @@ class AgentTool(APIModel):
     """
     What the caller hears as this tool starts, when the agent's own reply has not said
     anything yet. `auto` (the default for a new tool): the platform decides for each
-    call whether a line is worth saying, and the model writes the line when one is said.
-    `static`: the agent says `message` as written (required, one language). `off`:
+    call whether a line is worth saying, and the model writes the line when one is
+    said. `static`: the agent says `message` as written (required, one language). `off`:
     nothing (what a tool created before this field reads as). Applies to blocking
     webhook tools and to client tools with `expects_response: true`. It is stored but
     not used for other tools.
@@ -4112,7 +4110,7 @@ class AgentTool(APIModel):
 
 
 class AgentToolSigningSecret(APIModel):
-    secret: str
+    secret: str = Field(repr=False)
     """The new signing secret. Store it now: it is never returned again."""
     signing: AgentWebhookToolSigningStatus
 
@@ -4145,7 +4143,7 @@ class AgentToolTestResult(APIModel):
     """Time from sending the request to the response, in milliseconds."""
     response_body: Optional[str] = None
     """Response body as text, cut to a size limit (see `response_truncated`)."""
-    response_headers: Optional[dict[str, str]] = None
+    response_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """Response headers from your endpoint."""
     response_truncated: Optional[bool] = None
     """
@@ -4725,7 +4723,7 @@ class PhoneNumber(APIModel):
     """
     Imported `sip` numbers: the termination digest username. Passwords are never echoed.
     """
-    termination_headers: Optional[dict[str, str]] = None
+    termination_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Imported `sip` numbers: custom SIP headers added to every outbound INVITE through
     the termination.
@@ -4822,7 +4820,7 @@ class PhoneNumberSummary(APIModel):
     """
     Imported `sip` numbers: the termination digest username. Passwords are never echoed.
     """
-    termination_headers: Optional[dict[str, str]] = None
+    termination_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Imported `sip` numbers: custom SIP headers added to every outbound INVITE through
     the termination.
@@ -4883,7 +4881,7 @@ class WhatsAppAccount(APIModel):
     The callback URL to enter in your Meta app's WhatsApp webhook settings. Empty (`""`)
     when this deployment has no public origin configured.
     """
-    webhook_verify_token: str
+    webhook_verify_token: str = Field(repr=False)
     """
     The verify token to enter next to the callback URL in your Meta app's webhook
     settings. Not a secret of the platform: it is the handshake value Meta sends back.

@@ -328,20 +328,6 @@ def brain(store, trace=None, cancel=None, resume=None, fast=False, keep: str = N
         logger.debug(f'concierge: no brain - {e}'); return None
 
 
-def look_brain(store, trace=None, cancel=None):
-    """The QUICK model for the pass of a turn that only chooses a look-up (the owner, 2026-11-26: a tester waited 30 s and more for Monday's
-    calendar): the model he set for quick work under AI routing, on the Assistant's own AI - None where there is none, it is the model the
-    Assistant speaks on already, or the Assistant is a CLI (its session is its every pass)."""
-    from . import demo, brainroute
-    p, m = pick(store), model_of(store)
-    q = brainroute.by_level(store).get('quick') or {}
-    quick = '' if demo.enabled() or is_cli(store) or q.get('pick') != p else q.get('model') or ''
-    if not quick or llm_mod.split_effort(quick)[0] == llm_mod.split_effort(m)[0]: return None
-    try: return llm_mod.build_llm(store, pick=p, model=quick, trace=trace, cancel=cancel, job='assistant')
-    except Exception as e:
-        logger.debug(f'concierge: no quick model for the look-up pass - {e}'); return None
-
-
 def _sid(store, tid: int) -> str: return str(store.get_setting(f'{SID_KEY}:{tid}') or '')
 
 
@@ -377,11 +363,13 @@ def restore_current(store, tid: int = None) -> dict | None:
     key = current_key(store)
     if not key: return None
     # the first rail after a restart is still being built: the item is shown from its own rows
-    if not key.startswith('fyis:') and getattr(store, 'rail_cold_building', lambda: False)():
+    if not key.startswith('fyis:') and funnel.cold(store):
         quick = funnel.item_for_key(store, key)
-        if quick: return card_for(quick) | {'presentation_revision': quick.get('presentation_revision')}
-    try: item = funnel.batch_item(store, key) if key.startswith('fyis:') else (funnel.next_item(store, key, include_surfaced=True)
-                                                                               or funnel.item_for_key(store, key))
+        if quick: return card_for(funnel.worn(store, quick)) | {'presentation_revision': quick.get('presentation_revision')}
+    from . import railwalk
+    # ...off the rail the walk knows, as the walk's own open reads it; built for its key only where that rail lacks it or a press moved it
+    try: item = railwalk.known_item(store, key) or (funnel.batch_item(store, key) if key.startswith('fyis:') else
+                                                    funnel.next_item(store, key, include_surfaced=True) or funnel.item_for_key(store, key))
     except Exception as e:
         logger.warning(f'concierge: could not read the current item {key} - {e}'); item = None
     # ...a mail row whose task closed elsewhere is no row any build draws: it stays on the table as its task, under the key it was put up by
@@ -391,6 +379,7 @@ def restore_current(store, tid: int = None) -> dict | None:
     # a new line on its thread is being triaged: not drawable THIS moment, still the row the owner is on - back when triage lands
     if not item or item.get('settling'): return None
     if item.get('tid') and (store.get_task(int(item['tid'])) or {}).get('Status') in ('done', 'dropped'): item = item | {'closed': True}
+    item = funnel.worn(store, item)
     card = card_for(item) | {'presentation_revision': item.get('presentation_revision')}
     if item.get('kind') == 'fyis': card['items'] = [card_for(i) for i in item.get('items') or []]   # the handful, entry by entry
     return card
@@ -400,25 +389,6 @@ def restore_current(store, tid: int = None) -> dict | None:
 def _remember_sid(store, tid: int, llm):
     sid = getattr(llm, 'session_id', '') or ''
     if sid and sid != _sid(store, tid): store.set_setting(f'{SID_KEY}:{tid}', sid, 'assistant')
-
-
-def tools_block(store) -> str:
-    """What a CLI brain may DO - Taskuary's own API, from a shell, with the agent token. Reading and
-    rerunning are the assistant's; sending, approving and pushing stay the owner's buttons (guard.py
-    refuses them to this token anyway)."""
-    from . import config
-    cfg = config.load()['server']
-    tok = cfg.get('agent_token') or ''
-    base = f"http://127.0.0.1:{cfg.get('port', 7787)}/api"
-    return (f"WHAT YOU CAN DO YOURSELF (you have a shell)\nTaskuary's API is at {base}; every call carries the header "
-            f"X-Taskuary-Token: {tok}. GET /messages/<mid> reads a message; GET /tasks/<tid> reads a task (its comments hold what "
-            "agents found); POST /reports/<source_id>/rerun reruns a report (the answer carries the new report's text); POST /tools/run "
-            "{\"type\": ..., ...} runs a data tool; `taskuary --note \"...\"` leaves a line for the agents; the Hub takes discoveries, "
-            "ideas, comments and votes. Sending, approving, dismissing, pushing and changing operational records are the owner's buttons: "
-            "the API refuses them to this token. Tasks and records are made by Taskuary from your CALL line, and its receipt says when it happened. "
-            # coding exists only where a coding tool is connected (B3): without one, every hand-off is Send to agent
-            + ("A checkout or a long job is the coding agent's." if _coding(store) else
-               f"A long job is an agent's, through {buttons.label('regular_agent')}; no coding tool is connected here."))
 
 
 def _counsel(store) -> str:
@@ -775,7 +745,6 @@ def parse_decision(text: str) -> tuple[str, dict | None]:
     # done" called close with ref TQ-0004 and the ref was thrown away (2026-11-02)
     if (on := str(p.get('on') or p.get('ref') or '').strip()): d['on'] = on
     if p.get('new') is True or str(p.get('new')).lower() == 'true': d['new'] = True  # a job of its own, not the item's hand-off
-    if _yes(p.get('correction')): d['correction'] = True                          # the model read the turn as a correction (moves_on)
     if verb in ('next', 'remember') and str(p.get('section') or '').strip(): d['section'] = str(p['section']).strip()[:40]   # a rail heading (rail_section); a memory's place
     return text[:m.start()].strip(), d
 
@@ -812,19 +781,6 @@ def handoff_verb(store, verb):
     off and ended "I can't" (the real-model check, 2026-11-27) - the turn that ends there with nothing done is the general agent's."""
     from .toolcatalog import CODING_ONLY
     return 'regular_agent' if verb in CODING_ONLY and store is not None and not _coding(store) else verb
-
-
-# A CORRECTION LEAVES THE ITEM WHERE IT STANDS (the real-model check, 2026-11-27): "that's wrong - I already sent Marcus the answer" closed
-# the task with a note once COUNSEL no longer said so. The model marks a correction (params.correction) as it reads any decision; a put-down
-# or Next on that turn is refused here and the model is told what is open to it instead - never a word list
-MOVES_ON = ('close', 'close_note', 'next', 'task.complete', 'item.settle')
-UNMOVED = 'Nothing was put down - it stays where it was.'
-
-def moves_on(decision: dict | None, call: dict | None, marked: bool = False) -> str:
-    """The put-down or Next a correction asked for ('' when none): on a turn the model marked a correction, or any once `marked` (its retry)."""
-    if decision and (marked or decision.get('correction')) and decision.get('verb') in MOVES_ON: return decision['verb']
-    if call and (marked or _yes((call.get('params') or {}).get('correction'))) and call.get('kind') in MOVES_ON: return call['kind']
-    return ''
 
 
 def no_agent(store) -> str:
@@ -916,7 +872,7 @@ def cannot(item: dict | None, verb: str, store=None) -> str:
     if verb == 'report_off' and not _report_on(store, item):
         return f"There's no report on {what} running on its clock to switch off."
     # ...an agent still WORKING on it takes the words as its next prompt (agent.tell, the owner 2026-11-02)
-    if verb == 'answer_agent' and item.get('kind') != 'agent' and not (item.get('tid') and _on_task(item['tid'])):
+    if verb == 'answer_agent' and item.get('kind') != 'agent' and not (item.get('tid') and _on_task(item['tid'], store)):
         return f"There's nothing to answer on {what} - nothing on it is waiting for an answer."
     # SEND AND CLOSE is Close out's other send (the owner, 2026-11-03): a reply drafted on a task - never a close-out's merge, one email of
     # several (slots.py) or a question parked for the sender - and wherever Send itself could not go, nor can it
@@ -955,7 +911,7 @@ def cannot(item: dict | None, verb: str, store=None) -> str:
             block = outbound.send_block(store, capabilities.draft_channel(store, item['rid'])) or 'its channel cannot deliver a reply'
             return f"The draft on {what} cannot be sent from here - {block}."
     # an agent already RUNNING on the task is not handed it again (the owner, 2026-10-01) - the dispatch door refuses it too
-    if verb in ('coding_agent', 'regular_agent') and item.get('tid') and _on_task(item['tid']):
+    if verb in ('coding_agent', 'regular_agent') and item.get('tid') and _on_task(item['tid'], store):
         return f"{what} is already being worked on - it is not handed off a second time."
     if verb == 'coding_agent' and store is not None:
         # no coding tool connected: there is no coding agent to offer at all - not even as an alternative (2026-10-16)
@@ -992,8 +948,6 @@ def cannot(item: dict | None, verb: str, store=None) -> str:
     return ''
 
 
-# THE WALK RAN OUT WITH WORK STILL ON ITS WAY (surface): said on the phone; on the desk the Walk button stands in its place
-PENDING = 'Nothing else needs you right now; '
 # ...said of an item that is NOT on the table: the one in front of the owner is open already (_say drops it there)
 OPEN_IT = ' Open it if you want its own buttons.'
 
@@ -1263,7 +1217,7 @@ def _shows(store, it: dict, b: str, known: dict = None) -> bool:
     task = lambda: once('task', lambda: store.get_task(int(tid)) or {})
     saved = lambda: once('saved', lambda: store.resumable_session(tid))
     if b == 'reopen': return bool(it.get('closed')) or str(task().get('Status') or '') in ('done', 'dropped')
-    if b == 'stop_agent': return _on_task(tid)
+    if b == 'stop_agent': return _on_task(tid, store)
     if b == 'continue': return bool(saved()) and not _general(store, it)
     # ...and Review changes on work left to review after its session is gone (the owner, 2026-11-10: "yes, keep it"): the same fact that lights
     # it (rulebook.changes_waiting), so the lit button always has something to open - the landing card's own diff (TaskPage `diff`)
@@ -1272,7 +1226,7 @@ def _shows(store, it: dict, b: str, known: dict = None) -> bool:
         return _agent_holds(store, it) or bool(saved()) or bool(tid and rulebook.changes_waiting(store, int(tid)))
     if b == 'share': return _agent_holds(store, it) or bool(saved())
     # Share stands on a task's row whenever no agent is at work on it (TaskPage: a Result to share, or a summary to email)
-    if b == 'share_result': return not _on_task(it['tid'])
+    if b == 'share_result': return not _on_task(it['tid'], store)
     if b == 'attach': return bool(it.get('rid'))
     # Copy is a draft's that cannot be sent from here (ReviewDecision, the owner 2026-10-22) - it stood on every task's list of buttons
     if b == 'copy': return bool(it.get('rid')) and cannot(it, 'approve', store)
@@ -1451,7 +1405,7 @@ def continuable(store, tid) -> bool:
     "A stopped agent's work can be picked up: a coding session's own CLI conversation, or a general agent's saved chat with nothing live on it."
     if store.resumable_session(tid): return True
     t = store.get_task(tid) or {}
-    return general.handles(t) and not _on_task(tid) and bool(general.chat_rows(store, tid, run=True))
+    return general.handles(t) and not _on_task(tid, store) and bool(general.chat_rows(store, tid, run=True))
 
 
 def _did(store, tid: int, said: str, kind: str, outcome: dict | None = None) -> dict:
@@ -1539,7 +1493,7 @@ def _stop_now(store, tid: int, item: dict | None, t: int | None, actor: str) -> 
     desk (b757c3e0d), so there was no button to light, and the Assistant answered "Stopping it." over an agent it never touched. A typed
     put-down acts (2026-10-23); this is one. No agent running is said, never pretended."""
     ref = task_ref(t) if t else ''
-    if not t or not _on_task(t): say_ = f"No agent is running{' on ' + ref if ref else ''} - nothing to stop."
+    if not t or not _on_task(t, store): say_ = f"No agent is running{' on ' + ref if ref else ''} - nothing to stop."
     elif turnend.stop(store, int(t)): say_ = f"Stopped the agent on {ref} - type to it to carry on."
     else: say_ = f"The agent on {ref} did not stop - press the x on its turn."
     record_related(store, tid, item, 'assistant', say_)
@@ -1941,7 +1895,7 @@ def _named(files) -> str:
 def _opened(store, tid: int, target: int) -> dict:
     "The task brought up as a press of its rail row does, and where his words go there - nothing written in it."
     t = store.get_task(int(target)) or {}
-    live = _on_task(int(target)) or t.get('RunStatus') == 'running' or _queued(store, int(target))
+    live = _on_task(int(target), store) or t.get('RunStatus') == 'running' or _queued(store, int(target))
     said = f"Opened {task_ref(int(target))} - {'its agent hears what you type in its box' if live else 'type it in its box'}."
     record(store, tid, 'assistant', said)
     return {'say': said, 'options': [], 'chips': [], 'decision': None, 'open': f'#task={int(target)}'}
@@ -1960,7 +1914,7 @@ def _tell_now(store, tid: int, target: int, said: str, actor: str, owner: str = 
     o = r.get('outcome') or {}
     when = ('it has them now' if o.get('delivered') else
             "they wait until you trust its sender" if o.get('state') == 'held_stranger' else
-            'they go in when its agent starts - it waits its turn' if _queued(store, target) and not _on_task(target) else
+            'they go in when its agent starts - it waits its turn' if _queued(store, target) and not _on_task(target, store) else
             'they go in when it stops at its prompt')
     sent = f" with {_named(o.get('files'))}" if o.get('files') else ''
     # ...and on the phone, that its answer comes back there (general.to_agent made the promise; remote_assistant.turn_ended keeps it)
@@ -2848,14 +2802,6 @@ def warm(store, actor: str = 'owner', wait: bool = False, changed: bool = False)
     return False
 
 
-_NUMBERED = re.compile(r'^\s*(\d+)[.)]\s*(.+?)\s*$', re.M)
-
-def _numbered(text: str, n: int) -> dict:
-    """{1: line, ..., n: line} from a numbered answer - all n of them, or nothing."""
-    got = {int(k): v for k, v in _NUMBERED.findall(text or '') if 1 <= int(k) <= n}
-    return got if len(got) == n else {}
-
-
 def open_day(store, actor: str = 'owner') -> dict:
     """The first line of a new chat: the day in a breath, then the buttons that start the walk. Written
     once per chat - a conversation that already has turns is not re-opened."""
@@ -3741,13 +3687,13 @@ def call_turn(store, tid: int, call: dict, item: dict | None, text: str, actor: 
             if who and not person(store, who):
                 raise CallMiss(f"Nobody called {who} has written here, so there is no address to hand {named} to - {kind} takes an "
                                "email address as `who`. Nothing was written.")
-        if kind == 'agent.stop' and not _on_task(t) and (store.get_task(t) or {}).get('RunStatus') != 'running':
+        if kind == 'agent.stop' and not _on_task(t, store) and (store.get_task(t) or {}).get('RunStatus') != 'running':
             raise CallMiss(f"No agent is running on {named} - there is nothing to stop. Nothing was changed.")
         # ...and an ANSWER with nobody to hear it (real-AI walk, 2026-10-18): "tell the agent on TQ-n ..." with no session on TQ-n
         # came back as a card, and on the next try as a coding agent nobody asked for. The fact goes back, with the real roads
         # (an agent's own card on the table was built from its live session: it is the run that asked)
         # ...and an agent waiting its turn to start hears them too: they wait in its box until it starts (_queued)
-        live = kind in ('agent.answer', 'agent.tell') and (_on_task(t) or (store.get_task(t) or {}).get('RunStatus') == 'running' or _queued(store, t))
+        live = kind in ('agent.answer', 'agent.tell') and (_on_task(t, store) or (store.get_task(t) or {}).get('RunStatus') == 'running' or _queued(store, t))
         # ...but words for an agent the owner stopped, or a restart cut off, ARE "carry on" (the overnight run, 2026-11-03: "carry on with the
         # vendor notes" was answered "press Try again or Run another agent"): its saved conversation picks up with them as the owner's note
         if kind in ('agent.answer', 'agent.tell') and not live and continuable(store, t):
@@ -4214,10 +4160,10 @@ def close_task(store, tid: int, actor: str = 'owner', save: bool = True, status:
     leave a reply waiting for a yes), its live agent stopped, then the task itself - `status` done, or dropped for a put-down
     (Let it go, a batch folded away); `note` is the door's own line on the task. False when already closed with no draft.
     `save`: kept for its callers - nothing is written up at a close any more."""
-    # ...and a write-up running for this task (writeup.py) finishes first: a close from anywhere - the task page, the chat, an
-    # operation - never ends the session before its transcript is harvested, and lands on what the write-up left
-    from . import writeup
-    if not writeup.in_job(): writeup.wait_for(tid)
+    # THE ROW IS CLOSED FIRST, THE AGENT'S STOP BEHIND IT (the owner, 2026-12-10: "hitting done should be instant as well, basically like
+    # hitting next.."): every write of the close is made here, and what takes seconds - a write-up still running, the agent's process let go
+    # of (2-7 s), a kept server ended - runs on a thread of its own (_stop_behind). Done inside the press, under the walk's one lock, a 3 s
+    # stop held Done 3.3 s and every Next, Back and row click pressed behind it 3 s each.
     t = store.get_task(tid) or {}
     if not t: return False
     closed = t.get('Status') in ('done', 'dropped')
@@ -4227,35 +4173,23 @@ def close_task(store, tid: int, actor: str = 'owner', save: bool = True, status:
     # the record, and no second voice summarises it on the way out (below)
     # A READY REPLY PUT DOWN UNSENT is said on the task, once - Mark done threw it away without a word, and the task kept saying a
     # reply was owed (walk 2026-10-29). No confirm: closing is the owner's decision; the draft stays on its review
+    # ...and a draft HELD while an agent worked it is decided too - it stayed held and invisible for good (A6); a task's emails are its slots' own
+    from . import verdicts
     dropped = False
-    while rv:
-        dropped |= rv.get('Kind') != 'action' and bool(str(rv.get('DraftText') or '').strip())
-        store.decide_review(rv['ReviewId'], 'no_reply', None, actor, note=CLOSED_TASK)
-        rv = store.pending_review(tid, live_only=False)
-    # ...and a draft HELD while an agent worked it is decided too - it stayed held and invisible for good (A6)
-    for h in store._rows("SELECT ReviewId FROM review WHERE TaskId=? AND Status='held'", (tid,)):
-        store.decide_review(h['ReviewId'], 'no_reply', None, actor, note=CLOSED_TASK)
+    for r in store._rows("SELECT * FROM review WHERE TaskId=? AND (Status='held' OR Status='pending' AND Kind<>'slot') ORDER BY ReviewId DESC", (tid,)):
+        dropped |= verdicts.settle(store, r['ReviewId'], 'no_reply', None, actor, note=CLOSED_TASK) and r['Status'] == 'pending' and r.get('Kind') != 'action' and bool(str(r.get('DraftText') or '').strip())
     if dropped: store.add_comment(tid, actor, 'human', 'Closed without sending the drafted reply.')
     from .ingest import REPLY_TAG
     if store.task_has_tag(tid, REPLY_TAG): store.tag_task(tid, REPLY_TAG, on=False, actor=actor)     # a closed task owes nothing
-    # a closed task has nobody working it: the PATCH road stops the session and this one did not, so
-    # "close it" from the chat left the agent running in the checkout (2026-09-03)
-    try:
-        from . import terminal
-        s = terminal.session_for(tid)
-        if s and getattr(s, 'alive', False):
-            terminal.close(s.sid)
-            store.add_comment(tid, actor, 'human', 'Stopped the agent - the task was closed from the chat.')
-    except Exception as e: logger.warning(f'concierge: the agent on {task_ref(tid)} was not stopped - {e}')
-    # ...and what his press kept running for it (a server, serve.py) ends with it: nothing of a closed task's runs on
-    from . import serve
-    serve.stop_task(tid)
     if note and not closed: store.add_comment(tid, actor, 'human', note)
     if not closed: store.update_task(tid, {'Status': status}, actor)
+    # a closed task has nobody working it: the PATCH road stops the session and this one did not, so
+    # "close it" from the chat left the agent running in the checkout (2026-09-03) - once its row reads closed: the stop ends only a closed task's
+    _stop_behind(store, tid, actor)
     # ...and a start in flight for a line of his is over with it: the turn it was opening was stopped by the close, and the mark it left read
     # the closed task "at work" until that turn's thread let go (a stress round, 2026-11-18)
     from . import general
-    general.answered(tid, every=True)
+    general.answered(tid, every=True, store=store)
     from . import selfclose
     selfclose.unclaim(store, tid, actor)            # a finished task is nobody's to end any more
     # ...his close is HIS press only (`press`, by default when he is the actor): a road's own close - a merged PR, a workflow's end, a fold -
@@ -4277,6 +4211,65 @@ def close_task(store, tid: int, actor: str = 'owner', save: bool = True, status:
     return True
 
 
+def _stop_behind(store, tid: int, actor: str):
+    """What a close ends besides the row, never inside the press: the agent live on it is out of the sessions at once - nothing finds it
+    working - and its process is let go of on a thread (terminal.close, behind); what his press kept running for it (a server, serve.py)
+    ends there too. A write-up running for the task (writeup.py) finishes first, as ever: a close never ends the session before its
+    transcript is harvested - so then the whole stop waits behind it, on that thread. THE STOP IS OWED UNTIL IT IS TRUE (owed_stop: the
+    session live at the press, who pressed): a row of the store, finished by stop_owed - here, on the clock, at the next start."""
+    from . import serve, terminal, writeup
+    try: was = terminal.session_for(tid, store)
+    except Exception: was = None
+    sid = was.sid if was and getattr(was, 'alive', False) else None
+    with _STOP_LOCK:
+        if tid in _STOPPING or not (sid or serve.of_task(tid)): return       # ...a stop of it is on its way, or nothing of it runs
+        _STOPPING.add(tid)
+    store._exec('INSERT OR REPLACE INTO owed_stop (TaskId, Sid, Actor) VALUES (?,?,?)', (int(tid), sid, actor))
+    waits = bool(sid) and not writeup.in_job() and writeup.running(tid)
+    if sid and not waits: terminal.close(sid, behind=True)
+    def rest():
+        try:
+            if left := not waits and terminal.LEAVING.get(sid): left.wait(600)
+            if waits: writeup.wait_for(tid)
+            # ...THE SESSION LIVE AT THE PRESS, never whichever the task has by now, and only while the task is still closed: Done, his line
+            # opening it again, a new turn, the write-up ending - the new agent was closed on an open task (review 2, 2026-12-10)
+            if waits and getattr(was, 'alive', False) and _closed(store, tid): terminal.close(sid)
+        except Exception as e: logger.warning(f'concierge: the agent on {task_ref(tid)} was not stopped - {e}')
+        finally: stop_owed(store, tid, mine=True)
+    threading.Thread(target=rest, daemon=True, name=f'close-behind-{tid}').start()
+
+
+_closed = lambda store, tid: (store.get_task(tid) or {}).get('Status') in ('done', 'dropped')
+_STOPPING, _STOP_LOCK = set(), threading.Lock()       # the tasks a thread is ending the stop of right now: one at a time each
+def stop_owed(store, tid: int, mine: bool = False) -> bool:
+    """ONE OWED STOP, FINISHED WHERE IT CAN BE - the one road, from the close's own thread and the clock (stops_owed). A session a close
+    took out of the sessions and could not end (terminal.UNCLOSED) is tried again, whatever the task reads by now: nothing else can find
+    it. "Stopped the agent" is written once that session is gone, never before (review 2, 2026-12-10: a close that raised was logged,
+    never tried again, and the task already said it was stopped); what a task still closed kept running ends with it. True: nothing is
+    owed any more; False: kept, with its row, for the next look."""
+    from . import serve, terminal
+    with _STOP_LOCK:
+        if not mine and tid in _STOPPING: return False
+        _STOPPING.add(tid)
+    try:
+        if not (o := store._one('SELECT Sid, Actor FROM owed_stop WHERE TaskId=?', (int(tid),))): return True
+        sid, closed = o['Sid'], _closed(store, tid)
+        if sid in terminal.LEAVING or (mine and sid in terminal.UNCLOSED): return False        # ...its close is still at it, or raised a moment ago: the clock's to try again
+        if sid in terminal.UNCLOSED: terminal.close(sid)
+        if sid and sid not in terminal.SESSIONS: store.add_comment(tid, o['Actor'] or 'owner', 'human', 'Stopped the agent - the task was closed from the chat.')
+        if closed: serve.stop_task(tid)
+        store._exec('DELETE FROM owed_stop WHERE TaskId=?', (int(tid),))
+        return True
+    except Exception as e: logger.warning(f'concierge: the stop {task_ref(tid)} is owed is kept for the next look - {e}'); return False
+    finally:
+        with _STOP_LOCK: _STOPPING.discard(tid)
+
+
+def stops_owed(store) -> int:
+    "Every stop a close still owes, tried again (stop_owed) - the clock's look (waitroom.tick), and a start's. How many are owed no more."
+    return sum(stop_owed(store, r['TaskId']) for r in store._rows('SELECT TaskId FROM owed_stop'))
+
+
 def close_behind(store, tid: int, actor: str = 'owner') -> bool:
     """The owner's close of a task whose reply has gone: with an agent live on it, the session is written up and the task closed BEHIND the
     press, by the job Mark done's own press starts (writeup.start) - the agent stops at once and the press answers once its session is kept.
@@ -4284,7 +4277,7 @@ def close_behind(store, tid: int, actor: str = 'owner') -> bool:
     its head still drawn (the real-CLI walk, 2026-11-11). True: closed, or closing behind the press."""
     from . import terminal, writeup
     if writeup.closing(tid): return True               # ...the page's second ask, a beat later: the same close, on its way
-    try: s = terminal.session_for(tid)
+    try: s = terminal.session_for(tid, store)
     except Exception: s = None
     if writeup.in_job() or not (s and getattr(s, 'alive', False)): return close_task(store, tid, actor)
     writeup.start(store, tid, close=True, actor=actor, no_reply=True, sid=getattr(s, 'sid', None))
@@ -4389,7 +4382,7 @@ def setup_task(store, text: str, actor: str = 'owner', title: str = '', kind: st
     # leading verb off it, and "Add Erin to payroll" became "Erin to payroll" (the owner, 2026-10-11: no word lists)
     title = general.title_of(title) or general.title_of(words)
     from . import browserview
-    tid = store.create_task({'Title': title, 'Summary': own, 'Files': list(files or []), 'Kind': kind, 'Status': 'open', 'Priority': 'normal', 'OriginBase': 'owner',
+    tid = store.create_task({'Title': title, 'Summary': own, 'Goal': own, 'Files': list(files or []), 'Kind': kind, 'Status': 'open', 'Priority': 'normal', 'OriginBase': 'owner',
                              # a CODING hand-off is the owner's own job, not a Taskuary set-up: marked
                              # assistant:setup it read as "Taskuary's own work" and opened in Taskuary's
                              # checkout, whatever it was about (the owner, 2026-09-24: an issue in another repository)
@@ -4403,7 +4396,6 @@ def setup_task(store, text: str, actor: str = 'owner', title: str = '', kind: st
     # ...and a file he attached is the task's own, in its folder, named there (outputs.take_in_ask - New's own road too)
     from . import outputs
     files = outputs.take_in_ask(store, tid, actor)
-    general.own_title(store, tid, words)            # ...called by his words, until its agent names it (general.take_name)
     # A task the owner creates in the Assistant deserves the same concrete list surface as work
     # triage creates from an incoming ask. With no checklist the card rendered Summary as a banner,
     # then rendered the identical own-message below it; there was no box and the ask appeared three
@@ -4446,7 +4438,9 @@ def card_for(item: dict) -> dict:
                                        'danger', 'danger_aim', 'subject',
                                        'presentation_revision', 'order_band', 'processing_id', 'member_ids', 'members', 'aliases', 'unread', 'deferred', 'watching', 'actionable', 'paused', 'closed',
                                        # ...and an FYI row speaking for its email thread: the mails it opens on (processing_unread.fold_fyi_threads)
-                                       'brief_today', 'thread', 'thread_n', 'thread_items')} | ({'dashboard': True} if item.get('dashboard') else {})   # a dashboard's row draws the dashboard
+                                       'brief_today', 'thread', 'thread_n', 'thread_items',
+                                       # ...and the task's one status the rail row wears (funnel.worn): the header draws the row's own
+                                       'State', 'answered', 'chat_done')} | ({'dashboard': True} if item.get('dashboard') else {})   # a dashboard's row draws the dashboard
 
 
 def _fyi_card(item: dict, batch: list, gists: dict) -> tuple:
@@ -4644,7 +4638,7 @@ _OPS = {'coding_agent': ('task.create_from_message', True), 'regular_agent': ('t
         # ...ending the session SETTLES the table, as AUTO below already says it does: it stayed False, so the walk held the same
         # item with the same button after it ran and the owner was stuck on it (2026-09-28: "it should just move to next")
         'stop_agent': ('agent.stop', True), 'rerun': ('report.rerun', True), 'report_off': ('report.pause', True), 'continue': ('agent.continue', False),
-        # the slipped card's answers (spec 2026-10-12): each settles the item - a chase is the task's agent's, woken by lateness (checkback.late)
+        # the slipped card's answers (spec 2026-10-12): each settles the item - a chase is the task's agent's card
         'let_go': ('task.let_go', True), 'elsewhere': ('task.elsewhere', True),
         'test_connection': ('connection.test', False), 'split': ('task.split', False),
         # a meeting's Prepare: a researcher on its people and subject, reading the saved mail - the meeting stays on the table
@@ -4718,10 +4712,10 @@ def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', t
     if kind == 'general':
         # ...AT WORK FROM THE MOMENT IT IS MADE (the bug hunt, 2026-11-12: New opened the task at once, and for the seconds its outputs were
         # read before the first turn it said "agent done" with Mark done lit, over an agent that had not begun): a start in flight, as
-        # every other start is (OPENING), until the first turn ends
-        general.OPENING.add(made['taskId'])
+        # every other start is (turnend.start), until the first turn ends
+        turnend.start(store, made['taskId'])
         try: session = general.start_session(store, made['taskId'], actor=actor, pick=pick, model=model)
-        except Exception: general.OPENING.discard(made['taskId']); raise
+        except Exception: turnend.unstart(store, made['taskId']); raise
         def first_turn():
             try:
                 # ...never a second line in the owner's name: their words are the task's own message already, and the chat drew them twice (the
@@ -4731,7 +4725,7 @@ def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', t
                 else: session.send_prompt(brief, brief=True)
             # ...a first turn that failed is filed on its task in plain words (send_prompt: say_failure) - nothing is left to raise into a thread
             except Exception as e: logger.info(f"task {made['taskId']}: its first turn failed - {e}")
-            finally: general.OPENING.discard(made['taskId'])
+            finally: turnend.unstart(store, made['taskId'])
         threading.Thread(target=first_turn, daemon=True).start()
         made['started'] = True
     return made
@@ -5967,11 +5961,8 @@ def _say(store, text: str, key: str = None, llm=None, actor: str = 'owner', trac
     # conversation so far is read here too, so it holds what came before this line and never the line itself, said again below it.
     from . import toolcatalog, pageview
     own_cli = llm is None and is_cli(store)
-    # ...the quick model for the look-up pass, on a turn of words alone: a picture is the usual model's to see
-    look = look_brain(store, trace, cancel) if llm is None and not own_cli and not images else None
     llm = _brain_for(store, tid, llm, trace, cancel)
     if llm and not own_cli: llm = _Timed(llm, cancel)     # the turn's one clock (TURN_WAIT)
-    if llm and look: look = _Timed(look, cancel); look.until = llm.until      # ...which the look-up pass is on too
     if llm and images: llm = _Showing(llm, images)        # what he showed rides every call of the turn, a look-up's answer too (walk 9, 43)
     adv_d = _decision(store, item) if llm else {}
     picks = toolcatalog.select_values(store, p['items']) if llm else ''
@@ -6044,15 +6035,7 @@ def _say(store, text: str, key: str = None, llm=None, actor: str = 'owner', trac
                       + (f"{shown_files(images)}\n" if images else '')
                       # ...and WHAT A FILE SAYS, read here (attachtext): the API brain cannot open a path, and the CLI one runs with its tools off
                       + (f"{said}\n" if images and (said := attachtext.block(attachtext.of_paths(images), 'WHAT THE ATTACHED FILES SAY')) else ''))
-        # THE LOOK-UP PASS ASKS THE QUICK MODEL (look_brain): what it says is kept only when it is a look-up to run - choosing one needs no
-        # thinking model. Anything else - words, an operation, nothing, a failure - is the usual model's to say, asked as it always was
-        first = None
-        if llm and look:
-            try: first = parse_call(_view_lines(str(look(system, asked, max_tokens=MAX_TOKENS) or '').strip()))
-            except (Stopped, TurnOut): raise
-            except Exception as e: logger.debug(f'concierge: the quick look-up pass failed, the usual model is asked - {e}')
-            if not (first and first[1] and toolcatalog.runs_now(first[1]['kind'])): first = None
-        raw, call = first or parse_call(_view_lines(str(llm(system, asked, max_tokens=MAX_TOKENS) or '').strip()))
+        raw, call = parse_call(_view_lines(str(llm(system, asked, max_tokens=MAX_TOKENS) or '').strip()))
         rail_read(llm, tid, rail, rail_sent)
         # A LOOK-UP runs at once and comes straight back, because it changes nothing and waits for
         # nobody. The model then answers with what it read - one round only, so a question can never
@@ -6106,14 +6089,6 @@ def _say(store, text: str, key: str = None, llm=None, actor: str = 'owner', trac
         logger.warning(f'concierge: the model pass failed - {e}'); failed = e
     if cancel is not None and cancel.is_set(): raise Stopped('stopped by the owner')
     if isinstance(failed, TurnOut): call = None          # ...the time is up: no look-up is run again for a question nobody will be asked
-    if not failed and (what := moves_on(decision, call)):
-        try: raw = _view_lines(str(llm(system, f"{table}\n\n{OWNER_SAYS}{text}\nYou called {what}. {shipped.prompt('concierge-corrected', what=what)}",
-                                       max_tokens=MAX_TOKENS) or '').strip())
-        except Exception as e: logger.warning(f'concierge: the pass after a refused put-down failed - {e}'); raw = ''
-        raw, call = parse_call(raw); raw, decision = parse_decision(raw); reply, options = parse_options(raw)
-        if moves_on(decision, None, marked=True): decision = None
-        if moves_on(None, call, marked=True): call = None
-        if not (reply or call or decision): reply = UNMOVED
     # A TURN THAT ASKED FOR CODING WORK WITH NO CODING HERE ENDS ON SEND TO AGENT, never on "I can't" (handoff_verb): it read a coding-only
     # look-up and stopped there with words alone - the owner's words are the general agent's brief
     if coded and not (failed or call or decision or options): decision, reply = {'verb': 'coding_agent', 'text': text, **({} if item else {'new': True})}, ''

@@ -56,6 +56,7 @@ __all__ = (
     "SearchListingsSortByType",
     "SearchListingsSortOrderType",
     "SelectorTypeType",
+    "SellerComplianceDocumentTypeType",
     "SellerEngagementContentTypeType",
     "SellerEngagementTypeType",
     "ServiceName",
@@ -64,6 +65,7 @@ __all__ = (
     "TrustCenterControlDomainType",
     "TrustCenterDocumentAccessTypeType",
     "TrustCenterProviderType",
+    "VariablePaymentRequestApprovalStrategyType",
 )
 
 
@@ -74,13 +76,17 @@ DimensionLabelTypeType = Literal["Region", "SagemakerOption"]
 FulfillmentOptionTypeType = Literal[
     "AMAZON_MACHINE_IMAGE",
     "API",
+    "AWS_VPC_SSE_CONNECT",
     "CLOUDFORMATION_TEMPLATE",
     "CONTAINER",
+    "DATA_AS_A_SERVICE",
     "DATA_EXCHANGE",
     "EC2_IMAGE_BUILDER_COMPONENT",
+    "ECR_PUBLIC",
     "EKS_ADD_ON",
     "HELM",
     "PROFESSIONAL_SERVICES",
+    "RTB_MODULE",
     "SAAS",
     "SAGEMAKER_ALGORITHM",
     "SAGEMAKER_MODEL",
@@ -111,7 +117,7 @@ PurchaseIndicatorTypeType = Literal[
     "AVAILABLE_FOR_USE_WITHOUT_SUBSCRIPTION", "NOT_AVAILABLE_FOR_SUBSCRIPTION"
 ]
 PurchaseOptionBadgeTypeType = Literal[
-    "AUTO_RENEW", "FUTURE_DATED", "PRIVATE_PRICING", "REPLACEMENT_OFFER"
+    "AMENDMENT", "AUTO_RENEW", "FUTURE_DATED", "PRIVATE_PRICING", "REPLACEMENT_OFFER"
 ]
 PurchaseOptionFilterTypeType = Literal[
     "AVAILABILITY_STATUS",
@@ -163,6 +169,9 @@ SearchListingsPaginatorName = Literal["search_listings"]
 SearchListingsSortByType = Literal["AVERAGE_CUSTOMER_RATING", "RELEVANCE"]
 SearchListingsSortOrderType = Literal["ASCENDING", "DESCENDING"]
 SelectorTypeType = Literal["Duration"]
+SellerComplianceDocumentTypeType = Literal[
+    "IN_FORM_41", "IN_NO_PERMANENT_ESTABLISHMENT_DECLARATION", "IN_TAX_RESIDENCY_CERTIFICATE"
+]
 SellerEngagementContentTypeType = Literal["LINK"]
 SellerEngagementTypeType = Literal[
     "BUY_NOW",
@@ -190,6 +199,9 @@ TermTypeType = Literal[
 TrustCenterControlDomainType = Literal["AI_GOVERNANCE", "RESILIENCE", "SECURITY"]
 TrustCenterDocumentAccessTypeType = Literal["DOWNLOAD", "REQUEST_ACCESS", "VIEW"]
 TrustCenterProviderType = Literal["DRATA", "OTHER", "VANTA"]
+VariablePaymentRequestApprovalStrategyType = Literal[
+    "AUTO_APPROVE_ON_CREATION", "AUTO_APPROVE_ON_EXPIRATION", "WAIT_FOR_APPROVAL"
+]
 MarketplaceDiscoveryServiceName = Literal["marketplace-discovery"]
 ServiceName = Literal[
     "abuse-signal",

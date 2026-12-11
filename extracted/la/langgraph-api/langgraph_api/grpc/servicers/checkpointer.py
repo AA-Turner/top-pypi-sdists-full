@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import grpc
-import orjson
+import meteorjson
 import structlog
 from google.protobuf.empty_pb2 import Empty  # ty: ignore[unresolved-import]
 from langgraph_grpc_common.conversion.checkpoint import (
@@ -137,7 +137,7 @@ class CheckpointerServicerImpl(CheckpointerServicer):
             checkpointer = await api_checkpointer.get_checkpointer()
             config = config_from_proto(request.config)
             filter_dict = (
-                orjson.loads(request.filter_json) if request.filter_json else None
+                meteorjson.loads(request.filter_json) if request.filter_json else None
             )
             before = config_from_proto_optional(request.before)
             limit = request.limit if request.HasField("limit") else None

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-admin-interface
-Version: 0.33.1
+Version: 0.33.2
 Summary: django's default admin interface with superpowers - customizable themes, popup windows replaced by modals and many other features.
 Author-email: Fabio Caccamo <fabio.caccamo@gmail.com>
 Maintainer-email: Fabio Caccamo <fabio.caccamo@gmail.com>

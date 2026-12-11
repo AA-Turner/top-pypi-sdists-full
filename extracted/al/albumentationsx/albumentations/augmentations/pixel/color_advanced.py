@@ -4,6 +4,8 @@ from typing import Annotated, Any, Literal, Self, TypedDict, cast
 
 from numpy.typing import NDArray
 
+from albumentations.augmentations.pixel.noise import _target_value_scale
+from albumentations.augmentations.utils import has_supported_channels
 from albumentations.core.invocation import SamplingContext
 from albumentations.core.transform_params import (
     SampledParams,
@@ -14,6 +16,7 @@ from albumentations.core.transform_params import (
 
 from ._color_shared import (
     CV2_INTER_LINEAR,
+    NUM_RGB_CHANNELS,
     AdditiveNoise,
     AfterValidator,
     BaseTransformInitSchema,
@@ -22,10 +25,7 @@ from ._color_shared import (
     ImageOnlyTransform,
     check_range_bounds,
     fpixel,
-    is_grayscale_image,
-    is_rgb_image,
     model_validator,
-    non_rgb_error,
     nondecreasing,
     np,
 )
@@ -191,9 +191,8 @@ class ColorJitter(ImageOnlyTransform):
         order: list[str],
         **params: Any,
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        if not is_rgb_image(img) and not is_grayscale_image(img):
-            msg = "ColorJitter transformation expects 1-channel or 3-channel images."
-            raise TypeError(msg)
+        if not has_supported_channels("ColorJitter", img, (1, NUM_RGB_CHANNELS)):
+            return img
         return fpixel.apply_color_jitter(img, brightness, contrast, saturation, hue, order)
 
     def apply_to_images(
@@ -224,8 +223,8 @@ class ChromaticAberration(ImageOnlyTransform):
             Default: (-0.05, 0.05).
 
         mode (Literal['green_purple', 'red_blue', 'random']): Type of color fringing to apply. Options are:
-            - 'green_purple': Distorts red and blue channels in opposite directions, creating green-purple fringing.
-            - 'red_blue': Distorts red and blue channels in the same direction, creating red-blue fringing.
+            - 'green_purple': Distorts red and blue channels in the same direction, creating green-purple fringing.
+            - 'red_blue': Distorts red and blue channels in opposite directions, creating red-blue fringing.
             - 'random': Randomly chooses between 'green_purple' and 'red_blue' modes for each application.
             Default: 'green_purple'.
 
@@ -298,7 +297,8 @@ class ChromaticAberration(ImageOnlyTransform):
         secondary_distortion_blue: float,
         **params: Any,
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        non_rgb_error(img)
+        if not has_supported_channels("ChromaticAberration", img, (NUM_RGB_CHANNELS,)):
+            return img
         return fpixel.chromatic_aberration(
             img,
             primary_distortion_red,
@@ -547,13 +547,13 @@ class PlanckianJitter(ImageOnlyTransform):
     def apply(
         self, img: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32], temperature: int, **params: Any
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        non_rgb_error(img)
+        if not has_supported_channels("PlanckianJitter", img, (NUM_RGB_CHANNELS,)):
+            return img
         return fpixel.planckian_jitter(img, temperature, mode=self.mode)
 
     def apply_to_images(
         self, images: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32], temperature: int, **params: Any
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        non_rgb_error(images)
         return self.apply(images, temperature, **params)
 
     def sample_parameters(
@@ -578,36 +578,27 @@ class PlanckianJitter(ImageOnlyTransform):
                     sampling_temp_boundary,
                     self.temperature_range[1],
                 )
-        elif self.sampling_method == "gaussian":
-            # Sample values from asymmetric gaussian distribution
-            if sampling.py_random.random() < sampling_prob_boundary:
-                # Left side
-                shift = np.abs(
-                    sampling.py_random.gauss(
-                        0,
-                        np.abs(sampling_temp_boundary - self.temperature_range[0]) / 3,
-                    ),
-                )
-                temperature = sampling_temp_boundary - shift
-            else:
-                # Right side
-                shift = np.abs(
-                    sampling.py_random.gauss(
-                        0,
-                        np.abs(self.temperature_range[1] - sampling_temp_boundary) / 3,
-                    ),
-                )
-                temperature = sampling_temp_boundary + shift
+        # Sample values from asymmetric gaussian distribution
+        elif sampling.py_random.random() < sampling_prob_boundary:
+            # Left side
+            shift = abs(
+                sampling.py_random.gauss(
+                    0,
+                    abs(sampling_temp_boundary - self.temperature_range[0]) / 3,
+                ),
+            )
+            temperature = sampling_temp_boundary - shift
         else:
-            raise ValueError(f"Unknown sampling method: {self.sampling_method}")
+            # Right side
+            shift = abs(
+                sampling.py_random.gauss(
+                    0,
+                    abs(self.temperature_range[1] - sampling_temp_boundary) / 3,
+                ),
+            )
+            temperature = sampling_temp_boundary + shift
 
-        temperature = np.clip(
-            temperature,
-            self.temperature_range[0],
-            self.temperature_range[1],
-        )
-
-        temperature = int(temperature)
+        temperature = int(min(max(temperature, self.temperature_range[0]), self.temperature_range[1]))
         sampling.applied_overrides["temperature_range"] = (temperature, temperature)
         return SampledParams(params={"temperature": temperature})
 
@@ -727,6 +718,7 @@ class RGBShift(AdditiveNoise):
         sampling: SamplingContext,
     ) -> SampledParams:
         groups: list[TargetParams] = []
+        recorded = False
         for views in targets.group_image_like_by(
             lambda view: (
                 view.descriptor.channels,
@@ -734,9 +726,7 @@ class RGBShift(AdditiveNoise):
             ),
         ):
             view = views[0]
-            value_scale = view.descriptor.value_scale
-            if value_scale is None:
-                raise ValueError(f"RGBShift target {view.name!r} has an unsupported dtype")
+            value_scale = _target_value_scale(view, "RGBShift")
             sampled = self._sample_noise_map(
                 (view.descriptor.channels or 1,),
                 value_scale,
@@ -744,7 +734,8 @@ class RGBShift(AdditiveNoise):
             )
 
             noise_map = sampled.get("noise_map")
-            if not groups and noise_map is not None and noise_map.size >= 3:
+            if not recorded and noise_map is not None and noise_map.size >= 3:
+                recorded = True
                 shifts = noise_map.reshape(-1)[:3].tolist()
                 sampling.applied_overrides["r_shift_range"] = float(shifts[0])
                 sampling.applied_overrides["g_shift_range"] = float(shifts[1])
@@ -956,9 +947,8 @@ class PhotoMetricDistort(ImageOnlyTransform):
         channel_permutation: list[int] | None,
         **params: Any,
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
-        if not is_rgb_image(img) and not is_grayscale_image(img):
-            msg = "PhotoMetricDistort expects 1-channel or 3-channel images."
-            raise TypeError(msg)
+        if not has_supported_channels("PhotoMetricDistort", img, (1, NUM_RGB_CHANNELS)):
+            return img
         return fpixel.apply_photometric_distort(
             img,
             brightness_factor,

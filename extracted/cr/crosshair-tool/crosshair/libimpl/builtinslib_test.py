@@ -5,6 +5,7 @@ import collections.abc
 import copy
 import dataclasses
 import enum
+import inspect
 import math
 import operator
 import re
@@ -1187,6 +1188,112 @@ def test_float_floordiv_and_divmod_return_float(space, float_type):
     assert realize(divmod_quotient) == divmod(realize(x), 2.0)[0]
 
 
+_EMULATED_TYPES = [
+    int,
+    bool,
+    float,
+    str,
+    bytes,
+    bytearray,
+    List[int],
+    Tuple[int, ...],
+    dict,
+    Dict[int, int],
+    Set[int],
+    FrozenSet[int],
+    range,
+]
+
+
+@pytest.mark.parametrize("typ", _EMULATED_TYPES)
+def test_proxy_reports_emulated_type_attributes(space, typ):
+    x = proxy_for_type(typ, "x")
+    proxy_class = type(x)
+    with ResumedTracing():
+        pytype = type(x)
+        assert x.__doc__ == pytype.__doc__
+        assert getattr(x, "__doc__") == pytype.__doc__
+        assert inspect.getdoc(x) == inspect.getdoc(pytype)
+        assert x.__class__ is pytype
+        assert dir(x) == dir(pytype)
+    assert x.__class__ is proxy_class
+    assert not isinstance(x, pytype)
+
+
+def test_symbolic_type_reports_realized_doc(space):
+    t = proxy_for_type(type, "t")
+    with ResumedTracing():
+        doc = t.__doc__
+    assert doc == realize(t).__doc__
+
+
+def test_getdoc_on_symbolic_int() -> None:
+    def f(object: int):
+        """post: _ != inspect.getdoc(0)"""
+        return inspect.getdoc(object)
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+@pytest.mark.parametrize(
+    "dunder,expected", [("__floor__", 2), ("__ceil__", 3), ("__trunc__", 2)]
+)
+def test_float_rounding_dunders_return_int(space, float_type, dunder, expected):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    x = float_type("x")
+    with ResumedTracing():
+        space.add(x == 2.5)
+        result = getattr(x, dunder)()
+    assert isinstance(result, SymbolicInt), type(result)
+    assert realize(result) == expected
+
+
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+def test_bool_rounding_returns_int(space, fn):
+    b = SymbolicBool("b")
+    with ResumedTracing():
+        space.add(b)
+        result = fn(b)
+        assert type(result) is int
+    assert realize(result) == 1
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+def test_math_rounding_stays_symbolic(space, float_type, fn):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    x = float_type("x")
+    with ResumedTracing():
+        space.add(x > -100.0)
+        space.add(x < 100.0)
+        result = fn(x)
+        assert space.is_possible(result == 3)
+        assert space.is_possible(result != 3)
+
+
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+@pytest.mark.parametrize(
+    "val,exc_type", [(float("inf"), OverflowError), (float("nan"), ValueError)]
+)
+def test_math_rounding_nonfinite_errors(space, fn, val, exc_type):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    x = PreciseIeeeSymbolicFloat("x")
+    space.add(smt.eq(x.var, PreciseIeeeSymbolicFloat._smt_promote_literal(val)))
+    with pytest.raises(exc_type) as symbolic_exc:
+        with ResumedTracing():
+            fn(x)
+    with pytest.raises(exc_type) as concrete_exc:
+        fn(val)
+    assert str(symbolic_exc.value) == str(concrete_exc.value)
+
+
 def _pin_symbolic_to(space, name, val):
     if isinstance(val, bool):
         symbolic = SymbolicBool(name)
@@ -2229,6 +2336,42 @@ def test_str_format_percent_unknown() -> None:
         return fmt % ()
 
     check_states(f, CANNOT_CONFIRM)
+
+
+@pytest.mark.parametrize("template_type", [str, bytes, bytearray])
+@pytest.mark.parametrize(
+    "fmt", ["%d", "%i", "%x", "%o", "%c", "%e", "%E", "%f", "%g", "%5.2f", "%r", "%a"]
+)
+@pytest.mark.parametrize("val", [1872, 2.5, True])
+def test_percent_format_symbolic_arg(space, template_type, fmt, val):
+    template = template_type(fmt, "ascii") if template_type != str else fmt
+    try:
+        expected = template % val
+    except (TypeError, OverflowError) as exc:
+        expected = exc
+    symbolic = _pin_symbolic_to(space, "val", val)
+    with ResumedTracing():
+        try:
+            actual = template % symbolic
+        except (TypeError, OverflowError) as exc:
+            actual = exc
+        if isinstance(expected, Exception):
+            assert type(actual) is type(expected)
+        else:
+            assert type(actual) is template_type
+            assert actual == expected
+
+
+def test_sys_intern_symbolic_str(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        assert sys.intern(s) is s
+
+
+def test_sys_intern_concrete_str(space):
+    s = "".join(["not", "_yet_interned"])
+    with ResumedTracing():
+        assert sys.intern(s) is sys.intern("not_yet_interned")
 
 
 @pytest.mark.demo
@@ -3614,6 +3757,66 @@ def test_dict___or___method():
         assert d | {1: 2} == {1: 2}
 
 
+def test_dict___or___operand_precedence(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2, 3: 4})
+        assert list(({1: 1, 5: 5} | a).items()) == [(1, 2), (5, 5), (3, 4)]
+        assert list((a | {1: 1, 5: 5}).items()) == [(1, 1), (3, 4), (5, 5)]
+
+
+def test_dict___or___defers_to_other_mapping_types(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2})
+        assert type(a | collections.UserDict({1: 1})) is collections.UserDict
+        assert type(collections.UserDict({1: 1}) | a) is collections.UserDict
+
+
+def test_dict___ior___mutates_in_place(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2})
+        alias = a
+        a |= [(3, 4)]
+        a |= {1: 5}
+        assert alias is a
+        assert list(alias.items()) == [(1, 5), (3, 4)]
+
+
+def test_dict_overwrite_keeps_position(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        k1, k2 = a
+        a[k1] = 5
+        assert list(a) == [k1, k2]
+        assert list(reversed(a)) == [k2, k1]
+
+
+def test_dict_readded_key_moves_to_end(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        k1, k2 = a
+        del a[k1]
+        a.update([(k2, 0), (k1, 0)])
+        assert list(a) == [k2, k1]
+        assert list(reversed(a)) == [k1, k2]
+
+
+def test_dict_copy_after_mutations(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2, 3: 4})
+        del a[1]
+        a[5] = 6
+        a[1] = 7
+        b = a.copy()
+        assert len(b) == 3
+        assert list(b.items()) == [(3, 4), (5, 6), (1, 7)]
+
+
 @pytest.mark.demo("yellow")
 def test_dict___delitem___method() -> None:
     def f(a: Dict[str, int]) -> None:
@@ -3864,7 +4067,7 @@ def test_dict_construction_copies_dict(space):
 def test_dict_construction_with_duplicate_keys(space):
     with ResumedTracing():
         d = dict([(1, 2), (3, 4), (1, 10), (5, 6), (3, 10)])
-        assert d == {1: 10, 3: 10, 5: 6}
+        assert list(d.items()) == [(1, 10), (3, 10), (5, 6)]
 
 
 def test_dict_over_objects(space: StateSpace) -> None:
@@ -3952,6 +4155,30 @@ def test_dict_wrong_key_type() -> None:
         return True
 
     check_states(f, CANNOT_CONFIRM)
+
+
+@pytest.mark.parametrize("literal", [Literal, typing_extensions.Literal])
+def test_literal_ints_are_one_symbolic(space, literal):
+    x = proxy_for_type(literal[1, 2, 3], "x")
+    assert isinstance(x, SymbolicInt)
+    with ResumedTracing():
+        for value in (1, 2, 3):
+            assert space.is_possible(x == value)
+        assert not space.is_possible((x < 1) | (x > 3))
+
+
+def test_literal_strs_reach_only_declared_values():
+    def f(value: Literal["ab", "c"]) -> str:
+        """
+        post: _ in ("ab", "c")
+        """
+        return value
+
+    check_states(f, CONFIRMED)
+
+
+def test_literal_with_one_value_is_concrete(space):
+    assert proxy_for_type(Literal["only"], "x") == "only"
 
 
 def test_dict_key_type_union() -> None:

@@ -14,10 +14,10 @@
     matrix:
       - RUNNER_TAG: amd64
         ARCH: x86_64
-        PYTHON_VER: [310, 311, 312, 313, 314, 315]
+        PYTHON_VER: [311, 312, 313, 314, 315]
       - RUNNER_TAG: aarch64
         ARCH: aarch64
-        PYTHON_VER: [310, 311, 312, 313, 314, 315]
+        PYTHON_VER: [311, 312, 313, 314, 315]
 
 linux:build-wheel:
   extends: [.matrix-wheel-linux, .build-wheel]
@@ -236,7 +236,7 @@ linux:test-source:
       fi
   parallel:
     matrix:
-      - PYTHON_VERSION: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+      - PYTHON_VERSION: ['3.11', '3.12', '3.13', '3.14', '3.15']
   coverage: '/^TOTAL.*\s+(\d+\%)$/'
   artifacts:
     when: always
@@ -491,9 +491,8 @@ linux:test-wheel:aarch64:3.14:
     - apt-get update
     - apt-get install -y git
 
-linux:test-pixi:x86_64:
-  extends: .linux-test-pixi
-  image: ghcr.io/prefix-dev/pixi:0.82.1
+.linux-pixi-x86_64:
+  image: ghcr.io/prefix-dev/pixi:${PIXI_VERSION}
   tags:
     - linux
     - docker
@@ -501,13 +500,21 @@ linux:test-pixi:x86_64:
 
 # Note that platform doesn't support variable (can't define that using matrix)
 # See https://gitlab.com/gitlab-org/gitlab/-/issues/441691
-linux:test-pixi:aarch64:
-  extends: .linux-test-pixi
+.linux-pixi-aarch64:
   image:
-    name: ghcr.io/prefix-dev/pixi:0.82.1
+    name: ghcr.io/prefix-dev/pixi:${PIXI_VERSION}
     docker:
       platform: arm64
   tags:
     - linux
     - docker
     - aarch64
+
+linux:test-pixi:x86_64:
+  extends: [.linux-pixi-x86_64, .linux-test-pixi]
+
+linux:test-pixi:aarch64:
+  extends: [.linux-pixi-aarch64, .linux-test-pixi]
+
+linux:pixi-build:x86_64:
+  extends: [.linux-pixi-x86_64, .pixi-build]

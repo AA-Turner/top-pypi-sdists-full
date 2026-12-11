@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_cache_health_component_row import SiteCacheHealthComponentRow
+    from ..models.site_cache_health_trend_point import SiteCacheHealthTrendPoint
 
 
 T = TypeVar("T", bound="SiteCacheHealth")
@@ -39,6 +40,8 @@ class SiteCacheHealth:
         evicted_keys (int | None | Unset):
         uncached_by (list[SiteCacheHealthComponentRow] | Unset):
         slow_queries_by (list[SiteCacheHealthComponentRow] | Unset):
+        trend (list[SiteCacheHealthTrendPoint] | Unset): The site's hit ratio per UTC hour for the last 48 hours, oldest
+            first (empty until the site has reported). A `null` ratio is "not measured", never 0.
     """
 
     reported: bool
@@ -59,6 +62,7 @@ class SiteCacheHealth:
     evicted_keys: int | None | Unset = UNSET
     uncached_by: list[SiteCacheHealthComponentRow] | Unset = UNSET
     slow_queries_by: list[SiteCacheHealthComponentRow] | Unset = UNSET
+    trend: list[SiteCacheHealthTrendPoint] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -141,6 +145,13 @@ class SiteCacheHealth:
                 slow_queries_by_item = slow_queries_by_item_data.to_dict()
                 slow_queries_by.append(slow_queries_by_item)
 
+        trend: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.trend, Unset):
+            trend = []
+            for trend_item_data in self.trend:
+                trend_item = trend_item_data.to_dict()
+                trend.append(trend_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -181,12 +192,15 @@ class SiteCacheHealth:
             field_dict["uncached_by"] = uncached_by
         if slow_queries_by is not UNSET:
             field_dict["slow_queries_by"] = slow_queries_by
+        if trend is not UNSET:
+            field_dict["trend"] = trend
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_cache_health_component_row import SiteCacheHealthComponentRow  # noqa: PLC0415
+        from ..models.site_cache_health_trend_point import SiteCacheHealthTrendPoint  # noqa: PLC0415
 
         d = dict(src_dict)
         reported = d.pop("reported")
@@ -298,6 +312,15 @@ class SiteCacheHealth:
 
                 slow_queries_by.append(slow_queries_by_item)
 
+        _trend = d.pop("trend", UNSET)
+        trend: list[SiteCacheHealthTrendPoint] | Unset = UNSET
+        if _trend is not UNSET:
+            trend = []
+            for trend_item_data in _trend:
+                trend_item = SiteCacheHealthTrendPoint.from_dict(trend_item_data)
+
+                trend.append(trend_item)
+
         site_cache_health = cls(
             reported=reported,
             problems=problems,
@@ -317,6 +340,7 @@ class SiteCacheHealth:
             evicted_keys=evicted_keys,
             uncached_by=uncached_by,
             slow_queries_by=slow_queries_by,
+            trend=trend,
         )
 
         site_cache_health.additional_properties = d

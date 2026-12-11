@@ -3,7 +3,12 @@
 import builtins
 from typing import Optional, Union
 
-from fishaudio.core import OMIT, AsyncClientWrapper, ClientWrapper, RequestOptions
+from fishaudio.core import (
+    OMIT,
+    AsyncClientWrapper,
+    ClientWrapper,
+    RequestOptionsLike,
+)
 from fishaudio.core.client_wrapper import _fill_path
 from fishaudio.core.models import _operation, json_object, no_content
 from fishaudio.types import PaginatedResponse, Visibility, Voice
@@ -44,16 +49,19 @@ class VoicesClient:
         page_size: int = 10,
         page_number: int = 1,
         title: Optional[str] = OMIT,
-        tags: Optional[Union[list[str], str]] = OMIT,
+        tags: Optional[Union[builtins.list[str], str]] = OMIT,
         self_only: bool = False,
         author_id: Optional[str] = OMIT,
-        language: Optional[Union[list[str], str]] = OMIT,
-        title_language: Optional[Union[list[str], str]] = OMIT,
+        language: Optional[Union[builtins.list[str], str]] = OMIT,
+        title_language: Optional[Union[builtins.list[str], str]] = OMIT,
         sort_by: Optional[str] = OMIT,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> PaginatedResponse[Voice]:
         """
         List available voices/models.
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
 
         Args:
             page_size: Number of results per page
@@ -112,10 +120,11 @@ class VoicesClient:
         )
 
         # Make request
-        response = self._client.request(
+        response = self._client.send(
             "GET",
             "/model",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
 
@@ -126,10 +135,13 @@ class VoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """
         Get voice by ID.
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
 
         Args:
             voice_id: Voice model ID
@@ -145,12 +157,13 @@ class VoicesClient:
             print(voice.title, voice.description)
             ```
         """
-        with _operation(_VOICE_PATH):
-            response = self._client.request(
-                "GET",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = self._client.send(
+            "GET",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="read",
+            request_options=request_options,
+        )
         return Voice.model_validate(json_object(response))
 
     def create(
@@ -165,7 +178,7 @@ class VoicesClient:
         visibility: Visibility = "private",
         train_mode: str = "fast",
         enhance_audio_quality: bool = True,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """
         Create/clone a new voice.
@@ -238,7 +251,7 @@ class VoicesClient:
         cover_image: Optional[bytes] = OMIT,
         visibility: Optional[Visibility] = OMIT,
         tags: Optional[builtins.list[str]] = OMIT,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """
         Update voice metadata.
@@ -292,7 +305,7 @@ class VoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """
         Delete a voice.
@@ -328,13 +341,13 @@ class AsyncVoicesClient:
         page_size: int = 10,
         page_number: int = 1,
         title: Optional[str] = OMIT,
-        tags: Optional[Union[list[str], str]] = OMIT,
+        tags: Optional[Union[builtins.list[str], str]] = OMIT,
         self_only: bool = False,
         author_id: Optional[str] = OMIT,
-        language: Optional[Union[list[str], str]] = OMIT,
-        title_language: Optional[Union[list[str], str]] = OMIT,
+        language: Optional[Union[builtins.list[str], str]] = OMIT,
+        title_language: Optional[Union[builtins.list[str], str]] = OMIT,
         sort_by: Optional[str] = OMIT,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> PaginatedResponse[Voice]:
         """List available voices/models (async). See sync version for details."""
         params = _filter_none(
@@ -355,10 +368,11 @@ class AsyncVoicesClient:
             }
         )
 
-        response = await self._client.request(
+        response = await self._client.send(
             "GET",
             "/model",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
 
@@ -368,15 +382,16 @@ class AsyncVoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """Get voice by ID (async). See sync version for details."""
-        with _operation(_VOICE_PATH):
-            response = await self._client.request(
-                "GET",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = await self._client.send(
+            "GET",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="read",
+            request_options=request_options,
+        )
         return Voice.model_validate(json_object(response))
 
     async def create(
@@ -391,7 +406,7 @@ class AsyncVoicesClient:
         visibility: Visibility = "private",
         train_mode: str = "fast",
         enhance_audio_quality: bool = True,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """Create/clone a new voice (async). See sync version for details."""
         data = _filter_none(
@@ -430,7 +445,7 @@ class AsyncVoicesClient:
         cover_image: Optional[bytes] = OMIT,
         visibility: Optional[Visibility] = OMIT,
         tags: Optional[builtins.list[str]] = OMIT,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """Update voice metadata (async). See sync version for details."""
         data = _filter_none(
@@ -460,7 +475,7 @@ class AsyncVoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """Delete a voice (async). See sync version for details."""
         with _operation(_VOICE_PATH):

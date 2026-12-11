@@ -23,13 +23,15 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from functools import cached_property
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TYPE_CHECKING
 
 from .checkpoint_layout import default_torch_layout_info, LayoutInfo
 from .logging_utils import EventLogger, EventType
 from .types import CheckpointPath, NestedPath
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,9 @@ class ShardingMetadata(ABC):
     This class provides a registry mechanism for subclasses to automatically
     register themselves, enabling polymorphic serialization and deserialization
     of different sharding metadata types.
+
+    Subclasses compare and hash by value: by default through ``_pack()``, or
+    with the methods a frozen dataclass generates. See ``__hash__``.
     """
 
     _registry: ClassVar[dict[str, type["ShardingMetadata"]]] = {}
@@ -78,6 +83,19 @@ class ShardingMetadata(ABC):
             A ShardingMetadata object constructed from the dictionary.
         """
         pass
+
+    def __eq__(self, other: object) -> bool:
+        """Value equality through ``_pack()``; frozen dataclasses replace it with
+        their generated ``__eq__``."""
+        return isinstance(other, ShardingMetadata) and str(other._pack()) == str(
+            self._pack()
+        )
+
+    def __hash__(self) -> int:
+        """Hash of ``_pack()``, consistent with ``__eq__``; frozen dataclasses
+        replace it with their generated ``__hash__``. Never memoize a hash in the
+        instance: metadata is pickled across processes."""
+        return hash(str(self._pack()))
 
     @property
     @abstractmethod
@@ -128,6 +146,45 @@ class ShardingMetadata(ABC):
         return metadata_cls.from_dict(packed["data"])
 
 
+@dataclass(frozen=True)
+class UnannotatedTensorShardingMetadata(
+    ShardingMetadata, type_name="unannotated_tensor_v1"
+):
+    """Metadata for a plain tensor that carries no sharding annotation.
+
+    A rank that records it holds the whole tensor. Ranks that record equal
+    metadata for a path hold replicas of the same tensor; ranks that record
+    nothing for the path do not hold it. Because the holders are exactly the
+    ranks that record the metadata, it is never compacted by rank.
+
+    Attributes:
+        global_shape: Shape of the tensor.
+        dtype: String form of the tensor's dtype, such as ``"torch.float32"``.
+    """
+
+    global_shape: tuple[int, ...]
+    dtype: str
+
+    @classmethod
+    def from_tensor(cls, tensor: "torch.Tensor") -> "UnannotatedTensorShardingMetadata":
+        """Describe ``tensor``, which this rank holds whole."""
+        return cls(global_shape=tuple(tensor.shape), dtype=str(tensor.dtype))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the metadata to a JSON-compatible dictionary."""
+        return {"global_shape": list(self.global_shape), "dtype": self.dtype}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "UnannotatedTensorShardingMetadata":
+        """Create metadata from a serialized dictionary."""
+        return cls(global_shape=tuple(d["global_shape"]), dtype=d["dtype"])
+
+    @property
+    def equivalent_ranks(self) -> tuple[int, ...] | None:
+        """None: the ranks that record the metadata are the ones that hold it."""
+        return None
+
+
 # Type alias for metadata of all sharded objects within one checkpoint item
 # Maps nested path (within item) to the sharding metadata for that object
 ItemMetadata = dict[NestedPath, ShardingMetadata]
@@ -159,13 +216,6 @@ class GlobalObjectMetadata:
 
     sharding_metadata: ShardingMetadata
     ranks: tuple[int, ...]
-
-    @cached_property
-    def _hash(self) -> int:
-        return hash((self.sharding_metadata, self.ranks))
-
-    def __hash__(self) -> int:
-        return self._hash
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
@@ -247,14 +297,22 @@ class DistributedItemMetadata:
         return set(self.nested_path_to_metadata.keys())
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary for serialization."""
+        """Convert one item to the v2 wire format."""
+        return self._to_dict({})
+
+    def _to_dict(
+        self, packed_groups: dict[int, list[dict[str, Any]]]
+    ) -> dict[str, Any]:
+        # A group list can be shared across different paths and items. The
+        # source metadata keeps every list alive until the whole file is packed.
+        paths: dict[str, list[dict[str, Any]]] = {}
+        for path, groups in self.nested_path_to_metadata.items():
+            packed = packed_groups.get(id(groups))
+            if packed is None:
+                packed = packed_groups[id(groups)] = [g.to_dict() for g in groups]
+            paths[_serialize_nested_path(path)] = packed
         return {
-            "nested_path_to_metadata": {
-                _serialize_nested_path(nested_path): [
-                    group.to_dict() for group in groups
-                ]
-                for nested_path, groups in self.nested_path_to_metadata.items()
-            },
+            "nested_path_to_metadata": paths,
             "rank_to_layout_info": {
                 rank: (layout_info.to_dict() if layout_info is not None else None)
                 for rank, layout_info in self.rank_to_layout_info.items()
@@ -263,13 +321,21 @@ class DistributedItemMetadata:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "DistributedItemMetadata":
-        """Create from dictionary representation."""
-        nested_path_to_metadata = {
-            _deserialize_nested_path(nested_path_str): [
-                GlobalObjectMetadata.from_dict(group) for group in groups
-            ]
-            for nested_path_str, groups in d["nested_path_to_metadata"].items()
-        }
+        """Decode one item from the v2 wire format."""
+        return cls._from_dict(d, {})
+
+    @classmethod
+    def _from_dict(
+        cls, d: dict[str, Any], decoded_groups: dict[int, list[GlobalObjectMetadata]]
+    ) -> "DistributedItemMetadata":
+        paths: dict[NestedPath, list[GlobalObjectMetadata]] = {}
+        for path, packed in d["nested_path_to_metadata"].items():
+            groups = decoded_groups.get(id(packed))
+            if groups is None:
+                groups = decoded_groups[id(packed)] = [
+                    GlobalObjectMetadata.from_dict(g) for g in packed
+                ]
+            paths[_deserialize_nested_path(path)] = groups
         rank_to_layout_info = {
             int(rank): (
                 LayoutInfo.from_dict(layout_dict) if layout_dict is not None else None
@@ -277,7 +343,7 @@ class DistributedItemMetadata:
             for rank, layout_dict in d["rank_to_layout_info"].items()
         }
         return cls(
-            nested_path_to_metadata=nested_path_to_metadata,
+            nested_path_to_metadata=paths,
             rank_to_layout_info=rank_to_layout_info,
         )
 
@@ -367,15 +433,16 @@ class DistributedMetadata:
         """
         Convert the metadata to a dictionary for serialization.
 
-        Serializes in v3.0 format with nested structure.
+        Serializes in the v2.0 grouped format.
 
         Returns:
             A dictionary representation of the metadata.
         """
         event_logger = EventLogger()
+        packed_groups: dict[int, list[dict[str, Any]]] = {}
         result: dict[str, Any] = {
             "metadata": {
-                item_key: item_metadata.to_dict()
+                item_key: item_metadata._to_dict(packed_groups)
                 for item_key, item_metadata in self.metadata.items()
             },
             "world_size": self.world_size,
@@ -407,9 +474,9 @@ class DistributedMetadata:
         version = d.get("version", "1.0")
 
         if version == "2.0":
-            # v2.0 format - grouped by item_key with DistributedItemMetadata
+            decoded_groups: dict[int, list[GlobalObjectMetadata]] = {}
             metadata = {
-                item_key: DistributedItemMetadata.from_dict(item_dict)
+                item_key: DistributedItemMetadata._from_dict(item_dict, decoded_groups)
                 for item_key, item_dict in d["metadata"].items()
             }
         else:

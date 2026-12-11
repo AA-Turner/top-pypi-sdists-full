@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langchain-mistralai
-Version: 1.2.0
+Version: 1.2.1
 Summary: An integration package connecting Mistral and LangChain
 Project-URL: Homepage, https://docs.langchain.com/oss/python/integrations/providers/mistralai
 Project-URL: Documentation, https://reference.langchain.com/python/integrations/langchain_mistralai/
@@ -24,7 +24,7 @@ Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Requires-Python: <4.0.0,>=3.11.0
 Requires-Dist: httpx-sse>=0.3.1
 Requires-Dist: httpx>=0.25.2
-Requires-Dist: langchain-core<2.0.0,>=1.8.1
+Requires-Dist: langchain-core<2.0.0,>=1.9.4
 Requires-Dist: pydantic>=2.0.0
 Requires-Dist: tokenizers>=0.15.1
 Description-Content-Type: text/markdown

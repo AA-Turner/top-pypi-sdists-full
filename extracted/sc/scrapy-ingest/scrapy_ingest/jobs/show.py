@@ -14,12 +14,10 @@ _KEYS, _LABELS = zip(
         ("finish_reason", "reason"),
         ("started_at", "started"),
         ("finished_at", "finished"),
-        ("requests_count", "requests"),
-        ("success_requests", "ok"),
-        ("failed_requests", "failed"),
         ("items_count", "items"),
-        ("logs_count", "logs"),
+        ("requests_count", "requests"),
         ("errors_count", "errors"),
+        ("logs_count", "logs"),
         ("elapsed_seconds", "elapsed"),
         ("items_per_min", "rate"),
     )
@@ -33,8 +31,8 @@ _LIST_KEYS = (
     "finished_at",
     "items_count",
     "requests_count",
-    "failed_requests",
     "errors_count",
+    "logs_count",
 )
 _LIST_LABELS = (
     "job",
@@ -44,8 +42,8 @@ _LIST_LABELS = (
     "finished",
     "items",
     "requests",
-    "failed",
     "errors",
+    "logs",
 )
 
 

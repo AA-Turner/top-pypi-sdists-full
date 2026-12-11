@@ -19,6 +19,57 @@ enum ApplyContext {
     Value(JValue),
 }
 
+/// A `Copy` discriminant for a node's `node_type`, computed once per dispatch so
+/// the hot evaluation loop neither allocates (the former `node_type.clone()`)
+/// nor holds a `RefCell` borrow across the recursive call.
+#[derive(Clone, Copy)]
+enum NodeKind {
+    Path,
+    Binary,
+    Unary,
+    Name,
+    Literal,
+    Wildcard,
+    Descendant,
+    Parent,
+    Condition,
+    Block,
+    Bind,
+    Function,
+    Variable,
+    Lambda,
+    Partial,
+    Apply,
+    Transform,
+    Other,
+}
+
+impl NodeKind {
+    fn of(node_type: &str) -> NodeKind {
+        match node_type {
+            "path" => NodeKind::Path,
+            "binary" => NodeKind::Binary,
+            "unary" => NodeKind::Unary,
+            "name" => NodeKind::Name,
+            // "regex" shares the literal evaluation path (see `literal_value`).
+            "string" | "number" | "value" | "regex" => NodeKind::Literal,
+            "wildcard" => NodeKind::Wildcard,
+            "descendant" => NodeKind::Descendant,
+            "parent" => NodeKind::Parent,
+            "condition" => NodeKind::Condition,
+            "block" => NodeKind::Block,
+            "bind" => NodeKind::Bind,
+            "function" => NodeKind::Function,
+            "variable" => NodeKind::Variable,
+            "lambda" => NodeKind::Lambda,
+            "partial" => NodeKind::Partial,
+            "apply" => NodeKind::Apply,
+            "transform" => NodeKind::Transform,
+            _ => NodeKind::Other,
+        }
+    }
+}
+
 /// A compiled JSONata expression.
 pub struct Jsonata {
     pub ast: NodeRef,
@@ -348,33 +399,49 @@ impl Evaluator {
     // ---- dispatch --------------------------------------------------------
 
     pub fn evaluate(&mut self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JResult<JValue> {
-        let _input = self.input.clone();
-        let _env = self.environment.clone();
+        // Swap this node's context in (previous values move out — no clone of
+        // them), run, then restore. `self.input`/`self.environment` stay valid
+        // for the few helpers that read the "current" context ($eval, HOF
+        // callbacks). `env` only changes at scope boundaries (block/lambda/step),
+        // so for the vast majority of nodes it is the *same* `Rc` as the parent's
+        // — skip the clone+restore in that case.
+        let prev_input = std::mem::replace(&mut self.input, input.clone());
+        let prev_env = if Rc::ptr_eq(&self.environment, env) {
+            None
+        } else {
+            Some(std::mem::replace(&mut self.environment, env.clone()))
+        };
         let r = self.evaluate_inner(expr, input, env);
-        self.input = _input;
-        self.environment = _env;
+        self.input = prev_input;
+        if let Some(prev_env) = prev_env {
+            self.environment = prev_env;
+        }
         r
     }
 
     fn evaluate_inner(&mut self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JResult<JValue> {
-        self.input = input.clone();
-        self.environment = env.clone();
-
         self.timebox_entry(env)?;
 
-        let ntype = expr.borrow().node_type.clone().unwrap_or_default();
-        let mut result = match ntype.as_str() {
-            "path" => self.evaluate_path(expr, input.clone(), env)?,
-            "binary" => self.evaluate_binary(expr, input.clone(), env)?,
-            "unary" => self.evaluate_unary(expr, input.clone(), env)?,
-            "name" => {
-                let key = expr.borrow().value.to_string_val();
-                functions::lookup(&input, &key)
+        // Each arm is mutually exclusive, so `input` is moved into the single arm
+        // that runs (no per-node clone); it is not read after this match.
+        let nt = NodeKind::of(expr.borrow().node_type.as_deref().unwrap_or(""));
+        let mut result = match nt {
+            NodeKind::Path => self.evaluate_path(expr, input, env)?,
+            NodeKind::Binary => self.evaluate_binary(expr, input, env)?,
+            NodeKind::Unary => self.evaluate_unary(expr, input, env)?,
+            NodeKind::Name => {
+                let b = expr.borrow();
+                match b.value.as_str() {
+                    // Fast path: field name is a string, borrow it (no alloc).
+                    Some(key) => functions::lookup(&input, key),
+                    // Non-string value: preserve the exact Java `""+value` form.
+                    None => functions::lookup(&input, &b.value.to_string_val()),
+                }
             }
-            "string" | "number" | "value" => self.evaluate_literal(expr),
-            "wildcard" => self.evaluate_wildcard(expr, input.clone()),
-            "descendant" => self.evaluate_descendants(expr, input.clone()),
-            "parent" => {
+            NodeKind::Literal => self.evaluate_literal(expr),
+            NodeKind::Wildcard => self.evaluate_wildcard(expr, input),
+            NodeKind::Descendant => self.evaluate_descendants(expr, input),
+            NodeKind::Parent => {
                 let label = expr
                     .borrow()
                     .slot
@@ -383,22 +450,34 @@ impl Evaluator {
                     .unwrap_or_default();
                 Frame::lookup(env, &label)
             }
-            "condition" => self.evaluate_condition(expr, input.clone(), env)?,
-            "block" => self.evaluate_block(expr, input.clone(), env)?,
-            "bind" => self.evaluate_bind(expr, input.clone(), env)?,
-            "regex" => self.evaluate_literal(expr),
-            "function" => self.evaluate_function(expr, input.clone(), env, ApplyContext::None)?,
-            "variable" => self.evaluate_variable(expr, input.clone(), env),
-            "lambda" => self.evaluate_lambda(expr, input.clone(), env),
-            "partial" => self.evaluate_partial_application(expr, input.clone(), env)?,
-            "apply" => self.evaluate_apply(expr, input.clone(), env)?,
-            "transform" => self.evaluate_transform(expr, env),
-            _ => JValue::Undefined,
+            NodeKind::Condition => self.evaluate_condition(expr, input, env)?,
+            NodeKind::Block => self.evaluate_block(expr, input, env)?,
+            NodeKind::Bind => self.evaluate_bind(expr, input, env)?,
+            NodeKind::Function => self.evaluate_function(expr, input, env, ApplyContext::None)?,
+            NodeKind::Variable => self.evaluate_variable(expr, input, env),
+            NodeKind::Lambda => self.evaluate_lambda(expr, input, env),
+            NodeKind::Partial => self.evaluate_partial_application(expr, input, env)?,
+            NodeKind::Apply => self.evaluate_apply(expr, input, env)?,
+            NodeKind::Transform => self.evaluate_transform(expr, env),
+            NodeKind::Other => JValue::Undefined,
+        };
+
+        // One borrow for the cheap post-processing flags: avoids cloning a
+        // `None` predicate/group on every node and collapses several per-node
+        // borrows into one.
+        let (has_pred, has_group, is_path, keep_array) = {
+            let b = expr.borrow();
+            (
+                b.predicate.is_some(),
+                b.group.is_some(),
+                b.node_type.as_deref() == Some("path"),
+                b.keep_array,
+            )
         };
 
         // predicates
-        let predicates = expr.borrow().predicate.clone();
-        if let Some(preds) = predicates {
+        if has_pred {
+            let preds = expr.borrow().predicate.clone().unwrap();
             for p in preds {
                 let pexpr = p.borrow().expr.clone().unwrap();
                 result = self.evaluate_filter(&pexpr, result, env)?;
@@ -406,18 +485,15 @@ impl Evaluator {
         }
 
         // group (when not a path)
-        let group = expr.borrow().group.clone();
-        if !expr.borrow().type_is("path") {
-            if let Some(g) = group {
-                result = self.evaluate_group(&g, result, env)?;
-            }
+        if has_group && !is_path {
+            let g = expr.borrow().group.clone().unwrap();
+            result = self.evaluate_group(&g, result, env)?;
         }
 
         // mangle: sequence of 1 -> element, empty -> undefined
         if result.is_sequence() {
             let is_tuple = matches!(&result, JValue::Array(_, f) if f.tuple_stream);
             if !is_tuple {
-                let keep_array = expr.borrow().keep_array;
                 let mut flags = result.flags();
                 if keep_array {
                     flags.keep_singleton = true;
@@ -590,7 +666,7 @@ impl Evaluator {
         }
 
         let input_arr = input.as_array().cloned().unwrap_or_else(|| Rc::new(vec![]));
-        let mut result: Vec<JValue> = Vec::new();
+        let mut result: Vec<JValue> = Vec::with_capacity(input_arr.len());
         let stages = expr.borrow().stages.clone();
         for item in input_arr.iter() {
             let mut res = self.evaluate(expr, item.clone(), env)?;
@@ -605,18 +681,29 @@ impl Evaluator {
             }
         }
 
-        let mut result_sequence = Vec::new();
         if last_step && result.len() == 1 && result[0].is_array() && !result[0].is_sequence() {
             return Ok(result.into_iter().next().unwrap());
-        } else {
-            for res in result {
-                let is_cons = matches!(&res, JValue::Array(_, f) if f.cons);
-                if !res.is_array() || is_cons {
-                    result_sequence.push(res);
-                } else {
-                    let arr = res.as_array().unwrap().clone();
-                    result_sequence.extend(arr.iter().cloned());
-                }
+        }
+
+        // The flatten below spreads non-cons arrays and keeps everything else
+        // as-is. When no element needs spreading (the common case — e.g. a leaf
+        // step producing scalars), `result` is already the sequence, so return it
+        // directly instead of allocating + copying a second Vec.
+        let needs_flatten = result
+            .iter()
+            .any(|res| matches!(res, JValue::Array(_, f) if !f.cons));
+        if !needs_flatten {
+            return Ok(JValue::array(result, ArrayFlags::sequence()));
+        }
+
+        let mut result_sequence = Vec::with_capacity(result.len());
+        for res in result {
+            let is_cons = matches!(&res, JValue::Array(_, f) if f.cons);
+            if !res.is_array() || is_cons {
+                result_sequence.push(res);
+            } else {
+                let arr = res.as_array().unwrap().clone();
+                result_sequence.extend(arr.iter().cloned());
             }
         }
         Ok(JValue::array(result_sequence, ArrayFlags::sequence()))
@@ -630,8 +717,7 @@ impl Evaluator {
     ) -> JResult<JValue> {
         let mut result = input;
         for stage in stages {
-            let stype = stage.borrow().node_type.clone().unwrap_or_default();
-            match stype.as_str() {
+            match stage.borrow().node_type.as_deref().unwrap_or("") {
                 "filter" => {
                     let sexpr = stage.borrow().expr.clone().unwrap();
                     result = self.evaluate_filter(&sexpr, result, env)?;
@@ -680,7 +766,7 @@ impl Evaluator {
                 result = Vec::new();
                 let idx_name = expr.borrow().index.clone();
                 for (ss, item) in sorted_arr.into_iter().enumerate() {
-                    let mut o = Object::new();
+                    let mut o = Object::default();
                     o.insert("@".to_string(), item);
                     if let Some(ref idx) = idx_name {
                         o.insert(idx.clone(), JValue::Number(ss as f64));
@@ -715,7 +801,7 @@ impl Evaluator {
                 input_arr
                     .iter()
                     .map(|item| {
-                        let mut o = Object::new();
+                        let mut o = Object::default();
                         o.insert("@".to_string(), item.clone());
                         JValue::object(o)
                     })
@@ -816,8 +902,7 @@ impl Evaluator {
         };
         let input_arr = input.as_array().unwrap().clone();
 
-        let ptype = predicate.borrow().node_type.clone().unwrap_or_default();
-        if ptype == "number" {
+        if predicate.borrow().node_type.as_deref() == Some("number") {
             let mut index = predicate.borrow().value.clone();
             let idx = match index {
                 NodeValue::Number(n) => n as i64,
@@ -882,23 +967,35 @@ impl Evaluator {
         input: JValue,
         env: &FrameRef,
     ) -> JResult<JValue> {
-        let op = expr.borrow().value.to_string_val();
-        let lhs_node = expr.borrow().lhs.clone().unwrap();
+        // Borrow rather than clone: the operator string and operand nodes are
+        // read straight from the (eval-time immutable) AST node. `op_buf` only
+        // materializes for the impossible non-string-operator case, preserving
+        // the exact Java `""+value` fallback.
+        let b = expr.borrow();
+        let op_buf;
+        let op: &str = match b.value.as_str() {
+            Some(s) => s,
+            None => {
+                op_buf = b.value.to_string_val();
+                &op_buf
+            }
+        };
+        let lhs_node = b.lhs.as_ref().unwrap();
 
         if op == "and" || op == "or" {
-            let lhs = self.evaluate(&lhs_node, input.clone(), env)?;
-            let rhs_node = expr.borrow().rhs.clone().unwrap();
-            return self.evaluate_boolean(lhs, &rhs_node, input, env, &op);
+            let lhs = self.evaluate(lhs_node, input.clone(), env)?;
+            let rhs_node = b.rhs.as_ref().unwrap();
+            return self.evaluate_boolean(lhs, rhs_node, input, env, op);
         }
 
-        let lhs = self.evaluate(&lhs_node, input.clone(), env)?;
-        let rhs_node = expr.borrow().rhs.clone().unwrap();
-        let rhs = self.evaluate(&rhs_node, input.clone(), env)?;
-        let pos = expr.borrow().position as i32;
-        match op.as_str() {
-            "+" | "-" | "*" | "/" | "%" => self.evaluate_numeric(lhs, rhs, &op),
-            "=" | "!=" => Ok(self.evaluate_equality(lhs, rhs, &op)),
-            "<" | "<=" | ">" | ">=" => self.evaluate_comparison(lhs, rhs, &op),
+        let lhs = self.evaluate(lhs_node, input.clone(), env)?;
+        let rhs_node = b.rhs.as_ref().unwrap();
+        let rhs = self.evaluate(rhs_node, input.clone(), env)?;
+        let pos = b.position as i32;
+        match op {
+            "+" | "-" | "*" | "/" | "%" => self.evaluate_numeric(lhs, rhs, op),
+            "=" | "!=" => Ok(self.evaluate_equality(lhs, rhs, op)),
+            "<" | "<=" | ">" | ">=" => self.evaluate_comparison(lhs, rhs, op),
             "&" => self.evaluate_string_concat(lhs, rhs),
             ".." => self.evaluate_range(lhs, rhs),
             "in" => Ok(self.evaluate_includes(lhs, rhs)),
@@ -1080,17 +1177,19 @@ impl Evaluator {
     // ---- unary -----------------------------------------------------------
 
     fn evaluate_unary(&mut self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JResult<JValue> {
-        let value = expr.borrow().value.to_string_val();
-        match value.as_str() {
+        // One borrow for the whole node: avoids re-allocating the operator string
+        // and cloning the child Vec (the AST is immutable during evaluation).
+        let b = expr.borrow();
+        match b.value.as_str().unwrap_or("") {
             "-" => {
-                let inner = expr.borrow().expression.clone().unwrap();
-                let result = self.evaluate(&inner, input, env)?;
+                let inner = b.expression.as_ref().unwrap();
+                let result = self.evaluate(inner, input, env)?;
                 if result.is_undefined() {
                     Ok(JValue::Undefined)
                 } else if result.is_numeric()? {
                     Ok(JValue::Number(-result.as_f64().unwrap()))
                 } else {
-                    let pos = expr.borrow().position as i32;
+                    let pos = b.position as i32;
                     Err(JError::with_current_expected(
                         "D1002",
                         pos,
@@ -1100,35 +1199,39 @@ impl Evaluator {
                 }
             }
             "[" => {
-                let exprs = expr.borrow().expressions.clone().unwrap_or_default();
                 let mut result: Vec<JValue> = Vec::new();
-                for (idx, item) in exprs.iter().enumerate() {
-                    env.borrow_mut().is_parallel_call = idx > 0;
-                    let value = self.evaluate(item, input.clone(), env)?;
-                    if !value.is_undefined() {
-                        let item_is_array_cons = item.borrow().value.eq_str("[");
-                        if item_is_array_cons {
+                if let Some(exprs) = b.expressions.as_ref() {
+                    for (idx, item) in exprs.iter().enumerate() {
+                        env.borrow_mut().is_parallel_call = idx > 0;
+                        let value = self.evaluate(item, input.clone(), env)?;
+                        if value.is_undefined() {
+                            continue;
+                        }
+                        if item.borrow().value.eq_str("[") {
+                            // A nested array literal stays a nested element.
                             result.push(value);
                         } else {
-                            let appended = functions::append(
-                                JValue::array(result, ArrayFlags::default()),
-                                value,
-                            );
-                            result = appended
-                                .as_array()
-                                .map(|a| (**a).clone())
-                                .unwrap_or_default();
+                            // `append` semantics in place (was O(n²): the old code
+                            // re-cloned the whole accumulator each element): a value
+                            // that is itself an array spreads, a scalar pushes.
+                            match value {
+                                JValue::Array(a, _) => result.extend(a.iter().cloned()),
+                                other => result.push(other),
+                            }
                         }
                     }
                 }
                 // Java: `var result = new JList<>()` — always a JList.
                 let mut flags = ArrayFlags::jlist();
-                if expr.borrow().consarray {
+                if b.consarray {
                     flags.cons = true;
                 }
                 Ok(JValue::array(result, flags))
             }
-            "{" => self.evaluate_group(expr, input, env),
+            "{" => {
+                drop(b);
+                self.evaluate_group(expr, input, env)
+            }
             _ => Ok(JValue::Undefined),
         }
     }
@@ -1144,13 +1247,11 @@ impl Evaluator {
         if let Some(o) = input.as_object() {
             for (_k, value) in o.iter() {
                 if value.is_array() {
-                    let flat = flatten(value.clone(), None);
-                    let appended =
-                        functions::append(JValue::array(results, ArrayFlags::sequence()), flat);
-                    results = appended
-                        .as_array()
-                        .map(|a| (**a).clone())
-                        .unwrap_or_default();
+                    // `append` of the flattened value, in place (was O(n²)).
+                    match flatten(value.clone(), None) {
+                        JValue::Array(a, _) => results.extend(a.iter().cloned()),
+                        other => results.push(other),
+                    }
                 } else {
                     results.push(value.clone());
                 }
@@ -1158,13 +1259,11 @@ impl Evaluator {
         } else if let Some(a) = input.as_array() {
             for value in a.iter() {
                 if value.is_array() {
-                    let flat = flatten(value.clone(), None);
-                    let appended =
-                        functions::append(JValue::array(results, ArrayFlags::sequence()), flat);
-                    results = appended
-                        .as_array()
-                        .map(|a| (**a).clone())
-                        .unwrap_or_default();
+                    // `append` of the flattened value, in place (was O(n²)).
+                    match flatten(value.clone(), None) {
+                        JValue::Array(a, _) => results.extend(a.iter().cloned()),
+                        other => results.push(other),
+                    }
                 } else {
                     results.push(value.clone());
                 }
@@ -1240,7 +1339,7 @@ impl Evaluator {
             }
         }
 
-        let mut result = Object::new();
+        let mut result = Object::default();
         let mut idx = 0;
         let keys: Vec<String> = groups.keys().cloned().collect();
         for key in keys {
@@ -1271,7 +1370,7 @@ impl Evaluator {
         }
         let arr = tuple_stream.as_array().unwrap();
         if arr.is_empty() {
-            return JValue::object(Object::new());
+            return JValue::object(Object::default());
         }
         let mut result = arr[0].object_clone().unwrap_or_default();
         for el in arr.iter().skip(1) {
@@ -1310,9 +1409,14 @@ impl Evaluator {
     fn evaluate_block(&mut self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JResult<JValue> {
         let frame = Frame::new(Some(env.clone()));
         let mut result = JValue::Undefined;
-        let exprs = expr.borrow().expressions.clone().unwrap_or_default();
-        for ex in exprs {
-            result = self.evaluate(&ex, input.clone(), &frame)?;
+        // Borrow the child list rather than cloning the Vec each call: the AST is
+        // never mutably borrowed during evaluation (only frames/values are), so
+        // holding this shared borrow across the recursive `evaluate` is sound.
+        let b = expr.borrow();
+        if let Some(exprs) = b.expressions.as_ref() {
+            for ex in exprs {
+                result = self.evaluate(ex, input.clone(), &frame)?;
+            }
         }
         Ok(result)
     }
@@ -1320,25 +1424,43 @@ impl Evaluator {
     fn evaluate_bind(&mut self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JResult<JValue> {
         let rhs = expr.borrow().rhs.clone().unwrap();
         let value = self.evaluate(&rhs, input, env)?;
-        let name = expr
-            .borrow()
-            .lhs
-            .as_ref()
-            .map(|l| l.borrow().value.to_string_val())
-            .unwrap_or_default();
-        env.borrow_mut().bind(&name, value.clone());
+        // Bind the lhs name. Pass it to `Frame::bind` as a borrowed `&str` in the
+        // common (string) case so only the map's owned key is allocated — the old
+        // code allocated a throwaway `to_string_val()` copy first, then `bind`
+        // allocated the key again.
+        let b = expr.borrow();
+        match b.lhs.as_ref() {
+            Some(l) => {
+                let lb = l.borrow();
+                match lb.value.as_str() {
+                    Some(name) => env.borrow_mut().bind(name, value.clone()),
+                    None => env
+                        .borrow_mut()
+                        .bind(&lb.value.to_string_val(), value.clone()),
+                }
+            }
+            None => env.borrow_mut().bind("", value.clone()),
+        }
         Ok(value)
     }
 
     fn evaluate_variable(&self, expr: &NodeRef, input: JValue, env: &FrameRef) -> JValue {
-        let name = expr.borrow().value.to_string_val();
+        let b = expr.borrow();
+        // Borrow the variable name rather than allocating it (`to_string_val`);
+        // a non-string value (never produced for a variable node) keeps the
+        // exact Java fallback and is always non-empty, so it can't hit the `$`
+        // branch.
+        let name = match b.value.as_str() {
+            Some(s) => s,
+            None => return Frame::lookup(env, &b.value.to_string_val()),
+        };
         if name.is_empty() {
             match &input {
                 JValue::Array(a, f) if f.outer_wrapper => a[0].clone(),
                 _ => input,
             }
         } else {
-            Frame::lookup(env, &name)
+            Frame::lookup(env, name)
         }
     }
 
@@ -1684,12 +1806,15 @@ impl Evaluator {
         let env = Frame::new(Some(proc.environment.clone()));
         {
             let mut e = env.borrow_mut();
-            for (i, param) in proc.arguments.iter().enumerate() {
-                if i >= args.len() {
-                    break;
+            // `zip` binds min(params, args) pairs (matching the old index loop),
+            // moving each arg in (no clone) and borrowing the param name as &str
+            // (the old code allocated the name twice: to_string_val + bind's key).
+            for (param, arg) in proc.arguments.iter().zip(args.into_iter()) {
+                let pb = param.borrow();
+                match pb.value.as_str() {
+                    Some(name) => e.bind(name, arg),
+                    None => e.bind(&pb.value.to_string_val(), arg),
                 }
-                let name = param.borrow().value.to_string_val();
-                e.bind(&name, args[i].clone());
             }
         }
         self.evaluate(&proc.body, proc.input.clone(), &env)
@@ -2020,7 +2145,7 @@ fn rebuild_with_changes(
     match node {
         JValue::Object(rc) => {
             let ptr = Rc::as_ptr(rc) as usize;
-            let mut new = Object::new();
+            let mut new = Object::default();
             for (k, v) in rc.iter() {
                 new.insert(k.clone(), rebuild_with_changes(v, changes));
             }

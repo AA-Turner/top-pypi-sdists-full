@@ -30,8 +30,8 @@ def resolve_configured_job_id(settings, spider):
 
 
 def resolve_job_key(db, settings, spider, job_key=None):
-    job_key = job_key or resolve_configured_job_id(settings, spider) or cached_job_id(
-        spider
+    job_key = (
+        job_key or resolve_configured_job_id(settings, spider) or cached_job_id(spider)
     )
     if not job_key:
         job_key = allocate_job_id(db, settings, spider)
@@ -84,7 +84,9 @@ def job_id_lock(db, settings):
 def _next_run(db, settings, sid: int) -> int:
     jobs = settings.db_jobs_table
     prefix = f"{sid}/"
-    rows = db.fetchall(f"SELECT job_id FROM {jobs} WHERE job_id LIKE %s", (f"{prefix}%",))
+    rows = db.fetchall(
+        f"SELECT job_id FROM {jobs} WHERE job_id LIKE %s", (f"{prefix}%",)
+    )
     best = 0
     for (jid,) in rows or ():
         head, _, tail = str(jid).partition("/")

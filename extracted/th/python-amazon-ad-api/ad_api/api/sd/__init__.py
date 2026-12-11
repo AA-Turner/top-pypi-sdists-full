@@ -13,6 +13,8 @@ from .forecast import Forecast
 from .recommendations import Recommendations
 from .campaigns_budget_usage import CampaignsBudgetUsage
 from .budget_rules import BudgetRules
+from .locations import Locations
+from .optimization_rules import OptimizationRules
 
 __all__ = [
     "Campaigns",
@@ -29,4 +31,6 @@ __all__ = [
     "Recommendations",
     "CampaignsBudgetUsage",
     "BudgetRules",
+    "Locations",
+    "OptimizationRules",
 ]

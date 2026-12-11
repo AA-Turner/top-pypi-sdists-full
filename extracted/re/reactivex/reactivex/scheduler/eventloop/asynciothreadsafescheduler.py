@@ -3,6 +3,8 @@ import logging
 from concurrent.futures import Future
 from typing import TypeVar
 
+from typing_extensions import override
+
 from reactivex import abc, typing
 from reactivex.disposable import (
     CompositeDisposable,
@@ -22,6 +24,7 @@ class AsyncIOThreadSafeScheduler(AsyncIOScheduler):
     subclass of AsyncIOScheduler which uses the threadsafe asyncio methods.
     """
 
+    @override
     def schedule(
         self, action: typing.ScheduledAction[_TState], state: _TState | None = None
     ) -> abc.DisposableBase:
@@ -58,6 +61,7 @@ class AsyncIOThreadSafeScheduler(AsyncIOScheduler):
 
         return CompositeDisposable(sad, Disposable(dispose))
 
+    @override
     def schedule_relative(
         self,
         duetime: typing.RelativeTime,
@@ -95,11 +99,9 @@ class AsyncIOThreadSafeScheduler(AsyncIOScheduler):
 
         def dispose() -> None:
             def do_cancel_handles() -> None:
-                try:
+                # The second handle only exists once stage2 has run.
+                while handle:
                     handle.pop().cancel()
-                    handle.pop().cancel()
-                except Exception:
-                    pass
 
             if self._on_self_loop_or_not_running():
                 do_cancel_handles()
@@ -116,6 +118,7 @@ class AsyncIOThreadSafeScheduler(AsyncIOScheduler):
 
         return CompositeDisposable(sad, Disposable(dispose))
 
+    @override
     def schedule_absolute(
         self,
         duetime: typing.AbsoluteTime,

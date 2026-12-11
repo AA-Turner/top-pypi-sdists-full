@@ -85,6 +85,15 @@ class CachedParserBase(ParserBase[T], typing.Generic[T]):
         `emit_api_overrides` reads its override. The parser reads the Python
         field name of a msgspec struct and ignores `msgspec.field(name=...)`.
 
+        A missing key reads the field default. When the field has no default,
+        a missing key reads MISSING_SENTRY for a `MissingType[T]` field, None
+        for an optional field (`T | None`), False for a bool field, and raises
+        ParserError for any other field. A field in the serial_class
+        `parse_require` raises ParserError for a missing key, also when it has
+        a default. A null value of a non-optional field with a default reads
+        the default. When the field is in `parse_require`, a null value
+        raises ParserError instead.
+
         NOTE: Some places use this to parse storage data due to backwards
         compatibility. If your data is coming from the DB or a file, it is
         preferred to use parse_storage.
@@ -105,7 +114,8 @@ class CachedParserBase(ParserBase[T], typing.Generic[T]):
         Parses data coming from the database or file.
 
         Reads each field from a key equal to its Python field name, with no
-        camelCase conversion.
+        camelCase conversion. Resolves a missing key or a null value as
+        `parse_api` does.
         """
         self.ensure_usage_allowed()
         if self.parser_storage is None:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymc
-Version: 6.4.0
+Version: 6.5.0
 Summary: Probabilistic Programming in Python: Bayesian Modeling and Probabilistic Machine Learning with PyTensor
 Author-email: PyMC Developers <pymc.devs@gmail.com>
 License-Expression: Apache-2.0
@@ -12,26 +12,29 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Intended Audience :: Science/Research
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Mathematics
 Classifier: Operating System :: OS Independent
-Requires-Python: <3.15,>=3.12
+Requires-Python: <3.16,>=3.12
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: arviz<2.0,>=1.1.0
 Requires-Dist: better-optimize<0.6,>=0.5.1
-Requires-Dist: cachetools<7,>=4.2.1
+Requires-Dist: cachetools<8,>=4.2.1
 Requires-Dist: cloudpickle
 Requires-Dist: numpy>=1.25.0
 Requires-Dist: pandas>=0.24.0
-Requires-Dist: pytensor<3.4,>=3.3.6
+Requires-Dist: pytensor<3.5,>=3.4
 Requires-Dist: rich>=13.7.1
 Requires-Dist: scipy>=1.4.1
 Requires-Dist: threadpoolctl<4.0.0,>=3.1.0
 Requires-Dist: typing-extensions>=3.7.4
 Provides-Extra: nutpie
 Requires-Dist: nutpie<1,>=0.16.10; extra == "nutpie"
+Provides-Extra: zarr
+Requires-Dist: zarr<4,>=3.1.0; extra == "zarr"
 Dynamic: license-file
 
 .. image:: https://cdn.rawgit.com/pymc-devs/pymc/main/docs/logos/svg/PyMC_banner.svg

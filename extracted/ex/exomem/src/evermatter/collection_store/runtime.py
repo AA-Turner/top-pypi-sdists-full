@@ -262,10 +262,10 @@ class _Publisher:
         try:
             head = manager._publish_collection_store(token, deadline=now + 30, stage_new=not wait)
         except connection.CollectionStoreError:
-            metrics.inc_counter("exomem_store_publication_refused_total")
+            metrics.inc_counter("evermatter_store_publication_refused_total")
             raise
         if head is None:
-            metrics.inc_counter("exomem_store_publication_refused_total")
+            metrics.inc_counter("evermatter_store_publication_refused_total")
         with self.condition:
             if head is None:
                 self.retry = time.monotonic() + (min(wait, WATCH_SECONDS) if wait else _BUSY_RETRY_SECONDS)
@@ -1268,8 +1268,8 @@ def route_with_proof(command, vault_root, arguments, *, write=False):
 
     A selector the vault's marker routes to the store, a NEW summary collection's create (or an append that
     starts one from its row, ``automatic_collection.creates_from_row``),
-    Records discovery, a Planning progress review, and a curation or episode command that runs a Records step or
-    structured-files maintenance on a store collection run on the store thread of the service serving this vault;
+    Records discovery, governed SQL, a Planning progress review, and a curation or episode command that runs
+    a Records step or structured-files maintenance on a store collection all use the service's store thread;
     a caller that bound its own writer keeps it. Without that service a routed selector
     refuses (C never falls back to its views), a summary create on a vault with no store
     refuses as the owner's enrolment step, and the inventory names C as unreadable.
@@ -1303,6 +1303,13 @@ def route_with_proof(command, vault_root, arguments, *, write=False):
     from . import ownership
 
     selector = arguments.get("collection", arguments.get("manifest_path"))
+    sql_query = selector is None and command == "record_memory" and arguments.get("action") == "query"
+    if sql_query:
+        from ..query_engine import governed_sql, validation
+
+        # The facade can refuse unavailable SQL without consulting the coordinator or waiting for the store.
+        if not validation.sql_requested(arguments.get("query")) or governed_sql.availability_error() is not None:
+            return Routed(None)
     proof = ownership.current(root)
     summary = arguments.get("action") == "create" and summary_create(root, arguments)
     # A call that may create its collection keeps its title (`titled_arguments`), so a vault with a store runs it
@@ -1318,6 +1325,8 @@ def route_with_proof(command, vault_root, arguments, *, write=False):
     if summary:
         if proof.marker is None:
             refuse_unserved_create(root, None)
+    elif sql_query:
+        return Routed(_server(root), proof) if proof.marker is not None else Routed(None)
     elif progress_review or selector is None and (
         arguments.get("action") == "inspect"
         or (command == "record_memory" and arguments.get("action") in {"describe", "import"})
@@ -1868,8 +1877,8 @@ def _store_thread_occupancy(execution, site, request_id=None):
         elapsed_ms = (time.perf_counter() - started) * 1000
         cpu_ms = (time.thread_time() - cpu_started) * 1000
         labels = {"execution": execution, "site": site}
-        metrics.observe_duration_ms("exomem_store_thread_occupancy_ms", elapsed_ms, labels)
-        metrics.observe_duration_ms("exomem_store_thread_cpu_ms", cpu_ms, labels)
+        metrics.observe_duration_ms("evermatter_store_thread_occupancy_ms", elapsed_ms, labels)
+        metrics.observe_duration_ms("evermatter_store_thread_cpu_ms", cpu_ms, labels)
         log_event(logger, logging.DEBUG, "store_thread_occupancy", fields={
             **labels, "request_id": request_id, "elapsed_ms": elapsed_ms, "cpu_ms": cpu_ms,
         })
@@ -3686,7 +3695,7 @@ class StoreServer:
                             reader_gate.default_lifetime(), refusal=connection.copying_busy)
                           if truncating else nullcontext()):
                         finished, self._wal_pending = writer.handle.checkpoint_frames(passive=not truncating)
-                    metrics.set_gauge("exomem_store_wal_frames_last_copy", self._wal_pending)
+                    metrics.set_gauge("evermatter_store_wal_frames_last_copy", self._wal_pending)
                     if truncating:
                         if finished:
                             self._wal_retry_at = None
@@ -4167,9 +4176,9 @@ class StoreServer:
             if not capability.records_summary_enabled(self.root):
                 return IMPORT_IDLE_SECONDS
             if intent["kind"] != authority.CREATE:
-                # Only the owner's `exomem collections migrate --apply` finishes a migration: it
+                # Only the owner's `evermatter collections migrate --apply` finishes a migration: it
                 # first rechecks each collection's files against the basis it imported. Only the
-                # owner's `exomem collections export` finishes an export, with the service stopped.
+                # owner's `evermatter collections export` finishes an export, with the service stopped.
                 return IMPORT_IDLE_SECONDS
             with principal.library_scope():
                 result = admission.resume_local(self.session, self.manager, fence_client=self.session.fence_client)

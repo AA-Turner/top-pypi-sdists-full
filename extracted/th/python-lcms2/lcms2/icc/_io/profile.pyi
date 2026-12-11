@@ -36,12 +36,7 @@ class ICCProfile:
     tags: dict[bytes, bytes]
     raw: bytes
 
-    def __init__(
-        self,
-        header: ICCHeader,
-        tags: dict[bytes, bytes],
-        raw: bytes,
-    ) -> None: ...
+    def __init__(self, header: ICCHeader, tags: dict[bytes, bytes], raw: bytes) -> None: ...
     @classmethod
     def load(cls, path_or_bytes: str | PathLike[str] | bytes | bytearray) -> ICCProfile: ...
     @classmethod
@@ -53,18 +48,18 @@ class ICCProfile:
     def build_bytes(
         *,
         version: Sequence[int] = (4, 4, 0),
-        device_class: bytes = b'spac',
-        data_colour_space: bytes = b'RGB ',
-        pcs: bytes = b'XYZ ',
+        device_class: bytes = b"spac",
+        data_colour_space: bytes = b"RGB ",
+        pcs: bytes = b"XYZ ",
         rendering_intent: int = 1,
         pcs_illuminant: Sequence[float] = ...,
-        cmm: bytes = b'\x00\x00\x00\x00',
-        primary_platform: bytes = b'\x00\x00\x00\x00',
-        manufacturer: bytes = b'\x00\x00\x00\x00',
-        model: bytes = b'\x00\x00\x00\x00',
+        cmm: bytes = b"\x00\x00\x00\x00",
+        primary_platform: bytes = b"\x00\x00\x00\x00",
+        manufacturer: bytes = b"\x00\x00\x00\x00",
+        model: bytes = b"\x00\x00\x00\x00",
         attributes: int = 0,
         flags: int = 0,
-        creator: bytes = b'lcms',
+        creator: bytes = b"lcms",
         created: _dt.datetime | None = None,
         tags: dict[bytes, bytes] | None = None,
     ) -> bytes: ...

@@ -80,15 +80,14 @@ ACTIONS = {
     'cockroachdb': 'read', 'oracle': 'read', 'duckdb': 'read', 'dynamodb': 'read', 'mongodb': 'read', 'redis': 'read', 'neo4j': 'read', 'obsidian_read': 'read',
     **{f'{t}_read': 'read' for t in read_types()},       # apireads.json: a GET, or a POST the row names as a read
     **{write_type(t): 'write' for t in write_types()},   # ...and the writes a row lists (apiwrites.py): each waits for his press
-    # treg: the catalogue is free to read; CALLING spends money and can reach a publish or an
-    # order, so it is a write: at a card's read scope every call is a proposal. Cards start at FULL below, so that
-    # holds only where the owner narrowed the card.
-    'treg_tools': 'read', 'treg_search': 'read', 'treg_call': 'write',
+    # an Agent tools card (agentmarket.py: treg, Monid): its catalogue is free to read; CALLING spends money and can reach a publish or an
+    # order, so it is a write - his card (rule 9), unless its catalogue priced that endpoint at exactly 0 (kind_of, below)
+    **{f'{p}_{v}': 'read' for p in ('treg', 'monid') for v in ('search', 'inspect')}, 'treg_call': 'write', 'monid_call': 'write',
     # LinkedIn: reading who you are is a read; putting words on your feed under your name
     # is a write - a proposal you approve only on a card narrowed to read (cards start at FULL below).
     'linkedin_me': 'read', 'linkedin_post': 'write',
     'github_issue': 'write',     # a new issue: the everyday write a GitHub card is for - and it reaches people (REACHES)
-    'github_issues': 'read', 'github_close': 'write', 'github_repos': 'read',     # ...a repository's open issues read; one closed, on his press
+    'github_issues': 'read', 'github_close': 'write', 'github_repos': 'read', 'github_branches': 'read',     # ...a repository's open issues read; one closed, on his press
     'bluesky_me': 'read', 'bluesky_timeline': 'read', 'bluesky_post': 'write',
     'mastodon_me': 'read', 'mastodon_timeline': 'read', 'mastodon_post': 'write', 'reddit_post': 'write', 'x_post': 'write',
     'robinhood_tools': 'read', 'robinhood_read': 'read', 'robinhood_order': 'write',
@@ -115,7 +114,7 @@ ACTIONS = {
     'handbook_search': 'read', 'handbook_write': 'write', 'handbook_vote': 'write',
     'hub_search': 'read', 'hub_write': 'write', 'hub_vote': 'write', 'hub_comment': 'write',
     'aws': 'read', 's3_object': 'read', 'cloudwatch_logs': 'read',     # aws: its Describe/List/Get operations; any other is his press (reaches)
-    'azure': 'read', 'azure_blob': 'read', 'azure_logs': 'read',
+    'azure': 'read', 'azure_blob': 'read', 'azure_logs': 'read',       # azure: its GETs; any other method is his press (reaches)
     'entra_users': 'read', 'entra_groups': 'read', 'entra_signins': 'read', 'entra_licenses': 'read',
     'prometheus': 'read', 'datadog': 'read',
     # search and page-reading: they fetch, nothing upstream moves
@@ -149,24 +148,27 @@ ACTIONS = {
 
 # A CODE HOST'S ACTS, ONE KEY EACH, whichever road takes one - its card's executor (github_issue, github_close above) or a `git`/`gh`/`glab`
 # line (shellgate maps its argv to the key): (the act in his words, the Authority a repository's card needs before its agent's act there runs
-# on its own - shellgate.trusted). None: never on its own, on any Authority - a delete, a secret, a gist, a repository made, archived or renamed.
+# on its own - shellgate.trusted; None: never on its own, on any Authority - a delete, a secret, a gist, a repository made, archived or renamed -
+# its kind in the owner's rulebook (presspolicy, 2026-11-30): a merge, a release or a run ships; an opened pull request, an issue or a comment
+# speaks for him (post); a delete throws work away (destroy_repo); a secret set changes what runs (dangerous_system)). The kind is the key's,
+# never read back off the words he is shown.
 CODE_HOST = {
-    'git_push': ("push the agent's commits out of this computer", 'write'),
-    'github_pr': ('open a pull request', 'write'), 'github_pr_comment': ('post a public comment on a pull request', 'write'),
-    'github_pr_review': ('post a review on a pull request', 'write'), 'github_pr_ready': ('mark a pull request ready', 'write'),
-    'github_workflow_run': ('start a workflow run', 'write'), 'github_run_cancel': ('cancel a workflow run', 'write'),
-    'gitlab_mr': ('open a merge request', 'write'), 'gitlab_mr_note': ('post a public comment', 'write'),
-    'github_pr_merge': ('merge a pull request', 'admin'), 'github_pr_close': ('close a pull request', 'admin'),
-    'gitlab_mr_merge': ('merge a merge request', 'admin'), 'github_release': ('publish a release', 'admin'),
-    'github_release_upload': ('upload files to a release', 'admin'), 'code_host_api': ('change something on the code host through its API', 'admin'),
+    'git_push': ("push the agent's commits out of this computer", 'write', 'ship'),
+    'github_pr': ('open a pull request', 'write', 'post'), 'github_pr_comment': ('post a public comment on a pull request', 'write', 'post'),
+    'github_pr_review': ('post a review on a pull request', 'write', 'post'), 'github_pr_ready': ('mark a pull request ready', 'write', 'ship'),
+    'github_workflow_run': ('start a workflow run', 'write', 'ship'), 'github_run_cancel': ('cancel a workflow run', 'write', 'ship'),
+    'gitlab_mr': ('open a merge request', 'write', 'post'), 'gitlab_mr_note': ('post a public comment', 'write', 'post'),
+    'github_pr_merge': ('merge a pull request', 'admin', 'ship'), 'github_pr_close': ('close a pull request', 'admin', 'post'),
+    'gitlab_mr_merge': ('merge a merge request', 'admin', 'ship'), 'github_release': ('publish a release', 'admin', 'ship'),
+    'github_release_upload': ('upload files to a release', 'admin', 'ship'), 'code_host_api': ('change something on the code host through its API', 'admin', 'post'),
     # ...an issue opened, commented or closed on the switch a push uses (the owner, 2026-12-02: "github on trusted repo should just run ... make it a
     # setting like everything else"): his card tool's call and a `gh`/`glab` line alike
-    'github_issue': ('open an issue', 'write'), 'github_comment': ('post a public comment on an issue', 'write'), 'github_close': ('close an issue', 'write'),
-    'github_issue_delete': ('delete an issue', None), 'github_release_delete': ('delete a release', None),
-    'github_repo_delete': ('delete a repository', None), 'github_repo_create': ('create a repository', None),
-    'github_repo_archive': ('archive a repository', None), 'github_repo_rename': ('rename a repository', None),
-    'github_secret': ('set a secret', None), 'github_secret_delete': ('delete a secret', None), 'github_gist': ('publish a gist', None),
-    'github_run_delete': ('delete a workflow run', None),
+    'github_issue': ('open an issue', 'write', 'post'), 'github_comment': ('post a public comment on an issue', 'write', 'post'), 'github_close': ('close an issue', 'write', 'post'),
+    'github_issue_delete': ('delete an issue', None, 'destroy_repo'), 'github_release_delete': ('delete a release', None, 'destroy_repo'),
+    'github_repo_delete': ('delete a repository', None, 'destroy_repo'), 'github_repo_create': ('create a repository', None, 'post'),
+    'github_repo_archive': ('archive a repository', None, 'ship'), 'github_repo_rename': ('rename a repository', None, 'ship'),
+    'github_secret': ('set a secret', None, 'dangerous_system'), 'github_secret_delete': ('delete a secret', None, 'destroy_repo'), 'github_gist': ('publish a gist', None, 'post'),
+    'github_run_delete': ('delete a workflow run', None, 'destroy_repo'),
 }
 
 # Where each connection starts: FULL, the way a CLI agent with full permissions can already do anything its credentials
@@ -176,7 +178,6 @@ CODE_HOST = {
 # agent by itself (ingest.auto_start_ok) - but that gate reads the From header and trusts chat channels, so it is not a
 # perimeter: these permissions also reach a spoofed sender's work (audit 2026-10-14).
 FULL = 'admin'
-DEFAULT_SCOPE = {}                     # no per-type exceptions; kept as the /api/scopes shape
 
 _TRACKERS = {'jira': 'Jira', 'monday': 'Monday', 'linear': 'Linear'}
 # WHAT REACHES A PERSON (the owner, 2026-10-25: "never send without approval, for now"). Each executor here puts words in front of
@@ -191,7 +192,8 @@ REACHES = {
     # ...an issue too (2026-11-06): GitHub tells everyone watching the repository - unless the repository is trusted (CODE_HOST, server._tool_ran)
     'github_issue': 'opens an issue on GitHub - everyone watching the repository is told',
     'github_close': 'closes an issue on GitHub - everyone watching it is told',
-    'robinhood_order': 'places an order with your money', 'treg_call': 'calls a paid endpoint that can publish or order',
+    'robinhood_order': 'places an order with your money', 'treg_call': 'calls a paid treg endpoint - it spends your treg balance and can publish or order',
+    'monid_call': 'runs a paid Monid endpoint - it spends your Monid wallet',
     # ...and an entry in his books, which his accountant and his payables run on (the card gallery, 2026-11-25: its card is declared now)
     'quickbooks_bill': 'enters a bill in your QuickBooks books - it is owed from then on',
     'quickbooks_expense': 'enters an expense in your QuickBooks books',
@@ -207,8 +209,10 @@ REACHES = {
     **{f'{t}_assign': f'assigns a {n} item to somebody - {n} tells them' for t, n in _TRACKERS.items()},
     **{f'{t}_close': f'moves a {n} item to done - {n} tells the people following it' for t, n in _TRACKERS.items()},
 }
-# ...and the AWS card's any-operation call is what its operation is (aws.is_read): SES sends, EC2 terminates, S3 takes an upload
-AWS_ACTS = 'runs an AWS operation that is not a read - it may send, change or delete'
+# ...and a cloud card's any-call executor is what its call is, by its own module's one rule (aws.is_read: SES sends, EC2 terminates, S3
+# takes an upload; azure.is_read: an ARM PUT, PATCH, POST or DELETE) - what his press would do, in words for his card
+BY_CALL = {'aws': 'runs an AWS operation that is not a read - it may send, change or delete',
+           'azure': 'runs an Azure Resource Manager call that is not a read - it may change, start or delete a resource'}
 # ...AND EVERY OTHER WRITE WAITS FOR HIS PRESS TOO (the owner, 2026-11-25: "why would file uploads, QuickBooks bills or Intacct records have
 # their own rules? ... to write to the systems or any connector should require approval mechanically"). What an executor IS is its line in
 # ACTIONS above - a read runs, anything else (an unclassified one included) is a card - so there is no list of quiet writes to keep. The one
@@ -217,11 +221,13 @@ OWN_STORE = frozenset({'handbook_write', 'handbook_vote', 'hub_write', 'hub_vote
 # ...and what NO agent's call reaches at all, its press included: code on THIS machine. A script is the owner's, saved by him into a report or a
 # routine (flow_run marks a routine's own step); an agent's proposal of one would put arbitrary code behind a card's words (red team F1)
 NEVER_AGENT = frozenset({'python_script'})
+# ...and what pays his money out (the owner, 2026-12-11): 'pay', one card each time, no standing yes (presspolicy.FLOOR)
+PAYS = frozenset({'robinhood_order'})
 
 
 # WHAT SPENDS HIS MONEY, each on its own line with about what one call costs in dollars - an estimate, the provider's bill is the truth. An
-# agent's call runs while its task stays within the limit he set (presspolicy.over; none set: it runs, as before). treg_call spends too, and
-# is a write above: every call of it is his card already.
+# agent's call runs while its task stays within the limit he set (presspolicy.over; none set: it runs, as before). An Agent tools card's call
+# spends too, and is a write above: every priced call of it is his card already.
 SPENDS = {
     'image_generate': 0.05,      # one picture
     'kling_video': 0.50,         # one short clip
@@ -247,6 +253,8 @@ def kind_of(action, cfg: dict = None, tool: dict = None, store=None, tid=None) -
     `store`, `tid`: an AGENT'S OWN CALL, on that task - judged by his stored facts too: somebody else's code he has not pressed once is
     'unknown', and a call that takes its task past his spending limit is 'spend'. Without them it is what its line says: his saved source."""
     k = _kind(action, cfg, tool)
+    from . import agentmarket       # ...an Agent tools call its own catalogue priced at exactly 0 spends nothing: a read, by Taskuary's record
+    if k == 'send_connector' and agentmarket.free(store, action, cfg): k = 'read'
     if k != 'read' or store is None: return k
     from . import presspolicy as pp
     return 'unknown' if not pp.pressed(store, action, cfg) else 'spend' if pp.over(store, tid, action) else k
@@ -256,14 +264,15 @@ def _kind(action, cfg, tool) -> str:
     a = (action or '').strip().lower()
     if a == 'mcp':
         from .gate import kind_of_tool
+        if cfg and not str(cfg.get('tool') or '').strip(): return 'read'       # ...a call that names no tool calls none: it lists them (mcp.run_report)
         return 'read' if kind_of_tool(tool, (tool or {}).get('sends')) == 'read' else 'send_connector'
-    if a == 'aws':
-        from .aws import is_read
-        return 'read' if is_read(cfg) else 'send_connector'
+    if a in BY_CALL:
+        import importlib
+        return 'read' if importlib.import_module(f'.{a}', __package__).is_read(cfg) else 'send_connector'
     from . import databases
     if a == 'graphql': return 'read' if all(_gql_op(q) in ('query', 'subscription') for q in databases.stated(cfg) or ['']) else 'send_connector'
     if a in databases.SQL: return databases.kind(cfg)          # ...a SQL statement is what its grammar does, whatever field carried it
-    return 'agent_script' if a in NEVER_AGENT else 'own_store' if a in OWN_STORE else 'read' if needs(a) == 'read' else 'send_connector'
+    return 'agent_script' if a in NEVER_AGENT else 'pay' if a in PAYS else 'own_store' if a in OWN_STORE else 'read' if needs(a) == 'read' else 'send_connector'
 
 
 def reaches(action, cfg: dict = None, tool: dict = None, store=None, tid=None) -> str:
@@ -274,7 +283,7 @@ def reaches(action, cfg: dict = None, tool: dict = None, store=None, tid=None) -
     a = (action or '').strip().lower()
     if k == 'spend': return pp.over(store, tid, a)
     if k == 'unknown' and a in ONCE: return f"runs {(cfg or {}).get(ONCE[a]) or 'one'} on {a.capitalize()}, which you have not run before - {pp.why(k)}; once you have, it runs without asking"
-    if a in ('mcp', 'aws', 'graphql'): return REACHES['mcp'] if a == 'mcp' else AWS_ACTS if a == 'aws' else REACHES['graphql']
+    if a in BY_CALL: return BY_CALL[a]
     if a in REACHES: return REACHES[a]
     from .reports import card_of
     from . import databases
@@ -288,7 +297,7 @@ def rank(scope) -> int: return _RANK.get((scope or '').strip().lower(), 0)
 
 def needs(action) -> str: return ACTIONS.get((action or '').strip().lower(), UNKNOWN_NEEDS)
 
-def default_scope(ctype) -> str: return DEFAULT_SCOPE.get((ctype or '').strip().lower(), FULL)
+def default_scope(ctype) -> str: return FULL
 
 def scope_of(c) -> str:
     """The ceiling on a connector row - the owner's setting, or the type's default."""

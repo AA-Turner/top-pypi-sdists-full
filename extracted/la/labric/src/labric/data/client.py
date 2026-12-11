@@ -165,6 +165,12 @@ class DataClient:
         query produced more. Aggregate, filter, or page with LIMIT and OFFSET to keep
         a result within that.
 
+        The replica can lag behind recent writes. A job run started by another job's
+        completion sees everything that job wrote, and every other write committed
+        before it completed, except in a table the replica is still copying for the
+        first time. If the replica has not caught up in time, that run's query gets a
+        503 with a Retry-After header.
+
         Requires an API key with the `read` scope.
 
         Parameters
@@ -205,11 +211,11 @@ class DataClient:
         Describe the organization's data schema.
 
         Returns the tables SQL queries can target, each with its semantic category
-        (e.g. raw vs. curated), description, and column definitions with types,
-        nullability, uniqueness, and foreign-key targets. Each column carries two
-        names: 'name' is what the read and write tools accept, and 'sql_column_name'
-        is the physical column for SQL queries (a column holding another row's key
-        carries an _id suffix).
+        (e.g. raw vs. curated), description, declared indexes, and column definitions
+        with types, nullability, uniqueness, and foreign-key targets. Each column
+        carries two names: 'name' is what the read and write tools accept, and
+        'sql_column_name' is the physical column for SQL queries (a column holding
+        another row's key carries an _id suffix).
         The org's own tables are followed by the platform tables (core_experiment,
         core_instrument, and similar) that SQL queries can join against, ending with
         core_user, which holds the org's members; those have no id or semantic
@@ -442,6 +448,12 @@ class AsyncDataClient:
         query produced more. Aggregate, filter, or page with LIMIT and OFFSET to keep
         a result within that.
 
+        The replica can lag behind recent writes. A job run started by another job's
+        completion sees everything that job wrote, and every other write committed
+        before it completed, except in a table the replica is still copying for the
+        first time. If the replica has not caught up in time, that run's query gets a
+        503 with a Retry-After header.
+
         Requires an API key with the `read` scope.
 
         Parameters
@@ -490,11 +502,11 @@ class AsyncDataClient:
         Describe the organization's data schema.
 
         Returns the tables SQL queries can target, each with its semantic category
-        (e.g. raw vs. curated), description, and column definitions with types,
-        nullability, uniqueness, and foreign-key targets. Each column carries two
-        names: 'name' is what the read and write tools accept, and 'sql_column_name'
-        is the physical column for SQL queries (a column holding another row's key
-        carries an _id suffix).
+        (e.g. raw vs. curated), description, declared indexes, and column definitions
+        with types, nullability, uniqueness, and foreign-key targets. Each column
+        carries two names: 'name' is what the read and write tools accept, and
+        'sql_column_name' is the physical column for SQL queries (a column holding
+        another row's key carries an _id suffix).
         The org's own tables are followed by the platform tables (core_experiment,
         core_instrument, and similar) that SQL queries can join against, ending with
         core_user, which holds the org's members; those have no id or semantic

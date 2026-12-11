@@ -99,6 +99,7 @@ NI8_MIRROR(Ni8Params, Ni8HostParams, pool);
 NI8_MIRROR(Ni8Params, Ni8HostParams, pool_map);
 NI8_MIRROR(Ni8Params, Ni8HostParams, rel_r);
 NI8_MIRROR(Ni8Params, Ni8HostParams, rel_p);
+NI8_MIRROR(Ni8Params, Ni8HostParams, rel_pt);
 NI8_MIRROR(Ni8Params, Ni8HostParams, rel_e);
 NI8_MIRROR(Ni8Params, Ni8HostParams, sink_tok);
 NI8_MIRROR(Ni8Params, Ni8HostParams, sp_cnt);

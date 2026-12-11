@@ -366,6 +366,67 @@ class CustomerIO(ClientBase):
             raise CustomerIOException("data must be a non-empty dict")
         return self.send_request("POST", f"{self.base_url}/forms/{form}/submit", {"data": data})
 
+    def report_metric(self, data):
+        """Report a delivery metric to Customer.io (``POST /api/v1/metrics``).
+
+        Use it for messages you deliver or track outside Customer.io's own channels
+        and SDKs. ``data`` is a dict sent as given, with ``datetime`` values turned
+        into Unix timestamps:
+
+        - ``delivery_id``: the ``CIO-Delivery-ID`` of the message (required).
+        - ``metric``: what happened, such as ``"delivered"``, ``"opened"``,
+          ``"clicked"``, ``"converted"`` or ``"bounced"``. The API requires it, and
+          the values it accepts depend on the delivery's channel.
+        - ``timestamp``: when it happened, in Unix seconds (optional).
+        - ``recipient``: who received the message, as a string: an email address,
+          phone number or device id (optional).
+        - ``reason``: why a failure metric like ``"bounced"`` happened (optional).
+        - ``href``: the link a ``"clicked"`` metric is for (optional).
+
+        The endpoint needs no authentication; the delivery id says which message
+        the metric is for. Raises :class:`CustomerIOException` before sending when
+        ``data`` is not a dict or has no ``delivery_id`` or ``metric``, and when the
+        API refuses the metric (400). Returns the response.
+        See https://customer.io/docs/api/track/#operation/metrics
+        """
+        if not isinstance(data, dict):
+            raise CustomerIOException("data must be a dict")
+        if data.get("delivery_id") is None or data.get("delivery_id") == "":
+            raise CustomerIOException("delivery_id is required")
+        # The API also takes the metric as "event" when "metric" is absent, so such
+        # a dict is sent as before.
+        event = data.get("event") if "metric" not in data else None
+        if data.get("metric") is None and not (isinstance(event, str) and event != ""):
+            raise CustomerIOException("metric is required.")
+        return self.send_request("POST", f"{self.base_url}/metrics", data)
+
+    def unsubscribe(self, delivery_id, unsubscribe=True):
+        """Unsubscribe the person a message went to (``POST /unsubscribe/{delivery_id}``).
+
+        For a custom unsubscribe page: ``delivery_id`` is the ``CIO-Delivery-ID`` of
+        the message the person unsubscribed from. With ``unsubscribe=True`` (the
+        default) Customer.io sets the person's ``unsubscribed`` attribute to true and
+        attributes the unsubscribe to that delivery; ``unsubscribe=False`` sets it back
+        to false. Custom subscription attributes are not changed: update them with
+        :meth:`identify`.
+
+        The request goes to the root of the Track API host, not under ``/api/v1``,
+        and needs no authentication. Raises :class:`CustomerIOException` before
+        sending when ``delivery_id`` is missing, and when the API refuses the request
+        (400). Returns the response.
+        See https://customer.io/docs/api/track/#operation/unsubscribe
+        """
+        delivery = _path_segment("delivery_id", delivery_id)
+        return self.send_request(
+            "POST", self._track_root_url(f"unsubscribe/{delivery}"), {"unsubscribe": unsubscribe}
+        )
+
+    def _track_root_url(self, path):
+        host = self.host.strip("/")
+        if self.port == 443:
+            return f"https://{host}/{path}"
+        return f"https://{host}:{self.port}/{path}"
+
     def _build_session(self):
         session = super()._build_session()
         session.auth = (self.site_id, self.api_key)

@@ -396,7 +396,11 @@ def _convert_chunk_to_message_chunk(
             try:
                 tool_call_chunks = []
                 for raw_tool_call in raw_tool_calls:
-                    if not raw_tool_call.get("index") and not raw_tool_call.get("id"):
+                    # Argument-only deltas keep no id so they merge by index.
+                    function = raw_tool_call["function"]
+                    no_index = raw_tool_call.get("index") is None
+                    starts_call = no_index or bool(function.get("name"))
+                    if starts_call and not raw_tool_call.get("id"):
                         tool_call_id = uuid.uuid4().hex[:]
                     else:
                         tool_call_id = raw_tool_call.get("id")
@@ -1071,7 +1075,9 @@ class ChatMistralAI(BaseChatModel):
                     [function-calling feature](https://docs.mistral.ai/capabilities/function_calling/).
                 - `'json_schema'`:
                     Uses Mistral's
-                    [structured output feature](https://docs.mistral.ai/capabilities/structured-output/custom_structured_output/).
+                    [structured output feature](https://docs.mistral.ai/inference/conversations/structured-output/custom).
+                    Recommended. Some models (e.g. reasoning models) do not reliably
+                    follow the forced tool choice used by `'function_calling'`.
                 - `'json_mode'`:
                     Uses Mistral's
                     [JSON mode](https://docs.mistral.ai/capabilities/structured-output/json_mode/).

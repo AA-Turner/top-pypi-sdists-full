@@ -17,6 +17,7 @@
 
 """Unittest for textfsm module."""
 
+import contextlib
 import io
 import unittest
 
@@ -75,10 +76,30 @@ class UnitTestFSM(unittest.TestCase):
         textfsm.TextFSMTemplateError, v.Parse, r'Value beer (boo)hoo\)'
     )
 
+    # An escaped backslash before the closing parenthesis is allowed.
+    v = textfsm.TextFSMValue(options_class=textfsm.TextFSMOptions)
+    v.Parse(r'Value beer (boo\\)')
+    self.assertEqual(v.regex, r'(boo\\)')
+    self.assertEqual(v.template, r'(?P<beer>boo\\)')
+    self.assertRaises(
+        textfsm.TextFSMTemplateError, v.Parse, r'Value beer (boo)hoo\\\)'
+    )
+
     # A missing regex is a template error, not an IndexError.
     v = textfsm.TextFSMValue(options_class=textfsm.TextFSMOptions)
     self.assertRaises(
         textfsm.TextFSMTemplateError, v.Parse, 'Value Required beer'
+    )
+
+    # A backslash in the value name is rejected at name-check time.
+    v = textfsm.TextFSMValue(options_class=textfsm.TextFSMOptions)
+    self.assertRaises(
+        textfsm.TextFSMTemplateError, v.Parse, r'Value beer\ol1 (\S+)'
+    )
+
+    tplt = 'Value beer\\ol1 (\\S+)\n\nStart\n  ^$beer\\ol1x -> Next\n'
+    self.assertRaises(
+        textfsm.TextFSMTemplateError, textfsm.TextFSM, io.StringIO(tplt)
     )
 
     # Unbalanced parenthesis can exist if within square "[]" braces.
@@ -749,6 +770,58 @@ class UnitTestFSM(unittest.TestCase):
     result = t.ParseText(data)
     self.assertListEqual(result, [[['one'], 'two']])
 
+  def testAlternationWithoutValueGroup(self):
+    """A rule matching via a branch without the value group keeps the value.
+
+    Rules may contain alternations where the value's named group does not
+    participate in the matched branch. Assigning None in that case appends
+    None to List values and overwrites Filldown memory.
+    """
+
+    # List values do not accumulate None when the group does not match.
+    tplt = (
+        'Value List boo (on.)\n'
+        'Value hoo (tw.)\n\n'
+        'Start\n'
+        '  ^$boo\n'
+        '  ^$boo|zz -> Next.Record\n'
+    )
+
+    t = textfsm.TextFSM(io.StringIO(tplt))
+    result = t.ParseText('one\nzz')
+    self.assertListEqual(result, [[['one'], '']])
+
+    # An optional value group that did not participate leaves the
+    # value unchanged.
+    tplt = (
+        'Value boo (on.)\n'
+        'Value List hoo (tw.)\n\n'
+        'Start\n'
+        '  ^${boo}(${hoo})? -> Next.Record\n'
+    )
+
+    t = textfsm.TextFSM(io.StringIO(tplt))
+    result = t.ParseText('one\nonetwo')
+    self.assertListEqual(result, [['one', []], ['one', ['two']]])
+
+  def testFilldownAlternationWithoutValueGroup(self):
+    """Filldown memory is not wiped by a non-participating group."""
+
+    tplt = (
+        'Value Filldown boo (on.)\n'
+        'Value hoo (tw.)\n\n'
+        'Start\n'
+        '  ^$boo\n'
+        '  ^$boo|zz -> Next.Record\n'
+        '  ^$hoo -> Next.Record\n'
+    )
+
+    t = textfsm.TextFSM(io.StringIO(tplt))
+    result = t.ParseText('one\nzz\ntw2')
+    self.assertListEqual(
+        result, [['one', ''], ['one', 'tw2'], ['one', '']]
+    )
+
   def testNestedMatching(self):
     """List-type values with nested regex capture groups are parsed correctly.
 
@@ -1009,6 +1082,18 @@ State1
     f = io.StringIO(buf)
     t = textfsm.TextFSM(f)
     self.assertEqual(str(t), buf_result)
+
+
+
+class UnitTestMain(unittest.TestCase):
+
+  def testHelp(self):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      self.assertEqual(0, textfsm.parser.main(['textfsm', '--help']))
+    self.assertIn(
+        'textfsm [--help] template [input_file [output_file]]', out.getvalue()
+    )
 
 
 if __name__ == '__main__':

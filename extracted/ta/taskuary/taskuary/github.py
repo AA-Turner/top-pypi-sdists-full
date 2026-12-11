@@ -1,5 +1,5 @@
 """Minimal GitHub helpers (optional): a fine-grained PAT is all the config."""
-import os, re
+import json, os, re
 
 import requests
 from loguru import logger
@@ -181,10 +181,15 @@ def run_github_issue(cfg):
 # A REPOSITORY'S ISSUES, READ - AND ONE CLOSED ON THE OWNER'S PRESS (the owner, 2026-11-16: "go through all issues on a GitHub repo and close all
 # that don't matter"): the agent reads the open issues, judges them, and sets up the ones to close - many at once, one bulk card (bulkcard.py)
 def run_github_issues(cfg):
-    """GitHub: a repository's open issues, newest activity first - {repo: owner/name, limit (default 100, at most 500)}. Read-only."""
+    """GitHub: a repository's open issues, newest activity first - {repo: owner/name, limit (default 100, at most 500), number (one issue, its
+    body whole)}. Read-only."""
     repo = str(cfg.get('repo') or '').strip()
     if not REPO.match(repo): raise RuntimeError('github_issues needs `repo` - owner/name')
     if not cfg.get('token'): raise RuntimeError('the GitHub connection has no token saved - paste one under Connections')
+    if n := str(cfg.get('number') or '').strip().lstrip('#'):
+        if not n.isdigit(): raise RuntimeError(f'github_issues `number` is an issue number, not {n!r}')
+        x = _ok(requests.get(f'{GH}/repos/{repo}/issues/{n}', headers=_h(cfg['token']), timeout=20), f'read #{n}').json()
+        return f"{repo}#{n}", json.dumps({**_row(x), 'body': str(x.get('body') or ''), 'url': x.get('html_url')}, default=str)
     lim = str(cfg.get('limit') or 100).strip().lower()
     if lim != 'all' and not lim.isdigit(): raise RuntimeError(f'github_issues `limit` is a number of issues (at most 500), not {lim!r}')
     want, out, page = min(500 if lim == 'all' else max(1, int(lim)), 500), [], 1
@@ -192,20 +197,37 @@ def run_github_issues(cfg):
         r = _ok(requests.get(f'{GH}/repos/{repo}/issues', headers=_h(cfg['token']), params={'state': 'open', 'per_page': 100, 'page': page, 'sort': 'updated'},
                              timeout=20), 'list the issues')
         got = [x for x in r.json() if 'pull_request' not in x]
-        out += [{'number': x['number'], 'title': x.get('title'), 'labels': ', '.join(l.get('name', '') for l in x.get('labels') or []),
-                 'comments': x.get('comments'), 'updated': x.get('updated_at'), 'author': (x.get('user') or {}).get('login'),
-                 'body': ' '.join(str(x.get('body') or '').split())[:300]} for x in got]
+        out += [{**_row(x), 'body': _gist(x, repo)} for x in got]
         if len(r.json()) < 100: break
         page += 1
     from .reports import rows_out
     # (headline, body), saying so when the list was cut - and how to see more: this tool's own `limit`, not a source's "max rows"
     return rows_out(out[:want + 1], want, 'issues', how='call again with a larger `limit` (at most 500)' if want < 500 else 'close some first')
 
+def _row(x: dict) -> dict:
+    return {'number': x['number'], 'title': x.get('title'), 'labels': ', '.join(l.get('name', '') for l in x.get('labels') or []),
+            'comments': x.get('comments'), 'updated': x.get('updated_at'), 'author': (x.get('user') or {}).get('login')}
+
+def _gist(x: dict, repo: str, n: int = 300) -> str:
+    "An issue's body on one line, its first `n` characters - cut silently, a long report read as its first paragraph and nothing said."
+    t = ' '.join(str(x.get('body') or '').split())
+    return t if len(t) <= n else f"{t[:n]}…[cut at {n} of {len(t):,} characters - the whole: github_issues with repo={repo} number={x['number']}]"
+
 def run_github_repos(cfg):
     """GitHub: the repositories the card's token reaches, most recently pushed first - {}. Read-only."""
     if not cfg.get('token'): raise RuntimeError('the GitHub connection has no token saved - paste one under Connections')
     rows = list_accessible_repos(cfg['token'])
     return {'headline': f"{len(rows)} repositories", 'rows': rows}
+
+def run_github_branches(cfg):
+    """GitHub: a repository's branches, each with its head commit - {repo: owner/name}. Read-only."""
+    repo = str(cfg.get('repo') or '').strip()
+    if not REPO.match(repo): raise RuntimeError('github_branches needs `repo` - owner/name')
+    if not cfg.get('token'): raise RuntimeError('the GitHub connection has no token saved - paste one under Connections')
+    main = repo_info(cfg['token'], repo).get('default_branch')
+    rows = [{'name': b.get('name'), 'sha': (b.get('commit') or {}).get('sha'), 'default': b.get('name') == main, 'protected': bool(b.get('protected'))}
+            for b in _pages(cfg['token'], f'/repos/{repo}/branches')]
+    return {'headline': f"{len(rows)} branches on {repo}", 'rows': rows}
 
 def run_github_close(cfg):
     """GitHub: close one issue - {repo: owner/name, number, comment (optional, said on it after the close), reason: completed|not_planned}.
@@ -224,13 +246,21 @@ def comment_issue(tok, repo, number, body):
     """One comment on an issue or PR - how a Taskuary reply reaches a GitHub author."""
     r = _ok(requests.post(f'{GH}/repos/{repo}/issues/{number}/comments', headers=_h(tok), json={'body': body}, timeout=20),
             f'comment on #{number}')
-    return r.json().get('html_url')
+    return said(r.json(), 'html_url', f'the comment on #{number}')
+
+
+def said(j: dict, key: str, what: str):
+    "`key` of GitHub's own answer to an act - what it now holds, read back - or a RuntimeError where it did not confirm `what`."
+    if not (v := (j or {}).get(key)): raise RuntimeError(f'GitHub did not confirm {what}: {(j or {}).get("message") or "its answer named nothing"} - look on GitHub before trying again')
+    return v
 
 
 def close_issue(tok, repo, number, comment=None):
     # the close first: a comment that landed before a refused close was posted AGAIN by the retry
-    _ok(requests.patch(f'{GH}/repos/{repo}/issues/{number}', headers=_h(tok), json={'state': 'closed'}, timeout=20), f'close #{number}')
+    j = _ok(requests.patch(f'{GH}/repos/{repo}/issues/{number}', headers=_h(tok), json={'state': 'closed'}, timeout=20), f'close #{number}').json()
+    said({**j, 'closed': j.get('state') == 'closed'}, 'closed', f'#{number} closed')
     if comment: comment_issue(tok, repo, number, comment)
+    return j.get('html_url') or ''
 
 def open_pr(tok, repo, head, base, title, body, draft=True):
     """A DRAFT pull request by default: a branch pushed for review is not a merge request
@@ -243,7 +273,7 @@ def open_pr(tok, repo, head, base, title, body, draft=True):
         if ex: return ex[0]
     _ok(r, 'open a pull request')
     j = r.json()
-    return {'number': j['number'], 'url': j['html_url'], 'head': head, 'base': base, 'state': j['state']}
+    return {'number': j['number'], 'url': j['html_url'], 'head': head, 'base': base, 'state': j['state'], 'sha': (j.get('head') or {}).get('sha')}
 
 
 def list_prs(tok, repo, head=None, state='open'):
@@ -324,12 +354,14 @@ def merge_pr(tok, repo, number, sha, title=None, message=None, method='squash', 
         try: why = r.json().get('message')
         except ValueError: why = ''
         raise Refused(f"GitHub refused to merge #{number}: {why or r.text[:200]}", r.status_code)
-    return _ok(r, f'merge #{number}').json().get('sha') or ''
+    j = _ok(r, f'merge #{number}').json()
+    return said({**j, 'sha': j.get('merged') and j.get('sha')}, 'sha', f'#{number} merged')
 
 
 def close_pr(tok, repo, number):
     """Close a pull request WITHOUT merging it - the close-out's other answer (proposals.close_pr)."""
-    _ok(requests.patch(f'{GH}/repos/{repo}/pulls/{number}', headers=_h(tok), json={'state': 'closed'}, timeout=20), f'close #{number}')
+    j = _ok(requests.patch(f'{GH}/repos/{repo}/pulls/{number}', headers=_h(tok), json={'state': 'closed'}, timeout=20), f'close #{number}').json()
+    said({**j, 'closed': j.get('state') == 'closed'}, 'closed', f'#{number} closed')
 
 
 def closed_by(tok, repo, number) -> str:

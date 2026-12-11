@@ -8,9 +8,9 @@
 
 A Hugging Face export says what it holds either with an index naming the shard
 each tensor lives in, or by putting everything in one ``model.safetensors``.
-Neither carries sharding: every tensor is whole, so each is replicated on a
-one-element mesh, and each shard file becomes a synthetic source rank so that
-the per-rank file resolution used for native checkpoints works unchanged.
+The files hold whole tensors, so their headers provide shape and dtype for
+unannotated tensor metadata. Each shard file becomes a synthetic source rank
+so the per-rank file resolution used for native checkpoints works unchanged.
 """
 
 from __future__ import annotations
@@ -27,15 +27,10 @@ from ..distributed_metadata import (
     DistributedItemMetadata,
     DistributedMetadata,
     GlobalObjectMetadata,
-)
-from ..dtensor_metadata import (
-    DTensorShardingMetadata,
-    get_device_mesh_spec,
-    ReplicateSpec,
+    UnannotatedTensorShardingMetadata,
 )
 from ..metadata_serialization import DistributedMetadataFormat
 from ..safetensors_metadata import SafetensorsFileMetadata
-from ..serialized_tensor_slice import contiguous_strides, SerializedTensorSlice
 from ..storage.base_storage import Storage
 from ..types import NestedPath
 
@@ -92,7 +87,12 @@ class HuggingFaceSafetensorsDistributedMetadataFormat(DistributedMetadataFormat)
                         f"in {checkpoint_dir}"
                     )
                 nested_path_to_metadata[(fqn,)] = [
-                    _shard_file_tensor_metadata(rank, tensor)
+                    GlobalObjectMetadata(
+                        sharding_metadata=UnannotatedTensorShardingMetadata.from_tensor(
+                            tensor
+                        ),
+                        ranks=(rank,),
+                    )
                 ]
         if not nested_path_to_metadata:
             raise ValueError(
@@ -156,26 +156,5 @@ def _read_headers(
             executor.map(
                 partial(SafetensorsFileMetadata.from_file, storage),
                 paths,
-                range(len(paths)),
             )
         )
-
-
-def _shard_file_tensor_metadata(
-    shard_rank: int, tensor: SerializedTensorSlice
-) -> GlobalObjectMetadata:
-    """Describe a tensor stored whole in the shard file for ``shard_rank``."""
-    return GlobalObjectMetadata(
-        sharding_metadata=DTensorShardingMetadata(
-            global_shape=tensor.slice_shape,
-            dtype=str(tensor.torch_dtype),
-            stride=contiguous_strides(tensor.slice_shape),
-            mesh_spec=get_device_mesh_spec(
-                device_type="cpu",
-                mesh_shape=(1,),
-                mesh_data=(shard_rank,),
-            ),
-            placements=(ReplicateSpec(),),
-        ),
-        ranks=(shard_rank,),
-    )

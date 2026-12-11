@@ -16,27 +16,12 @@ __all__ = [
 CurveDescriptor: TypeAlias = tuple[str, np.ndarray | tuple[int, Sequence[float]]]
 
 def decode_curv(body: bytes) -> np.ndarray: ...
-
 def encode_curv(samples: np.ndarray) -> bytes: ...
-
 def decode_para(body: bytes) -> tuple[int, list[float]]: ...
-
 def encode_para(func_type: int, params: Sequence[float]) -> bytes: ...
-
-def eval_para(
-    func_type: int,
-    params: Sequence[float],
-    x: np.ndarray,
-) -> np.ndarray: ...
-
-def invert_para(
-    func_type: int,
-    params: Sequence[float],
-    y: np.ndarray,
-) -> np.ndarray: ...
-
+def eval_para(func_type: int, params: Sequence[float], x: np.ndarray) -> np.ndarray: ...
+def invert_para(func_type: int, params: Sequence[float], y: np.ndarray) -> np.ndarray: ...
 def eval_curve(curve: CurveDescriptor, x: np.ndarray) -> np.ndarray: ...
-
 def invert_curve_numeric(
     curve: CurveDescriptor,
     y: np.ndarray,

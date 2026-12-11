@@ -136,9 +136,17 @@ def transform_create(src: Any, dst: Any, in_fmt: int, out_fmt: int, intent: int,
     """Create a transform."""
 
 def transform_create_proofing(
-    src: Any, dst: Any, proof: Any, in_fmt: int, out_fmt: int, intent: int, proof_intent: int, flags: int
+    src: Any,
+    dst: Any,
+    proof: Any,
+    in_fmt: int,
+    out_fmt: int,
+    intent: int,
+    proof_intent: int,
+    flags: int,
+    alarm: Any = None,
 ) -> Handle:
-    """Create a soft-proofing transform."""
+    """Create a soft-proofing transform; `alarm` gives its own gamut-check alarm codes."""
 
 def transform_create_multi(profiles: Any, in_fmt: int, out_fmt: int, intent: int, flags: int) -> Handle:
     """Create a transform through a chain of profiles."""
@@ -153,20 +161,15 @@ def transform_create_extended(
     in_fmt: int,
     out_fmt: int,
     flags: int,
+    alarm: Any = None,
 ) -> Handle:
-    """Create a transform with per-profile intents, BPC and adaptation states."""
+    """Create a transform with per-profile intents, BPC and adaptation states; `alarm` gives its own gamut-check alarm codes."""
 
 def transform_apply(transform: Any, src: NDArray[Any], dst: NDArray[Any]) -> None:
     """Transform contiguous `src` into `dst` (dtypes and sizes checked against the formats)."""
 
 def transform_to_device_link(transform: Any, version: float, flags: int) -> Handle:
     """Device link profile of a transform."""
-
-def get_alarm_codes() -> tuple[int, ...]:
-    """Gamut-check alarm codes (16 values, global)."""
-
-def set_alarm_codes(codes: Any, /) -> None:
-    """Set the gamut-check alarm codes (global)."""
 
 def set_adaptation_state(state: float, /) -> float:
     """Set the global adaptation state; returns the previous one (negative = query only)."""

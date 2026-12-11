@@ -3,35 +3,28 @@ from datetime import datetime
 from datetime import timedelta
 from hashlib import md5
 from hashlib import sha256
-
-from oidc_provider.compat import get_attr_or_callable
-
-try:
-    from urllib import urlencode
-
-    from urlparse import parse_qs
-    from urlparse import urlsplit
-    from urlparse import urlunsplit
-except ImportError:
-    from urllib.parse import parse_qs
-    from urllib.parse import urlencode
-    from urllib.parse import urlsplit
-    from urllib.parse import urlunsplit
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from django.utils import dateformat
 from django.utils import timezone
 
 from oidc_provider import settings
+from oidc_provider.compat import get_attr_or_callable
 from oidc_provider.lib.claims import StandardScopeClaims
 from oidc_provider.lib.errors import AuthorizeError
 from oidc_provider.lib.errors import ClientIdError
 from oidc_provider.lib.errors import RedirectUriError
+from oidc_provider.lib.utils.common import add_params_to_uri
 from oidc_provider.lib.utils.common import get_browser_state_or_default
+from oidc_provider.lib.utils.common import get_issuer
+from oidc_provider.lib.utils.logout import remember_logout_client
 from oidc_provider.lib.utils.sanitization import sanitize_client_id
 from oidc_provider.lib.utils.token import create_code
 from oidc_provider.lib.utils.token import create_id_token
 from oidc_provider.lib.utils.token import create_token
+from oidc_provider.lib.utils.token import decode_id_token
+from oidc_provider.lib.utils.token import encode_access_token
 from oidc_provider.lib.utils.token import encode_id_token
 from oidc_provider.models import Client
 from oidc_provider.models import UserConsent
@@ -39,7 +32,7 @@ from oidc_provider.models import UserConsent
 logger = logging.getLogger(__name__)
 
 
-class AuthorizeEndpoint(object):
+class AuthorizeEndpoint:
     _allowed_prompt_params = {"none", "login", "consent", "select_account"}
     client_class = Client
 
@@ -62,6 +55,11 @@ class AuthorizeEndpoint(object):
         # Determine if it's an OpenID Authentication request (or OAuth2).
         self.is_authentication = "openid" in self.params["scope"]
 
+        # offline_access only makes sense with a code, which gets the refresh token.
+        # Otherwise it must be ignored (OIDC Core 11).
+        if self.grant_type == "implicit" and "offline_access" in self.params["scope"]:
+            self.params["scope"].remove("offline_access")
+
     def _extract_params(self):
         """
         Get all the params used by the Authorization Code Flow
@@ -79,8 +77,12 @@ class AuthorizeEndpoint(object):
         self.params["scope"] = query_dict.get("scope", "").split()
         self.params["state"] = query_dict.get("state", "")
         self.params["nonce"] = query_dict.get("nonce", "")
+        # https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html
+        self.params["response_mode"] = query_dict.get("response_mode", "")
         # https://openid.net/specs/openid-connect-core-1_0.html#RequestObject
         self.params["request"] = query_dict.get("request", "")
+        self.params["request_uri"] = query_dict.get("request_uri", "")
+        self.params["id_token_hint"] = query_dict.get("id_token_hint", "")
         self.params["prompt"] = self._allowed_prompt_params.intersection(
             set(query_dict.get("prompt", "").split())
         )
@@ -95,6 +97,9 @@ class AuthorizeEndpoint(object):
         except Client.DoesNotExist:
             logger.debug("[Authorize] Invalid client identifier: %s", self.params["client_id"])
             raise ClientIdError()
+
+        if settings.get("OIDC_RESTRICT_SCOPES_TO_CLIENT"):
+            self.restrict_scopes_to_client()
 
         # Redirect URI validation.
         if self.is_authentication and not self.params["redirect_uri"]:
@@ -116,6 +121,10 @@ class AuthorizeEndpoint(object):
             raise AuthorizeError(
                 self.params["redirect_uri"], "request_not_supported", self.grant_type
             )
+        if self.params["request_uri"]:
+            raise AuthorizeError(
+                self.params["redirect_uri"], "request_uri_not_supported", self.grant_type
+            )
 
         if not self.is_authentication and (
             self.grant_type == "hybrid"
@@ -124,22 +133,49 @@ class AuthorizeEndpoint(object):
             logger.debug("[Authorize] Missing openid scope.")
             raise AuthorizeError(self.params["redirect_uri"], "invalid_scope", self.grant_type)
 
-        # Nonce parameter validation.
-        if self.is_authentication and self.grant_type == "implicit" and not self.params["nonce"]:
-            raise AuthorizeError(self.params["redirect_uri"], "invalid_request", self.grant_type)
+        # Nonce parameter validation. Required for the implicit flow and for hybrid
+        # responses that include an ID Token (OIDC Core 3.2.2.1 and 3.3.2.1).
+        nonce_required = self.grant_type == "implicit" or self.params["response_type"] in [
+            "code id_token",
+            "code id_token token",
+        ]
+        if self.is_authentication and nonce_required and not self.params["nonce"]:
+            logger.debug("[Authorize] Missing nonce for %s.", self.params["response_type"])
+            raise AuthorizeError(
+                self.params["redirect_uri"],
+                "invalid_request",
+                self.grant_type,
+                description="nonce is required for response_type {}".format(
+                    self.params["response_type"]
+                ),
+            )
 
-        # Response type parameter validation.
-        if (
-            self.is_authentication
-            and self.params["response_type"] not in self.client.response_type_values()
-        ):
-            raise AuthorizeError(self.params["redirect_uri"], "invalid_request", self.grant_type)
+        # Response type parameter validation. Applies to OAuth2 requests too, so a
+        # client only gets the flows it is configured for.
+        if self.params["response_type"] not in self.client.response_type_values():
+            logger.debug(
+                "[Authorize] Response type %s not allowed for client %s",
+                self.params["response_type"],
+                self.client.client_id,
+            )
+            raise AuthorizeError(
+                self.params["redirect_uri"],
+                "unauthorized_client",
+                self.grant_type,
+                description="response_type '{}' is not allowed for this client".format(
+                    self.params["response_type"]
+                ),
+            )
 
         # PKCE validation of the transformation method.
         if self.params["code_challenge"]:
             if self.params["code_challenge_method"] not in ["plain", "S256"]:
+                logger.debug("[Authorize] Invalid code_challenge_method.")
                 raise AuthorizeError(
-                    self.params["redirect_uri"], "invalid_request", self.grant_type
+                    self.params["redirect_uri"],
+                    "invalid_request",
+                    self.grant_type,
+                    description="code_challenge_method must be plain or S256",
                 )
 
     def create_code(self):
@@ -151,6 +187,8 @@ class AuthorizeEndpoint(object):
             is_authentication=self.is_authentication,
             code_challenge=self.params["code_challenge"],
             code_challenge_method=self.params["code_challenge_method"],
+            redirect_uri=self.params["redirect_uri"],
+            sid=getattr(self, "sid", ""),
         )
 
         return code
@@ -165,9 +203,12 @@ class AuthorizeEndpoint(object):
         return token
 
     def create_response_uri(self):
-        uri = urlsplit(self.params["redirect_uri"])
-        query_params = parse_qs(uri.query)
+        query_params = {}
         query_fragment = {}
+        # Clients with a logout URI get a sid, and are remembered for the logout.
+        self.sid = (
+            remember_logout_client(self.request, self.client) if self.is_authentication else ""
+        )
 
         try:
             if self.grant_type in ["authorization_code", "hybrid"]:
@@ -186,7 +227,7 @@ class AuthorizeEndpoint(object):
                     "code token",
                     "code id_token token",
                 ]:
-                    query_fragment["access_token"] = token.access_token
+                    query_fragment["access_token"] = encode_access_token(token, self.request)
 
                 # We don't need id_token if it's an OAuth2 request.
                 if self.is_authentication:
@@ -197,10 +238,15 @@ class AuthorizeEndpoint(object):
                         "nonce": self.params["nonce"],
                         "request": self.request,
                         "scope": self.params["scope"],
+                        "sid": self.sid,
                     }
                     # Include at_hash when access_token is being returned.
                     if "access_token" in query_fragment:
                         kwargs["at_hash"] = token.at_hash
+                    # Include c_hash when the code is returned with the ID Token
+                    # (OIDC Core 3.3.2.11).
+                    if self.grant_type == "hybrid":
+                        kwargs["c_hash"] = code.c_hash
                     id_token_dic = create_id_token(**kwargs)
 
                     # Check if response_type must include id_token in the response.
@@ -226,14 +272,16 @@ class AuthorizeEndpoint(object):
 
                 query_fragment["expires_in"] = settings.get("OIDC_TOKEN_EXPIRE")
 
+                # The granted scope may differ from the requested one (RFC 6749 section 4.2.2).
+                if settings.get("OIDC_RESTRICT_SCOPES_TO_CLIENT"):
+                    query_fragment["scope"] = " ".join(token.scope)
+
                 query_fragment["state"] = self.params["state"] if self.params["state"] else ""
 
             if settings.get("OIDC_SESSION_MANAGEMENT_ENABLE"):
                 # Generate client origin URI from the redirect_uri param.
                 redirect_uri_parsed = urlsplit(self.params["redirect_uri"])
-                client_origin = "{0}://{1}".format(
-                    redirect_uri_parsed.scheme, redirect_uri_parsed.netloc
-                )
+                client_origin = f"{redirect_uri_parsed.scheme}://{redirect_uri_parsed.netloc}"
 
                 # Create random salt.
                 salt = md5(uuid4().hex.encode()).hexdigest()
@@ -241,12 +289,8 @@ class AuthorizeEndpoint(object):
                 # The generation of suitable Session State values is based
                 # on a salted cryptographic hash of Client ID, origin URL,
                 # and OP browser state.
-                session_state = "{client_id} {origin} {browser_state} {salt}".format(
-                    client_id=self.client.client_id,
-                    origin=client_origin,
-                    browser_state=get_browser_state_or_default(self.request),
-                    salt=salt,
-                )
+                browser_state = get_browser_state_or_default(self.request)
+                session_state = f"{self.client.client_id} {client_origin} {browser_state} {salt}"
                 session_state = sha256(session_state.encode("utf-8")).hexdigest()
                 session_state += "." + salt
                 if self.grant_type == "authorization_code":
@@ -258,12 +302,8 @@ class AuthorizeEndpoint(object):
             logger.exception("[Authorize] Error when trying to create response uri: %s", error)
             raise AuthorizeError(self.params["redirect_uri"], "server_error", self.grant_type)
 
-        uri = uri._replace(
-            query=urlencode(query_params, doseq=True),
-            fragment=uri.fragment + urlencode(query_fragment, doseq=True),
-        )
-
-        return urlunsplit(uri)
+        uri = add_params_to_uri(self.params["redirect_uri"], query_params)
+        return add_params_to_uri(uri, query_fragment, fragment=True)
 
     def set_client_user_consent(self):
         """
@@ -307,6 +347,22 @@ class AuthorizeEndpoint(object):
 
         return value
 
+    def restrict_scopes_to_client(self):
+        """
+        Drop the requested scopes the client isn't allowed to get. The server may ignore
+        requested scopes (RFC 6749 section 3.3). openid is always kept, since it only marks
+        the request as an OpenID Connect one.
+        """
+        allowed = set(self.client.scope) | {"openid"}
+        dropped = [scope for scope in self.params["scope"] if scope not in allowed]
+        if dropped:
+            logger.debug(
+                "[Authorize] Scopes not allowed for client %s dropped: %s",
+                self.client.client_id,
+                " ".join(dropped),
+            )
+            self.params["scope"] = [scope for scope in self.params["scope"] if scope in allowed]
+
     def is_client_allowed_to_skip_consent(self):
         implicit_flow_resp_types = {"id_token", "id_token token"}
         return (
@@ -332,6 +388,25 @@ class AuthorizeEndpoint(object):
         max_allowed_time = int(dateformat.format(datetime.now(), "U")) - max_age
 
         return auth_time < max_allowed_time
+
+    def id_token_hint_is_for_another_user(self):
+        """
+        True when id_token_hint is an ID Token this OP issued for a user other than the
+        logged-in one (OIDC Core 3.1.2.1). Hints that can't be verified (e.g. signed
+        with a key that was rotated out) are ignored.
+        """
+        if not self.params["id_token_hint"]:
+            return False
+        try:
+            payload = decode_id_token(self.params["id_token_hint"], self.client)
+        except Exception:
+            logger.debug("[Authorize] Ignoring an id_token_hint that can't be verified")
+            return False
+        if payload.get("iss") != get_issuer(request=self.request):
+            logger.debug("[Authorize] Ignoring an id_token_hint from another issuer")
+            return False
+        sub = settings.get("OIDC_IDTOKEN_SUB_GENERATOR", import_str=True)(user=self.request.user)
+        return payload.get("sub") != sub
 
     def get_scopes_information(self):
         """

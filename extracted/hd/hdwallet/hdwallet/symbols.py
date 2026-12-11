@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2024, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -38,6 +38,8 @@ AXE: str = "AXE"
 AXL: str = "AXL"
 # Band-Protocol
 BAND: str = "BAND"
+# Base
+BASE: str = "BASE"
 # Bata
 BTA: str = "BTA"
 # Beetle Coin
@@ -46,6 +48,8 @@ BEET: str = "BEET"
 BELA: str = "BELA"
 # Binance
 BNB: str = "BNB"
+# Bismuth
+BIS: str = "BIS"
 # Bit Cloud
 BTDX: str = "BTDX"
 # Bitcoin
@@ -374,12 +378,14 @@ SYS: str = "SYS"
 LUNA: str = "LUNA"
 # Tezos
 XTZ: str = "XTZ"
+TON: str = "TON"
 # Theta
 THETA: str = "THETA"
 # Thought AI
 THT: str = "THT"
 # TOA Coin
 TOA: str = "TOA"
+# The Open Network
 # Tron
 TRX: str = "TRX"
 # TWINS
@@ -448,6 +454,7 @@ __all__: List[str] = [
     "BEET",
     "BELA",
     "BNB",
+    "BIS",
     "BTDX",
     "BTC",
     "BCA",
@@ -612,6 +619,7 @@ __all__: List[str] = [
     "SYS",
     "LUNA",
     "XTZ",
+    "TON",
     "THETA",
     "THT",
     "TOA",

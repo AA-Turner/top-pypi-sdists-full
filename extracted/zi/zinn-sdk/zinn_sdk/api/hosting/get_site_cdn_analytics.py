@@ -58,6 +58,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
 
@@ -98,13 +103,16 @@ def sync_detailed(
 ) -> Response[Error | SiteCdnAnalytics]:
     """Read edge traffic for a site's CDN zone.
 
-     Daily requests, bytes, threats and unique visitors as counted **at the CDN edge**.
+     Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
+    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
+    are cached for a minute per site and window. A preview site on the shared preview address is refused
+    with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
-    this one reports the Cloudflare zone's. A site may have one, the other, both or neither, and they
-    are counted at different edges — collapsing them into one number would invent a figure that is true
-    of neither. Requires `sites.view`.
+    this one reports the CDN zone's. A site may have one, the other, both or neither, and they are
+    counted at different edges — collapsing them into one number would invent a figure that is true of
+    neither. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,13 +147,16 @@ def sync(
 ) -> Error | SiteCdnAnalytics | None:
     """Read edge traffic for a site's CDN zone.
 
-     Daily requests, bytes, threats and unique visitors as counted **at the CDN edge**.
+     Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
+    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
+    are cached for a minute per site and window. A preview site on the shared preview address is refused
+    with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
-    this one reports the Cloudflare zone's. A site may have one, the other, both or neither, and they
-    are counted at different edges — collapsing them into one number would invent a figure that is true
-    of neither. Requires `sites.view`.
+    this one reports the CDN zone's. A site may have one, the other, both or neither, and they are
+    counted at different edges — collapsing them into one number would invent a figure that is true of
+    neither. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -175,13 +186,16 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCdnAnalytics]:
     """Read edge traffic for a site's CDN zone.
 
-     Daily requests, bytes, threats and unique visitors as counted **at the CDN edge**.
+     Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
+    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
+    are cached for a minute per site and window. A preview site on the shared preview address is refused
+    with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
-    this one reports the Cloudflare zone's. A site may have one, the other, both or neither, and they
-    are counted at different edges — collapsing them into one number would invent a figure that is true
-    of neither. Requires `sites.view`.
+    this one reports the CDN zone's. A site may have one, the other, both or neither, and they are
+    counted at different edges — collapsing them into one number would invent a figure that is true of
+    neither. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -214,13 +228,16 @@ async def asyncio(
 ) -> Error | SiteCdnAnalytics | None:
     """Read edge traffic for a site's CDN zone.
 
-     Daily requests, bytes, threats and unique visitors as counted **at the CDN edge**.
+     Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
+    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
+    are cached for a minute per site and window. A preview site on the shared preview address is refused
+    with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
-    this one reports the Cloudflare zone's. A site may have one, the other, both or neither, and they
-    are counted at different edges — collapsing them into one number would invent a figure that is true
-    of neither. Requires `sites.view`.
+    this one reports the CDN zone's. A site may have one, the other, both or neither, and they are
+    counted at different edges — collapsing them into one number would invent a figure that is true of
+    neither. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

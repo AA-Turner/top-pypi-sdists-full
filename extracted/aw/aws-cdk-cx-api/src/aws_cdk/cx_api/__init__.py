@@ -1861,9 +1861,9 @@ class CloudFormationStackArtifact(
     @jsii.member(jsii_name="assets")
     def assets(
         self,
-    ) -> typing.List[typing.Union["_aws_cdk_cloud_assembly_schema_cae1d136.FileAssetMetadataEntry", "_aws_cdk_cloud_assembly_schema_cae1d136.ContainerImageAssetMetadataEntry"]]:
+    ) -> typing.List[typing.Union["_aws_cdk_cloud_assembly_schema_cae1d136.ContainerImageAssetMetadataEntry", "_aws_cdk_cloud_assembly_schema_cae1d136.FileAssetMetadataEntry"]]:
         '''Any assets associated with this stack.'''
-        return typing.cast(typing.List[typing.Union["_aws_cdk_cloud_assembly_schema_cae1d136.FileAssetMetadataEntry", "_aws_cdk_cloud_assembly_schema_cae1d136.ContainerImageAssetMetadataEntry"]], jsii.get(self, "assets"))
+        return typing.cast(typing.List[typing.Union["_aws_cdk_cloud_assembly_schema_cae1d136.ContainerImageAssetMetadataEntry", "_aws_cdk_cloud_assembly_schema_cae1d136.FileAssetMetadataEntry"]], jsii.get(self, "assets"))
 
     @builtins.property
     @jsii.member(jsii_name="displayName")

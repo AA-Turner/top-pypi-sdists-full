@@ -1,12 +1,12 @@
 [workspace]
 # Its own workspace, excluded from the root one: the root workspace's `cargo testall`, `clippyall`,
 # `docall` and `fmt --all` never build the bindings.
-members = ["python", "rust"]
+members = ["proved_sphincs", "python", "rust"]
 resolver = "2"
 
 [workspace.package]
 # The release version of every binding; release-please updates it.
-version = "0.22.0"
+version = "0.23.0"
 
 [workspace.dependencies]
 lean_vm = { path = "../crates/lean_vm" }
@@ -16,6 +16,7 @@ lean_xmss = { path = "../crates/lean_xmss" }
 lean_sphincs = { path = "../crates/lean_sphincs" }
 lean_vrf = { path = "../crates/lean_vrf" }
 lean-pq = { path = "rust" }
+proved-sphincs = { path = "proved_sphincs" }
 
 [profile.release]
 lto = "thin"

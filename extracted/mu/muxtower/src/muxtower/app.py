@@ -106,6 +106,9 @@ from muxtower.sessions.turns import TurnWatcher
 from muxtower.sessions.watches import SessionWatches
 from muxtower.settings.service import SettingsService
 from muxtower.shared.store import SharedStore
+from muxtower.slash.key import SlashKey
+from muxtower.slash.service import SlashMemory
+from muxtower.slash.store import SlashCommandStore
 from muxtower.sources.codex.service import CodexSource
 from muxtower.sources.codex.shared import SharedCodexSource
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
@@ -271,7 +274,12 @@ def create_app(
         settings, daemon_name, hub, nodes, node_api, feature_settings, push, remote_control, accounts, specs
     )
     update_check = wire_update_check(settings, db, hub_store, feature_settings)
-    monitor.after_tick = directory.deliver_held  # the owner's messages held for a dialog go in after it
+    monitor.after_tick = [
+        directory.deliver_held,  # the owner's messages held for a dialog go in after it
+        terminal.submits.check,  # a message typed and not sent gets one more Enter, else says so
+    ]
+    terminal.submits.input_lock = directory.input_lock
+    sessions.prompt_submitted = terminal.submits.submitted
 
     teams = TeamService(directory, SqliteTeamRepository(db), transcript_of=directory.local.transcript_of)
     teams.ask_place = lambda node, cwd: node_sessions.call(node, "place", {"cwd": cwd}, 10.0)
@@ -522,6 +530,7 @@ def create_app(
         direct=DirectAccess(nodes, node_sessions.call), feature_settings=feature_settings,
         chip_groups=chip_groups, project_order=project_order, playbook=playbook,
         project_colours=project_colours, inbox=inbox, inbox_work=inbox_work, inbox_schedule=inbox_schedule,
+        slash_memory=SlashMemory(SlashCommandStore(db), SlashKey(settings.state_dir / "slash_command_key")),
         search=search, indexer=indexer, listen=listen, tts=tts,
         triggers=triggers, trigger_service=trigger_service,
         account_logins=account_logins, node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,

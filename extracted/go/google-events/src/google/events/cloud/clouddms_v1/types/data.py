@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,10 +19,10 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import duration_pb2  # type: ignore
-from google.protobuf import timestamp_pb2  # type: ignore
-from google.protobuf import wrappers_pb2  # type: ignore
-from google.rpc import status_pb2  # type: ignore
+import google.protobuf.duration_pb2 as duration_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
+import google.protobuf.wrappers_pb2 as wrappers_pb2  # type: ignore
+import google.rpc.status_pb2 as status_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -493,10 +493,10 @@ class CloudSqlSettings(proto.Message):
         availability_type (google.events.cloud.clouddms_v1.types.CloudSqlSettings.SqlAvailabilityType):
             Optional. Availability type. Potential values:
 
-            -  ``ZONAL``: The instance serves data from only one zone.
-               Outages in that zone affect data availability.
-            -  ``REGIONAL``: The instance can serve data from more than
-               one zone in a region (it is highly available).
+            - ``ZONAL``: The instance serves data from only one zone.
+              Outages in that zone affect data availability.
+            - ``REGIONAL``: The instance can serve data from more than
+              one zone in a region (it is highly available).
     """
     class SqlActivationPolicy(proto.Enum):
         r"""Specifies when the instance should be activated.

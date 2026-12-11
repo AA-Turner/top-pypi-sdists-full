@@ -2,8 +2,11 @@ from enum import StrEnum
 
 
 class BulkErrorCode(StrEnum):
+    ALREADY_BLOCKED = "already_blocked"
     ALREADY_DELETED = "already_deleted"
+    ALREADY_MONITORED = "already_monitored"
     ALREADY_POINTED = "already_pointed"
+    ALREADY_SET = "already_set"
     CAPABILITY_DENIED = "capability_denied"
     CREATE_REFUSED = "create_refused"
     CREDENTIALS_GONE = "credentials_gone"
@@ -29,15 +32,20 @@ class BulkErrorCode(StrEnum):
     PAUSED = "paused"
     PHP_NOT_OFFERED = "php_not_offered"
     QUARANTINED = "quarantined"
+    RATE_LIMITED = "rate_limited"
     REFUSED = "refused"
     REGISTRY_WAITING = "registry_waiting"
+    RESTORE_POINT_FAILED = "restore_point_failed"
+    SAME_ACCOUNT = "same_account"
     SITE_BUSY = "site_busy"
     SITE_MISSING = "site_missing"
+    SSL_NOT_SERVING = "ssl_not_serving"
     STOPPED = "stopped"
     UNKNOWN = "unknown"
     UNKNOWN_BLUEPRINT = "unknown_blueprint"
     UNSUPPORTED_PLATFORM = "unsupported_platform"
     UPDATE_FEE_REQUIRED = "update_fee_required"
+    UP_TO_DATE = "up_to_date"
     VENDOR_REFUSED = "vendor_refused"
 
     def __str__(self) -> str:

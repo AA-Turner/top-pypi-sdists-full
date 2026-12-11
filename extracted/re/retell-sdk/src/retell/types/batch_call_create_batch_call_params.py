@@ -19,23 +19,15 @@ __all__ = [
     "TaskAgentOverrideAgentGuardrailConfig",
     "TaskAgentOverrideAgentHandbookConfig",
     "TaskAgentOverrideAgentHandbookConfigAIDisclosure",
-    "TaskAgentOverrideAgentHandbookConfigAIDisclosureHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigConversational",
     "TaskAgentOverrideAgentHandbookConfigCustomerSupport",
     "TaskAgentOverrideAgentHandbookConfigEchoVerification",
-    "TaskAgentOverrideAgentHandbookConfigEchoVerificationHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigHighEmpathy",
-    "TaskAgentOverrideAgentHandbookConfigHighEmpathyHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabet",
-    "TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabetHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigNaturalFillerWords",
-    "TaskAgentOverrideAgentHandbookConfigNaturalFillerWordsHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigScopeBoundaries",
-    "TaskAgentOverrideAgentHandbookConfigScopeBoundariesHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigSmartMatching",
-    "TaskAgentOverrideAgentHandbookConfigSmartMatchingHandbookEntryConfig",
     "TaskAgentOverrideAgentHandbookConfigSpeechNormalization",
-    "TaskAgentOverrideAgentHandbookConfigSpeechNormalizationHandbookEntryConfig",
     "TaskAgentOverrideAgentIvrOption",
     "TaskAgentOverrideAgentIvrOptionAction",
     "TaskAgentOverrideAgentPiiConfig",
@@ -269,18 +261,13 @@ class TaskAgentOverrideAgentGuardrailConfig(TypedDict, total=False):
     """
 
 
-class TaskAgentOverrideAgentHandbookConfigAIDisclosureHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigAIDisclosure(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-TaskAgentOverrideAgentHandbookConfigAIDisclosure: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigAIDisclosureHandbookEntryConfig
-]
 
 
 class TaskAgentOverrideAgentHandbookConfigConversational(TypedDict, total=False):
@@ -295,7 +282,7 @@ class TaskAgentOverrideAgentHandbookConfigCustomerSupport(TypedDict, total=False
     custom_prompt: Optional[str]
 
 
-class TaskAgentOverrideAgentHandbookConfigEchoVerificationHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigEchoVerification(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -304,12 +291,7 @@ class TaskAgentOverrideAgentHandbookConfigEchoVerificationHandbookEntryConfig(Ty
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigEchoVerification: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigEchoVerificationHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigHighEmpathyHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigHighEmpathy(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -318,12 +300,7 @@ class TaskAgentOverrideAgentHandbookConfigHighEmpathyHandbookEntryConfig(TypedDi
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigHighEmpathy: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigHighEmpathyHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabetHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabet(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -332,12 +309,7 @@ class TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabetHandbookEntryConfi
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabet: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabetHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigNaturalFillerWordsHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigNaturalFillerWords(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -346,12 +318,7 @@ class TaskAgentOverrideAgentHandbookConfigNaturalFillerWordsHandbookEntryConfig(
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigNaturalFillerWords: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigNaturalFillerWordsHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigScopeBoundariesHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigScopeBoundaries(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -360,12 +327,7 @@ class TaskAgentOverrideAgentHandbookConfigScopeBoundariesHandbookEntryConfig(Typ
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigScopeBoundaries: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigScopeBoundariesHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigSmartMatchingHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigSmartMatching(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -374,23 +336,13 @@ class TaskAgentOverrideAgentHandbookConfigSmartMatchingHandbookEntryConfig(Typed
     custom_prompt: Optional[str]
 
 
-TaskAgentOverrideAgentHandbookConfigSmartMatching: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigSmartMatchingHandbookEntryConfig
-]
-
-
-class TaskAgentOverrideAgentHandbookConfigSpeechNormalizationHandbookEntryConfig(TypedDict, total=False):
+class TaskAgentOverrideAgentHandbookConfigSpeechNormalization(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-TaskAgentOverrideAgentHandbookConfigSpeechNormalization: TypeAlias = Union[
-    bool, TaskAgentOverrideAgentHandbookConfigSpeechNormalizationHandbookEntryConfig
-]
 
 
 class TaskAgentOverrideAgentHandbookConfig(TypedDict, total=False):
@@ -400,53 +352,66 @@ class TaskAgentOverrideAgentHandbookConfig(TypedDict, total=False):
     """
 
     ai_disclosure: TaskAgentOverrideAgentHandbookConfigAIDisclosure
-    """When asked, acknowledge being a virtual assistant."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     conversational: TaskAgentOverrideAgentHandbookConfigConversational
     """Conversational handbook."""
 
-    conversational_personality: bool
-    """Legacy name for conversational.
-
-    Cannot be sent together with conversational. For compatibility, true also
-    enables enable_colloquial_model when that field is omitted.
-    """
-
     customer_support: TaskAgentOverrideAgentHandbookConfigCustomerSupport
     """Customer Support handbook."""
 
-    default_personality: bool
-    """Legacy name for customer_support.
-
-    Cannot be sent together with customer_support.
-    """
-
     echo_verification: TaskAgentOverrideAgentHandbookConfigEchoVerification
-    """Repeat back and confirm important details (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     high_empathy: TaskAgentOverrideAgentHandbookConfigHighEmpathy
-    """Warm acknowledgment of caller concerns."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     nato_phonetic_alphabet: TaskAgentOverrideAgentHandbookConfigNatoPhoneticAlphabet
-    """Spell using NATO phonetic alphabet style (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     natural_filler_words: TaskAgentOverrideAgentHandbookConfigNaturalFillerWords
-    """
-    Sprinkle natural speech fillers like "um", "you know" for a more human,
-    conversational tone.
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
     """
 
     scope_boundaries: TaskAgentOverrideAgentHandbookConfigScopeBoundaries
-    """Stay within prompt/context scope, don't invent details."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     smart_matching: TaskAgentOverrideAgentHandbookConfigSmartMatching
-    """
-    Treat near-match similar words as same entity to reduce impact of transcription
-    error (voice only).
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
     """
 
     speech_normalization: TaskAgentOverrideAgentHandbookConfigSpeechNormalization
-    """Convert numbers/dates/currency to spoken forms (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
 
 class TaskAgentOverrideAgentIvrOptionAction(TypedDict, total=False):
@@ -644,6 +609,8 @@ TaskAgentOverrideAgentPostCallAnalysisData: TypeAlias = Union[
 
 
 class TaskAgentOverrideAgentPostSessionToolAppToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -784,7 +751,7 @@ class TaskAgentOverrideAgentPostSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -838,6 +805,14 @@ class TaskAgentOverrideAgentPostSessionToolAppTool(TypedDict, total=False):
     when the result of the tool is obtained.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Only applies to during conversation functions; ignored by the pre/post
@@ -846,6 +821,8 @@ class TaskAgentOverrideAgentPostSessionToolAppTool(TypedDict, total=False):
 
 
 class TaskAgentOverrideAgentPostSessionToolCustomToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -946,9 +923,10 @@ class TaskAgentOverrideAgentPostSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1018,6 +996,14 @@ class TaskAgentOverrideAgentPostSessionToolCustomTool(TypedDict, total=False):
     get update for the function call.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Determines whether the agent would say sentence like "One moment, let me check
@@ -1037,6 +1023,8 @@ class TaskAgentOverrideAgentPostSessionToolCustomTool(TypedDict, total=False):
 
 
 class TaskAgentOverrideAgentPostSessionToolCodeToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1178,6 +1166,8 @@ TaskAgentOverrideAgentPostSessionToolSendSMSToolSMSContent: TypeAlias = Union[
 
 
 class TaskAgentOverrideAgentPostSessionToolSendSMSToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1423,7 +1413,7 @@ class TaskAgentOverrideAgentPreSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1475,6 +1465,14 @@ class TaskAgentOverrideAgentPreSessionToolAppTool(TypedDict, total=False):
     Only applies to during conversation functions; ignored by the pre/post
     conversation. Determines whether the agent would call LLM another time and speak
     when the result of the tool is obtained.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool
@@ -1552,9 +1550,10 @@ class TaskAgentOverrideAgentPreSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1622,6 +1621,14 @@ class TaskAgentOverrideAgentPreSessionToolCustomTool(TypedDict, total=False):
     Determines whether the agent would call LLM another time and speak when the
     result of function is obtained. Usually this needs to get turned on so user can
     get update for the function call.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool
@@ -2414,7 +2421,8 @@ class TaskAgentOverrideAgent(TypedDict, total=False):
     voice_id: str
     """Unique voice id used for the agent.
 
-    Find list of available voices and their preview in Dashboard.
+    Use a `voice_id` from list-voices, or one returned by clone-voice or
+    add-community-voice.
     """
 
     voice_model: Optional[

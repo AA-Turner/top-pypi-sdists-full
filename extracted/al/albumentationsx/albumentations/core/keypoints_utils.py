@@ -8,13 +8,16 @@ xy, yx, and those with additional angle or size information.
 
 import math
 import warnings
+from array import array
 from collections.abc import Sequence
+from contextlib import suppress
+from numbers import Real
 from typing import Any, Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from albumentations.core.label_manager import LabelMetadata, has_integers_beyond_float32
+from albumentations.core.label_manager import LabelMetadata, has_values_beyond_float32
 from albumentations.core.type_definitions import NUM_KEYPOINTS_COLUMNS_IN_ALBUMENTATIONS
 
 from .utils import DataProcessor, Params, name_renamed_parameter
@@ -50,12 +53,69 @@ _KEYPOINTS_FROM_ALBUMENTATIONS_INDICES: dict[str, tuple[int, ...]] = {
 }
 
 
+def _converts_to_number(label: Any) -> bool:
+    try:
+        float(label)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def _parse_number(label: Any) -> Any:
+    """Return the number that a string spells, with every digit of a large id; other labels as they are."""
+    if not isinstance(label, (str, bytes)):
+        return label
+    try:
+        return int(label)
+    except ValueError:
+        return float(label)
+
+
+def _numeric_pairs(mapping: dict[Any, Any]) -> dict[Any, Any]:
+    """Return the pairs of a label_mapping that apply to a numeric label field and warn about the others. Strings such
+    as "1" apply: a JSON round trip makes them. Whether a field is numeric depends on the sample, so this never raises.
+    """
+    # array() checks a mapping of plain numbers in one pass; it rejects numeric strings, which the loop below accepts.
+    with suppress(TypeError, OverflowError):
+        array("d", [*mapping, *mapping.values()])
+        return mapping
+
+    numeric: dict[Any, Any] = {}
+    skipped: dict[Any, Any] = {}
+    for source, target in mapping.items():
+        applies = _converts_to_number(source) and _converts_to_number(target)
+        if applies:
+            numeric[_parse_number(source)] = _parse_number(target)
+        else:
+            skipped[source] = target
+    if skipped:
+        warnings.warn(
+            f"label_mapping pairs {skipped} are not numbers, but the labels of this field are. "
+            "These mappings will be ignored. Check your label_mapping configuration.",
+            UserWarning,
+            stacklevel=4,
+        )
+    return numeric
+
+
+def _column_mapping(mapping: dict[Any, Any], metadata: LabelMetadata) -> dict[Any, Any]:
+    """Express a mapping in the values of a numeric column, with reserved codes for labels that float32 cannot hold."""
+    targets = metadata.column_values(mapping.values(), register=True)
+    column_mapping = dict(zip(metadata.column_values(mapping, register=True), targets, strict=True))
+    # Rows that arrived as float32 hold a fraction rounded. A source that spells the rounded value keeps its target.
+    for source, target in zip(mapping, targets, strict=True):
+        if isinstance(source, Real) and source % 1:
+            column_mapping.setdefault(np.float32(source), target)
+    return column_mapping
+
+
 def angle_to_2pi_range(angles: np.ndarray) -> np.ndarray:
     """Normalize angles in radians to [0, 2π). Same shape in/out. Call when converting
     keypoint angles to or from user coord format.
 
     This function takes an array of angles and ensures they are all within
-    the range of 0 to 2π (exclusive) by applying modulo 2π.
+    the range of 0 to 2π (exclusive) by applying modulo 2π. A tiny negative angle,
+    whose modulo rounds up to 2π in its dtype, maps to 0.
 
     Args:
         angles (np.ndarray): Array of angle values in radians.
@@ -64,7 +124,8 @@ def angle_to_2pi_range(angles: np.ndarray) -> np.ndarray:
         np.ndarray: Array of the same shape as input with angles normalized to [0, 2π).
 
     """
-    return np.mod(angles, 2 * np.pi)
+    wrapped = np.mod(angles, 2 * np.pi)
+    return np.where(wrapped >= 2 * np.pi, 0, wrapped)
 
 
 class KeypointParams(Params):
@@ -86,7 +147,10 @@ class KeypointParams(Params):
             a - Keypoint orientation in radians or degrees (depending on KeypointParams.angle_in_degrees)
 
         label_fields (list[str]): list of fields that are joined with keypoints, e.g labels.
-            Should be same type as keypoints.
+            Should be same type as keypoints. A field that `BboxParams.label_fields` also lists needs one value per box
+            and per keypoint, and returns the labels of the boxes, or of the keypoints when no boxes are passed.
+            An array field whose dtype cannot hold a label that a donor or `label_mapping` adds returns as a float or
+            object array.
         remove_invisible (bool): to remove invisible points after transform or not
         angle_in_degrees (bool): angle in degrees or radians in 'xya', 'xyas', 'xysa' keypoints
         check_each_transform (bool): if `True`, then keypoints will be checked after each dual transform.
@@ -97,11 +161,28 @@ class KeypointParams(Params):
             or {'HorizontalFlip': {'keypoint_labels': {0: 1, 1: 0}}}. Works with any hashable label type.
             Can map multiple label fields per transform. Default: None.
 
+            Every point is renamed: for each mapped field it gets the mapped value of its own label, in 2D and 3D.
+
+            2D transforms also reorder rows, so that code which reads the row index (row 0 is the left eye) keeps
+            working: points whose mapped labels replace each other trade rows, and the mapped fields then read the
+            same by row index as in the input. Other columns move with their point. With several mapped fields, a
+            row's label is the combination of all of them. Points are paired in row order; a point without a partner,
+            for example a second left eye when there is one right eye, stays in its row. List both directions of a
+            swap: a one-way mapping only renames. With instance or frame binding, pairs are formed inside each
+            instance or frame. 3D transforms never move rows.
+
+            The mapping applies to `keypoints` and to every `additional_targets` entry of type "keypoints". These
+            targets share the label fields: the returned labels are those of `keypoints`, or of the first declared
+            alias when `keypoints` is not passed. With `frame_binding`, the same rule applies in each frame, and a field
+            that `bbox_params` also lists gets the labels of `bboxes` or their aliases when the frame has one.
+
     Note:
         The internal Albumentations format is [x, y, z, angle, scale]. For 2D formats (xy, yx, xya, xys, xyas, xysa),
         z coordinate is set to 0. For formats without angle or scale, these values are set to 0.
         Integer spatial coordinates denote pixel centers. A point remains inside an axis of length N while its
         coordinate is in [-0.5, N - 0.5].
+        Returned keypoints are float64 for float64 input and float32 for every other input dtype. Calculations may use
+        float32, so a float64 result does not carry float64 precision.
 
     """
 
@@ -220,8 +301,11 @@ class KeypointsProcessor(DataProcessor[KeypointParams]):
 
     def __init__(self, params: KeypointParams, additional_targets: dict[str, str] | None = None):
         super().__init__(params, additional_targets)
-        # Store encoded mappings for transforms - will be populated during preprocessing
-        self.encoded_label_mappings: dict[str, dict[str, dict[int, int]]] = {}
+        # Filled during preprocessing, per keypoint target: with frame binding the targets hold different labels,
+        # so their codes differ.
+        self.encoded_label_mappings: dict[str, dict[str, dict[str, dict[int, int]]]] = {}
+        # Per keypoint target and label field: codes that stand for the same value as another code.
+        self.equal_label_codes: dict[str, dict[str, dict[int, int]]] = {}
 
     @property
     def default_data_name(self) -> str:
@@ -268,7 +352,7 @@ class KeypointsProcessor(DataProcessor[KeypointParams]):
         check_keypoints(data, shape)
 
     def convert_label_mappings_to_encoded(self) -> None:
-        """Convert label_mapping to encoded ints per transform. Call after preprocessing.
+        """Convert label_mapping to encoded ints per keypoint target and transform. Call after preprocessing.
         Fills encoded_label_mappings for label swap.
 
         This should be called after labels are encoded during preprocessing.
@@ -277,90 +361,68 @@ class KeypointsProcessor(DataProcessor[KeypointParams]):
             return
 
         self.encoded_label_mappings = {}
+        self.equal_label_codes = {}
+        for data_name, fields in self.label_manager.metadata.items():
+            # First, update encoders with all labels from mappings so that every one of them can be encoded
+            self._update_encoders_with_mapping_labels(fields)
+            self.encoded_label_mappings[data_name] = self._convert_mappings_to_encoded(fields)
+            self.equal_label_codes[data_name] = {
+                label_field: codes
+                for label_field, metadata in fields.items()
+                if metadata.encoder is not None and (codes := metadata.encoder.first_codes_of_equal_labels())
+            }
 
-        # First, update encoders with all labels from mappings
-        self._update_encoders_with_mapping_labels()
-
-        # Then convert mappings to encoded integers
-        self._convert_mappings_to_encoded()
-
-    def _update_encoders_with_mapping_labels(self) -> None:
+    def _update_encoders_with_mapping_labels(self, fields: dict[str, LabelMetadata]) -> None:
         """Update encoders with all labels from label_mapping so encoding succeeds.
         Private. Called before _convert_mappings_to_encoded.
         """
         for field_mappings in self.params.label_mapping.values():
             for label_field, mapping in field_mappings.items():
-                metadata = self.label_manager.metadata.get("keypoints", {}).get(label_field)
+                metadata = fields.get(label_field)
                 if metadata and metadata.encoder is not None:
                     # Collect all labels (both from and to) from the mapping
                     all_mapping_labels = set(mapping.keys()) | set(mapping.values())
                     # Update encoder with all labels that might be needed
-                    metadata.encoder.update(list(all_mapping_labels))
+                    metadata.encoder.add_missing_values(list(all_mapping_labels))
 
-    def _convert_mappings_to_encoded(self) -> None:
-        """Build encoded_label_mappings (transform_name -> {field -> {from_encoded:
-        to_encoded}}). Private. Called after _update_encoders.
+    def _convert_mappings_to_encoded(
+        self,
+        fields: dict[str, LabelMetadata],
+    ) -> dict[str, dict[str, dict[int, int]]]:
+        """Build transform_name -> {field -> {from_encoded: to_encoded}} for one target's encoders.
+        Private. Called after _update_encoders.
         """
-        for transform_name, field_mappings in self.params.label_mapping.items():
-            encoded_mappings = {}
-
-            for label_field, mapping in field_mappings.items():
-                if metadata := self.label_manager.metadata.get("keypoints", {}).get(label_field):
-                    encoded_mapping = self._convert_single_mapping(mapping, metadata)
-                    encoded_mappings[label_field] = encoded_mapping
-
-            self.encoded_label_mappings[transform_name] = encoded_mappings
+        return {
+            transform_name: {
+                label_field: self._convert_single_mapping(mapping, metadata)
+                for label_field, mapping in field_mappings.items()
+                if (metadata := fields.get(label_field))
+            }
+            for transform_name, field_mappings in self.params.label_mapping.items()
+        }
 
     def _convert_single_mapping(self, mapping: dict[Any, Any], metadata: LabelMetadata) -> dict[int, int]:
-        """Convert one label field mapping to encoded ints (private). Uses metadata.encoder;
-        warns if labels not in encoder. Call from convert_label_mappings_to_encoded.
-        """
+        """Convert one label field mapping to encoded ints (private). Call from convert_label_mappings_to_encoded."""
         encoded_mapping: dict[int, int] = {}
 
         if metadata.encoder is not None:
-            # Pre-filter valid labels to avoid repeated lookups
-            encoder_classes = set(metadata.encoder.classes_)
-            valid_from_labels = set(mapping.keys()) & encoder_classes
-            valid_to_labels = set(mapping.values()) & encoder_classes
-
-            # Filter to only valid mappings where both from and to exist
-            valid_mappings = {k: v for k, v in mapping.items() if k in valid_from_labels and v in valid_to_labels}
-
-            if valid_mappings:
-                from_labels = list(valid_mappings.keys())
-                to_labels = list(valid_mappings.values())
-                from_encoded = metadata.encoder.transform(from_labels)
-                to_encoded = metadata.encoder.transform(to_labels)
-
-                encoded_mapping.update(dict(zip(from_encoded, to_encoded, strict=True)))
-
-            # Track missing labels for warning
-            missing_labels = []
-            for from_label, to_label in mapping.items():
-                if from_label not in encoder_classes:
-                    missing_labels.append(from_label)
-                if to_label not in encoder_classes:
-                    missing_labels.append(to_label)
-
-            # Warn about missing labels
-            if missing_labels:
-                unique_missing = list(set(missing_labels))
-                warnings.warn(
-                    f"Labels {unique_missing} in label_mapping are not found in the dataset. "
-                    "These mappings will be ignored. Check your label_mapping configuration.",
-                    UserWarning,
-                    stacklevel=3,
-                )
+            # The encoder holds every mapping label, so each pair applies. A source that this sample does not have
+            # matches no point, and a target that it does not have is a rename.
+            encoded_mapping.update(metadata.encoder.encode_mapping(mapping))
+        elif metadata.maps_other_labels:
+            # Recorded rows hold numbers, which a JSON round trip spells as strings; this call's rows hold other labels.
+            strings = {source: target for source, target in mapping.items() if isinstance(source, str)}
+            numbers = {
+                _parse_number(source): _parse_number(target)
+                for source, target in mapping.items()
+                if _converts_to_number(source) and _converts_to_number(target)
+            }
+            encoded_mapping.update(_column_mapping({**strings, **numbers}, metadata))
         else:
-            # Numerical labels, use mapping as-is
-            if has_integers_beyond_float32([*mapping.keys(), *mapping.values()]):
-                warnings.warn(
-                    "label_mapping contains integer ids that float32 cannot hold exactly. "
-                    "Mapped labels may change; include such ids in the input labels to keep them exact.",
-                    UserWarning,
-                    stacklevel=3,
-                )
-            encoded_mapping.update(cast("dict[int, int]", mapping))
+            numeric_mapping = _numeric_pairs(mapping)
+            if has_values_beyond_float32([*numeric_mapping.keys(), *numeric_mapping.values()]):
+                numeric_mapping = _column_mapping(numeric_mapping, metadata)
+            encoded_mapping.update(cast("dict[int, int]", numeric_mapping))
 
         return encoded_mapping
 
@@ -440,11 +502,9 @@ def check_keypoints(keypoints: np.ndarray, shape: tuple[int, int] | tuple[int, i
     4. Angles are within the range [0, 2π)
 
     Args:
-        keypoints (np.ndarray): Array of keypoints with shape (N, 3+) for 3D or (N, 2+) for 2D.
-            - First 2 columns are always x, y
-            - Column 3 (if present) is z for 3D or angle for 2D
-            - Column 4 (if present) is angle for 3D or scale for 2D
-            - Column 5+ (if present) are additional attributes
+        keypoints (np.ndarray): Array of keypoints with shape (N, 2+) in [x, y, z, angle, scale, ...] order.
+            - z (column 2) is range-checked only for a 3D shape
+            - angle (column 3) is range-checked when present
         shape (tuple[int, int] | tuple[int, int, int]): The shape of the image/volume
             - (height, width) for 2D
             - (depth, height, width) for 3D
@@ -478,9 +538,8 @@ def check_keypoints(keypoints: np.ndarray, shape: tuple[int, int] | tuple[int, i
         z = keypoints[:, 2]
         invalid_z = (z < -0.5) | (z > depth - 0.5)
 
-    angle_col = 3 if depth is None else 4
-    if keypoints.shape[1] > angle_col:
-        angles = keypoints[:, angle_col]
+    if keypoints.shape[1] > 3:
+        angles = keypoints[:, 3]
         invalid_angles = (angles < 0) | (angles >= 2 * math.pi)
 
     if (
@@ -502,7 +561,6 @@ def check_keypoints(keypoints: np.ndarray, shape: tuple[int, int] | tuple[int, i
         width=width,
         height=height,
         depth=depth,
-        angle_col=angle_col,
     )
     if error_messages:
         raise ValueError("\n".join(error_messages))
@@ -520,7 +578,6 @@ def _keypoint_validation_errors(
     width: int,
     height: int,
     depth: int | None,
-    angle_col: int,
 ) -> list[str]:
     """Create detailed messages only after vectorized masks find an invalid keypoint, keeping the
     common valid-input path free from diagnostic allocations and scans.
@@ -545,7 +602,7 @@ def _keypoint_validation_errors(
 
     if invalid_angles is not None:
         error_messages.extend(
-            f"Expected angle for keypoint {keypoints[idx]} to be in range [0, 2π), got {keypoints[idx, angle_col]}"
+            f"Expected angle for keypoint {keypoints[idx]} to be in range [0, 2π), got {keypoints[idx, 3]}"
             for idx in np.flatnonzero(invalid_angles)
         )
 
@@ -594,7 +651,7 @@ def filter_keypoints(
 
     # Keep the public ownership contract: filtering returns a detached array even
     # when every keypoint survives.
-    return keypoints[visible]
+    return keypoints.copy() if visible.all() else keypoints[visible]
 
 
 def convert_keypoints_to_albumentations(
@@ -658,10 +715,10 @@ def convert_keypoints_to_albumentations(
         if idx is not None:
             processed_keypoints[:, i] = keypoints[:, idx]
 
-    if angle_in_degrees and indices[3] is not None:  # angle is now at index 3
-        processed_keypoints[:, 3] = np.radians(processed_keypoints[:, 3])
-
-    processed_keypoints[:, 3] = angle_to_2pi_range(processed_keypoints[:, 3])  # angle is now at index 3
+    if indices[3] is not None:  # angle is now at index 3
+        if angle_in_degrees:
+            processed_keypoints[:, 3] = np.radians(processed_keypoints[:, 3])
+        processed_keypoints[:, 3] = angle_to_2pi_range(processed_keypoints[:, 3])
 
     if extra_columns > 0:
         processed_keypoints[:, NUM_KEYPOINTS_COLUMNS_IN_ALBUMENTATIONS:] = keypoints[:, source_width:]
@@ -722,25 +779,22 @@ def convert_keypoints_from_albumentations(
     if target_format not in keypoint_formats:
         raise ValueError(f"Unknown target_format {target_format}. Supported formats are: {keypoint_formats}")
 
-    angle = angle_to_2pi_range(keypoints[:, 3])
-
     if check_validity:
-        check_keypoints(
-            np.column_stack((keypoints[:, :3], angle, keypoints[:, 4])),
-            shape,
-        )
-
-    if angle_in_degrees:
-        angle = np.degrees(angle)
+        # Coordinates only: the angle is range-reduced below.
+        check_keypoints(keypoints[:, :3], shape)
 
     source_indices = _KEYPOINTS_FROM_ALBUMENTATIONS_INDICES[target_format]
     extra_columns = keypoints.shape[1] - NUM_KEYPOINTS_COLUMNS_IN_ALBUMENTATIONS
     result = np.empty(
         (keypoints.shape[0], len(source_indices) + max(extra_columns, 0)),
-        dtype=np.result_type(keypoints.dtype, angle.dtype),
+        dtype=np.result_type(keypoints.dtype, 0.0),
     )
     for output_index, source_index in enumerate(source_indices):
-        result[:, output_index] = angle if source_index == 3 else keypoints[:, source_index]
+        if source_index == 3:
+            angle = angle_to_2pi_range(keypoints[:, 3])
+            result[:, output_index] = np.degrees(angle) if angle_in_degrees else angle
+        else:
+            result[:, output_index] = keypoints[:, source_index]
     if extra_columns > 0:
         result[:, len(source_indices) :] = keypoints[:, NUM_KEYPOINTS_COLUMNS_IN_ALBUMENTATIONS:]
     return result

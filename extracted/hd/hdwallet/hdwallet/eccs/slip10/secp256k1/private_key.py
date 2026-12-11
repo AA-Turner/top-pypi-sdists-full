@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -10,7 +10,10 @@ from ecdsa import (
     curves, keys
 )
 
-import coincurve
+try:
+    import coincurve
+except ImportError:  # optional, installed with `pip install hdwallet[coincurve]`
+    coincurve = None
 
 from ....consts import SLIP10_SECP256K1_CONST
 from ...iecc import (
@@ -23,9 +26,9 @@ from .public_key import (
 
 class SLIP10Secp256k1PrivateKeyCoincurve(IPrivateKey):
 
-    signing_key: coincurve.PrivateKey
+    signing_key: "coincurve.PrivateKey"
 
-    def __init__(self, private_key: coincurve.PrivateKey) -> None:
+    def __init__(self, private_key: "coincurve.PrivateKey") -> None:
         """
         Initializes an instance of SLIP10 Secp256k1 private key.
 

@@ -1,5 +1,3 @@
-# pylint: disable=too-many-lines,redefined-outer-name,redefined-builtin
-
 from collections.abc import Callable, Iterable, Mapping
 from typing import (
     Any,
@@ -231,6 +229,28 @@ def combine_latest(*__sources: Observable[Any]) -> Observable[Any]:
     return combine_latest_(*__sources)
 
 
+@overload
+def zip_latest(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Observable[tuple[_A, _B]]: ...
+
+
+@overload
+def zip_latest(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Observable[tuple[_A, _B, _C]]: ...
+
+
+@overload
+def zip_latest(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C], __d: Observable[_D]
+) -> Observable[tuple[_A, _B, _C, _D]]: ...
+
+
+@overload
+def zip_latest(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]: ...
+
+
 def zip_latest(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]:
     """Zip the latest pending value from each source.
 
@@ -304,7 +324,7 @@ def concat_with_iterable(sources: Iterable[Observable[_T]]) -> Observable[_T]:
 
     Examples:
         >>> res = reactivex.concat_with_iterable([xs, ys, zs])
-        >>> res = reactivex.concat_with_iterable(for src in [xs, ys, zs])
+        >>> res = reactivex.concat_with_iterable(src for src in [xs, ys, zs])
 
     Args:
         sources: An Iterable of observables; thus, a generator can also
@@ -682,8 +702,8 @@ def generate_with_relative_time(
 
     Example:
         >>> res = reactivex.generate_with_relative_time(
-            0, lambda x: True, lambda x: x + 1, lambda x: 0.5
-        )
+        ...     0, lambda x: True, lambda x: x + 1, lambda x: 0.5
+        ... )
 
     Args:
         initial_state: Initial state.
@@ -813,7 +833,7 @@ def hot(
 def if_then(
     condition: Callable[[], bool],
     then_source: Union[Observable[_T], "typing.AnyFuture[_T]"],
-    else_source: Union[None, Observable[_T], "typing.AnyFuture[_T]"] = None,
+    else_source: Union[Observable[_T], "typing.AnyFuture[_T]", None] = None,
 ) -> Observable[_T]:
     """Determines whether an observable collection contains values.
 
@@ -1039,7 +1059,7 @@ def return_value(
 
     Examples:
         >>> res = reactivex.return_value(42)
-        >>> res = reactivex.return_value(42, timeout_scheduler)
+        >>> res = reactivex.return_value(42, TimeoutScheduler())
 
     Args:
         value: Single element in the resulting observable sequence.
@@ -1103,7 +1123,7 @@ def start(
 
     Example:
         >>> res = reactivex.start(lambda: pprint('hello'))
-        >>> res = reactivex.start(lambda: pprint('hello'), rx.Scheduler.timeout)
+        >>> res = reactivex.start(lambda: pprint('hello'), TimeoutScheduler())
 
     Args:
         func: Function to run asynchronously.
@@ -1188,8 +1208,8 @@ def timer(
         --0-|
 
     Examples:
-        >>> res = reactivex.timer(datetime(...))
-        >>> res = reactivex.timer(datetime(...), 0.1)
+        >>> res = reactivex.timer(datetime(2024, 1, 1))
+        >>> res = reactivex.timer(datetime(2024, 1, 1), 0.1)
         >>> res = reactivex.timer(5.0)
         >>> res = reactivex.timer(5.0, 1.0)
 
@@ -1229,8 +1249,10 @@ def to_async(
 
     Examples:
         >>> res = reactivex.to_async(lambda x, y: x + y)(4, 3)
-        >>> res = reactivex.to_async(lambda x, y: x + y, Scheduler.timeout)(4, 3)
-        >>> res = reactivex.to_async(lambda x: log.debug(x), Scheduler.timeout)('hello')
+        >>> res = reactivex.to_async(lambda x, y: x + y, TimeoutScheduler())(4, 3)
+        >>> res = reactivex.to_async(
+        ...     lambda x: log.debug(x), TimeoutScheduler()
+        ... )('hello')
 
     Args:
         func: Function to convert to an asynchronous function.
@@ -1255,7 +1277,7 @@ def using(
     sequence's lifetime.
 
     Example:
-        >>> res = reactivex.using(lambda: AsyncSubject(), lambda: s: s)
+        >>> res = reactivex.using(lambda: AsyncSubject(), lambda s: s)
 
     Args:
         resource_factory: Factory function to obtain a resource object.
@@ -1269,6 +1291,28 @@ def using(
     from .observable.using import using_
 
     return using_(resource_factory, observable_factory)
+
+
+@overload
+def with_latest_from(
+    __a: Observable[_A], __b: Observable[_B]
+) -> Observable[tuple[_A, _B]]: ...
+
+
+@overload
+def with_latest_from(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Observable[tuple[_A, _B, _C]]: ...
+
+
+@overload
+def with_latest_from(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C], __d: Observable[_D]
+) -> Observable[tuple[_A, _B, _C, _D]]: ...
+
+
+@overload
+def with_latest_from(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]: ...
 
 
 def with_latest_from(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]:
@@ -1298,6 +1342,26 @@ def with_latest_from(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]:
     from .observable.withlatestfrom import with_latest_from_
 
     return with_latest_from_(*sources)
+
+
+@overload
+def zip(__a: Observable[_A], __b: Observable[_B]) -> Observable[tuple[_A, _B]]: ...
+
+
+@overload
+def zip(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C]
+) -> Observable[tuple[_A, _B, _C]]: ...
+
+
+@overload
+def zip(
+    __a: Observable[_A], __b: Observable[_B], __c: Observable[_C], __d: Observable[_D]
+) -> Observable[tuple[_A, _B, _C, _D]]: ...
+
+
+@overload
+def zip(*sources: Observable[Any]) -> Observable[tuple[Any, ...]]: ...
 
 
 def zip(*args: Observable[Any]) -> Observable[tuple[Any, ...]]:
@@ -1330,17 +1394,23 @@ def zip(*args: Observable[Any]) -> Observable[tuple[Any, ...]]:
 
 
 __all__ = [
+    "ConnectableObservable",
+    "GroupedObservable",
+    "Notification",
+    "Observable",
+    "Observer",
+    "Subject",
+    "__version__",
     "abc",
     "amb",
     "case",
     "catch",
     "catch_with_iterable",
-    "create",
     "combine_latest",
     "compose",
     "concat",
     "concat_with_iterable",
-    "ConnectableObservable",
+    "create",
     "defer",
     "empty",
     "fork_join",
@@ -1348,27 +1418,21 @@ __all__ = [
     "from_callback",
     "from_future",
     "from_iterable",
-    "GroupedObservable",
     "never",
-    "Notification",
-    "on_error_resume_next",
     "of",
-    "Observable",
-    "Observer",
-    "return_value",
+    "on_error_resume_next",
     "pipe",
     "range",
     "repeat_value",
-    "Subject",
+    "return_value",
     "start",
     "start_async",
     "throw",
     "timer",
-    "typing",
     "to_async",
+    "typing",
     "using",
     "with_latest_from",
     "zip",
     "zip_latest",
-    "__version__",
 ]

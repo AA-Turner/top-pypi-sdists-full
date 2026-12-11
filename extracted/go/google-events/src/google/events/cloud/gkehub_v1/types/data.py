@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Copyright 2024 Google LLC
+# Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ from typing import MutableMapping, MutableSequence
 
 import proto  # type: ignore
 
-from google.protobuf import timestamp_pb2  # type: ignore
+import google.protobuf.timestamp_pb2 as timestamp_pb2  # type: ignore
 
 
 __protobuf__ = proto.module(
@@ -708,12 +708,12 @@ class MembershipEndpoint(proto.Message):
             applied for a correctly registered cluster, in the steady
             state. These resources:
 
-            -  Ensure that the cluster is exclusively registered to one
-               and only one Hub Membership.
-            -  Propagate Workload Pool Information available in the
-               Membership Authority field.
-            -  Ensure proper initial configuration of default Hub
-               Features.
+            - Ensure that the cluster is exclusively registered to one
+              and only one Hub Membership.
+            - Propagate Workload Pool Information available in the
+              Membership Authority field.
+            - Ensure proper initial configuration of default Hub
+              Features.
         google_managed (bool):
             Output only. Whether the lifecycle of this
             membership is managed by a google cluster

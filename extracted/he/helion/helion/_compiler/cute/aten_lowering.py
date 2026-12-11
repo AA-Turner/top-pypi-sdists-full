@@ -86,6 +86,7 @@ from .matmul_utils import cute_synthetic_lane_k_extent
 from .matmul_utils import emit_cute_serial_mm_from_load_views
 from .matmul_utils import emit_cute_serial_scalar_mm_from_loads
 from .matmul_utils import emit_cute_synthetic_lane_fold_mm
+from .memory_ops import is_raw_e4m3fn_load_value
 from .state import cute_codegen_state
 from .synthetic_axes import allocate_arange_coord
 from .tcgen05_constants import TCGEN05_FLAT_ROLE_COORDINATES_CONFIG_KEY
@@ -200,8 +201,25 @@ def codegen_where_cute(ctx: LoweringContext, node: Node) -> object:
     x_ast = ensure_ast(x)
     y_ast = ensure_ast(y)
     if isinstance(output, torch.Tensor):
-        x_ast = env.backend.cast_ast(x_ast, output.dtype)
-        y_ast = env.backend.cast_ast(y_ast, output.dtype)
+        from .handler_ops import unsigned_word_numeric_type
+
+        def arm(expr: ast.AST, source: object) -> ast.AST:
+            val = source.meta.get("val") if isinstance(source, Node) else None
+            carrier = (
+                unsigned_word_numeric_type(val.dtype, ctx.cg.device_function)
+                if isinstance(val, torch.Tensor) and val.dtype != output.dtype
+                else None
+            )
+            if carrier is not None:
+                expr = expr_from_string(f"{carrier}({{value}})", value=expr)
+            if output.dtype is torch.float8_e4m3fn and is_raw_e4m3fn_load_value(source):
+                return expr_from_string(
+                    "({value}).bitcast(cutlass.Float8E4M3FN)", value=expr
+                )
+            return env.backend.cast_ast(expr, output.dtype)
+
+        x_ast = arm(x_ast, node.args[1])
+        y_ast = arm(y_ast, node.args[2])
     return expr_from_string(
         env.backend.where_expr("{cond}", "{x}", "{y}"),
         cond=ensure_ast(cond),
@@ -586,7 +604,20 @@ def _codegen_fused_mm_add_cute(
     """Shared ``aten.addmm`` / ``aten.baddbmm`` lowering (``batched`` selects
     the baddbmm-only N-collapse fold and its error text)."""
     from .cute_mma import codegen_cute_mma
+    from .tcgen05.fixed_n import is_suppressed_interleaved_partner
 
+    cute_state = ctx.cg.device_function.cute_state
+    if (
+        not batched
+        and cute_state.tcgen05.matmul_fx_nodes
+        and isinstance(node.args[0], Node)
+        and is_suppressed_interleaved_partner(
+            ctx.cg.device_function.codegen.codegen_graphs,
+            node,
+            committed_anchors=cute_state.tcgen05.matmul_fx_nodes,
+        )
+    ):
+        return cast("ast.AST", _env_arg(ctx, node.args[0]))
     result = codegen_cute_mma(ctx, node, with_acc=True)
     if result is not None:
         return result
@@ -1810,6 +1841,18 @@ def _topk_args(node: Node) -> tuple[int, int, bool]:
 def codegen_topk_cute(ctx: LoweringContext, node: Node) -> object:
     from .selection.ordered_selection import topk_outputs_keep_sort_lanes
 
+    cute_state = ctx.cg.device_function.cute_state
+    if cute_state.tcgen05.matmul_fx_nodes:
+        staged = cute_state.tcgen05_staged_epilogue(
+            ctx.cg.device_function.codegen.codegen_graphs, node
+        )
+        if staged is not None and node in staged.owned_nodes:
+            from .device_state import DEFERRED_TCGEN05_ROW_REDUCTION
+
+            return (
+                cast("ast.AST", DEFERRED_TCGEN05_ROW_REDUCTION),
+                cast("ast.AST", DEFERRED_TCGEN05_ROW_REDUCTION),
+            )
     k, _, largest = _topk_args(node)
     input_node = node.args[0]
     assert isinstance(input_node, Node)
@@ -1843,11 +1886,18 @@ class NumericExtremumLowering(Lowering):
     def codegen(self, ctx: LoweringContext, node: Node) -> ast.AST:
         backend = CompileEnvironment.current().backend
         dtype = node.meta["val"].dtype
-        operands = map_arg(node.args, lambda arg: _env_arg(ctx, arg))
-        assert all(isinstance(arg, ast.AST) for arg in operands)
-        left, right = (
-            backend.cast_ast(cast("ast.AST", arg), dtype) for arg in operands
-        )
+        from .handler_ops import unsigned_word_numeric_expr
+
+        def operand(source: object) -> ast.AST:
+            assert isinstance(source, Node)
+            value = _env_arg(ctx, source)
+            assert isinstance(value, ast.AST)
+            numeric = unsigned_word_numeric_expr(
+                value, source.meta["val"].dtype, ctx.cg.device_function
+            )
+            return backend.cast_ast(numeric, dtype)
+
+        left, right = map(operand, node.args)
         operation = "min" if node.target is torch.ops.aten.fmin.default else "max"
         if dtype == torch.float32:
             cg = cast("GenerateAST", ctx.cg)

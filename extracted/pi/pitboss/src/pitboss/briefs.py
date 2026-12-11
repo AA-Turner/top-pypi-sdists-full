@@ -125,6 +125,9 @@ def brief_check(state: s.PullState) -> str:
         One line.
     """
     match state:
+        case s.CheckRed(tag=Tag.RELOCK_RED, pr=pr, failed=failed):
+            why = f"a relock PR whose checks failed: {', '.join(failed)}"
+            return pr_line(pr, f"{why}; its next relock replaces its head")
         case s.CheckRed(pr=pr, failed=failed):
             return f"PR #{pr.number}: fix the failed checks {', '.join(failed)}"
         case s.Subjected(tag=Tag.PLAN_UNCHECKED, pr=pr):
@@ -315,6 +318,25 @@ def brief_pressure(state: pressure_states.Pressure) -> str:
             return brief(state)
 
 
+def unparsed(state: kinds.Unparseable) -> str:
+    """Say what to do about an input that was not classified.
+
+    Args:
+        state: the state.
+
+    Returns:
+        One line: fix the parse, or, for a read gh refused, the access or the text
+        that names what was read (pitboss#690).
+    """
+    if state.tag is Tag.UNREAD:
+        return (
+            f"#{state.number}: gh refused to read {state.value}, so nothing was "
+            f"parsed: give the access, or fix the text that names it: gh: {state.said}"
+        )
+    said = f"{state.source.name} field {state.field} held {state.value}"
+    return f"#{state.number}: fix the parsing issue: {said}"
+
+
 def brief(state: any_state.State) -> str:
     """Say what to do about a state.
 
@@ -330,8 +352,7 @@ def brief(state: any_state.State) -> str:
                 f"{brief(was)}; it waited on {on.name} for {aged(waited)}, more "
                 f"than the {aged(until)} it may"
             )
-        case kinds.Unparseable(number=number, source=source, field=field, value=value):
-            said = f"{source.name} field {field} held {value}"
-            return f"#{number}: fix the parsing issue: {said}"
+        case kinds.Unparseable():
+            return unparsed(state)
         case _:
             return brief_ticket(state)

@@ -1,6 +1,10 @@
 """Utils for ASR."""
 
+import sys
 import wave
+from collections.abc import Iterator
+from itertools import groupby, islice
+from operator import itemgetter
 from pathlib import Path
 from typing import Literal, TypeGuard, cast, get_args
 
@@ -88,6 +92,18 @@ class InvalidModelTypeInConfigError(ModelLoadingError, ValueError):
         super().__init__(f"Invalid model type '{model_type}' in config.json.")
 
 
+class LanguageNotSupportedError(ValueError):
+    """Language not supported by model error."""
+
+    def __init__(self, language: str | list[str], languages: list[str] | None = None) -> None:
+        """Create error."""
+        codes = [language] if isinstance(language, str) else language
+        message = f"Unsupported language code(s): {', '.join(repr(code) for code in codes)}."
+        if languages is not None:
+            message += f" Supported codes: {', '.join(languages)}."
+        super().__init__(message)
+
+
 class AudioLoadingError(ValueError):
     """Audio loading error."""
 
@@ -110,14 +126,6 @@ class WrongSampleRateError(AudioLoadingError):
         super().__init__(f"Supported only {get_args(SampleRates)} sample rates.")
 
 
-class DifferentSampleRatesError(AudioLoadingError):
-    """Different sample rates error."""
-
-    def __init__(self) -> None:
-        """Create error."""
-        super().__init__("All sample rates in a batch must be the same.")
-
-
 class WrongDataTypeError(AudioLoadingError):
     """Wrong data type error."""
 
@@ -127,9 +135,27 @@ class WrongDataTypeError(AudioLoadingError):
 
 
 def read_wav(filename: str) -> tuple[npt.NDArray[np.float32], int]:
-    """Read PCM wav file to Numpy array."""
+    """Read a WAV file as float32 samples with shape (frames, channels) and return its sample rate.
+
+    Supports integer PCM and, on Python 3.15 or later, 32- and 64-bit IEEE float WAV.
+    """
     with wave.open(filename, mode="rb") as f:
         data = f.readframes(f.getnframes())
+        if len(data) < f.getnframes() * f.getsampwidth() * f.getnchannels():
+            msg = (
+                f"Truncated WAV data: the header declares {f.getnframes()} frames "
+                f"({f.getsampwidth() * f.getnchannels()} bytes each), "
+                f"but the file holds only {len(data)} bytes of sample data."
+            )
+            raise AudioLoadingError(msg)
+        if sys.version_info >= (3, 15) and f.getformat() == wave.WAVE_FORMAT_IEEE_FLOAT:
+            sample_width = f.getsampwidth()
+            if sample_width not in (4, 8):
+                msg = f"Unsupported IEEE float WAV sample width: {sample_width} bytes"
+                raise wave.Error(msg)
+            samples = np.frombuffer(data, dtype=f"f{sample_width}")
+            return samples.reshape(f.getnframes(), f.getnchannels()).astype(np.float32), f.getframerate()
+
         zero_value = 0
         if f.getsampwidth() == 1:
             buffer = np.frombuffer(data, dtype="u1")
@@ -141,7 +167,7 @@ def read_wav(filename: str) -> tuple[npt.NDArray[np.float32], int]:
         else:
             buffer = np.frombuffer(data, dtype=f"<i{f.getsampwidth()}")
 
-        max_value = 2 ** (8 * buffer.itemsize - 1)
+        max_value = np.float32(2 ** (8 * buffer.itemsize - 1))
         return buffer.reshape(f.getnframes(), f.getnchannels()).astype(
             np.float32
         ) / max_value - zero_value, f.getframerate()
@@ -157,34 +183,49 @@ def _select_channel(
     raise SupportedOnlyMonoAudioError
 
 
+def _read_waveform(
+    item: str | Path | npt.NDArray[np.float32],
+    numpy_sample_rate: SampleRates,
+    channel: int | Literal["mean"] | None,
+) -> tuple[SampleRates, npt.NDArray[np.float32]]:
+    if isinstance(item, (str, Path)):
+        waveform, rate = read_wav(str(item))
+    elif is_float32_array(item):
+        waveform, rate = item, numpy_sample_rate
+        # Without a channel selector, row vectors are also accepted as mono.
+        if waveform.ndim > 2 or (waveform.ndim == 2 and channel is None):
+            waveform = np.atleast_1d(waveform.squeeze())
+    else:
+        raise WrongDataTypeError
+    if waveform.ndim != 1:
+        waveform = _select_channel(waveform, channel)
+    if not is_supported_sample_rate(rate):
+        raise WrongSampleRateError
+    return rate, waveform
+
+
 def read_wav_files(
     waveforms: npt.NDArray[np.float32] | str | Path | list[npt.NDArray[np.float32] | str | Path],
     numpy_sample_rate: SampleRates = 16_000,
     channel: int | Literal["mean"] | None = None,
-) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64], SampleRates]:
-    """Convert list of waveform or filenames to Numpy array with common length."""
-    waveform_batch = waveforms if isinstance(waveforms, list) else [waveforms]
+    *,
+    batch_size: int | None = None,
+) -> Iterator[tuple[npt.NDArray[np.float32], npt.NDArray[np.int64], SampleRates]]:
+    """Yield padded batches, splitting on sample-rate changes or at batch_size recordings."""
+    if batch_size is not None and batch_size <= 0:
+        msg = "The number of recordings per batch must be positive."
+        raise ValueError(msg)
 
-    results = []
-    sample_rates = []
-    for x in waveform_batch:
-        if isinstance(x, (str, Path)):
-            waveform, sample_rate = read_wav(str(x))
-            results.append(_select_channel(waveform, channel))
-            sample_rates.append(sample_rate)
-        elif is_float32_array(x):
-            x = x.squeeze()
-            results.append(_select_channel(x, channel) if x.ndim != 1 else x)
-            sample_rates.append(numpy_sample_rate)
-        else:
-            raise WrongDataTypeError
+    inputs = waveforms if isinstance(waveforms, list) else [waveforms]
+    recordings = (_read_waveform(item, numpy_sample_rate, channel) for item in inputs)
 
-    if len(set(sample_rates)) > 1:
-        raise DifferentSampleRatesError
+    def batches() -> Iterator[tuple[npt.NDArray[np.float32], npt.NDArray[np.int64], SampleRates]]:
+        for rate, group in groupby(recordings, key=itemgetter(0)):
+            rows = (waveform for _, waveform in group)
+            while batch := list(islice(rows, batch_size)):
+                yield *pad_list(batch), rate
 
-    if is_supported_sample_rate(sample_rates[0]):
-        return *pad_list(results), sample_rates[0]
-    raise WrongSampleRateError
+    return batches()
 
 
 def pad_list(arrays: list[npt.NDArray[np.float32]]) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:

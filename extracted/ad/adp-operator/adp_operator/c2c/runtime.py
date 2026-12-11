@@ -19,6 +19,7 @@ from adp_operator.c2c.discovery import (
     broadcast_announce,
     expire_peers,
     listen_broadcast,
+    resolve_advertise_ip,
 )
 from adp_operator.c2c.event_bus import EventBus
 from adp_operator.c2c.operator_executor import OperatorExecutor
@@ -250,6 +251,8 @@ class C2CNodeRuntime(C2CDependent):
         if self.state.listen_udp:
             self.send_socket = create_broadcast_send_socket()
             self.registry.discovery_socket = self.send_socket
+            self.state.advertise_ip = resolve_advertise_ip(self.network)
+            logging.info("[广播] 通告地址: %s", self.state.advertise_ip or "UDP 源地址")
         self.threads = [threading.Thread(
             target=expire_peers,
             args=(self.registry, self.stop_event),

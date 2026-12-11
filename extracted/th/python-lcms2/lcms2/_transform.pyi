@@ -5,9 +5,14 @@ from numpy.typing import DTypeLike
 from ._constants import Intent
 from ._profile import Profile
 
-__all__ = ["Transform", "get_alarm_codes", "set_adaptation_state", "set_alarm_codes"]
+__all__ = ["Transform"]
+
+def is_ink(obj: Any) -> bool: ...
+def scale_ink_in(data: Any, ink: bool) -> Any: ...
+def scale_ink_out(result: np.ndarray, ink: bool) -> np.ndarray: ...
 
 class Transform:
+    normalized: bool
     profiles: tuple[Profile, ...]
     intent: Any
     proof: Any
@@ -25,8 +30,11 @@ class Transform:
         gamut_check: bool = False,
         bpc: bool | Sequence[bool] = False,
         optimize: bool = True,
-        precision: str = 'auto',
+        precision: str = "auto",
         adaptation: Sequence[float] | None = None,
+        normalized: bool = False,
+        alarm: Sequence[float] | None = None,
+        preserve_black: bool | str = False,
     ) -> None: ...
     @property
     def input_profile(self) -> Profile: ...
@@ -45,11 +53,3 @@ class Transform:
     ) -> np.ndarray: ...
     def to_device_link(self, version: float = 4.3, flags: Any = None) -> Profile: ...
     def __repr__(self) -> str: ...
-
-def supported_intents() -> dict[Intent | int, str]: ...
-
-def get_alarm_codes() -> tuple[int, ...]: ...
-
-def set_alarm_codes(codes: Sequence[int]) -> None: ...
-
-def set_adaptation_state(state: float) -> float: ...

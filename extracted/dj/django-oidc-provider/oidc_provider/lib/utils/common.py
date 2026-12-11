@@ -1,4 +1,6 @@
 from hashlib import sha224
+from urllib.parse import quote_plus
+from urllib.parse import urlencode
 
 import django
 from django.http import HttpResponse
@@ -21,6 +23,30 @@ def redirect(uri):
     return response
 
 
+def add_params_to_uri(uri, params, fragment=False, quote_via=quote_plus):
+    """
+    Add URL-encoded params to the query (or the fragment) of uri, keeping the rest of
+    it exactly as the client registered it: its own query is retained (RFC 6749
+    section 3.1.2), and custom schemes like myapp:///callback are not rewritten.
+    """
+    if not params:
+        return uri
+    encoded = urlencode(params, doseq=True, quote_via=quote_via)
+    base, hash_sign, existing_fragment = uri.partition("#")
+
+    if fragment:
+        separator = "&" if existing_fragment else ""
+        return base + "#" + existing_fragment + separator + encoded
+
+    if "?" not in base:
+        separator = "?"
+    elif base.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&"
+    return base + separator + encoded + hash_sign + existing_fragment
+
+
 def get_site_url(site_url=None, request=None):
     """
     Construct the site url.
@@ -34,7 +60,7 @@ def get_site_url(site_url=None, request=None):
     if site_url:
         return site_url
     elif request:
-        return "{}://{}".format(request.scheme, request.get_host())
+        return f"{request.scheme}://{request.get_host()}"
     else:
         raise Exception(
             "Either pass `site_url`, or set `SITE_URL` in settings, or pass `request` object."
@@ -128,6 +154,19 @@ def default_idtoken_processing_hook(id_token, user, token, request, **kwargs):
     return id_token
 
 
+def default_access_token_jwt_processing_hook(claims, token, request, **kwargs):
+    """
+    Hook to add or change the claims of a JWT access token just before it is signed.
+
+    :param claims: dictionary of claims that will be signed into the access token
+    :param token: the Token the access token belongs to (token.user is None for
+        client_credentials)
+    :param request: the current request
+    :return: the claims dictionary
+    """
+    return claims
+
+
 def default_introspection_processing_hook(introspection_response, client, id_token):
     """
     Hook to customise the returned data from the token introspection endpoint
@@ -137,6 +176,17 @@ def default_introspection_processing_hook(introspection_response, client, id_tok
     :return:
     """
     return introspection_response
+
+
+def default_registration_processing_hook(client, metadata, request, **kwargs):
+    """
+    Hook to change a dynamically registered client before it is saved, or to reject the
+    registration by raising ClientRegistrationError.
+    :param client: the unsaved Client
+    :param metadata: the client metadata sent in the request
+    :param request: the registration request
+    """
+    return client
 
 
 def get_browser_state_or_default(request):
@@ -159,13 +209,34 @@ def run_processing_hook(subject, hook_settings_name, **kwargs):
     return subject
 
 
+def cors_allow_all_origins(response, request=None, methods=None):
+    """
+    Add headers to permit CORS requests without credentials from any origin. Pass the
+    request and the allowed methods to answer preflight (OPTIONS) requests too.
+    Does nothing when OIDC_CORS_ENABLE is disabled.
+    """
+    if not settings.get("OIDC_CORS_ENABLE"):
+        return response
+
+    response["Access-Control-Allow-Origin"] = "*"
+
+    if request is not None and request.method == "OPTIONS" and methods:
+        response["Access-Control-Allow-Methods"] = methods
+        if "HTTP_ACCESS_CONTROL_REQUEST_HEADERS" in request.META:
+            response["Access-Control-Allow-Headers"] = request.META[
+                "HTTP_ACCESS_CONTROL_REQUEST_HEADERS"
+            ]
+
+    return response
+
+
 def cors_allow_any(request, response):
     """
     Add headers to permit CORS requests from any origin, with or without credentials,
-    with any headers.
+    with any headers. Does nothing when OIDC_CORS_ENABLE is disabled.
     """
     origin = request.META.get("HTTP_ORIGIN")
-    if not origin:
+    if not origin or not settings.get("OIDC_CORS_ENABLE"):
         return response
 
     # From the CORS spec: The string "*" cannot be used for a resource that supports credentials.

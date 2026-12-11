@@ -1,5 +1,7 @@
-"""AN API CARD'S AGENT RUNS ON A CLI HARNESS (the owner, 2026-11-20: "make HIPAA AI usable"): the Codex CLI road every Codex agent already takes -
-its install, Taskuary's tools, the chat, Stop, sessions - pointed at the card's own endpoint. Or OpenCode, where the owner picks it on the card.
+"""EVERY AI CARD'S AGENT RUNS ON A CLI HARNESS (the owner, 2026-11-20: "make HIPAA AI usable"; 2026-12-09: "all api cards should choose
+opencode (it uses acp) or codex ... add setting for that"): the Codex CLI road every Codex agent already takes - its install, Taskuary's
+tools, the chat, Stop, sessions - pointed at the card's own endpoint, or OpenCode; of those that speak the card's API (speaks), the one he
+picks on the card ("Runs through", harness_of). An Anthropic key and the ChatGPT sign-in too: no card's agent runs on a loop of Taskuary's own.
 
 A card's agent is the pick `cli:card-<id>`, whose row (agents.agent_row) is built here: the CLI, its gears in the card's own models, and an
 environment holding a home of its own per card (CODEX_HOME / OpenCode's config).
@@ -24,30 +26,35 @@ KEY_ENV = 'TASKUARY_CARD_KEY'            # the variable the card's relay token i
 PREFIX = 'card-'                       # cli:card-<id>
 _MARK = '\x00key\x00'                  # stands in for the key while llm.endpoint says which header carries it
 _TRIED: set = set()                    # harnesses whose install already failed in this process: not started again on every turn
-ON = True                              # tests/conftest.py turns it off: a test's API card keeps its own loop and installs nothing
 
 
 # CODEX SPEAKS ONLY THE RESPONSES API (wire_api "chat" was removed): the card kinds whose endpoint serves /v1/responses - the organisation's
-# gateway (LiteLLM), OpenAI and Azure. A fact about the kind, kept here, never a probe per run: every other kind (Vertex direct, a local
-# vLLM or Ollama, the chat-completions vendors) has OpenCode as its agent's harness unless the owner picks Codex
-RESPONSES = ('hipaa_ai', 'openai', 'azure_openai')
+# gateway (LiteLLM), OpenAI, Azure and the ChatGPT sign-in, which serves nothing else. A fact about the kind, kept here, never a probe per
+# run. OpenCode speaks chat completions and Anthropic's Messages: every other kind's one harness (Vertex direct, a local vLLM or Ollama,
+# the chat-completions vendors, an Anthropic key)
+RESPONSES = ('hipaa_ai', 'openai', 'azure_openai', 'chatgpt')
 
 
-def harness_of(cfg: dict, t: str = '') -> str:
-    "The card's chosen harness, else its kind's: Codex where the endpoint serves the Responses API, OpenCode elsewhere."
-    if (h := str((cfg or {}).get('harness') or '').strip().lower()) in HARNESSES: return h
-    return 'codex' if not t or t in RESPONSES else 'opencode'
+def speaks(t: str) -> tuple:
+    "The harnesses that can speak a card kind's API - the first its default. Every AI card has one (the owner, 2026-12-09)."
+    return ('codex',) if t == 'chatgpt' else HARNESSES if t in RESPONSES else ('opencode',)
+
+
+def harness_of(cfg: dict, t: str) -> str:
+    "THE ONE READ of what runs a card's agent: the harness he chose on the card where it speaks the card's API, else its kind's first."
+    h = str((cfg or {}).get('harness') or '').strip().lower()
+    return h if h in speaks(t) else speaks(t)[0]
 
 
 def _card(store, pick) -> dict | None:
-    "The active, keyed, OpenAI-shaped AI card a pick names (connector:<id>, connector:<type>, or blank = the default brain), else None."
+    "The active, keyed AI card a pick names (connector:<id>, connector:<type>, or blank = the default brain), else None."
     from . import llm
     p = str(pick or '').strip() or llm.effective_pick(store, '')
     if not p.startswith('connector:'): return None
     want = p[10:]
     from .readonce import connectors
     for c in connectors(store):
-        if c['Type'] not in llm.AI_TYPES or c['Type'] in ('anthropic', 'chatgpt'): continue    # not the OpenAI shape a harness speaks
+        if c['Type'] not in llm.AI_TYPES: continue
         if not (c['ConnectorId'] == int(want) if want.isdigit() else c['Type'] == want): continue
         return c if c['Active'] and (c['HasSecret'] or c['Type'] == 'ollama') else None
     return None
@@ -67,7 +74,6 @@ def _cfg(store, cid: int, key: bool = False) -> tuple:
 def where(name: str, install: bool = True) -> str:
     """The harness CLI's path here, or ''. Missing, it is installed in the background as every CLI is (cliinstall.start) - only for the
     harness a card that needs it chose, once per process if it failed; meanwhile its tasks wait for it (ensure)."""
-    if not ON: return ''
     from . import cliinstall
     if (p := cliinstall.find(name)): return p
     st = cliinstall.state()
@@ -79,7 +85,7 @@ def where(name: str, install: bool = True) -> str:
 def road(store, pick, install: bool = True) -> str:
     """The pick an API card's agent runs on: `cli:card-<id>` - its harness, here or still to come (a start waits for it: ensure) - else
     the pick itself. Its harness is installed in the background where it is missing (where) - unless `install` is False: a read's."""
-    if not ON or not (c := _card(store, pick)): return str(pick or '')
+    if not (c := _card(store, pick)): return str(pick or '')
     if install:
         t, cfg, _ = _cfg(store, c['ConnectorId'])
         where(harness_of(cfg, t))
@@ -92,7 +98,7 @@ def ready(store, pick) -> str:
     its version and read its settings - 0.4 s of a first open, 2026-12-04). Asked once per page read (readonce)."""
     from .readonce import kept
     def ask():
-        if not ON or not (c := _card(store, pick)): return ''
+        if not (c := _card(store, pick)): return ''
         return f"cli:{PREFIX}{c['ConnectorId']}" if not known(store, c['ConnectorId']) else ''
     return kept(('harness.ready', id(store), str(pick or '')), ask)
 
@@ -137,11 +143,11 @@ def look_soon(store, cid) -> None:
 def look_all_soon(store) -> None:
     """Every active AI card with a harness not yet looked at as it is now (never, or its settings or CLI changed since) looked at behind the
     start of the app and on the kept lists' clock (look_soon, keptlists): a task open reads what they found."""
-    if not ON: return
-    from .readonce import connectors
-    for c in connectors(store):
-        if _card(store, f"connector:{c['ConnectorId']}") and (_KNOWN.get(int(c['ConnectorId'])) or (None,))[0] != _seen_as(store, c['ConnectorId'])[1]:
-            look_soon(store, c['ConnectorId'])
+    from .readonce import connectors, once
+    # ...the cards read once a pass: each card's _card read every card again, every 5 s - a third of a quiet copy's server time (2026-12-09)
+    with once(): due = [c['ConnectorId'] for c in connectors(store) if _card(store, f"connector:{c['ConnectorId']}")
+                        and (_KNOWN.get(int(c['ConnectorId'])) or (None,))[0] != _seen_as(store, c['ConnectorId'])[1]]
+    for cid in due: look_soon(store, cid)
 
 
 # WHY A CARD'S HARNESS DOES NOT RUN, kept per card from its last start or look (row): Codex reads a config.toml it cannot parse as no config
@@ -151,15 +157,15 @@ def look_all_soon(store) -> None:
 _FAULT: dict = {}                      # card -> (what it said, the binary it said it of): a binary changed since (an update) is asked again
 _UNREAD: dict = {}                     # card -> what its Codex said of the settings Taskuary wrote for it (row)
 _READ: dict = {}
-WAITING: dict = {}                     # task -> card, for a task queued on its card's harness (NotReady): started when it is ready (ready_again)
 
 
 class NotReady(RuntimeError):
-    """A card's agent whose harness does not run here now - missing, installing, or failing to start. Its task waits for it (general.queue_retry),
-    never runs on the card's endpoint directly; `fix` opens the card, where its Install / Update is (failures.classify reads it)."""
-    def __init__(self, line: str, cid: int, name: str = '', why: str = ''):
-        super().__init__(line); self.cid, self.why = int(cid), why
-        self.fix = {'label': f'Open {name or "its card"}', 'href': f'#connector={int(cid)}'}
+    """An agent whose engine does not run here now - a card's harness missing, installing or failing to start, or a CLI of his signed out
+    (`cid` its name, agents.engine_failed). Its task waits for it (general.queue_retry), never runs around it; `fix` is the press that mends
+    it - the card's Install / Update, the CLI's sign-in (failures.classify reads it)."""
+    def __init__(self, line: str, cid, name: str = '', why: str = '', fix: dict = None):
+        super().__init__(line); self.cid, self.why = (cid if isinstance(cid, str) else int(cid)), why
+        self.fix = fix or {'label': f'Open {name or "its card"}', 'href': f'#connector={int(cid)}'}
 
 
 def _unreadable(cmd: str, home: Path) -> str:
@@ -239,7 +245,7 @@ def fault(cid, why: str = '', cmd: str = ''):
     else: _FAULT.pop(int(cid), None)
 
 
-TASK, CHAT = 'this task starts', 'ask me again'     # what follows the press: a task waits for it (WAITING); the Assistant's chat has no queue
+TASK, CHAT = 'this task starts', 'ask me again'     # what follows the press: a task waits for it (general.queue_retry); the Assistant's chat has no queue
 
 
 def said(store, cid, why: str = '', then: str = TASK) -> str:
@@ -274,24 +280,21 @@ def ensure(store, pick):
 
 
 def ready_again(store, name: str):
-    """`name` (codex, opencode) was installed or updated: every task queued on a card whose harness it is (WAITING) is tried now, its fault
-    let go - the press on the card is what it waited for."""
-    if name not in HARNESSES: return
-    for cid in list(_FAULT):
+    """`name` was installed, updated or signed in again: every start queued on it (general.queue_retry) - a CLI of his by its name, a card whose
+    harness (codex, opencode) it is - is due now, its fault let go (general.setup_ready)."""
+    if name in HARNESSES:
+        for cid in list(_FAULT):
+            try: t, cfg, _ = _cfg(store, cid)
+            except Exception: continue
+            if harness_of(cfg, t) == name: fault(cid)
+    def fits(cid) -> bool:
+        if cid == name: return True
+        if isinstance(cid, str) or name not in HARNESSES: return False
         try: t, cfg, _ = _cfg(store, cid)
-        except Exception: continue
-        if harness_of(cfg, t) == name: fault(cid)
-    for tid, cid in list(WAITING.items()):
-        try: t, cfg, _ = _cfg(store, cid)
-        except Exception: continue
-        if harness_of(cfg, t) != name: continue
-        fault(cid); WAITING.pop(tid, None)
-        from . import general
-        if (q := store.get_dispatch(tid) or {}).get('Turn') == general.RETRY_TURN:
-            from datetime import datetime
-            store._exec("UPDATE dispatchq SET NextAt=? WHERE TaskId=?", (datetime.now().isoformat(sep=' ', timespec='seconds'), tid))
-    from . import blackboard
-    blackboard.drain_later(store, 0.5)
+        except Exception: return False
+        return harness_of(cfg, t) == name
+    from . import general
+    general.setup_ready(store, fits)
 
 
 def _task_card(store, tid) -> dict | None:
@@ -362,14 +365,26 @@ def folder(cid: int) -> Path:
 
 
 def _provider(t: str, cfg: dict) -> tuple:
-    "(base url, the header carrying the key ('' = a Bearer token), other headers, model) - read off llm.endpoint, the card's own calls."
+    """(base url, the header carrying the key ('' = a Bearer token), other headers, model) - read off llm.endpoint, the card's own calls; an
+    Anthropic key's and the ChatGPT sign-in's from where their own calls go (llm.make_llm, chatgptauth)."""
     from . import llm
     from .climodels import split_pick
     m, _ = split_pick(cfg.get('model'))
+    if t == 'anthropic': return 'https://api.anthropic.com/v1', 'x-api-key', {}, llm.named({**cfg, 'model': m})
+    if t == 'chatgpt':
+        from . import chatgptauth
+        return chatgptauth.API, '', {}, m
     urls, headers, model = llm.endpoint(t, {**cfg, 'model': m}, _MARK)
     base = urls[0].split('?')[0].removesuffix('/chat/completions')
     keyed = next((k for k, v in headers.items() if _MARK in str(v)), '')
     return base, '' if keyed == 'Authorization' else keyed, {k: v for k, v in headers.items() if k != keyed}, model
+
+
+def sign_in(t: str, cfg: dict, key: str) -> str:
+    "What a card's endpoint takes as its key: the card's own - for the ChatGPT sign-in, its access token, renewed as its own calls renew it."
+    if t != 'chatgpt': return key
+    from . import chatgptauth
+    return chatgptauth.access_token(cfg, key)
 
 
 def _toml(v) -> str:
@@ -388,16 +403,15 @@ def _toml(v) -> str:
 OWNER_CLI_OFF = ('apps', 'plugins', 'remote_plugin')
 CLOSED_FEATURES = {'apps': False, 'plugins': False, 'remote_plugin': False, 'image_generation': False, 'tool_suggest': False,
                    'in_app_updates': False, 'fast_mode': False, 'ultrafast_mode': False, 'skill_mcp_dependency_install': False,
-                   # ...and what a card's agent has no use for here (the HIPAA walk, 2026-11-23: ~4.9k of multi-agent tools on every task):
-                   # its own sub-agents, and its own browser and computer tools - Taskuary's browser is the one it drives, held where it runs
-                   'multi_agent': False, 'multi_agent_v2': False, 'browser_use': False, 'browser_use_external': False, 'in_app_browser': False,
-                   'computer_use': False,
-                   # ...and its own goal list (get/create/update_goal: ~3.3k of tool schema on every call, walk 27): the task's to-dos are
-                   # Taskuary's one list (agenttools `todos`)
-                   'goals': False}
+                   # ...and its own browser and computer tools - Taskuary's browser is the one it drives, held where it runs. Its sub-agents
+                   # and goals stay Codex's own (audit-in-the-way, deletion 8: Codex as Codex)
+                   'browser_use': False, 'browser_use_external': False, 'in_app_browser': False, 'computer_use': False}
 # ...AND CODEX'S OWN BUNDLED SKILLS (imagegen, openai-docs, skill-creator, skill-installer: ~2.2k of skill index on every turn of every task, the
 # review of 2026-11-23) - Codex's work in its own home, none of it a task's. For every Codex Taskuary starts, as OWNER_CLI_OFF; his own skills stay
 OFF_KEYS = {'skills.bundled.enabled': False}
+# ...BOTH IN THE CONFIG.TOML HIS OWN CODEX STARTS ON INSIDE THE WALL (sandboxsetup.codex_config), never only a session's: a key handed to one
+# session (codex-acp's CODEX_CONFIG) left ChatGPT's apps listed and callable: its app-server runs on the file (the replay, 2026-12-09)
+OWNER_KEYS = {**{f'features.{k}': False for k in OWNER_CLI_OFF}, **OFF_KEYS}
 # ...AND A TOOL find_tools NAMES IS LISTED AT ONCE (agenttools.FOUND): Codex 0.170 lists a server's tools again on its list_changed only with
 # this feature, still marked under development. ONE TABLE for every Codex Taskuary starts: his CLI's -c keys (agenttools.codex_args) and an AI
 # card's own config.toml (walk 29, C: the card's Codex answered a found `calendar` "unsupported call", where his own Codex called it)
@@ -440,7 +454,8 @@ def codex_config(cid: int, name: str, base: str, model: str, window: int = 0, ca
     # ...and NEVER OpenAI's sign-in (requires_openai_auth, the default for a provider of one's own - said, so no Codex reads it otherwise)
     p = {'name': name, 'base_url': base, 'wire_api': 'responses', 'request_max_retries': 2, 'env_key': KEY_ENV, 'requires_openai_auth': False}
     top = {'model': model, 'model_provider': prov,
-           'model_context_window': int(window or 1_000_000),     # a model Codex has no metadata for warns on every run without it
+           # a model Codex has no metadata for warns on every run without it - None: a model of Codex's own catalogue, its window there
+           **({} if window is None else {'model_context_window': int(window or 1_000_000)}),
            'check_for_update_on_startup': False,      # the update check (it asks GitHub / OpenAI for the latest release)
            'web_search': 'disabled',                  # hosted web_search is OpenAI's tool: the model's own search or Taskuary's web tools
            'forced_login_method': 'api',              # no ChatGPT login: the key in the env is the only sign-in
@@ -465,33 +480,25 @@ def codex_config(cid: int, name: str, base: str, model: str, window: int = 0, ca
     return '\n'.join(out) + '\n'
 
 
-# A GENERAL TASK'S AGENT ON A CARD'S CODEX WORKS ON TASKUARY'S INSTRUCTIONS ALONE (walk 35, D5/D9): Codex's base instructions - ~26K characters
-# written for OpenAI's own model, its coding style, frontend design, skills and plugins, and "start with a message in the commentary channel"
-# before calling tools, which the card's model did as "I'll look up the tools ..." above every card - rode every turn of every task. A coding
-# task keeps them, as Codex is its coding harness; a general one's are Codex's own first line alone (model_instructions_file, Codex 0.170:
-# the turn's developer message went from 25,941 characters to 34 against a stand-in endpoint), and what it is told is Taskuary's brief
-GENERAL_BASE = 'You are an agent running in Codex.'
-def general_args() -> list:
-    "The -c key that runs a general task's Codex on GENERAL_BASE in place of Codex's own base instructions."
-    from . import config
-    f = config.home() / 'harness' / 'general-base.md'; f.parent.mkdir(parents=True, exist_ok=True); _write(f, GENERAL_BASE)
-    return ['-c', f'model_instructions_file={_toml(str(f))}']
-
-
-def opencode_config(name: str, base: str, model: str, strong: str, chosen: str = '') -> dict:
-    """opencode.json for a card: the card as its one provider, its models with the efforts the gears ask for, and its own roads out closed
-    (sharing, auto-update) - the rest is closed by its environment (row)."""
+def opencode_config(name: str, base: str, model: str, strong: str, chosen: str = '', t: str = '') -> dict:
+    """opencode.json for a card: the card as its one provider - in the API its kind speaks, Anthropic's Messages or chat completions - its
+    models with the efforts the gears ask for, and its own roads out closed (sharing, auto-update) - the rest is closed by its environment (row)."""
+    from .agenttools import HELD_FOR
     opts = {'baseURL': base, 'apiKey': f'{{env:{KEY_ENV}}}'}
+    npm, effort = ('@ai-sdk/anthropic', 'effort') if t == 'anthropic' else ('@ai-sdk/openai-compatible', 'reasoningEffort')
     # ...each model once as itself and once per effort (oc_name), so a gear is a model name - the one thing its command line takes
     models = {}
     for m in dict.fromkeys(x for x in (model, strong, chosen) if x):
         models[m] = {'name': m, 'tool_call': True}
-        models.update({f'{m}-{e}': {'id': m, 'name': f'{m} ({e})', 'tool_call': True, 'options': {'reasoningEffort': e}} for e in ('low', 'medium', 'high')})
+        models.update({f'{m}-{e}': {'id': m, 'name': f'{m} ({e})', 'tool_call': True, 'options': {effort: e}} for e in ('low', 'medium', 'high')})
     return {'$schema': 'https://opencode.ai/config.json', 'model': f'card/{model}',
-            'provider': {'card': {'npm': '@ai-sdk/openai-compatible', 'name': name, 'options': opts, 'models': models}},
+            'provider': {'card': {'npm': npm, 'name': name, 'options': opts, 'models': models}},
             'enabled_providers': ['card'],     # no other provider is loaded
             'tools': {'websearch': False},     # its web search goes to Exa: Taskuary's own web tools search through the card instead
             'share': 'disabled',               # session sharing uploads to opencode.ai
+            # ...a call of Taskuary's waits at its card as long as his press may take (agenttools.HELD_FOR, as Codex's tool_timeout_sec and
+            # Claude's MCP_TOOL_TIMEOUT say it): its own MCP timeout would end the call under the card
+            'experimental': {'mcp_timeout': HELD_FOR * 1000},
             'autoupdate': False}               # the update check
 
 
@@ -519,19 +526,31 @@ def bundled_all(cmd: str) -> list:
     return _BUNDLED[key]
 
 
+# CODEX'S BASE INSTRUCTIONS, BUT ONE SENTENCE (walk 35, D5/D9): "start with a message in the `commentary` channel" before calling tools, which a
+# card's model wrote above every card as "I'll look up the tools ...". The rest stays Codex's, on a general task as on a coding one
+COMMENTARY = re.compile(r"If the user's request requires calling tools, start with a message in the `commentary` channel\. ?")
+def own(text: str) -> str: return COMMENTARY.sub('', text)
+def own_entry(m: dict) -> dict:
+    "A catalogue entry with `own` instructions: its base_instructions and its model_messages' template."
+    out = {**m, **({'base_instructions': own(m['base_instructions'])} if isinstance(m.get('base_instructions'), str) else {})}
+    if isinstance(mm := m.get('model_messages'), dict) and isinstance(mm.get('instructions_template'), str):
+        out['model_messages'] = {**mm, 'instructions_template': own(mm['instructions_template'])}
+    return out
+
+
 def catalog(cmd: str, models: list, window: int) -> dict:
     """model_catalog_json for a card: each of its models as Codex's own fallback entry - the same instructions, tools and shell it ran on
     unnamed - named, with the card's context window, and none of OpenAI's own service: no fast tiers, no hosted search, no code mode."""
     t = bundled(cmd)
     # ...AND TOLD WHAT IT IS (the HIPAA walk, 2026-11-23: a gateway's own model read "You are Codex, an agent based on GPT-6"): the instructions
-    # stay Codex's - how its tools are driven - with its first line naming the model it is; and no sub-agents of its own (multi_agent_version)
-    said = lambda m, x: re.sub(r'^You are Codex, an agent based on [^.]*\.', f'You are {m}, an agent running in Codex.', str(x)) if isinstance(x, str) else x
+    # stay Codex's - how its tools are driven - with its first line naming the model it is
+    said = lambda m, x: own(re.sub(r'^You are Codex, an agent based on [^.]*\.', f'You are {m}, an agent running in Codex.', str(x))) if isinstance(x, str) else x
     msgs = lambda m: {**t['model_messages'], 'instructions_template': said(m, t['model_messages'].get('instructions_template'))} \
         if isinstance(t.get('model_messages'), dict) else t.get('model_messages')
     one = lambda i, m: {**t, 'slug': m, 'display_name': m, 'priority': i + 1, 'visibility': 'list', 'context_window': window,
                         'max_context_window': window, 'service_tiers': [], 'additional_speed_tiers': [],
                         'upgrade': None, 'availability_nux': None, **DIRECT,
-                        'experimental_supported_tools': [], 'multi_agent_version': None,
+                        'experimental_supported_tools': [],
                         **({'base_instructions': said(m, t['base_instructions'])} if 'base_instructions' in t else {}),
                         **({'model_messages': msgs(m)} if 'model_messages' in t else {})}
     return {'models': [one(i, m) for i, m in enumerate(models)]}
@@ -550,7 +569,8 @@ def row(store, name: str, chosen: str = '') -> dict | None:
     from . import config, relay
     from .clis import preset_args
     from .climodels import split_pick
-    model, srv = _provider(t, cfg)[3], config.load()['server']
+    # ...a ChatGPT card with no model picked runs the one its Codex itself falls back to (bundled: nothing is fetched)
+    model, srv = _provider(t, cfg)[3] or str(bundled(cmd).get('slug') or ''), config.load()['server']
     base = relay.base(srv, cid)            # ...the relay, which sends on to the card's own address (_provider) masked
     e = split_pick(cfg.get('model'))[1]
     from .brainroute import strong_of
@@ -565,9 +585,12 @@ def row(store, name: str, chosen: str = '') -> dict | None:
     if (hit := _ROWS.get(cid)) and hit[0] == key and hit[1] == _mtimes(hit[2]): return dict(hit[3])
     if h == 'codex':
         home = d / 'codex'; home.mkdir(exist_ok=True)
-        window = int(cfg.get('context_window') or 1_000_000)
+        # ...THE CHATGPT SIGN-IN'S MODELS ARE CODEX'S OWN: its catalogue's entries and their windows stand, each called directly (DIRECT)
+        plan = t == 'chatgpt'
+        window = int(cfg.get('context_window') or 0) or (None if plan else 1_000_000)
         cat = home / 'models.json'
-        try: _write(cat, json.dumps(catalog(cmd, [x for x in dict.fromkeys((model, split_pick(hard)[0], chosen)) if x], window)))
+        try: _write(cat, json.dumps({'models': [{**own_entry(m), **DIRECT} for m in bundled_all(cmd)]} if plan else
+                                    catalog(cmd, [x for x in dict.fromkeys((model, split_pick(hard)[0], chosen)) if x], window)))
         except Exception as e: cat = None; logger.warning(f'harness: no model catalogue for card {cid} - Codex says its fallback warning ({e})')
         _write(home / 'config.toml', codex_config(cid, label, base, model, window, str(cat) if cat else ''))
         # ...AND READ BY THIS CODEX FIRST (_UNREAD): settings it cannot read are dropped whole, and it would run on OpenAI with no sign-in
@@ -577,7 +600,7 @@ def row(store, name: str, chosen: str = '') -> dict | None:
     else:
         strong = split_pick(strong)[0]
         f = d / 'opencode.json'
-        _write(f, json.dumps(opencode_config(label, base, model, strong, chosen), indent=2))
+        _write(f, json.dumps(opencode_config(label, base, model, strong, chosen, t), indent=2))
         quick, normal, hard = (oc_name(x) for x in (quick, normal, hard))
         # its own config and data folders, so the owner's other providers and sign-ins are not loaded, and nothing is fetched for them
         env = {'OPENCODE_CONFIG': str(f), 'XDG_CONFIG_HOME': str(d / 'config'), 'XDG_DATA_HOME': str(d / 'data'),
@@ -602,22 +625,22 @@ def _mtimes(files) -> tuple:
 
 
 def line(store, c: dict) -> dict | None:
-    """What an API card says of its agent's harness, for the card: {harness, choices, line, install, installed, installable, updatable}. None
-    for a card no harness runs (Claude, the ChatGPT plan). A READ: what the card's last look found (known) - the look, and an active card's
+    """What an AI card says of its agent's harness, for the card: {harness, choices, line, install, installed, installable, updatable} - its
+    choices the harnesses that speak its API (speaks). A READ: what the card's last look found (known) - the look, and an active card's
     install of its harness, are the kept lists' clock's (look_all_soon), never the card list's request (2026-12-08).
     THE CARD'S OWN PRESS (the owner, 2026-12-01: "If something doesn't work you go to card to try to reinstall"): Install where its harness is
     not here, Update where it is - the one installer every CLI card presses (cliinstall); its tasks wait for it, never run around it."""
     from . import llm, cliinstall
-    if c.get('Type') not in llm.AI_TYPES or c.get('Type') in ('anthropic', 'chatgpt'): return None
+    if c.get('Type') not in llm.AI_TYPES: return None
     try: cfg = json.loads(c.get('ConfigJson') or '{}')
     except ValueError: cfg = {}
     h = harness_of(cfg, c.get('Type'))
     on = bool(c.get('Active') and (c.get('HasSecret') or c.get('Type') == 'ollama'))
     p = where(h, install=False)
     st = cliinstall.state()
-    bad = known(store, c['ConnectorId']) if on and p and ON else ''
-    # ...the picker's box already names the harness under its label "Its agent runs on", and the press beside it names it again - the line
-    # under it says only what neither does (the design walk, 2026-11-20: "Its agent runs on" said three times)
+    bad = known(store, c['ConnectorId']) if on and p else ''
+    # ...the picker's box already names the harness under its label "Runs through", and the press beside it names it again - the line
+    # under it says only what neither does (the design walk, 2026-11-20: the harness said three times)
     if st.get('phase') == 'installing' and st.get('name') == h:
         said = f"{'Updating' if st.get('verb') == 'update' else 'Installing'} it now - this card's tasks start once it is ready."
     elif not on: said = 'It starts once this card is on.'
@@ -626,5 +649,5 @@ def line(store, c: dict) -> dict | None:
     elif p: said = 'Pointed at this card - nothing goes anywhere else.'
     elif cliinstall.plan(h): said = "Not on this computer yet - this card's tasks wait until it is installed."
     else: said = f"It can't be installed here ({cliinstall.why_not(h)}) - this card's tasks wait until it runs."
-    return {'harness': h, 'choices': [{'value': k, 'label': LABEL[k]} for k in HARNESSES], 'line': said, 'install': h, 'label': LABEL[h],
+    return {'harness': h, 'choices': [{'value': k, 'label': LABEL[k]} for k in speaks(c.get('Type'))], 'line': said, 'install': h, 'label': LABEL[h],
             'installed': bool(p), 'installable': bool(cliinstall.plan(h)), 'updatable': bool(p and cliinstall.update_plan(h)), 'fault': bool(bad)}

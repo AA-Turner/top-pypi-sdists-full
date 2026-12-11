@@ -965,6 +965,7 @@ GetRunRequestTypeDef = TypedDict(
 class RunLogLocationTypeDef(TypedDict):
     engineLogStream: NotRequired[str]
     runLogStream: NotRequired[str]
+    manifestLogStream: NotRequired[str]
 
 class VpcConfigResponseTypeDef(TypedDict):
     securityGroupIds: NotRequired[list[str]]

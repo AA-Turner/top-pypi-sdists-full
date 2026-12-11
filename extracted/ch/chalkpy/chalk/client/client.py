@@ -1479,6 +1479,7 @@ class ChalkClient:
         env_overrides: Optional[Mapping[str, str]],
         *,  # Keyword-only: these were added later and must not be passed positionally.
         unload_resolvers: UnloadResolvers = None,
+        branch: BranchId | None = ...,
     ) -> ManualTriggerScheduledQueryResponse:
         """
         Manually trigger a scheduled query request.
@@ -1497,6 +1498,9 @@ class ChalkClient:
             The maximum number of samples to compute.
         env_overrides:
             A dictionary of environment values to override during this specific triggered query.
+        branch
+            The branch whose scheduled query to run, on that branch's latest deployment.
+            Omit it to use the client's branch, or pass `None` to run the mainline deployment's.
 
         Other Parameters
         ----------------

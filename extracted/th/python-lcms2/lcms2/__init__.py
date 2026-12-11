@@ -8,26 +8,21 @@ Examples
 array([54.29, 80.81, 69.89])
 """
 
-__version__ = "0.4.7"
+__version__ = "0.7.0"
 __author__ = "Josue N Rivera"
 
 from . import _lcms2, cgats, colorimetry, colormap, icc, spaces
+from ._cms_settings import set_adaptation_state, supported_intents
 from ._constants import ColorSpaceSignature, DeviceClass, Flag, Intent
 from ._convert import convert
 from ._curves import ToneCurve
 from ._data import RGB_SPACES, WHITE_POINTS
-from ._errors import CMSError, ICCParseError, ICCWriteError
+from ._errors import CMSError, ICCParseError, ICCWriteError, ICCWriteWarning
 from ._formats import FORMATS
 from ._parallel import get_threads, set_threads
 from ._parse import parse_color, parse_colors, to_hex
 from ._profile import Profile
-from ._transform import (
-    Transform,
-    get_alarm_codes,
-    set_adaptation_state,
-    set_alarm_codes,
-    supported_intents,
-)
+from ._transform import Transform
 from .cgats import CGATS
 from .colorimetry import CIECAM02, delta_e
 from .colormap import Colormap
@@ -69,6 +64,7 @@ __all__ = [
     "CMSError",
     "ICCParseError",
     "ICCWriteError",
+    "ICCWriteWarning",
     "ColorSpaceSignature",
     "DeviceClass",
     "FORMATS",
@@ -79,11 +75,9 @@ __all__ = [
     "Transform",
     "WHITE_POINTS",
     "convert",
-    "get_alarm_codes",
     "supported_intents",
     "get_version",
     "set_adaptation_state",
-    "set_alarm_codes",
     "set_threads",
     "get_threads",
 ]

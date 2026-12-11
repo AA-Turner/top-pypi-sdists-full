@@ -1,14 +1,8 @@
-# -*- coding: utf-8 -*-
-from __future__ import division, print_function, absolute_import
-
-
 import locale
 from itertools import zip_longest
 
-
-from petl.compat import next, BytesIO
-from petl.util.base import Table
 from petl.io.sources import read_source_from_arg, write_source_from_arg
+from petl.util.base import Table
 
 
 def fromxls(filename, sheet=None, use_view=True, **kwargs):

@@ -42,7 +42,7 @@ class GetAppEmbedTokenBySecretResponse200:
         viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes and trust_prompt
             so the viewer can key its stored answer per person.
         trust_prompt (Union[Unset, None, GetAppEmbedTokenBySecretResponse200TrustPrompt]): Set when the app runs with
-            this viewer's session and the viewer did not deploy its live version: 1.906.0 its code runs, or to open it
+            this viewer's session and the viewer did not deploy its live version: 1.908.0 its code runs, or to open it
             isolated.
         icon (Union[Unset, GetAppEmbedTokenBySecretResponse200Icon]): The icon an app's author picks: a Lucide icon on a
             color, or an uploaded image.

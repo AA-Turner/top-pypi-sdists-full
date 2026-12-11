@@ -9,13 +9,13 @@ from .hosted_commands import hosted_commands
 
 READS = {"references show", "references search", "references list"}
 DECISIONS = {"references approve", "references reject", "references set-rating"}
-WRITES = {"references add", "references clear-rating", "references set-section", "references link-concept", "references unlink-concept", "references link-reference"}
-KNOWLEDGE = {"knowledge proposals list", "knowledge proposals show", "knowledge proposals approve", "knowledge proposals reject", "knowledge concepts related",
+WRITES = {"references create", "references clear-rating", "references set-section", "references concepts link", "references concepts unlink", "references related link"}
+KNOWLEDGE = {"knowledge proposals list", "knowledge proposals show", "knowledge proposals approve", "knowledge proposals reject", "knowledge related list",
              "knowledge concepts adopt", "knowledge sections list", "knowledge sections show", "knowledge sections create", "knowledge relations list"}
-UNKEYED_OTHERS = {"knowledge concepts show", "knowledge concepts search", "stories list-evidence", "assignments list", "assignments show", "reviews list", "reviews show", "reviews answer"}
-LINKS = {"stories link-reference", "stories unlink-reference", "stories link-concept", "stories unlink-concept"}
+UNKEYED_OTHERS = {"knowledge concepts show", "knowledge concepts search", "stories evidence list", "assignments list", "assignments show", "reviews list", "reviews show", "reviews answer"}
+LINKS = {"stories references link", "stories references unlink", "stories concepts link", "stories concepts unlink"}
 DISCOVERY = {"stories list", "stories search", "references list", "references search"}
-NEVER = {"knowledge concepts merge", "procedures list-pauses", "announcements preview"}
+NEVER = {"knowledge concepts merge", "procedures pauses list", "announcements preview"}
 VISUAL_ONLY_LOCALLY = hosted.HOSTED_UNAVAILABLE_COMMANDS
 
 
@@ -46,23 +46,28 @@ def test_tenant_declaration_and_switch_decide_the_reference_and_unkeyed_commands
     assert (READS <= found) is single and (not READS & found if not single else True)
     assert ((DECISIONS | WRITES) <= found) is (switch and single)
     assert not (DECISIONS | WRITES) & found if not (switch and single) else True
-    assert ("references read-text" in found) is single
+    assert ("references text show" in found) is single
 
 
 def test_the_operator_commands_of_references_and_guidelines_are_offered_and_the_link_follows_the_reference_writes():
-    assert {"references link-reference", "guidelines show-editorial-context"} <= offered(switch=True)
-    assert "guidelines show-editorial-context" in offered() and "guidelines show-editorial-context" in offered(tenant="t", single=True)
-    assert "references link-reference" not in offered()   # no declaration or switch on a backend that has none: withheld like the other Reference writes
-    assert "references link-reference" not in offered(tenant="t")
-    assert "references link-reference" not in offered(tenant="t", single=True)
-    assert "references link-reference" not in offered(tenant="t", switch=True)
-    assert "references link-reference" in offered(tenant="t", single=True, switch=True)
+    assert {"references related link", "guidelines context show"} <= offered(switch=True)
+    assert "guidelines context show" in offered() and "guidelines context show" in offered(tenant="t", single=True)
+    assert "references related link" not in offered()   # no declaration or switch on a backend that has none: withheld like the other Reference writes
+    assert "references related link" not in offered(tenant="t")
+    assert "references related link" not in offered(tenant="t", single=True)
+    assert "references related link" not in offered(tenant="t", switch=True)
+    assert "references related link" in offered(tenant="t", single=True, switch=True)
 
 
-def test_the_search_commands_need_the_search_document_bucket():
+def test_the_search_commands_stay_offered_without_the_search_document_bucket_and_say_so_when_called():
     assert DISCOVERY <= offered()
-    assert not DISCOVERY & offered(bucket=False)
-    assert not DISCOVERY & offered(bucket=False, tenant="t", single=True, switch=True)
+    assert DISCOVERY <= offered(bucket=False)
+    assert DISCOVERY <= offered(bucket=False, tenant="t", single=True, switch=True)
+
+
+def test_the_lists_read_table_indexes_and_stay_offered_without_the_search_document_bucket():
+    assert {"stories list", "references list"} <= offered(bucket=False)
+    assert {"stories list", "references list"} <= offered(bucket=False, tenant="t", single=True, switch=True)
 
 
 def test_save_and_request_publish_need_their_switches_and_request_needs_no_tenant():
@@ -79,7 +84,7 @@ def test_visual_commands_need_a_single_publication_on_a_tenant_backend():
 
 
 def test_a_system_read_needs_its_source_to_be_configured():
-    assert offered() & hosted.SYSTEM_READ_COMMANDS == {"system config show", "system corpora status"}
+    assert offered() & hosted.SYSTEM_READ_COMMANDS == {"system config show", "system corpora show"}
     found = offered(PAPYRUS_CMS_AMPLIFY_APP_ID="app", PAPYRUS_TENANT_ID="t", PAPYRUS_MONITORING_TABLE_PARAMETER="/p")
     assert found & hosted.SYSTEM_READ_COMMANDS == hosted.SYSTEM_READ_COMMANDS
 
@@ -100,3 +105,13 @@ def test_a_publish_request_needs_the_switch_and_a_backend_that_owns_its_rows():
     assert "stories request-publish" not in offered(tenant="t", single=False)
     assert "stories request-publish" in offered(tenant="t", single=True, request=True)
     assert "stories request-publish" not in offered(tenant="t", single=True)
+
+
+def test_a_shared_stack_offers_search_of_the_tenants_own_document_where_the_bucket_is_wired():
+    from .hosted_commands import TENANT_DOCUMENT_SEARCH, hosted_commands
+
+    wired = hosted_commands({"PAPYRUS_SEARCH_DOCUMENT_BUCKET": "bucket"}, tenant="alpha", single_publication=False, shared_stack=True)
+    assert TENANT_DOCUMENT_SEARCH <= wired and "references list" not in wired and "references show" not in wired
+    assert "references search" not in hosted_commands({}, tenant="alpha", single_publication=False, shared_stack=True)
+    # a dedicated tenant backend that declares no publication is unchanged
+    assert "references search" not in hosted_commands({"PAPYRUS_SEARCH_DOCUMENT_BUCKET": "bucket"}, tenant="alpha", single_publication=False, shared_stack=False)

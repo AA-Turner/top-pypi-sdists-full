@@ -69,6 +69,21 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     ls.add_argument("--status", help="Filter by status (pending, parsing, optimizing, ready, failed)")
     ls.add_argument("--since", help="ISO 8601 timestamp; only deployments created after this")
     ls.add_argument("--archived", action="store_true", help="List the archived deployments instead")
+    ls.add_argument(
+        "--order-by",
+        choices=("created", "model"),
+        default=None,
+        help=(
+            "created (the default) lists the newest first; model lists by model name, the model after its provider, "
+            "A to Z, with the deployments that have no model last"
+        ),
+    )
+    ls.add_argument(
+        "--order",
+        choices=("asc", "desc"),
+        default=None,
+        help="Reverse the order: asc lists the oldest first, desc lists model names Z to A",
+    )
     add_program_arg(ls)
     pagination.add_args(ls, with_page_aliases=True, default_limit=50)
     ls.set_defaults(func=handle_list)
@@ -224,6 +239,10 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     archived = getattr(args, "archived", False)
     if archived:
         params["archived"] = "true"
+    if getattr(args, "order_by", None):
+        params["order_by"] = args.order_by
+    if getattr(args, "order", None):
+        params["order_direction"] = args.order
     answer = client.get("/api/v1/deployments", params=params)
     # A server that predates archiving ignores the filter and lists live deployments.
     if archived and isinstance(answer, dict) and answer.get("archived") is not True:

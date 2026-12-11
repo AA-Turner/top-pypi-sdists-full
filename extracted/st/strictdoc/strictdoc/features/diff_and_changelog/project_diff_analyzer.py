@@ -3,9 +3,7 @@
 import hashlib
 import statistics
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
-
-from markupsafe import Markup
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union
 
 from strictdoc.core.document_iterator import SDocDocumentIterator
 from strictdoc.core.traceability_index import TraceabilityIndex
@@ -28,6 +26,9 @@ from strictdoc.formats.sdoc.models.reference import (
 from strictdoc.helpers.cast import assert_cast, assert_optional_cast
 from strictdoc.helpers.diff import get_colored_html_diff_string, similar
 from strictdoc.helpers.mid import MID
+
+if TYPE_CHECKING:
+    from markupsafe import Markup
 
 
 def calculate_similarity(lhs: SDocNode, rhs: SDocNode) -> float:
@@ -134,7 +135,7 @@ class ProjectTreeDiffStats:
                 self.map_mid_to_nodes[requirement.reserved_mid], SDocNode
             )
             return node
-        elif (
+        if (
             requirement.reserved_uid is None
             or requirement.reserved_uid not in self.map_uid_to_nodes
         ):
@@ -149,8 +150,8 @@ class ProjectTreeDiffStats:
                 ]
                 for other_requirement_ in other_requirements:
                     if (
-                        not other_requirement_.reserved_uid
-                        in requirement_parent_uids
+                        other_requirement_.reserved_uid
+                        not in requirement_parent_uids
                     ):
                         candidate_requirements[other_requirement_] = 0
 
@@ -268,7 +269,7 @@ class ChangeStats:
 
             node_type_counter.setdefault(ChangeType.REQUIREMENT, 0)
             node_type_counter[ChangeType.REQUIREMENT] += 1
-        elif change.change_type in (ChangeType.DOCUMENT_MODIFIED,):
+        elif change.change_type == ChangeType.DOCUMENT_MODIFIED:
             self._document_counter.setdefault(change.change_type, 0)
             self._document_counter[change.change_type] += 1
 

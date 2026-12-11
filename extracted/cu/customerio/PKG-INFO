@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: customerio
-Version: 3.13.0
+Version: 3.14.1
 Summary: Customer.io Python bindings.
 Author-email: "Peaberry Software Inc." <support@customerio.com>
 License-Expression: MIT
@@ -87,7 +87,7 @@ cio.send_email(
 
 Passing `Regions.US` or `Regions.EU` when it disagrees with the key's region raises an error. A custom `Region` is accepted. Legacy App API keys still work for transactional and other App API calls, and default to `Regions.US` unless you pass `region`. Tracking calls send the key as a Bearer token, so on Pipelines workspaces they need a new secret key (`sk_…`) tied to a source.
 
-`identify`, `track`, `track_anonymous`, `pageview` and the `send_*` methods are on the client directly. The rest of the Track and App API are on `cio.track_client` and `cio.api_client`.
+`identify`, `track`, `track_anonymous`, `pageview`, `report_metric` and the `send_*` methods are on the client directly. The rest of the Track and App API are on `cio.track_client` and `cio.api_client`.
 
 If a call is refused, it raises a `KeyCapabilityError` (a subclass of `CustomerIOException`). A public key (`pk_…`) raises it before any request when you send a transactional message. A 401 or 403 from the server is re-raised as a `KeyCapabilityError` too, chained from the original error. A 401 or 403 can come from the key, its permissions, an IP allowlist or a disabled workspace.
 
@@ -111,6 +111,8 @@ from customerio import CustomerIO, Regions
 cio = CustomerIO(site_id, api_key, region=Regions.US)
 ```
 `region` is optional and takes one of two values—`Regions.US` or `Regions.EU`. If you do not specify your region, we assume that your account is based in the US (`Regions.US`). If your account is based in the EU and you do not provide the correct region (`Regions.EU`), we'll route requests to our EU data centers accordingly, however this may cause data to be logged in the US. 
+
+Each client (`CustomerIO`, `APIClient`, `Client` and `PipelinesClient`) has a `close()` method: call it when you are done to release the HTTP connection pool, or use the client in a `with` block, which closes it for you.
 
 ### Create or update a Customer.io customer profile
 
@@ -264,7 +266,7 @@ Supported platforms are `ios` and `android`.
 Optionally, `last_used` can be passed in to specify the last touch of the device. Otherwise, this attribute is set by the API.
 
 ```python
-cio.add_device(customer_id="1", device_id='device_hash', platform='ios', last_used=1514764800})
+cio.add_device(customer_id="1", device_id="device_hash", platform="ios", last_used=1514764800)
 ```
 
 This method returns nothing.
@@ -333,6 +335,33 @@ See REST documentation [here](https://customer.io/docs/api/track/#operation/enti
 
 With the one key `Client`, these calls are on `cio.track_client`.
 
+### Report a delivery metric
+```python
+cio.report_metric({"delivery_id": delivery_id, "metric": "opened"})
+cio.report_metric(
+    {
+        "delivery_id": delivery_id,
+        "metric": "clicked",
+        "href": "https://example.com/pricing",
+        "timestamp": 1613063089,
+    }
+)
+```
+
+Reports what happened to a message you deliver or track outside Customer.io's own channels and SDKs. `delivery_id` is the message's `CIO-Delivery-ID` and is required, and so is `metric`, whose accepted values depend on the message's channel. `timestamp`, `recipient` (a string), `reason` and `href` are optional. The endpoint needs no authentication. With the one key `Client`, call `cio.report_metric(...)` directly.
+
+See REST documentation [here](https://customer.io/docs/api/track/#operation/metrics)
+
+### Unsubscribe a person from a delivery
+```python
+cio.unsubscribe(delivery_id)
+cio.unsubscribe(delivery_id, False)  # subscribe them again
+```
+
+For a custom unsubscribe page: sets the `unsubscribed` attribute of the person the message went to and attributes the unsubscribe to that delivery. `unsubscribe=False` sets the attribute back to false. Custom subscription attributes are not changed; update them with `cio.identify(...)`. The request goes to the root of the Track API host and needs no authentication. With the one key `Client`, call it on `cio.track_client`.
+
+See REST documentation [here](https://customer.io/docs/api/track/#operation/unsubscribe)
+
 ### Send Transactional Messages
 
 To use the [Transactional API](https://customer.io/docs/journeys/transactional-api), instantiate the Customer.io object using an [app key](https://customer.io/docs/managing-credentials#app-api-keys) and create a request object for your message type.
@@ -342,9 +371,10 @@ To use the [Transactional API](https://customer.io/docs/journeys/transactional-a
 SendEmailRequest requires:
 * `transactional_message_id`: the ID of the transactional message you want to send, or the `body`, `_from`, and `subject` of a new message.
 * `to`: the email address of your recipients 
-* an `identifiers` object containing the `email` and/or `id` of your recipient. If the person you reference by email or ID does not exist, Customer.io creates them.
 * a `message_data` object containing properties that you want reference in your message using Liquid.
 * You can also send attachments with your message. Use `attach` to encode attachments.
+
+An `identifiers` object containing the `email` and/or `id` of your recipient is optional when `to` is a single address: leave it out and Customer.io uses that address as the person's `email` identifier. If the person you reference does not exist, Customer.io creates them.
 
 Use `send_email` referencing your request to send a transactional message. [Learn more about transactional messages and `SendEmailRequest` properties](https://customer.io/docs/journeys/transactional-api).
 
@@ -384,6 +414,8 @@ SendPushRequest requires:
 * `transactional_message_id`: the ID of the transactional push message you want to send.
 * an `identifiers` object containing the `id` or `email` of your recipient. If the profile does not exist, Customer.io will create it.
 
+`send_push`, `send_sms`, `send_whatsapp`, `send_inbox_message` and `send_in_app` raise `CustomerIOException` before sending when either is missing, with the API's own message, like `Missing required field: "identifiers".`
+
 Use `send_push` referencing your request to send a transactional message. [Learn more about transactional messages and `SendPushRequest` properties](https://customer.io/docs/journeys/transactional-api).
 
 ```python
@@ -408,6 +440,94 @@ request = SendPushRequest(
 )
 
 response = client.send_push(request)
+print(response)
+```
+
+## SMS
+
+SendSMSRequest requires:
+* `transactional_message_id`: the ID of the transactional SMS message you want to send.
+* an `identifiers` object containing the `id` or `email` of your recipient. If the profile does not exist, Customer.io will create it.
+
+`to` is the phone number in E.164 format.
+
+Use `send_sms` referencing your request to send a transactional message. [Learn more about transactional messages and `SendSMSRequest` properties](https://customer.io/docs/journeys/transactional-api).
+
+```python
+from customerio import APIClient, Regions, SendSMSRequest
+
+client = APIClient("your API key", region=Regions.US)
+
+request = SendSMSRequest(
+    transactional_message_id="3",
+    to="+15551234567",
+    message_data={
+        "name": "person",
+    },
+    identifiers={
+        "id": "2",
+    },
+)
+
+response = client.send_sms(request)
+print(response)
+```
+
+## In-app
+
+SendInAppRequest requires:
+* `transactional_message_id`: the ID of the transactional in-app message you want to send.
+* an `identifiers` object containing the `id` or `email` of your recipient. If the profile does not exist, Customer.io will create it.
+
+The message shows in your app, through the Customer.io SDK, on the devices of the person you identify. Your workspace needs in-app messaging enabled.
+
+Use `send_in_app` referencing your request to send a transactional message. [Learn more about transactional messages and `SendInAppRequest` properties](https://customer.io/docs/journeys/transactional-api).
+
+```python
+from customerio import APIClient, Regions, SendInAppRequest
+
+client = APIClient("your API key", region=Regions.US)
+
+request = SendInAppRequest(
+    transactional_message_id="3",
+    message_data={
+        "name": "person",
+    },
+    identifiers={
+        "id": "2",
+    },
+)
+
+response = client.send_in_app(request)
+print(response)
+```
+
+## Inbox
+
+SendInboxMessageRequest requires:
+* `transactional_message_id`: the ID of the transactional inbox message you want to send.
+* an `identifiers` object containing the `id` or `email` of your recipient. If the profile does not exist, Customer.io will create it.
+
+Inbox messages deliver a JSON payload to your web app through the Customer.io JavaScript SDK, for a notification center or message feed.
+
+Use `send_inbox_message` referencing your request to send a transactional message. [Learn more about transactional messages and `SendInboxMessageRequest` properties](https://customer.io/docs/journeys/transactional-api).
+
+```python
+from customerio import APIClient, Regions, SendInboxMessageRequest
+
+client = APIClient("your API key", region=Regions.US)
+
+request = SendInboxMessageRequest(
+    transactional_message_id="3",
+    message_data={
+        "name": "person",
+    },
+    identifiers={
+        "id": "2",
+    },
+)
+
+response = client.send_inbox_message(request)
 print(response)
 ```
 
@@ -552,7 +672,7 @@ print(result["state"])
 print(result.get("error_download_url"))
 ```
 
-`create_import` takes a dict and requires `data_file_url` and `type`. The API also requires `name`, and `identifier` (`id` or `email`) for a `device` import. The import runs in the background, so call `get_import` again until `state` shows it has finished.
+`create_import` takes a dict and requires `data_file_url`, `type` and a non-empty `name`. The API also requires `identifier` (`id` or `email`) for a `device` import. The import runs in the background, so call `get_import` again until `state` shows it has finished.
 
 A device file needs these columns:
 * `id` or `email`, matching the `identifier` you chose
@@ -1100,7 +1220,7 @@ These take a dict sent as given (a list of row dicts for `update_collection_cont
 * `update_collection_content(collection_id, content)`: replace all of a collection's rows with `content`, a list of row dicts, sent as a JSON array. A replace that doesn't finish in time is queued: the API answers 202 with `{"collection": {...}, "write": {...}}`, and `get_collection_write` reads how it ends.
 * `submit_collection_write(collection_id, write)`: add, update or delete rows by key, for a collection with a key field. `write` holds the rows in `data`, a file at a `url`, or a file in a collection source as `source_id` and `path`. A row that sets the delete field to `True` deletes the row with its key. The API queues the write and answers 202 with `{"write": {"id": ..., "state": "queued"}}`.
 * `delete_collection(collection_id)`: delete a collection and its rows. Returns `None`.
-* `create_collection_source(source)`: connect an Amazon S3, Google Cloud Storage or Azure Blob Storage bucket as a collection source, with `name` (required), `provider` (`"s3"`, `"gcs"` or `"azure"`), `bucket`, `prefix`, `region` and `credentials`. The API reads the bucket before saving the source.
+* `create_collection_source(source)`: connect an Amazon S3, Google Cloud Storage or Azure Blob Storage bucket as a collection source, with `name`, `provider` (`"s3"`, `"gcs"` or `"azure"`) and `credentials` (all three required), and `bucket`, `prefix` and `region`. The API reads the bucket before saving the source.
 * `check_collection_source(source_id)`: check that a source's credentials can still read its bucket. `delete_collection_source(source_id)` deletes a source and returns `None`.
 * `set_collection_sync(collection_id, sync)`: load new or changed files from a source folder on a schedule. `sync` holds `source_id` (required), `prefix` and `poll_hours` (1 to 24). `poll_collection_sync(collection_id)` checks the folder now, and `delete_collection_sync(collection_id)` stops the sync and returns `None`.
 
@@ -1360,7 +1480,7 @@ print(client.get_live_notification(instance_id)["state"])
 * `end_live_notification(request)` ends a running activity; `instance_id` is required, and a final `content_state` (the default is the last one you sent), `attributes`, `push_payload` and `deep_link` are optional.
 * `get_live_notification(instance_id)` returns the activity's `state` (`"active"`, `"ended"`, `"expired"` or `"failed"`, with `failure_reason`), its `notification_type` and `platform`, its `started_at`, `ended_at` and `expires_at` timestamps, and its `last_delivery` (`{"id": ..., "operation": ..., "status": ..., "source": ..., "created_at": ...}` or `None`). A recently started activity can answer 404 until it's processed.
 
-The API answers 400 for a malformed request, like a missing required field, a `cio_`-prefixed `internal` identifier or an `instance_id` that isn't a valid ULID, and 404 for a person who doesn't exist, raised as `CustomerIOException` with that `status_code`. A `request` that isn't a dict, `identifiers` that aren't a dict, a missing `notification_type` on a start, or a missing `instance_id` raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
+The API answers 400 for a malformed request, like a missing required field, a `cio_`-prefixed `internal` identifier or an `instance_id` that isn't a valid ULID, and 404 for a person who doesn't exist, raised as `CustomerIOException` with that `status_code`. A `request` that isn't a dict, `identifiers` that aren't a dict, a missing `notification_type`, `attributes` or `content_state` on a start, or a missing `instance_id` raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
 
 ## Send data to the Pipelines API
 

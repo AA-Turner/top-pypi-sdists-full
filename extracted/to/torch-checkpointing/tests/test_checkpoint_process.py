@@ -10,6 +10,7 @@ import os
 import tempfile
 import threading
 import time
+import unittest
 from collections.abc import Iterator
 from concurrent.futures import Future
 from typing import Any
@@ -29,6 +30,7 @@ from torch_checkpointing.checkpoint_process import (
     WorkerResponse,
 )
 from torch_checkpointing.checkpoint_writer import (
+    CallbackArgs,
     CheckpointWriterArgs,
     CheckpointWriterConfig,
 )
@@ -390,16 +392,14 @@ class TestCheckpointProcess(TestCase):
             )
         )
 
-    def test_write_reuses_serialized_metadata_on_subsequent_requests(self) -> None:
-        """Serialized metadata from the first write is reused for later writes."""
-        first_info = self._build_checkpoint_info(self.test_state_dict)
-        first_info.serialized_distributed_metadata = b"cached-metadata"
-
-        second_info = self._build_checkpoint_info(self.test_state_dict)
-        self.assertIsNone(second_info.serialized_distributed_metadata)
-
-        third_info = self._build_checkpoint_info(self.test_state_dict)
-        third_info.serialized_distributed_metadata = b"other-metadata"
+    def test_write_reuses_latest_serialized_metadata(self) -> None:
+        """A write without serialized metadata reuses the latest metadata sent."""
+        sent_metadata = [b"cached-metadata", None, b"other-metadata", None]
+        infos = []
+        for metadata in sent_metadata:
+            info = self._build_checkpoint_info(self.test_state_dict)
+            info.serialized_distributed_metadata = metadata
+            infos.append(info)
 
         requests = [
             WorkerRequest(
@@ -409,7 +409,7 @@ class TestCheckpointProcess(TestCase):
                     "checkpoint_info": info,
                 },
             )
-            for i, info in enumerate([first_info, second_info, third_info], start=1)
+            for i, info in enumerate(infos, start=1)
         ]
         requests.append(
             WorkerRequest(
@@ -435,15 +435,23 @@ class TestCheckpointProcess(TestCase):
             "test.checkpoint_write",
         )
 
-        self.assertEqual(writer.write.call_count, 3)
-        for call in writer.write.call_args_list:
-            written_info = call.kwargs["checkpoint_info"]
-            self.assertEqual(
-                written_info.serialized_distributed_metadata, b"cached-metadata"
-            )
+        written_metadata = [
+            call.kwargs["checkpoint_info"].serialized_distributed_metadata
+            for call in writer.write.call_args_list
+        ]
+        self.assertEqual(
+            written_metadata,
+            [
+                b"cached-metadata",
+                b"cached-metadata",
+                b"other-metadata",
+                b"other-metadata",
+            ],
+        )
         # Originals are unchanged; reuse happens via the subprocess cache.
-        self.assertIsNone(second_info.serialized_distributed_metadata)
-        self.assertEqual(third_info.serialized_distributed_metadata, b"other-metadata")
+        self.assertEqual(
+            [info.serialized_distributed_metadata for info in infos], sent_metadata
+        )
 
     def test_checkpoint_process_keeps_the_barrier_scope_until_close(self) -> None:
         with mock.patch.object(
@@ -570,10 +578,10 @@ class TestCheckpointProcess(TestCase):
         )
 
         # This should timeout
-        with self.assertRaises(TimeoutError) as cm:
+        with pytest.raises(TimeoutError) as cm:
             checkpoint_process._creation_future.result()
 
-        self.assertIn("Timed out", str(cm.exception))
+        self.assertIn("Timed out", str(cm.value))
 
     def test_subprocess_initialization_failure(self) -> None:
         """Test subprocess initialization failure."""
@@ -583,7 +591,7 @@ class TestCheckpointProcess(TestCase):
 
         # The subprocess should fail to initialize
         # We expect this to raise an exception when we try to use it
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             checkpoint_process._creation_future.result()
 
     def test_graceful_termination(self) -> None:
@@ -659,10 +667,10 @@ class TestCheckpointProcess(TestCase):
 
         # Attempting to write should raise an error
         future = checkpoint_process.write(checkpoint_info, "/tmp/test")
-        with self.assertRaises(RuntimeError) as cm:
+        with pytest.raises(RuntimeError) as cm:
             future.result()
 
-        self.assertIn("Child process terminated unexpectedly", str(cm.exception))
+        self.assertIn("Child process terminated unexpectedly", str(cm.value))
 
     def test_shared_memory_tensor_ipc(self):
         """Test that shared memory tensors are backed by the same memory across processes."""
@@ -803,6 +811,7 @@ class TestCheckpointProcess(TestCase):
                 config=CheckpointWriterConfig(),
                 rank_info=rank_info,
                 storage_config=LocalFileSystemStorageConfig(),
+                pre_finalize_callback=_record_rss_mib,
             ),
         )
         try:
@@ -813,9 +822,9 @@ class TestCheckpointProcess(TestCase):
             try:
                 baseline = _rss_mib(child_pid)
             except Exception as e:
-                self.skipTest(
+                raise unittest.SkipTest(
                     f"Could not measure RSS of the child process; it currently only works on Linux. {e!r}"
-                )
+                ) from e
 
             tensors = [
                 torch.zeros(
@@ -831,37 +840,44 @@ class TestCheckpointProcess(TestCase):
                 }
             )
             with tempfile.TemporaryDirectory() as tmpdir:
-                write_fut = checkpoint_process.write(
-                    checkpoint_info=info, path=os.path.join(tmpdir, "ckpt")
-                )
-
-                mem_hi = _rss_mib(child_pid) - baseline
+                path = os.path.join(tmpdir, "ckpt")
+                write_fut = checkpoint_process.write(checkpoint_info=info, path=path)
                 del info
                 del tensors
                 gc.collect()
+                write_fut.result()  # Assert no throw
 
-                # We expect the child process RSS to increase by about payload_mib when
-                # the shared tensors get mapped and then drop back down to baseline when
-                # they are released. Leave some wiggle room.
-                upper_threshold = payload_mib * 0.75
+                # Writing the tensors faults their pages into the subprocess, so its
+                # RSS should grow by about payload_mib, but only until the request is
+                # dropped. That peak can be too brief to catch by polling from here.
+                with open(os.path.join(path, _RSS_FILE_NAME)) as f:
+                    growth = float(f.read()) - baseline
+                assert growth > payload_mib * 0.75, (
+                    f"Expected the subprocess to map the {payload_mib} MiB payload "
+                    f"while writing it, but its RSS only grew by {growth} MiB"
+                )
+
+                # The subprocess drops the request just after it replies.
                 lower_threshold = payload_mib * 0.25
                 deadline = time.monotonic() + 30
-                while time.monotonic() < deadline:
-                    retained = _rss_mib(child_pid) - baseline
-                    mem_hi = max(mem_hi, retained)
-                    if mem_hi > upper_threshold and retained < lower_threshold:
-                        break
+                retained = _rss_mib(child_pid) - baseline
+                while retained >= lower_threshold and time.monotonic() < deadline:
                     time.sleep(0.05)
-
-                assert mem_hi > upper_threshold, (
-                    f"Expected to see a memory spike of {payload_mib} MiB but only saw {mem_hi} MiB"
-                )
+                    retained = _rss_mib(child_pid) - baseline
                 assert retained < lower_threshold, (
                     f"Expected memory to be freed, but still holding onto {retained} MiB"
                 )
-                write_fut.result()  # Assert no throw
         finally:
             checkpoint_process.close()
+
+
+_RSS_FILE_NAME = "subprocess_rss_mib"
+
+
+def _record_rss_mib(args: CallbackArgs) -> None:
+    """Record the current process's RSS next to the checkpoint files it just wrote."""
+    with open(os.path.join(args.path, _RSS_FILE_NAME), "w") as f:
+        f.write(str(_rss_mib(os.getpid())))
 
 
 def _rss_mib(pid: int) -> float:

@@ -14,7 +14,7 @@ software papers:
 Use ``tensorcircuit.cite()`` for BibTeX or APS-formatted references.
 """
 
-__version__ = "1.11.0.dev20261210"
+__version__ = "1.11.0.dev20261211"
 __author__ = "TensorCircuit-NG Authors"
 __creator__ = "refraction-ray"
 

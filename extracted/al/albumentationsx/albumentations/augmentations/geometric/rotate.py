@@ -18,6 +18,7 @@ from pydantic import model_validator
 
 from albumentations.augmentations.crops import functional as fcrops
 from albumentations.augmentations.geometric.transforms import Affine
+from albumentations.augmentations.utils import fit_fill
 from albumentations.core.invocation import SamplingContext
 from albumentations.core.transform_params import SampledParams, TargetSet
 from albumentations.core.transforms_interface import (
@@ -37,7 +38,7 @@ from albumentations.core.type_definitions import (
 )
 
 from . import functional as fgeometric
-from ._border_copies import BorderCopyInstances
+from ._border_copies import BorderCopyInstances, bbox_copy_id_stride, keypoint_copy_id_stride
 from ._functional_vector_fields import transform_vector_field_symmetry
 
 __all__ = ["RandomRotate90", "Rotate", "SafeRotate"]
@@ -440,7 +441,7 @@ class Rotate(BorderCopyInstances, DualTransform):
             dsize=(width, height),
             flags=self.interpolation,
             border_mode=self.border_mode,
-            border_value=self.fill,
+            border_value=fit_fill(self.fill, img.shape[-1], "fill"),
         )
         if self.crop_border:
             img_out = fcrops.crop(img_out, x_min, y_min, x_max, y_max)
@@ -464,7 +465,7 @@ class Rotate(BorderCopyInstances, DualTransform):
             dsize=(width, height),
             flags=self.mask_interpolation,
             border_mode=self.border_mode,
-            border_value=self.fill_mask,
+            border_value=fit_fill(self.fill_mask, mask.shape[-1], "fill_mask"),
         )
         if self.crop_border:
             return fcrops.crop(img_out, x_min, y_min, x_max, y_max)
@@ -486,7 +487,6 @@ class Rotate(BorderCopyInstances, DualTransform):
         y_max: int,
         shape: tuple[int, int],
         bbox_type: Literal["hbb", "obb"],
-        copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         image_shape = shape[:2]
@@ -498,7 +498,7 @@ class Rotate(BorderCopyInstances, DualTransform):
             self.border_mode,
             image_shape,
             bbox_type=bbox_type,
-            copy_id_stride=copy_id_stride,
+            copy_id_stride=bbox_copy_id_stride(),
         )
         if self.crop_border:
             return fcrops.crop_bboxes_by_coords(
@@ -517,7 +517,6 @@ class Rotate(BorderCopyInstances, DualTransform):
         y_min: int,
         y_max: int,
         shape: tuple[int, int],
-        copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         keypoints_out = fgeometric.keypoints_affine(
@@ -526,7 +525,7 @@ class Rotate(BorderCopyInstances, DualTransform):
             shape[:2],
             scale={"x": 1, "y": 1},
             border_mode=self.border_mode,
-            copy_id_stride=copy_id_stride,
+            copy_id_stride=keypoint_copy_id_stride(),
             visible_window=(x_min, y_min, x_max, y_max) if self.crop_border else None,
         )
         if self.crop_border:

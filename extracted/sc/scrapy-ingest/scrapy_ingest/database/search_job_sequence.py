@@ -5,7 +5,9 @@ from .job_sequence import resolve_configured_job_id
 
 
 def resolve_job_key_search(client, settings, spider, job_key=None):
-    job_key = job_key or resolve_configured_job_id(settings, spider) or cached_job_id(spider)
+    job_key = (
+        job_key or resolve_configured_job_id(settings, spider) or cached_job_id(spider)
+    )
     if job_key:
         return cache_job_id(spider, job_key)
     spider_id = client.ensure_spider(settings, spider)

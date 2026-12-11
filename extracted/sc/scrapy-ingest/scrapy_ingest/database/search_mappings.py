@@ -28,8 +28,6 @@ _ROLE_MAPPINGS: dict[str, dict] = {
             "finished_at": _DATE,
             "finish_reason": _KEYWORD,
             "requests_count": _LONG,
-            "success_requests": _LONG,
-            "failed_requests": _LONG,
             "items_count": _LONG,
             "logs_count": _LONG,
             "errors_count": _LONG,

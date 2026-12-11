@@ -1,0 +1,52 @@
+[package]
+name = "soldr-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "soldr daemon runtime: lifecycle, IPC server, v2 broker adoption, embedded zccache service"
+publish = false
+readme = "README.md"
+
+[dependencies]
+soldr-core = { path = "../soldr-core" }
+soldr-cache = { path = "../soldr-cache" }
+soldr-platform = { path = "../soldr-platform" }
+
+prost = { workspace = true }
+
+running-process = { version = "=4.10.21", default-features = false, features = ["client", "client-async"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+kernal-api = { workspace = true, features = ["hash-sha256", "ipc-raw", "rt", "log-tracing", "log-appender", "log-subscriber"] }
+thiserror = { workspace = true }
+rusqlite = { workspace = true }
+# soldr#2899: the daemon hosts zccache's embedded service, which is
+# unconditional API. It never enters zccache's standalone CLI or daemon
+# entry point. `mimalloc-allocator` is enabled so the RSS-ceiling watchdog
+# (`daemon::rss_ceiling`) reads the allocator counters via
+# `zccache::mimalloc_pprof::prof::stats()` (soldr#3053).
+zccache = { workspace = true, features = ["mimalloc-allocator"] }
+
+[features]
+# Opt-in tokio-console support for the daemon and embedded zccache
+# service. Requires a `--cfg tokio_unstable` build to produce useful
+# Tokio task instrumentation. Forwarded from soldr-cli's feature of the
+# same name.
+tokio-console = [
+    "kernal-api/log-console",
+    "zccache/tokio-console",
+]
+
+# Unix-only PID-liveness probe (kill(pid, 0)) and detached spawn
+# (setsid); Windows uses inline OpenProcess declarations.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true

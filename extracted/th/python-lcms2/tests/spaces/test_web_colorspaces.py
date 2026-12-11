@@ -78,16 +78,16 @@ def test_hwb_known_points():
 def test_hwb_write_tier():
     hwb = HWBSpace()
     r4 = hwb.to_icc_profile(version=4)
-    assert r4["method"] == "clut_fallback"
+    assert r4.method == "clut_fallback"
     r5 = hwb.to_icc_profile(version=5)
-    assert r5["method"] == "exact_calc"
+    assert r5.method == "exact_calc"
 
 
 def test_hwb_through_to():
     hwb, srgb = HWBSpace(), SRGBSpace()
     pixel = [0.8, 0.2, 0.4]
-    h = srgb.to("hwb", pixel)
-    back = hwb.to(srgb, h)
+    h = srgb.transform(pixel, "hwb")
+    back = hwb.transform(h, srgb)
     assert np.allclose(pixel, back, atol=1e-6)
 
 
@@ -116,16 +116,16 @@ def test_cmyk_known_points():
 def test_cmyk_write_tier():
     cmyk = CMYKSpace()
     r4 = cmyk.to_icc_profile(version=4)
-    assert r4["method"] == "clut_fallback"
+    assert r4.method == "clut_fallback"
     r5 = cmyk.to_icc_profile(version=5)
-    assert r5["method"] == "exact_calc"
+    assert r5.method == "exact_calc"
 
 
 def test_cmyk_through_to():
     cmyk, srgb = CMYKSpace(), SRGBSpace()
     pixel = [0.8, 0.2, 0.4]
-    c = srgb.to("cmyk", pixel)
-    back = cmyk.to(srgb, c)
+    c = srgb.transform(pixel, "cmyk")
+    back = cmyk.transform(c, srgb)
     assert np.allclose(pixel, back, atol=1e-6)
 
 
@@ -163,9 +163,9 @@ def test_lch_write_tier():
     lch = LChSpace()
     for v in (2, 4):
         r = lch.to_icc_profile(version=v)
-        assert r["method"] == "clut_fallback", (v, r["method"])
+        assert r.method == "clut_fallback", (v, r.method)
     r5 = lch.to_icc_profile(version=5)
-    assert r5["method"] == "exact_calc", r5["method"]
+    assert r5.method == "exact_calc", r5.method
 
 
 def test_lch_exact_calc_roundtrip():
@@ -173,7 +173,7 @@ def test_lch_exact_calc_roundtrip():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "lch.icc")
         r = lch.to_icc_profile(path, version=5)
-        assert r["method"] == "exact_calc"
+        assert r.method == "exact_calc"
         reloaded = ICCSpace(path)
         x = _sample(lch, 200, seed=11)
         expected_xyz = lch.to_xyz(x)
@@ -188,8 +188,8 @@ def test_lch_exact_calc_roundtrip():
 def test_lch_through_to():
     lch, srgb = LChSpace(), SRGBSpace()
     pixel = [0.8, 0.2, 0.4]
-    v = srgb.to("lch", pixel)
-    back = lch.to(srgb, v)
+    v = srgb.transform(pixel, "lch")
+    back = lch.transform(v, srgb)
     assert np.allclose(pixel, back, atol=1e-4)
 
 
@@ -220,9 +220,9 @@ def test_oklch_write_tier():
     oklch = OKLChSpace()
     for v in (2, 4):
         r = oklch.to_icc_profile(version=v)
-        assert r["method"] == "clut_fallback", (v, r["method"])
+        assert r.method == "clut_fallback", (v, r.method)
     r5 = oklch.to_icc_profile(version=5)
-    assert r5["method"] == "exact_calc", r5["method"]
+    assert r5.method == "exact_calc", r5.method
 
 
 def test_oklch_exact_calc_roundtrip():
@@ -230,7 +230,7 @@ def test_oklch_exact_calc_roundtrip():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "oklch.icc")
         r = oklch.to_icc_profile(path, version=5)
-        assert r["method"] == "exact_calc"
+        assert r.method == "exact_calc"
         reloaded = ICCSpace(path)
         x = _sample(oklch, 200, seed=12)
         expected_xyz = oklch.to_xyz(x)
@@ -247,8 +247,8 @@ def test_oklch_exact_calc_roundtrip():
 def test_oklch_through_to():
     oklch, srgb = OKLChSpace(), SRGBSpace()
     pixel = [0.8, 0.2, 0.4]
-    v = srgb.to("oklch", pixel)
-    back = oklch.to(srgb, v)
+    v = srgb.transform(pixel, "oklch")
+    back = oklch.transform(v, srgb)
     assert np.allclose(pixel, back, atol=1e-4)
 
 
@@ -282,18 +282,18 @@ def test_display_p3_wider_gamut_than_srgb():
 def test_display_p3_write_tier():
     p3 = DisplayP3Space()
     r2 = p3.to_icc_profile(version=2)
-    assert r2["method"] == "exact_matrix_trc"
+    assert r2.method == "exact_matrix_trc"
     r4 = p3.to_icc_profile(version=4)
-    assert r4["method"] == "exact_matrix_trc"
+    assert r4.method == "exact_matrix_trc"
     r5 = p3.to_icc_profile(version=5)
-    assert r5["method"] == "exact_mpet"
+    assert r5.method == "exact_mpet"
 
 
-def test_display_p3_through_to():
+def test_display_p3_through_transform():
     p3, srgb = DisplayP3Space(), SRGBSpace()
     pixel = [0.8, 0.2, 0.4]
-    v = srgb.to("display-p3", pixel)
-    back = p3.to(srgb, v)
+    v = srgb.transform(pixel, p3)
+    back = p3.transform(v, srgb)
     assert np.allclose(pixel, back, atol=1e-9)
 
 
@@ -303,3 +303,12 @@ def test_hue_stays_below_360_for_values_just_under_zero():
 
     assert rgb_to_hsv(np.array([1.0, 0.0, -1e-17]))[0] == 0.0
     assert lab_to_lch(np.array([50.0, 10.0, -1e-17]))[2] == 0.0
+
+
+def test_srgb_mirrors_below_zero():
+    from lcms2.spaces._srgb import srgb_decode, srgb_encode
+
+    v = np.array([-1.2, -0.5, -0.02, 0.0, 0.02, 0.5, 1.2])
+    np.testing.assert_allclose(srgb_decode(v), -srgb_decode(-v))
+    np.testing.assert_allclose(srgb_encode(srgb_decode(v)), v)
+    assert float(srgb_decode(np.float64(-0.5))) == -float(srgb_decode(np.float64(0.5)))

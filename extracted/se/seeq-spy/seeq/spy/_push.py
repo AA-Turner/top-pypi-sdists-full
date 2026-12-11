@@ -27,6 +27,9 @@ from seeq.spy.workbooks import _folder
 # This constant is set to be slightly below numArchivedItemsPerCommit in DatasourceQueriesV1.java
 DATASOURCE_CLEANUP_ITEM_COUNT_THRESHOLD = 19_000
 
+# A tree push lock older than this is treated as left behind by an interrupted push
+TREE_PUSH_LOCK_TIMEOUT = timedelta(hours=2)
+
 # Hard limit for items displayed on a worksheet to prevent browser performance issues
 _ABSOLUTE_MAX_DISPLAY_ITEMS = 250
 
@@ -205,6 +208,11 @@ def push(
     archive : bool, default False
         If True, and all metadata describes items from a common asset tree,
         then items in the tree not updated by this push call are archived.
+        While the push runs, it holds a "Tree Push Lock" property on the
+        tree's root asset, and another push with archive=True to the same tree
+        raises an error instead of running. A lock left by an interrupted push
+        expires after two hours, or can be removed with
+        spy.assets.Tree.remove_lock_by_id().
 
     type_mismatches : {'raise', 'drop', 'invalid'}, default 'raise'
         If 'raise' (default), any mismatches between the type of the data and
@@ -316,61 +324,94 @@ def push(
     sync_token = datetime.now(timezone.utc).isoformat()
     push_metadata_status = status.create_inner('Push Metadata')
 
-    if metadata is not None and not metadata.empty:
-        def _metadata_push_first_pass_filter(_row: pd.Series):
-            return _row['Type'] != 'Workbook' and not (_row['Type'] == 'Display' and _common.present(_row, 'Object'))
-
-        push_result_df = _metadata.push(session, metadata, workbook_context, datasource_output, sync_token=sync_token,
-                                        row_filter=_metadata_push_first_pass_filter, status=push_metadata_status,
-                                        cleanse_df_first=True, state_file=metadata_state_file,
-                                        planning_to_archive=archive, cleanse_data_ids=cleanse_data_ids)
-
-    sample_stats = types.SimpleNamespace(earliest_sample_in_ms=None, latest_sample_in_ms=None)
-
-    if data is not None or replace is not None:
-        _push_data(session, status, data, metadata, replace, push_result_df, workbook_context, datasource_output,
-                   sample_stats, type_mismatches)
-
-    if metadata is not None and 'Asset Object' in metadata.columns:
-        for _, _row in metadata.iterrows():
-            asset_object = _row['Asset Object']
-            if not pd.isna(asset_object):
-                asset_object.context.push_df = push_result_df
-
-    # Look for Workbook objects in the 'Object' column of the metadata DataFrame.
-    if metadata is not None and 'Type' in metadata.columns:
-        _handle_workbooks_in_metadata_dataframe(metadata, workbook_context, worksheet)
-
-    _auto_populate_worksheet_if_necessary(session, workbook_context, worksheet, sample_stats,
-                                          replace, push_result_df, status)
-
-    push_workbooks_status = status.create_inner('Push Workbooks')
-    if len(workbook_context.to_push) > 0:
-        push_workbooks_df: Optional[pd.DataFrame] = _push_workbooks(
-            session, push_result_df, workbook_context, datasource, include_workbook_inventory, push_workbooks_status)
-
-        workbook_context.item_map = push_workbooks_df.spy.item_map
-
-    if metadata is not None and not metadata.empty:
-        def _metadata_push_second_pass_filter(_row: pd.Series):
-            return _row['Type'] != 'Workbook' and (_row['Type'] == 'Display' and _common.present(_row, 'Object'))
-
-        push_result_df = _metadata.push(session, push_result_df, workbook_context, datasource_output,
-                                        push_metadata_status, sync_token=sync_token,
-                                        row_filter=_metadata_push_second_pass_filter, cleanse_df_first=False,
-                                        state_file=metadata_state_file, planning_to_archive=archive)
-
-    if archive and 'Previous Data ID' in push_result_df.columns and (
-            push_result_df['Previous Data ID'].notna()
-            & ~push_result_df['Push Result'].astype(str).str.startswith('Success')).any():
-        status.warn('Some renamed items failed to push, so obsolete items were not archived. Push again once '
-                    'they succeed.')
-        archive = False
-
+    lock_root_id = None
     if archive:
-        status.update(f'Archiving obsolete items in Asset Tree <strong>{tree_root}</strong> scoped to '
-                      f'workbook ID <strong>{workbook_context.workbook_id}</strong>.', Status.RUNNING)
-        _archive_tree_items(session, datasource_output, workbook_context.workbook_id, tree_root, sync_token, status)
+        lock_root_id = _acquire_tree_push_lock(session, datasource_output, workbook_context.workbook_id, tree_root,
+                                               sync_token, status,
+                                               _get_previous_root_data_id(metadata, tree_root,
+                                                                          workbook_context.workbook_id))
+    # A tree that doesn't exist yet has nothing obsolete to archive.
+    tree_is_new = lock_root_id is None
+
+    try:
+        root_metadata = _get_root_metadata(metadata, tree_root) if archive and tree_is_new else None
+        if root_metadata is not None:
+            # Lock a new tree's root before writing the rest of the tree
+            _metadata.push(session, root_metadata, workbook_context, datasource_output,
+                           status.create_inner('Push Tree Root', quiet=True), planning_to_archive=True,
+                           cleanse_data_ids=cleanse_data_ids)
+            lock_root_id = _acquire_tree_push_lock(
+                session, datasource_output, workbook_context.workbook_id, tree_root, sync_token, status)
+            if lock_root_id is None:
+                status.warn(f'Could not find the root of Asset Tree <strong>{tree_root}</strong>, so obsolete items '
+                            f'were not archived.')
+
+        if metadata is not None and not metadata.empty:
+            def _metadata_push_first_pass_filter(_row: pd.Series):
+                return _row['Type'] != 'Workbook' and not (_row['Type'] == 'Display' and
+                                                           _common.present(_row, 'Object'))
+
+            push_result_df = _metadata.push(session, metadata, workbook_context, datasource_output,
+                                            sync_token=sync_token,
+                                            row_filter=_metadata_push_first_pass_filter, status=push_metadata_status,
+                                            cleanse_df_first=True, state_file=metadata_state_file,
+                                            planning_to_archive=archive, cleanse_data_ids=cleanse_data_ids)
+
+        sample_stats = types.SimpleNamespace(earliest_sample_in_ms=None, latest_sample_in_ms=None)
+
+        if data is not None or replace is not None:
+            _push_data(session, status, data, metadata, replace, push_result_df, workbook_context, datasource_output,
+                       sample_stats, type_mismatches)
+
+        if metadata is not None and 'Asset Object' in metadata.columns:
+            for _, _row in metadata.iterrows():
+                asset_object = _row['Asset Object']
+                if not pd.isna(asset_object):
+                    asset_object.context.push_df = push_result_df
+
+        # Look for Workbook objects in the 'Object' column of the metadata DataFrame.
+        if metadata is not None and 'Type' in metadata.columns:
+            _handle_workbooks_in_metadata_dataframe(metadata, workbook_context, worksheet)
+
+        _auto_populate_worksheet_if_necessary(session, workbook_context, worksheet, sample_stats,
+                                              replace, push_result_df, status)
+
+        push_workbooks_status = status.create_inner('Push Workbooks')
+        if len(workbook_context.to_push) > 0:
+            push_workbooks_df: Optional[pd.DataFrame] = _push_workbooks(
+                session, push_result_df, workbook_context, datasource, include_workbook_inventory,
+                push_workbooks_status)
+
+            workbook_context.item_map = push_workbooks_df.spy.item_map
+
+        if metadata is not None and not metadata.empty:
+            def _metadata_push_second_pass_filter(_row: pd.Series):
+                return _row['Type'] != 'Workbook' and (_row['Type'] == 'Display' and _common.present(_row, 'Object'))
+
+            push_result_df = _metadata.push(session, push_result_df, workbook_context, datasource_output,
+                                            push_metadata_status, sync_token=sync_token,
+                                            row_filter=_metadata_push_second_pass_filter, cleanse_df_first=False,
+                                            state_file=metadata_state_file, planning_to_archive=archive)
+
+        if archive and 'Previous Data ID' in push_result_df.columns and (
+                push_result_df['Previous Data ID'].notna()
+                & ~push_result_df['Push Result'].astype(str).str.startswith('Success')).any():
+            status.warn('Some renamed items failed to push, so obsolete items were not archived. Push again once '
+                        'they succeed.')
+            archive = False
+
+        if archive and not tree_is_new:
+            if _get_tree_push_lock(ItemsApi(session.client), lock_root_id) == sync_token:
+                status.update(f'Archiving obsolete items in Asset Tree <strong>{tree_root}</strong> scoped to '
+                              f'workbook ID <strong>{workbook_context.workbook_id}</strong>.', Status.RUNNING)
+                _archive_tree_items(session, datasource_output, workbook_context.workbook_id, tree_root,
+                                    sync_token, status)
+            else:
+                status.warn(f'Another push to Asset Tree <strong>{tree_root}</strong> started while this one was '
+                            f'running, so obsolete items were not archived. Push again to archive them.')
+    finally:
+        if lock_root_id is not None:
+            _release_tree_push_lock(session, lock_root_id, sync_token, tree_root, status)
 
     if workbook_context.workbook_object is not None and workbook_context.worksheet_object is None:
         workbook_context.worksheet_object = _determine_primary_worksheet(session, status, workbook_context.workbook_id)
@@ -1173,6 +1214,104 @@ def get_common_root(data) -> Optional[str]:
     return _common.get_shared_path_root(full_path_series)
 
 
+def _get_previous_root_data_id(metadata: pd.DataFrame, tree_root: str, workbook_id: Optional[str]) -> Optional[str]:
+    if 'Previous Data ID' not in metadata.columns:
+        return None
+    for _, row in metadata[metadata['Previous Data ID'].notna()].iterrows():
+        if _common.get(row, 'Name') == tree_root and not _metadata.determine_path(row):
+            return _metadata.get_scoped_data_id({'Data ID': row['Previous Data ID'], 'Type': 'Asset'}, workbook_id)
+    return None
+
+
+def _get_root_metadata(metadata: pd.DataFrame, tree_root: str) -> Optional[pd.DataFrame]:
+    for index, row in metadata.iterrows():
+        if (_common.get(row, 'Type') != 'Workbook' and _common.get(row, 'Name') == tree_root
+                and not _metadata.determine_path(row)):
+            return metadata.loc[[index]] if 'Asset' in str(_common.get(row, 'Type')) else None
+    return pd.DataFrame([{'Name': tree_root, 'Type': 'Asset'}])
+
+
+def _find_tree_root_id(session: Session, datasource_output, workbook_id: Optional[str], tree_root: str,
+                       status: Status, previous_root_data_id: Optional[str] = None) -> Optional[str]:
+    root_data_ids = [_metadata.get_scoped_data_id({'Type': 'Asset', 'Name': tree_root}, workbook_id)]
+    # A renamed root keeps its old Data ID until the push renames it
+    if previous_root_data_id:
+        root_data_ids.append(previous_root_data_id)
+    for root_data_id in root_data_ids:
+        root_search = spy.search(pd.Series({'Datasource Class': datasource_output.datasource_class,
+                                            'Datasource ID': datasource_output.datasource_id,
+                                            'Data ID': root_data_id}),
+                                 workbook=workbook_id,
+                                 include_archived=True,
+                                 status=status.create_inner('Find Tree Root', quiet=True),
+                                 session=session)
+        if len(root_search) == 1:
+            return root_search.loc[0, 'ID']
+    return None
+
+
+def _tree_push_lock_started(lock_value: Optional[str], now: datetime) -> Optional[datetime]:
+    try:
+        started = datetime.fromisoformat(lock_value)
+    except (TypeError, ValueError):
+        return None
+    if started.tzinfo is None or now - started > TREE_PUSH_LOCK_TIMEOUT:
+        return None
+    return started
+
+
+def _get_tree_push_lock(items_api: ItemsApi, root_id: str) -> Optional[str]:
+    item = items_api.get_item_and_all_properties(id=root_id)
+    return next((p.value for p in item.properties if p.name == _metadata.TREE_PUSH_LOCK_PROPERTY), None)
+
+
+def _check_tree_push_lock(session: Session, datasource_output, workbook_id: Optional[str], tree_root: str,
+                          status: Status, previous_root_data_id: Optional[str] = None) -> Optional[str]:
+    root_id = _find_tree_root_id(session, datasource_output, workbook_id, tree_root, status, previous_root_data_id)
+    if root_id is None:
+        return None
+
+    items_api = ItemsApi(session.client)
+    started = _tree_push_lock_started(_get_tree_push_lock(items_api, root_id), datetime.now(timezone.utc))
+    if started is not None:
+        raise SPyRuntimeError(
+            f'Asset Tree "{tree_root}" is already being pushed. Try again once that push finishes. If it was '
+            f'interrupted, run tree.remove_lock() or spy.assets.Tree.remove_lock_by_id("{root_id}") or wait until '
+            f'{(started + TREE_PUSH_LOCK_TIMEOUT).isoformat()}.')
+    return root_id
+
+
+def _acquire_tree_push_lock(session: Session, datasource_output, workbook_id: Optional[str], tree_root: str,
+                            sync_token: str, status: Status,
+                            previous_root_data_id: Optional[str] = None) -> Optional[str]:
+    root_id = _check_tree_push_lock(session, datasource_output, workbook_id, tree_root, status,
+                                    previous_root_data_id)
+    if root_id is None:
+        return None
+
+    ItemsApi(session.client).set_property(id=root_id, property_name=_metadata.TREE_PUSH_LOCK_PROPERTY,
+                                          body=PropertyInputV1(value=sync_token))
+    return root_id
+
+
+def _remove_tree_push_lock(session: Session, root_id: str) -> bool:
+    items_api = ItemsApi(session.client)
+    if _get_tree_push_lock(items_api, root_id) is None:
+        return False
+    items_api.delete_property(id=root_id, property_name=_metadata.TREE_PUSH_LOCK_PROPERTY)
+    return True
+
+
+def _release_tree_push_lock(session: Session, root_id: str, sync_token: str, tree_root: str, status: Status):
+    items_api = ItemsApi(session.client)
+    try:
+        if _get_tree_push_lock(items_api, root_id) == sync_token:
+            items_api.delete_property(id=root_id, property_name=_metadata.TREE_PUSH_LOCK_PROPERTY)
+    except ApiException as e:
+        status.warn(f'Could not release the push lock on Asset Tree "{tree_root}". Other pushes to it will fail '
+                    f'until the lock expires. Error: {_common.get_api_exception_message(e)}')
+
+
 def _archive_tree_items(session: Session, datasource_output, workbook_id, tree_root, sync_token, status: Status):
     items_api = ItemsApi(session.client)
     datasources_api = DatasourcesApi(session.client)
@@ -1256,13 +1395,9 @@ def _archive_tree_items(session: Session, datasource_output, workbook_id, tree_r
                 if child.has_children:
                     yield from children_to_archive(child.id)
 
-        root_data_id = _metadata.get_scoped_data_id({'Type': 'Asset', 'Name': tree_root}, workbook_id)
-        root_search = spy.search(pd.Series({'Datasource Class': datasource_output.datasource_class,
-                                            'Datasource ID': datasource_output.datasource_id,
-                                            'Data ID': root_data_id}),
-                                 workbook=workbook_id,
-                                 status=status.create_inner('Find Tree Root'))
-        if len(root_search) != 1:
+        root_id = _find_tree_root_id(session, datasource_output, workbook_id, tree_root, status)
+        if root_id is None:
+            root_data_id = _metadata.get_scoped_data_id({'Type': 'Asset', 'Name': tree_root}, workbook_id)
             error = (f'While trying to archive obsolete items in tree, search could not find the tree root '
                      f'"{tree_root}" (Datasource Class "{datasource_output.datasource_class}", '
                      f'Datasource ID "{datasource_output.datasource_id}", Data ID "{root_data_id}") '
@@ -1272,7 +1407,6 @@ def _archive_tree_items(session: Session, datasource_output, workbook_id, tree_r
             else:
                 status.warn(error)
                 return
-        root_id = root_search.loc[0, 'ID']
 
         for item_id in children_to_archive(root_id):
             try:

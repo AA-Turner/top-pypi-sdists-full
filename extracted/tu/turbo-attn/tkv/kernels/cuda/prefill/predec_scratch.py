@@ -235,14 +235,16 @@ def acquire_predec_scratch(
     window: int | None,
     pieceable: bool,
     groupable: bool = False,
+    extra_bytes: int = 0,
 ) -> PredecPlan:
     "Choose a scratch arena plan for a pre-decoded launch."
     batch = max(1, int(batch))
     per = int(bytes_per_key)
     keys = max(1, int(keys))
+    extra = (max(0, int(extra_bytes)) + 15) & ~15
     # A sequence's whole walk takes whole tiles (the NI8_VT V slabs).
     tile_keys = predec_tile_keys(keys)
-    full = batch * tile_keys * per
+    full = batch * tile_keys * per + extra
     w = predec_window_keys() if window is None else int(window)
     if not pieceable:
         w = 0
@@ -252,7 +254,9 @@ def acquire_predec_scratch(
         # Nothing to protect: the arena grows to hold the batch at once.
         slab = tile_keys if w <= 0 or keys <= w else w
         return PredecPlan(
-            0 if slab == tile_keys else w, get_predec_scratch(batch * slab * per, device), batch
+            0 if slab == tile_keys else w,
+            get_predec_scratch(batch * slab * per + extra, device),
+            batch,
         )
     cap = arena.buf.numel()
     if w <= 0:
@@ -284,4 +288,9 @@ def acquire_predec_scratch(
     if group <= 0:
         # A sequence's unpieced walk is wider than the reservation.
         return PredecPlan(0, get_predec_scratch(full, device), batch)
-    return PredecPlan(0 if slab == tile_keys else w, arena.buf[: group * slab * per], group)
+    end = group * slab * per
+    return PredecPlan(
+        0 if slab == tile_keys else w,
+        arena.buf[: end + (extra if end + extra <= cap else 0)],
+        group,
+    )

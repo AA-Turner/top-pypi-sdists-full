@@ -12,13 +12,25 @@
         . C:\Users\gitlab_runner\Documents\WindowsPowerShell\profile.ps1
       }
 
+.win:setup-pixi:
+  tags:
+    - desy
+    - windows
+  variables:
+    PIXI_HOME: "$CI_PROJECT_DIR/.pixi_install"
+    PIXI_NO_PATH_UPDATE: "true"
+  before_script:
+    - iwr -useb https://pixi.sh/install.ps1 | iex
+    - $env:PATH = "$env:PIXI_HOME\bin;$env:PATH"
+    - pixi global install --expose git=git git
+
 .matrix-wheel-win:
   tags:
     - windows
     - desy
   parallel:
     matrix:
-        - PYTHON_VERSION: ["3.10", "3.11", '3.12', '3.13', '3.14', '3.15']
+        - PYTHON_VERSION: ["3.11", '3.12', '3.13', '3.14', '3.15']
           ARCH: ["Win32", "x64"]
 
 win:build-wheel:
@@ -140,16 +152,8 @@ win:test-wheel:x64:3.14:
           - PYTHON_VERSION: "3.14"
             ARCH: "x64"
 
-windows:test-pixi:
-  extends: .test-pixi
-  tags:
-    - windows
-    - desy
-  before_script:
-    - iwr -useb https://pixi.sh/install.ps1 | iex
-    - $env:PATH = "C:\windows\system32\config\systemprofile\.pixi\bin;" + $env:PATH
-    - pixi global install --expose git=git git
-  after_script:
-    - $env:PATH = "C:\windows\system32\config\systemprofile\.pixi\bin;" + $env:PATH
-    - pixi global uninstall git
-    - pixi run clean-all
+win:test-pixi:
+  extends: [.win:setup-pixi, .test-pixi]
+
+win:pixi-build:
+  extends: [.win:setup-pixi, .pixi-build]

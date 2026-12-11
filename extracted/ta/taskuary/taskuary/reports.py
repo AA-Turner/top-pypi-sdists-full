@@ -10,7 +10,7 @@ taking it out of PLANNED - PRs welcome.
 import contextlib, contextvars, functools, hashlib, io, json, os, re, sqlite3, threading, time
 from datetime import datetime, timedelta
 from loguru import logger
-from . import aiusage, apireads, apiwrites, spawn
+from . import agentmarket, aiusage, apireads, apiwrites, spawn
 from .timewords import ago_m, plural, span
 from . import shipped
 
@@ -75,16 +75,25 @@ def rows_out(rows, limit, unit='rows', mine=True, how='set "max rows" on this so
     # one row is "1 row", one sign-in "1 sign-in": the unit's first word loses its plural s ("1 rows" was every one-row report)
     w, _, rest = unit.partition(' ')
     one = (w[:-1] if len(rows) == 1 and w.endswith('s') and not w.endswith(('ss', 'ings', 'ies')) else w) + (f' {rest}' if rest else '')
-    head = f'{len(rows)} {one}' + (f' ({why})' if more else '')
-    return head, '\n'.join(json.dumps(r, default=str) for r in rows)[:WIDE_CHARS if _WIDE.get() else BODY_CHARS]
+    body, cut = _cut('\n'.join(json.dumps(r, default=str) for r in rows))
+    return f'{len(rows)} {one}' + (f' ({why})' if more else '') + (f' ({cut})' if cut else ''), body
+
+
+def _cut(text: str, room: int = 0) -> tuple:
+    """(the whole lines of `text` that fit the report's cap, less `room`, and what says the cut - '' when it is all there). Cut mid-line
+    and unsaid, a report read as all of it and its last row as no JSON."""
+    cap = (WIDE_CHARS if _WIDE.get() else BODY_CHARS) - room
+    if len(text) <= cap: return text, ''
+    kept = text[:nl] if (nl := text.rfind('\n', 0, cap)) > cap // 2 else text[:cap]
+    return kept, f'cut at {len(kept):,} of {len(text):,} characters - narrow the query to see the rest'
 
 
 def json_body(data) -> str:
     """A JSON answer as a body. A list is one item per line, as rows_out writes rows: a dashboard reads each line as a row and a cut
     loses only the tail. Pretty-printed and cut at the report's cap, a 500-item answer lost every row (a cut list is no JSON, and
     no line of an indented one is a whole item) while its headline still said 500."""
-    if isinstance(data, list): return '\n'.join(json.dumps(r, default=str) for r in data)[:WIDE_CHARS if _WIDE.get() else BODY_CHARS]
-    return json.dumps(data, indent=1, default=str)[:BODY_CHARS]
+    body, cut = _cut('\n'.join(json.dumps(r, default=str) for r in data) if isinstance(data, list) else json.dumps(data, indent=1, default=str), 200)
+    return body + (f'\n…[{cut}]' if cut else '')
 
 
 def ro_sqlite(path: str):
@@ -153,7 +162,7 @@ CONNECTION_KEYS = frozenset({'base_url', 'site', 'account', 'gateway', 'server',
 # ...save where one of those names is the executor's WHAT: a page reader's `url` is the page it reads (its key goes to its own provider,
 # never there) - stripped, run_system {"type": "reader", "url": ...} answered "no url to read" every time
 # ...and a QuickBooks bill's `account` is the expense account it posts to: stripped, every agent's bill answered "no expense account given"
-ASKED = {'reader': {'url'}, 'firecrawl': {'url'}, 'scrapingbee': {'url'}, 'quickbooks_bill': {'account'}, 'quickbooks_expense': {'account'}}
+ASKED = {'aws': {'region'}, 'reader': {'url'}, 'firecrawl': {'url'}, 'scrapingbee': {'url'}, 'quickbooks_bill': {'account'}, 'quickbooks_expense': {'account'}}
 # ...and the other way: where a name that is a WHAT elsewhere (a Redis or Robinhood call's `args`) is the card's own place - an MCP stdio
 # server's `args` are its command line; the tool's own arguments are `tool_args`
 PLACED = {'mcp': {'args'}, 'reader': {'reader_backend'}}
@@ -163,6 +172,25 @@ def query_only(body: dict) -> dict:
     t = str((body or {}).get('type') or '')
     keep, drop = ASKED.get(t, set()), PLACED.get(t, set())
     return {k: v for k, v in (body or {}).items() if (k not in CONNECTION_KEYS or k in keep) and k not in drop and k not in ('_write', '_hand')}
+
+
+def as_taken(cfg: dict, must: bool = False) -> dict:
+    """A CALL AS ITS EXECUTOR TAKES IT, made so once, where it comes in - before it is judged, proposed or run (tools/run, a card's raise):
+    its code under the one field its executor runs (databases.with_statement; `must`: a card with none is no card), and each field its
+    type takes as an object or a list (docsync.tool_fields, the catalogue its manual is written from) given as one. Sent as that object's
+    JSON text it is read as the object; text that is no such JSON is refused by its field's name: ValueError. (The
+    replay, 2026-12-09: `params` sent as JSON text reached the executor and came back as a Python function's name, three times a turn.)"""
+    from .databases import RUNS, with_statement
+    from .docsync import tool_fields
+    cfg = with_statement(cfg, must) if (t := (cfg or {}).get('type')) in RUNS else dict(cfg or {})
+    for k, kind, _ in tool_fields(t)[1] if t in REGISTRY else ():
+        if kind not in ('object', 'list') or not isinstance(v := cfg.get(k), str) or not v.strip(): continue
+        try: got = json.loads(v)
+        except ValueError: got = None
+        if not isinstance(got, dict if kind == 'object' else list):
+            raise ValueError(f"`{k}` is {'an object' if kind == 'object' else 'a list'}, and was given as text that is not one")
+        cfg[k] = got
+    return cfg
 
 
 def run_sqlite(cfg):
@@ -175,8 +203,9 @@ def run_sqlite(cfg):
 
 
 def run_mssql(cfg):
-    """{"query": "SELECT TOP 5 name FROM sys.tables", "max_rows": 200} - one read-only T-SQL query on the server and database the card
-    names, signed in as the card says; its rows come back. The connection ("server", "database", "auth", "username", "password",
+    """{"query": "SELECT TOP 5 name FROM sys.tables", "max_rows": 200} - one T-SQL batch on the server and database the card names, run by
+    Taskuary signed in as the card says (Windows sign-in: as the owner); its rows come back. A read runs at once; a batch that changes anything
+    (an INSERT, a CREATE, a BACKUP) is a card that runs at his press. The connection ("server", "database", "auth", "username", "password",
     "driver") is the card's, set on the Connections tab - see mssql.py."""
     from .mssql import run_report
     return run_report(cfg)
@@ -615,7 +644,7 @@ def run_python_script(cfg):
 
 
 def run_mcp(cfg):
-    """{"cmd", "args", "tool", "tool_args"} - call any MCP server's tool. See mcp.py."""
+    """{"tool": "<name>", "tool_args": {...}} - call a tool of the card's MCP server; with no "tool", its tools are listed."""
     from .mcp import run_report
     return run_report(cfg)
 
@@ -629,7 +658,7 @@ def run_database(cfg):
 
 
 def run_aws(cfg):
-    """{"service", "operation", "params", "path"} - any boto3 call with the AWS card's keys."""
+    """{"service": "ec2", "operation": "describe_instances", "params": {}, "path", "region"} - any boto3 call with the AWS card's keys, in `region` (us-east-1) else the card's first."""
     from .aws import run_aws as _run
     return _run(cfg)
 
@@ -647,7 +676,7 @@ def run_cwlogs(cfg):
 
 
 def run_azure(cfg):
-    """{"path", "api_version"} - GET any Azure Resource Manager object. See azure.py."""
+    """{"path": "/subscriptions/<id>/...", "api_version", "method": "GET", "body": {}} - any Azure Resource Manager call: a GET reads; PUT, PATCH, POST or DELETE changes it, on the owner's press."""
     from .azure import run_azure as _run
     return _run(cfg)
 
@@ -890,9 +919,8 @@ def run_local_file(cfg):
         return rows_out(rows, lim, unit=f'records from {p.name}', mine=mine)
     if suffix == '.json':
         data = _json.loads(text or 'null')
-        if cfg.get('path_expr'):
-            for k in str(cfg['path_expr']).split('.'):
-                if k: data = data[int(k)] if isinstance(data, list) else (data or {}).get(k)
+        from .aws import dot_path
+        data = dot_path(data, str(cfg.get('path_expr') or ''))
         if isinstance(data, list): return rows_out(data, lim, unit=f'records from {p.name}', mine=mine)
         return f'{p.name}', _json.dumps(data, indent=1, default=str)[:BODY_CHARS]
     lines = text.splitlines()
@@ -993,12 +1021,8 @@ REGISTRY = {'sqlite': run_sqlite, 'mssql': run_mssql, 'database': run_database,
             **{apiwrites.rtype(t): _lazy('apiwrites', 'runner')(t) for t in apiwrites.types()},
             'dynamodb': _lazy('aws', 'run_dynamodb'),
             'obsidian_read': _lazy('obsidian', 'run'),        # an Obsidian vault: a folder of notes on this computer, read where it lies
-            # treg over its hosted MCP: search the catalogue (free), then call one endpoint.
-            # The call is a write whatever the endpoint does - it spends money, and the same
-            # door reaches endpoints that publish and order.
-            'treg_tools': _lazy('treg', 'run_treg_tools'),
-            'treg_search': _lazy('treg', 'run_treg_search'),
-            'treg_call': _lazy('treg', 'run_treg_call'),
+            # an Agent tools card (treg, Monid): its catalogue searched and inspected (reads), one endpoint called (a write: his card) - agentmarket.py
+            **{f'{p}_{v}': getattr(agentmarket, v)(p) for p in agentmarket.PROVIDERS for v in ('search', 'inspect', 'call')},
             # LinkedIn: read who you are, and the one WRITE. Registered like QuickBooks' bill -
             # it exists so it can be PROPOSED on a card narrowed to read; at the default FULL scope it runs.
             'bluesky_me': _lazy('social', 'run_bluesky_me'),
@@ -1014,6 +1038,7 @@ REGISTRY = {'sqlite': run_sqlite, 'mssql': run_mssql, 'database': run_database,
             'github_issue': _lazy('github', 'run_github_issue'),     # a new issue, on the owner's press (github.run_github_issue)
             'github_issues': _lazy('github', 'run_github_issues'), 'github_close': _lazy('github', 'run_github_close'),
             'github_repos': _lazy('github', 'run_github_repos'),     # ...the repositories its token reaches
+            'github_branches': _lazy('github', 'run_github_branches'),     # ...and the branches on one
             # Robinhood over its hosted MCP: the manifest, the reads, and the one write.
             # The write is registered like QuickBooks' bill - PROPOSED on a card narrowed to read, run at FULL.
             'robinhood_tools': _lazy('robinhood', 'run_robinhood_tools'),
@@ -1042,9 +1067,10 @@ REGISTRY = {'sqlite': run_sqlite, 'mssql': run_mssql, 'database': run_database,
             'amazon_invoice_pdf': _lazy('amazon_sp', 'run_amazon_invoice_pdf'),
             # Stripe (stripe.py): payments, payouts, disputes, subscriptions. READ-ONLY - GETs to api.stripe.com and nothing else
             **{t: _lazy('stripe', f'run_{t}') for t in STRIPE_TYPES},
-            # A stateful report: the scheduler opens a batch, the page confirms amounts, and
-            # Review sends. The special run path below owns the state transitions.
-            'zoho_monthly_invoices': lambda cfg: ('monthly invoice workflow', 'A monthly batch will be opened; no invoice is created or sent by Preview.'),
+            # A stateful report: the scheduler opens a batch, the page confirms amounts, and Review sends. An agent's call and a card's
+            # press open that same batch (invoice_workflow.open_batch) and answer what is in it - never a sentence about a preview
+            'zoho_monthly_invoices': _lazy('invoice_workflow', 'run'),
+            'zoho_invoices': _lazy('zoho', 'run_invoices'), 'zoho_customers': _lazy('zoho', 'run_customers'),     # ...and what its sign-in reads
             # the bank and card feed (teller.py): where a transaction comes from before it becomes a bill
             'teller_accounts': _lazy('teller', 'run_teller_accounts'), 'teller_transactions': _lazy('teller', 'run_teller_transactions'),
             'teller_balances': _lazy('teller', 'run_teller_balances'),
@@ -1139,7 +1165,7 @@ def executor_for(type_name):
 # card's keys, the blob/logs and Entra types on the azure card's app.
 CARD_OF = {'s3_object': 'aws', 'cloudwatch_logs': 'aws', **{t: 'azure' for t in ('entra_users', 'entra_groups', 'entra_signins', 'entra_licenses')},
            'calendar': 'outlook', 'onedrive_save': 'outlook', **{t: 'smb_file' for t in ('smb_read', 'smb_write', 'smb_move')},
-           'zoho_monthly_invoices': 'zoho_invoice',
+           **{t: 'zoho_invoice' for t in ('zoho_monthly_invoices', 'zoho_invoices', 'zoho_customers')},
            **{t: 'amazon_sp' for t in ('amazon_report', 'amazon_sales_traffic', 'amazon_orders', 'amazon_inventory', 'amazon_settlement', 'amazon_marketplaces', 'amazon_business_transactions', 'amazon_invoice_pdf')},
            'fx_rates': 'frankfurter', 'edgar_filings': 'sec_edgar', 'edgar_facts': 'sec_edgar', 'td_quotes': 'twelvedata', 'td_indicator': 'twelvedata',
            'av_quotes': 'alphavantage', 'markets_screen': 'screen', 'kb_search': 'knowledge', 'kb_reindex': 'knowledge',
@@ -1347,8 +1373,9 @@ def mastodon_connection(store, connector_id=None) -> dict:
     return _card(store, 'mastodon', 'token', connector_id)
 
 
-def treg_connection(store, connector_id=None) -> dict:
-    return _card(store, 'treg', 'token', connector_id)
+def market_connection(store, connector_id=None, card='treg') -> dict:
+    "An Agent tools card's key as `token`, with the store its price on record is written to (agentmarket._note)."
+    return {**_card(store, card, 'token', connector_id), 'store': store}
 
 
 def engine_connection(engine):
@@ -1389,9 +1416,14 @@ def alpaca_connection(store, connector_id=None) -> dict:
     return _card(store, 'alpaca', 'secret_key', connector_id)
 
 
-CONNECTION_OF = {'mssql': mssql_connection, 'winrm': winrm_connection, 'database': database_connection, 'mcp': mcp_connection,
+def _zoho_connection(store, connector_id=None) -> dict:
+    from .zoho import connection
+    return connection(store, connector_id)
+
+
+CONNECTION_OF = {**{t: _zoho_connection for t in ('zoho_monthly_invoices', 'zoho_invoices', 'zoho_customers')}, 'mssql': mssql_connection, 'winrm': winrm_connection, 'database': database_connection, 'mcp': mcp_connection,
                  'exa': _apikey_card('exa'), 'tavily': _apikey_card('tavily'),
-                 'firecrawl': _apikey_card('firecrawl'), 'reader': _apikey_card('reader'),
+                 'firecrawl': _apikey_card('firecrawl'), 'reader': lambda store, connector_id=None: {**_card(store, 'reader', 'api_key', connector_id), 'store': store},
                  'brave_search': _apikey_card('brave_search'), 'serpapi': _apikey_card('serpapi'),
                  'serper': _apikey_card('serper'), 'scrapingbee': _apikey_card('scrapingbee'),
                  'apify': _apikey_card('apify'),
@@ -1412,13 +1444,14 @@ CONNECTION_OF = {'mssql': mssql_connection, 'winrm': winrm_connection, 'database
                  'robinhood_order': robinhood_connection,
                  'linkedin_me': linkedin_connection, 'linkedin_post': linkedin_connection,
                  'github_issue': github_connection, 'github_issues': github_connection, 'github_close': github_connection,
-                 'github_repos': github_connection,
+                 'github_repos': github_connection, 'github_branches': github_connection,
                  'bluesky_me': bluesky_connection, 'bluesky_timeline': bluesky_connection,
                  'bluesky_post': bluesky_connection,
                  'mastodon_me': mastodon_connection, 'mastodon_timeline': mastodon_connection,
                  'mastodon_post': mastodon_connection,
                  'reddit_post': _inbox_card('reddit'), 'x_post': _inbox_card('x'),
-                 'treg_tools': treg_connection, 'treg_search': treg_connection, 'treg_call': treg_connection,
+                 **{f'{p}_{v}': (lambda p: lambda store, connector_id=None: market_connection(store, connector_id, p))(p)
+                    for p in agentmarket.PROVIDERS for v in ('search', 'inspect', 'call')},
                  **{e: engine_connection(e) for e in
                     ('postgresql', 'mysql', 'clickhouse', 'snowflake', 'bigquery', 'cockroachdb', 'oracle', 'duckdb', 'mongodb', 'redis', 'neo4j')},
                  'aws': aws_connection, 's3_object': aws_connection, 'cloudwatch_logs': aws_connection,
@@ -2547,9 +2580,12 @@ class Said(ValueError):
     it again"; the agent made its query right and it ran). Whose fault a system's no is, no door can know: it is told what the system said,
     with the way on."""
     def __init__(self, t: str, e: Exception):
-        from .agenttools import refusal
+        from .agenttools import call_of, refusal
+        from .docsync import system_call
+        # ...with the call its manual shows (the replay, 2026-12-09: refused three times in one turn on the words "call it again made right" alone)
         super().__init__(refusal(f"{t} did not run it. It said: {' '.join(str(e).split()) or type(e).__name__}",
-                                 'where its words name what is wrong with the call, call it again made right - else go on without it and tell the owner what it said'))
+                                 "where its words name what is wrong with the call, call it again made right - its manual's "
+                                 f"{call_of('run_system', system_call(t))} - else go on without it and tell the owner what it said"))
 def ran(t: str, cfg: dict):
     "Executor `t` run on `cfg`: what it gave - and what it raised that is no refusal of Taskuary's own, as what the system said (Said)."
     try: return REGISTRY[t](cfg)
@@ -2881,7 +2917,7 @@ def deliver_report(store, src: dict, cfg: dict, subject: str, body: str) -> dict
     if gate == 'review':
         store.add_review({'MessageId': mid, 'Kind': 'outbound', 'Status': 'pending', 'DraftText': body,
                           'Reason': f'{cfg.get("title") or "report"} → {who}. Approve to send it.',
-                          '_task_title': f'Report · {cfg.get("title") or "report"} → {who}'[:140], '_task_kind': 'task',
+                          '_task_title': f'Report · {cfg.get("title") or "report"} → {who}',
                           'Deliver': json.dumps({'channel': d.get('channel') or 'email', 'to': to, 'subject': subj})})
         store.add_route(mid, None, 'draft', None,
                         f'outbound report waiting for you - approve on the task and it goes to {who}', [], 'report')

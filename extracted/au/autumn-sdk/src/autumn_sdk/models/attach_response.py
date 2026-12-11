@@ -553,12 +553,13 @@ AttachProrationBehavior = Literal[
 r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
 
-AttachRedirectMode = Literal[
+AttachAttachRedirectMode = Literal[
     "always",
     "if_required",
     "never",
+    "elements",
 ]
-r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
 
 class AttachAttachDiscountTypedDict(TypedDict):
@@ -1334,8 +1335,8 @@ class AttachParamsTypedDict(TypedDict):
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
     proration_behavior: NotRequired[AttachProrationBehavior]
     r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
-    redirect_mode: NotRequired[AttachRedirectMode]
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: NotRequired[AttachAttachRedirectMode]
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
     subscription_id: NotRequired[str]
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""
     discounts: NotRequired[List[AttachAttachDiscountTypedDict]]
@@ -1426,8 +1427,8 @@ class AttachParams(BaseModel):
     proration_behavior: Optional[AttachProrationBehavior] = None
     r"""How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle."""
 
-    redirect_mode: Optional[AttachRedirectMode] = "if_required"
-    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
+    redirect_mode: Optional[AttachAttachRedirectMode] = "if_required"
+    r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url."""
 
     subscription_id: Optional[str] = None
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""
@@ -1671,6 +1672,12 @@ class AttachResponseTypedDict(TypedDict):
     r"""The ID of the entity, if the plan was attached to an entity."""
     invoice: NotRequired[AttachInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    client_secret: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+    stripe_account_id: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    stripe_publishable_key: NotRequired[Nullable[str]]
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
     required_action: NotRequired[AttachRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
@@ -1690,13 +1697,38 @@ class AttachResponse(BaseModel):
     invoice: Optional[AttachInvoice] = None
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
+    client_secret: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
+
+    stripe_account_id: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+
+    stripe_publishable_key: OptionalNullable[str] = UNSET
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+
     required_action: Optional[AttachRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["entity_id", "invoice", "required_action"])
-        nullable_fields = set(["payment_url"])
+        optional_fields = set(
+            [
+                "entity_id",
+                "invoice",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+                "required_action",
+            ]
+        )
+        nullable_fields = set(
+            [
+                "payment_url",
+                "client_secret",
+                "stripe_account_id",
+                "stripe_publishable_key",
+            ]
+        )
         serialized = handler(self)
         m = {}
 

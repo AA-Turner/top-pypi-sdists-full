@@ -17,7 +17,7 @@ from sqlbuild._native import (
 )
 from sqlbuild.adapter.contract.classes.base_adapter import BaseAdapter
 from sqlbuild.adapter.contract.classes.statement_recorder import StatementRecorder
-from sqlbuild.compiler.python_nodes.types import PythonNodeKind, PythonNodeStatus, SkipMode
+from sqlbuild.compiler.python_nodes.types import PythonNodeKind, SkipMode
 from sqlbuild.errors.contracts.exceptions import ExecutorInputError
 from sqlbuild.executor.load.models import LoadExecutionResult
 from sqlbuild.executor.node_results.main._direct_store import build_direct_node_result_store
@@ -28,7 +28,10 @@ from sqlbuild.executor.python_nodes._helpers.fingerprinting import (
 )
 from sqlbuild.executor.python_nodes._helpers.node_warehouse import node_runtime
 from sqlbuild.executor.python_nodes._helpers.relation_guard import build_python_node_relation_guard
-from sqlbuild.executor.python_nodes._helpers.results import normalize_python_check_return
+from sqlbuild.executor.python_nodes._helpers.results import (
+    loader_python_result,
+    normalize_python_check_return,
+)
 from sqlbuild.executor.python_nodes.models import (
     CheckContext,
     PythonCheckCallbacks,
@@ -38,9 +41,6 @@ from sqlbuild.executor.python_nodes.models import (
     PythonNodeRunState,
     PythonNodeRuntime,
 )
-from sqlbuild.executor.scheduling.main._carried_failure import carried_failure
-from sqlbuild.executor.scheduling.main._failed_result import failed_result
-from sqlbuild.executor.scheduling.types import ExecutionStatus
 from sqlbuild.provider.main.runtime import (
     ProviderContainer,
     _empty_provider_container,
@@ -77,13 +77,17 @@ def execute_python_check_nodes(
         result.node_name: result for result in upstream_python_results
     }
     loader_results_by_name: dict[str, PythonNodeExecutionResult] = {
-        result.source_name: _load_result_to_python_result(result=result)
+        result.source_name: loader_python_result(
+            result=result, node_name=result.source_name, payload=result
+        )
         for result in upstream_load_results
     }
     if upstream_load_results_by_loader_name is not None:
         loader_results_by_name.update(
             {
-                loader_name: _load_result_to_python_result(result=result, node_name=loader_name)
+                loader_name: loader_python_result(
+                    result=result, node_name=loader_name, payload=result
+                )
                 for loader_name, result in upstream_load_results_by_loader_name.items()
             }
         )
@@ -238,7 +242,10 @@ def _execute_one_python_check(
         if result.failed:
             lifecycle.failed()
         elif result.skip_mode is not None:
-            lifecycle.skipped(skip_code="fan_in", skip_mode=result.skip_mode.value)
+            lifecycle.skipped(
+                skip_code="explicit" if result.skip_mode == SkipMode.HARD else "fan_in",
+                skip_mode=result.skip_mode.value,
+            )
         elif blocked is None:
             identity: PythonNodeIdentity | None = python_graph.nodes_by_name[
                 check_function.name
@@ -315,8 +322,17 @@ def _require_upstream_results(
 def _blocked_check_result(
     *, check: DiscoveredCheckFunction, verdicts: BuildVerdicts
 ) -> PythonCheckExecutionResult | None:
-    """The result of a check its upstream keeps from running: an error, a soft skip or a warning."""
+    """Why a check does not run: a hard skip off its targets, or an error, soft skip or warning."""
 
+    off_target: str | None = verdicts.off_target(check.name)
+    if off_target is not None:
+        return PythonCheckExecutionResult(
+            node_name=check.name,
+            passed=False,
+            severity=check.severity,
+            message=off_target,
+            skip_mode=SkipMode.HARD,
+        )
     skip: tuple[str, str, bool] | None = verdicts.skip_check(check.name)
     if skip is None:
         return None
@@ -338,29 +354,4 @@ def _blocked_check_result(
         )
     return PythonCheckExecutionResult(
         node_name=check.name, passed=False, severity=PythonCheckSeverity.WARN, message=reason
-    )
-
-
-def _load_result_to_python_result(
-    *, result: LoadExecutionResult, node_name: str | None = None
-) -> PythonNodeExecutionResult:
-    name: str = result.source_name if node_name is None else node_name
-    if result.status == ExecutionStatus.FAILED:
-        return failed_result(
-            PythonNodeExecutionResult,
-            node_name=name,
-            kind=PythonNodeKind.LOADER,
-            payload=result,
-            **carried_failure(result),
-        )
-    return PythonNodeExecutionResult(
-        node_name=name,
-        kind=PythonNodeKind.LOADER,
-        status=(
-            PythonNodeStatus.SUCCESS
-            if result.status == ExecutionStatus.SUCCESS
-            else PythonNodeStatus.SKIPPED
-        ),
-        payload=result,
-        error_message=result.error_message,
     )

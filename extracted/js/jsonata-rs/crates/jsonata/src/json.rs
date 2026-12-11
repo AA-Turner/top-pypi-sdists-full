@@ -195,7 +195,7 @@ impl Parser {
             return Err(self.error("Nesting too deep"));
         }
         self.skip_ws();
-        let mut obj = Object::new();
+        let mut obj = Object::default();
         if self.read_char('}') {
             self.nesting -= 1;
             return Ok(JValue::object(obj));

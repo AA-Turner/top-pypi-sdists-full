@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: simple_dwd_weatherforecast
-Version: 3.8.0
+Version: 3.9.0
 Summary: A simple tool to retrieve a weather forecast from DWD OpenData
 Home-page: https://github.com/FL550/simple_dwd_weatherforecast.git
 Author: Max Fermor
@@ -341,6 +341,13 @@ image = dwdmap.get_germany(
 - With `basemap_blend=True` the names and roads stay readable below the weather, while its colors stay the same on the plain background of the map. The images become larger, by about a quarter if it rains in a large part of the section.
 - The map is licensed under [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0). The short source note is drawn onto the image. If you publish the images, also show the complete source note, which is available as `basemap.get_basemap(...).attribution`.
 
+
+#### Requests to the DWD map server
+
+All map images are requested through `fetch_wms_image(url)`, which you can also use for your own WMS requests to `dwdmap.WMS_URL`. It shares one HTTP session (with the User-Agent `dwdmap.USER_AGENT`) and has a timeout of `dwdmap.WMS_TIMEOUT` seconds.
+
+- Redirects are not followed. maps.dwd.de sometimes redirects requests to brz-maps.dwd.de, which offers fewer layers and a TLS setup that Python rejects. The request is not repeated either, `WMSRedirectError` (a `ConnectionError`) is raised; request the map again later.
+- If the server answers with a WMS error, `WMSServiceException` (a `TypeError`) is raised. Its `code` tells the cause, e.g. `WMSServiceException.INVALID_DIMENSION_VALUE` if the requested time is not published (yet) and `WMSServiceException.LAYER_NOT_DEFINED` if the server does not know a layer.
 
 ### Image loop
 

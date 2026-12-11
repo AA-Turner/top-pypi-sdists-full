@@ -6,6 +6,10 @@ from . import (
     icc as icc,
     spaces as spaces,
 )
+from ._cms_settings import (
+    set_adaptation_state as set_adaptation_state,
+    supported_intents as supported_intents,
+)
 from ._constants import (
     ColorSpaceSignature as ColorSpaceSignature,
     DeviceClass as DeviceClass,
@@ -19,18 +23,13 @@ from ._errors import (
     CMSError as CMSError,
     ICCParseError as ICCParseError,
     ICCWriteError as ICCWriteError,
+    ICCWriteWarning as ICCWriteWarning,
 )
 from ._formats import FORMATS as FORMATS
 from ._parallel import get_threads as get_threads, set_threads as set_threads
 from ._parse import parse_color as parse_color, parse_colors as parse_colors, to_hex as to_hex
 from ._profile import Profile as Profile
-from ._transform import (
-    Transform as Transform,
-    get_alarm_codes as get_alarm_codes,
-    set_adaptation_state as set_adaptation_state,
-    set_alarm_codes as set_alarm_codes,
-    supported_intents as supported_intents,
-)
+from ._transform import Transform as Transform
 from .cgats import CGATS as CGATS
 from .colorimetry import CIECAM02 as CIECAM02, delta_e as delta_e
 from .colormap import Colormap as Colormap
@@ -54,6 +53,7 @@ __all__ = [
     "CMSError",
     "ICCParseError",
     "ICCWriteError",
+    "ICCWriteWarning",
     "ColorSpaceSignature",
     "DeviceClass",
     "FORMATS",
@@ -64,11 +64,9 @@ __all__ = [
     "Transform",
     "WHITE_POINTS",
     "convert",
-    "get_alarm_codes",
     "supported_intents",
     "get_version",
     "set_adaptation_state",
-    "set_alarm_codes",
     "set_threads",
     "get_threads",
 ]

@@ -499,16 +499,21 @@ class ProcessBusinessSupervisor:
 
     def create_generation_environment(self, instance_id):
         self._require_generation(instance_id)
+        return {"instance_id": instance_id, **self.create_operator_environment()}
+
+    def create_operator_environment(self):
         package_path = Path(self.config["generation_package_path"])
         package_path.mkdir(parents=True, exist_ok=True)
         return {
-            "instance_id": instance_id,
             "operator_name": self.operator_name,
             "package_path": str(package_path),
         }
 
     def install_generation_package(self, instance_id, package, version):
         self._require_generation(instance_id)
+        return {"instance_id": instance_id, **self.install_operator_package(package, version)}
+
+    def install_operator_package(self, package, version):
         if not isinstance(package, str) or not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._-]*", package
         ):
@@ -517,7 +522,7 @@ class ProcessBusinessSupervisor:
             r"[A-Za-z0-9][A-Za-z0-9.!+_-]*", version
         ):
             raise ValueError("version 必须是明确的 Python 包版本")
-        environment = self.create_generation_environment(instance_id)
+        environment = self.create_operator_environment()
         requirement = f"{package}=={version}"
         completed = subprocess.run(
             [
@@ -550,6 +555,9 @@ class ProcessBusinessSupervisor:
         self, instance_id, package, version=None,
     ):
         self._require_generation(instance_id)
+        return {"instance_id": instance_id, **self.check_operator_package(package, version)}
+
+    def check_operator_package(self, package, version=None):
         if not isinstance(package, str) or not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._-]*", package
         ):
@@ -574,7 +582,6 @@ class ProcessBusinessSupervisor:
             distribution.version if distribution is not None else None
         )
         return {
-            "instance_id": instance_id,
             "operator_name": self.operator_name,
             "package_path": str(package_path),
             "package": package,

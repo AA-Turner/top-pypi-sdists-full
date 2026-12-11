@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: deepl
-Version: 2.0.1
+Version: 2.1.0
 Summary: Python library for the DeepL API.
 License: MIT
 Author: DeepL SE
@@ -148,6 +148,27 @@ corresponding to your input text(s). `TextResult` has the following properties:
   the `model_type` option is specified. 
 - `tag_handling_version` is the version of the tag handling algorithm used, for
   example `'v2'`, but is `None` unless the `tag_handling` option is specified.
+- `customizations` is a `TextResultCustomizations` describing how the
+  `customizations` option was applied to this text and, with
+  `show_translation_memory_matches`, which translation memory segments it
+  contains, or `None` if the response does not contain it. Each of its fields
+  is `None` when absent:
+  - `glossary_ids`: the glossaries applied to this text; an empty list means
+    every glossary was skipped. Returned when `on_no_match` is set together
+    with glossaries.
+  - `skipped_translation_memories`: list of `SkippedTranslationMemory`
+    (`translation_memory_id`, `reason`, for example `'not_found'`) left out
+    for this text, when several translation memories are given.
+  - `translation_memory_search_capped`: `True` if the translation memories
+    were too large to search in full.
+  - `translation_memory_matches`: list of `TranslationMemoryMatch`, the
+    translation memory segments integrated into this text, returned when
+    `show_translation_memory_matches` is `True`; an empty list means nothing
+    from the translation memory reached the output. Each match has
+    `translation_memory_id`, `segment_id`, `match_score` (a float up to 100)
+    and `text_ranges`, a list of `TextRange` (`start`, `end`): half-open
+    ranges of Unicode code points in `text`, so they index the Python string
+    directly. `text_ranges` is `None` when `tag_handling` is set.
 
 ```python
 # Translate text into a target language, in this case, French:
@@ -203,10 +224,52 @@ arguments are:
   [Listing available languages](#listing-available-languages).
     - `'less'` (`Formality.LESS`): use informal language.
     - `'more'` (`Formality.MORE`): use formal, more polite language.
-- `glossary`: specifies a glossary to use with translation, either as a string
-  containing the glossary ID, or a `GlossaryInfo` as returned by
-  `get_glossary()`.
-- `glossary_ids`: specifies a list of up to 5 glossaries to use with
+- `customizations`: a `TranslationCustomizations` object with the
+  customizations to apply. Only the fields you set are sent:
+  - `glossary_ids`: list of up to 5 glossaries, each a glossary ID,
+    `GlossaryInfo` or `MultilingualGlossaryInfo`.
+  - `style_rule`: style rule ID or `StyleRuleInfo`.
+  - `custom_instructions`: list of up to 10 instructions of at most 300
+    characters each (see `custom_instructions` below for the restrictions).
+  - `translation_memories`: list of up to 5
+    `TranslationMemoryCustomization(translation_memory, threshold=None)`, where
+    `translation_memory` is an ID or `TranslationMemoryInfo`. The best match
+    across all of them is used. One threshold applies to all: set it on the
+    first entry or give every entry the same value.
+  - `example_document_ids`: list of example documents, each an example
+    document ID or `ExampleDocumentInfo` (see
+    [Example documents](#example-documents)).
+  - `on_no_match`: what happens to a text when a glossary in `glossary_ids`
+    has no dictionary for its language pair: `'fail'` (`OnNoMatch.FAIL`, the
+    API default) rejects the request, `'skip'` (`OnNoMatch.SKIP`) translates
+    the text without that glossary. Affects glossaries only.
+
+  `customizations` cannot be combined with `glossary`, `glossary_ids`,
+  `style_rule`, `style_profile`, `translation_memory`,
+  `translation_memory_threshold` or `custom_instructions`; doing so raises
+  `CustomizationsConflictException` before any request is sent. The library
+  does not check the limits above; the API rejects requests that exceed them.
+
+  ```python
+  result = deepl_client.translate_text(
+      "Hello, world!",
+      source_lang="EN",
+      target_lang="DE",
+      customizations=deepl.TranslationCustomizations(
+          glossary_ids=[my_glossary],
+          translation_memories=[
+              deepl.TranslationMemoryCustomization(my_memory, threshold=80)
+          ],
+          on_no_match=deepl.OnNoMatch.SKIP,
+      ),
+  )
+  print(result.customizations.glossary_ids if result.customizations else None)
+  ```
+- `glossary`: deprecated in favour of `customizations.glossary_ids`. Specifies
+  a glossary to use with translation, either as a string containing the
+  glossary ID, or a `GlossaryInfo` as returned by `get_glossary()`.
+- `glossary_ids`: deprecated in favour of `customizations.glossary_ids`.
+  Specifies a list of up to 5 glossaries to use with
   translation, applied in order. Each entry may be a string containing the
   glossary ID or a `GlossaryInfo` object. Cannot be combined with the
   `glossary` parameter. On the command line, use the
@@ -230,8 +293,8 @@ arguments are:
 - `tag_handling_version`: specifies which version of the tag handling algorithm to
   use, options are `'v1'` (`TagHandlingVersion.V1`) and `'v2'`
   (`TagHandlingVersion.V2`).
-- `style_rule`: specifies a style rule to use with translation, either as a string
-  containing the ID of the style rule, or a `StyleRuleInfo` object.
+- `style_rule`: deprecated in favour of `customizations.style_rule`. Specifies
+  a style rule to use with translation, either as a string containing the ID of the style rule, or a `StyleRuleInfo` object.
 - `style_profile`: specifies a style profile to use with translation, either as
   a string containing the ID of the style profile, or a `StyleProfile` object.
   The profile's glossaries, style rule lists and translation memories are
@@ -239,14 +302,26 @@ arguments are:
   not fit the language pair is left out. Cannot be combined with `glossary`,
   `glossary_ids`, `style_rule`, `translation_memory`,
   `translation_memory_threshold` or `custom_instructions`; the API rejects such
-  requests.
-- `translation_memory`: specifies a translation memory to use with translation,
+  requests. Combining it with `customizations` raises
+  `CustomizationsConflictException`.
+- `translation_memory`: deprecated in favour of
+  `customizations.translation_memories`. Specifies a translation memory to use
+  with translation,
   either as a string containing the ID of the translation memory, or a
   `TranslationMemoryInfo` object.
-- `translation_memory_threshold`: the minimum matching percentage for fuzzy
+- `translation_memory_threshold`: deprecated in favour of the `threshold` of
+  `customizations.translation_memories`. The minimum matching percentage for fuzzy
   matches from the translation memory (0-100). We recommend a minimum threshold
   of 75%.
-- `custom_instructions`: an array of instructions to customize the text 
+- `show_translation_memory_matches`: specify `True` to return the translation
+  memory segments integrated into each translated text in
+  `customizations.translation_memory_matches` of the result. Requires a
+  translation memory on the request (`customizations.translation_memories`,
+  `translation_memory`, or one linked through `style_profile`); the API rejects
+  the request otherwise. Can be combined with `customizations` and
+  `style_profile`.
+- `custom_instructions`: deprecated in favour of
+  `customizations.custom_instructions`. An array of instructions to customize the text 
   translation behavior. Up to 10 custom instructions can be specified, each with 
   a maximum of 300 characters.
   Important: The target language must be `de`, `en`, `es`, `fr`, `it`, `ja`, 
@@ -443,7 +518,8 @@ while the document is written to `output_file` raises `ConnectionException`.
 
 In addition to the input file, output file, `source_lang` and `target_lang`
 arguments, the available `translate_document()` and
-`translate_document_from_filepath()` arguments are:
+`translate_document_from_filepath()` arguments are (the document options are
+not deprecated, and `customizations` is not available for documents):
 
 - `formality`: same as in [Text translation options](#text-translation-options).
 - `glossary`: same as in [Text translation options](#text-translation-options).
@@ -1461,6 +1537,112 @@ The `document` command also accepts `--translation-memory-id` and
 python3 -m deepl --auth-key=YOUR_AUTH_KEY document --to=DE --translation-memory-id=YOUR_TM_ID --translation-memory-threshold=75 /path/to/document.docx /path/to/output_dir
 ```
 
+### Example documents
+
+An example document is a sample of your own writing in one language. Pass it
+in `customizations.example_document_ids` to `translate_text()` to have
+translations into that language follow it. The language is detected during
+import and is available as `source_language`; the document content cannot be
+retrieved.
+
+#### Importing an example document
+
+`import_example_document_from_filepath()` imports a file as a new example
+document: it creates the import job, uploads the file, and waits for
+processing to finish. The file's extension decides how it is read (for example
+`.txt`, `.docx`, `.pptx`, `.xlsx`, `.html`, `.md`, `.srt`, `.xliff` or
+`.pdf`). The returned `ExampleDocumentJob` carries the ID of the new example
+document.
+
+```python
+job = deepl_client.import_example_document_from_filepath(
+    "/path/to/newsletter.docx", display_name="Member newsletter", timeout_s=300
+)
+print(f"Created example document {job.example_document_id}")
+print(f"Skipped passages: {job.result.skipped_chunk_count}")
+```
+
+`import_example_document_from_filepath()` accepts these keyword arguments:
+
+- `display_name`: name of the new example document, defaults to the file
+  name.
+- `timeout_s`: maximum time in seconds to wait for processing to finish.
+- `content_type`: MIME type of the file, declared when creating the import job
+  and sent with the upload. If not set, none is declared and the file is
+  uploaded as `application/octet-stream`.
+- `extra_body_parameters`: dictionary of additional key/value pairs to include
+  in the JSON body of the request that creates the import job, replacing keys
+  of the same name that the library sets.
+
+A non-zero `skipped_chunk_count` means that some passages were not stored; it
+does not mean that the import failed.
+
+The file is read before the import job is created: a missing file raises
+`ValueError` without sending a request. Every other failure raises an
+`ExampleDocumentJobException`: a file that cannot be read or is empty (before
+any request), a failed job creation or upload, a failed or expired import job
+(with the API's error message), or an exceeded `timeout_s`. As with
+`TranslationMemoryJobException`, the underlying exception is its `__cause__`,
+it copies `http_status_code` and `should_retry` from an underlying
+`DeepLException`, `job_id` is the import job's ID (or `None` if the job was
+not created), and `job` is the last `ExampleDocumentJob` status retrieved.
+
+The three steps are also available separately:
+`create_example_document_import()` takes the file name and size, and the
+optional keyword arguments `content_type`, `display_name` and
+`extra_body_parameters`, with the same meaning as above, and returns an
+`ExampleDocumentImport` with the upload URL. `upload_example_document_file()`
+takes the import (or its upload URL), the file `content` as bytes or a binary
+file object, and an optional `content_type` (default
+`application/octet-stream`). `get_example_document_job()` returns the job
+status, and `wait_until_example_document_job_done()` polls every 5 seconds
+until the job is completed, raising `DeepLException` if it fails, expires or
+exceeds `timeout_s`. Errors from the pre-signed upload URL raise a plain
+`DeepLException`, as for translation memories.
+
+```python
+created = deepl_client.create_example_document_import(
+    file_name="newsletter.txt",
+    content_length=os.path.getsize("/path/to/newsletter.txt"),
+    content_type="text/plain",
+)
+with open("/path/to/newsletter.txt", "rb") as input_file:
+    deepl_client.upload_example_document_file(
+        created, content=input_file, content_type="text/plain"
+    )
+job = deepl_client.wait_until_example_document_job_done(
+    created.job_id, timeout_s=300
+)
+```
+
+`ExampleDocumentJob.status` returns an `ExampleDocumentJobStatus` member
+(`AWAITING_INPUT`, `PROCESSING`, `COMPLETED`, `FAILED` or `EXPIRED`), or the
+plain string for a status the library does not know.
+
+#### Listing, retrieving and deleting example documents
+
+`list_example_documents()` returns one page of `ExampleDocumentInfo` objects,
+newest first. It accepts the optional keyword arguments `page` (0-indexed) and
+`page_size`; the API returns 10 per page by default. `get_example_document()`
+and `delete_example_document()` accept an example document ID or an
+`ExampleDocumentInfo`. Deleting an already deleted example document succeeds.
+
+```python
+for document in deepl_client.list_example_documents(page=0, page_size=50):
+    print(f"{document.name} ({document.example_document_id}), "
+          f"language: {document.source_language}")
+
+document = deepl_client.get_example_document("YOUR_EXAMPLE_DOCUMENT_ID")
+result = deepl_client.translate_text(
+    "We are happy to invite you to our summer party.",
+    target_lang=document.source_language,
+    customizations=deepl.TranslationCustomizations(
+        example_document_ids=[document]
+    ),
+)
+deepl_client.delete_example_document(document)
+```
+
 ### Admin API
 
 The Admin API lets you manage the developer keys of your organization and
@@ -1525,10 +1707,12 @@ date raises a `ValueError` before any request is sent. Use
 `group_by` to break the usage down by key (`AdminUsageGroupBy.KEY`, see
 `key_usages`) or by key and day (`AdminUsageGroupBy.KEY_AND_DAY`, see
 `key_and_day_usages`). The lists are empty if the report is not grouped that
-way. The `group_by` of an `AdminUsageReport` and the `aggregate_by` of a
-`CustomTagUsageReport` are `AdminUsageGroupBy` and `CustomTagUsageAggregateBy`
-members for known values; a value this library does not know is returned as
-the string the API sent. Fields the report leaves out are `None`, for example
+way. The `group_by` of an `AdminUsageReport`, the `aggregate_by` of a
+`CustomTagUsageReport` or `LanguagePairUsageReport` and the `group_by` entries
+of a `LanguagePairUsageReport` are `AdminUsageGroupBy`,
+`CustomTagUsageAggregateBy` and `LanguagePairUsageGroupBy` members for known
+values; a value this library does not know is returned as the string the API
+sent. Fields the report leaves out are `None`, for example
 `total_usage`, and `speech_to_speech_minutes` of an `AdminUsageBreakdown` or a
 `CustomTagUsageBreakdown`. A response without a usage report raises a
 `DeepLException`.
@@ -1561,6 +1745,36 @@ while True:
     if report.next_page is None:
         break
     page = report.next_page
+```
+
+`get_language_pair_usage_analytics()` returns a `LanguagePairUsageReport` with
+the usage per source and target language pair in `language_pair_usages`. It
+accepts the same date types as `get_usage_analytics()`, but the API requires
+the start date to be no later than the current UTC day and at most 63 days in
+the past, and raises a `DeepLException` otherwise; data is available up to the
+previous UTC day. Use `group_by=LanguagePairUsageGroupBy.KEY` to split the
+usage by API key (each `LanguagePairUsage` then has `api_key` and
+`api_key_label`; a key that is no longer on the account is reported as `-` and
+`unknown`), and `aggregate_by` with the `CustomTagUsageAggregateBy` values to
+choose between the whole period and per-day usage (`usage_date`). Fields that
+do not apply to the request are `None`, and the report's `group_by` list is
+empty if the request had no `group_by`. The results are paginated like the
+custom tag report. Language pair-level data is only available to some
+accounts; for other accounts `language_pair_usages` is empty.
+
+```python
+report = admin_client.get_language_pair_usage_analytics(
+    "2026-10-01",
+    "2026-10-14",
+    group_by=deepl.LanguagePairUsageGroupBy.KEY,
+    aggregate_by=deepl.CustomTagUsageAggregateBy.DAY,
+)
+for pair_usage in report.language_pair_usages:
+    print(
+        f"{pair_usage.usage_date:%Y-%m-%d} {pair_usage.api_key_label} "
+        f"{pair_usage.source_language}->{pair_usage.target_language}: "
+        f"{pair_usage.usage.total_characters}"
+    )
 ```
 
 ### Writing a Plugin

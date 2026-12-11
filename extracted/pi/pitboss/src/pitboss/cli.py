@@ -23,6 +23,7 @@ from . import (
     machine,
     overdue,
     parse,
+    pinning,
     pins_cli,
     pressing,
     pressure,
@@ -215,12 +216,13 @@ def next_command(options: argparse.Namespace, call: hub.Runner, git: hub.Runner)
     Args:
         options: the command line.
         call: runs ``gh``.
-        git: unused.
+        git: runs ``git``, for the worktrees.
 
     Returns:
         The exit status.
     """
     found = [holding(options, call, repo) for repo in options.repo]
+    print(census.worktree_lines(worktrees.stale_across(options, call, git)), end="")
     for line in map(ranking.line, ranking.ordered(found)):
         print(line)
     return 0
@@ -261,11 +263,11 @@ def edge_of(
         repository for the ticket of an input that could not be read.
     """
     github = blocks.github_of(options, call)
-    pinning = hub.Pinning(_github=github, _git=git, _bats=options.bats)
+    relocking = pinning.relocking(options, github, git)
     return {
         kinds.Action.PUSH: hub.Git(_run=git),
-        kinds.Action.MERGE_RELOCK: pinning,
-        kinds.Action.GATE_RELOCK: pinning,
+        kinds.Action.MERGE_RELOCK: relocking,
+        kinds.Action.GATE_RELOCK: relocking,
         kinds.Action.FILE_BUG: hub.Github(_repo=PITBOSS, _run=call),
     }
 
@@ -337,6 +339,7 @@ COMMANDS = {
     "pressure": pressing.pressure_command,
     "stale-branches": branch_command.stale_branches_command,
     "clean-worktrees": worktrees.clean_worktrees_command,
+    "act-worktree": worktrees.act_worktree_command,
     **ready.commands(parse.pull, asked, dispatch.run),
     "next": next_command,
     "lint": pins_cli.lint_command,
@@ -371,5 +374,6 @@ def main(
     options = arguments.command_line(REPO_COMMANDS.keys()).parse_args(argv)
     options.shell = ambient.shell
     options.bats = ambient.bats
+    options.bats_in = ambient.bats_in
     options.now = ambient.now
     return COMMANDS[options.command](options, call, git)

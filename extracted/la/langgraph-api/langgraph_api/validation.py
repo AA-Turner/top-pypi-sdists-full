@@ -5,7 +5,7 @@ import typing
 from functools import lru_cache
 
 import jsonschema_rs
-import orjson
+import meteorjson
 import structlog
 
 logger = structlog.getLogger(__name__)
@@ -13,7 +13,7 @@ logger = structlog.getLogger(__name__)
 with open(pathlib.Path(__file__).parent.parent / "openapi.json") as f:
     openapi_str = f.read()
 
-openapi = orjson.loads(openapi_str)
+openapi = meteorjson.loads(openapi_str)
 
 
 NO_NULL_OR_ESCAPED_PATTERN = r"^(?!.*\\[uU]0000)[^\u0000]*$"
@@ -454,6 +454,6 @@ def render_docs_html(openapi_spec: bytes) -> str:
     # page and can create an injection/XSS risk. Replacing < with \u003c keeps the JSON semantically identical
     # for JavaScript, but prevents the HTML parser from seeing real tag delimiters.
     configuration_json = (
-        orjson.dumps(configuration).decode("utf-8").replace("<", "\\u003c")
+        meteorjson.dumps(configuration).decode("utf-8").replace("<", "\\u003c")
     )
     return DOCS_HTML.replace("__SCALAR_CONFIGURATION_JSON__", configuration_json)

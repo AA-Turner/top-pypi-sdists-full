@@ -30,12 +30,13 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 dynamic = [
     "version",
 ]
 dependencies = [
-    "beartype>=0.22.9",
+    "beartype>=0.23.0",
     "charset-normalizer>=3.4.1",
     "click>=8.3.0,<8.6.0",
     "click-compose>=2026.9.16.1",
@@ -46,7 +47,7 @@ dependencies = [
     # Pin this dependency as we expect:
     # * It might have breaking changes
     # * It is not a direct dependency of the user
-    "sybil-extras==2026.8.16",
+    "sybil-extras==2026.11.23",
     "typing-extensions>=4.12.0",
 ]
 urls.Documentation = "https://adamtheturtle.github.io/doccmd/"
@@ -55,59 +56,64 @@ scripts.doccmd = "doccmd:main"
 
 [dependency-groups]
 dev = [
-    "actionlint-py==1.7.12.24",
+    "actionlint-py==1.7.12.25",
     "ansi==0.3.7",
     "check-manifest==0.51",
     "deptry==0.25.1",
     "doc8==2.0.0",
+    "doc8-inline-markup==2026.11.18.3; python_version>='3.12'",
     "furo==2025.12.19",
     # hadolint is not available on Windows.
     "hadolint-bin==2.15.1; sys_platform!='win32'",
     "interrogate==1.7.0",
-    "mypy[faster-cache]==2.3.1",
-    "mypy-strict-kwargs==2026.8.25.1",
+    "karva==0.0.1a14; python_version<'3.16'",
+    "mypy==2.4.1",
+    "mypy-pytest-parametrize==2026.10.5.1",
+    "mypy-strict-kwargs==2026.10.19",
+    "myst-parser==5.2.0",
     "no-defaults==2026.9.1",
-    "prek==0.5.2",
+    "no-tuple-returns==2026.12.7",
+    "patch-linter==1.0.0",
+    "prek==0.6.0",
+    "pydoclint==0.12.0",
     "pydocstringformatter==1.0.0",
     "pydocstyle==6.3",
     "pygments==2.21.0",
-    "pylint[spelling]==4.0.8",
-    "pylint-per-file-ignores==3.2.1",
-    "pyproject-fmt==2.29.4",
-    "pyrefly==1.3.0",
+    "pylint[spelling]==4.1.5",
+    "pylint-per-file-ignores==4.0.0",
+    "pyproject-fmt==2.31.4",
+    "pyrefly==1.5.2",
     "pyright==1.1.414",
     "pyroma==5.0.1",
-    "pytest==9.1.1",
-    "pytest-cov==7.1.0",
-    "pytest-regressions==2.11.0",
-    "pyyaml==6.0.3",
-    "ruff==0.16.7",
+    "pyyaml==6.0.4",
+    "ruff==0.17.6",
     # We add shellcheck-py not only for shell scripts and shell code blocks,
     # but also because having it installed means that ``actionlint-py`` will
     # use it to lint shell commands in GitHub workflow files.
     "shellcheck-py==0.11.0.1",
     "shfmt-py==4.2.0",
-    "snapper-fmt==0.11.2",
+    "snapper-fmt==0.11.10",
     "sphinx>=8.1.3",
     "sphinx-click==6.2.0",
     "sphinx-copybutton==0.5.2",
     "sphinx-inline-tabs==2025.12.21.14",
     "sphinx-lint==1.0.2",
     "sphinx-pyproject==0.3.0",
-    "sphinx-substitution-extensions==2026.8.13.1",
+    "sphinx-substitution-extensions==2026.10.9",
     "sphinxcontrib-spelling==8.0.2",
     # ``sphinxcontrib-towncrier`` renders unreleased news fragments
-    # into docs/source/unreleased.rst during Sphinx builds.
+    # as Markdown in docs/source/unreleased.md during Sphinx builds.
     "sphinxcontrib-towncrier==0.5.0a0",
-    "strict-kwargs==2026.8.28.post2",
+    "strict-kwargs==2026.12.7.post4",
     "towncrier==26.9.0",
-    "ty==0.0.80",
-    "types-pygments==2.21.0.20260819",
-    "vale==3.21.0.0",
+    "ty==1.2.0",
+    "types-pygments==2.21.0.20261122",
+    "vale==3.29.0.0",
     "vulture==2.16",
     "yamlfix==1.19.1",
-    "zizmor==1.30.1",
+    "zizmor==1.33.1",
 ]
+format-dedent = [ "format-dedent==0.2.0" ]
 release = [
     "check-wheel-contents==0.6.3",
     "homebrew-pypi-poet==0.10",
@@ -134,6 +140,11 @@ version_file = "src/doccmd/_setuptools_scm_version.py"
 #
 # Code to match this is in ``conf.py``.
 version_scheme = "post-release"
+
+[tool.uv]
+# Remove this source override when the fix ships on PyPI.
+# https://github.com/15r10nk/format-dedent/issues/6
+sources.format-dedent = { git = "https://github.com/adamtheturtle/format-dedent.git", rev = "3cb0f30cf028725f32b8dcd11151e69f997f108e" }
 
 [tool.ruff]
 line-length = 79
@@ -180,7 +191,7 @@ lint.per-file-ignores."tests/*.py" = [
 lint.unfixable = [
     "ERA001",
 ]
-lint.external = [ "NOD" ]
+lint.external = [ "NOD", "V103" ]
 lint.flake8-tidy-imports.banned-api."operator.attrgetter".msg = "operator.attrgetter is banned: use a lambda instead."
 lint.flake8-tidy-imports.banned-api."typing.cast".msg = """\
     typing.cast is banned: use explicit type narrowing or a typed variable instead.\
@@ -306,6 +317,16 @@ TYPECHECK.signature-mutators = [
     "click.decorators.argument",
 ]
 
+[tool.pydoclint]
+allow-init-docstring = true
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-style-mismatch = true
+check-yield-types = false
+include-stub-files = true
+should-declare-assert-error-if-assert-statement-exists = true
+style = "google"
+
 [tool.interrogate]
 fail-under = 100
 ignore-overloaded-functions = true
@@ -330,7 +351,7 @@ ignore = [
     "admin/**",
     "bin",
     "bin/*",
-    "CHANGELOG.rst",
+    "CHANGELOG.md",
     "ci",
     "ci/**",
     "CODE_OF_CONDUCT.rst",
@@ -414,7 +435,7 @@ ignore_names = [
 [tool.pyproject-fmt]
 indent = 4
 keep_full_version = true
-max_supported_python = "3.14"
+max_supported_python = "3.15"
 
 [tool.mypy]
 files = [ "." ]
@@ -423,11 +444,13 @@ exclude_gitignore = true
 follow_untyped_imports = true
 strict = true
 plugins = [
+    "mypy_pytest_parametrize",
     "mypy_strict_kwargs",
 ]
+show_traceback = true
+num_workers = "auto"
 
 [tool.pyrefly]
-errors.non-exhaustive-match = "error"
 enabled-ignores = [ "pyrefly" ]
 preset = "all"
 
@@ -437,17 +460,7 @@ enableTypeIgnoreComments = false
 reportUnnecessaryTypeIgnoreComment = true
 
 [tool.ty]
-rules.blanket-ignore-comment = "error"
-rules.division-by-zero = "warn"
-rules.dynamic-function-decorator-return = "error"
-rules.missing-type-argument = "error"
-rules.possibly-missing-attribute = "warn"
-rules.possibly-missing-import = "warn"
-rules.possibly-unresolved-reference = "warn"
-rules.unsound-assignment = "error"
-rules.unsound-return-statement = "error"
-rules.unsound-yield = "error"
-rules.unsupported-dynamic-base = "warn"
+rules.all = "error"
 # Error if ty emits any warning-level diagnostics.
 terminal.error-on-warning = true
 # Disable support for `type: ignore` comments
@@ -455,51 +468,31 @@ analysis.respect-type-ignore-comments = false
 analysis.strict-equality-semantics = true
 analysis.strict-generic-narrowing = true
 
-[tool.pytest]
-log_cli = true
-xfail_strict = true
+[tool.towncrier]
+# Write the same native Markdown file used by documentation and GitHub releases.
+directory = "newsfragments"
+filename = "docs/source/changelog/{version}.md"
+title_format = "# {version} ({project_date})"
+issue_format = "[#{issue}](https://github.com/adamtheturtle/doccmd/issues/{issue})"
+single_file = false
+# Reject invalid fragment names instead of silently losing release entries.
+ignore = [ ".gitkeep" ]
+type = [ { directory = "change", name = "Changes", showcontent = true } ]
 
-[tool.coverage]
-run.omit = [
+[tool.karva]
+profile.default.coverage.sources = [ "src/", "tests" ]
+profile.default.coverage.omit = [
     "src/*/_setuptools_scm_version.py",
     "src/doccmd/__main__.py",
 ]
-run.branch = true
-report.exclude_also = [
+profile.default.coverage.branch = true
+profile.default.coverage.fail-under = 100
+profile.default.coverage.exclude-lines = [
     "@overload",
     "class .*\\bProtocol\\):",
     "if TYPE_CHECKING:",
 ]
-report.show_missing = true
-
-[tool.towncrier]
-# The changelog and the per-release GitHub release notes are both built
-# from news fragments under ``newsfragments/``.  The release workflow
-# runs ``towncrier build`` to assemble them; contributors add one
-# fragment file per user-facing change.
-directory = "newsfragments"
-filename = "CHANGELOG.rst"
-# Custom template so an assembled version reproduces the historical
-# style exactly: a bare ``<version>`` heading (no project name, no
-# date) followed by a flat bullet list with no per-type sub-headings.
-template = "docs/towncrier_template.rst.jinja"
-title_format = "{version}"
-issue_format = "#{issue}"
-# ``title_format`` underline first, then any nested headings.  A bare
-# version such as ``2026.05.18`` underlined with ``-`` matches every
-# pre-towncrier entry in CHANGELOG.rst.
-underlines = [ "-", "~", "^" ]
-# Setting ``ignore`` makes ``towncrier build`` fail on any file in
-# the fragment directory whose suffix is not a declared fragment
-# type, instead of silently dropping it.  Only the listed
-# non-fragment files are allowed through.
-ignore = [ ".gitkeep" ]
-type = [
-    # A single, unnamed fragment type keeps the assembled output as one
-    # flat bullet list, matching the historical changelog (which never
-    # grouped entries under "Features"/"Bugfixes"/... sub-headings).
-    { directory = "change", name = "", showcontent = true },
-]
+profile.default.coverage.report = "term-missing"
 
 [tool.mypy_strict_kwargs]
 # `relative_to` and `is_relative_to` have `other` parameter that is
@@ -515,6 +508,7 @@ ignore_names = [
 ]
 
 [tool.strict_kwargs]
+select = [ "ALL" ]
 # `relative_to` and `is_relative_to` have `other` parameter that is
 # positional-only on Python 3.14+.
 # We need to support older versions, so we ignore them.
@@ -544,3 +538,10 @@ whitelines = 1
 [tool.no_defaults]
 private_only = true
 per_file_enforcement."tests/**" = "all"
+
+[tool.fixit]
+disable = [ "fixit.rules" ]
+enable = [
+    "fixit.rules:NoNamedTuple",
+    "fixit.rules.extra:ExplicitFrozenDataclass",
+]

@@ -298,6 +298,7 @@ def _print_activities(config: Any) -> None:
             "name": fn.__name__,
             "start_to_close_timeout_seconds": params.get("start_to_close_timeout_seconds"),
             "heartbeat_timeout_seconds": params.get("heartbeat_timeout_seconds"),
+            "schedule_to_start_timeout_seconds": params.get("schedule_to_start_timeout_seconds"),
             "retry_policy_max_attempts": params.get("retry_policy_max_attempts"),
             "retry_policy_backoff_coefficient": params.get("retry_policy_backoff_coefficient"),
             "sticky_to_worker": sticky,

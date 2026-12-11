@@ -1,26 +1,30 @@
 Metadata-Version: 2.4
 Name: eventsourcing-sqlalchemy
-Version: 1.0.1
+Version: 1.1.1
 Summary: Python package for eventsourcing with SQLAlchemy.
 License: BSD 3-Clause
 License-File: LICENSE
+Keywords: event sourcing,event store,sqlalchemy
 Author: John Bywater
 Author-email: john.bywater@appropriatesoftware.net
-Requires-Python: >=3.10.0,<4.0.0
+Requires-Python: >=3.11.0
 Classifier: Development Status :: 5 - Production/Stable
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: Education
+Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: BSD License
-Classifier: License :: Other/Proprietary License
-Classifier: Programming Language :: Python
+Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Dist: SQLAlchemy-Utils (>=0.38.2)
-Requires-Dist: eventsourcing (>=9.5.3,<10.0.0)
-Requires-Dist: sqlalchemy (>=1.4.26,<2.1)
-Project-URL: Homepage, https://eventsourcing.readthedocs.io/
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python
+Requires-Dist: eventsourcing (>=9.5.3,<10.0)
+Requires-Dist: sqlalchemy (>=2.0)
+Project-URL: Documentation, https://eventsourcing.readthedocs.io/
+Project-URL: Homepage, https://github.com/pyeventsourcing/eventsourcing
 Project-URL: Repository, https://github.com/pyeventsourcing/eventsourcing-sqlalchemy
 Description-Content-Type: text/markdown
 
@@ -107,7 +111,7 @@ variable `PERSISTENCE_MODULE` to `'eventsourcing_sqlalchemy'`.
 
 When using this module, you need to set the environment variable `SQLALCHEMY_URL` to an
 SQLAlchemy database URL for your database.
-Please refer to the [SQLAlchemy documentation](https://docs.sqlalchemy.org/en/14/core/engines.html)
+Please refer to the [SQLAlchemy documentation](https://docs.sqlalchemy.org/en/21/core/engines.html)
 for more information about SQLAlchemy Database URLs.
 
 Optionally, you can also configure SQLAlchemy to use a database schema, by setting
@@ -165,7 +169,7 @@ with app.recorder.transaction() as session:
     assert session.autoflush is True
 ```
 
-If you need "autoflush" to be disabled, you can set the environment variable `SQLALCHEMY_NO_AUTOFLUSH`.
+If you need "autoflush" to be disabled, you can set the environment variable `SQLALCHEMY_AUTOFLUSH`.
 
 ```python
 app = Application(env={'SQLALCHEMY_AUTOFLUSH': 'False'})
@@ -225,7 +229,7 @@ engine = create_engine('sqlite:///:memory:')
 
 # Create a scoped_session object.
 session = scoped_session(
-    sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    sessionmaker(autoflush=False, bind=engine)
 )
 
 # Define an adapter for the scoped session.
@@ -292,17 +296,16 @@ called `SQLAlchemy` which has a `session` attribute which is an SQLAlchemy
 ```python
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
-try:
-    from sqlalchemy.orm import declarative_base  # type: ignore
-except ImportError:
-    from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import DeclarativeBase
 
 # Define a Flask app.
 flask_app = Flask(__name__)
 flask_app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
 
 # Integration between Flask and SQLAlchemy.
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
+
 db = SQLAlchemy(flask_app, model_class=Base)
 
 
@@ -369,10 +372,10 @@ class FastapiScopedSession:
 # Construct an event-sourced application within a scoped session.
 with db(commit_on_exit=True):
     # Produce the topic of the scoped session adapter class.
-    scoped_session_adapter_topic = get_topic(FlaskScopedSession)
+    scoped_session_adapter_topic = get_topic(FastapiScopedSession)
     # Construct event-sourced application to use scoped sessions.
     es_app = Application(
-        env={"SQLALCHEMY_SCOPED_SESSION_TOPIC": get_topic(FastapiScopedSession)}
+        env={"SQLALCHEMY_SCOPED_SESSION_TOPIC": scoped_session_adapter_topic}
     )
 
 # Create a new event-sourced aggregate.

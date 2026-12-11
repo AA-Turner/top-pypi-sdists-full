@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -108,6 +108,10 @@ class AlgorandHD(BIP32HD):
         :return: The updated AlgorandHD instance with the derived child key, or None if the derivation fails.
         :rtype: Optional[AlgorandHD]
         """
+
+        # BIP32 serializes the depth as a single byte, so extended keys can't be deeper than 255
+        if self._depth >= 255:
+            raise DerivationError("Derivation depth can't exceed 255")
 
         G = 9  # Peikert's suggestion for 8 levels of derivation security
         index_bytes = integer_to_bytes(index, 4, endianness="little")

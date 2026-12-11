@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "9.6.0.dev3984"
+version = "9.6.0.dev3992"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -87,7 +87,7 @@ dependencies = [
     "more-itertools<=11.2.1",
     "opentelemetry-api<=1.46.1",
     "packaging<=26.4",
-    "platformdirs<=4.14.9",
+    "platformdirs<=4.14.10",
     "psutil<=7.2.2",
     "pycparser<=3.12; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'",
     "pydantic-settings<=2.16.4",
@@ -384,8 +384,8 @@ upload_to_vcs_release = false
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.12.1",
-    "pytest-homeassistant==2026.12.1",
+    "homeassistant==2026.12.2",
+    "pytest-homeassistant==2026.12.2",
     "websockets>=15.0.1",
     "docker>=7.1.0",
     "mcp>=1.26.0,<2",

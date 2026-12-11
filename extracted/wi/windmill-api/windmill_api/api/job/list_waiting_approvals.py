@@ -6,19 +6,27 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.list_waiting_approvals_response_200 import ListWaitingApprovalsResponse200
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     workspace: str,
+    *,
+    all_: Union[Unset, None, bool] = UNSET,
 ) -> Dict[str, Any]:
     pass
+
+    params: Dict[str, Any] = {}
+    params["all"] = all_
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     return {
         "method": "get",
         "url": "/w/{workspace}/jobs/approvals/waiting".format(
             workspace=workspace,
         ),
+        "params": params,
     }
 
 
@@ -50,6 +58,7 @@ def sync_detailed(
     workspace: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    all_: Union[Unset, None, bool] = UNSET,
 ) -> Response[ListWaitingApprovalsResponse200]:
     """list the runs waiting for an approval the caller can give
 
@@ -59,6 +68,7 @@ def sync_detailed(
 
     Args:
         workspace (str):
+        all_ (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -70,6 +80,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         workspace=workspace,
+        all_=all_,
     )
 
     response = client.get_httpx_client().request(
@@ -83,6 +94,7 @@ def sync(
     workspace: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    all_: Union[Unset, None, bool] = UNSET,
 ) -> Optional[ListWaitingApprovalsResponse200]:
     """list the runs waiting for an approval the caller can give
 
@@ -92,6 +104,7 @@ def sync(
 
     Args:
         workspace (str):
+        all_ (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,6 +117,7 @@ def sync(
     return sync_detailed(
         workspace=workspace,
         client=client,
+        all_=all_,
     ).parsed
 
 
@@ -111,6 +125,7 @@ async def asyncio_detailed(
     workspace: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    all_: Union[Unset, None, bool] = UNSET,
 ) -> Response[ListWaitingApprovalsResponse200]:
     """list the runs waiting for an approval the caller can give
 
@@ -120,6 +135,7 @@ async def asyncio_detailed(
 
     Args:
         workspace (str):
+        all_ (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,6 +147,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         workspace=workspace,
+        all_=all_,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -142,6 +159,7 @@ async def asyncio(
     workspace: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    all_: Union[Unset, None, bool] = UNSET,
 ) -> Optional[ListWaitingApprovalsResponse200]:
     """list the runs waiting for an approval the caller can give
 
@@ -151,6 +169,7 @@ async def asyncio(
 
     Args:
         workspace (str):
+        all_ (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,5 +183,6 @@ async def asyncio(
         await asyncio_detailed(
             workspace=workspace,
             client=client,
+            all_=all_,
         )
     ).parsed

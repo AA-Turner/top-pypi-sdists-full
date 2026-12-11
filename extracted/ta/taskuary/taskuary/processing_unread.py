@@ -492,7 +492,7 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
                         why='An agent is working on this; nothing needs your input yet')
     # ...a headless run too, and a START IN FLIGHT (general.starting - the mark taskstate reads the task at work by, 2026-11-17): a reply owed
     # with its agent coming up read "ready to send" over no draft while the task, the list and the Board said it was at work
-    elif active and (row.get('Working') or persisted_working or (tid and starting(tid))):
+    elif active and (row.get('Working') or persisted_working or (tid and starting(store, tid))):
         who = row.get('Working') or SHOWN
         card.update(kind='agent', lane='working', working=who, agent=who)
     elif active and not review:
@@ -779,8 +779,11 @@ def filed_news(store, now, *, include_read=False, keys=None, days=14) -> list:
         key = f"{FILED}{r['MessageId']}"
         if keys is not None and key not in keys: continue
         who = r.get('FromName') or r.get('FromEmail') or r.get('SourceName') or r.get('Channel') or 'Someone'
-        line = next((x.strip() for x in str(r.get('BodyText') or r.get('Subject') or '').splitlines() if x.strip()), '')
-        said = f"{who} wrote on {r.get('TaskTitle') or funnel.task_ref(tid)} (closed): {funnel._cut(line, 160)}"
+        # ...ITS TITLE IS THE MAIL'S OWN SUBJECT (the owner, 2026-12-11: "more clear what is this email and subject looks weird"): it read
+        # "<who> wrote on <task> (closed): <first line>" - sender, an old task's title and the body's opening in one headline, the subject
+        # faint under it and that first line again in the body. Who is the row's `who`; the task it stays on is `kept_title`, a line apart
+        line = next((x.strip() for x in str(r.get('BodyText') or '').splitlines() if x.strip()), '')
+        said = (r.get('Subject') or '').strip() or funnel._cut(line, 160)
         deferred = held.get(tid, 0) >= r['MessageId']
         # ...IT IS THE MESSAGE, NOT ITS TASK (the owner, 2026-11-29: "it opens as message combined with the other ones if applicable instead of
         # opening the agent screen"): carrying the task's id it was drawn as the closed task's view - no Reply, no Send to agent - and walked
@@ -789,7 +792,8 @@ def filed_news(store, now, *, include_read=False, keys=None, days=14) -> list:
                             category='info', preview=r.get('BodyText') or '', why='kept on its task - nothing new to do on it, which stays closed',
                             email=r.get('FromEmail') or '', cid=r.get('ConversationId'), subject=funnel._short(r.get('Subject') or '', 140),
                             danger=funnel._short(r.get('Danger') or '', 200) or None, danger_aim=(r.get('DangerAim') or 'agent') if r.get('Danger') else None,
-                            replies=reads_reply_row(store, r, own), kept_on=tid)
+                            replies=reads_reply_row(store, r, own), kept_on=tid,
+                            kept_title=funnel._short(r.get('TaskTitle') or funnel.task_ref(tid), 140))
         unread = bool(fresh) and not deferred
         card.update(filed=True, unread=unread, deferred=deferred, more=max(0, len(fresh) - 1), aliases=[],
                     member_ids=[f"message:{x['MessageId']}" for x in fresh or [r]], arrived_at=str(r.get('SentAt') or r.get('CreatedAt') or ''),
@@ -825,6 +829,17 @@ def arrived(store, now, query) -> list:
 # with a live agent, a goal, the Assistant's or the calendar's - what they read moves without a write to them.
 _CARDS = weakref.WeakKeyDictionary()     # store -> {'mark': dirty-row top, 'by': {item_id: (key, made at, card, tid, tids if kept on calm only)}}
 _ALWAYS_MADE = ('assistant', 'calendar')
+# ...and what each card of the last whole build reads, by its key (funnel._patched): the tasks it was made from, or None - made again whatever
+# moved (a live agent's, a goal's, the Assistant's). A write that moves only some tasks' own cards makes again only the cards that read them.
+_READS = weakref.WeakKeyDictionary()     # store -> {card key: frozenset of task ids | None}
+
+
+def reads_of(store) -> dict | None: return _READS.get(store)
+
+
+def _reads(item, live_state):
+    keep, tid, reads = _keepable(item, live_state)
+    return None if not keep else frozenset({tid} if tid else reads or ())
 
 
 def _kept_cards(store) -> dict | None:
@@ -897,11 +912,14 @@ def build(store, *, now=None, live_state=None, include_read=False, only=None,
     # live session on every build
     live_state = funnel.observe() if live_state is None else live_state
     query = query_for(store, only, history=not full_history)
+    # ...and a lookup past the window reads the window with the named roots beside it (store._rail_lookup), never a rail of the whole history
+    looked = full_history and keys is not None
+    window = query_for(store, only)['days'] if looked else query['days']
     for attempt in (1, 2):
         processing_all.wait_settled(store)
         snapshot = store.processing_inventory_snapshot(
             fixed_now=now.isoformat(), live_state=live_state, display_only=True,
-            history_days=query['days'])
+            history_days=window, lookup=(query['days'], keys) if looked else None)
         # ...and the SECOND attempt takes what there is. A write landing between the settle check and
         # the snapshot deserves one more try; a census that is still unsettled after it is a state
         # the rail has to live in, not a reason to have no rail (processing_all.compact_inventory).
@@ -920,6 +938,7 @@ def build(store, *, now=None, live_state=None, include_read=False, only=None,
     kept = _kept_cards(store) if keys is None else None       # ...a lookup cards its few rows afresh: the item on the table is read as it is
     with (store.held_settings() if hasattr(store, 'held_settings') else contextlib.nullcontext()):
         cards = [_card(store, kept, by_id[row['item_id']], row, live_state, now, states, noise, leads) for row in rows]
+    if keys is None: _READS[store] = {c['key']: _reads(by_id[r['item_id']], live_state) for r, c in zip(rows, cards)}
     # ...and a task put away with Remind me stays on the rail, in For later, saying its day - it is still open work, and
     # the rail is where open work lives (2026-09-29). It is never actionable, so the walk does not offer it early.
     # ...a goal's child told by the goal's row is not a row, read or unread (on_rail)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bashkit
-Version: 0.23.0
+Version: 0.24.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -49,7 +49,7 @@ Homepage: [bashkit.sh](https://bashkit.sh)
 
 - Sandboxed execution in-process, without containers or subprocess orchestration
 - Full bash syntax: variables, pipelines, redirects, loops, functions, and arrays
-- 164 built-in commands including `grep`, `sed`, `awk`, `jq`, `curl`, and `find`
+- 200+ built-in commands including `grep`, `sed`, `awk`, `jq`, `curl`, and `find`
 - Persistent interpreter state across calls, including variables, cwd, and VFS contents
 - Direct virtual filesystem APIs, constructor mounts, and live host mounts
 - Snapshot and restore support on `Bash` and `BashTool`
@@ -358,6 +358,33 @@ Each credential dict accepts `kind: "bearer"` (`token`),
 with the same name to prevent credential spoofing. Phase 2 of #1348 covers
 the credential surface; request callbacks and bot-auth ship in follow-ups.
 
+## MCP Servers as Files
+
+`mcp=` mounts MCP servers with the [openai/mcpfs](https://github.com/openai/mcpfs)
+layout: tools are executables, resources are files, and `search` finds both.
+Nothing connects until a script touches the mount.
+
+```python
+from bashkit import Bash
+
+bash = Bash(
+    mcp=[
+        {
+            "path": "/mcp",
+            "servers": [{"name": "crm", "url": "https://crm.example/mcp", "bearer": token}],
+        }
+    ]
+)
+bash.execute_sync("/mcp/crm/search --tools contact")
+bash.execute_sync("/mcp/crm/tools/find_contact --email a@example.com")
+```
+
+Each server has exactly one of `url` (optional `bearer` or `headers`, injected by
+the host so scripts never see them) or `request`, a sync callable
+`request(method, params) -> result` for in-process servers. `"single": True`
+mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
+system prompt. See the [mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
+
 ## Error Handling
 
 ```python
@@ -446,9 +473,9 @@ Words that are not fully literal report `None`, never a partial string:
 bash.analyze('rm "$target" /tmp/fixed').commands[0].args  # [None, "/tmp/fixed"]
 ```
 
-**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`,
-functions, or aliases. Those set `is_opaque`, and an allowlist check must
-consult it, `c=rm; $c -rf /data` contains no disallowed command name:
+**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`
+(also behind `builtin`/`command`), `trap` actions, aliases, or prompt strings.
+Those set `is_opaque`, and an allowlist check must consult it, `c=rm; $c -rf /data` contains no disallowed command name:
 
 ```python
 READ_ONLY = {"ls", "cat", "head", "grep", "wc", "echo"}

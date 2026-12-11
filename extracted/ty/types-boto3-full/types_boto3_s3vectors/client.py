@@ -44,6 +44,8 @@ from .type_defs import (
     GetIndexInputTypeDef,
     GetIndexOutputTypeDef,
     GetVectorBucketInputTypeDef,
+    GetVectorBucketLoggingInputTypeDef,
+    GetVectorBucketLoggingOutputTypeDef,
     GetVectorBucketOutputTypeDef,
     GetVectorBucketPolicyInputTypeDef,
     GetVectorBucketPolicyOutputTypeDef,
@@ -58,6 +60,7 @@ from .type_defs import (
     ListVectorsInputTypeDef,
     ListVectorsOutputTypeDef,
     PutVectorBucketDefaultIndexModeInputTypeDef,
+    PutVectorBucketLoggingInputTypeDef,
     PutVectorBucketPolicyInputTypeDef,
     PutVectorsInputTypeDef,
     QueryVectorsInputTypeDef,
@@ -203,6 +206,16 @@ class S3VectorsClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3vectors/client/#get_vector_bucket)
         """
 
+    def get_vector_bucket_logging(
+        self, **kwargs: Unpack[GetVectorBucketLoggingInputTypeDef]
+    ) -> GetVectorBucketLoggingOutputTypeDef:
+        """
+        Gets the server access logging configuration for a vector bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/get_vector_bucket_logging.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3vectors/client/#get_vector_bucket_logging)
+        """
+
     def get_vector_bucket_policy(
         self, **kwargs: Unpack[GetVectorBucketPolicyInputTypeDef]
     ) -> GetVectorBucketPolicyOutputTypeDef:
@@ -266,6 +279,17 @@ class S3VectorsClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/put_vector_bucket_default_index_mode.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3vectors/client/#put_vector_bucket_default_index_mode)
+        """
+
+    def put_vector_bucket_logging(
+        self, **kwargs: Unpack[PutVectorBucketLoggingInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Sets, updates, or removes the server access logging configuration for a vector
+        bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/put_vector_bucket_logging.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3vectors/client/#put_vector_bucket_logging)
         """
 
     def put_vector_bucket_policy(

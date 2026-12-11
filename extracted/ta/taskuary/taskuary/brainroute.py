@@ -601,10 +601,10 @@ def choose(store, job: str, task=None, want_pick=None, want_model=None, gear=Non
 
 
 def level_pick(store, job: str, task) -> tuple | None:
-    """(pick, model) of the owner's AI for this task's level when it would run `job` now (choose) - or of the AI that stands in for one that is
-    off - else None: what a new session opens on."""
+    """(pick, model, off) of the owner's AI for this task's level when it would run `job` now (choose) - or of the AI that stands in for `off`, one
+    that is off - else None: what a new session opens on."""
     r = choose(store, job, task)
-    return (r.pick, r.model) if r.level or r.off else None
+    return (r.pick, r.model, r.off or '') if r.level or r.off else None
 
 
 def others(store) -> list:
@@ -637,6 +637,16 @@ def off(store, pick: str, tested: bool = True) -> str:
 def down(store, pick: str, tested: bool = True) -> str:
     "`off`, where the router moves work off an AI that is off (Auto) - '' in Fixed, where the cards stand."
     return off(store, pick, tested) if mode(store) == 'auto' else ''
+
+
+def ran_pick(store, tid: int, tr=None, saved=None) -> tuple:
+    """(the pick that ran task `tid`'s last session, whether it is its saved session's): a general session saves its pick (store.save_session),
+    a pty session's transcript names its CLI - the newer of the two ran last. ('', False) for none."""
+    saved = store.saved_session(tid) or {} if saved is None else saved
+    tr = store.last_transcript(tid) if tr is None else tr
+    pick, when = str(saved.get('Pick') or ''), str(saved.get('UpdatedAt') or '')
+    if pick and (not tr or when >= str(tr['CreatedAt'] or '')): return pick, True
+    return (f"cli:{tr['Brain']}", False) if tr and tr['Brain'] else ('', False)
 
 
 def stands_in(store, task) -> str:
@@ -795,11 +805,11 @@ def cap(store):
     return int(v) if v.isdigit() else None
 
 
-# A DAY'S CEILING FOR WHAT NOBODY ASKED FOR (the owner, 2026-11-10: "client claims he barely used it. are we leaking tokens?"): a leak - a
-# start on every arrival, a wake that wakes again, a pass on a clock - ran a whole day unseen and spent what a month should. Past this many
-# calls in a day, agents do not start or wake by themselves and the clocks' passes wait for tomorrow; the bell says why while it holds
-# (problems.collect). What the owner asks for still runs. Generous by default: an ordinary busy day is a few hundred calls; 0 is no ceiling
-AUTO_CAP_KEY, AUTO_CAP = 'auto_ai_daily_calls', 1500
+# A DAY'S CEILING FOR WHAT NOBODY ASKED FOR, WHERE HE SET ONE (the owner, 2026-11-10: "client claims he barely used it. are we leaking tokens?"):
+# past the number he set under Settings → Today, agents do not start or wake by themselves and the clocks' passes wait for tomorrow; the bell
+# says why while it holds (problems.collect). What he asks for still runs. None set (0, the default): no ceiling - work never stops for a
+# number he did not choose (core-strip, 2026-12-10); what a task may spend is his spend limit (presspolicy.over)
+AUTO_CAP_KEY, AUTO_CAP = 'auto_ai_daily_calls', 0
 
 
 def calls_today(store, now: datetime = None) -> int:

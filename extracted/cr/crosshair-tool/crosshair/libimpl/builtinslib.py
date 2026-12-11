@@ -51,6 +51,7 @@ from typing import (
     get_type_hints,
 )
 
+import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import smt
@@ -61,6 +62,7 @@ from crosshair.core import (
     deep_realize,
     iter_types,
     normalize_pytype,
+    proxy_for_one_of,
     proxy_for_type,
     python_type,
     realize,
@@ -145,6 +147,7 @@ from crosshair.util import (
     CrossHairInternal,
     CrosshairUnsupported,
     CrossHairValue,
+    EmulatesTypeAttributes,
     IdKeyedDict,
     IgnoreAttempt,
     UnknownSatisfiability,
@@ -1434,6 +1437,8 @@ class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
         with NoTracing():
             return SymbolicInt(smt.ite(self.var, smt.int_val(1), smt.int_val(0)))
 
+    __floor__ = __ceil__ = __trunc__ = __int__
+
     def __float__(self):
         with NoTracing():
             symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
@@ -1995,19 +2000,11 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
 
     def __int__(self):
         with NoTracing():
-            self._check_finite_convert_to("integer")
-            return SymbolicInt(
-                smt.to_int(smt.fp_to_real(smt.fp_round_to_integral(smt.RTZ, self.var)))
-            )
+            return self._to_int(smt.RTZ)
 
     def _round_to_int(self) -> int:
-        if isinf(self):
-            raise OverflowError("cannot convert float infinity to integer")
-        if isnan(self):
-            raise ValueError("cannot convert float NaN to integer")
         with NoTracing():
-            rounded = smt.fp_round_to_integral(smt.RNE, self.var)
-            return SymbolicInt(smt.to_int(smt.fp_to_real(rounded)))  # type: ignore
+            return self._to_int(smt.RNE)  # type: ignore
 
     def _round_to_ndigits(self, ndigits: int) -> "SymbolicFloat":
         if ndigits == 0:
@@ -2021,33 +2018,37 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
             return PreciseIeeeSymbolicFloat(rounded)
 
     @assert_tracing(False)
-    def _check_finite_convert_to(self, target: str) -> None:
+    def _to_int(self, rounding_mode: smt.ExprRef) -> "SymbolicInt":
+        """Round to an integer, raising like ``int(float)`` on non-finite values."""
         space = context_statespace()
         if space.smt_fork(smt.fp_is_infinite(self.var)):
-            raise OverflowError("cannot convert Infinity to " + target)
+            raise OverflowError("cannot convert float infinity to integer")
         if space.smt_fork(smt.fp_is_nan(self.var)):
-            raise ValueError("cannot convert NaN to " + target)
+            raise ValueError("cannot convert float NaN to integer")
+        rounded = smt.fp_round_to_integral(rounding_mode, self.var)
+        return SymbolicInt(smt.to_int(smt.fp_to_real(rounded)))
 
     def __floor__(self):
         with NoTracing():
-            self._check_finite_convert_to("integer")
-            return PreciseIeeeSymbolicFloat(smt.fp_round_to_integral(smt.RTN, self.var))
+            return self._to_int(smt.RTN)
 
     def __ceil__(self):
         with NoTracing():
-            self._check_finite_convert_to("integer")
-            return PreciseIeeeSymbolicFloat(smt.fp_round_to_integral(smt.RTP, self.var))
+            return self._to_int(smt.RTP)
 
     def __trunc__(self):
         with NoTracing():
-            self._check_finite_convert_to("integer")
-            return PreciseIeeeSymbolicFloat(smt.fp_round_to_integral(smt.RTZ, self.var))
+            return self._to_int(smt.RTZ)
 
     def as_integer_ratio(self) -> Tuple[Integral, Integral]:
         with NoTracing():
-            self._check_finite_convert_to("integer ratio")
+            space = context_statespace()
+            if space.smt_fork(smt.fp_is_infinite(self.var)):
+                raise OverflowError("cannot convert Infinity to integer ratio")
+            if space.smt_fork(smt.fp_is_nan(self.var)):
+                raise ValueError("cannot convert NaN to integer ratio")
             try:
-                parts = _fp_decompose(context_statespace(), self.var)
+                parts = _fp_decompose(space, self.var)
             except CrosshairUnsupported:
                 return realize(self).as_integer_ratio()
             significand, exponent = parts.significand, parts.exponent
@@ -3016,7 +3017,7 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
         raise ValueError
 
 
-class SymbolicRange:
+class SymbolicRange(EmulatesTypeAttributes):
     start: Union[int, SymbolicInt]
     stop: Union[int, SymbolicInt]
     step: Union[int, SymbolicInt]
@@ -3288,6 +3289,13 @@ class SymbolicType(AtomicSymbolicValue, SymbolicValue, Untracable):
 
     def __getattr__(self, attrname: str) -> object:
         return getattr(self._realized(), attrname)
+
+    @property  # type: ignore
+    def __doc__(self) -> Optional[str]:  # type: ignore
+        return self._realized().__doc__
+
+    def __dir__(self) -> List[str]:
+        return dir(self._realized())
 
     def _realized(self):
         if self._realization is None:
@@ -3853,7 +3861,7 @@ def select_first(
         return result
 
 
-class AnySymbolicStr(AbcString):
+class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
     _ch_select_first = staticmethod(select_first)
 
     def __ch_is_deeply_immutable__(self) -> bool:
@@ -5207,6 +5215,12 @@ def make_union_choice(creator: SymbolicFactory, *pytypes):
     return creator(pytypes[-1])
 
 
+def make_literal_choice(creator: SymbolicFactory, *values: object) -> object:
+    if not values:
+        raise CrosshairUnsupported("Literal without values")
+    return proxy_for_one_of(values, creator.varname)
+
+
 def make_concrete_or_symbolic(typ: type):
     def make(creator: SymbolicFactory, *type_args):
         nonlocal typ
@@ -5434,9 +5448,7 @@ def _chr(i: int) -> Union[str, LazyIntSymbolicStr]:
     return chr(realize(i))
 
 
-def _dict(arg=_MISSING, **kwargs) -> Union[dict, ShellMutableMap]:
-    if not optional_context_statespace():
-        newdict: Union[dict, ShellMutableMap] = dict() if arg is _MISSING else dict(arg)
+def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
     if isinstance(arg, Mapping):
         newdict = ShellMutableMap(SimpleDict(list(arg.items())))
     elif arg is _MISSING:
@@ -5458,9 +5470,8 @@ def _dict(arg=_MISSING, **kwargs) -> Union[dict, ShellMutableMap]:
             simpledict = SimpleDict(all_items)
         else:  # we have one or more key conflicts:
             simpledict = SimpleDict([])
-            for key, val in reversed(all_items):
-                if key not in simpledict:
-                    simpledict[key] = val
+            for key, val in all_items:
+                simpledict[key] = val
         newdict = ShellMutableMap(simpledict)
     else:
         raise TypeError
@@ -5873,19 +5884,36 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
     return str(*a)
 
 
+def _sys_intern(string: str) -> str:
+    with NoTracing():
+        if isinstance(string, AnySymbolicStr):
+            # TODO: Revisit once IS_OP is intercepted for symbolic strings; this
+            # result is not identical to other interned strings of equal value.
+            return string
+    return sys.intern(string)
+
+
 def _str_join(self, itr) -> str:
     return _join(self, itr, self_type=str, item_type=str)
 
 
-def _str_percent_format(self, other):
-    # Almost nobody uses percent formatting anymore, so it's
-    # probably OK to realize here.
-    # TODO: However, collections.namedtuple still uses percent formatting to
-    # do reprs, so we should consider handling the special case when there
-    # are only "%r" substitutions.
-    if not isinstance(self, str):
-        raise TypeError
-    return self.__mod__(deep_realize(other))
+def _make_percent_format(typ: type) -> Callable:
+    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
+
+    def percent_format(self, other):
+        # Almost nobody uses percent formatting anymore, so it's
+        # probably OK to realize here.
+        # TODO: However, collections.namedtuple still uses percent formatting to
+        # do reprs, so we should consider handling the special case when there
+        # are only "%r" substitutions.
+        if not isinstance(self, typ):
+            raise TypeError(
+                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
+                f"received a '{name_of_type(type(self))}'"
+            )
+        return self.__mod__(deep_realize(other))
+
+    return percent_format
 
 
 def _bytes_join(self, itr) -> bytes:
@@ -5969,6 +5997,9 @@ def _tuple_repr(self):
 
 def make_registrations():
 
+    register_type(typing.Literal, make_literal_choice)
+    if typing_extensions.Literal is not typing.Literal:
+        register_type(typing_extensions.Literal, make_literal_choice)
     register_type(Union, make_union_choice)
 
     register_type(Final, lambda p, t: p(t))
@@ -6135,6 +6166,7 @@ def make_registrations():
             register_patch(bytes_orig_impl, with_realized_args(bytes_orig_impl))
 
     register_patch(str, _str)
+    register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
     register_patch(str.format, _str_format)
     register_patch(str.format_map, _str_format_map)
@@ -6143,7 +6175,9 @@ def make_registrations():
     register_patch(str.join, _str_join)
     register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
-    register_patch(str.__mod__, _str_percent_format)
+    register_patch(str.__mod__, _make_percent_format(str))
+    register_patch(bytes.__mod__, _make_percent_format(bytes))
+    register_patch(bytearray.__mod__, _make_percent_format(bytearray))
 
     # Patches on bytes
     register_patch(bytes.join, _bytes_join)

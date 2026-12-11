@@ -5,7 +5,12 @@ from typing import Annotated, Any, Literal, Self, cast
 
 from numpy.typing import NDArray
 
-from albumentations.augmentations.geometric._border_copies import BorderCopyInstances, translation
+from albumentations.augmentations.geometric._border_copies import (
+    BorderCopyInstances,
+    bbox_copy_id_stride,
+    keypoint_copy_id_stride,
+    translation,
+)
 from albumentations.augmentations.geometric._functional_vector_fields import (
     crop_vector_field_2d,
     translate_vector_field,
@@ -389,7 +394,9 @@ class Crop(BaseCropAndPad):
         y_min (int): Minimum y-coordinate of the crop region (top edge). Must be >= 0. Default: 0.
         x_max (int): Maximum x-coordinate of the crop region (right edge). Must be > x_min. Default: 1024.
         y_max (int): Maximum y-coordinate of the crop region (bottom edge). Must be > y_min. Default: 1024.
-        pad_if_needed (bool): Whether to pad if crop coordinates exceed image dimensions. Default: False.
+        pad_if_needed (bool): Whether to pad when needed. Crop coordinates beyond the image are padded even when
+            this is False; then only the bottom and right are padded, so the requested region of the image stays in
+            place and `pad_position` is not used. Default: False.
         border_mode (OpenCV flag): OpenCV border mode used for padding. Default: cv2.BORDER_CONSTANT.
         fill (tuple[float, ...] | float): Padding value if border_mode is cv2.BORDER_CONSTANT. Default: 0.
         fill_mask (tuple[float, ...] | float): Padding value for masks. Default: 0.
@@ -409,8 +416,8 @@ class Crop(BaseCropAndPad):
         hbb, obb
     Note:
         - The crop coordinates are applied as follows: x_min <= x < x_max and y_min <= y < y_max.
-        - If pad_if_needed is False and crop region extends beyond image boundaries, it will be clipped.
-        - If pad_if_needed is True, image will be padded to accommodate the full crop region.
+        - A crop region that extends beyond the image is padded to its full size, whatever `pad_if_needed` is.
+        - With `pad_if_needed=True` the coordinates address the image after padding placed by `pad_position`.
         - For bounding boxes and keypoints, coordinates are adjusted appropriately for both padding and cropping.
 
     Examples:
@@ -478,14 +485,14 @@ class Crop(BaseCropAndPad):
         >>> # Example 3: Crop with reflection padding and custom position
         >>> transform_reflect = A.Compose([
         ...     A.Crop(
-        ...         x_min=-20, y_min=-20, x_max=80, y_max=80,  # Negative coordinates (outside image)
+        ...         x_min=0, y_min=0, x_max=120, y_max=120,  # Larger than the 100x100 image
         ...         pad_if_needed=True,
         ...         border_mode=cv2.BORDER_REFLECT_101,  # Reflect image for padding
-        ...         pad_position="top_left"  # Apply padding at top-left
+        ...         pad_position="top_left"  # Keep the image at the top-left
         ...     ),
         ... ], bbox_params=A.BboxParams(coord_format='pascal_voc', label_fields=['bbox_labels']))
         >>>
-        >>> # The resulting crop will use reflection padding for the negative coordinates
+        >>> # The crop is 120x120: 20 reflected rows are added at the bottom and 20 columns on the right
         >>> reflect_result = transform_reflect(
         ...     image=image,
         ...     bboxes=bboxes,
@@ -596,16 +603,15 @@ class Crop(BaseCropAndPad):
         image_shape = targets.require_aligned_spatial_shape(2)
         image_height, image_width = image_shape
 
-        if not self.pad_if_needed:
-            return SampledParams(
-                params={"crop_coords": (self.x_min, self.y_min, self.x_max, self.y_max), "pad_params": None}
-            )
-
         pad_top, pad_bottom, pad_left, pad_right = self._compute_min_padding(image_height, image_width)
         pad_params = None
 
         if any([pad_top, pad_bottom, pad_left, pad_right]):
-            pad_params = self._compute_adjusted_padding(pad_top, pad_bottom, pad_left, pad_right, sampling)
+            pad_params = (
+                self._compute_adjusted_padding(pad_top, pad_bottom, pad_left, pad_right, sampling)
+                if self.pad_if_needed
+                else {"pad_top": pad_top, "pad_bottom": pad_bottom, "pad_left": pad_left, "pad_right": pad_right}
+            )
 
         return SampledParams(
             params={"crop_coords": (self.x_min, self.y_min, self.x_max, self.y_max), "pad_params": pad_params}
@@ -934,7 +940,6 @@ class CropAndPad(BorderCopyInstances, DualTransform):
         result_shape: tuple[int, int],
         shape: tuple[int, int],
         bbox_type: Literal["hbb", "obb"],
-        copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         image_shape = shape[:2]
@@ -946,7 +951,7 @@ class CropAndPad(BorderCopyInstances, DualTransform):
             result_shape,
             self.border_mode,
             bbox_type,
-            copy_id_stride,
+            bbox_copy_id_stride(),
         )
         if self.keep_size and bbox_type == "obb":
             return fgeometric.resize_bboxes(cropped, result_shape, image_shape, bbox_type)
@@ -959,7 +964,6 @@ class CropAndPad(BorderCopyInstances, DualTransform):
         pad_params: tuple[int, int, int, int] | None,
         result_shape: tuple[int, int],
         shape: tuple[int, int],
-        keypoint_copy_id_stride: int,
         **params: Any,
     ) -> np.ndarray:
         return fcrops.crop_and_pad_keypoints(
@@ -970,7 +974,7 @@ class CropAndPad(BorderCopyInstances, DualTransform):
             result_shape,
             self.keep_size,
             self.border_mode,
-            keypoint_copy_id_stride,
+            keypoint_copy_id_stride(),
         )
 
     def _border_source_shape(self, params: Mapping[str, Any]) -> tuple[int, int]:
@@ -1054,17 +1058,12 @@ class CropAndPad(BorderCopyInstances, DualTransform):
     ) -> dict[str, Any]:
         if self.px_choices is not None:
             return {"px": tuple(new_params), "px_choices": None}
-        if self.percent_choices is not None:
-            if percent_params is None:
-                msg = "percent_params must be initialized when percent_choices is set"
-                raise RuntimeError(msg)
-            return {"percent": tuple(percent_params), "percent_choices": None}
         if self.px is not None:
             return {"px": tuple(new_params)}
-        if percent_params is None:
-            msg = "percent_params must be initialized when px is not set"
-            raise RuntimeError(msg)
-        return {"percent": tuple(percent_params)}
+        percent = tuple(cast("list[float]", percent_params))
+        if self.percent_choices is not None:
+            return {"percent": percent, "percent_choices": None}
+        return {"percent": percent}
 
     def sample_parameters(
         self,
@@ -1120,58 +1119,48 @@ class CropAndPad(BorderCopyInstances, DualTransform):
         )
 
     def _get_px_params(self, sampling: SamplingContext) -> list[int]:
-        if self.px is None:
-            msg = "px is not set"
-            raise ValueError(msg)
-
-        if isinstance(self.px, int):
-            return [self.px] * 4
-        if len(self.px) == PAIR:
+        sides: Any = self.px
+        if isinstance(sides, int):
+            return [sides] * 4
+        if len(sides) == PAIR:
             if self.sample_independently:
-                return [sampling.py_random.randrange(*self.px) for _ in range(4)]
-            px = sampling.py_random.randrange(*self.px)
+                return [sampling.py_random.randrange(*sides) for _ in range(4)]
+            px = sampling.py_random.randrange(*sides)
             return [px] * 4
-        if isinstance(self.px[0], int):
-            return list(cast("tuple[int, int, int, int]", self.px))
-        # len(self.px[0]) == PAIR case - each element is a range tuple
-        return [sampling.py_random.randrange(*cast("tuple[int, int]", i)) for i in self.px]
+        if isinstance(sides[0], int):
+            return list(sides)
+        # len(sides[0]) == PAIR case - each element is a range tuple
+        return [sampling.py_random.randrange(*i) for i in sides]
 
     def _get_percent_params(self, sampling: SamplingContext) -> list[float]:
-        if self.percent is None:
-            msg = "percent is not set"
-            raise ValueError(msg)
-
-        if isinstance(self.percent, float):
-            params = [self.percent] * 4
-        elif len(self.percent) == PAIR:
+        sides: Any = self.percent
+        if isinstance(sides, float):
+            params = [sides] * 4
+        elif len(sides) == PAIR:
             if self.sample_independently:
-                params = [sampling.py_random.uniform(*self.percent) for _ in range(4)]
+                params = [sampling.py_random.uniform(*sides) for _ in range(4)]
             else:
-                px = sampling.py_random.uniform(*self.percent)
+                px = sampling.py_random.uniform(*sides)
                 params = [px] * 4
-        elif isinstance(self.percent[0], (int, float)):
-            params = list(cast("tuple[float, float, float, float]", self.percent))
+        elif isinstance(sides[0], (int, float)):
+            params = list(sides)
         else:
-            # len(self.percent[0]) == PAIR case - each element is a range tuple
-            params = [sampling.py_random.uniform(*cast("tuple[float, float]", i)) for i in self.percent]
+            # len(sides[0]) == PAIR case - each element is a range tuple
+            params = [sampling.py_random.uniform(*i) for i in sides]
 
         return params  # params = [top, right, bottom, left]
 
     def _get_px_choices_params(self, sampling: SamplingContext) -> list[int]:
-        if self.px_choices is None:
-            msg = "px_choices is not set"
-            raise ValueError(msg)
+        choices = cast("list[int]", self.px_choices)
         if self.sample_independently:
-            return [sampling.py_random.choice(self.px_choices) for _ in range(4)]
-        return [sampling.py_random.choice(self.px_choices)] * 4
+            return [sampling.py_random.choice(choices) for _ in range(4)]
+        return [sampling.py_random.choice(choices)] * 4
 
     def _get_percent_choices_params(self, sampling: SamplingContext) -> list[float]:
-        if self.percent_choices is None:
-            msg = "percent_choices is not set"
-            raise ValueError(msg)
+        choices = cast("list[float]", self.percent_choices)
         if self.sample_independently:
-            return [sampling.py_random.choice(self.percent_choices) for _ in range(4)]
-        return [sampling.py_random.choice(self.percent_choices)] * 4
+            return [sampling.py_random.choice(choices) for _ in range(4)]
+        return [sampling.py_random.choice(choices)] * 4
 
     def _get_pad_value(
         self,
@@ -1186,11 +1175,7 @@ class CropAndPad(BorderCopyInstances, DualTransform):
                 return sampling.py_random.uniform(a, b)
             return sampling.py_random.choice(fill)
 
-        if isinstance(fill, (int, float)):
-            return fill
-
-        msg = "fill should be a number or list, or tuple of two numbers."
-        raise ValueError(msg)
+        return cast("float", fill)
 
 
 __all__ = [

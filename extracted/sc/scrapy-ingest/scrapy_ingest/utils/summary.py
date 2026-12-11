@@ -45,8 +45,6 @@ def format_crawl_summary(summary):
             ("jobs", 1, jobs_table),
             ("items", summary.get("items_count", 0), items_table),
             ("requests", summary.get("requests_count", 0), requests_table),
-            ("ok", summary.get("success_requests", 0), "-"),
-            ("failed", summary.get("failed_requests", 0), "-"),
             ("logs", summary.get("logs_count", 0), logs_table),
             ("errors", summary.get("errors_count", 0), "-"),
             ("elapsed", f"{elapsed}s", "-"),

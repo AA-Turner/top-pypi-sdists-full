@@ -33,7 +33,7 @@ from coord.health.checks.stalled_pipeline import (
     probe_stalled_pipeline,
 )
 from coord.health.models import HealthContext, Severity
-from coord.merge_queue import CI_STALE_PREFIX, CONFLICT, PENDING, QueuedMerge
+from coord.merge_queue import CI_STALE_PREFIX, CONFLICT, MERGED, PENDING, QueuedMerge
 from coord.models import Assignment, Board, Machine, Repo
 from coord.worker_events import (
     UsageLimitKill,
@@ -585,6 +585,34 @@ class TestApprovedNotQueued:
             config, board=board, merge_queue_items=[]
         )
         assert results == []
+
+    def test_still_flagged_when_same_branch_entry_is_terminal(
+        self, config: Config
+    ) -> None:
+        """#4382 blocking finding: a MERGED (or SKIPPED/HUMAN_REQUIRED)
+        queue entry sharing this branch is the terminal record of a
+        DIFFERENT, earlier occupant (e.g. a `--fix-of` leg reusing an
+        already-merged branch) — not evidence that THIS approved work was
+        ever queued. `find_queue_entry_for_assignment`'s plain
+        ``(repo_github, branch)`` match would treat it as "already queued"
+        and swallow the stall with neither the CONFLICT nor the PENDING/
+        CI-stale arm able to match a terminal state. Must still flag
+        `approved_not_queued` so a human (or the dispatch arm) is not left
+        with silence."""
+        board = _board(
+            _work("work-1", test_state="passed"),
+            _review("work-1", aid="review-1", review_verdict="approve"),
+        )
+        stale_merged_entry = [QueuedMerge(
+            assignment_id="old-work-0", repo_name="vimcode", repo_github="acme/vimcode",
+            branch="issue-602-fix", target_branch="main", issue_number=602,
+            issue_title="t", state=MERGED,
+        )]
+        results = notify_mod.detect_stalled_pipeline(
+            config, board=board, merge_queue_items=stale_merged_entry
+        )
+        assert len(results) == 1
+        assert results[0][0].reason == "approved_not_queued"
 
     def test_flags_fresh_approval_confirmed_via_live_branch_sha(
         self, config: Config, monkeypatch
@@ -1593,6 +1621,88 @@ class TestDispatchPerReason:
 
         assert action.kind == "enqueued"
         assert "already enqueued" in action.detail
+
+    def test_approved_not_queued_sibling_row_wins_the_branch_still_reports_enqueued(
+        self, config: Config, coord_db
+    ) -> None:
+        """#4382: `_pipeline_heads` (what `detect_stalled_pipeline` flags as
+        the stalled row) and `group_branch_candidates`/
+        `_select_winning_work_assignment` (what `enqueue_approved_work`
+        itself uses to key the branch's queue entry) are two independent
+        "which row represents this branch" answers. `_pipeline_heads`
+        always takes the most-recently-dispatched row; the enqueue winner
+        prefers a row with a passed/skipped smoke verdict over a newer one
+        that doesn't have one yet. When they disagree, `enqueue_approved_
+        work` (the REAL function — not mocked here) genuinely creates a
+        queue entry, just keyed to the sibling's assignment_id, not the
+        flagged row's. The dispatch arm's success check must still
+        classify that as `enqueued`, not misreport it as `no_action` (the
+        exact "nothing was dispatched automatically... a human should
+        look" comment observed live on quadrafiles#83)."""
+        config.pipeline.auto_dispatch_stalled = True
+        earlier = _work(
+            "work-1", test_state="passed", dispatched_at=1000.0, finished_at=1100.0,
+        )
+        later = _work(
+            "work-2", test_state=None, dispatched_at=1200.0, finished_at=1300.0,
+        )
+        review = _review("work-1", aid="review-1", review_verdict="approve")
+        board = _board(earlier, later, review)
+
+        detections = notify_mod.detect_stalled_pipeline(
+            config, board=board, merge_queue_items=[]
+        )
+        assert len(detections) == 1
+        detection, work = detections[0]
+        # `_pipeline_heads` picks the later-dispatched row as the stalled
+        # head, even though it has no smoke verdict of its own yet.
+        assert work.assignment_id == "work-2"
+        assert detection.reason == "approved_not_queued"
+
+        action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
+
+        assert action.kind == "enqueued"
+
+    def test_approved_not_queued_terminal_same_branch_entry_reports_no_action(
+        self, config: Config, monkeypatch
+    ) -> None:
+        """#4382 blocking finding: a MERGED (or SKIPPED/HUMAN_REQUIRED) queue
+        entry sharing this branch under a DIFFERENT assignment_id (e.g.
+        #1150's reused branch — a `--fix-of` leg continuing on a branch that
+        already has a MERGED entry) is the terminal record of a different,
+        earlier occupant, never touched by `enqueue_approved_work`
+        (`refresh_entry_assignment` deliberately leaves a non-PENDING
+        existing entry alone). The dispatch arm's success check must not
+        mistake finding that stale entry for genuinely having just enqueued
+        this assignment — that would report `enqueued`/"already enqueued
+        for merge" for a dispatch that never happened, the exact
+        unconfirmed-success #2096 forbids."""
+        config.pipeline.auto_dispatch_stalled = True
+        board = _board(
+            _work("work-1", test_state="passed"),
+            _review("work-1", aid="review-1", review_verdict="approve"),
+        )
+        stale_merged_entry = [QueuedMerge(
+            assignment_id="old-work-0", repo_name="vimcode", repo_github="acme/vimcode",
+            branch="issue-602-fix", target_branch="main", issue_number=602,
+            issue_title="t", state=MERGED,
+        )]
+        detection, work = notify_mod.detect_stalled_pipeline(
+            config, board=board, merge_queue_items=stale_merged_entry
+        )[0]
+        assert detection.reason == "approved_not_queued"
+
+        # `enqueue_approved_work` genuinely declines (mirrors
+        # `refresh_entry_assignment` returning False on the terminal entry):
+        # nothing new to report in `changed`, and the live queue still only
+        # holds the stale MERGED row.
+        enqueue_stub = MagicMock(return_value=[])
+        monkeypatch.setattr("coord.merge_queue.enqueue_approved_work", enqueue_stub)
+        monkeypatch.setattr("coord.merge_queue.load_queue", lambda: stale_merged_entry)
+
+        action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
+
+        assert action.kind == "no_action"
 
     def test_merge_conflict_unresolved_dispatches_conflict_fix(
         self, config: Config, monkeypatch

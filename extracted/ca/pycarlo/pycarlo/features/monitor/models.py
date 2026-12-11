@@ -9,8 +9,9 @@ class MonitorExecutionStatus:
     """Status of a manual monitor execution.
 
     Attributes:
-        status: Execution status (IN_PROGRESS, SUCCESS, FAILURE)
-        breached: Whether the monitor breached (None if still in progress)
+        status: Execution status (QUEUED, IN_PROGRESS, SUCCESS, FAILED, CANCELLED, TIMEOUT)
+        breached: Whether the monitor breached (None if not completed, or if the run has no
+            pass/breach result)
         completed: Whether the execution has completed
     """
 

@@ -141,7 +141,7 @@ def primary_subtag(tag: str) -> str:
 
 LANGUAGE_MODULES = {
     **{code: code for code in ("ar", "bn", "ca", "da", "de", "el", "en", "es", "eu", "fr", "gl", "hi", "it", "ja",
-                               "kab", "ko", "nl", "pt", "ru", "tdt", "zh")},
+                               "kab", "ko", "mwl", "nl", "pt", "ru", "tdt", "zh")},
     **dict.fromkeys(("aao", "abh", "abv", "acm", "acq", "acw", "acx", "adf", "aeb", "aec", "afb", "apc", "apd", "arb",
                      "arq", "ars", "ary", "arz", "auz", "avl", "ayh", "ayl", "ayn", "ayp", "shu", "ssh"), "ar"),
     "cmn": "zh",
@@ -391,6 +391,8 @@ def core_language(code: str) -> LanguageSpec:
         spellers[Form.DECIMAL] = decimal_speller
     if ordinal_speller:
         spellers[Form.ORDINAL] = ordinal_speller
+    if forms is not None and "year" in forms:
+        spellers[Form.YEAR] = speller
     return replace(bare, varieties=varieties, data=FrozenMap(data),
                    recognizers=(recognizers.LEXICON, *map(recognizers.Written, shapes), *numbers),
                    verbalizers=verbalizers, spellers=spellers, writers=tuple(writers),

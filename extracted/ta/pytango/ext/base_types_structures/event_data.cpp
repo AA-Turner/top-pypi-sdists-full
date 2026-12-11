@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <pybind11/typing.h>
+
 #include "common_header.h"
 #include "convertors/type_casters.h"
 #include "client/device_attribute.h"
@@ -65,6 +67,14 @@ static Tango::DevErrorList get_errors(Tango::EventData &event_data) {
 }
 } // namespace PyEventData
 
+namespace {
+// "attr_value" is extracted in callback.cpp (PyEventCallBack::fill_py_event)
+// and stored on the Python instance. The property below exists so that the
+// generated type stubs declare it, and takes precedence over the instance
+// dict, so the value itself is kept under this private name.
+const char *const attr_value_store_name = "_attr_value";
+} // namespace
+
 void export_event_data(py::module &m) {
     py::class_<Tango::EventData, std::shared_ptr<Tango::EventData>> EventData(m,
                                                                               "EventData",
@@ -115,9 +125,18 @@ void export_event_data(py::module &m) {
                 .. versionadded:: 7.0.0
              )doc")
 
-        // We initialize "attr_value" field with None and
-        // later in callback.cpp (PyEventCallBack::fill_py_event) save extracted value
+        .def_property(
+            "attr_value",
+            [](const py::object &self) {
+                return py::reinterpret_borrow<py::typing::Optional<Tango::DeviceAttribute>>(
+                    py::getattr(self, attr_value_store_name, py::none()));
+            },
+            [](const py::object &self, const py::object &attr_value) {
+                py::setattr(self, attr_value_store_name, attr_value);
+            },
+            R"doc((:py:obj:`~tango.DeviceAttribute`) The attribute data.
 
-        .attr("attr_value") = py::none();
+                :py:obj:`None` if the event carries no value, e.g. when ``err`` is True.
+             )doc");
     fix_dynamic_attr_dealloc<Tango::EventData>();
 }

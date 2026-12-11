@@ -11,19 +11,19 @@ Sources:
 
 NPM_VERSIONS: dict[str, str] = {
     "@astrojs/check": "0.9.12",
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@stoplight/spectral-cli": "6.17.1",
     "astro": "7.4.14",
-    "html-validate": "11.26.0",
+    "html-validate": "11.27.0",
     "markdownlint-cli2": "0.24.2",
-    "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
     "prettier": "3.9.4",
-    "stylelint": "18.0.0",
-    "svelte-check": "4.7.8",
+    "stylelint": "18.2.0",
+    "svelte-check": "4.7.9",
     "typescript": "6.0.3",
-    "vue-tsc": "3.3.14",
+    "vue-tsc": "3.4.1",
 }
 
 PYPI_VERSIONS: dict[str, str] = {
@@ -36,7 +36,7 @@ PYPI_VERSIONS: dict[str, str] = {
     "pylint": "4.0.8",
     "pytest": "9.0.3",
     "ruff": "0.15.9",
-    "semgrep": "1.188.0",
+    "semgrep": "1.189.0",
     "sqlfluff": "4.3.0",
     "yamllint": "1.37.1",
 }

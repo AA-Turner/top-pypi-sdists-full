@@ -58,7 +58,9 @@ SURVEY_NAMES = (
     "roadmap",
     "milestone-proposal",
 )
-SURVEY_PREFIXES = ("role:", "holder:", "step:", "zone:")
+SURVEY_PREFIXES = ("role:",)
+# The survey's state label prefixes, dropped in #2395: spec 131 leaves no record of them
+DROPPED_PREFIXES = ("holder:", "step:", "zone:")
 SURVEY_KEYS = {
     ("gates", "blocker_label"): "release-blocker",
     ("operate", "incident_label"): "incident",
@@ -126,7 +128,7 @@ def test_s128_10_the_registry_holds_every_name_on_main_before_the_build() -> Non
     missing += [prefix for prefix in SURVEY_PREFIXES if REGISTRY.covering(prefix + "x") is None]
     assert missing == []
     assert REGISTRY.covering("role:maintainer") is REGISTRY.by_prefix("role:")
-    assert REGISTRY.covering("holder:agent") is REGISTRY.by_prefix("holder:")
+    assert [prefix for prefix in DROPPED_PREFIXES if REGISTRY.covering(prefix + "x") is not None] == []
     assert REGISTRY.covering("Release-Blocker") is REGISTRY.by_key("gates", "blocker_label")
     assert REGISTRY.covering("Role:Maintainer") is REGISTRY.by_prefix("role:")  # GitHub ignores case
 
@@ -220,15 +222,17 @@ def test_an_example_is_never_wanted() -> None:
 # The spec's "Every name in the code and the prose is in it": in Python, the `*_LABEL` and
 # `*_LABELS` constants, a name after `--label`, `--add-label` or `--remove-label`, a `label:`
 # search qualifier and a name in a GraphQL `labels: [...]` filter; in prose, a code span next to
-# the word label, labels, labelled or labeled. The reading stays strict, so a command, a flag, a
-# config key or a placeholder in a span is never taken for a name.
+# the word label, labels, labelled or labeled, or a list of spans right before it. The reading
+# stays strict, so a command, a flag, a config key or a placeholder in a span is never taken for a
+# name. Its limits: a list of spans after the word reads only the first ("labels `a` and `b`"),
+# and in a string spanning several lines an escaped `\n` moves the reported line down, up to the
+# string's last line.
 
 ROOT = Path(__file__).resolve().parents[1]
 CONSTANT = re.compile(r"(?:[A-Z0-9_]*_)?LABELS?")
 COLLECTIONS = ("frozenset", "set", "tuple", "list")
 # constants named like a label's that hold no label name, each with what it holds
 NOT_LABELS = {
-    ("src/shipmill/label_reconcile.py", "LABELS"): "the reconcile's state file, labels.json",
     ("src/shipmill/sandbox.py", "_LABEL"): "a pattern of a DNS name's label",
     ("src/shipmill/walk.py", "LABELS"): "the GraphQL selection of an item's labels",
 }
@@ -236,14 +240,21 @@ FLAGS = ("--label", "--add-label", "--remove-label")
 # a gh command in a string, `gh issue edit 5 --add-label needs-decision`; a flag a help or error
 # text mentions passes no name. `"--label", "x"` in an argument list is read item by item
 COMMAND = re.compile(r"\bgh\s")
-FLAG = re.compile(r"""--(?:add-|remove-)?label(?:=|[ ]+)(?P<names>[^\s"'`\\)\]]+)""")
+# a quoted value, `--add-label 'stale'`, is read inside its quotes
+FLAG = re.compile(
+    r"""--(?:add-|remove-)?label(?:=|[ ]+)"""
+    r"""(?:(?P<quote>\\?["'])(?P<quoted>[^"'\\\n]+)(?P=quote)|(?P<names>[^\s"'`\\)\]]+))"""
+)
 # `label:needs-decision`, `-label:postponed`, `label:"needs decision"`, `label:a,b`
 QUALIFIER = re.compile(r"""(?<![\w-])-?label:(?P<names>\\?"[^"\\]+\\?"|[^\s"'`\\)\]]+)""")
 # a GraphQL filter, `labels: ["needs-decision"]`, its names quoted (escaped inside a Python string)
 GRAPHQL = re.compile(r"""labels:\s*\[(?P<names>[^\]]*)\]""")
 GRAPHQL_NAME = re.compile(r"""\\?"([^"\\]+)\\?\"""")
 WORD = r"(?i:label|labels|labelled|labeled)"
-SPAN_BEFORE = re.compile(rf"`(?P<span>[^`\n]+)`\s+{WORD}\b")
+# before the word, a list of spans, "the `stale`, `frozen` and `later` labels", is read whole
+SPAN = r"`[^`\n]+`"
+SPAN_BEFORE = re.compile(rf"(?P<spans>(?:{SPAN}(?:,\s+(?:and\s+|or\s+)?|\s+(?:and|or)\s+))*{SPAN})\s+{WORD}\b")
+SPAN_IN = re.compile(r"`(?P<span>[^`\n]+)`")
 SPAN_AFTER = re.compile(rf"(?<![\w-]){WORD}\s+`(?P<span>[^`\n]+)`")
 FENCE = re.compile(r"^\s*(```|~~~)")
 # `<name>`, `{label}`, `$LABEL`, `%s`: a placeholder stands for a name, it is none
@@ -327,12 +338,13 @@ def names_in_code(path: str, text: str) -> list[Named]:
         if isinstance(each, ast.List | ast.Tuple | ast.Call):
             items = each.args if isinstance(each, ast.Call) else each.elts
             found += [
-                Named(path, value.lineno, value.value)
+                Named(path, value.lineno, name)
                 for flag, value in zip(items, items[1:], strict=False)
                 if isinstance(flag, ast.Constant)
                 and flag.value in FLAGS
                 and isinstance(value, ast.Constant)
                 and isinstance(value.value, str)
+                for name in split(value.value)
             ]
             found += [  # `"--add-label=stale"`, the flag and its value in one item
                 Named(path, item.lineno, name)
@@ -351,15 +363,20 @@ def names_in_code(path: str, text: str) -> list[Named]:
             continue
         if "label" not in string:
             continue
-        found += [Named(path, each.lineno + line_of(string, at) - 1, name) for at, name in names_in_string(string)]
+        # a line past the string's last is an escaped `\n`'s, so a one-line string keeps its own
+        last = each.end_lineno or each.lineno
+        found += [
+            Named(path, min(each.lineno + line_of(string, at) - 1, last), name) for at, name in names_in_string(string)
+        ]
     return found
 
 
 def names_in_string(string: str) -> list[tuple[int, str]]:
     """The names a Python string holds after a label flag of a gh command, in a `label:`
     qualifier or in a GraphQL `labels: [...]` filter, each with its offset"""
-    patterns = (FLAG, QUALIFIER) if COMMAND.search(string) else (QUALIFIER,)
-    found = [(m.start(), name) for pattern in patterns for m in pattern.finditer(string) for name in split(m["names"])]
+    flags = FLAG.finditer(string) if COMMAND.search(string) else iter(())
+    found = [(m.start(), name) for m in flags for name in split(m["quoted"] or m["names"])]
+    found += [(m.start(), name) for m in QUALIFIER.finditer(string) for name in split(m["names"])]
     return found + [(m.start(), name) for m in GRAPHQL.finditer(string) for name in GRAPHQL_NAME.findall(m["names"])]
 
 
@@ -385,12 +402,11 @@ def names_in_prose(path: str, text: str) -> list[Named]:
         else:
             kept.append("" if fenced else text_line)
     prose = "\n".join(kept)
-    found: list[Named] = []
-    for pattern in (SPAN_BEFORE, SPAN_AFTER):
-        for match in pattern.finditer(prose):
-            line = line_of(prose, match.start("span"))
-            found += [Named(path, line, name) for name in span_names(match["span"])]
-    return found
+    spans = [span for match in SPAN_BEFORE.finditer(prose) for span in SPAN_IN.finditer(prose, *match.span("spans"))]
+    spans += SPAN_AFTER.finditer(prose)
+    return [
+        Named(path, line_of(prose, match.start("span")), name) for match in spans for name in span_names(match["span"])
+    ]
 
 
 def label_names(root: Path) -> list[Named]:
@@ -447,6 +463,8 @@ def test_s128_5_the_scan_reads_each_kind_of_name(found: list[Named]) -> None:
         ("x.py", 'run(["gh", "pr", "edit", "5", "--add-label=stale"])\n', "x.py:1: 'stale'"),
         ("x.py", 'CMD = f"gh issue edit {n} --remove-label frozen"\n', "x.py:1: 'frozen'"),
         ("x.py", 'CMD = "gh pr edit 5 --label=later,needs-decision"\n', "x.py:1: 'later'"),
+        ("x.py", "CMD = \"gh pr edit 5 --add-label 'stale'\"\n", "x.py:1: 'stale'"),  # a quoted value
+        ("x.py", 'CMD = "x\\ngh pr edit 5 --add-label stale"\n', "x.py:1: 'stale'"),  # an escaped newline
         ("x.py", 'Q = "is:open -label:wontfix"\n', "x.py:1: 'wontfix'"),
         ("x.py", 'Q = "is:open label:\\"on hold\\""\n', "x.py:1: 'on hold'"),
         ("x.py", 'Q = """\nquery { search(labels: ["needs-decision", "later"]) }\n"""\n', "x.py:2: 'later'"),
@@ -455,6 +473,7 @@ def test_s128_5_the_scan_reads_each_kind_of_name(found: list[Named]) -> None:
         ("x.md", "An item labelled `later` waits.\n", "x.md:1: 'later'"),
         ("x.md", "Two `stale`\nlabels.\n", "x.md:1: 'stale'"),
         ("x.md", "Read `label:wontfix` labels.\n", "x.md:1: 'wontfix'"),
+        ("x.md", "The `stale` and `blocked` labels.\n", "x.md:1: 'stale'"),  # a list of spans
         ("x.md", "The `team:` labels.\n", "x.md:1: 'team:'"),
     ],
 )
@@ -470,6 +489,7 @@ def test_s128_5_a_name_without_a_record_fails_naming_the_file_and_line(path: str
         ("x.py", '"""gh issue edit 5 --add-label anything"""\n'),  # a docstring
         ("x.py", 'def f():\n    LOCAL_LABEL = "anything"\n'),  # not module-level
         ("x.py", 'Q = f"label:{name}"\nCMD = f"gh pr edit 5 --add-label {label}"\n'),  # placeholders
+        ("x.py", 'run(["gh", "pr", "edit", "5", "--label", "blocked,needs-decision"])\n'),  # two names
         ("x.py", 'CMD = "gh pr edit 5 --add-label role:infra"\n'),  # a prefix covers it
         ("x.py", 'Q = "is:open -label:rollout:high"\n'),  # an example name
         ("x.py", 'QUEUED_LABEL = "land-queued"\n'),  # a config key's default
@@ -478,7 +498,7 @@ def test_s128_5_a_name_without_a_record_fails_naming_the_file_and_line(path: str
         ("x.md", "Set the `queued_label` label name, or `[land.window] bypass_labels` labels.\n"),  # config keys
         ("x.md", "Its `--park` labels it.\n"),  # a flag
         ("x.md", "The `role:<name>` label and the `{label}` label.\n"),  # a prefix, a placeholder
-        ("x.md", "The `holder:` labels.\n"),  # a prefix alone
+        ("x.md", "The `role:` labels.\n"),  # a prefix alone
         ("x.md", "Run `gh issue edit 5 --add-label later` labels.\n"),  # a command
         ("x.md", "The `full-ci` label.\n"),  # an example name
         ("x.md", "```bash\n# the `waiting` label\n```\n"),  # a fenced block is no prose

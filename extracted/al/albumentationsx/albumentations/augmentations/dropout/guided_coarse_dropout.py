@@ -8,9 +8,11 @@ from pydantic import AfterValidator, Field
 
 import albumentations.augmentations.dropout.functional as fdropout
 from albumentations.augmentations.dropout.transforms import BaseDropout, BaseDropoutInitSchema, DropoutFillValue
+from albumentations.augmentations.utils import warn_unchanged
 from albumentations.core.bbox_utils import BboxProcessor, denormalize_bboxes, normalize_bboxes
 from albumentations.core.invocation import SamplingContext
 from albumentations.core.keypoints_utils import KeypointsProcessor
+from albumentations.core.label_manager import numeric_selection
 from albumentations.core.pydantic import check_range_bounds, nondecreasing
 from albumentations.core.transform_params import SampledParams, TargetSet
 from albumentations.core.type_definitions import VECTOR_FIELD_2D_TARGETS, Targets
@@ -77,6 +79,7 @@ class GuidedCoarseDropout(BaseDropout):
         - The region is aligned metadata and is returned unchanged. Place this transform before
           geometry changes unless the caller has already aligned the region to their coordinates.
         - If no eligible pixels remain, the transform is a no-op.
+        - A region that is not a binary 2-D array of the image size drops nothing and raises a `UserWarning`.
         - fill="random_uniform" samples one value per original hole, including holes whose
           rectangular footprint is clipped by the eligible region.
 
@@ -139,21 +142,12 @@ class GuidedCoarseDropout(BaseDropout):
 
     def _get_dropout_region(self, data: dict[str, Any], image_shape: tuple[int, int]) -> np.ndarray:
         region = data[self.region_key]
-        if not isinstance(region, np.ndarray) or region.ndim != 2 or region.shape != image_shape:
-            msg = f"{self.region_key} must be a 2-D array with shape {image_shape}"
-            raise ValueError(msg)
-        valid_dtype = (
-            np.issubdtype(region.dtype, np.bool_)
-            or np.issubdtype(region.dtype, np.integer)
-            or np.issubdtype(
-                region.dtype,
-                np.floating,
-            )
-        )
-        if not valid_dtype or not np.all(np.isfinite(region)) or not np.all((region == 0) | (region == 1)):
-            msg = f"{self.region_key} must be binary with values 0 or 1"
-            raise ValueError(msg)
-        return region.astype(bool, copy=False)
+        if isinstance(region, np.ndarray) and region.ndim == 2 and region.shape == image_shape:
+            valid_dtype = any(np.issubdtype(region.dtype, kind) for kind in (np.bool_, np.integer, np.floating))
+            if valid_dtype and np.all((region == 0) | (region == 1)):
+                return region.astype(bool, copy=False)
+        warn_unchanged("GuidedCoarseDropout", f"{self.region_key} is not a binary 2-D array of the image size")
+        return np.zeros(image_shape, dtype=bool)
 
     def _get_protected_bboxes(
         self,
@@ -172,25 +166,11 @@ class GuidedCoarseDropout(BaseDropout):
         first_metadata = (
             None if not label_fields else bbox_processor.label_manager.metadata["bboxes"].get(label_fields[0])
         )
-        if all(isinstance(label, (int, float)) for label in self.protected_bbox_labels):
-            if first_metadata is not None and first_metadata.encoder is not None:
-                # Integer ids beyond float32 range are stored as encoder indices.
-                encoder = first_metadata.encoder
-                protected_labels = encoder.transform(
-                    [label for label in self.protected_bbox_labels if label in encoder.classes_]
-                )
-            else:
-                protected_labels = np.asarray(self.protected_bbox_labels)
+        if first_metadata is not None and first_metadata.encoder is not None:
+            # Labels that this sample does not have protect nothing.
+            protected_labels = first_metadata.encoder.codes_equal_to(self.protected_bbox_labels)
         else:
-            if label_fields is None:
-                raise ValueError("BboxParams.label_fields is required for string protected_bbox_labels")
-            metadata = bbox_processor.label_manager.metadata["bboxes"][label_fields[0]]
-            if metadata.encoder is None:
-                raise ValueError(f"No encoder found for label field {label_fields[0]}")
-            try:
-                protected_labels = metadata.encoder.transform(self.protected_bbox_labels)
-            except KeyError:
-                return None
+            protected_labels = numeric_selection(self.protected_bbox_labels, first_metadata)
         selected = bboxes[np.isin(bboxes[:, 4], protected_labels), :4]
         return denormalize_bboxes(selected, image_shape) if len(selected) else None
 
@@ -285,7 +265,6 @@ class GuidedCoarseDropout(BaseDropout):
     ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
         if dropout_mask is None:
             return img
-        self._validate_fill_channel_count(img, {2, 3})
         return fdropout.fill_masked_holes(img, holes, dropout_mask, self.fill, np.random.default_rng(seed))
 
     def apply_to_images(  # type: ignore[override]  # pyrefly: ignore[bad-override]

@@ -535,9 +535,11 @@ class QRBillTests(unittest.TestCase):
 
 
 class CommandLineTests(unittest.TestCase):
+    SCRIPT_PATH = "qrbill/cli.py"
+
     def test_no_args(self):
         out, err = subprocess.Popen(
-            [sys.executable, 'scripts/qrbill'],
+            [sys.executable, self.SCRIPT_PATH],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ).communicate()
         self.assertIn(
@@ -548,7 +550,7 @@ class CommandLineTests(unittest.TestCase):
     def test_minimal_args(self):
         with tempfile.NamedTemporaryFile(suffix='.svg') as tmp:
             out, err = subprocess.Popen([
-                sys.executable, 'scripts/qrbill', '--account', 'CH 53 8000 5000 0102 83664',
+                sys.executable, self.SCRIPT_PATH, '--account', 'CH 53 8000 5000 0102 83664',
                 '--creditor-name',  'Jane', '--creditor-postalcode', '1000',
                 '--creditor-city', 'Lausanne',
                 '--output', tmp.name,
@@ -558,7 +560,7 @@ class CommandLineTests(unittest.TestCase):
     def test_combined_address(self):
         with tempfile.NamedTemporaryFile(suffix='.svg') as tmp:
             out, err = subprocess.Popen([
-                sys.executable, 'scripts/qrbill', '--account', 'CH 53 8000 5000 0102 83664',
+                sys.executable, self.SCRIPT_PATH, '--account', 'CH 53 8000 5000 0102 83664',
                 '--creditor-name',  'Jane', '--creditor-line1', 'Av. des Fleurs 5',
                 '--creditor-line2', '1000 Lausanne',
                 '--output', tmp.name,
@@ -568,7 +570,7 @@ class CommandLineTests(unittest.TestCase):
     def test_svg_result(self):
         with tempfile.NamedTemporaryFile(suffix='.svg') as tmp:
             cmd = [
-                sys.executable, 'scripts/qrbill', '--account', 'CH 44 3199 9123 0008 89012',
+                sys.executable, self.SCRIPT_PATH, '--account', 'CH 44 3199 9123 0008 89012',
                 '--creditor-name',  'Jane', '--creditor-postalcode', '1000',
                 '--creditor-city', 'Lausanne', '--reference-number', '210000000003139471430009017',
                 '--extra-infos', 'Order of 15.09.2019', '--output', tmp.name,
@@ -582,7 +584,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_text_result(self):
         cmd = [
-            sys.executable, 'scripts/qrbill', '--account', 'CH 44 3199 9123 0008 89012',
+            sys.executable, self.SCRIPT_PATH, '--account', 'CH 44 3199 9123 0008 89012',
             '--creditor-name',  'Jane', '--creditor-postalcode', '1000',
             '--creditor-city', 'Lausanne', '--reference-number', '210000000003139471430009017',
             '--additional-information', 'Order of 15.09.2019', '--text',

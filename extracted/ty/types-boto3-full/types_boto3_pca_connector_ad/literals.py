@@ -178,6 +178,7 @@ ListTemplatesPaginatorName = Literal["list_templates"]
 PrivateKeyAlgorithmType = Literal["ECDH_P256", "ECDH_P384", "ECDH_P521", "RSA"]
 ServicePrincipalNameStatusReasonType = Literal[
     "DIRECTORY_ACCESS_DENIED",
+    "DIRECTORY_NOT_ACTIVE",
     "DIRECTORY_NOT_REACHABLE",
     "DIRECTORY_RESOURCE_NOT_FOUND",
     "INTERNAL_FAILURE",

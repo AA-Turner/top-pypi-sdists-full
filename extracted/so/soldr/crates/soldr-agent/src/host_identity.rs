@@ -1,0 +1,62 @@
+//! One Ed25519 seed for enrollment and the peer identity.
+use crate::{proto, Result};
+use kernal_api::crypto::ed25519::SigningKey;
+use kernal_api::p2p::SecretKey;
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+
+// Deliberately no Debug: this value holds private key material.
+pub struct HostKey(SigningKey);
+impl HostKey {
+    pub fn public_key(&self) -> String {
+        proto::encode(&self.0.public_key())
+    }
+    pub fn sign_challenge(&self, nonce: &str, name: &str) -> String {
+        proto::encode(&self.0.sign(&proto::signing_bytes(nonce, name)))
+    }
+    /// Use the enrollment seed for the peer identity.
+    pub fn peer_secret_key(&self) -> SecretKey {
+        SecretKey::from_bytes(&self.0.to_seed())
+    }
+}
+
+/// Publish a fully written 0600 seed atomically, without replacing any key.
+/// The parent must exist and be controlled by the service user. Concurrent
+/// creators load the winning seed; interrupted writers never publish partial keys.
+pub fn load_or_create(path: &Path) -> Result<HostKey> {
+    match load(path) {
+        Ok(key) => return Ok(key),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(error) => return Err(error),
+    }
+    let key = SigningKey::generate().map_err(|_| "host key randomness unavailable")?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = kernal_api::fs::TemporaryFile::new_in(parent)?;
+    soldr_platform::fs::permissions::restore_mode(staged.path(), Some(0o600))?;
+    staged.write_all(&key.to_seed())?;
+    staged.as_file().sync_all()?;
+    match staged.persist_noclobber(path) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.error.into()),
+    }
+    load(path)
+}
+fn load(path: &Path) -> Result<HostKey> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() != 32 {
+        return Err("host key must be a regular 32-byte seed file".into());
+    }
+    soldr_platform::fs::permissions::restore_mode(path, Some(0o600))?;
+    let mut seed = [0; 32];
+    std::fs::File::open(path)?.read_exact(&mut seed)?;
+    Ok(HostKey(SigningKey::from_seed(&seed)))
+}

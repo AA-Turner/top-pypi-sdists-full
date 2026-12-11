@@ -18,6 +18,7 @@ from taktile_auth.exceptions import (
     LoopDetectedException,
     TaktileAuthException,
 )
+from taktile_auth.folder_access import FolderAccess
 from taktile_auth.recursion import (
     RECURSION_CACHE_REALM,
     RecursionDecision,
@@ -38,6 +39,7 @@ __all__ = [
     "Actor",
     "AuthClient",
     "DynamoDBSharedCounter",
+    "FolderAccess",
     "InsufficientRightsException",
     "InvalidAuthException",
     "LoopDetectedException",

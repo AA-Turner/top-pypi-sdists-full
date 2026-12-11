@@ -89,10 +89,11 @@ def uses_skill(store) -> dict:
 
 def definition(store, src) -> dict:
     """The workflow as data (PW-203), read from the source it has always been stored on."""
+    from . import flow
     cfg = cfg_of(src); sid = src.get('SourceId') if isinstance(src, dict) else None
-    # a saved flow that is one agent step carries its words on that step (flow.steps_of), not on the config
-    lone = cfg['flow'][-1] if isinstance(cfg.get('flow'), list) and cfg['flow'] and isinstance(cfg['flow'][-1], dict) else {}
-    if lone.get('kind') == 'agent': cfg = {**cfg, 'prompt': cfg.get('prompt') or lone.get('prompt'), 'skill': cfg.get('skill') or lone.get('skill')}
+    # ...its words and skill as its run reads them (flow.held; a real-data replay, 2026-12-09: a card showed "Skill: old -> new" on a routine of
+    # steps, the press saved it on the step, and the routine read back still said the skill kept on the routine itself)
+    if isinstance(cfg.get('flow'), list) and (a := flow.held(cfg)[-1:]) and a[0].get('kind') == 'agent': cfg = {**cfg, 'prompt': a[0]['prompt'], 'skill': a[0]['skill']}
     skill = str(cfg.get('skill') or '').strip().lstrip('/')
     steps = skill_text(cfg, skill)
     return {'source_id': sid, 'type': cfg.get('type'), 'title': cfg.get('title') or (src.get('Address') if isinstance(src, dict) else '') or '',
@@ -416,7 +417,7 @@ def change_of(store, tid: int, p: dict) -> tuple:
     p = {**p, 'title': p.get('rename')}
     cfg = cfg_of(src)
     if not is_workflow(src): return setup_change(src, cfg, p)             # ...a report or a dashboard: its own fields, the same one card and save
-    was, new = flow.steps_of(cfg), p.get('flow')
+    was, new = flow.held(cfg), p.get('flow')
     # ...and its clock and its name, beside or without its steps: one card, one save (save - the editor's own)
     patch = {k: p[k] for k in (*CLOCK, 'title', 'goal', 'done_when') if p.get(k) not in (None, '')}
     # ...AND WHAT ELSE IT IS SAVED WITH (the owner, 2026-11-26: a routine rewritten for his press still said "browser on" and a goal "for manual
@@ -436,7 +437,7 @@ def change_of(store, tid: int, p: dict) -> tuple:
         agent = [i for i, x in enumerate(was) if x.get('kind') == 'agent']
         if len(agent) != 1: return {}, "this routine has no one agent step to give new instructions to - send `flow`, its steps whole"
         new = [{**x, 'prompt': str(p['prompt']).strip()} if i == agent[0] else x for i, x in enumerate(was)]
-    if new is None and (patch or uses): new = was                           # ...its clock, its name or its skill alone
+    if new is None and (patch or uses): new = was                          # ...its clock, its name or its skill alone
     if uses and uses != had and isinstance(new, list):
         agent = [i for i, x in enumerate(new) if isinstance(x, dict) and x.get('kind') == 'agent']
         if len(agent) != 1: return {}, 'this routine has no one agent step to use a skill - send `flow`, its steps whole, the skill on the step that uses it'
@@ -453,11 +454,15 @@ def change_of(store, tid: int, p: dict) -> tuple:
         [{'label': 'Name', 'was': cfg.get('title') or src.get('Address') or '', 'now': patch['title']}] if patch.get('title') and patch['title'] != cfg.get('title') else []) + (
         [{'label': 'Browser', 'was': ON[not patch['browser']], 'now': ON[patch['browser']]}] if 'browser' in patch else [])
     words = {k: patch[k] for k in ('goal', 'done_when') if patch.get(k) and patch[k] != cfg.get(k)}
-    if not flow.diff(was, new) and not rows and not words: return {}, 'that is the routine as it already is'
-    return change_card({'action': 'repair_workflow', 'source_id': src['SourceId'], 'title': cfg.get('title') or src.get('Address') or '', 'flow': new,
-            **({'adds_skill': p['adds_skill']} if uses and p.get('adds_skill') and skills.key(uses) == p['adds_skill'].get('slug') else {}),
-            'was': was, 'rows': rows, 'why': ' '.join(str(p.get('why') or '').split())[:300], 'facts': facts(store, src),
-            **({'patch': {**clock, **{k: patch[k] for k in ('title', 'browser', *words) if patch.get(k) not in (None, '')}}, 'before': {k: cfg.get(k) or '' for k in words}} if rows or words else {})}), ''
+    carried = {'adds_skill': p['adds_skill']} if uses and p.get('adds_skill') and skills.key(uses) == p['adds_skill'].get('slug') else {}
+    saves = {**clock, **{k: patch[k] for k in ('title', 'browser', *words) if patch.get(k) not in (None, '')}} if rows or words else {}
+    # ...ONE OBJECT: what the card shows after the press is read (facts) off the very config its press saves (flow.change) - a replay's card
+    # named a skill the press never stored
+    now = facts(store, src, {**cfg, **flow.change(new), **saves})
+    if not flow.diff(was, new) and not rows and not words and now == facts(store, src) and not carried: return {}, 'that is the routine as it already is'
+    return change_card({'action': 'repair_workflow', 'source_id': src['SourceId'], 'title': cfg.get('title') or src.get('Address') or '', 'flow': new, **carried,
+            'was': was, 'rows': rows, 'why': ' '.join(str(p.get('why') or '').split())[:300], 'facts': facts(store, src), 'now': now,
+            **({'patch': saves, 'before': {k: cfg.get(k) or '' for k in words}} if saves else {})}), ''
 
 
 # THE ROUTINE AS IT STANDS, IN ITS KEY FIELDS (the owner, 2026-11-26: he approved new instructions over a goal that still said "for manual
@@ -475,12 +480,8 @@ def facts(store, src, cfg: dict = None) -> dict:
 def after(p: dict) -> list:
     """[{label, now, was?}] - a routine's key fields as its change card's press leaves them, `was` on each one the press changes. Its goal
     and its done-when are here while they stay as they are: changed, each is a box of its own on the card (texts)."""
-    from . import flow
     had, patch = p.get('facts') or {}, p.get('patch') or {}
-    now = {**{k: v for k, v in had.items() if not patch.get({v: k for k, v in WORDS.items()}.get(k))},
-           **({'Browser': ON[bool(patch['browser'])]} if 'browser' in patch else {}), **{r['label']: r['now'] for r in p.get('rows') or [] if r.get('label') == 'Runs'}}
-    lone = [x for x in flow.steps_of({'flow': p.get('flow')}) if isinstance(x, dict) and x.get('kind') == 'agent']
-    if len(lone) == 1 and lone[0].get('skill'): now['Skill'] = str(lone[0]['skill']).strip().lstrip('/')
+    now = {k: v for k, v in (p.get('now') or had).items() if not patch.get({v: k for k, v in WORDS.items()}.get(k))}
     return [{'label': k, 'now': v or 'none', **({'was': had.get(k) or 'none'} if v != had.get(k) else {})} for k, v in now.items() if v or k != 'Done when']
 
 
@@ -681,7 +682,7 @@ def running(store, sid) -> dict | None:
     from . import presswait, terminal
     from .agents import LIVE_STATUSES
     for t in store.dock_tasks(f'workflow:{sid}', limit=3):
-        if t.get('Status') not in LIVE_STATUSES or presswait.task_held(store, t['TaskId']): continue
+        if t.get('Status') not in LIVE_STATUSES or presswait.holding(at=(store, t['TaskId'])): continue
         q, tid = store.get_dispatch(t['TaskId']), t['TaskId']
         turn = any(x.task_id == tid and x.alive and getattr(x, 'busy', True) for x in list(terminal.SESSIONS.values()))  # ...a terminal's is its work
         if at_work(tid) or turn or (q and q.get('State') != 'failed'): return t
@@ -750,11 +751,11 @@ def land(store, t: dict, trigger: str) -> list:
     """A NEW RUN ARRIVES ON THE ROUTINE'S TASK: the last run's cards that still wait are greyed where they stand (proposals.RUN_REPLACED - his
     edits kept on them, nothing taken off), its agent told so by each card's event; a closed task is opened again by the one reopen; and the run
     is the row's arrival (store.reopened_at), as new mail on a task is. -> the review ids greyed."""
-    from . import general
+    from . import general, verdicts
     from .proposals import RUN_REPLACED
     tid = int(t['TaskId'])
     rids = [r['ReviewId'] for r in store._rows("SELECT ReviewId FROM review WHERE TaskId=? AND Status IN ('pending','held')", (tid,))
-            if store.decide_review(r['ReviewId'], 'superseded', None, 'taskuary', note=RUN_REPLACED)]
+            if verdicts.settle(store, r['ReviewId'], 'superseded', None, 'taskuary', note=RUN_REPLACED)]
     if rids: store.audit('task', tid, 'cards_passed', 'taskuary', 'system', {'rids': rids, 'why': RUN_REPLACED})
     if t.get('Status') in ('done', 'dropped'): general.reopen(store, tid, 'workflow', RAN, {'trigger': trigger})
     else: store.audit('task', tid, RAN, 'workflow', 'agent', {'trigger': trigger})

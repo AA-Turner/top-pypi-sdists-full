@@ -14,6 +14,8 @@ Usage::
         Client,
         EndUserMessagingClient,
         JobSuccessWaiter,
+        ListAgreementAcceptancesPaginator,
+        ListAgreementsPaginator,
         ListBrandProfileAttributesPaginator,
         ListBrandProfilesPaginator,
         ListJobsPaginator,
@@ -27,6 +29,8 @@ Usage::
     brand_profile_active_waiter: BrandProfileActiveWaiter = client.get_waiter("brand_profile_active")
     job_success_waiter: JobSuccessWaiter = client.get_waiter("job_success")
 
+    list_agreement_acceptances_paginator: ListAgreementAcceptancesPaginator = client.get_paginator("list_agreement_acceptances")
+    list_agreements_paginator: ListAgreementsPaginator = client.get_paginator("list_agreements")
     list_brand_profile_attributes_paginator: ListBrandProfileAttributesPaginator = client.get_paginator("list_brand_profile_attributes")
     list_brand_profiles_paginator: ListBrandProfilesPaginator = client.get_paginator("list_brand_profiles")
     list_jobs_paginator: ListJobsPaginator = client.get_paginator("list_jobs")
@@ -37,6 +41,8 @@ Usage::
 
 from .client import EndUserMessagingClient
 from .paginator import (
+    ListAgreementAcceptancesPaginator,
+    ListAgreementsPaginator,
     ListBrandProfileAttributesPaginator,
     ListBrandProfilesPaginator,
     ListJobsPaginator,
@@ -52,6 +58,8 @@ __all__ = (
     "Client",
     "EndUserMessagingClient",
     "JobSuccessWaiter",
+    "ListAgreementAcceptancesPaginator",
+    "ListAgreementsPaginator",
     "ListBrandProfileAttributesPaginator",
     "ListBrandProfilesPaginator",
     "ListJobsPaginator",

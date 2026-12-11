@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ophyd-async
-Version: 0.22.0
+Version: 0.23.0
 Summary: Asynchronous Bluesky hardware abstraction code, compatible with control systems like EPICS and Tango
 Author-email: Tom Cobb <tom.cobb@diamond.ac.uk>
 License-Expression: BSD-3-Clause
@@ -14,20 +14,20 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: numpy
-Requires-Dist: bluesky>=1.13.1rc2
+Requires-Dist: bluesky>=1.16
 Requires-Dist: event-model>=1.23
 Requires-Dist: pyyaml
 Requires-Dist: colorlog
 Requires-Dist: pydantic>=2.0
 Requires-Dist: pydantic-numpy
 Requires-Dist: stamina>=23.1.0
-Requires-Dist: scanspec>=1.0.0
+Requires-Dist: scanspec<2,>=1.0.0
 Requires-Dist: velocity-profile
 Requires-Dist: typing-extensions>=4.14
 Provides-Extra: sim
 Requires-Dist: h5py; extra == "sim"
 Provides-Extra: ca
-Requires-Dist: aioca>=2.0a4; extra == "ca"
+Requires-Dist: aioca>=2.0; extra == "ca"
 Provides-Extra: pva
 Requires-Dist: p4p>=4.2.0; extra == "pva"
 Provides-Extra: tango

@@ -2,13 +2,15 @@
 
 use crate::adapters::dispatch::main::session::check_destination::check_destination;
 use crate::adapters::dispatch::main::session::connect_destination::connect_destination;
-use crate::auth::models::Secret;
 use crate::file_store::main::gcs_key_source::gcs_key_source;
 use crate::file_store::main::s3_key_source::s3_key_source;
-use crate::google_identity::main::environment_credentials::environment_credentials;
 use crate::http_source::main::http_credential_source::http_credential_source;
 use crate::loader::main::_check_source::check_source;
 use crate::project::models::{ConnectionConfig, ProjectConfig};
+use crate::store_paths::main::connection_store::connection_store;
+use crate::store_paths::models::StoreKind;
+use sqlload_auth::auth::models::Secret;
+use sqlload_auth::google_identity::main::environment_credentials::environment_credentials;
 
 /// One line per check (`ok`, `warn` or `fail`), and whether nothing failed: where each S3 connection's keys, how each BigQuery and GCS connection signs in and each HTTP connection's credentials come from, then each target and source; `connect = false` skips them.
 pub async fn debug_project(project: &ProjectConfig, connect: bool) -> (Vec<String>, bool) {
@@ -70,7 +72,12 @@ fn connection_lines(project: &ProjectConfig) -> (Vec<String>, bool) {
     for (name, connection) in &project.connections {
         let found = match connection {
             ConnectionConfig::S3 { profile, .. } => {
-                s3_key_source(profile.as_deref()).map(|source| format!("S3 keys from {source}"))
+                let keys = connection_store(connection).and_then(|store| match store {
+                    StoreKind::S3 { keys, .. } => keys,
+                    _ => None,
+                });
+                s3_key_source((profile.as_deref(), keys.as_deref()))
+                    .map(|source| format!("S3 keys from {source}"))
             }
             ConnectionConfig::Gcs {
                 service_account_key,

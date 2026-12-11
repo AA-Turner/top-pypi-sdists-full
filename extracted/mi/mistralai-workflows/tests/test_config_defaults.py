@@ -9,6 +9,7 @@ from pydantic import SecretStr, ValidationError
 from temporalio.testing import WorkflowEnvironment
 
 from mistralai.workflows import activity
+from mistralai.workflows.core import worker as sdk_worker
 from mistralai.workflows.core.config.config import AppConfig, PayloadCompressionConfig, WorkerConfig
 from mistralai.workflows.core.definition.workflow_definition import get_workflow_definition
 from mistralai.workflows.core.execution.concurrency._concurrency_workflow import (
@@ -83,6 +84,68 @@ class TestAgentServerUrlDefault:
             )
 
             assert {worker.config()["max_concurrent_activities"] for worker in workers} == {1}
+
+    def test_max_concurrent_workflow_tasks_defaults_to_none(self):
+        assert WorkerConfig().max_concurrent_workflow_tasks is None
+
+    def test_max_concurrent_workflow_tasks_can_be_unset_with_null(self, monkeypatch):
+        monkeypatch.setenv("MAX_CONCURRENT_WORKFLOW_TASKS", "null")
+
+        assert AppConfig().worker.max_concurrent_workflow_tasks is None
+
+    @pytest.mark.parametrize("invalid", [0, 1])
+    def test_max_concurrent_workflow_tasks_rejects_values_below_two(self, invalid: int):
+        with pytest.raises(ValidationError):
+            WorkerConfig(max_concurrent_workflow_tasks=invalid)
+
+    @pytest.mark.asyncio
+    async def test_max_concurrent_workflow_tasks_is_not_passed_by_default(
+        self, temporal_env: WorkflowEnvironment, monkeypatch
+    ):
+        monkeypatch.delenv("MAX_CONCURRENT_WORKFLOW_TASKS", raising=False)
+        captured_kwargs: list[dict] = []
+        original_worker = sdk_worker.Worker
+
+        def record_worker(*args, **kwargs):
+            captured_kwargs.append(dict(kwargs))
+            return original_worker(*args, **kwargs)
+
+        with (
+            patch("mistralai.workflows.core.worker.get_all_temporal_activities", return_value=[]),
+            patch("mistralai.workflows.core.worker.Worker", side_effect=record_worker),
+            ExitStack() as registrations,
+        ):
+            workers, _ = _create_temporal_workers(
+                temporal_client=temporal_env.client,
+                workflows=[],
+                config=AppConfig(worker={"local_retry_backoff_coefficient": 0}),
+                task_queue="test-task-queue",
+                workflow_config_registrations=registrations,
+            )
+
+            assert captured_kwargs
+            assert all("max_concurrent_workflow_tasks" not in kwargs for kwargs in captured_kwargs)
+            assert {worker.config()["max_concurrent_workflow_tasks"] for worker in workers} == {None}
+
+    @pytest.mark.asyncio
+    async def test_max_concurrent_workflow_tasks_reaches_every_temporal_worker(
+        self, temporal_env: WorkflowEnvironment, monkeypatch
+    ):
+        monkeypatch.setenv("MAX_CONCURRENT_WORKFLOW_TASKS", "8")
+
+        with (
+            patch("mistralai.workflows.core.worker.get_all_temporal_activities", return_value=[]),
+            ExitStack() as registrations,
+        ):
+            workers, _ = _create_temporal_workers(
+                temporal_client=temporal_env.client,
+                workflows=[],
+                config=AppConfig(worker={"local_retry_backoff_coefficient": 0}),
+                task_queue="test-task-queue",
+                workflow_config_registrations=registrations,
+            )
+
+            assert {worker.config()["max_concurrent_workflow_tasks"] for worker in workers} == {8}
 
     def test_connection_stream_limit_defaults_to_100(self):
         assert WorkerConfig().connection_stream_limit == 100

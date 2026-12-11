@@ -36,13 +36,21 @@ class CalculateSpendAllocationBudgetQuotasResponse(google.protobuf.message.Messa
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     QUOTAS_FIELD_NUMBER: builtins.int
+    LINE_ITEM_UIDS_WITH_REMAINING_ALLOCATION_FIELD_NUMBER: builtins.int
     @property
     def quotas(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[sentry_protos.billing.v1.quota_config_pb2.QuotaConfig]: ...
+    @property
+    def line_item_uids_with_remaining_allocation(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.str]:
+        """Allocated line items the project still has allocation left in. The project is
+        exempt from organization-scope quotas for these line items.
+        """
+
     def __init__(
         self,
         *,
         quotas: collections.abc.Iterable[sentry_protos.billing.v1.quota_config_pb2.QuotaConfig] | None = ...,
+        line_item_uids_with_remaining_allocation: collections.abc.Iterable[builtins.str] | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["quotas", b"quotas"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["line_item_uids_with_remaining_allocation", b"line_item_uids_with_remaining_allocation", "quotas", b"quotas"]) -> None: ...
 
 global___CalculateSpendAllocationBudgetQuotasResponse = CalculateSpendAllocationBudgetQuotasResponse

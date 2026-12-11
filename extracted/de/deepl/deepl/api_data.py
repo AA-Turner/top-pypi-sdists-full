@@ -44,12 +44,14 @@ class TextResult:
         billed_characters: Optional[int],
         model_type_used: Optional[str] = None,
         tag_handling_version: Optional[str] = None,
+        customizations: Optional["TextResultCustomizations"] = None,
     ):
         self.text = text
         self.detected_source_lang = detected_source_lang
         self.billed_characters = billed_characters
         self.model_type_used = model_type_used
         self.tag_handling_version = tag_handling_version
+        self.customizations = customizations
 
     def __str__(self):
         return self.text
@@ -2052,6 +2054,370 @@ class TranslationMemoryJob:
         return self._source_content_length
 
 
+class ExampleDocumentInfo:
+    """Information about an example document. Only fully imported documents
+    exist; their content cannot be retrieved.
+
+    :param example_document_id: Unique ID assigned to the example document.
+    :param name: Name of the example document.
+    :param source_language: Language of the document, detected during import.
+        The document applies to translations into this language.
+    :param creation_time: Timestamp when the example document was created.
+    """
+
+    def __init__(
+        self,
+        example_document_id: str,
+        name: str,
+        source_language: str,
+        creation_time: Optional[datetime.datetime] = None,
+    ):
+        self._example_document_id = example_document_id
+        self._name = name
+        self._source_language = source_language
+        self._creation_time = creation_time
+
+    def __str__(self) -> str:
+        return f'ExampleDocument "{self.name}" ({self.example_document_id})'
+
+    @staticmethod
+    def from_json(json) -> "ExampleDocumentInfo":
+        """Create ExampleDocumentInfo from the given API JSON object."""
+        return ExampleDocumentInfo(
+            example_document_id=json["example_document_id"],
+            name=json["name"],
+            source_language=json["source_language"],
+            creation_time=parse_optional_timestamp(json.get("creation_time")),
+        )
+
+    @property
+    def example_document_id(self) -> str:
+        """Returns the unique ID of the example document."""
+        return self._example_document_id
+
+    @property
+    def name(self) -> str:
+        """Returns the name of the example document."""
+        return self._name
+
+    @property
+    def source_language(self) -> str:
+        """Returns the language code of the example document."""
+        return self._source_language
+
+    @property
+    def creation_time(self) -> Optional[datetime.datetime]:
+        """Returns the creation timestamp, if provided by the API."""
+        return self._creation_time
+
+
+class ExampleDocumentImport:
+    """A newly created example document import job.
+
+    The file must be uploaded to upload_url before expires_at; processing
+    starts automatically once the upload is detected.
+
+    :param job_id: Unique ID assigned to the import job.
+    :param upload_url: URL to upload the file to.
+    :param expires_at: Timestamp after which the upload URL is no longer
+        valid.
+    """
+
+    def __init__(
+        self,
+        job_id: str,
+        upload_url: str,
+        expires_at: Optional[datetime.datetime] = None,
+    ):
+        self._job_id = job_id
+        self._upload_url = upload_url
+        self._expires_at = expires_at
+
+    def __str__(self) -> str:
+        return f"ExampleDocumentImport ({self.job_id})"
+
+    @staticmethod
+    def from_json(json) -> "ExampleDocumentImport":
+        """Create ExampleDocumentImport from the given API JSON object."""
+        return ExampleDocumentImport(
+            job_id=json["job_id"],
+            upload_url=json["upload_url"],
+            expires_at=parse_optional_timestamp(json.get("expires_at")),
+        )
+
+    @property
+    def job_id(self) -> str:
+        """Returns the unique ID of the import job."""
+        return self._job_id
+
+    @property
+    def upload_url(self) -> str:
+        """Returns the URL to upload the file to."""
+        return self._upload_url
+
+    @property
+    def expires_at(self) -> Optional[datetime.datetime]:
+        """Returns the expiry timestamp of the upload URL."""
+        return self._expires_at
+
+
+class ExampleDocumentJobStatus(str, Enum):
+    """Status of an example document import job.
+
+    Members are strings and compare equal to the status string the API
+    returns, for example ``ExampleDocumentJobStatus.COMPLETED ==
+    "completed"``.
+    """
+
+    AWAITING_INPUT = "awaiting_input"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    EXPIRED = "expired"
+
+    def __str__(self) -> str:
+        return self.value
+
+    def __format__(self, format_spec: str) -> str:
+        return format(self.value, format_spec)
+
+    # Hash like the plain status string, so members and strings are
+    # interchangeable as dict keys and set members.
+    __hash__ = str.__hash__
+
+
+def _parse_example_document_job_status(
+    status: Any,
+) -> Union[ExampleDocumentJobStatus, str]:
+    try:
+        return ExampleDocumentJobStatus(status)
+    except ValueError:
+        # Unknown statuses are kept as given.
+        return status
+
+
+class ExampleDocumentJobResult:
+    """The outcome of an example document import job.
+
+    :param status: Job status. A known status is returned as an
+        ExampleDocumentJobStatus member, any other value as the plain string.
+    :param required_action: Human-readable action the caller must take, set
+        while the job is waiting on the caller.
+    :param error_message: Error description, set when the job failed.
+    :param example_document_id: ID of the example document created by a
+        completed import.
+    :param skipped_chunk_count: Number of passages of the document that were
+        not stored, set on completed imports. A non-zero value does not mean
+        the import failed.
+    """
+
+    def __init__(
+        self,
+        status: str,
+        required_action: Optional[str] = None,
+        error_message: Optional[str] = None,
+        example_document_id: Optional[str] = None,
+        skipped_chunk_count: Optional[int] = None,
+    ):
+        self._status = _parse_example_document_job_status(status)
+        self._required_action = required_action
+        self._error_message = error_message
+        self._example_document_id = example_document_id
+        self._skipped_chunk_count = skipped_chunk_count
+
+    def __str__(self) -> str:
+        return f"ExampleDocumentJobResult ({self.status})"
+
+    @staticmethod
+    def from_json(json) -> "ExampleDocumentJobResult":
+        """Create ExampleDocumentJobResult from the given API JSON object."""
+        status_metadata = json.get("status_metadata") or {}
+        error = json.get("error") or {}
+        return ExampleDocumentJobResult(
+            status=json.get("status", ""),
+            required_action=status_metadata.get("required_action"),
+            error_message=error.get("message"),
+            example_document_id=json.get("example_document_id"),
+            skipped_chunk_count=json.get("skipped_chunk_count"),
+        )
+
+    @property
+    def status(self) -> Union[ExampleDocumentJobStatus, str]:
+        """Returns the job status: an ExampleDocumentJobStatus member, or the
+        plain string for a status this library does not know."""
+        return self._status
+
+    @property
+    def done(self) -> bool:
+        """True if the job has completed successfully."""
+        return self._status == ExampleDocumentJobStatus.COMPLETED
+
+    @property
+    def ok(self) -> bool:
+        """False if the job failed or expired."""
+        return self._status not in (
+            ExampleDocumentJobStatus.FAILED,
+            ExampleDocumentJobStatus.EXPIRED,
+        )
+
+    @property
+    def required_action(self) -> Optional[str]:
+        """Returns the action the caller must take, if any."""
+        return self._required_action
+
+    @property
+    def error_message(self) -> Optional[str]:
+        """Returns the error description if the job failed."""
+        return self._error_message
+
+    @property
+    def example_document_id(self) -> Optional[str]:
+        """Returns the ID of the example document a completed import
+        created."""
+        return self._example_document_id
+
+    @property
+    def skipped_chunk_count(self) -> Optional[int]:
+        """Returns the number of passages a completed import did not
+        store."""
+        return self._skipped_chunk_count
+
+
+class ExampleDocumentJob:
+    """Status of an example document import job.
+
+    :param job_id: Unique ID assigned to the job.
+    :param operation: The job operation, always "import".
+    :param results: Results of the job; the API returns exactly one.
+    :param creation_time: Timestamp when the job was created.
+    :param updated_time: Timestamp when the job was last updated.
+    :param product: Product the job belongs to, always "example_document".
+    :param display_name: Name the import assigns to the new example document.
+    :param source_content_type: MIME type declared for the file.
+    :param source_content_length: Size in bytes declared for the file.
+    """
+
+    def __init__(
+        self,
+        job_id: str,
+        operation: str,
+        results: List[ExampleDocumentJobResult],
+        creation_time: datetime.datetime,
+        updated_time: datetime.datetime,
+        product: str = "example_document",
+        display_name: Optional[str] = None,
+        source_content_type: Optional[str] = None,
+        source_content_length: Optional[int] = None,
+    ):
+        self._job_id = job_id
+        self._operation = operation
+        self._results = results
+        self._product = product
+        self._creation_time = creation_time
+        self._updated_time = updated_time
+        self._display_name = display_name
+        self._source_content_type = source_content_type
+        self._source_content_length = source_content_length
+
+    def __str__(self) -> str:
+        return (
+            f"ExampleDocumentJob {self.operation} ({self.job_id}): "
+            f"{self.status}"
+        )
+
+    @staticmethod
+    def from_json(json) -> "ExampleDocumentJob":
+        """Create ExampleDocumentJob from the given API JSON object."""
+        parameters = json.get("parameters") or {}
+        source_file = json.get("source_file") or {}
+        return ExampleDocumentJob(
+            job_id=json["job_id"],
+            operation=json.get("operation", ""),
+            results=[
+                ExampleDocumentJobResult.from_json(result)
+                for result in json.get("results", [])
+            ],
+            creation_time=parse_timestamp(json["creation_time"]),
+            updated_time=parse_timestamp(json["updated_time"]),
+            product=json.get("product", "example_document"),
+            display_name=parameters.get("display_name"),
+            source_content_type=source_file.get("content_type"),
+            source_content_length=source_file.get("content_length"),
+        )
+
+    @property
+    def job_id(self) -> str:
+        """Returns the unique ID of the job."""
+        return self._job_id
+
+    @property
+    def operation(self) -> str:
+        """Returns the job operation, "import"."""
+        return self._operation
+
+    @property
+    def product(self) -> str:
+        """Returns the product the job belongs to."""
+        return self._product
+
+    @property
+    def results(self) -> List[ExampleDocumentJobResult]:
+        """Returns the results of the job."""
+        return self._results
+
+    @property
+    def result(self) -> Optional[ExampleDocumentJobResult]:
+        """Returns the single result of the job, or None if absent."""
+        return self._results[0] if self._results else None
+
+    @property
+    def status(self) -> Optional[Union[ExampleDocumentJobStatus, str]]:
+        """Returns the status of the job result, see
+        ExampleDocumentJobResult.status."""
+        return self.result.status if self.result else None
+
+    @property
+    def example_document_id(self) -> Optional[str]:
+        """Returns the ID of the example document a completed import
+        created."""
+        return self.result.example_document_id if self.result else None
+
+    @property
+    def done(self) -> bool:
+        """True if the job has completed successfully."""
+        return self.result.done if self.result else False
+
+    @property
+    def ok(self) -> bool:
+        """False if the job failed or expired."""
+        return self.result.ok if self.result else True
+
+    @property
+    def creation_time(self) -> datetime.datetime:
+        """Returns the creation timestamp."""
+        return self._creation_time
+
+    @property
+    def updated_time(self) -> datetime.datetime:
+        """Returns the last update timestamp."""
+        return self._updated_time
+
+    @property
+    def display_name(self) -> Optional[str]:
+        """Returns the name the import assigns to the example document."""
+        return self._display_name
+
+    @property
+    def source_content_type(self) -> Optional[str]:
+        """Returns the MIME type declared for the file."""
+        return self._source_content_type
+
+    @property
+    def source_content_length(self) -> Optional[int]:
+        """Returns the size in bytes declared for the file."""
+        return self._source_content_length
+
+
 class LanguageResourceName(Enum):
     """Resources that can be passed to
     `DeepLClient.get_languages_for_resource()`."""
@@ -2212,6 +2578,16 @@ class CustomTagUsageAggregateBy(Enum):
 
     DAY = "day"
     """Aggregate usage by individual day."""
+
+    def __str__(self):
+        return self.value
+
+
+class LanguagePairUsageGroupBy(Enum):
+    """Options for grouping the language pair usage analytics report."""
+
+    KEY = "key"
+    """Group usage by API key."""
 
     def __str__(self):
         return self.value
@@ -2851,3 +3227,429 @@ class CustomTagUsageReport:
     def usage(self) -> List[CustomTagUsage]:
         """Returns the usage entries per custom tag."""
         return self._usage
+
+
+class LanguagePairUsage:
+    """Usage of a single language pair, and of a single API key and day if
+    the report is grouped or aggregated that way.
+
+    :param source_language: Source language of the language pair.
+    :param target_language: Target language of the language pair.
+    :param usage: Usage of the language pair.
+    :param api_key: Masked API key, present when grouped by key. "-" for
+        keys that are no longer on the account.
+    :param api_key_label: Label of the API key, present when grouped by key.
+        "unknown" for keys that are no longer on the account.
+    :param usage_date: Day of the usage, present when aggregated by day.
+    """
+
+    def __init__(
+        self,
+        source_language: str,
+        target_language: str,
+        usage: AdminUsageBreakdown,
+        api_key: Optional[str] = None,
+        api_key_label: Optional[str] = None,
+        usage_date: Optional[datetime.datetime] = None,
+    ):
+        self._source_language = source_language
+        self._target_language = target_language
+        self._usage = usage
+        self._api_key = api_key
+        self._api_key_label = api_key_label
+        self._usage_date = usage_date
+
+    @staticmethod
+    def from_json(json: Any) -> "LanguagePairUsage":
+        """Create LanguagePairUsage from the given API JSON object."""
+        json = _as_dict(json)
+        return LanguagePairUsage(
+            source_language=_str_or_empty(json, "source_language"),
+            target_language=_str_or_empty(json, "target_language"),
+            usage=AdminUsageBreakdown.from_json(json.get("usage")),
+            api_key=_str_or_none(json.get("api_key")),
+            api_key_label=_str_or_none(json.get("api_key_label")),
+            usage_date=_parse_utc_timestamp(json.get("usage_date")),
+        )
+
+    @property
+    def source_language(self) -> str:
+        """Returns the source language of the language pair."""
+        return self._source_language
+
+    @property
+    def target_language(self) -> str:
+        """Returns the target language of the language pair."""
+        return self._target_language
+
+    @property
+    def usage(self) -> AdminUsageBreakdown:
+        """Returns the usage of the language pair."""
+        return self._usage
+
+    @property
+    def api_key(self) -> Optional[str]:
+        """Returns the masked API key, or None if not grouped by key."""
+        return self._api_key
+
+    @property
+    def api_key_label(self) -> Optional[str]:
+        """Returns the label of the API key, or None if not grouped by
+        key."""
+        return self._api_key_label
+
+    @property
+    def usage_date(self) -> Optional[datetime.datetime]:
+        """Returns the day of the usage, or None if not aggregated by day."""
+        return self._usage_date
+
+
+class LanguagePairUsageReport:
+    """Admin language pair usage analytics report for a date range.
+
+    :param group_by: Dimensions the usage is grouped by: a
+        LanguagePairUsageGroupBy for a known value, the string for an unknown
+        one. Empty if the request had no group_by.
+    :param aggregate_by: Aggregation used for the report: a
+        CustomTagUsageAggregateBy for a known value, the string for an
+        unknown one, or None.
+    :param start_date: Start of the report period.
+    :param end_date: End of the report period.
+    :param next_page: Page number to request the next page, or None if this
+        is the last page.
+    :param language_pair_usages: Usage entries per language pair.
+    """
+
+    def __init__(
+        self,
+        group_by: List[Union[LanguagePairUsageGroupBy, str]],
+        aggregate_by: Union[CustomTagUsageAggregateBy, str, None],
+        start_date: Optional[datetime.datetime],
+        end_date: Optional[datetime.datetime],
+        next_page: Optional[int],
+        language_pair_usages: List[LanguagePairUsage],
+    ):
+        self._group_by = group_by
+        self._aggregate_by = aggregate_by
+        self._start_date = start_date
+        self._end_date = end_date
+        self._next_page = next_page
+        self._language_pair_usages = language_pair_usages
+
+    @staticmethod
+    def from_json(json: Any) -> "LanguagePairUsageReport":
+        """Create LanguagePairUsageReport from the given API JSON object."""
+        report = _as_dict(_as_dict(json).get("language_pair_usage_report"))
+        return LanguagePairUsageReport(
+            group_by=[
+                _open_enum(LanguagePairUsageGroupBy, value)
+                for value in _string_list(report.get("group_by"))
+            ],
+            aggregate_by=_open_enum(
+                CustomTagUsageAggregateBy, report.get("aggregate_by")
+            ),
+            start_date=_parse_utc_timestamp(report.get("start_date")),
+            end_date=_parse_utc_timestamp(report.get("end_date")),
+            next_page=get_int_safe(report, "next_page"),
+            language_pair_usages=[
+                LanguagePairUsage.from_json(item)
+                for item in _dict_items(report.get("language_pair_usages"))
+            ],
+        )
+
+    @property
+    def group_by(self) -> List[Union[LanguagePairUsageGroupBy, str]]:
+        """Returns the dimensions the usage is grouped by, each as a
+        LanguagePairUsageGroupBy or the string the API sent if it is not a
+        known value. Empty if the request had no group_by."""
+        return self._group_by
+
+    @property
+    def aggregate_by(self) -> Union[CustomTagUsageAggregateBy, str, None]:
+        """Returns the aggregation used for the report as a
+        CustomTagUsageAggregateBy, the string the API sent if it is not a
+        known value, or None."""
+        return self._aggregate_by
+
+    @property
+    def start_date(self) -> Optional[datetime.datetime]:
+        """Returns the start of the report period."""
+        return self._start_date
+
+    @property
+    def end_date(self) -> Optional[datetime.datetime]:
+        """Returns the end of the report period."""
+        return self._end_date
+
+    @property
+    def next_page(self) -> Optional[int]:
+        """Returns the page number of the next page, or None if this is the
+        last page."""
+        return self._next_page
+
+    @property
+    def language_pair_usages(self) -> List[LanguagePairUsage]:
+        """Returns the usage entries per language pair, empty if the account
+        has no language pair-level data."""
+        return self._language_pair_usages
+
+
+class OnNoMatch(Enum):
+    """Options for TranslationCustomizations.on_no_match: what happens to a
+    text when a glossary in glossary_ids has no dictionary for its language
+    pair."""
+
+    FAIL = "fail"
+    SKIP = "skip"
+
+    def __str__(self):
+        return self.value
+
+
+class TranslationMemoryCustomization:
+    """A translation memory entry of TranslationCustomizations.
+
+    :param translation_memory: Translation memory ID or
+        TranslationMemoryInfo.
+    :param threshold: (Optional) Minimum matching percentage for fuzzy
+        matches. One threshold applies to all entries: set it on the first
+        entry or give every entry the same value.
+    """
+
+    def __init__(
+        self,
+        translation_memory: Union[str, TranslationMemoryInfo],
+        threshold: Optional[int] = None,
+    ):
+        self.translation_memory = translation_memory
+        self.threshold = threshold
+
+
+class TranslationCustomizations:
+    """Customizations for translate_text(), sent as the customizations
+    object. Only the fields that are set are sent.
+
+    :param glossary_ids: (Optional) List of glossary IDs, GlossaryInfo or
+        MultilingualGlossaryInfo objects.
+    :param style_rule: (Optional) Style rule ID or StyleRuleInfo.
+    :param custom_instructions: (Optional) List of custom instructions.
+    :param translation_memories: (Optional) List of
+        TranslationMemoryCustomization.
+    :param example_document_ids: (Optional) List of example document IDs or
+        ExampleDocumentInfo objects.
+    :param on_no_match: (Optional) What happens to a text when a glossary in
+        glossary_ids has no dictionary for its language pair, as OnNoMatch
+        enum, "fail" (API default) or "skip". Affects glossaries only.
+    """
+
+    def __init__(
+        self,
+        *,
+        glossary_ids: Optional[
+            List[Union[str, GlossaryInfo, MultilingualGlossaryInfo]]
+        ] = None,
+        style_rule: Union[str, StyleRuleInfo, None] = None,
+        custom_instructions: Optional[List[str]] = None,
+        translation_memories: Optional[
+            List[TranslationMemoryCustomization]
+        ] = None,
+        example_document_ids: Optional[
+            List[Union[str, ExampleDocumentInfo]]
+        ] = None,
+        on_no_match: Union[str, OnNoMatch, None] = None,
+    ):
+        self.glossary_ids = glossary_ids
+        self.style_rule = style_rule
+        self.custom_instructions = custom_instructions
+        self.translation_memories = translation_memories
+        self.example_document_ids = example_document_ids
+        self.on_no_match = on_no_match
+
+    def _to_json(self) -> dict:
+        result: dict = {}
+        if self.glossary_ids is not None:
+            result["glossary_ids"] = [
+                (
+                    entry.glossary_id
+                    if isinstance(
+                        entry, (GlossaryInfo, MultilingualGlossaryInfo)
+                    )
+                    else entry
+                )
+                for entry in self.glossary_ids
+            ]
+        if self.style_rule is not None:
+            result["style_rule_id"] = (
+                self.style_rule.style_id
+                if isinstance(self.style_rule, StyleRuleInfo)
+                else self.style_rule
+            )
+        if self.custom_instructions is not None:
+            result["custom_instructions"] = list(self.custom_instructions)
+        if self.translation_memories is not None:
+            memories = []
+            for entry in self.translation_memories:
+                memory = entry.translation_memory
+                memory_json: Dict[str, Any] = {
+                    "id": (
+                        memory.translation_memory_id
+                        if isinstance(memory, TranslationMemoryInfo)
+                        else memory
+                    )
+                }
+                if entry.threshold is not None:
+                    memory_json["threshold"] = entry.threshold
+                memories.append(memory_json)
+            result["translation_memories"] = memories
+        if self.example_document_ids is not None:
+            result["example_document_ids"] = [
+                (
+                    entry.example_document_id
+                    if isinstance(entry, ExampleDocumentInfo)
+                    else entry
+                )
+                for entry in self.example_document_ids
+            ]
+        if self.on_no_match is not None:
+            result["on_no_match"] = str(self.on_no_match)
+        return result
+
+
+class SkippedTranslationMemory:
+    """A translation memory that was left out for a text.
+
+    :param translation_memory_id: ID of the translation memory, or None.
+    :param reason: Why it was left out, for example "not_found" or
+        "language_pair_not_supported", or None.
+    """
+
+    def __init__(
+        self,
+        translation_memory_id: Optional[str] = None,
+        reason: Optional[str] = None,
+    ):
+        self.translation_memory_id = translation_memory_id
+        self.reason = reason
+
+
+class TextRange:
+    """A half-open range of Unicode code points in a translated text.
+
+    :param start: Index of the first code point of the range.
+    :param end: Index one past the last code point of the range.
+    """
+
+    def __init__(self, start: Optional[int] = None, end: Optional[int] = None):
+        self.start = start
+        self.end = end
+
+
+class TranslationMemoryMatch:
+    """A translation memory segment that was integrated into the translated
+    text. Every field is None when the response does not contain it.
+
+    :param translation_memory_id: ID of the translation memory the segment
+        came from.
+    :param segment_id: ID of the matched segment inside the translation
+        memory.
+    :param match_score: Similarity between the source text and the matched
+        segment, up to 100; 100 means the two are identical.
+    :param text_ranges: Where the segment appears in the translated text, as
+        :class:`TextRange` list; None when tag_handling is set.
+    """
+
+    def __init__(
+        self,
+        translation_memory_id: Optional[str] = None,
+        segment_id: Optional[str] = None,
+        match_score: Optional[float] = None,
+        text_ranges: Optional[List[TextRange]] = None,
+    ):
+        self.translation_memory_id = translation_memory_id
+        self.segment_id = segment_id
+        self.match_score = match_score
+        self.text_ranges = text_ranges
+
+    @staticmethod
+    def from_json(json: dict) -> "TranslationMemoryMatch":
+        ranges = json.get("text_ranges")
+        return TranslationMemoryMatch(
+            json.get("translation_memory_id"),
+            json.get("segment_id"),
+            get_float_safe(json, "match_score"),
+            (
+                None
+                if ranges is None
+                else [
+                    TextRange(
+                        get_int_safe(entry, "start"),
+                        get_int_safe(entry, "end"),
+                    )
+                    for entry in ranges
+                ]
+            ),
+        )
+
+
+class TextResultCustomizations:
+    """The customizations object of a TextResult. Every field is None when
+    the response does not contain it.
+
+    :param glossary_ids: Glossaries applied to this text; empty if every
+        glossary was skipped.
+    :param skipped_translation_memories: Translation memories left out for
+        this text.
+    :param translation_memory_search_capped: True if the translation memories
+        were too large to search in full.
+    :param translation_memory_matches: Translation memory segments integrated
+        into this text, as :class:`TranslationMemoryMatch` list, returned when
+        show_translation_memory_matches is True; an empty list means nothing
+        from the translation memory reached the output.
+    """
+
+    def __init__(
+        self,
+        glossary_ids: Optional[List[str]] = None,
+        skipped_translation_memories: Optional[
+            List[SkippedTranslationMemory]
+        ] = None,
+        translation_memory_search_capped: Optional[bool] = None,
+        translation_memory_matches: Optional[
+            List[TranslationMemoryMatch]
+        ] = None,
+    ):
+        self.glossary_ids = glossary_ids
+        self.skipped_translation_memories = skipped_translation_memories
+        self.translation_memory_search_capped = (
+            translation_memory_search_capped
+        )
+        self.translation_memory_matches = translation_memory_matches
+
+    @staticmethod
+    def from_json(
+        json: Optional[dict],
+    ) -> Optional["TextResultCustomizations"]:
+        if json is None:
+            return None
+        skipped = json.get("skipped_translation_memories")
+        matches = json.get("translation_memory_matches")
+        return TextResultCustomizations(
+            json.get("glossary_ids"),
+            (
+                None
+                if skipped is None
+                else [
+                    SkippedTranslationMemory(
+                        entry.get("translation_memory_id"),
+                        entry.get("reason"),
+                    )
+                    for entry in skipped
+                ]
+            ),
+            json.get("translation_memory_search_capped"),
+            (
+                None
+                if matches is None
+                else [TranslationMemoryMatch.from_json(m) for m in matches]
+            ),
+        )

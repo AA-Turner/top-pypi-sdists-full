@@ -16,9 +16,13 @@ class CachePurgeRequest:
     """
     Attributes:
         urls (list[str] | Unset): Absolute URLs to purge. Omit or empty to purge all cached content.
+        prefix (str | Unset): A path prefix such as `/blog/` (P6e-018): purges only what is cached under it. Not with
+            `urls`. A network that cannot purge by path answers `422` `refusal.edge.prefixPurgeUnsupported` and nothing is
+            purged.
     """
 
     urls: list[str] | Unset = UNSET
+    prefix: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,11 +30,15 @@ class CachePurgeRequest:
         if not isinstance(self.urls, Unset):
             urls = self.urls
 
+        prefix = self.prefix
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
         if urls is not UNSET:
             field_dict["urls"] = urls
+        if prefix is not UNSET:
+            field_dict["prefix"] = prefix
 
         return field_dict
 
@@ -39,8 +47,11 @@ class CachePurgeRequest:
         d = dict(src_dict)
         urls = cast(list[str], d.pop("urls", UNSET))
 
+        prefix = d.pop("prefix", UNSET)
+
         cache_purge_request = cls(
             urls=urls,
+            prefix=prefix,
         )
 
         cache_purge_request.additional_properties = d

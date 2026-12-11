@@ -8263,6 +8263,155 @@ def test_a_permanently_blocked_entry_is_not_resumed_even_once_its_after_lands():
     assert plan.launch is None
 
 
+def test_a_parked_entry_whose_after_lands_resumes_to_waiting():
+    """#4380: a `parked` row never actually gets parked BECAUSE of its
+    `after=` graph (only the waiting walk's unsatisfiable-verdict branch
+    writes that, and it always writes `blocked`, never `parked`) — every
+    REAL park write stamps its own, unrelated cause. This pins the actual
+    production shape: the row parked on an ordinary #1891 CI-pending
+    reading (stale, nothing to do with `after=`), and its named pre-req has
+    SINCE landed — `_reconcile_parked_after` must notice from the live
+    board directly and resume it, not board-doctor's slower #3901 sweep
+    alone."""
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(
+            1655,
+            position=1,
+            after=(dep_key,),
+            state=STATE_PARKED,
+            attempts=0,
+            resumes=0,
+            last_reason=(
+                "CI checks have not reported yet, launched 42s ago — "
+                "parking without spending an attempt; the queue resumes "
+                "it automatically once they do, no operator needed (#1891)"
+            ),
+        ),
+    ]
+    plan = plan_tick(entries, board(merged=(1650,)), capacity=1)
+    reconcile = next(r for r in plan.reconciles if r.key == entry_key(REPO, 1655))
+    assert reconcile.outcome == "resumed"
+    assert reconcile.updates["state"] == STATE_WAITING
+    assert reconcile.updates["attempts"] == 0
+    assert reconcile.updates["resumes"] == 1
+
+
+def test_a_parked_entry_on_an_unrelated_terminal_cause_is_untouched_by_the_after_resume():
+    """The #4380 `parked` resume above stays scoped exactly like its
+    `blocked` sibling (`test_a_permanently_blocked_entry_is_not_resumed_
+    even_once_its_after_lands`): a row `parked` on one of the five "no
+    external verdict to poll for" markers (here, a generic premise refusal)
+    must be untouched even though its `after=` pre-req has already landed —
+    an operator must clear it by hand regardless."""
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(
+            1656,
+            position=1,
+            after=(dep_key,),
+            state=STATE_PARKED,
+            attempts=0,
+            last_reason=f"prerequisite unmet — {PREMISE_REFUSAL_MARKER}",
+        ),
+    ]
+    plan = plan_tick(entries, board(merged=(1650,)), capacity=2)
+    assert not any(
+        r.key == entry_key(REPO, 1656) and r.outcome == "resumed"
+        for r in plan.reconciles
+    )
+
+
+def test_a_gate_a_parked_entry_is_not_resumed_by_a_landed_prereq():
+    """#4380: a Gate-A park is raised PRE-dispatch, so the row has no
+    active work, PR or merge CI — none of `_reconcile_parked_after`'s
+    facts-based exclusions fire. A satisfied `after=` graph says nothing
+    about the human sign-off it waits on: resuming it would re-dispatch
+    straight back into the same refusal every tick."""
+    from coord import gate_a
+
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(
+            1658,
+            position=1,
+            after=(dep_key,),
+            state=STATE_PARKED,
+            attempts=0,
+            last_reason=f"parked ... {gate_a.park_marker('api', 37)}",
+        ),
+    ]
+    plan = plan_tick(
+        entries,
+        board(merged=(1650,)),
+        capacity=2,
+        gate_a_pending={entry_key(REPO, 1658): True},
+    )
+    assert not any(r.key == entry_key(REPO, 1658) for r in plan.reconciles)
+    assert plan.launch is None
+
+
+def test_a_size_triage_pending_parked_entry_is_not_resumed_by_a_landed_prereq():
+    """#4380: same as the Gate-A case — a size-triage-pending park resumes
+    only once the triage verdict posts, never because an unrelated
+    `after=` pre-req landed."""
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(
+            1659,
+            position=1,
+            after=(dep_key,),
+            state=STATE_PARKED,
+            attempts=0,
+            last_reason=TRIAGE_PENDING_REFUSAL,
+        ),
+    ]
+    plan = plan_tick(
+        entries,
+        board(merged=(1650,)),
+        capacity=2,
+        size_triage_pending={entry_key(REPO, 1659): True},
+    )
+    assert not any(r.key == entry_key(REPO, 1659) for r in plan.reconciles)
+    assert plan.launch is None
+
+
+def test_a_parked_entry_with_live_merge_ci_in_flight_is_not_resumed_by_a_landed_prereq():
+    """#4380: unlike `blocked` (which `_resolve_prereqs` only ever marks
+    PRE-dispatch), every real `parked` write happens AFTER at least one
+    `coord drive` launch, so a `parked` row can have genuine, in-flight
+    merge-queue progress — here, its own PR with CI still pending. Even
+    though its named `after=` pre-req has landed, `_reconcile_parked_after`
+    must leave this row alone rather than reset it to `waiting` and
+    duplicate/clobber that real progress; the ordinary #1891 CI-pending
+    machinery stays the one re-checking it."""
+    dep_key = entry_key(REPO, 1650)
+    entries = [
+        entry(1650, position=0, state=STATE_DONE),
+        entry(
+            1657,
+            position=1,
+            after=(dep_key,),
+            state=STATE_PARKED,
+            attempts=1,
+            last_reason=(
+                "CI checks have not reported yet, launched 42s ago — "
+                "parking without spending an attempt; the queue resumes "
+                "it automatically once they do, no operator needed (#1891)"
+            ),
+        ),
+    ]
+    plan = plan_tick(entries, board(merged=(1650,), ci_pending=(1657,)), capacity=2)
+    assert not any(
+        r.key == entry_key(REPO, 1657) and r.outcome == "resumed"
+        for r in plan.reconciles
+    )
+
+
 # ── #3934: a pre-req's live EntryTruth decides the after= edge, never its ──
 # own queue-row `state` — a stored conclusion that stays put even after a
 # DIFFERENT actor changes the pre-req's reality without rewriting that row.

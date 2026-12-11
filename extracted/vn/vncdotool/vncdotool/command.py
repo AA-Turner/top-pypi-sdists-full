@@ -8,40 +8,52 @@ Command line interface to interact with a VNC Server.
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import ipaddress
 import enum
 import logging
 import logging.handlers
-import optparse
 import os
 import shlex
 import socket
 import sys
 import tempfile
+from collections.abc import Callable
 from types import TracebackType
 
 from twisted.internet import protocol, reactor
+from twisted.internet.address import IPv4Address, IPv6Address
 from twisted.internet.error import ConnectError, ConnectionClosed, DNSLookupError
-from twisted.internet.interfaces import IConnector
+from twisted.internet.interfaces import IConnector, IDelayedCall
 from twisted.python.failure import Failure
 from twisted.python.log import PythonLoggingObserver
 
+from . import decoders, pixelformat, websocket
 from .capture import check_capture_target
+from .cursor import CursorMode
 from .client import (
+    DIALECTS,
+    JPEG_QUALITY_ENCODINGS,
     AuthenticationError,
     ProtocolError,
     TClient,
     VNCDoToolClient,
     VNCDoToolFactory,
+    apply_dialect,
     factory_connect,
 )
 from .loggingproxy import VNCLoggingServerFactory
 from .replay import Capture
+from .security import SecurityError
 
 log = logging.getLogger()
 
 SUPPORTED_FORMATS = ("png", "jpg", "jpeg", "gif", "bmp")
+
+# A JPEG frame is further from its target than any per-pixel bound can
+# separate from a wrong screen; asking for a quality level asks for this too.
+LOSSY_BLUR = 2
 
 
 class TimeoutError(RuntimeError):
@@ -89,16 +101,52 @@ def log_connected(pcol: TClient) -> TClient:
     return pcol
 
 
+TERMINAL = "CONIN$" if os.name == "nt" else "/dev/tty"
+
+
+def has_terminal() -> bool:
+    try:
+        with open(TERMINAL, "rb"):
+            return True
+    except OSError:
+        return False
+
+
 class VNCDoCLIClient(VNCDoToolClient):
+    factory: VNCDoCLIFactory
+
     def vncRequestPassword(self) -> None:
         if self.factory.password is None:
+            if not has_terminal():
+                self.refuseCredentials(
+                    "the server wants a password and there is no terminal to ask "
+                    "for one on: pass -p/--password or set VNCDOTOOL_PASSWORD"
+                )
+                return
             self.factory.password = getpass.getpass("VNC password:")
 
         self.sendPassword(self.factory.password)
 
+    def ardRequestCredentials(self) -> None:
+        missing = self.factory.username is None or self.factory.password is None
+        if missing and not has_terminal():
+            reason = (
+                "the server wants a username and password and there is no terminal "
+                "to ask for them on: pass -u/--username and -p/--password, or set "
+                "VNCDOTOOL_USERNAME and VNCDOTOOL_PASSWORD"
+            )
+            self.refuseCredentials(reason)
+            raise SecurityError(reason)
+        super().ardRequestCredentials()
+
+    def refuseCredentials(self, reason: str) -> None:
+        self.transport.loseConnection()
+        self.factory.clientConnectionFailed(None, Failure(AuthenticationError(reason)))
+
 
 class VNCDoCLIFactory(VNCDoToolFactory):
     protocol = VNCDoCLIClient
+    exit_status: ExitStatus | None = None
 
     def clientConnectionLost(self, connector: IConnector, reason: Failure) -> None:
         # losing the connection is never itself a success: the command chain
@@ -106,15 +154,16 @@ class VNCDoCLIFactory(VNCDoToolFactory):
         # a close arriving first means the commands never finished
         self.error(reason, ExitStatus.CONNECTION_LOST)
 
-    def clientConnectionFailed(self, connector: IConnector, reason: Failure) -> None:
+    def clientConnectionFailed(self, connector: IConnector | None, reason: Failure) -> None:
         self.error(reason, ExitStatus.CONNECTION_FAILED)
 
     def error(
         self, reason: Failure, default: ExitStatus = ExitStatus.COMMAND_FAILED
     ) -> None:
-        if reactor.exit_status is not None:
+        if self.exit_status is not None:
             return
-        log.critical(reason.getErrorMessage())
+        print(reason.getErrorMessage(), file=sys.stderr)
+        log.debug(reason.getTraceback())
         self.done(self.status_for(reason, default))
 
     @staticmethod
@@ -126,13 +175,13 @@ class VNCDoCLIFactory(VNCDoToolFactory):
 
     def done(self, exit_code: ExitStatus) -> None:
         # first outcome wins; the expected close follows a completed run
-        if reactor.exit_status is not None:
+        if self.exit_status is not None:
             return
-        reactor.exit_status = exit_code
+        self.exit_status = exit_code
         reactor.callLater(0.1, reactor.stop)
 
 
-class ExitingProcess(protocol.ProcessProtocol):  # type: ignore[misc]
+class ExitingProcess(protocol.ProcessProtocol):
     def processExited(self, reason: Failure) -> None:
         reactor.callLater(0.1, reactor.stop)
 
@@ -141,9 +190,9 @@ class ExitingProcess(protocol.ProcessProtocol):  # type: ignore[misc]
         sys.stderr.buffer.flush()
 
 
-class VNCDoToolOptionParser(optparse.OptionParser):
-    def format_help(self, formatter: optparse.HelpFormatter | None = None) -> str:
-        result = super().format_help(formatter)
+class VNCDoToolArgumentParser(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        result = super().format_help()
         result += (
             "\n"
             "Common Commands (CMD):\n"
@@ -153,7 +202,8 @@ class VNCDoToolOptionParser(optparse.OptionParser):
             "  move X Y\t\tmove the mouse cursor to position X,Y\n"
             "  click BUTTON\t\tsend a mouse BUTTON click\n"
             "  capture FILE\t\tsave current screen as FILE\n"
-            "  expect FILE FUZZ\twait until screen matches FILE\n"
+            "  expect FILE [FUZZ]\twait until screen matches FILE\n"
+            "  stable SECONDS [FUZZ]\twait until screen stops changing\n"
             "  pause SECONDS\t\twait SECONDS before sending next command\n"
             "\n"
             "Other Commands (CMD):\n"
@@ -163,8 +213,10 @@ class VNCDoToolOptionParser(optparse.OptionParser):
             "  mousemove X Y\t\talias for move\n"
             "  mouseup BUTTON\tsend BUTTON up\n"
             "  drag X Y\t\tmove the mouse to X,Y in small steps\n"
+            "  resize W H\t\task the server for a W x H desktop\n"
             "  rcapture FILE X Y W H\tcapture a region of the screen\n"
-            "  rexpect FILE X Y FUZZ\texpect that matches a region of the screen\n"
+            "  rexpect FILE X Y [FUZZ]\texpect that matches a region of the screen\n"
+            "  rstable SECONDS X Y W H [FUZZ]\tstable for a region of the screen\n"
             "\n"
             "If a filename is given commands will be read from it, or stdin `-`\n"
         )
@@ -175,12 +227,81 @@ class CommandParseError(RuntimeError):
     pass
 
 
+def _trailing_fuzz(args: list[str], cmd: str = "expect") -> int | None:
+    if not args:
+        return None
+    try:
+        # Parsed as a float so that a script written against the old metric,
+        # which took one, says what is wrong with it rather than having its
+        # number read as the next command.
+        fuzz = float(args[0])
+    except ValueError:
+        return None
+    written = args.pop(0)
+    if fuzz != int(fuzz) or not 0 <= fuzz <= 255:
+        raise CommandParseError(
+            f"{cmd} takes a whole-number fuzz from 0 (exact) to 255, not {written}"
+        )
+    return int(fuzz)
+
+
+TYPED_KEY_NAMES = {"\n": "enter", "\t": "tab", "-": "minus"}
+
+
+def _type_text(factory: VNCDoCLIFactory, text: str, delay: float | None) -> None:
+    for char in text:
+        if char == "\r":
+            continue
+        key = TYPED_KEY_NAMES.get(char, char)
+        factory.deferred.addCallback(VNCDoCLIClient.keyPress, key)
+        if delay:
+            factory.deferred.addCallback(VNCDoCLIClient.pause, delay)
+
+
+def _arm_timeout(
+    factory: VNCDoCLIFactory, timeout: float, step: str
+) -> IDelayedCall:
+    failure = Failure(TimeoutError(f"{step} within {timeout:g}s"))
+    return reactor.callLater(timeout, factory.error, failure)
+
+
+def _disarm_timeouts(result: object, timers: list[IDelayedCall]) -> object:
+    for timer in timers:
+        if timer is not None and timer.active():
+            timer.cancel()
+    timers.clear()
+    return result
+
+
+def _bounded(
+    factory: VNCDoCLIFactory,
+    timeout: float | None,
+    step: str,
+    callback: Callable[..., object],
+    *args: object,
+) -> None:
+    if not timeout:
+        factory.deferred.addCallback(callback, *args)
+        return
+
+    timers: list[IDelayedCall] = []
+
+    def arm(client: object) -> object:
+        timers.append(_arm_timeout(factory, timeout, step))
+        return client
+
+    factory.deferred.addCallback(arm)
+    factory.deferred.addCallback(callback, *args)
+    factory.deferred.addBoth(_disarm_timeouts, timers)
+
+
 def build_command_list(
     factory: VNCDoCLIFactory,
     args: list[str],
     delay: float | None = None,
     warp: float = 1.0,
     incremental_refreshes: bool = False,
+    timeout: float | None = None,
 ) -> None:
     client = VNCDoCLIClient
 
@@ -211,28 +332,11 @@ def build_command_list(
             button = int(args.pop(0))
             factory.deferred.addCallback(client.mouseUp, button)
         elif cmd == "type":
-            for key in args.pop(0):
-                if key == "-":
-                    key = "minus"
-                factory.deferred.addCallback(client.keyPress, key)
-                if delay:
-                    factory.deferred.addCallback(client.pause, delay)
+            _type_text(factory, args.pop(0), delay)
         elif cmd == "typefile":
             filename = args.pop(0)
             with open(filename) if filename != "-" else sys.stdin as f:
-                content = f.read()
-                for key in content:
-                    if key == "\r":
-                        continue
-                    if key == "\n":
-                        key = "enter"
-                    if key == "\t":
-                        key = "tab"
-                    if key == "-":
-                        key = "minus"
-                    factory.deferred.addCallback(client.keyPress, key)
-                    if delay:
-                        factory.deferred.addCallback(client.pause, delay)
+                _type_text(factory, f.read(), delay)
         elif cmd == "pastefile":
             filename = args.pop(0)
             with open(filename) if filename != "-" else sys.stdin as f:
@@ -245,13 +349,16 @@ def build_command_list(
                 raise CommandParseError(
                     f'unsupported image format "{imgformat}", choose one of {SUPPORTED_FORMATS}'
                 )
-            factory.deferred.addCallback(
-                client.captureScreen, filename, int(incremental_refreshes)
+            _bounded(
+                factory, timeout, f"capture {filename}: no screen update",
+                client.captureScreen, filename, int(incremental_refreshes),
             )
         elif cmd == "expect":
             filename = args.pop(0)
-            rms = float(args.pop(0))
-            factory.deferred.addCallback(client.expectScreen, filename, rms)
+            _bounded(
+                factory, timeout, f"expect {filename}: no match",
+                client.expectScreen, filename, _trailing_fuzz(args),
+            )
         elif cmd == "rcapture":
             filename = args.pop(0)
             x = int(args.pop(0))
@@ -263,17 +370,46 @@ def build_command_list(
                 raise CommandParseError(
                     f'unsupported image format "{imgformat}", choose one of {SUPPORTED_FORMATS}'
                 )
-            factory.deferred.addCallback(client.captureRegion, filename, x, y, w, h)
+            _bounded(
+                factory, timeout, f"rcapture {filename}: no screen update",
+                client.captureRegion, filename, x, y, w, h,
+            )
         elif cmd == "rexpect":
             filename = args.pop(0)
             x = int(args.pop(0))
             y = int(args.pop(0))
-            rms = float(args.pop(0))
-            factory.deferred.addCallback(client.expectRegion, filename, x, y, rms)
+            _bounded(
+                factory, timeout, f"rexpect {filename}: no match",
+                client.expectRegion, filename, x, y, _trailing_fuzz(args),
+            )
+        elif cmd == "stable":
+            seconds = float(args.pop(0))
+            _bounded(
+                factory, timeout and seconds + timeout,
+                f"stable {seconds:g}: screen never settled",
+                client.stableScreen, seconds, _trailing_fuzz(args, cmd),
+            )
+        elif cmd == "rstable":
+            seconds = float(args.pop(0))
+            x = int(args.pop(0))
+            y = int(args.pop(0))
+            w = int(args.pop(0))
+            h = int(args.pop(0))
+            _bounded(
+                factory, timeout and seconds + timeout,
+                f"rstable {seconds:g}: region never settled",
+                client.stableRegion, seconds, x, y, w, h, _trailing_fuzz(args, cmd),
+            )
         elif cmd in ("pause", "sleep"):
             duration = float(args.pop(0)) / warp
             factory.deferred.addCallback(client.pause, duration)
-        elif cmd in "drag":
+        elif cmd == "resize":
+            width, height = int(args.pop(0)), int(args.pop(0))
+            _bounded(
+                factory, timeout, f"resize {width} {height}: no answer",
+                client.resizeScreen, width, height,
+            )
+        elif cmd == "drag":
             x, y = int(args.pop(0)), int(args.pop(0))
             factory.deferred.addCallback(client.mouseDrag, x, y)
         elif os.path.isfile(cmd):
@@ -287,8 +423,48 @@ def build_command_list(
             factory.deferred.addCallback(client.pause, delay)
 
 
-def build_tool(options: optparse.Values, args: list[str]) -> VNCDoCLIFactory:
+def resolve_cursor_mode(
+    parser: argparse.ArgumentParser, options: argparse.Namespace
+) -> CursorMode:
+    """--cursor, or whichever of the two flags it replaced was given.
+
+    Both spellings stay accepted: they are in scripts, and turning a working
+    script into a usage error is a worse trade than carrying two aliases.
+
+    `--cursor` defaults to `None`, not `CursorMode.OMIT`, precisely so this
+    can tell "not given" from "given as `none`" -- otherwise
+    `--cursor none --localcursor` would read as no `--cursor` at all and
+    silently return `LOCAL` instead of erroring like every other
+    contradicting pair does.
+    """
+    asked = [
+        (flag, mode)
+        for flag, mode in (
+            ("--localcursor", CursorMode.LOCAL),
+            ("--nocursor", CursorMode.OMIT),
+        )
+        if getattr(options, flag.lstrip("-"))
+    ]
+    if len(asked) > 1:
+        parser.error("--localcursor and --nocursor contradict each other")
+    if not asked:
+        return options.cursor if options.cursor is not None else CursorMode.OMIT
+
+    flag, mode = asked[0]
+    if options.cursor is not None and options.cursor is not mode:
+        parser.error(f"--cursor {options.cursor} contradicts {flag}")
+    return mode
+
+
+def build_tool(options: argparse.Namespace, args: list[str]) -> VNCDoCLIFactory:
     factory = VNCDoCLIFactory()
+    factory.tls_ca_certs = options.tls_ca_cert
+    factory.tls_allow_unverified = options.tls_insecure_skip_verify
+
+    if options.timeout:
+        where = format_address(options.host, options.port)
+        handshake = [_arm_timeout(factory, options.timeout, f"connect to {where}: no handshake")]
+        factory.deferred.addBoth(_disarm_timeouts, handshake)
 
     if options.verbose:
         factory.deferred.addCallbacks(log_connected)
@@ -300,15 +476,20 @@ def build_tool(options: optparse.Values, args: list[str]) -> VNCDoCLIFactory:
 
     try:
         build_command_list(
-            factory, args, options.delay, options.warp, options.incremental_refreshes
+            factory,
+            args,
+            options.delay,
+            options.warp,
+            options.incremental_refreshes,
+            options.timeout,
         )
     except CommandParseError as exc:
         print(exc, file=sys.stderr)
         sys.exit(ExitStatus.USAGE)
+    except (IndexError, ValueError) as exc:
+        print(f"invalid command arguments: {exc}", file=sys.stderr)
+        sys.exit(ExitStatus.USAGE)
 
-    # no outcome decided yet; set before connecting so a synchronous
-    # connection failure has somewhere to record itself
-    reactor.exit_status = None
     factory_connect(factory, options.host, options.port, options.address_family)
 
     factory.deferred.addCallback(lambda client: client.transport.loseConnection())
@@ -318,52 +499,68 @@ def build_tool(options: optparse.Values, args: list[str]) -> VNCDoCLIFactory:
     return factory
 
 
-def build_proxy(options: optparse.Values) -> VNCLoggingServerFactory:
+def build_proxy(options: argparse.Namespace) -> VNCLoggingServerFactory:
     factory = VNCLoggingServerFactory(options.host, int(options.port))
     factory.password_required = options.password_required
     factory.server_address = options.server
+    factory.address_family = options.address_family
     port = reactor.listenTCP(options.listen, factory)
-    reactor.exit_status = 0
-    factory.listen_port = port.getHost().port
+    address = port.getHost()
+    assert isinstance(address, (IPv4Address, IPv6Address))
+    factory.listen_port = address.port
 
     return factory
 
 
-def add_standard_options(parser: optparse.OptionParser) -> optparse.OptionParser:
-    parser.disable_interspersed_args()
-
-    parser.add_option(
+def add_standard_options(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser.add_argument(
         "-p",
         "--password",
+        default=os.environ.get("VNCDOTOOL_PASSWORD"),
         help="use password to access server",
     )
-    parser.add_option(
+    parser.add_argument(
         "-u",
         "--username",
+        default=os.environ.get("VNCDOTOOL_USERNAME"),
         help="use username to access server",
     )
-    parser.add_option(
+    parser.add_argument(
         "-s",
         "--server",
-        default="127.0.0.1",
-        help="connect to VNC server at ADDRESS[:DISPLAY|::PORT] [%default]",
+        default=os.environ.get("VNCDOTOOL_SERVER", "127.0.0.1"),
+        help="connect to VNC server at ADDRESS[:DISPLAY|::PORT], a Unix socket "
+        "path, or a ws://HOST:PORT/PATH or wss:// URL [%(default)s]",
     )
-    parser.add_option(
+    parser.add_argument(
         "--logfile",
         metavar="FILE",
         help="output logging information to FILE",
     )
-    parser.add_option(
+    parser.add_argument(
         "-v",
         "--verbose",
         action="count",
         default=0,
         help="increase verbosity, use multiple times",
     )
+    # REMAINDER stops option parsing at the first positional, which is what
+    # optparse's disable_interspersed_args did.
+    parser.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser
 
 
-def setup_logging(options: optparse.Values) -> None:
+def trailing_args(options: argparse.Namespace) -> list[str]:
+    """The command list, without the `--` that may have introduced it.
+
+    argparse hands REMAINDER the `--` that ended option parsing; optparse
+    dropped it, and a command list starting with `--` is not a command.
+    """
+    args = options.args
+    return args[1:] if args and args[0] == "--" else args
+
+
+def setup_logging(options: argparse.Namespace) -> None:
     # route Twisted log messages via stdlib logging
     if options.logfile:
         handler = logging.handlers.RotatingFileHandler(
@@ -372,7 +569,7 @@ def setup_logging(options: optparse.Values) -> None:
         logging.getLogger().addHandler(handler)
         sys.excepthook = log_exceptions
 
-    logging.basicConfig()
+    logging.basicConfig(format="%(levelname)s: %(message)s")
     if options.verbose > 1:
         logging.getLogger().setLevel(logging.DEBUG)
     elif options.verbose:
@@ -381,7 +578,18 @@ def setup_logging(options: optparse.Values) -> None:
     PythonLoggingObserver().start()
 
 
-def parse_server(server: str) -> tuple[socket.AddressFamily, str, int]:
+def format_address(host: str, port: int) -> str:
+    """Render a parsed address for a log line, with any URL credentials removed."""
+    if websocket.is_websocket_url(host):
+        return websocket.redact(host)
+    return f"{host}:{port}"
+
+
+def parse_server(server: str) -> tuple[websocket.AddressFamily, str, int]:
+    if websocket.is_websocket_url(server):
+        url, port = websocket.parse_url(server)
+        return websocket.WEBSOCKET, url, port
+
     if server.startswith("["):
         host, sep, server = server[1:].partition("]")
         if not sep:
@@ -421,45 +629,45 @@ def parse_server(server: str) -> tuple[socket.AddressFamily, str, int]:
 def vnclog() -> None:
     from vncdotool import __version__
 
-    usage = "%prog [options] [OUTPUT]"
+    usage = "%(prog)s [options] [OUTPUT]"
     description = "Capture user interactions with a VNC Server"
-    version = "%prog " + __version__
 
-    op = optparse.OptionParser(usage=usage, description=description, version=version)
-    add_standard_options(op)
-    op.add_option(
+    parser = argparse.ArgumentParser(usage=usage, description=description)
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    add_standard_options(parser)
+    parser.add_argument(
         "--listen",
         metavar="PORT",
         default=5902,
-        type="int",
-        help="listen for client connections on PORT [%default]",
+        type=int,
+        help="listen for client connections on PORT [%(default)s]",
     )
-    op.add_option(
+    parser.add_argument(
         "--file-per-client",
         action="store_true",
         default=False,
         help="record each client connection to its own .vdo in OUTPUT, which must "
         "be a directory (was --forever, which never controlled how long vnclog ran)",
     )
-    op.add_option(
+    parser.add_argument(
         "--viewer",
         metavar="CMD",
-        help="launch an interactive client using CMD [%default]",
+        help="launch an interactive client using CMD [%(default)s]",
     )
     # ideally we wouldn't need this, VNCLoggingClient should sniff and set this properly
-    op.add_option(
+    parser.add_argument(
         "--password-required",
         action="store_true",
         default=False,
         help="a VNC password is required to connect to the server",
     )
-    op.add_option(
+    parser.add_argument(
         "--one-shot",
         action="store_true",
         default=False,
         help="serve a single session, then exit; implied by --capture-raw",
     )
-    op.add_option(
+    parser.add_argument(
         "--capture-raw",
         metavar="FILE.zip",
         help="write a raw wire capture (auth stripped, replaced by a none-auth "
@@ -467,7 +675,7 @@ def vnclog() -> None:
         "FILE.zip must not exist; OUTPUT is implied (session.vdo inside the archive) "
         "and should be omitted.",
     )
-    op.add_option(
+    parser.add_argument(
         "--capture-raw-unsafe",
         action="store_true",
         default=False,
@@ -475,27 +683,28 @@ def vnclog() -> None:
         "and all. Needed for auth types vncdotool cannot follow, and for a bug in the "
         "negotiation itself. Use a disposable password and rotate it afterwards.",
     )
-    options, args = op.parse_args()
+    options = parser.parse_args()
+    args = trailing_args(options)
 
     setup_logging(options)
 
     options.address_family, options.host, options.port = parse_server(options.server)
 
-    output = None
+    output = ""
     # The error names only --one-shot; --capture-raw implies it.
     if (options.one_shot or options.capture_raw) and options.file_per_client:
-        op.error("--file-per-client records several clients, so it cannot be combined with --one-shot")
+        parser.error("--file-per-client records several clients, so it cannot be combined with --one-shot")
     if options.capture_raw:
         if args:
-            op.error("OUTPUT is implied by --capture-raw (session.vdo in the archive); do not also pass OUTPUT")
+            parser.error("OUTPUT is implied by --capture-raw (session.vdo in the archive); do not also pass OUTPUT")
         try:
             check_capture_target(options.capture_raw)
         except ValueError as exc:
-            op.error(str(exc))
+            parser.error(str(exc))
     elif options.capture_raw_unsafe:
-        op.error("--capture-raw-unsafe is only meaningful with --capture-raw")
+        parser.error("--capture-raw-unsafe is only meaningful with --capture-raw")
     elif len(args) != 1:
-        op.error("incorrect number of arguments")
+        parser.error("incorrect number of arguments")
     else:
         output = args[0]
 
@@ -515,7 +724,7 @@ def vnclog() -> None:
     elif options.file_per_client and os.path.isdir(output):
         factory.output = output
     elif options.file_per_client:
-        op.error("--file-per-client requires OUTPUT to be a directory")
+        parser.error("--file-per-client requires OUTPUT to be a directory")
     elif output == "-":
         factory.output = sys.stdout
     else:
@@ -532,66 +741,141 @@ def vnclog() -> None:
             env=os.environ,
         )
     reactor.run()
-    if factory.capture_failed and not reactor.exit_status:
+    if factory.capture_failed:
         # Aborted or unwritable capture: the contributor has no archive, so
         # exiting 0 would tell a script the capture succeeded.
         sys.exit(ExitStatus.COMMAND_FAILED)
-    sys.exit(reactor.exit_status)
+    sys.exit(ExitStatus.SUCCESS)
 
 
 def vncdo(argv: list[str] | None = None) -> None:
     from vncdotool import __version__
 
-    usage = "%prog [options] CMD CMDARGS|-|filename"
+    usage = "%(prog)s [options] CMD CMDARGS|-|filename"
     description = "Command line control of a VNC server"
-    version = "%prog " + __version__
 
-    op = VNCDoToolOptionParser(usage=usage, description=description, version=version)
-    add_standard_options(op)
+    parser = VNCDoToolArgumentParser(usage=usage, description=description)
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    add_standard_options(parser)
 
-    op.add_option(
+    parser.add_argument(
         "--delay",
         metavar="MILLISECONDS",
         default=os.environ.get("VNCDOTOOL_DELAY", 10),
-        type="int",
-        help="delay MILLISECONDS between actions [%defaultms]",
+        type=int,
+        help="delay MILLISECONDS between actions [%(default)sms]",
     )
-    op.add_option(
+    parser.add_argument(
+        "--dialect",
+        choices=sorted(DIALECTS),
+        default="standard",
+        help="speak the RFB variant used by this server [%(default)s]",
+    )
+    parser.add_argument(
         "--force-caps",
         action="store_true",
         help="for non-compliant servers, send shift-LETTER, ensures capitalization works",
     )
-    op.add_option(
+    parser.add_argument(
+        "--cursor",
+        type=CursorMode,
+        choices=list(CursorMode),
+        # None, not CursorMode.OMIT: resolve_cursor_mode() needs to tell
+        # "not given" from "given as none" so --cursor none contradicting an
+        # alias is caught the same way --cursor local contradicting one is.
+        default=None,
+        help="what a capture does about the mouse pointer: omit it (none, the "
+        "default), let the server paint it (server), or draw the shape the "
+        "server sends (local)",
+    )
+    parser.add_argument(
         "--localcursor",
         action="store_true",
-        help="mouse pointer drawn client-side, useful when server does not include cursor",
+        help=argparse.SUPPRESS,  # superseded by --cursor local
     )
-    op.add_option(
+    parser.add_argument(
         "--nocursor",
         action="store_true",
-        help="no mouse pointer in screen captures",
+        help=argparse.SUPPRESS,  # superseded by --cursor none
     )
-    op.add_option(
+    parser.add_argument(
         "--disable-desktop-resizing",
         action="store_true",
         help="disable desktop resizing, this was default behaviour < 0.11",
     )
-    op.add_option(
+    parser.add_argument(
         "-t",
         "--timeout",
-        type="float",
+        type=float,
         metavar="SECONDS",
-        help="abort if unable to complete all actions within TIMEOUT seconds",
+        default=os.environ.get("VNCDOTOOL_TIMEOUT", 60),
+        help="give up on connecting, or on any expect, stable, capture or resize, "
+        "that waits longer than SECONDS; 0 waits forever [%(default)ss]",
     )
-    op.add_option(
+    parser.add_argument(
         "-w",
         "--warp",
-        type="float",
+        type=float,
         metavar="FACTOR",
         default=1.0,
-        help="pause time is accelerated by FACTOR [x%default]",
+        help="pause time is accelerated by FACTOR [x%(default)s]",
     )
-    op.add_option(
+    parser.add_argument(
+        "--encodings",
+        metavar="LIST",
+        help="comma-separated encodings to offer the server, in preference "
+        "order (%s) [%s]"
+        % (
+            ", ".join(decoders.ENCODING_NAMES),
+            ",".join(decoders.DEFAULT_ENCODING_NAMES),
+        ),
+    )
+    parser.add_argument(
+        "--pixel-format",
+        metavar="FORMAT",
+        choices=sorted(pixelformat.PIXEL_FORMATS),
+        help="ask the server for FORMAT (%s) instead of accepting the one it "
+        "announces" % ", ".join(sorted(pixelformat.PIXEL_FORMATS)),
+    )
+    parser.add_argument(
+        "--jpeg-quality",
+        type=int,
+        metavar="LEVEL",
+        help="offer the JPEG Quality Level pseudo-encoding for LEVEL, 0 (low) "
+        "to 9 (high). Lossy [none]",
+    )
+    parser.add_argument(
+        "--fuzz",
+        type=int,
+        metavar="N",
+        help="how far any one pixel may sit from the target image for expect "
+        "or stable to call it a match, 0 (exact) to 255 [what the pixel "
+        "format cannot express]",
+    )
+    parser.add_argument(
+        "--blur",
+        type=int,
+        metavar="RADIUS",
+        help="blur both screens by RADIUS before expect or stable compares "
+        "them, which is what carries a match through a lossy encoding "
+        "[%d with --jpeg-quality, 0 without]" % LOSSY_BLUR,
+    )
+    parser.add_argument(
+        "--tls-ca-cert",
+        metavar="FILE",
+        help="verify a VeNCrypt X509 server certificate against the PEM trust "
+        "roots in FILE instead of the system trust store",
+    )
+    parser.add_argument(
+        "--tls-insecure-skip-verify",
+        action="store_true",
+        default=False,
+        help="INSECURE: accept a VeNCrypt server whose identity cannot be "
+        "established -- an unverifiable certificate, or an anonymous TLS "
+        "subtype that carries none. Traffic is encrypted but a "
+        "man-in-the-middle cannot be detected",
+    )
+    parser.add_argument(
         "-i",
         "--incremental-refreshes",
         action="store_true",
@@ -599,39 +883,75 @@ def vncdo(argv: list[str] | None = None) -> None:
         help='set the "incremental" flag',
     )
 
-    options, args = op.parse_args(args=argv)
+    options = parser.parse_args(args=argv)
+    args = trailing_args(options)
     if not len(args):
-        op.error("no command provided")
+        parser.error("no command provided")
 
     setup_logging(options)
     options.address_family, options.host, options.port = parse_server(options.server)
 
-    log.info("connecting to %s:%s", options.host, options.port)
+    if options.timeout < 0:
+        parser.error(f"--timeout takes 0 (wait forever) or more seconds, not {options.timeout:g}")
+
+    log.info("connecting to %s", format_address(options.host, options.port))
 
     factory = build_tool(options, args)
     factory.username = options.username
     factory.password = options.password
 
-    if options.localcursor:
-        factory.pseudocursor = True
+    apply_dialect(factory, options.dialect)
+
+    factory.cursor = resolve_cursor_mode(parser, options)
 
     if options.disable_desktop_resizing:
         factory.pseudodesktop = False
 
-    if options.nocursor:
-        factory.nocursor = True
-
     if options.force_caps:
         factory.force_caps = True
 
-    if options.timeout:
-        message = "TIMEOUT Exceeded (%ss)" % options.timeout
-        failure = Failure(TimeoutError(message))
-        reactor.callLater(options.timeout, factory.error, failure)
+    if options.encodings:
+        try:
+            factory.encodings = [
+                decoders.ENCODING_NAMES[name.strip()]
+                for name in options.encodings.split(",")
+            ]
+        except KeyError as exc:
+            parser.error(f"unknown encoding {exc.args[0]!r}; known: {', '.join(decoders.ENCODING_NAMES)}")
+
+    if options.pixel_format:
+        factory.pixel_format = pixelformat.PIXEL_FORMATS[options.pixel_format]
+
+    if options.jpeg_quality is not None:
+        if options.jpeg_quality not in range(len(JPEG_QUALITY_ENCODINGS)):
+            parser.error(
+                f"--jpeg-quality takes a level from 0 (low) to "
+                f"{len(JPEG_QUALITY_ENCODINGS) - 1} (high), not "
+                f"{options.jpeg_quality}"
+            )
+        offered = factory.encodings or decoders.DEFAULT_ENCODINGS
+        if decoders.ENCODING_NAMES["tight"] not in offered:
+            parser.error("--jpeg-quality only applies to Tight; add --encodings tight")
+        factory.jpeg_quality = options.jpeg_quality
+
+    if options.fuzz is not None:
+        if not 0 <= options.fuzz <= 255:
+            parser.error(
+                f"--fuzz takes a bound from 0 (exact) to 255, not "
+                f"{options.fuzz}"
+            )
+        factory.fuzz = options.fuzz
+
+    if options.blur is None:
+        factory.blur = LOSSY_BLUR if options.jpeg_quality is not None else 0
+    elif options.blur < 0:
+        parser.error(f"--blur takes a radius of 0 or more, not {options.blur}")
+    else:
+        factory.blur = options.blur
 
     reactor.run()
 
-    sys.exit(ExitStatus.ERROR if reactor.exit_status is None else reactor.exit_status)
+    sys.exit(ExitStatus.ERROR if factory.exit_status is None else factory.exit_status)
 
 
 def vncdo_replay() -> None:
@@ -650,67 +970,71 @@ def vncdo_replay() -> None:
         load_capture,
     )
 
-    op = VNCDoToolOptionParser(
-        usage="%prog [options] CAPTURE.zip [CMD CMDARGS...]",
+    parser = VNCDoToolArgumentParser(
+        usage="%(prog)s [options] CAPTURE.zip [CMD CMDARGS...]",
         description="Replay a vnclog --capture-raw archive. Without --server, runs the "
         "session.vdo recorded inside CAPTURE.zip through vncdo, plus any commands given "
         "after it. See docs/capture.rst.",
-        version="%prog " + __version__,
     )
-    op.add_option(
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    parser.add_argument(
         "--server",
         action="store_true",
         default=False,
         help="serve the archive's recorded bytes to whatever client connects, instead of "
         "being the client",
     )
-    op.add_option(
+    parser.add_argument(
         "-s",
         "--connect",
         metavar="ADDRESS",
         default=DEFAULT_SERVER,
-        help="client mode: the replay server to drive the session against [%default]",
+        help="client mode: the replay server to drive the session against [%(default)s]",
     )
-    op.add_option(
+    parser.add_argument(
         "-p",
         "--password",
         help="client mode: password for a --capture-raw-unsafe archive whose original "
         "handshake demands one",
     )
-    op.add_option(
+    parser.add_argument(
         "--listen",
-        type="int",
+        type=int,
         metavar="PORT",
         default=DEFAULT_PORT,
-        help="--server: TCP port to listen on [%default]",
+        help="--server: TCP port to listen on [%(default)s]",
     )
-    op.add_option(
+    parser.add_argument(
         "--bind",
         metavar="ADDR",
         default=DEFAULT_BIND,
-        help="--server: interface to listen on [%default], i.e. local connections only. A "
+        help="--server: interface to listen on [%(default)s], i.e. local connections only. A "
         "--capture-raw-unsafe archive replays whatever credentials it carried, so opening "
         "this up is a deliberate call to make.",
     )
-    op.add_option(
+    parser.add_argument(
         "--client-timeout",
-        type="float",
+        type=float,
         metavar="SECONDS",
         default=DEFAULT_CLIENT_TIMEOUT,
         help="--server: warn if the client sends nothing for this long, "
-        "0 disables the warning [%default]",
+        "0 disables the warning [%(default)s]",
     )
-    op.add_option(
+    parser.add_argument(
         "--forever",
         action="store_true",
         default=False,
         help="--server: keep accepting a new client after each connection ends",
     )
-    op.add_option("-v", "--verbose", action="store_true", help="hexdump client->server bytes")
+    parser.add_argument("-v", "--verbose", action="store_true", help="hexdump client->server bytes")
+    parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
 
-    options, args = op.parse_args()
+    # argparse matches one contiguous run of positionals, so an option placed
+    # after CAPTURE.zip leaves the commands behind it unmatched.
+    options = parser.parse_args()
+    args = options.args
     if not args:
-        op.error("no capture archive given")
+        parser.error("no capture archive given")
     archive, extra = args[0], args[1:]
 
     logging.basicConfig(
@@ -721,14 +1045,14 @@ def vncdo_replay() -> None:
     try:
         capture = load_capture(archive)
     except ValueError as exc:
-        op.error(str(exc))
+        parser.error(str(exc))
 
     if not options.server:
-        _replay_client(op, options, capture, archive, extra)
+        _replay_client(parser, options, capture, archive, extra)
         return
 
     if extra:
-        op.error("--server serves bytes and takes no commands; run those from a client instead")
+        parser.error("--server serves bytes and takes no commands; run those from a client instead")
     if capture.auth_preserved:
         log.warning(
             "%s was recorded with --capture-raw-unsafe, so its original handshake is served "
@@ -748,8 +1072,8 @@ def vncdo_replay() -> None:
 
 
 def _replay_client(
-    op: optparse.OptionParser,
-    options: optparse.Values,
+    parser: argparse.ArgumentParser,
+    options: argparse.Namespace,
     capture: Capture,
     archive: str,
     extra: list[str],
@@ -761,7 +1085,7 @@ def _replay_client(
     proves nothing about the one that was captured."""
     session_vdo = capture.session_vdo.strip()
     if not session_vdo and not extra:
-        op.error(
+        parser.error(
             f"{archive} records no session.vdo (a GUI-driven capture records events, not "
             "vncdo commands), and no commands were given to run instead"
         )
@@ -769,7 +1093,7 @@ def _replay_client(
         log.warning(
             "%s was recorded with --capture-raw-unsafe, so its original handshake demands "
             "real credentials again: pass -p/--password to match how the original client "
-            "was configured, or the run will hang waiting for one",
+            "was configured, or the run will prompt for one, and fail with no terminal",
             archive,
         )
 

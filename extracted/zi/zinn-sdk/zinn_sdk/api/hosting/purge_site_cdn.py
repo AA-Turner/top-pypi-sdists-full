@@ -115,6 +115,11 @@ def sync_detailed(
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
+    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
+    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
+    be sent, never both.
+
     A site whose hostname is under a domain we run (a preview address) is proxied by our platform zone,
     whatever its CDN row says, so it is purged BY HOSTNAME there (or only the URLs given), never the
     shared zone whole. A site served through none of our edges is a `404`, answered before any vendor
@@ -169,6 +174,11 @@ def sync(
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
+    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
+    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
+    be sent, never both.
+
     A site whose hostname is under a domain we run (a preview address) is proxied by our platform zone,
     whatever its CDN row says, so it is purged BY HOSTNAME there (or only the URLs given), never the
     shared zone whole. A site served through none of our edges is a `404`, answered before any vendor
@@ -217,6 +227,11 @@ async def asyncio_detailed(
     only the named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
+
+    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
+    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
+    be sent, never both.
 
     A site whose hostname is under a domain we run (a preview address) is proxied by our platform zone,
     whatever its CDN row says, so it is purged BY HOSTNAME there (or only the URLs given), never the
@@ -269,6 +284,11 @@ async def asyncio(
     only the named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
+
+    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
+    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
+    be sent, never both.
 
     A site whose hostname is under a domain we run (a preview address) is proxied by our platform zone,
     whatever its CDN row says, so it is purged BY HOSTNAME there (or only the URLs given), never the

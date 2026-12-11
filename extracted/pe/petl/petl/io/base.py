@@ -1,9 +1,5 @@
-# -*- coding: utf-8 -*-
-from __future__ import division, print_function, absolute_import
-
-
-import locale
 import codecs
+import locale
 from itertools import zip_longest
 
 from petl.util.base import Table

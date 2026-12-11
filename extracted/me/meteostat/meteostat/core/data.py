@@ -10,6 +10,7 @@ from typing import List, Optional, Union, cast
 
 import pandas as pd
 
+from meteostat.api.config import config
 from meteostat.api.timeseries import TimeSeries
 from meteostat.core.logger import logger
 from meteostat.core.parameters import parameter_service
@@ -65,6 +66,21 @@ class DataService:
             )
 
     @staticmethod
+    def combine_duplicates(df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Combine rows of the same station, time and source
+
+        Different providers can return data of the same source and time (e.g.
+        Meteostat's validated hourly data and its real-time observations).
+        Values of providers listed first take precedence; missing values are
+        taken from providers listed later.
+        """
+        if not df.index.has_duplicates:
+            return df
+
+        return df.groupby(level=list(df.index.names), sort=False).first()
+
+    @staticmethod
     def concat_fragments(
         fragments: List[pd.DataFrame],
         parameters: List[Parameter],
@@ -82,7 +98,7 @@ class DataService:
                 return pd.DataFrame()
             df = schema_service.fill(df, parameters)
             df = schema_service.purge(df, parameters)
-            return df
+            return DataService.combine_duplicates(df)
         except ValueError:
             return pd.DataFrame()
 
@@ -105,6 +121,11 @@ class DataService:
 
             # Add source index column to DataFrame
             df = self._add_source(df, provider)
+
+            # Drop model data from providers which merge several sources
+            if req.model is False:
+                sources = df.index.get_level_values("source")
+                df = df[~provider_service.model_mask(sources)]
 
             # Filter DataFrame for requested parameters and time range
             df = self.filter_time(df, req.start, req.end)
@@ -160,6 +181,10 @@ class DataService:
         logger.debug(
             "%s time series requested for %s station(s)", req.granularity, len(stations)
         )
+
+        # Resolve whether to include model data
+        if req.model is None:
+            req.model = config.include_model_data
 
         # Filter parameters
         req.parameters = parameter_service.filter_parameters(

@@ -4,8 +4,7 @@ name: Lint
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  pull_request: {}
   schedule:
     # * is a special character in YAML so you have to quote this string
     # Run at 1:00 every day
@@ -20,7 +19,7 @@ jobs:
       matrix:
         python-version: ['3.13']
         platform: [ubuntu-latest, windows-latest]
-        hook-stage: [pre-commit, pre-push, manual]
+        group: [lint-pre-commit, lint-pre-push, lint-manual]
 
     runs-on: ${{ matrix.platform }}
 
@@ -34,17 +33,24 @@ jobs:
           fetch-tags: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: '**/pyproject.toml'
 
+      - name: Configure the nixfmt cache
+        if: runner.os == 'Linux' && matrix.group == 'lint-manual'
+        run: |
+          cabal user-config update --augment='install-method: copy'
+          # Use a fresh cache path so old Cabal symlinks are not restored.
+          echo "PREK_HOME=$RUNNER_TEMP/prek-nixfmt" >> "$GITHUB_ENV"
+
       - name: Lint
-        uses: j178/prek-action@v3.0.0
+        uses: j178/prek-action@v3.1.2
         with:
-          prek-version: 0.4.11
+          prek-version: 0.6.0
           extra-args: >-
-            --all-files --hook-stage ${{ matrix.hook-stage }} --verbose
+            --all-files --group ${{ matrix.group }} --verbose
         env:
           UV_NO_CACHE: '1'
           UV_PYTHON: ${{ matrix.python-version }}
@@ -55,7 +61,7 @@ jobs:
   completion-lint:
     needs: build
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       - name: Check matrix job status
         run: |-

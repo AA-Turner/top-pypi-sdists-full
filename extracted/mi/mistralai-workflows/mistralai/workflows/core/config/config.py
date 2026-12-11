@@ -900,6 +900,7 @@ class WorkerConfig(_SdkSettings):
     # edge). Workers warn when their poll streams approach it; set to null where no such limit applies.
     connection_stream_limit: int | None = Field(default=100, gt=0)
     max_concurrent_activities: int = Field(default=100, gt=0)
+    max_concurrent_workflow_tasks: int | None = Field(default=None, ge=2)
     # 0 would disable the cache and replay every workflow from history on each task.
     max_cached_workflows: int = Field(default=1000, gt=0)
     # On shutdown the worker stops polling, then gives running activities this long to finish before it

@@ -1,5 +1,5 @@
-"""The SDK release script: bump files, the version of each commit, release tags,
-publishing from the tags, and the stamp.
+"""The SDK release script: bump files, the version of each commit, release tags and
+their notes, publishing from the tags, and the stamp.
 
 Network-free. Each test builds a real git repository in tmp_path with the monorepo's
 ``python-sdk/`` layout, and a fake PyPI answers from a dict, so this runs in the
@@ -50,6 +50,13 @@ def commit(repo: Path, files: dict[str, str | None], message: str = "change") ->
 
 def tag(repo: Path, version: str, sha: str | None = None) -> None:
     sv.create_tag(repo, version, sha or git(repo, "rev-parse", "HEAD"))
+
+
+def commit_and_tag(repo: Path, files: dict[str, str | None]) -> str:
+    """A commit on main, then its version job, as each push runs one."""
+    sha = commit(repo, files)
+    sv.tag_history(repo)
+    return sha
 
 
 def versioned(version: str) -> str:
@@ -134,8 +141,8 @@ class TestReleaseTags:
         first = git(repo, "rev-parse", "HEAD")
         second = commit(repo, {"python-sdk/tests/t.py": "pass\n"})
         tag(repo, "0.2.0", first)
-        git(repo, "tag", "sdk-v0.3.0", second)
-        git(repo, "tag", "sdk-vnext", second)
+        git(repo, "tag", "release-sdk-0.3.0", second)
+        git(repo, "tag", "release-sdk-next", second)
         assert sv.release_tags(repo) == {"0.2.0": first, "0.3.0": second}
 
 
@@ -326,13 +333,13 @@ class TestVersionAt:
 
     def test_the_answer_is_the_same_with_and_without_tags(self, repo: Path) -> None:
         expected = self.sequence(repo)
-        assert sv.tag_history(repo) == [
-            f"sdk-v{v}" for v in ("0.124.1", "0.125.0", "0.126.0", "0.126.1", "1.0.0", "1.0.1", "1.1.0")
-        ]
+        for step in sv.history(repo)[1:]:
+            tag(repo, step.version, step.commit)
+        assert sv.tag_history(repo) == []
         assert {sha: sv.version_at(repo, sha) for sha in expected} == expected
         for dropped in (["0.126.0"], ["0.124.1", "0.125.0", "1.0.0"], ["0.126.1", "1.0.1", "1.1.0"]):
             for version in dropped:
-                git(repo, "tag", "-d", f"sdk-v{version}")
+                git(repo, "tag", "-d", f"release-sdk-{version}")
             assert {sha: sv.version_at(repo, sha) for sha in expected} == expected
 
     def test_a_tag_is_a_genesis_on_its_own(self, repo: Path) -> None:
@@ -418,11 +425,11 @@ class TestColdStart:
             },
         )
         assert sv.version_at(repo, switch) == "0.126.2"
-        assert sv.tag_history(repo) == ["sdk-v0.126.2"]
+        assert sv.tag_history(repo) == ["release-sdk-0.126.2"]
         assert sv.version_at(repo, switch) == "0.126.2"
 
     def test_a_committed_version_after_the_nearest_tag_wins(self, repo: Path) -> None:
-        # sdk-v0.2.0 is the one tag from before this design. Counting from it would skip
+        # A tag below the last committed version is stale. Counting from it would skip
         # every release the committed version line made.
         tag(repo, "0.2.0")
         released(repo, "0.126.1")
@@ -431,27 +438,39 @@ class TestColdStart:
 
 
 class TestTagHistory:
-    def test_tags_every_untagged_commit_that_adds_bump_files(self, repo: Path) -> None:
+    def test_a_cold_start_tags_only_the_newest_version(self, repo: Path) -> None:
         released(repo, "0.124.0")
-        a = commit(repo, bump("a.patch"))
+        commit(repo, bump("a.patch"))
         commit(repo, {"python-sdk/tests/t.py": "pass\n"})
         b = commit(repo, bump("b.minor"))
-        assert sv.tag_history(repo) == ["sdk-v0.124.1", "sdk-v0.125.0"]
-        assert sv.release_tags(repo) == {"0.124.1": a, "0.125.0": b}
+        assert sv.tag_history(repo) == ["release-sdk-0.125.0"]
+        assert sv.release_tags(repo) == {"0.125.0": b}
         assert sv.tag_history(repo) == []
+        c = commit(repo, bump("c.patch"))
+        assert sv.tag_history(repo) == ["release-sdk-0.125.1"]
+        assert sv.release_tags(repo) == {"0.125.0": b, "0.125.1": c}
 
     def test_a_missed_tag_is_caught_up_by_the_next_commit(self, repo: Path) -> None:
         released(repo, "0.124.0")
-        a = commit(repo, bump("a.patch"))
-        # a's version job never ran. b's tags both.
+        a = commit_and_tag(repo, bump("a.patch"))
+        # b's version job never ran. c's tags both.
         b = commit(repo, bump("b.patch"))
-        assert sv.tag_history(repo) == ["sdk-v0.124.1", "sdk-v0.124.2"]
-        assert sv.release_tags(repo) == {"0.124.1": a, "0.124.2": b}
+        c = commit(repo, bump("c.patch"))
+        assert sv.tag_history(repo) == ["release-sdk-0.124.2", "release-sdk-0.124.3"]
+        assert sv.release_tags(repo) == {"0.124.1": a, "0.124.2": b, "0.124.3": c}
+
+    def test_a_version_below_the_newest_tag_gets_no_tag(self, repo: Path) -> None:
+        released(repo, "0.124.0")
+        commit(repo, bump("a.patch"))
+        b = commit(repo, bump("b.patch"))
+        tag(repo, "0.124.2", b)
+        assert sv.tag_history(repo) == []
+        assert sv.release_tags(repo) == {"0.124.2": b}
 
     def test_a_version_tagged_on_another_commit_fails(self, repo: Path) -> None:
         switch = released(repo, "0.124.0")
         a = commit(repo, bump("a.patch"))
-        git(repo, "tag", "sdk-v0.124.1", switch)
+        git(repo, "tag", "release-sdk-0.124.1", switch)
         with pytest.raises(sv.ReleaseError, match=a):
             sv.tag_history(repo)
 
@@ -461,14 +480,14 @@ class TestTagHistory:
         released(repo, "0.124.0")
         a = commit(repo, bump("a.patch"))
         tag(repo, "0.130.0", a)
-        with pytest.raises(sv.ReleaseError, match="sdk-v0.130.0"):
+        with pytest.raises(sv.ReleaseError, match="release-sdk-0.130.0"):
             sv.tag_history(repo)
 
     def test_an_old_tag_below_the_last_committed_version_is_left_alone(self, repo: Path) -> None:
         tag(repo, "0.2.0")
         released(repo, "0.124.0")
         commit(repo, bump("a.patch"))
-        assert sv.tag_history(repo) == ["sdk-v0.124.1"]
+        assert sv.tag_history(repo) == ["release-sdk-0.124.1"]
 
 
 @pytest.fixture
@@ -484,8 +503,8 @@ class TestPushTags:
     @pytest.mark.usefixtures("origin")
     def test_pushes_the_tags(self, repo: Path) -> None:
         tag(repo, "0.124.0")
-        sv.push_tags(repo, ["sdk-v0.124.0"])
-        assert sv.remote_tags(repo) == {"sdk-v0.124.0": git(repo, "rev-parse", "HEAD")}
+        sv.push_tags(repo, ["release-sdk-0.124.0"])
+        assert sv.remote_tags(repo) == {"release-sdk-0.124.0": git(repo, "rev-parse", "HEAD")}
 
     def test_a_tag_another_run_pushed_on_the_same_commit_is_fine(
         self, repo: Path, origin: Path, tmp_path: Path
@@ -494,11 +513,11 @@ class TestPushTags:
         other = tmp_path / "other"
         git(tmp_path, "clone", "-q", str(origin), str(other))
         sv.create_tag(other, "0.124.0", head)
-        sv.push_tags(other, ["sdk-v0.124.0"])
+        sv.push_tags(other, ["release-sdk-0.124.0"])
         # This clone's own annotated tag object differs, so git refuses the push.
         sv.create_tag(repo, "0.124.0", head)
-        sv.push_tags(repo, ["sdk-v0.124.0"])
-        assert sv.remote_tags(repo) == {"sdk-v0.124.0": head}
+        sv.push_tags(repo, ["release-sdk-0.124.0"])
+        assert sv.remote_tags(repo) == {"release-sdk-0.124.0": head}
 
     def test_a_tag_origin_holds_on_another_commit_fails(self, repo: Path, origin: Path, tmp_path: Path) -> None:
         root = git(repo, "rev-parse", "HEAD")
@@ -507,10 +526,10 @@ class TestPushTags:
         other = tmp_path / "other"
         git(tmp_path, "clone", "-q", str(origin), str(other))
         sv.create_tag(other, "0.124.1", root)
-        sv.push_tags(other, ["sdk-v0.124.1"])
+        sv.push_tags(other, ["release-sdk-0.124.1"])
         sv.create_tag(repo, "0.124.1", head)
-        with pytest.raises(sv.ReleaseError, match="sdk-v0.124.1"):
-            sv.push_tags(repo, ["sdk-v0.124.1"])
+        with pytest.raises(sv.ReleaseError, match="release-sdk-0.124.1"):
+            sv.push_tags(repo, ["release-sdk-0.124.1"])
 
     @pytest.mark.usefixtures("origin")
     def test_the_tag_command_tags_and_pushes_with_no_pypi_read(
@@ -520,7 +539,7 @@ class TestPushTags:
         a = commit(repo, bump("a.minor"))
         monkeypatch.setattr(sv, "REPO", repo)
         assert sv.main(["tag"]) == 0
-        assert sv.remote_tags(repo) == {"sdk-v0.125.0": a}
+        assert sv.remote_tags(repo) == {"release-sdk-0.125.0": a}
 
 
 class TestCheckHead:
@@ -547,57 +566,35 @@ class TestCheckHead:
         sv.check_head(repo)
 
 
-class TestGitHubReleases:
-    def test_groups_notes_by_kind_largest_first(self) -> None:
+def annotation(repo: Path, version: str) -> str:
+    return git(repo, "tag", "--list", "--format=%(contents)", sv.tag_name(version))
+
+
+class TestReleaseNotes:
+    def test_groups_notes_by_kind_largest_first_in_plain_text(self) -> None:
         bumps = ["changes/a.patch", "changes/b.major", "changes/c.minor", "changes/d.patch"]
         assert sv.release_notes(bumps, ["A.", "B.", "C.", "D."]) == (
-            "### Major changes\n\n- B.\n\n### Minor changes\n\n- C.\n\n### Fixes\n\n- A.\n- D.\n"
+            "Major changes:\n- B.\n\nMinor changes:\n- C.\n\nFixes:\n- A.\n- D.\n"
         )
 
     def test_a_tag_lists_the_notes_its_own_commit_adds(self, repo: Path) -> None:
         released(repo, "0.124.0")
         commit(repo, bump("a.patch", "A."))
         b = commit(repo, {**bump("b.minor", "B."), **bump("c.patch", "C.")})
-        assert sv.notes_at(repo, b) == "### Minor changes\n\n- B.\n\n### Fixes\n\n- C.\n"
+        assert sv.notes_at(repo, b) == "Minor changes:\n- B.\n\nFixes:\n- C.\n"
 
-    def test_creates_the_missing_releases_oldest_first(self, repo: Path) -> None:
-        tag(repo, "0.2.0")  # from before bump files: no notes, no Release
+    def test_each_tag_carries_its_notes_in_the_annotation(self, repo: Path) -> None:
         released(repo, "0.124.0")
-        for name in ("a.patch", "b.patch", "c.patch"):
-            commit(repo, bump(name, name[0].upper() + "."))
-        sv.tag_history(repo)
-        ran: list[tuple[str, str]] = []
+        commit_and_tag(repo, bump("a.patch", "A."))
+        commit_and_tag(repo, {**bump("b.minor", "B."), **bump("c.patch", "C.")})
+        assert annotation(repo, "0.124.1") == "cmpnd 0.124.1\n\nFixes:\n- A."
+        assert annotation(repo, "0.125.0") == "cmpnd 0.125.0\n\nMinor changes:\n- B.\n\nFixes:\n- C."
 
-        def run(argv: list[str]) -> None:
-            ran.append((argv[3], Path(argv[argv.index("--notes-file") + 1]).read_text()))
-
-        created = sv.publish_releases(repo, {"sdk-v0.124.2"}, run=run)
-        assert created == ["sdk-v0.124.1", "sdk-v0.124.3"]
-        assert ran == [("sdk-v0.124.1", "### Fixes\n\n- A.\n"), ("sdk-v0.124.3", "### Fixes\n\n- C.\n")]
-        assert sv.publish_releases(repo, {"sdk-v0.124.1", "sdk-v0.124.2", "sdk-v0.124.3"}, run=run) == []
-
-    @pytest.mark.parametrize("concurrent_release", [False, True])
-    def test_failed_create_only_continues_when_the_release_exists(self, repo: Path, concurrent_release: bool) -> None:
+    def test_a_note_that_starts_with_a_hash_stays_in_the_annotation(self, repo: Path) -> None:
         released(repo, "0.124.0")
-        commit(repo, bump("a.patch"))
-        commit(repo, bump("b.patch"))
+        commit(repo, bump("a.patch", "# A."))
         sv.tag_history(repo)
-        calls: list[tuple[str, str]] = []
-
-        def run(argv: list[str]) -> None:
-            action, tag = argv[2:4]
-            calls.append((action, tag))
-            if tag == "sdk-v0.124.1" and (action == "create" or not concurrent_release):
-                raise subprocess.CalledProcessError(1, argv)
-
-        expected = [("create", "sdk-v0.124.1"), ("view", "sdk-v0.124.1")]
-        if concurrent_release:
-            assert sv.publish_releases(repo, set(), run=run) == ["sdk-v0.124.2"]
-            expected.append(("create", "sdk-v0.124.2"))
-        else:
-            with pytest.raises(subprocess.CalledProcessError):
-                sv.publish_releases(repo, set(), run=run)
-        assert calls == expected
+        assert annotation(repo, "0.124.1") == "cmpnd 0.124.1\n\nFixes:\n- # A."
 
 
 class TestUnpublished:
@@ -609,8 +606,7 @@ class TestUnpublished:
     ) -> None:
         released(repo, version)
         for name in names:
-            commit(repo, bump(name))
-        sv.tag_history(repo)
+            commit_and_tag(repo, bump(name))
 
     def test_only_tags_above_the_newest_release_oldest_first(self, repo: Path) -> None:
         self.tagged(repo)

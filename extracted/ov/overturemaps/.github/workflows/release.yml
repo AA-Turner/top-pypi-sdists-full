@@ -1,8 +1,11 @@
 # Cuts a GitHub Release from Conventional Commits on every push to main.
 # Nothing is committed back to main; release notes are generated on the GitHub Release.
 #
-# The release is created with the overture-releaser GitHub App's token, not GITHUB_TOKEN:
-# GITHUB_TOKEN-created releases don't fire `release: published`.
+# The release is created as a draft, binaries are attached to it, then it is published.
+# Releases are immutable once published, so assets cannot be added afterwards.
+#
+# The release is created and published with the overture-releaser GitHub App's token, not
+# GITHUB_TOKEN: GITHUB_TOKEN-published releases don't fire `release: published`.
 name: Release
 
 on:
@@ -18,12 +21,16 @@ concurrency:
 
 jobs:
   release:
-    name: Create release
+    name: Create draft release
     if: github.repository == 'OvertureMaps/overturemaps-py'
     runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.created }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
     permissions:
       contents: read
-      id-token: write # OIDC access to the AWS role that reads the releaser app PEM
+      id-token: write # OIDC access for the releaser-token action
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,40 +39,82 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          aws-region: us-west-2
-          role-to-assume: arn:aws:iam::816069134238:role/gha-releaser-secrets-reader
-          role-session-name: GitHubActions_${{ github.job }}_${{ github.run_id }}
-
-      - name: Fetch releaser PEM from Secrets Manager
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
-        with:
-          secret-ids: |
-            RELEASER_APP_PEM, omf-github-terraform/releaser/pem
-
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: Iv23lijru2e660v1zJQO # overture-releaser app ID, not sensitive
-          private-key: ${{ env.RELEASER_APP_PEM }} # zizmor: ignore[secrets-outside-env]
-          permission-contents: write
+        uses: OvertureMaps/workflows/.github/actions/releaser-token@b7c248ccc5c359f79d425e95207d7ebe0358ed80 # v1.0.4
 
-      - name: Create release
+      - name: Create draft release
+        id: release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          # semantic-release also writes tag/version to GITHUB_OUTPUT, even with no release;
+          # `created` is the only reliable signal that a draft exists.
           version=$(uv run --only-group release semantic-release version --print)
           tag="v${version}"
           if git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
             echo "${tag} already exists; no releasable commits."
+            echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           gh release create "${tag}" --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
-            --title "${tag}" --generate-notes
+            --title "${tag}" --generate-notes --draft
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    name: Build binaries
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    permissions:
+      contents: write # upload assets to the draft release
+    uses: $/.github/workflows/build-binaries.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+
+  publish:
+    name: Publish release
+    needs: [release, binaries]
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC access for the releaser-token action
+    steps:
+      - name: Generate app token
+        id: app-token
+        uses: OvertureMaps/workflows/.github/actions/releaser-token@b7c248ccc5c359f79d425e95207d7ebe0358ed80 # v1.0.4
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+
+  notify:
+    name: Comment on released PRs
+    needs: [release, publish]
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      issues: write # comment on and label closed issues
+      pull-requests: write # comment on and label released PRs
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Comment on released PRs and issues
+        uses: lowlysre/psr-success-comment@0bf771e29474aeedad0e4726552c03e1ede4ff55 # v1.0.1
+        with:
+          tag: ${{ needs.release.outputs.tag }}
+          version: ${{ needs.release.outputs.version }}
+          release-url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.release.outputs.tag }}

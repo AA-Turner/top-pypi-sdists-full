@@ -81,7 +81,7 @@ COST_ESTIMATE = record({"priced": flag("False means the model has no price on fi
 SELECTION = record({"by": text(), "byKind": choice("human", "agent"), "delegatedBy": text(), "at": text(), "reason": text()}, ("by", "byKind", "at", "reason"))
 CANDIDATE_SUMMARY = record({
     "id": text(), "position": whole(minimum=0), "status": choice(*STATUSES), "treatment": text(), "imageType": text(),
-    "origin": choice("generated", "stock", "figure"), "lane": choice("standard", "batch"),
+    "origin": choice("generated", "stock", "figure", "upload", "url"), "lane": choice("standard", "batch"),
     "reviewStatus": choice("unreviewed", "human-verified"), "previewUrl": text("Short-lived signed address of the picture."),
     "retryOf": text(), "error": record({"code": text(), "message": text(), "retryable": flag()}, ("code", "message")),
 }, ("id", "position", "status"))
@@ -142,7 +142,7 @@ class Operation:
     picture_field: str | None = None       # the property the CLI fills by uploading the picture --file names (an id the upload step returns)
     notes: str = ""                        # anything a reader needs that the schemas cannot say
     delegable: bool = False                # an agent working in a person's own signed-in session (no run gate) may call it on that person's named instruction; a gated run never may
-    group: Literal["images", "guidelines", "announcements", "ratings", "handoffs", "agents", "translations"] = "images"   # the CLI group (papyrus <group> ...) and the door family the operation is run through
+    group: Literal["images", "guidelines", "announcements", "ratings", "handoffs", "agents", "translations", "stories", "references"] = "images"   # the CLI group (papyrus <group> ...) and the door family the operation is run through
     command_line: str = ""                 # the command that runs it when it is not ``papyrus <group> <cli>`` (the style profile is read and saved with ``papyrus guidelines ... --kind image``)
 
     def __post_init__(self) -> None:
@@ -233,7 +233,7 @@ OPERATIONS: tuple[Operation, ...] = (
         command_line="papyrus guidelines show --kind image",
     ),
     Operation(
-        "image_profile_resolve", ("resolve-style",),
+        "image_profile_resolve", ("style", "resolve"),
         "Show the style that would apply to a Story, section and use, with the layer every field came from.", "read",
         obj({"target": TARGET, "sectionId": text("A section id; worked out from the Story when left out."), "use": USE,
              "imageType": IMAGE_TYPE}, ("use",)),
@@ -258,7 +258,7 @@ OPERATIONS: tuple[Operation, ...] = (
         ("constraint_conflict",), (Example({"document": {"identity": {"mood": ["calm"]}}}, {"changes": [{"path": "identity.mood", "from": ["calm", "precise"], "to": ["calm"]}],
                                                                    "constraintChanges": [], "wouldCreateVersion": 4}),),
         file_field="document",
-        command_line="papyrus guidelines diff --kind image",
+        command_line="papyrus guidelines versions diff --kind image",
     ),
     Operation(
         "image_profile_save", ("save-style",), "Save a style document as a new profile version.", "write",
@@ -272,7 +272,7 @@ OPERATIONS: tuple[Operation, ...] = (
         notes="Adding, changing or removing a binding constraint needs an admin who is a person; an agent gets human_required. The document is laid over the current profile "
               "(objects merge, lists replace, null removes a key). For the very first profile pass none as expectedCurrentVersionId. Saving a document that changes nothing makes no version.",
         agent_rung="prepare",
-        command_line="papyrus guidelines save-version --kind image",
+        command_line="papyrus guidelines save-revision --kind image",
     ),
     Operation(
         "image_profile_history", ("list-style-versions",), "List the profile's versions, newest first, with who changed it and why.", "read",
@@ -281,10 +281,10 @@ OPERATIONS: tuple[Operation, ...] = (
                                          "contentHash": text()}, ("versionNumber", "at", "by", "byKind", "contentHash"))), **PAGE}, ("versions",)),
         (), (Example({"limit": 2}, {"versions": [{"versionNumber": 3, "at": "2026-11-07T17:51:39Z", "by": "account-1", "byKind": "human", "reason": "First profile.",
                                                    "contentHash": "sha256:0f3a"}]}),),
-        command_line="papyrus guidelines list-versions --kind image",
+        command_line="papyrus guidelines versions list --kind image",
     ),
     Operation(
-        "image_profile_init", ("draft-style",), "Draft a starting style document from the site's brand, for an editor to correct and save. Saves nothing.", "read",
+        "image_profile_init", ("style", "create"), "Draft a starting style document from the site's brand, for an editor to correct and save. Saves nothing.", "read",
         obj({"brand": record({"name": text("The publication's name."), "palette": many(record({"name": text(), "hex": text("Like #1f2a44."), "token": text(), "role": text()},
                                                                                               ("name", "hex")), "The brand colours, if known.")},
                              (), "What the site's brand files say. Everything in it is optional.")}),
@@ -299,7 +299,7 @@ OPERATIONS: tuple[Operation, ...] = (
               "with image_profile_save after correcting it.",
     ),
     Operation(
-        "image_profile_example_add", ("add-style-example",), "Add an example or an avoid-this picture to the profile, as a new version.", "write",
+        "image_profile_example_add", ("examples", "create"), "Add an example or an avoid-this picture to the profile, as a new version.", "write",
         obj({"attachmentId": text("The id of a picture already uploaded through the newsroom's upload step (PNG, JPEG or WebP, at most 10 MB)."),
              "kind": choice("exemplar", "negative"),
              "note": text("Why this picture is a good example, or what to avoid."),
@@ -319,7 +319,7 @@ OPERATIONS: tuple[Operation, ...] = (
         agent_rung="prepare",
     ),
     Operation(
-        "image_profile_example_remove", ("remove-style-example",), "Remove an example picture from the profile, as a new version.", "write",
+        "image_profile_example_remove", ("examples", "delete"), "Remove an example picture from the profile, as a new version.", "write",
         obj({"attachmentId": text(), "imageType": text("Remove it from this image type only (or identity). Left out, it is removed from every list that has it."),
              "reason": REASON, "expectedCurrentVersionId": text("The profile's current version id when you read it.")},
             ("attachmentId", "reason", "expectedCurrentVersionId")),
@@ -333,7 +333,7 @@ OPERATIONS: tuple[Operation, ...] = (
     ),
     # --- planning
     Operation(
-        "image_capabilities", ("show-capabilities",), "Say which image models this site can use and whether spending is approved.", "read",
+        "image_capabilities", ("capabilities", "show"), "Say which image models this site can use and whether spending is approved.", "read",
         obj({}),
         record({"configured": flag(), "models": many({"type": "object"}), "approvedForSpend": flag(), "unreviewedMayPublish": flag(),
                 "spendCeilings": record({"perRoundUsd": {"type": ["number", "null"]}, "perDayUsd": {"type": ["number", "null"]}}), "spentTodayUsd": {"type": "number"}},
@@ -351,7 +351,7 @@ OPERATIONS: tuple[Operation, ...] = (
                   "imageTypeChosenBy": "request", "typeChoices": [_TYPE_CHOICE], "derivedFrom": ["title", "deck"], "workedOut": True}),),
      command_line=NOT_ON_THE_COMMAND_LINE,),
     Operation(
-        "image_prompt_preview", ("preview-prompt",), "Show exactly what would be asked of the image model, and what it would cost, without making anything.", "read",
+        "image_prompt_preview", ("prompt", "preview"), "Show exactly what would be asked of the image model, and what it would cost, without making anything.", "read",
         GENERATE_INPUT,
         record({"plans": many({"type": "object"}), "estimate": COST_ESTIMATE, "capabilityCheck": {"type": "object"}}, ("plans", "estimate", "capabilityCheck")),
         ("capability_unsupported", "constraint_conflict", "generation_not_configured", "image_type_required", "image_type_unknown", "not_found",
@@ -401,13 +401,60 @@ OPERATIONS: tuple[Operation, ...] = (
                   "figure": {"audience": "Editors deciding what to publish.", "shows": "Which checks run before a picture is applied.",
                              "complements": "The paragraph on review."}},
                  {"candidateId": "candidate-7", "origin": "figure", "checks": [{"name": "alt-text", "passed": True}]}),),
-        file_field="figure",
-        notes="Needs an image type whose sources include figure-system. The figure is drawn and rendered elsewhere; this only records it. "
-              "The CLI reads the figure.json acceptance fields from --file and takes uploadIds through --input-file.",
+        notes="Needs an image type whose sources include figure-system. The figure is drawn and rendered elsewhere; this only records it. The pictures are brought in the way "
+              "image_candidate_add brings one in (an upload slot each, then the same checks on the stored bytes); a figure is ours, so it carries no credit. On the command line it is "
+              "`papyrus images candidates create --figure figure.json` with --file and --dark-file (or --upload and --dark-upload); figure.json holds the acceptance fields.",
         agent_rung="draft",
-     command_line=NOT_ON_THE_COMMAND_LINE,),
+        command_line="papyrus images candidates create --figure PATH",),
     Operation(
-        "image_round_get", ("list-candidates",), "Read a round of pictures and say whether they are all done.", "read",
+        "image_upload_create", ("uploads", "create"), "Ask for an upload address for one picture of a Story or Reference. Put the bytes there, then add the candidate. Nothing is stored yet.", "write",
+        obj({"target": TARGET, "filename": text("The file's own name, such as cover.png. It is kept with the candidate as the picture's original name."),
+             "mediaType": text("The picture's type: image/png, image/jpeg, image/gif, image/webp, image/avif or image/svg+xml. The stored bytes must be this type."),
+             "byteSize": whole("The file's length in bytes. The address is good for exactly this many."), "sha256": text("The file's SHA-256, 64 hexadecimal digits. It names the stored file, so the same picture is kept once.")},
+            ("target", "filename", "mediaType", "byteSize", "sha256")),
+        record({"uploadId": text("Pass this to image_candidate_add once the bytes are stored."), "uploadUrl": text("PUT the file here."),
+                "requiredHeaders": {"type": "object", "description": "Send these headers with the PUT, as they are."}, "expiresAt": text("The address stops working then, ten minutes after it was issued.")},
+               ("uploadId", "uploadUrl", "requiredHeaders", "expiresAt")),
+        ("not_found",),
+        (Example({"target": _STORY, "filename": "cover.png", "mediaType": "image/png", "byteSize": 2097152, "sha256": "0f3a" * 16},
+                 {"uploadId": "picture-upload-eyJieXRlU2l6ZSI6MjA5NzE1Mn0", "uploadUrl": "https://example.invalid/upload/cover.png",
+                  "requiredHeaders": {"content-type": "image/png", "content-length": "2097152"}, "expiresAt": "2026-12-11T18:10:00.000Z"}),),
+        flags=(("byteSize", "bytes"),),
+        notes="The address is private storage, never the site's media: the file is stored under a key built from the Story and the SHA-256, signed for this type and length. "
+              "The hosted tools never take a file path, so an agent puts the bytes to the address itself. On the command line, `images candidates create --file` does all of it.",
+        agent_rung="draft",
+    ),
+    Operation(
+        "image_candidate_add", ("candidates", "create"), "Bring a picture in as a candidate for a Story or Reference, with its dark twin and its credit. Put the bytes to an upload address first.", "write",
+        obj({"target": TARGET, "imageType": text("A key from the profile's imageTypes, such as cover-illustration. The picture is filed under it."),
+             "upload": text("The uploadId of the picture, from image_upload_create, after its bytes were put to the address. Give this or url."),
+             "darkUpload": text("The uploadId of the picture's dark twin, the same picture for dark mode. Its shape must match the light picture's within 0.5%."),
+             "url": text("The https address of the picture, which the server fetches itself. Give this or upload. It needs a credit, and the address is recorded as the source. SVG is refused from an address."),
+             "darkUrl": text("The https address of the picture's dark twin, fetched the same way. Goes with url."),
+             "credit": text("Who made the picture. Needed unless it is ours; always needed for a picture from an address."), "licence": text("The licence it may be used under."),
+             "sourceUrl": text("Where the picture came from. Not for a picture from an address: that address is the source."),
+             "ours": flag("The picture is ours (made by us or paid for), so it needs no credit. Not for a picture from an address.")},
+            ("target", "imageType"), **one_of("upload", "url")),
+        record({"candidateId": text(), "roundId": text(), "origin": choice("upload", "url"), "imageType": text(), "width": whole(), "height": whole(),
+                "darkTwin": flag("Whether the candidate has a dark twin."), "checks": many({"type": "object"})}, ("candidateId", "roundId", "origin", "imageType", "width", "height", "darkTwin", "checks")),
+        ("image_type_unknown", "not_found"),
+        (Example({"target": _STORY, "imageType": "cover-illustration", "upload": "picture-upload-eyJieXRlU2l6ZSI6MjA5NzE1Mn0", "ours": True},
+                 {"candidateId": "candidate-upload-1a2b3c4d5e6f", "roundId": "round-upload-1a2b3c4d5e6f", "origin": "upload", "imageType": "cover-illustration", "width": 1920, "height": 1088,
+                  "darkTwin": False, "checks": [{"name": "format", "passed": True}, {"name": "decodes", "passed": True}, {"name": "size", "passed": True}]}),
+         Example({"target": _STORY, "imageType": "cover-photo", "url": "https://images.example/a.jpg", "credit": "Photo: A. Person"},
+                 {"candidateId": "candidate-url-9f8e7d6c5b4a", "roundId": "round-url-9f8e7d6c5b4a", "origin": "url", "imageType": "cover-photo", "width": 1920, "height": 1088,
+                  "darkTwin": False, "checks": [{"name": "format", "passed": True}, {"name": "decodes", "passed": True}, {"name": "size", "passed": True}]})),
+        notes="Completes the upload and judges the stored bytes, not what the caller said: the type is read from the first bytes (PNG, JPEG, GIF, WebP, AVIF or SVG), the picture must decode and be "
+              "within the size and pixel limits, and a dark twin must have the light picture's shape. A file that fails is deleted and nothing is recorded; the same picture brought in twice is one file and "
+              "one candidate. The candidate records who added it, through what (cli or mcp), which agent, when, the SHA-256, the source address, the credit and licence, and whether it is ours. "
+              "On the command line only, --file and --dark-file take the pictures from this machine and do the upload address, the PUT and this call in one command; --figure PATH records a drawn figure "
+              "(image_figure_add) instead. With url (and darkUrl) the server fetches the address itself, in the image function, through the one safe fetch (https only, public addresses only, every redirect "
+              "checked, the size limit, no SVG, the type read from the bytes), and the candidate has origin url with the address as its source; it always needs a credit. --dry-run says what would be fetched "
+              "and where the candidate would go, and fetches nothing.",
+        agent_rung="draft",
+    ),
+    Operation(
+        "image_round_get", ("candidates", "list"), "Read a round of pictures and say whether they are all done.", "read",
         obj({"roundId": text()}, ("roundId",)),
         record({"roundId": text(), "target": TARGET, "use": USE, "imageType": text(), "brief": {"type": "string"}, "candidates": many(CANDIDATE_SUMMARY), "done": flag()},
                ("roundId", "use", "candidates", "done"), "target is absent for a private round."),
@@ -417,7 +464,7 @@ OPERATIONS: tuple[Operation, ...] = (
         positional=("roundId",),
     ),
     Operation(
-        "image_candidate_get", ("show-candidate",), "Read one picture's full record, with a short-lived preview address.", "read",
+        "image_candidate_get", ("candidates", "show"), "Read one picture's full record, with a short-lived preview address.", "read",
         obj({"candidateId": text()}, ("candidateId",)),
         record({"candidate": {"type": "object", "description": "The full ImageCandidate record."}, "previewUrl": text()}, ("candidate",)),
         ("not_found",),
@@ -461,7 +508,7 @@ OPERATIONS: tuple[Operation, ...] = (
      command_line=NOT_ON_THE_COMMAND_LINE,),
     # --- deciding
     Operation(
-        "image_select", ("select",), "Record a picture as the pick. It changes no Story and is not approval.", "write",
+        "image_select", ("candidates", "select"), "Record a picture as the pick. It changes no Story and is not approval.", "write",
         obj({"candidateId": text(), "candidateRef": text("A stock picture's reference from image_search."), "reason": REASON}, ("reason",), **one_of("candidateId", "candidateRef")),
         record({"candidateId": text(), "selection": SELECTION}, ("candidateId", "selection")),
         ("candidate_closed", "candidate_not_ready", "not_found"),
@@ -471,19 +518,19 @@ OPERATIONS: tuple[Operation, ...] = (
         agent_rung="draft",
     ),
     Operation(
-        "image_unapply", ("unapply",), "Undo an applied picture: the Story gets a new version with the old cover or the placeholder back.", "write",
-        obj({"target": TARGET, "mediaAssetId": text(), "expectedCurrentVersionId": VERSION_GUARD, "reason": REASON,
-             "save": flag("Make the new Story version now (default true). The newsroom editor passes false and saves itself.")},
+        "image_unapply", ("unapply",), "Undo an applied picture: the Story gets a newer version with the cover it replaced, or no cover, or the inline picture taken out.", "write",
+        obj({"target": TARGET, "mediaAssetId": text("The id of the applied picture's MediaAsset row, from the apply answer."), "expectedCurrentVersionId": VERSION_GUARD, "reason": REASON},
             ("target", "mediaAssetId", "expectedCurrentVersionId", "reason")),
-        record({"patch": {"type": "object"}, "restored": choice("previous-cover", "placeholder"), "savedVersion": record({"versionId": text(), "versionNumber": whole()})},
-               ("patch", "restored")),
-        ("candidate_closed", "not_found", "stale_version"),
+        record({"mediaAssetId": text(), "restored": choice("previous-cover", "placeholder", "inline-removed"), "savedVersion": record({"versionId": text(), "versionNumber": whole()})},
+               ("mediaAssetId", "restored", "savedVersion")),
+        ("not_found", "stale_version"),
         (Example({"target": _STORY, "mediaAssetId": "media-asset-1", "expectedCurrentVersionId": _GUARD, "reason": "Looks like a photograph."},
-                 {"patch": {"frontMatter": {"image": None}}, "restored": "placeholder", "savedVersion": {"versionId": "item-story-containment-note-v8", "versionNumber": 8}}),),
+                 {"mediaAssetId": "media-asset-1", "restored": "previous-cover", "savedVersion": {"versionId": "item-story-containment-note-v9", "versionNumber": 9}}),),
         flags=(("mediaAssetId", "media-asset"),),
-        notes="The media asset and its record stay. Any editor or agent may unapply.",
+        notes="Runs in the image function, like apply. A cover goes back to the picture, alt text and credit it replaced (the apply recorded them on its row); a cover that replaced nothing leaves "
+              "the Story with no cover; an inline picture's line is taken out. The files and the picture's rows stay with the earlier versions. It never publishes. Any editor or agent may unapply.",
         agent_rung="draft",
-     command_line=NOT_ON_THE_COMMAND_LINE,),
+    ),
     Operation(
         "image_review", ("review",), "Keep or remove a picture that was added without a person looking at it. Only a person may.", "write",
         obj({"mediaAssetId": text(), "decision": choice("keep", "remove"), "note": text(),
@@ -505,29 +552,35 @@ OPERATIONS: tuple[Operation, ...] = (
                                      "appliedBy": "account-1", "reviewRequestId": "review-1"}]}),),
      command_line=NOT_ON_THE_COMMAND_LINE,),
     Operation(
-        "image_apply", ("apply",), "Put a picture on a Story: copy it into the site's media and record where it came from. It never publishes.", "write",
+        "image_apply", ("apply",), "Put a candidate picture on a Story as its cover or an inline picture: copy it into the site's media and record where it came from. It never publishes.", "write",
         obj({"candidateId": text(), "candidateRef": text("A stock picture's reference from image_search."), "target": TARGET, "use": USE,
              "imageType": IMAGE_TYPE, "alt": text("Alt text written by someone who has seen the picture. Required: it describes what the picture shows, and is refused when empty or when it equals or contains the generation brief."),
-             "reviewed": flag("A person says they looked at the picture. Only a person may; an agent is refused. Without it the picture stays unreviewed and a review request is opened."),
-             "caption": text(), "expectedCurrentVersionId": VERSION_GUARD,
-             "save": flag("Make the new Story version now (default true). The newsroom editor passes false and saves itself.")},
+             "reviewed": flag("A person says they looked at the picture. Only a person may; an agent is refused. Without it the picture stays unreviewed."),
+             "caption": text(), "expectedCurrentVersionId": VERSION_GUARD},
             ("target", "use", "alt", "expectedCurrentVersionId"), **one_of("candidateId", "candidateRef")),
         record({"patch": record({"bodyDirective": text(), "frontMatter": {"type": "object"}}, ("bodyDirective", "frontMatter")), "mediaAsset": {"type": "object"},
-                "imageType": text(), "reviewStatus": choice("unreviewed", "human-verified"), "reviewRequestId": text(),
-                "savedVersion": record({"versionId": text(), "versionNumber": whole()})}, ("patch", "mediaAsset", "reviewStatus")),
+                "darkMediaAsset": {"type": "object", "description": "The row of the dark twin, when the candidate has one."},
+                "replaced": {"type": "object", "description": "What a cover apply put aside, for images unapply: the front matter values and the body line the new cover took the place of."},
+                "imageType": text(), "reviewStatus": choice("unreviewed", "human-verified"),
+                "savedVersion": record({"versionId": text(), "versionNumber": whole()})}, ("patch", "mediaAsset", "reviewStatus", "savedVersion")),
         ("candidate_closed", "candidate_not_ready", "checks_failed", "human_required", "image_type_unknown", "not_found", "source_not_allowed", "stale_version"),
         (Example({"candidateId": "candidate-1", "target": _STORY, "use": "cover", "imageType": "cover-illustration", "alt": "A locked steel filing cabinet in an empty room.",
                   "expectedCurrentVersionId": _GUARD},
                  {"patch": {"bodyDirective": "::image{src=\"assets/containment/cover.png\"}", "frontMatter": {"image": "assets/containment/cover.png"}},
-                  "mediaAsset": {"id": "media-asset-1"}, "imageType": "cover-illustration", "reviewStatus": "unreviewed", "reviewRequestId": "review-1",
+                  "mediaAsset": {"id": "media-asset-1"}, "imageType": "cover-illustration", "reviewStatus": "unreviewed",
                   "savedVersion": {"versionId": "item-story-containment-note-v8", "versionNumber": 8}}),),
         positional=("candidateId",),
-        notes="Alt text is required and must describe the picture: never copy the brief, which is an instruction to the model. A picture is human-verified only when a person passes reviewed "
-              "(recorded with who and when). Every other apply, an agent's always, leaves it unreviewed and opens a review request.",
+        notes="Runs in the image function with the site's own rights for every caller, so the person needs only their sign-in. The candidate's file, and its dark twin, are copied to "
+              "media/assets/<story slug>/ (numbered -2, -3 when the name holds other content, never overwritten; the same content keeps its path) and the Story's next draft version is saved with the "
+              "picture's MediaAsset rows in one conditional step: a stale --version-id changes nothing. A cover sets front matter image, imageDark, imageAlt and coverImage; an inline picture "
+              "adds an ::image line. A third-party picture is applied with its credit, our own figure with none; a site that requires dark figures refuses a figure with no dark twin. "
+              "Alt text is required and must describe the picture: never copy the brief, which is an instruction to the model. A picture is human-verified only when a person passes reviewed "
+              "(recorded with who and when). Every other apply, an agent's always, leaves it unreviewed and records the site's imageReview setting on the picture's row. "
+              "If the copy succeeds and the save is refused, the copied file stays: it is named by its content, a retry reuses it and no row points at it.",
         agent_rung="draft",
     ),
     Operation(
-        "image_discard", ("discard",), "Reject a picture, or a whole round (which keeps the placeholder). The private file is deleted; the record stays.", "write",
+        "image_discard", ("candidates", "discard"), "Reject a picture, or a whole round (which keeps the placeholder). The private file is deleted; the record stays.", "write",
         obj({"candidateId": text(), "roundId": text(), "reason": REASON}, ("reason",), **one_of("candidateId", "roundId")),
         record({"discarded": many(text(), "The ids of the pictures that were discarded.")}, ("discarded",)),
         ("candidate_closed", "not_found"),
@@ -584,10 +637,10 @@ GUIDELINE_OPERATIONS: tuple[Operation, ...] = (
                                                           "layers": [{"scope": "publication", **{**_GUIDELINE_REF, "slug": "editorial-doctrine-writing"}}], "warnings": []}),),
         group="guidelines",
         notes="A publication with no guidelines of the kind gets found false and the warning <kind>_guidelines_missing, not an error. Image guidelines are resolved by "
-              "papyrus images resolve-style.",
+              "papyrus images style resolve.",
     ),
     Operation(
-        "guidelines_diff", ("diff",), "Show what saving a guideline document would change, without saving it.", "read",
+        "guidelines_diff", ("versions", "diff"), "Show what saving a guideline document would change, without saving it.", "read",
         obj({"kind": KIND, "section": SECTION, "language": LANGUAGE, "document": GUIDELINE_DOCUMENT, "files": GUIDELINE_FILES}, ("kind",)),
         record({"kind": text(), "section": text(), "language": text(), "changes": GUIDELINE_CHANGES, "constraintChanges": many({"type": "object"}), "wouldCreateVersion": whole(minimum=0),
                 "fileChanges": many(record({"path": text(), "change": choice("added", "changed", "removed")}, ("path", "change")))},
@@ -601,7 +654,7 @@ GUIDELINE_OPERATIONS: tuple[Operation, ...] = (
               "is laid over the current profile, as image_profile_diff does.",
     ),
     Operation(
-        "guidelines_save", ("save-version",), "Save a guideline document as the next version of its kind and scope.", "write",
+        "guidelines_save", ("save-revision",), "Save a guideline document as the next version of its kind and scope.", "write",
         obj({"kind": KIND, "section": SECTION, "language": LANGUAGE, "document": GUIDELINE_DOCUMENT, "files": GUIDELINE_FILES, "reason": REASON, "expectedCurrentVersionId": GUIDELINE_GUARD},
             ("kind", "reason", "expectedCurrentVersionId")),
         record({"kind": text(), "section": text(), "language": text(), "itemId": text(), "versionNumber": whole(), "contentHash": text(),
@@ -613,12 +666,12 @@ GUIDELINE_OPERATIONS: tuple[Operation, ...] = (
         file_field="document", group="guidelines",
         notes="Only an admin may save; an editor gets not_authorized. Adding, changing or removing a binding constraint needs an admin who is a person: an agent gets "
               "human_required and nothing is saved. The first save of a lineage passes none as expectedCurrentVersionId. Give a document, or for writing guidelines the "
-              "files (papyrus guidelines save-files DIR): the set is stored exactly as given and exports back byte for byte. Saving structured fields keeps the rule files "
+              "files (papyrus guidelines files save-revision DIR): the set is stored exactly as given and exports back byte for byte. Saving structured fields keeps the rule files "
               "the current version holds. Saving what equals the current version makes no version. Every problem with a document is listed by field in details.problems.",
         agent_rung="prepare",
     ),
     Operation(
-        "guidelines_history", ("list-versions",), "List the versions of a kind of guidelines, newest first, with who changed it and why.", "read",
+        "guidelines_history", ("versions", "list"), "List the versions of a kind of guidelines, newest first, with who changed it and why.", "read",
         obj({"kind": KIND, "section": SECTION, "language": LANGUAGE}, ("kind",)),
         record({"kind": text(), "section": text(), "language": text(),
                 "versions": many(record({"itemId": text(), "versionNumber": whole(), "isCurrent": flag(), "at": text(), "by": text(), "byKind": choice("human", "agent"),
@@ -708,12 +761,12 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         agent_rung=PERSON_ONLY,
     ),
     Operation(
-        "announcements_settings_show", ("show-settings",), "Show the site's announcement settings: mode, the rules (numbered, each with its Story types, sections, bar and when it took effect), account, budget, prices and the pause.", "read",
+        "announcements_settings_show", ("settings", "show"), "Show the site's announcement settings: mode, the rules (numbered, each with its Story types, sections, bar and when it took effect), account, budget, prices and the pause.", "read",
         obj({}), record({"settings": SETTINGS, "connection": {"type": "object", "description": "The X connection's status: connection, handle, accountId and refresh health. Never a secret."}}, ("settings", "connection")), (),
         (Example({}, {"settings": _EX_SETTINGS, "connection": {"connection": "connected", "handle": "@mom_test", "accountId": "mom"}}),), group="announcements",
     ),
     Operation(
-        "announcements_settings_set", ("update-settings",), "Change announcement settings. Every rule is checked and every problem listed; nothing is saved when any fails.", "write",
+        "announcements_settings_set", ("settings", "update"), "Change announcement settings. Every rule is checked and every problem listed; nothing is saved when any fails.", "write",
         obj(_SETTINGS_CHANGES), record({"settings": SETTINGS, "released": many({"type": "object"})}, ("settings", "released")), ("settings_refused", "blocked"),
         (Example({"addRules": [{"storyTypes": ["post"], "minStars": 4}]}, {"settings": _EX_SETTINGS, "released": []}),), group="announcements",
         pairs=_RULE_PAIRS, document_flags=(("rules", "--rules-file"),), flags=(("removeRules", "remove-rule"),),
@@ -727,14 +780,14 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         agent_rung=PERSON_ONLY, agent_refusal="blocked",
     ),
     Operation(
-        "announcements_settings_check", ("check-settings",), "Check a settings change and show the settings as they would be, saving nothing: the same checks as `settings set`, the same refusals.", "read",
+        "announcements_settings_check", ("settings", "check"), "Check a settings change and show the settings as they would be, saving nothing: the same checks as `settings set`, the same refusals.", "read",
         obj(_SETTINGS_CHANGES), record({"settings": SETTINGS}, ("settings",)), ("settings_refused",),
         (Example({"addRules": [{"storyTypes": ["post"], "minStars": 4}]}, {"settings": _EX_SETTINGS}),), group="announcements",
         pairs=_RULE_PAIRS, document_flags=(("rules", "--rules-file"),), flags=(("removeRules", "remove-rule"),),
         notes="What `settings set --dry-run` runs. A new rule's `effectiveFrom` shows the time it would take effect if saved now.",
     ),
     Operation(
-        "announcements_account_status", ("show-budget",), "Show mode, pause, the cycle's spend against the budget, and the connected account.", "read",
+        "announcements_account_status", ("budget", "show"), "Show mode, pause, the cycle's spend against the budget, and the connected account.", "read",
         obj({}), record({"mode": text(), "paused": flag(), "accountId": text(), "accountHandle": text(), "standing": text("For example $0.60 spent of $10.00 this cycle."),
                          "postCount": whole("Our count of the posts this account sent in the current billing cycle, a post later deleted included (X charged for it). X's own count is read beside it on the page.", minimum=0),
                          "suggestion": record({"eligibleCount": whole(minimum=0), "windowDays": whole(), "postsPerMonth": {"type": "number"}, "dollarsPerMonth": {"type": "number"}, "sentence": text()},
@@ -745,7 +798,7 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
               "`suggestion` is the site's own pace over the last 60 days at the link price, shown as a pace and never applied as a limit; it is left out until the prices are entered.",
     ),
     Operation(
-        "announcements_account_connect", ("show-connect-link",), "Print the newsroom page where the X account is connected. Connecting is a browser step (OAuth): nothing is connected from here.", "read",
+        "announcements_account_connect", ("connection", "show"), "Print the newsroom page where the X account is connected. Connecting is a browser step (OAuth): nothing is connected from here.", "read",
         obj({}), record({"url": text("The address of Administration > Announcements in the newsroom."), "words": text()}, ("url", "words")), ("service_unavailable",),
         (Example({}, {"url": "https://news.example.test/newsroom/administration/announcements", "words": "Open this page in the newsroom and choose Connect X account. Connecting needs the browser; no secret is ever typed here."}),),
         group="announcements",
@@ -761,17 +814,17 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         agent_rung=PERSON_ONLY, agent_refusal="blocked",
         notes="A person only, and an admin of the site. It saves the app keys the console's Save keys button saves, and the answer never carries the secret: a --dry-run shows it as (hidden). "
               "At a terminal, run it with no flags: it asks for the client ID and the secret (hidden). The secret is never a flag: set PAPYRUS_X_CLIENT_SECRET, or pipe it in (`printf %s \"$SECRET\" | papyrus announcements save-x-app-keys --client-id ID`). "
-              "Connecting the account itself is still the browser step (`announcements show-connect-link`).",
+              "Connecting the account itself is still the browser step (`announcements connection show`).",
     ),
     Operation(
-        "announcements_hashtags", ("list-hashtags",), "List a Story's accepted tagged concepts as hashtags, most-used first: the context the announcement draft proposes its own hashtags from.", "read",
+        "announcements_hashtags", ("hashtags", "list"), "List a Story's accepted tagged concepts as hashtags, most-used first: the context the announcement draft proposes its own hashtags from.", "read",
         obj({"story": STORY_LINEAGE}, ("story",)),
         record({"lineageId": text(), "hashtags": many(text("A hashtag with its #, in CamelCase, for example #VoiceCloning."))}, ("lineageId", "hashtags")), (),
         (Example({"story": "story-1"}, {"lineageId": "story-1", "hashtags": ["#VoiceCloning", "#Newsrooms"]}),), positional=("story",), group="announcements",
         notes="Reads only. These are context for the announcement draft, not a menu: it proposes its own searchable hashtags and keeps at most two that X shows real activity for. A Story with no accepted concept has none. The order is how many Stories use the concept.",
     ),
     Operation(
-        "announcements_blocked", ("list-blocked",), "List the Stories that qualified for X and are waiting, each with its reason (paused, budget reached, the account needs connecting again, a failed check) and the next step that moves it.", "read",
+        "announcements_blocked", ("blocked", "list"), "List the Stories that qualified for X and are waiting, each with its reason (paused, budget reached, the account needs connecting again, a failed check) and the next step that moves it.", "read",
         obj({}), record({"blocked": many(record({"delivery": text(), "announcementId": text(), "stories": many(record({"lineageId": text()}, ("lineageId",))), "reason": text(), "words": text(),
                                                   "nextStep": text(), "since": text()}, ("delivery", "announcementId", "stories", "reason", "words")))}, ("blocked",)), (),
         (Example({}, {"blocked": [{"delivery": "announcement-1#x#handle-1#g1", "announcementId": "announcement-1", "stories": [{"lineageId": "slow-water"}], "reason": "paused",
@@ -788,7 +841,7 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
               "constraint_conflict with the state named. A Delivery whose draft was blocked by a failed check is not retried: change its words or answer its review request.",
     ),
     Operation(
-        "announcements_scheduled", ("list-scheduled",), "The Deliveries waiting for a time, soonest first: Story, channel, release time, state and words.", "read",
+        "announcements_scheduled", ("scheduled", "list"), "The Deliveries waiting for a time, soonest first: Story, channel, release time, state and words.", "read",
         obj({"limit": whole("The size of a page, 1 to 100; 25 when left out.") | {"maximum": 100}, "before": text("Only Deliveries due before this time."),
              "after": text("Only Deliveries due after this time: pass the `next` of the last page to continue.")}),
         record({"scheduled": many({"type": "object"}), "next": {"type": ["string", "null"], "description": "Pass as after for the next page; null on the last page."}}, ("scheduled",)), (),
@@ -815,7 +868,7 @@ _DRAFT_RESULT = record({"id": text(), "status": choice("saved", "preferred", "un
 
 REVIEW_OPERATIONS: tuple[Operation, ...] = (
     Operation(
-        "announcements_review_show", ("show-review",), "Show the publication's announcement review and each override, and what a channel and kind would get.", "read",
+        "announcements_review_show", ("review", "show"), "Show the publication's announcement review and each override, and what a channel and kind would get.", "read",
         obj({"channel": _REVIEW_SCOPE["channel"], "kind": _REVIEW_SCOPE["kind"], "list": _REVIEW_SCOPE["list"]}),
         record({"policyVersion": whole(minimum=0), "approval": {"type": ["string", "null"]}, "rung": text(), "overrides": many({"type": "object"}),
                 "chosen": {"type": ["object", "null"], "description": "With a channel and kind: the approval, the rung and where it came from."}}, ("policyVersion", "rung", "overrides")), (),
@@ -850,7 +903,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "An agent that names nobody gets human_required.",
     ),
     Operation(
-        "announcements_draft", ("save-draft",), "Save a Delivery's words as the next version, or keep a text or picture beside the draft as a candidate.", "write",
+        "announcements_draft", ("save-revision",), "Save a Delivery's words as the next version, or keep a text or picture beside the draft as a candidate.", "write",
         obj({"delivery": text("The Delivery's id."), "replaces": whole("The version of the Delivery you read. Refused as stale_version, naming the version that replaced it, when the Delivery has moved on."),
              "text": text("The words. A person's save marks the blocks it changed as theirs and pinned; an agent's redraft keeps every pinned block as it is."),
              "imageKey": text("The picture of the version, or of the candidate."),
@@ -864,7 +917,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "the person's version is newer. Sending it is not part of saving: it goes at its release time as its review says.",
     ),
     Operation(
-        "announcements_candidate_choose", ("choose-candidate",), "Choose one candidate as the Delivery's words: a new version. The other candidates are kept.", "write",
+        "announcements_candidate_choose", ("candidates", "select"), "Choose one candidate as the Delivery's words: a new version. The other candidates are kept.", "write",
         obj({"delivery": text("The Delivery's id."), "candidate": text("The candidate's id, such as c1."), "replaces": whole("The version of the Delivery you read.")}, ("delivery", "candidate", "replaces")),
         _DRAFT_RESULT, ("not_found", "stale_version", "locked"),
         (Example({"delivery": "announcement-1#x#handle#g1", "candidate": "c1", "replaces": 2},
@@ -873,7 +926,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
         notes="A save like any other: it names the version it replaces, is refused after the lock, and an agent's choice keeps every pinned block.",
     ),
     Operation(
-        "announcements_versions", ("list-versions",), "List a Delivery's versions and candidates: who saved each, when, what it replaced and which blocks are pinned. With a version or a candidate, its words.", "read",
+        "announcements_versions", ("versions", "list"), "List a Delivery's versions and candidates: who saved each, when, what it replaced and which blocks are pinned. With a version or a candidate, its words.", "read",
         obj({"delivery": text("The Delivery's id."), "version": whole("Show the words of this version."), "candidate": text("Show the words of this candidate.")}, ("delivery",)),
         record({"id": text(), "version": whole(), "approvedVersion": {"type": ["integer", "null"]}, "lockedVersion": {"type": ["integer", "null"]}, "lockedAt": {"type": ["string", "null"]},
                 "preferredVersion": {"type": ["integer", "null"]}, "versions": many({"type": "object"}), "candidates": many({"type": "object"}), "text": text("The words asked for."),
@@ -890,7 +943,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
         notes="Read this to know the version to name when you save: a save names the version it replaces.",
     ),
     Operation(
-        "announcements_preview", ("preview-delivery",), "Show a Delivery's words (or words you have not saved) the way their channel will show them, with the checks that apply to that channel.", "read",
+        "announcements_preview", ("deliveries", "preview"), "Show a Delivery's words (or words you have not saved) the way their channel will show them, with the checks that apply to that channel.", "read",
         obj({"delivery": text("The Delivery's id."), "version": whole("Show this saved version; the newest when left out."),
              "text": text("Show these words instead, before they are saved. Nothing is saved."),
              "posts": many({"type": "object"}, "Show this thread instead, before it is saved: each post is text, kind and picture, as save-thread takes them. For a thread Delivery only. Nothing is saved."), "language": text("The language the words are written in, so rule files for that language are decided.")}, ("delivery",)),
@@ -911,7 +964,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "(a word to avoid, a pattern, a length) is decided here and the rest are listed as needing judgement. The newsroom's editor and this command show the same answer.",
     ),
     Operation(
-        "announcements_pinned_change", ("change-pinned-block",), "Change or unpin a block a person pinned, as the next version.", "write",
+        "announcements_pinned_change", ("pins", "update"), "Change or unpin a block a person pinned, as the next version.", "write",
         obj({"delivery": text("The Delivery's id."), "replaces": whole("The version of the Delivery you read."), "block": whole("The block, counting from 1."),
              "text": text("The block's new words, one paragraph. It stays pinned."), "unpin": flag("Unpin the block, so a later redraft may rewrite it.")}, ("delivery", "replaces", "block")),
         _DRAFT_RESULT, ("not_found", "stale_version", "locked", "constraint_conflict"),
@@ -939,7 +992,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "an edit makes a new, unapproved version. Refused while an attempt is open (an edit then is saved as a preferred version) and after the Delivery went.",
     ),
     Operation(
-        "announcements_thread_show", ("show-thread",), "Show a thread Delivery as the posts a person edits: each post's words, kind and picture, the Story's link, and the illustrations a post may carry.", "read",
+        "announcements_thread_show", ("threads", "show"), "Show a thread Delivery as the posts a person edits: each post's words, kind and picture, the Story's link, and the illustrations a post may carry.", "read",
         obj({"delivery": text("The Delivery's id."), "version": whole("Show this saved version; the newest when left out.")}, ("delivery",)),
         record({"id": text(), "version": whole(), "headVersion": whole("The newest version: the one a save names as replaces."), "link": {"type": ["string", "null"], "description": "The Story's link, in the last post."},
                 "posts": many({"type": "object"}, "Each post: text, kind (lead, illustration, summary or link) and picture (source, sourceDark, alt, caption, or null)."),
@@ -956,11 +1009,12 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
         notes="Read this before save-thread: a save names the version it replaces. A thread drafted before structured posts is shown the same way, from its words and its recorded plan. A single post is refused: its words are read with list-versions.",
     ),
     Operation(
-        "announcements_thread_save", ("save-thread",), "Save the whole thread as the Delivery's next version: its posts as given, refused with every problem in words (and nothing saved) when a rule is broken.", "write",
+        "announcements_thread_save", ("threads", "save-revision"), "Save the whole thread as the Delivery's next version: its posts as given, refused with every problem in words (and nothing saved) when a rule is broken.", "write",
         obj({"delivery": text("The Delivery's id."), "replaces": whole("The version of the Delivery you read (show-thread). Refused as stale_version, naming the version that replaced it, when the Delivery has moved on."),
              "posts": many({"type": "object"}, "The whole thread, in order: each post is text, kind (lead, illustration, summary or link) and picture (source, sourceDark, alt, caption, or null for none)."),
              "version": whole("Ignored: the version the document was read at (use replaces)."), "link": {"type": ["string", "null"], "description": "Ignored: the Story's link, as show-thread prints it."},
-             "illustrations": many({"type": "object"}, "Ignored: the pictures show-thread offers.")}, ("delivery", "replaces", "posts")),
+             "illustrations": many({"type": "object"}, "Ignored: the pictures show-thread offers."),
+             "agent": text("For an agent only: its name, recorded with the signed-in person it acts for ({person} via cli (NAME)).")}, ("delivery", "replaces", "posts")),
         _DRAFT_RESULT, ("not_found", "stale_version", "locked", "constraint_conflict"),
         (Example({"delivery": "announcement-1#x#handle#g1", "replaces": 2,
                   "posts": [{"text": "Slow water is on shelves.", "kind": "lead", "picture": None},
@@ -969,10 +1023,13 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
         group="announcements", positional=("delivery",), agent_rung="draft",
         notes="Each save is one new version of the whole thread; lock, edit window, approval and version history are as for save-draft. It is refused, with every problem named and nothing saved, when: there are fewer than two posts; "
               "the Story's link is anywhere but once in the last post; a picture is not one of the Story's published illustrations, has no alt text (at most 1000 characters) or is used twice; a post is over X's weight. "
-              "Posts may be added, removed and reordered and pictures attached, replaced or removed. The words are derived from the posts. An agent's save is a redraft laid over what a person pinned and is dropped when the Delivery has moved on.",
+              "The Story's link is its published canonical URL, as show-thread prints it (link), so a thread that carries another link is corrected by saving this one. "
+              "Posts may be added, removed and reordered and pictures attached, replaced or removed. The words are derived from the posts. An agent acting for the signed-in person (give agent, its name: recorded as the person via cli (NAME)) "
+              "replaces what an agent or threads create wrote and keeps what a person pinned word for word; the thread as it would be saved is the one checked, so a pinned post that breaks a rule refuses the save. "
+              "A save against a version that is no longer the newest is refused as stale_version, never dropped. A draft whose Story is already published is ready once it meets every rule, and waits for its review.",
     ),
     Operation(
-        "announcements_thread_start", ("start-thread",), "Write the X thread for a Story before it publishes: the Story's X Delivery as a draft, made by a person or by an agent for them, that goes out when the Story publishes.", "write",
+        "announcements_thread_start", ("threads", "create"), "Write the X thread for a Story before it publishes: the Story's X Delivery as a draft, made by a person or by an agent for them, that goes out when the Story publishes.", "write",
         obj({"story": text("The Story's lineage id."),
              "posts": many({"type": "object"}, "The whole thread, in order, as for save-thread: text, kind (lead, illustration, summary or link) and picture. Leave it out to start with only the post that carries the Story's link, and write the posts before it."),
              "agent": text("For an agent only: its name, recorded with the signed-in person it acts for ({person} via cli (NAME)).")},
@@ -1009,7 +1066,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "A time without an offset is read in the zone you name (there is no publication zone to default to here).",
     ),
     Operation(
-        "announcements_example", ("record-example",), "Say how far what a person changed in an announcement should reach, so later drafts can follow it.", "write",
+        "announcements_example", ("examples", "create"), "Say how far what a person changed in an announcement should reach, so later drafts can follow it.", "write",
         obj({"delivery": text("The Delivery's id: one that went out, or one with a preferred version."),
              "scope": choice("this_one", "channel", "kind", "publication", description="How far the change reaches: just this one, this channel, this kind of announcement on this channel, or the whole publication. Leave it out to keep the edit as a candidate."),
              "reason": text("One line on why, kept with the words in S3 and never in the catalog. It goes with a scope.")}, ("delivery",)),
@@ -1023,7 +1080,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "Nothing is recorded for a Delivery whose final version has no words a person changed.",
     ),
     Operation(
-        "announcements_preferred", ("save-preferred-version",), "Save how a Delivery that went out should have read, as a preferred version that is never sent. It teaches; it changes no public text.", "write",
+        "announcements_preferred", ("set-preferred-version",), "Save how a Delivery that went out should have read, as a preferred version that is never sent. It teaches; it changes no public text.", "write",
         obj({"delivery": text("The Delivery's id: one that went out, or has an attempt open."), "replaces": whole("The version of the Delivery you read."), "text": text("How it should have read."),
              "scope": choice("this_one", "channel", "kind", "publication", description="Also record how far it reaches, in the same step. Leave it out to keep it as a candidate."),
              "reason": text("One line on why. It goes with a scope.")}, ("delivery", "replaces", "text")),
@@ -1051,7 +1108,7 @@ REVIEW_OPERATIONS: tuple[Operation, ...] = (
               "written; a check that fails is checks_failed and nothing is written. The old post on X is deleted as part of the correction when the site's own X channel makes it, and otherwise when the corrected Delivery is sent; the deletion cost is written on the old Delivery.",
     ),
     Operation(
-        "announcements_record_manual", ("record-manual-post",), "Record the address of a post a person made by hand for a manual Delivery: the Delivery becomes sent and its attempt names that person.", "write",
+        "announcements_record_manual", ("posts", "create"), "Record the address of a post a person made by hand for a manual Delivery: the Delivery becomes sent and its attempt names that person.", "write",
         obj({"delivery": text("The Delivery's id."), "url": text("The address of the post, an http or https URL.")}, ("delivery", "url")),
         record({"id": text(), "state": text(), "resultUrl": text(), "attempt": {"type": "object", "description": "The attempt that was written: number, at, outcome, by and url."}}, ("id", "state", "resultUrl", "attempt")),
         ("not_found", "constraint_conflict"),
@@ -1114,14 +1171,14 @@ _EX_ENTRY = {"id": "announcement-1", "kind": "story_published", "state": "planne
 
 LIST_OPERATIONS: tuple[Operation, ...] = (
     Operation(
-        "announcements_where", ("list-for-story",), "Where a Story was announced: each Announcement that announces it, with one line for each live Delivery.", "read",
+        "announcements_where", ("stories", "list"), "Where a Story was announced: each Announcement that announces it, with one line for each live Delivery.", "read",
         obj({"story": STORY_LINEAGE}, ("story",)), record({"story": text(), "announcements": many(ANNOUNCEMENT_ENTRY)}, ("story", "announcements")), (),
         (Example({"story": "slow-water"}, {"story": "slow-water", "announcements": [_EX_ENTRY]}),), positional=("story",), group="announcements",
         notes="Read through the announces relation from the Story's side, then each Announcement's Deliveries from its index; nothing lists a table. A Story that was never announced answers with no "
               "Announcements. Each line says its state, its review and what needs a person (Overdue, Outcome unknown) in words, with a mark. A blocked draft shows its one review flag once for each Announcement.",
     ),
     Operation(
-        "announcements_recent", ("history",), "The Announcements list: Announcements newest first, one line for each live Delivery, and every Delivery that is overdue.", "read",
+        "announcements_recent", ("history", "list"), "The Announcements list: Announcements newest first, one line for each live Delivery, and every Delivery that is overdue.", "read",
         obj({"limit": whole("The size of a page; 25 when left out. A page never splits Announcements released at the same moment."),
              "before": text("The next value of the last page: shows the Announcements released before that time.")}),
         record({"announcements": many(ANNOUNCEMENT_ENTRY), "overdue": many(DELIVERY_LINE, "Every Delivery that is due and has no attempt, read from the sparse due index."),
@@ -1178,7 +1235,7 @@ RATING_OPERATIONS: tuple[Operation, ...] = (
         notes="A Story somebody rated is refused with constraint_conflict: a person's rating always wins. The suggestion records who made it and the run whose "
               "record holds the reason. A person confirms it with ratings_confirm, rates other stars, or leaves it.",
         agent_rung="propose",
-     command_line="papyrus stories suggest-rating",),
+     command_line="papyrus stories rating suggest",),
     Operation(
         "ratings_confirm", ("confirm",), "Make a Story's suggested stars your rating, or give other stars instead.", "write",
         obj({"story": STORY_LINEAGE, "stars": whole("Other stars, 1 to 5, instead of the suggested ones. Leave out to confirm the suggestion.")}, ("story",)),
@@ -1187,7 +1244,7 @@ RATING_OPERATIONS: tuple[Operation, ...] = (
         (Example({"story": "story-1"}, {"lineageId": "story-1", "stars": 4, "suggested": 4, "changed": False, "ratedBy": "an editor"}),), positional=("story",), group="ratings",
         notes="Only a person decides a suggestion. A Story with no suggestion is not_found; one already rated is constraint_conflict (rate it with ratings_set).",
         agent_rung="person",
-     command_line="papyrus stories confirm-rating",),
+     command_line="papyrus stories rating confirm",),
     Operation(
         "ratings_suggestions_review", ("suggestions-review",), "Raise the day's one review of suggested ratings, or add Stories to it while it is open.", "write",
         obj({"day": text("The day, YYYY-MM-DD, in the site's time zone."),
@@ -1218,7 +1275,7 @@ TRANSLATION_OPERATIONS: tuple[Operation, ...] = (
         ("not_found", "constraint_conflict"),
         (Example({"story": "story-1", "language": "es-419"}, {"lineage": "story-1--es-419", "version": 3, "state": "saved"}),),
         positional=("story",), group="translations",
-        notes="Run by the translation procedure, not called on its own: start a translation with papyrus stories localize. A saved version is never published by this "
+        notes="Run by the translation procedure, not called on its own: start a translation with papyrus stories localizations create. A saved version is never published by this "
               "operation, and no translation is held or failed: the run ends with the translation its agent declared done. A block a person corrected is kept as they wrote it while its English is unchanged.",
         agent_rung="draft",
     ),
@@ -1244,6 +1301,124 @@ HANDOFF_OPERATIONS: tuple[Operation, ...] = (
 )
 
 OPERATIONS = OPERATIONS + HANDOFF_OPERATIONS
+
+# The Story operations (PPY-0b0f90). Every Tactus tool that writes a Story (papyrus_newsroom.tactus_tools, STORY_WRITE_OPERATIONS) asks the gate for the operation named here
+# before it writes, so an agent's rung says what its procedures may do to Stories. A person's own run is never limited by a rung.
+STORY_VERSION = text("The id of a saved version of the Story.")
+AUTHOR_LABEL = text("The name recorded on what is written.")
+
+STORY_OPERATIONS: tuple[Operation, ...] = (
+    Operation(
+        "stories_create", ("create",), "Create a Story at the idea, assignment or reporting stage, with its first draft version.", "write",
+        obj({"title": text(), "section": text("The section's id, slug or name."), "stage": choice("idea", "assignment", "reporting"), "authorLabel": AUTHOR_LABEL,
+             "basedOnReferences": many(text(), "Reference ids the Story is based on; each is linked.")}, ("title", "section", "authorLabel")),
+        record({"lineageId": text(), "versionId": text(), "stage": text()}, ("lineageId", "versionId")),
+        ("not_found", "constraint_conflict"),
+        (Example({"title": "In re Wemby Corporation", "section": "rulings", "stage": "reporting", "authorLabel": "TTAB ruling analyst"},
+                 {"lineageId": "content-item-in-re-wemby-corporation-3f9a1c", "versionId": "item-in-re-wemby-corporation-v1", "stage": "reporting"}),),
+        group="stories", command_line="papyrus stories create",
+        notes="A new Story is a draft and is never published by this operation.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_save_version", ("save-revision",), "Save the next draft version of a Story: its front matter and Markus body. It never publishes.", "write",
+        obj({"story": STORY_LINEAGE, "bodyMarkus": text(), "reason": REASON, "authorLabel": AUTHOR_LABEL, "frontMatterYaml": {"type": "string"}}, ("story", "bodyMarkus", "reason", "authorLabel")),
+        record({"versionId": text(), "versionNumber": whole(), "status": text()}, ("versionId", "versionNumber")),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "bodyMarkus": "The Board held.", "reason": "Corrected a pin cite.", "authorLabel": "TTAB fact checker"},
+                 {"versionId": "item-story-1-v2", "versionNumber": 2, "status": "draft"}),),
+        positional=("story",), group="stories", command_line="papyrus stories save-revision",
+        notes="The same operation covers the copy-edit tool, which saves its mechanical fixes as one new version.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_set_slug", ("set-slug",), "Give a Story's draft its page address: lowercase letters, digits and single hyphens.", "write",
+        obj({"story": STORY_LINEAGE, "slug": text(), "authorLabel": AUTHOR_LABEL}, ("story", "slug", "authorLabel")),
+        record({"slug": text()}, ("slug",)),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "slug": "in-re-wemby-corporation", "authorLabel": "TTAB ruling analyst"}, {"slug": "in-re-wemby-corporation"}),),
+        positional=("story",), group="stories", command_line="papyrus stories update",
+        notes="A published Story's address on a site that addresses Stories by slug is an editor's decision: the command refuses it.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_set_stage", ("set-stage",), "Move a Story to another board stage before publication. It never publishes.", "write",
+        obj({"story": STORY_LINEAGE, "stage": choice("idea", "assignment", "reporting", "copywriting", "illustration", "typesetting", "held", "spiked"), "reason": REASON}, ("story", "stage")),
+        record({"changed": flag(), "stage": text(), "from": text()}, ("changed", "stage")),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "stage": "copywriting", "reason": "Fact-checked."}, {"changed": True, "stage": "copywriting", "from": "reporting"}),),
+        positional=("story",), group="stories", command_line="papyrus stories set-stage",
+        notes="Moving to published is not this operation: a page goes live only by publishing, which needs a person or a higher rung. The move is recorded on the version, with who and why, and is "
+              "undone by moving the Story back. It changes no public page and sends nothing, so it needs the rung of any other change to a draft.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_register_source", ("register-source",), "Find the publication's Reference for a source address, registering it as pending in a corpus when it is new.", "write",
+        obj({"url": text(), "title": text(), "corpus": text("The id of the KnowledgeCorpus."), "authorLabel": AUTHOR_LABEL, "mediaType": text(), "rationale": text()}, ("url", "title", "corpus", "authorLabel")),
+        record({"id": text()}, ("id",)),
+        ("not_found",),
+        (Example({"url": "https://ttabvue.uspto.gov/opinion.pdf", "title": "In re Wemby Corporation", "corpus": "knowledge-corpus-1", "authorLabel": "TTAB ruling analyst"}, {"id": "reference-1"}),),
+        group="stories", command_line=NOT_ON_THE_COMMAND_LINE,
+        notes="A new Reference is pending: a person or the site's auto-accept rules accept it. Registering the same address again returns the Reference it made.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_link_reference", ("link-reference",), "Attach a Reference to a Story as consulted, cited or based_on.", "write",
+        obj({"story": STORY_LINEAGE, "reference": text(), "role": choice("consulted", "cited", "based_on"), "authorLabel": AUTHOR_LABEL, "note": {"type": "string"}, "citationKey": {"type": "string"}},
+            ("story", "reference", "role", "authorLabel")),
+        record({"story": text(), "reference": text(), "role": text()}, ("role",)),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "reference": "reference-1", "role": "cited", "authorLabel": "TTAB ruling analyst"}, {"story": "story-1", "reference": "reference-1", "role": "cited"}),),
+        positional=("story",), group="stories", command_line="papyrus stories references link", agent_rung="draft",
+    ),
+    Operation(
+        "stories_link_related", ("link-related",), "Link a Story to other Stories, and to References to read too, for its See also block.", "write",
+        obj({"story": STORY_LINEAGE, "seeAlsoStories": many(text()), "seeAlsoReferences": many(text()), "authorLabel": AUTHOR_LABEL, "note": {"type": "string"}}, ("story", "authorLabel")),
+        record({"story": text(), "links": many(record({"outcome": text()}))}, ("story", "links")),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "seeAlsoStories": ["story-2"], "authorLabel": "Linker"}, {"story": "story-1", "links": [{"outcome": "write"}]}),),
+        positional=("story",), group="stories", command_line="papyrus stories related link",
+        notes="A published Story whose page changed is re-rendered at once; that is the same page refresh a person's link makes.", agent_rung="draft",
+    ),
+    Operation(
+        "stories_link_concepts", ("link-concepts",), "Tag a Story or a Reference with existing accepted Concepts. A Concept is never created.", "write",
+        obj({"targetKind": choice("story", "reference"), "target": text(), "concepts": many(text()), "authorLabel": AUTHOR_LABEL, "note": {"type": "string"}}, ("targetKind", "target", "concepts", "authorLabel")),
+        record({"target": text(), "concepts": many(record({"outcome": text()}))}, ("target", "concepts")),
+        ("not_found", "constraint_conflict"),
+        (Example({"targetKind": "story", "target": "story-1", "concepts": ["trademark-law"], "authorLabel": "Linker"}, {"target": "story-1", "concepts": [{"outcome": "write"}]}),),
+        group="stories", command_line="papyrus stories concepts link", agent_rung="draft",
+    ),
+    Operation(
+        "stories_record_review", ("record-review",), "Record an editor's review on the Story version it reviewed. It writes the version's metadata only: never a stage change, never publishing.", "write",
+        obj({"story": STORY_LINEAGE, "version": STORY_VERSION, "review": {"type": "object"}, "model": text(), "contextHash": text()}, ("story", "version", "review", "model", "contextHash")),
+        record({"version": text(), "hold": flag(), "verdict": text()}, ("version", "hold")),
+        ("not_found", "constraint_conflict"),
+        (Example({"story": "story-1", "version": "item-story-1-v2", "review": {"verdict": "approve"}, "model": "gpt-6-luna", "contextHash": "sha256:0f3a"},
+                 {"version": "item-story-1-v2", "hold": False, "verdict": "approve"}),),
+        positional=("story",), group="stories", command_line=NOT_ON_THE_COMMAND_LINE, agent_rung="draft",
+    ),
+    Operation(
+        "stories_check_version", ("check-version",), "Run the editorial checks on one saved version of a Story and read the findings.", "read",
+        obj({"story": STORY_LINEAGE, "version": STORY_VERSION, "versionNumber": whole()}),
+        record({"versionId": text(), "status": choice("checked", "skipped", "pending"), "clean": flag()}, ("versionId", "status", "clean")),
+        ("not_found",),
+        (Example({"story": "story-1", "versionNumber": 2}, {"versionId": "item-story-1-v2", "status": "checked", "clean": True}),),
+        group="stories", command_line=NOT_ON_THE_COMMAND_LINE,
+        notes="A read of the Story: the version's check result is stored beside it and its text never changes.",
+    ),
+)
+
+OPERATIONS = OPERATIONS + STORY_OPERATIONS
+
+REFERENCE_OPERATIONS: tuple[Operation, ...] = (
+    Operation(
+        "references_curate", ("curate",), "Curate one Reference before an editor is asked about it: capture its text, store the completeness facts, and write a summary (and, for a paper, its structure).", "spend",
+        obj({"reference": text("The Reference id."), "force": flag("Curate again a Reference whose curation is finished.")}, ("reference",)),
+        record({"outcome": text(), "stages": {"type": "object"}}, ("outcome",)),
+        ("not_found",),
+        (Example({"reference": "reference-1"}, {"outcome": "ready", "stages": {"capture": "done", "summary": "done"}}),),
+        positional=("reference",), group="references", command_line="papyrus references curate",
+        notes="It writes the Reference's curation card beside the Reference and calls a model for the summary. It never accepts, rejects or changes the Reference, and a person can run it again. "
+              "The rung is propose: like a rating suggestion it adds facts beside a record for a person's decision and changes nothing a reader sees.", agent_rung="propose",
+    ),
+)
+
+OPERATIONS = OPERATIONS + REFERENCE_OPERATIONS
 
 # The poke-in operations (PPY-e6f31e, slice H3; agent_poke_in.py). The newsroom's Automation page and `papyrus procedures pause|resume|list-pauses|wake` run the same code.
 PAUSE_AGENT = text("The agent's name in the agent policy (its responsibility, such as announce). Leave it out for every agent on the site.")
@@ -1294,7 +1469,7 @@ AGENT_OPERATIONS: tuple[Operation, ...] = (
                       "agents": {"announce": {"paused": True, "reason": "Checking the X drafts", "pausedAt": "2026-11-23T15:00:00Z", "pausedBy": "Ada Admin"}}}),),
         group="agents",
         notes="Read by an admin: the command line reads the policy document itself, the newsroom through the agent-policy function.",
-     command_line="papyrus procedures list-pauses",),
+     command_line="papyrus procedures pauses list",),
     Operation(
         "agents_wake", ("wake",), "Wake one agent now for one subject: its latest wake for that subject goes on the site's wake queue again, and runs once.", "write",
         obj({"agent": text("The agent's id, such as announce."), "subject": text("What it is woken for: a Story's lineage id, or the record its wakes name, such as a Delivery's id."),
@@ -1351,7 +1526,7 @@ AGENT_OPERATIONS: tuple[Operation, ...] = (
               "are used up after), else constraint_conflict and nothing is sent. The wake is the timer's own request with the same key, so a repeat inside the queue's "
               "window is dropped and one after it is answered duplicate by the runner: the work is done once. Its trigger says who sent it again and why, and so does the run record's summary.",
         agent_rung=PERSON_ONLY,
-     command_line="papyrus procedures wake-overdue",),
+     command_line="papyrus procedures overdue wake",),
     Operation(
         "agents_run_writes", ("writes",), "List what one run wrote, in the order it wrote it and in words: the records it changed, from the run's own record. Changes nothing.", "read",
         obj({"run": text("The run's id, as Today and the Automation page list it.")}, ("run",)),
@@ -1366,8 +1541,8 @@ AGENT_OPERATIONS: tuple[Operation, ...] = (
                   "undone": []}),),
         group="agents",
         notes="The list is the run record's own `writes`: names and ids, never text. A run that did not complete, or whose agent does not list its writes, has none to show (constraint_conflict). "
-              "`papyrus procedures undo-run RUN --dry-run` shows this list instead of changing anything.",
-     command_line="papyrus procedures show-run",),
+              "`papyrus procedures runs undo RUN --dry-run` shows this list instead of changing anything.",
+     command_line="papyrus procedures runs show",),
     Operation(
         "agents_undo", ("undo",), "Undo one run: take back what it wrote where the records still stand as it left them, and list what cannot be taken back.", "write",
         obj({"run": text("The run's id, as Today and the Automation page list it."), "reason": REASON}, ("run", "reason")),
@@ -1392,7 +1567,7 @@ AGENT_OPERATIONS: tuple[Operation, ...] = (
               "still being as the run left it, so running undo again changes nothing more. Who undid the run and why are kept on the run record. A run that did not complete, or whose agent "
               "does not list its writes, is refused (constraint_conflict) and nothing is changed.",
         agent_rung=PERSON_ONLY,
-     command_line="papyrus procedures undo-run",),
+     command_line="papyrus procedures runs undo",),
 )
 
 OPERATIONS = OPERATIONS + AGENT_OPERATIONS

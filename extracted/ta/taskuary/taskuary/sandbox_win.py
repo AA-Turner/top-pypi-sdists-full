@@ -36,14 +36,29 @@ def _key_file() -> Path:
     return config.home() / 'wall.key'
 
 # --- accounts --------------------------------------------------------------------------------------------------------------------
-def sid(name: str = None):
-    "The SID of `name` (the agents' user) as a buffer, None where no such account is."
-    a, name = _dll('advapi32'), f"{os.environ.get('COMPUTERNAME') or '.'}\\{name or user_name()}"
+def _lookup(name: str):
+    "The SID of local account `name` as a buffer, asked of Windows; None where no such account is."
+    a, name = _dll('advapi32'), f"{os.environ.get('COMPUTERNAME') or '.'}\\{name}"
     n, dn, use = W.DWORD(0), W.DWORD(0), W.DWORD()
     a.LookupAccountNameW(None, name, None, ctypes.byref(n), None, ctypes.byref(dn), ctypes.byref(use))
     if not n.value: return None
     s, dom = ctypes.create_string_buffer(n.value), ctypes.create_unicode_buffer(dn.value + 1)
     return s if a.LookupAccountNameW(None, name, s, ctypes.byref(n), dom, ctypes.byref(dn), ctypes.byref(use)) else None
+
+def sid(name: str = None):
+    """The SID of `name` (the agents' user) as a buffer, None where no such account is. The agents' own is asked of Windows once per
+    wall.key, as its password is (_key): every start asked twice, though an account is only made again by a Set up, which writes a new key
+    (prepare) - and one made again any other way cannot sign in with this key, which drops what is kept (_forget) and starts nothing."""
+    if name: return _lookup(name)
+    try: k = (user_name(), _key_file().read_bytes())
+    except OSError: return _lookup(user_name())                 # ...no key: nothing starts, nothing is kept
+    if (got := _KEY.get('sid')) and got[0] == k: return got[1]
+    if (s := _lookup(k[0])): _KEY['sid'] = (k, s)
+    return s
+
+def _forget():
+    "A sign-in Windows refused: the sign-in that went and the account's SID are asked again."
+    _KEY.pop('ok', None); _KEY.pop('sid', None)
 
 def sid_str(s) -> str:
     p = W.LPWSTR()
@@ -106,7 +121,7 @@ def why_not() -> str:
     if not sid() or not _key_file().exists(): return "the wall agents run in is not set up on this computer yet"
     try: pw = _key()
     except (OSError, UnicodeDecodeError): return "the wall's key cannot be read by this account"
-    if (e := _logon_ok(pw)): return f"the agents' Windows user cannot sign in ({ctypes.FormatError(e).strip()})"
+    if (e := _logon_ok(pw)): _forget(); return f"the agents' Windows user cannot sign in ({ctypes.FormatError(e).strip()})"
     return ''
 
 # --- ACLs --------------------------------------------------------------------------------------------------------------------------
@@ -216,14 +231,27 @@ def places(policy: dict) -> list:
     return [(str(Path.home()), GRANT, MODIFY), *((d, DENY, ALL & ~LIST if holds(d, policy) else ALL) for d in policy['deny']),
             *((b, GRANT, MODIFY if w else READ) for b, w in policy['back']), (policy['home'], GRANT, ALL)]
 
-def mend(policy: dict, s=None) -> list:
-    "Put on each ACE the wall is missing on a place that exists now - at Set up, and at every start for what was made since. Returns what went on."
-    s, done = s or sid(), []
-    for p, mode, mask in places(policy):
-        if os.path.lexists(p) and not has(p, s, aces(p, mode, mask)): set_ace(p, s, mode, mask); done.append(p)
-    return done
+# NO PLACE MENDED TWICE (a real-data replay, 2026-12-09: two agents started together on a fresh home each read every place as unwalled and
+# each walked it - 35 s, "9 place(s) mended" on both): a place is mended under its own lock, looked at again inside it, so a start that came
+# while another mended it finds it done and writes nothing - and never waits on a walk of another place. What a start pays when nothing
+# changed is the look alone - one small security descriptor per place, no walk; a mend happens only where a place lacks its wall (made
+# since, or replaced by a rewrite: his CLI writes ~/.claude.json anew)
+_MENDING: dict = {}
 
-_BUILD = threading.Lock()
+def mend_one(p, s, mode: int, mask: int) -> bool:
+    "The wall put on place `p` where it is missing, looked at again under that place's lock -> did anything go on."
+    with _LOCK: lk = _MENDING.setdefault(os.path.normcase(str(p)), threading.Lock())
+    with lk:
+        if not os.path.lexists(p) or has(p, s, aces(p, mode, mask)): return False
+        set_ace(p, s, mode, mask); return True
+
+def mend(policy: dict, s=None) -> list:
+    """Put on each ACE the wall is missing on a place that exists now - at Set up, and at every start for what was made since (never one build()
+    is still mending in an older shape that already serves: it is on it). Returns what went on."""
+    s, skip = s or sid(), set(GOING)
+    return [p for p, mode, mask in places(policy) if p not in skip and os.path.lexists(p) and not has(p, s, aces(p, mode, mask)) and mend_one(p, s, mode, mask)]
+
+_BUILD, GOING = threading.Lock(), set()       # GOING: the places build() is still mending in an older shape that already serves - a start leaves them to it
 
 def build(policy: dict = None, then=None) -> bool:
     """Every ACE the wall is missing put on, in a thread of its own, as HIM - he may change the ACL of his own files, no admin - at background
@@ -240,14 +268,15 @@ def build(policy: dict = None, then=None) -> bool:
             # ...starts wait only for a place the wall does not yet do its work on, and those go first; a place already walled in an older
             # shape is mended behind them while agents run
             wait = [x for x in todo if not serves(x[0], s, aces(*x))]
-            BUILD.update(of=len(wait), left=len(wait))
+            BUILD.update(of=len(wait), left=len(wait)); GOING.update(x[0] for x in todo if x not in wait)
             for x in wait + [x for x in todo if x not in wait]:
-                try: set_ace(x[0], s, *x[1:])
+                try: mend_one(x[0], s, *x[1:])
                 except OSError as e: _log(f'the wall could not go on {x[0]} - {e}; the next start tries it again')
                 if x in wait: BUILD['left'] -= 1
+                GOING.discard(x[0])
             if then: then()
         except Exception as e: _log(f'the wall was not put on: {e}')
-        finally: BUILD['left'] = 0; k.SetThreadPriority(me, 0x00020000); _BUILD.release()     # THREAD_MODE_BACKGROUND_END
+        finally: BUILD['left'] = 0; GOING.clear(); k.SetThreadPriority(me, 0x00020000); _BUILD.release()     # THREAD_MODE_BACKGROUND_END
     threading.Thread(target=go, daemon=True, name='wall-build').start()
     return True
 
@@ -370,6 +399,23 @@ def logon_start(cmd: str, pw: str, env: dict = None, cwd=None, flags: int = 0, d
     LAST.update(ms=round((time.monotonic() - t) * 1000), flags=f)
     return pi
 
+# A COMMAND LINE PAST 1024 CHARACTERS NEVER STARTS AS THE AGENTS' USER: CreateProcessWithLogonW refuses it, error 87 "The parameter is
+# incorrect" (the owner's live task, 2026-12-08: a Codex pane opened with its task as its prompt could not start, and the fresh conversation
+# meant to carry his line never opened). Such a start runs a short one of ours instead, as that user, which starts the real line from the
+# environment (run_carried) - CreateProcess's own limit, 32767, is the one that holds then.
+LOGON_MAX = 1024
+def carried(cmd: str, env: dict) -> tuple:
+    "(command line, environment) a start as the agents' user takes for `cmd`: itself where it fits, else ours carrying it."
+    if len(cmd) < LOGON_MAX: return cmd, env
+    return subprocess.list2cmdline([sys.executable, '-m', 'taskuary.sandbox_win', 'carry']), {**env, 'TASKUARY_CARRIED': cmd}
+
+def run_carried() -> int:
+    "The carried command line (carried), with this process's stdio, as this user: its exit code."
+    def ok(fd):
+        try: os.fstat(fd); return True
+        except OSError: return False
+    return subprocess.call(os.environ.pop('TASKUARY_CARRIED'), **{k: fd for k, fd in (('stdin', 0), ('stdout', 1), ('stderr', 2)) if ok(fd)})
+
 class Walled(subprocess.Popen):
     "A Popen whose child runs as the agents' user, in a job of its own (spawn._OWN): pipes, wait, poll, kill and pid as any Popen."
     def __init__(self, args, wall: dict, **kw): self._wall = wall; super().__init__(args, **kw)
@@ -380,6 +426,7 @@ class Walled(subprocess.Popen):
         k = _dll('kernel32')
         cmd = args if isinstance(args, str) else subprocess.list2cmdline(args)
         if shell: cmd = f'{os.environ.get("COMSPEC", "cmd.exe")} /c "{cmd}"'
+        cmd, env = carried(cmd, env if env is not None else dict(os.environ)) if executable is None else (cmd, env)
         std = None if -1 in (p2cread, c2pwrite, errwrite) else (int(p2cread), int(c2pwrite), int(errwrite))
         try: pi = logon_start(cmd, self._wall['pw'], env if env is not None else dict(os.environ), cwd, creationflags, self._wall['desk'], std, executable)
         finally: self._close_pipe_fds(p2cread, p2cwrite, c2pread, c2pwrite, errread, errwrite)
@@ -402,16 +449,21 @@ def _prune():
     for pid, j in list(spawn._OWN.items()):
         if not spawn.job_pids(j): spawn._OWN.pop(pid, None); _dll('kernel32').CloseHandle(W.HANDLE(j))
 
+def stands(policy: dict, s=None) -> None:
+    """The wall on every place it is made of now, one made since mended - asked before each start (popen), and before a process started ahead
+    is handed its task (sandbox.stands). WallError while it is still going on his folders, or where it could not be checked."""
+    from . import sandbox
+    t = time.monotonic()
+    if (b := sandbox.building()): raise sandbox.WallError(b)
+    try: LAST['mended'] = mend(policy, s or sid())
+    except OSError as e: raise sandbox.WallError(f'the wall could not be checked: {e}')
+    LAST['mend_ms'] = round((time.monotonic() - t) * 1000)
+
 def popen(argv, policy: dict, task=None, **kw):
     "Start `argv` as the agents' user, behind the wall (sandbox.popen calls this once why_not() said ''). kw as subprocess.Popen takes."
     from . import spawn
-    from . import sandbox
     from .sandbox import WallError
-    s, t = sid(), time.monotonic()
-    if (b := sandbox.building()): raise WallError(b)
-    try: LAST['mended'] = mend(policy, s)
-    except OSError as e: raise WallError(f'the wall could not be checked: {e}')
-    LAST['mend_ms'] = round((time.monotonic() - t) * 1000)
+    s = sid(); stands(policy, s)
     kw.pop('outlive', None); _prune()
     # ...the environment as sandbox.walled_env made it
     kw.update(env=spawn.env_for(dict(os.environ if kw.get('env') is None else kw['env'])), cwd=spawn.cwd_for(kw.get('cwd') or policy['home']),
@@ -421,13 +473,14 @@ def popen(argv, policy: dict, task=None, **kw):
         with spawn.clean_dll_dir(): return Walled(argv, {'pw': _key(), 'desk': desk}, **kw)
     except WallError: raise
     except OSError as e:
-        if e.winerror in (1326, 1385, 1909, 1330, 1331): _KEY.pop('ok', None); raise WallError(f"the agents' Windows user cannot sign in: {e.strerror}")
+        if e.winerror in (1326, 1385, 1909, 1330, 1331): _forget(); raise WallError(f"the agents' Windows user cannot sign in: {e.strerror}")
         raise
 
 def main(argv) -> int:
     """`install|uninstall --user <his name> --profile <his profile> --home <Taskuary's home> --agent-home <path>` (prepare() writes it):
-    his places, never the elevated process's own (it may be another admin's). Prints one JSON line; 0 when done."""
+    his places, never the elevated process's own (it may be another admin's). Prints one JSON line; 0 when done. `carry`: run_carried."""
     import argparse, json
+    if argv[:1] == ['carry']: return run_carried()
     ap = argparse.ArgumentParser(prog='python -m taskuary.sandbox_win')
     ap.add_argument('act', choices=('install', 'uninstall'))
     for o in ('--user', '--profile', '--home', '--agent-home'): ap.add_argument(o, required=True)

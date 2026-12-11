@@ -1232,6 +1232,7 @@ from lusid.models.maturity_event import MaturityEvent
 from lusid.models.mbs_coupon_event import MbsCouponEvent
 from lusid.models.mbs_interest_deferral_event import MbsInterestDeferralEvent
 from lusid.models.mbs_interest_shortfall_event import MbsInterestShortfallEvent
+from lusid.models.mbs_maturity_event import MbsMaturityEvent
 from lusid.models.mbs_principal_event import MbsPrincipalEvent
 from lusid.models.mbs_principal_write_off_event import MbsPrincipalWriteOffEvent
 from lusid.models.mdkr_group_shift_definition import MdkrGroupShiftDefinition
@@ -1670,6 +1671,7 @@ from lusid.models.realised_gain_loss_chargeable_gains import RealisedGainLossCha
 from lusid.models.realised_gain_loss_matched_lot import RealisedGainLossMatchedLot
 from lusid.models.rec_activity_since_effective_at import RecActivitySinceEffectiveAt
 from lusid.models.rec_activity_window import RecActivityWindow
+from lusid.models.rec_adopted_result_counts import RecAdoptedResultCounts
 from lusid.models.rec_aged_result import RecAgedResult
 from lusid.models.rec_approval_decision import RecApprovalDecision
 from lusid.models.rec_as_at_policy import RecAsAtPolicy
@@ -1705,6 +1707,7 @@ from lusid.models.rec_open_exception_counts import RecOpenExceptionCounts
 from lusid.models.rec_requested_result_revision import RecRequestedResultRevision
 from lusid.models.rec_required_approval import RecRequiredApproval
 from lusid.models.rec_result import RecResult
+from lusid.models.rec_result_adopted_by import RecResultAdoptedBy
 from lusid.models.rec_result_assignment_update import RecResultAssignmentUpdate
 from lusid.models.rec_result_count_by_review_status import RecResultCountByReviewStatus
 from lusid.models.rec_result_counts import RecResultCounts
@@ -1732,6 +1735,7 @@ from lusid.models.rec_result_sub_streak import RecResultSubStreak
 from lusid.models.rec_result_transaction_item import RecResultTransactionItem
 from lusid.models.rec_review import RecReview
 from lusid.models.rec_review_configuration import RecReviewConfiguration
+from lusid.models.rec_review_previous_instances import RecReviewPreviousInstances
 from lusid.models.rec_review_required_approval import RecReviewRequiredApproval
 from lusid.models.rec_review_requirement_rule import RecReviewRequirementRule
 from lusid.models.rec_run_log import RecRunLog
@@ -1945,6 +1949,7 @@ from lusid.models.rules_interval import RulesInterval
 from lusid.models.run_check_request import RunCheckRequest
 from lusid.models.run_check_response import RunCheckResponse
 from lusid.models.run_compliance_v3_request import RunComplianceV3Request
+from lusid.models.run_standard_compliance_v3_request import RunStandardComplianceV3Request
 from lusid.models.save_allocations_request import SaveAllocationsRequest
 from lusid.models.scaling_methodology import ScalingMethodology
 from lusid.models.scenario_definition import ScenarioDefinition
@@ -1985,6 +1990,7 @@ from lusid.models.set_legal_entity_identifiers_request import SetLegalEntityIden
 from lusid.models.set_legal_entity_properties_request import SetLegalEntityPropertiesRequest
 from lusid.models.set_person_identifiers_request import SetPersonIdentifiersRequest
 from lusid.models.set_person_properties_request import SetPersonPropertiesRequest
+from lusid.models.set_sequence_purpose_request import SetSequencePurposeRequest
 from lusid.models.set_share_class_instruments_request import SetShareClassInstrumentsRequest
 from lusid.models.set_transaction_configuration_alias import SetTransactionConfigurationAlias
 from lusid.models.set_transaction_configuration_source_request import SetTransactionConfigurationSourceRequest
@@ -2416,6 +2422,8 @@ from lusid.models.wht_parameters import WhtParameters
 from lusid.models.withholding_tax_alternative_match import WithholdingTaxAlternativeMatch
 from lusid.models.withholding_tax_claim import WithholdingTaxClaim
 from lusid.models.withholding_tax_claim_deadline import WithholdingTaxClaimDeadline
+from lusid.models.withholding_tax_claim_future_booking import WithholdingTaxClaimFutureBooking
+from lusid.models.withholding_tax_claim_part import WithholdingTaxClaimPart
 from lusid.models.withholding_tax_configuration import WithholdingTaxConfiguration
 from lusid.models.withholding_tax_dataset import WithholdingTaxDataset
 from lusid.models.withholding_tax_dataset_definitions import WithholdingTaxDatasetDefinitions
@@ -3663,6 +3671,7 @@ __all__ = [
     "MbsCouponEvent",
     "MbsInterestDeferralEvent",
     "MbsInterestShortfallEvent",
+    "MbsMaturityEvent",
     "MbsPrincipalEvent",
     "MbsPrincipalWriteOffEvent",
     "MdkrGroupShiftDefinition",
@@ -4101,6 +4110,7 @@ __all__ = [
     "RealisedGainLossMatchedLot",
     "RecActivitySinceEffectiveAt",
     "RecActivityWindow",
+    "RecAdoptedResultCounts",
     "RecAgedResult",
     "RecApprovalDecision",
     "RecAsAtPolicy",
@@ -4136,6 +4146,7 @@ __all__ = [
     "RecRequestedResultRevision",
     "RecRequiredApproval",
     "RecResult",
+    "RecResultAdoptedBy",
     "RecResultAssignmentUpdate",
     "RecResultCountByReviewStatus",
     "RecResultCounts",
@@ -4163,6 +4174,7 @@ __all__ = [
     "RecResultTransactionItem",
     "RecReview",
     "RecReviewConfiguration",
+    "RecReviewPreviousInstances",
     "RecReviewRequiredApproval",
     "RecReviewRequirementRule",
     "RecRunLog",
@@ -4376,6 +4388,7 @@ __all__ = [
     "RunCheckRequest",
     "RunCheckResponse",
     "RunComplianceV3Request",
+    "RunStandardComplianceV3Request",
     "SaveAllocationsRequest",
     "ScalingMethodology",
     "ScenarioDefinition",
@@ -4416,6 +4429,7 @@ __all__ = [
     "SetLegalEntityPropertiesRequest",
     "SetPersonIdentifiersRequest",
     "SetPersonPropertiesRequest",
+    "SetSequencePurposeRequest",
     "SetShareClassInstrumentsRequest",
     "SetTransactionConfigurationAlias",
     "SetTransactionConfigurationSourceRequest",
@@ -4847,6 +4861,8 @@ __all__ = [
     "WithholdingTaxAlternativeMatch",
     "WithholdingTaxClaim",
     "WithholdingTaxClaimDeadline",
+    "WithholdingTaxClaimFutureBooking",
+    "WithholdingTaxClaimPart",
     "WithholdingTaxConfiguration",
     "WithholdingTaxDataset",
     "WithholdingTaxDatasetDefinitions",

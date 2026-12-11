@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jupyter_ai
-Version: 3.2.0
+Version: 3.3.0
 Summary: A set of extensions providing agentic AI in JupyterLab
 Project-URL: Documentation, https://jupyter-ai.readthedocs.io/en/stable/
 Project-URL: Source, https://github.com/jupyterlab/jupyter-ai
@@ -8,7 +8,7 @@ Project-URL: Tracker, https://github.com/jupyterlab/jupyter-ai/issues
 Author-email: Project Jupyter <jupyter@googlegroups.com>
 License: BSD 3-Clause License
         
-        Copyright (c) 2023, author_a
+        Copyright (c) 2023, Project Jupyter
         All rights reserved.
         
         Redistribution and use in source and binary forms, with or without
@@ -45,21 +45,19 @@ Classifier: Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
-Requires-Python: >=3.9
-Requires-Dist: jupyter-ai-acp-client<0.4.0,>=0.3.0
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
+Requires-Dist: jupyter-ai-acp-client<0.5.0,>=0.4.0
 Requires-Dist: jupyter-ai-chat-commands<0.1.0,>=0.0.4
-Requires-Dist: jupyter-ai-persona-manager<0.3.0,>=0.2.0
-Requires-Dist: jupyter-ai-router<0.2.0,>=0.1.1
-Requires-Dist: jupyter-ai-tools<0.8.0,>=0.7.0
-Requires-Dist: jupyter-live-content<0.2.0,>=0.1.1
-Requires-Dist: jupyter-server-mcp<0.4.0,>=0.3.0
-Requires-Dist: jupyterlab-chat<0.26.0,>=0.25.0
-Requires-Dist: jupyterlab-commands-toolkit<0.3.0,>=0.2.0
+Requires-Dist: jupyter-ai-core==3.3.0
+Requires-Dist: jupyter-ai-persona-manager<0.5.0,>=0.4.0
+Requires-Dist: jupyter-ai-router<0.2.0,>=0.1.2
+Requires-Dist: jupyter-ai-tools<0.9.0,>=0.8.0
+Requires-Dist: jupyterlab-chat<0.27.0,>=0.26.2
 Provides-Extra: docs
 Requires-Dist: autodoc-pydantic; extra == 'docs'
 Requires-Dist: myst-parser; extra == 'docs'
@@ -70,13 +68,13 @@ Requires-Dist: sphinx-design; extra == 'docs'
 Requires-Dist: sphinx-tabs; extra == 'docs'
 Requires-Dist: sphinxcontrib-mermaid; extra == 'docs'
 Provides-Extra: jupyternaut
-Requires-Dist: jupyter-ai-jupyternaut<0.2.0,>=0.1.0rc0; extra == 'jupyternaut'
+Requires-Dist: jupyter-ai-jupyternaut<0.2.0,>=0.1.0; extra == 'jupyternaut'
 Requires-Dist: jupyter-ai-litellm<0.2.0,>=0.1.0; extra == 'jupyternaut'
 Provides-Extra: magics
 Requires-Dist: jupyter-ai-litellm<0.2.0,>=0.1.0; extra == 'magics'
 Requires-Dist: jupyter-ai-magic-commands<0.1.0,>=0.0.4; extra == 'magics'
 Provides-Extra: rtc
-Requires-Dist: jupyter-collaboration<5,>=3; extra == 'rtc'
+Requires-Dist: jupyter-collaboration<6,>=3; extra == 'rtc'
 Requires-Dist: jupyterlab-notebook-awareness<0.3.0,>=0.2.0; extra == 'rtc'
 Provides-Extra: rtc-jsd
 Requires-Dist: jupyter-server-documents<0.4.0,>=0.3.3; extra == 'rtc-jsd'
@@ -84,14 +82,14 @@ Requires-Dist: jupyterlab-notebook-awareness<0.3.0,>=0.2.0; extra == 'rtc-jsd'
 Description-Content-Type: text/markdown
 
 <p align="center">
-  <img src="docs/source/_static/jupyter_logo.png" alt="Jupyter logo" width="120">
+  <img src="https://raw.githubusercontent.com/jupyterlab/jupyter-ai/main/docs/source/_static/jupyter_logo.png" alt="Jupyter logo" width="120">
 </p>
 
 <h1 align="center">Jupyter AI</h1>
 
 <p align="center"><i>An open source extension that connects AI agents to computational notebooks in JupyterLab.</i></p>
 
-Jupyter AI brings agentic AI to JupyterLab. It provides a native chat UI where you can collaborate with frontier AI agents — including Claude, Codex, GitHub Copilot, Gemini, Goose, Kiro, Mistral Vibe, and OpenCode — all integrated through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com). Agents are automatically detected when their dependencies are installed, so getting started is as simple as installing Jupyter AI and the agent of your choice.
+Jupyter AI brings agentic AI to JupyterLab. It provides a native chat UI where you can collaborate with frontier AI agents — including Claude, Codex, GitHub Copilot, Gemini, Goose, Kiro, Mistral Vibe, OpenCode, and Pi — all integrated through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com). Agents are automatically detected when their dependencies are installed, so getting started is as simple as installing Jupyter AI and the agent of your choice.
 
 Agents in Jupyter AI can read and write files, run terminal commands, and interact with notebooks through a built-in [Jupyter MCP server](https://github.com/jupyter-ai-contrib/jupyter-server-mcp). A permission system gives you guardrails over agent actions — agents request approval before writing files or executing commands. You can also create multiple concurrent chats, drag and drop files or notebook cells as context, and collaborate in real time with other users connected to the same server.
 

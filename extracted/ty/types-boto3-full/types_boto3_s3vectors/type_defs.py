@@ -26,6 +26,7 @@ from .literals import (
     DistanceMetricType,
     IndexModeType,
     LanguageCodeType,
+    PartitionDateSourceType,
     SseTypeType,
 )
 
@@ -50,6 +51,8 @@ __all__ = (
     "GetIndexOutputTypeDef",
     "GetOutputVectorTypeDef",
     "GetVectorBucketInputTypeDef",
+    "GetVectorBucketLoggingInputTypeDef",
+    "GetVectorBucketLoggingOutputTypeDef",
     "GetVectorBucketOutputTypeDef",
     "GetVectorBucketPolicyInputTypeDef",
     "GetVectorBucketPolicyOutputTypeDef",
@@ -69,14 +72,17 @@ __all__ = (
     "ListVectorsInputPaginateTypeDef",
     "ListVectorsInputTypeDef",
     "ListVectorsOutputTypeDef",
+    "LoggingEnabledTypeDef",
     "MetadataConfigurationAddTypeDef",
     "MetadataConfigurationDeleteTypeDef",
     "MetadataConfigurationOutputTypeDef",
     "MetadataConfigurationTypeDef",
     "MetadataConfigurationUnionTypeDef",
     "PaginatorConfigTypeDef",
+    "PartitionedPrefixTypeDef",
     "PutInputVectorTypeDef",
     "PutVectorBucketDefaultIndexModeInputTypeDef",
+    "PutVectorBucketLoggingInputTypeDef",
     "PutVectorBucketPolicyInputTypeDef",
     "PutVectorsInputTypeDef",
     "QueryOutputVectorTypeDef",
@@ -87,12 +93,14 @@ __all__ = (
     "QueryVectorsOutputTypeDef",
     "ResponseMetadataTypeDef",
     "TagResourceInputTypeDef",
+    "TargetObjectKeyFormatTypeDef",
     "TextSearchConfigurationKeyTypeDef",
     "TextSearchConfigurationTypeDef",
     "UntagResourceInputTypeDef",
     "UpdateIndexModeInputTypeDef",
     "UpdateMetadataConfigurationInputTypeDef",
     "UpdateMetadataConfigurationOutputTypeDef",
+    "VectorBucketLoggingStatusTypeDef",
     "VectorBucketSummaryTypeDef",
     "VectorBucketTypeDef",
     "VectorDataOutputTypeDef",
@@ -153,6 +161,11 @@ class VectorDataOutputTypeDef(TypedDict):
 
 
 class GetVectorBucketInputTypeDef(TypedDict):
+    vectorBucketName: NotRequired[str]
+    vectorBucketArn: NotRequired[str]
+
+
+class GetVectorBucketLoggingInputTypeDef(TypedDict):
     vectorBucketName: NotRequired[str]
     vectorBucketArn: NotRequired[str]
 
@@ -228,6 +241,10 @@ class TextSearchConfigurationTypeDef(TypedDict):
 
 class TextSearchConfigurationKeyTypeDef(TypedDict):
     metadataKey: str
+
+
+class PartitionedPrefixTypeDef(TypedDict):
+    partitionDateSource: PartitionDateSourceType
 
 
 class PutVectorBucketDefaultIndexModeInputTypeDef(TypedDict):
@@ -378,6 +395,10 @@ class MetadataConfigurationDeleteTypeDef(TypedDict):
     textSearchConfigurations: NotRequired[Sequence[TextSearchConfigurationKeyTypeDef]]
 
 
+class TargetObjectKeyFormatTypeDef(TypedDict):
+    partitionedPrefix: PartitionedPrefixTypeDef
+
+
 VectorDataUnionTypeDef = Union[VectorDataTypeDef, VectorDataOutputTypeDef]
 
 
@@ -428,6 +449,12 @@ class UpdateMetadataConfigurationInputTypeDef(TypedDict):
     indexArn: NotRequired[str]
     add: NotRequired[MetadataConfigurationAddTypeDef]
     delete: NotRequired[MetadataConfigurationDeleteTypeDef]
+
+
+class LoggingEnabledTypeDef(TypedDict):
+    targetBucket: str
+    targetPrefix: str
+    targetObjectKeyFormat: TargetObjectKeyFormatTypeDef
 
 
 class PutInputVectorTypeDef(TypedDict):
@@ -496,8 +523,23 @@ class CreateIndexInputTypeDef(TypedDict):
     tags: NotRequired[Mapping[str, str]]
 
 
+class VectorBucketLoggingStatusTypeDef(TypedDict):
+    loggingEnabled: NotRequired[LoggingEnabledTypeDef]
+
+
 class PutVectorsInputTypeDef(TypedDict):
     vectors: Sequence[PutInputVectorTypeDef]
     vectorBucketName: NotRequired[str]
     indexName: NotRequired[str]
     indexArn: NotRequired[str]
+
+
+class GetVectorBucketLoggingOutputTypeDef(TypedDict):
+    vectorBucketLoggingStatus: VectorBucketLoggingStatusTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PutVectorBucketLoggingInputTypeDef(TypedDict):
+    vectorBucketLoggingStatus: VectorBucketLoggingStatusTypeDef
+    vectorBucketName: NotRequired[str]
+    vectorBucketArn: NotRequired[str]

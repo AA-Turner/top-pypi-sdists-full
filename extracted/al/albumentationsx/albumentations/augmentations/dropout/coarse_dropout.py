@@ -17,6 +17,7 @@ import albumentations.augmentations.dropout.functional as fdropout
 from albumentations.augmentations.dropout.transforms import BaseDropout, BaseDropoutInitSchema, DropoutFillValue
 from albumentations.core.bbox_utils import denormalize_bboxes
 from albumentations.core.invocation import SamplingContext
+from albumentations.core.label_manager import numeric_selection
 from albumentations.core.pydantic import check_range_bounds, nondecreasing
 from albumentations.core.transform_params import SampledParams, TargetSet
 from albumentations.core.type_definitions import VECTOR_FIELD_TARGETS, Targets
@@ -68,7 +69,7 @@ class CoarseDropout(BaseDropout):
         - The actual number and size of dropout regions are randomly chosen within the specified ranges for each
             application.
         - When using float values for hole_height_range and hole_width_range, ensure they are between 0 and 1.
-        - Inpainting methods ('inpaint_telea', 'inpaint_ns') work only with grayscale or RGB images.
+        - Inpainting ('inpaint_telea', 'inpaint_ns') processes images other than grayscale or RGB channel by channel.
         - When using `fill="grayscale"`, `fill_mask` must be None.
         - For 'random_uniform' fill, each hole gets a single random color, unlike 'random' where each pixel
             gets its own random value.
@@ -206,7 +207,7 @@ class CoarseDropout(BaseDropout):
 
 
 class Erasing(BaseDropout):
-    """Randomly erase rectangular regions (Random Erasing). area_ratio_range, aspect_ratio_range, fill.
+    """Randomly erase rectangular regions (Random Erasing). scale, ratio, fill.
     Improves robustness; common in image classification.
 
     This augmentation helps improve model robustness by randomly masking out rectangular regions in the image,
@@ -248,7 +249,7 @@ class Erasing(BaseDropout):
         - If sampled parameters are invalid for the current image geometry, no erasing is performed.
         - The actual erased area and aspect ratio are randomly sampled within the specified ranges for each
           application.
-        - When using inpainting methods, only grayscale or RGB images are supported.
+        - Inpainting processes images other than grayscale or RGB channel by channel.
         - When using `fill="grayscale"`, `fill_mask` must be None.
 
     Examples:
@@ -431,20 +432,28 @@ class ConstrainedCoarseDropout(BaseDropout):
         If both are provided, mask_indices takes precedence.
 
     Examples:
+        >>> import numpy as np
+        >>> import albumentations as A
+        >>> image = np.zeros((300, 300, 3), dtype=np.uint8)
+        >>> mask = np.zeros((300, 300), dtype=np.uint8)
+        >>> mask[20:80, 20:80] = 1
+        >>>
         >>> # Using segmentation mask
-        >>> transform = ConstrainedCoarseDropout(
-        ...     num_holes_range=(2, 4),        # 2-4 holes per object
-        ...     hole_height_range=(0.2, 0.4),  # 20-40% of sqrt(object area)
-        ...     hole_width_range=(0.2, 0.4),   # 20-40% of sqrt(object area)
-        ...     mask_indices=[1, 2],           # Target objects of class 1 and 2
-        ...     fill=0,                        # Fill holes with black
-        ... )
+        >>> transform = A.Compose([
+        ...     A.ConstrainedCoarseDropout(
+        ...         num_holes_range=(2, 4),        # 2-4 holes per object
+        ...         hole_height_range=(0.2, 0.4),  # 20-40% of sqrt(object area)
+        ...         hole_width_range=(0.2, 0.4),   # 20-40% of sqrt(object area)
+        ...         mask_indices=[1, 2],           # Target objects of class 1 and 2
+        ...         fill=0,                        # Fill holes with black
+        ...     )
+        ... ])
         >>> # Apply to image and its segmentation mask
         >>> transformed = transform(image=image, mask=mask)
 
         >>> # Using bounding boxes with Compose
         >>> transform = A.Compose([
-        ...     ConstrainedCoarseDropout(
+        ...     A.ConstrainedCoarseDropout(
         ...         num_holes_range=(1, 3),
         ...         hole_height_range=(0.3, 0.5),  # 30-50% of box height
         ...         hole_width_range=(0.3, 0.5),   # 30-50% of box width
@@ -452,7 +461,7 @@ class ConstrainedCoarseDropout(BaseDropout):
         ...         fill=127,                      # Fill holes with gray
         ...     )
         ... ], bbox_params=A.BboxParams(
-        ...     format='pascal_voc',  # [x_min, y_min, x_max, y_max]
+        ...     coord_format='pascal_voc',  # [x_min, y_min, x_max, y_max]
         ...     label_fields=['labels']  # Specify field containing labels
         ... ))
         >>> # Apply to image and its bounding boxes
@@ -534,29 +543,15 @@ class ConstrainedCoarseDropout(BaseDropout):
             return None
 
         label_fields = bbox_processor.params.label_fields
-        encoder = None
+        encoder = first_metadata = None
         if label_fields:
             first_metadata = bbox_processor.label_manager.metadata["bboxes"].get(label_fields[0])
             encoder = None if first_metadata is None else first_metadata.encoder
-        is_numeric_request = all(isinstance(label, (int, float)) for label in self.bbox_labels)
-
-        if is_numeric_request and encoder is not None:
-            # Integer ids beyond float32 range are stored as encoder indices.
-            known = [label for label in self.bbox_labels if label in encoder.classes_]
-            target_labels = encoder.transform(known)
-        elif not is_numeric_request:
-            if label_fields is None:
-                raise ValueError("BboxParams.label_fields must be specified when using string labels")
-
-            first_class_label = label_fields[0]
-            # Access encoder through label_manager's metadata
-            metadata = bbox_processor.label_manager.metadata["bboxes"][first_class_label]
-            if metadata.encoder is None:
-                raise ValueError(f"No encoder found for label field {first_class_label}")
-
-            target_labels = metadata.encoder.transform(self.bbox_labels)
+        if encoder is not None:
+            # Labels that this sample does not have select nothing.
+            target_labels = encoder.codes_equal_to(self.bbox_labels)
         else:
-            target_labels = np.array(self.bbox_labels)
+            target_labels = numeric_selection(self.bbox_labels, first_metadata)
 
         # Filter boxes by labels (usually in column 4)
         mask = np.isin(bboxes[:, 4], target_labels)
@@ -590,9 +585,7 @@ class ConstrainedCoarseDropout(BaseDropout):
             if target_boxes is None:
                 holes = np.array([], dtype=np.int32).reshape((0, 4))
             else:
-                image_shape = targets.primary_image_like().descriptor.spatial_shape
-                if image_shape is None:
-                    raise ValueError("ConstrainedCoarseDropout requires an image-like spatial target")
+                image_shape = targets.primary_image_like().raster_shape
                 target_boxes = denormalize_bboxes(target_boxes, (image_shape[-2], image_shape[-1]))
                 holes = fdropout.get_holes_from_boxes(
                     target_boxes,

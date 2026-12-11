@@ -297,4 +297,10 @@ def handle_run(client: api_client.ApiClient, args: Any) -> Any:
 
 
 def handle_cancel(client: api_client.ApiClient, args: Any) -> Any:
+    """Cancel a waiting or running eval run and return its id and status, `cancelled`.
+
+    A run already cancelled answers the same. A run that already completed or
+    failed is refused with `eval_run_settled`, naming its status, and keeps it.
+    An id the org has no run for is refused with `eval_run_not_found`.
+    """
     return client.post(f"/api/v1/eval-runs/{args.id}/cancel")

@@ -1,6 +1,6 @@
 """In-process coverage of ``vncdotool.api``'s *lifecycle* -- context-manager
 use, reconnection, error propagation, timeouts, ``shutdown()`` cleanliness.
-Server compatibility belongs to the subprocess grid in test_servers.py.
+Server compatibility belongs to the subprocess grid in test_server_compat_docker.py.
 
 ``api.connect()`` starts the Twisted reactor in a daemon thread, and a
 reactor cannot be restarted once stopped, so one process gets one reactor
@@ -15,6 +15,8 @@ running before any test method does -- no test depends on being first.
 
 import queue
 import socket
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -27,7 +29,7 @@ from twisted.python import threadable
 
 from vncdotool import api
 
-from .vncservers import HOST, LIBVNCSERVER_EXAMPLE as LIBVNC, SUBPROCESS_TIMEOUT_HEADROOM, connect, port_open
+from .utils import HOST, LIBVNCSERVER_EXAMPLE as LIBVNC, SUBPROCESS_TIMEOUT_HEADROOM, connect, port_open
 
 # Same headroom the subprocess grid adds: the bare 5s server budget was
 # observed to flake under load.
@@ -56,8 +58,7 @@ def setUpModule() -> None:
 
 
 def tearDownModule() -> None:
-    # Exactly once per process: without it the interpreter hangs on the
-    # non-daemon worker threads Twisted runs under the reactor.
+    # Exactly once per process: a Twisted reactor cannot be restarted.
     api.shutdown()
 
 
@@ -126,6 +127,19 @@ class TestApiLifecycle(unittest.TestCase):
                 "factory_connect ran outside the reactor thread",
             )
 
+    def test_disconnect_after_command_error_returns_promptly(self) -> None:
+        """A failed command must not stop ``disconnect()`` from firing."""
+        client = connect(LIBVNC, timeout=SHORT_TIMEOUT)
+
+        with self.assertRaises(FileNotFoundError):
+            client.captureScreen("no/such/dir/test.png")
+
+        start = time.monotonic()
+        client.disconnect()
+        elapsed = time.monotonic() - start
+
+        self.assertLess(elapsed, SHORT_TIMEOUT / 2)
+
     def test_closed_port_raises_promptly(self) -> None:
         """Bounded twice over -- a per-client timeout, and a helper thread
         joined with a deadline -- so even a wedge fails only this test,
@@ -164,9 +178,17 @@ class TestApiLifecycle(unittest.TestCase):
             )
 
         self.assertIn("exception", outcome, f"expected an exception, got: {outcome}")
-        # The family, not the exact class: any prompt, clear connection
-        # failure satisfies the lifecycle guarantee.
         self.assertIsInstance(outcome["exception"], ConnectError)
+
+    def test_process_exits_without_shutdown(self) -> None:
+        script = f"from vncdotool import api\nwith api.connect('{HOST}::{_closed_port()}'):\n    pass\n"
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", script], capture_output=True, text=True, timeout=HANG_GUARD_TIMEOUT
+            )
+        except subprocess.TimeoutExpired:
+            self.fail(f"a process that skipped api.shutdown() did not exit within {HANG_GUARD_TIMEOUT}s")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class _SilentProtocol(Protocol):

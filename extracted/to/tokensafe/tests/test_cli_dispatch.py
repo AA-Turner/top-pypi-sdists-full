@@ -21,6 +21,34 @@ class TestCLIDispatch(unittest.TestCase):
         self.assertIn("expand-ref", fake_out.getvalue())
         self.assertIn("doctor", fake_out.getvalue())
 
+    def test_memory_add_and_confirm(self):
+        from tokensafe.project_memory import ProjectMemory
+
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as data:
+            env = patch.dict(os.environ, {"TOKENSAFE_DATA_DIR": data})
+            env.start()
+            self.addCleanup(env.stop)
+            out = io.StringIO()
+            with patch("sys.stdout", out):
+                main(["memory", "add", "Never use BM25 for Russian prompts", "--why", "synonyms miss", "--root", ws])
+            self.assertIn("author=user", out.getvalue())
+            stored = ProjectMemory(ws).visible_entries("decisions")
+            self.assertEqual(len(stored), 1)
+            self.assertEqual(stored[0]["why"], "synonyms miss")
+
+            candidate = ProjectMemory(ws).add_pending("Serialize refresh rotation with a per-user lock")
+            out = io.StringIO()
+            with patch("sys.stdout", out):
+                main(["memory", "confirm", candidate["id"], "--root", ws])
+            self.assertIn("confirmed", out.getvalue())
+            self.assertEqual(len(ProjectMemory(ws).visible_entries("decisions")), 2)
+
+            out = io.StringIO()
+            with patch("sys.stdout", out):
+                main(["memory", "stats", "--days", "30", "--root", ws])
+            self.assertIn("user constraint(s)", out.getvalue())
+            self.assertIn("acceptance", out.getvalue())
+
     def test_oumv_status_accepts_workspace_dir_in_both_forms(self):
         """`oumv status --workspace_dir <repo>` must answer for that repo: the
         routing brief and the apply_edits nudge both point at the flag."""
@@ -241,9 +269,16 @@ class TestCLIDev(unittest.TestCase):
 
     def test_tests_json_and_one_line_verdict_preserve_returncode(self):
         from types import SimpleNamespace
-        fake_proc = SimpleNamespace(returncode=1, stdout="", stderr="Ran 12 tests in 0.45s\n\nFAILED (failures=1)\n")
+        fake_proc = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="Ran 12 tests in 0.45s\n\nFAILED (failures=1)\n",
+            status="exited",
+            orphaned=False,
+            pgid=None,
+        )
         fake_out = io.StringIO()
-        with patch("tokensafe.cli.subprocess.run", return_value=fake_proc):
+        with patch("tokensafe.proc_run.run_cancellable", return_value=fake_proc):
             with patch("sys.stdout", fake_out):
                 with self.assertRaises(SystemExit) as cm:
                     main(["tests", "--json"])
@@ -257,9 +292,16 @@ class TestCLIDev(unittest.TestCase):
     def test_run_wrapped_command_propagates_nonzero_rc(self):
         from types import SimpleNamespace
         from tokensafe.cli import _run_wrapped_command
-        fake_proc = SimpleNamespace(returncode=2, stdout="Ran 4 tests in 0.1s\nOK\n", stderr="")
+        fake_proc = SimpleNamespace(
+            returncode=2,
+            stdout="Ran 4 tests in 0.1s\nOK\n",
+            stderr="",
+            status="exited",
+            orphaned=False,
+            pgid=None,
+        )
         fake_out = io.StringIO()
-        with patch("tokensafe.cli.subprocess.run", return_value=fake_proc):
+        with patch("tokensafe.proc_run.run_cancellable", return_value=fake_proc):
             with patch("sys.stdout", fake_out):
                 rc = _run_wrapped_command("pytest -q", emit_json=True)
         self.assertEqual(rc, 2)

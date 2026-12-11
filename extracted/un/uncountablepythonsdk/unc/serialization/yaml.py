@@ -1,7 +1,7 @@
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, Protocol, override
 
 import yaml
 
@@ -25,6 +25,33 @@ def _decimal_constructor(loader, node):  # type: ignore[no-untyped-def]
 # support for decimal constants
 yaml.SafeLoader.add_constructor("!decimal", _decimal_constructor)
 yaml.CSafeLoader.add_constructor("!decimal", _decimal_constructor)
+
+_YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
+_YAML_SEQUENCE_TAG = "tag:yaml.org,2002:seq"
+
+
+class _UniqueKeyLoader(yaml.CSafeLoader):
+    @override
+    def construct_mapping(
+        self, node: yaml.nodes.MappingNode, deep: bool = False
+    ) -> dict[object, object]:
+        seen_keys: set[Hashable] = set()
+        for key_node, _ in node.value:
+            key = (
+                key_node.value
+                if key_node.tag == _YAML_MERGE_TAG
+                else self.construct_object(key_node, deep=deep)
+            )
+            if isinstance(key, Hashable):
+                if key in seen_keys:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        f"found duplicate key ({key!r})",
+                        key_node.start_mark,
+                    )
+                seen_keys.add(key)
+        return super().construct_mapping(node, deep=deep)
 
 
 class YAMLError(Exception):
@@ -94,6 +121,20 @@ def safe_load_all(src: str | bytes | SupportsRead) -> list[object]:
     return list(yaml.load_all(src, Loader=yaml.CSafeLoader))
 
 
+def safe_load_unique_keys(*, src: str | bytes | SupportsRead) -> object:
+    loader = _UniqueKeyLoader(src)
+    try:
+        return loader.get_single_data()
+    except yaml.YAMLError as e:
+        raise YAMLError(str(e)) from e
+    finally:
+        loader.dispose()
+
+
+def safe_load_all_unique_keys(*, src: str | bytes | SupportsRead) -> list[object]:
+    return list(yaml.load_all(src, Loader=_UniqueKeyLoader))
+
+
 def safe_dump_all(documents: Iterable[object], sort_keys: bool = False) -> str:
     return yaml.dump_all(
         documents, Dumper=_StorageFormatSafeDumper, sort_keys=sort_keys
@@ -132,3 +173,169 @@ def libyaml_safe_dump(
         indent=indent,
         width=width,
     )
+
+
+class _ImplicitTagResolver(Protocol):
+    def resolve(
+        self, kind: type[yaml.Node], value: object, implicit: object
+    ) -> str: ...
+
+
+def _resolved_tag(
+    *,
+    resolver: _ImplicitTagResolver,
+    kind: type[yaml.Node],
+    value: object,
+    implicit: object,
+) -> str:
+    return resolver.resolve(kind, value, implicit)
+
+
+def _represent_uncached(
+    *, dumper: _StorageFormatLibyamlSafeDumper, data: object
+) -> yaml.Node:
+    node = dumper.represent_data(data)
+    dumper.represented_objects = {}
+    dumper.object_keeper = []
+    dumper.alias_key = None
+    return node
+
+
+def _mapping_start_event(
+    *, dumper: _StorageFormatLibyamlSafeDumper, node: yaml.MappingNode
+) -> yaml.MappingStartEvent:
+    return yaml.MappingStartEvent(
+        None,
+        node.tag,
+        node.tag
+        == _resolved_tag(
+            resolver=dumper, kind=yaml.MappingNode, value=node.value, implicit=True
+        ),
+        flow_style=node.flow_style,
+    )
+
+
+def _node_events(
+    *, dumper: _StorageFormatLibyamlSafeDumper, node: yaml.Node
+) -> Iterator[yaml.Event]:
+    match node:
+        case yaml.ScalarNode():
+            yield yaml.ScalarEvent(
+                None,
+                node.tag,
+                (
+                    node.tag
+                    == _resolved_tag(
+                        resolver=dumper,
+                        kind=yaml.ScalarNode,
+                        value=node.value,
+                        implicit=(True, False),
+                    ),
+                    node.tag
+                    == _resolved_tag(
+                        resolver=dumper,
+                        kind=yaml.ScalarNode,
+                        value=node.value,
+                        implicit=(False, True),
+                    ),
+                ),
+                node.value,
+                style=node.style,
+            )
+        case yaml.SequenceNode():
+            yield yaml.SequenceStartEvent(
+                None,
+                node.tag,
+                node.tag
+                == _resolved_tag(
+                    resolver=dumper,
+                    kind=yaml.SequenceNode,
+                    value=node.value,
+                    implicit=True,
+                ),
+                flow_style=node.flow_style,
+            )
+            for item in node.value:
+                yield from _node_events(dumper=dumper, node=item)
+            yield yaml.SequenceEndEvent()
+        case yaml.MappingNode():
+            yield _mapping_start_event(dumper=dumper, node=node)
+            for key_node, value_node in node.value:
+                yield from _node_events(dumper=dumper, node=key_node)
+                yield from _node_events(dumper=dumper, node=value_node)
+            yield yaml.MappingEndEvent()
+        case _:
+            raise TypeError(f"Unsupported YAML node type: {type(node).__name__}")
+
+
+def _streamed_sequence_events(
+    *, dumper: _StorageFormatLibyamlSafeDumper, items: Iterable[object]
+) -> Iterator[yaml.Event]:
+    yield yaml.SequenceStartEvent(None, _YAML_SEQUENCE_TAG, True, flow_style=False)
+    for item in items:
+        yield from _node_events(
+            dumper=dumper, node=_represent_uncached(dumper=dumper, data=item)
+        )
+    yield yaml.SequenceEndEvent()
+
+
+def _envelope_events(
+    *,
+    dumper: _StorageFormatLibyamlSafeDumper,
+    node: yaml.Node,
+    remaining_key_path: Sequence[str],
+    items: Iterable[object],
+) -> Iterator[yaml.Event]:
+    if len(remaining_key_path) == 0:
+        if not (isinstance(node, yaml.SequenceNode) and len(node.value) == 0):
+            raise ValueError("The streamed sequence key must hold an empty list")
+        yield from _streamed_sequence_events(dumper=dumper, items=items)
+        return
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError(f"No mapping holds the key '{remaining_key_path[0]}'")
+    matching_keys = [
+        key_node
+        for key_node, _ in node.value
+        if key_node.value == remaining_key_path[0]
+    ]
+    if len(matching_keys) != 1:
+        raise ValueError(f"No mapping holds the key '{remaining_key_path[0]}'")
+    yield _mapping_start_event(dumper=dumper, node=node)
+    for key_node, value_node in node.value:
+        yield from _node_events(dumper=dumper, node=key_node)
+        if key_node is matching_keys[0]:
+            yield from _envelope_events(
+                dumper=dumper,
+                node=value_node,
+                remaining_key_path=remaining_key_path[1:],
+                items=items,
+            )
+        else:
+            yield from _node_events(dumper=dumper, node=value_node)
+    yield yaml.MappingEndEvent()
+
+
+def libyaml_safe_dump_with_streamed_sequence(
+    *,
+    envelope: Mapping[str, object],
+    sequence_key_path: Sequence[str],
+    items: Iterable[object],
+    stream: IO[str],
+    sort_keys: bool,
+    indent: int,
+) -> None:
+    dumper = _StorageFormatLibyamlSafeDumper(stream, sort_keys=sort_keys, indent=indent)
+    try:
+        dumper.open()
+        dumper.emit(yaml.DocumentStartEvent(explicit=False))
+        for event in _envelope_events(
+            dumper=dumper,
+            node=_represent_uncached(dumper=dumper, data=envelope),
+            remaining_key_path=sequence_key_path,
+            items=items,
+        ):
+            dumper.emit(event)
+        dumper.emit(yaml.DocumentEndEvent(explicit=False))
+        dumper.close()
+    finally:
+        dumper.dispose()

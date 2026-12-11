@@ -26,7 +26,7 @@ classifiers = [
 keywords = ["airbyte", "connector-development-kit", "cdk"]
 
 # Python CDK uses dynamic versioning: https://github.com/mtkennerly/poetry-dynamic-versioning
-version = "7.50.5"  # Version will be calculated dynamically.
+version = "7.51.0"  # Version will be calculated dynamically.
 
 [tool.poetry-dynamic-versioning]
 enable = false
@@ -83,7 +83,7 @@ python-calamine = { version = ">=0.2.3,<0.9.0", optional = true }  # TODO: Remov
 openpyxl = { version = "^3.1.0", optional = true }
 python-snappy = { version = "0.7.3", optional = true }  # TODO: remove if unused
 tiktoken = { version = ">=0.8.0,<0.15.0", optional = true }
-nltk = { version = "3.9.4", optional = true }
+nltk = { version = "3.10.4", optional = true }
 unstructured = { version = "0.10.27", extras = ["docx", "pptx"], optional = true }
 "unstructured.pytesseract" = { version = ">=0.3.12", optional = true }
 pyjwt = "^2.8.0"
@@ -131,7 +131,7 @@ deptry = "^0.23.0"
 dagger-io = "0.19.0"
 
 [tool.poetry.extras]
-file-based = ["avro", "fastavro", "pyarrow", "unstructured", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow"]
+file-based = ["avro", "fastavro", "pyarrow", "unstructured", "nltk", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow"]
 vector-db-based = ["langchain_community", "langchain_core", "langchain_text_splitters", "openai", "cohere", "tiktoken", "pillow"]
 sql = ["sqlalchemy"]
 dev = ["pytest"]
@@ -245,7 +245,8 @@ exclude = [
 DEP001 = [
   # These are imported but not declared:
   "source_declarative_manifest",  # Imported only in dynamic import tests, not in main code
-  "google"  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "google",  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "annotationlib",  # Standard library from Python 3.14, imported only on that version
 ]
 
 # DEP002: Project should not contain unused dependencies.
@@ -257,6 +258,7 @@ DEP002 = [
   "google-cloud-secret-manager",  # Deptry can't detect that `google.cloud.secretmanager_v1` uses this package
   "dateparser",  # Used by `source-amazon-seller-partner` for parsing string-formatted dates w/ timezone abbreviations. May add to `AirbyteDateTime`.
   "unidecode",  # IMPORTANT: DO NOT USE. Added to support source-google-sheets migration. This dep is deprecated in favour of `anyascii` and is slated for removal.
+  "datadog",  # Imported with `importlib` in `manifest_server/helpers/metrics.py`, which Deptry can't detect
 
   # TODO: Remove these dependencies if not needed:
   "avro",  # Only imported in `unit_tests` code

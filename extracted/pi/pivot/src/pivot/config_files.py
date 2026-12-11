@@ -39,6 +39,12 @@ class Pairs(list[tuple[Any, Any]]):
     builds pairs as a plain ``list``, which an empty one shares with an empty list; built as this
     class, pairs keep the kind YAML reads, with no pair or with many (``round_trip``)."""
 
+    def __init__(self, *, source_line: int) -> None:
+        super().__init__()
+        # Not ruamel's `lc`: its constructor reads `lc` on a list used as a mapping key, so with
+        # it a `!!pairs` key would be built instead of refused.
+        self.source_line: int = source_line
+
 
 class _DuplicateKeyError(ruamel.yaml.YAMLError):
     """A key a mapping or set of a config file holds twice, in the words ``parse_yaml`` shows:
@@ -137,9 +143,10 @@ class _ConfigConstructor(ruamel.yaml.constructor.RoundTripConstructor):
 
     A key of a mapping written as a mapping or a list, which ruamel builds as a
     ``CommentedKeyMap`` or a ``CommentedKeySeq`` just before ``check_mapping_key``, is given
-    ``display``'s subclass of its class there, before anything hashes it, so it computes its
-    hash from its items once (``display.CommentedKeyMap``). A pair's key, an ordered map's entry
-    key and a set member keep the class ruamel builds.
+    ``display``'s subclass of its class there, before anything hashes or compares it. It keeps
+    its native hash and memoizes nested key comparisons (``display.CommentedKeyMap``), for the
+    duplicate check and ruamel's later insert alike. A pair's key, an ordered map's entry key and
+    a set member keep the class ruamel builds.
 
     The duplicate check refuses a second merge key (``<<``) of a mapping before any key of it is
     built, whatever the first one merges (ruamel refuses one only after a first that merged a
@@ -221,7 +228,7 @@ class _ConfigConstructor(ruamel.yaml.constructor.RoundTripConstructor):
         # alias of the node gets it, and takes its pairs once the builder has filled it
         builder = super().construct_yaml_pairs(node)
         built = next(builder)
-        pairs = Pairs()
+        pairs = Pairs(source_line=node.start_mark.line + 1)
         yield pairs
         for _ in builder:
             pass
@@ -544,11 +551,13 @@ def refusing_too_deep(file: pathlib.Path | None, line: int) -> Generator[None]:
 def value_line(value: object, *, fallback: object = None) -> int:
     """The line from 1 where ``value`` starts, or ``fallback`` when the value has no record.
 
-    ruamel records the starting line on its containers, at the anchor for an alias. A merge
-    can create a plain dict with no record, so its original source value supplies the fallback.
-    If neither value has a recorded line, return 1.
+    ruamel records the starting line on its containers; Pairs records its YAML node's start.
+    Aliases keep their node's line. A merge can create a plain dict with no record, so its
+    original source value supplies the fallback. If neither value has a recorded line, return 1.
     """
     for item in (value, fallback):
+        if isinstance(item, Pairs):
+            return item.source_line
         if isinstance(item, ruamel.yaml.comments.CommentedBase) and item.lc.line is not None:
             return item.lc.line + 1
     return 1

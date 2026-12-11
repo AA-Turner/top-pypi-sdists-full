@@ -1,7 +1,7 @@
 import uuid
 from datetime import timedelta
 from functools import cache
-from typing import Any, Type
+from typing import Any, Callable, Type
 
 import temporalio.activity
 import temporalio.workflow
@@ -164,15 +164,18 @@ class Task[T]:
     def _emit_completed_span(
         self,
         name: str,
-        attributes: dict[str, Any],
+        attributes: Callable[[], dict[str, Any]],
         exception: BaseException | None = None,
     ) -> Span | None:
-        """Create and immediately end a 0-time span if not replaying"""
+        """Create and immediately end a 0-time span if not replaying.
+
+        ``attributes`` is only called for a span that is created, so a replay does not serialize state previews.
+        """
         if temporalio.workflow.in_workflow() and temporalio.workflow.unsafe.is_replaying():
             return None
 
         try:
-            all_attributes = {**self._get_span_attributes(), **attributes}
+            all_attributes = {**self._get_span_attributes(), **attributes()}
             span = tracer.start_span(name, attributes=all_attributes)
 
             if exception is not None:
@@ -200,9 +203,11 @@ class Task[T]:
         return self._state
 
     async def __aenter__(self) -> "Task[T]":
-        lifecycle_attrs: dict[str, Any] = {"task.lifecycle": "started"}
-        if self._state is not None:
-            lifecycle_attrs["task.initial_state"] = self._truncate_state_preview(self._state)
+        def lifecycle_attrs() -> dict[str, Any]:
+            attrs: dict[str, Any] = {"task.lifecycle": "started"}
+            if self._state is not None:
+                attrs["task.initial_state"] = self._truncate_state_preview(self._state)
+            return attrs
 
         span = self._emit_completed_span(f"Task:{self._type}", lifecycle_attrs)
 
@@ -285,15 +290,19 @@ class Task[T]:
     async def __aexit__(self, exc_type: Type[BaseException] | None, exc_val: BaseException | None, exc_tb: Any) -> None:
         try:
             if exc_type is None:
-                lifecycle_attrs: dict[str, Any] = {"task.lifecycle": "completed"}
-                if self._state is not None:
-                    lifecycle_attrs["task.final_state"] = self._truncate_state_preview(self._state)
+
+                def lifecycle_attrs() -> dict[str, Any]:
+                    attrs: dict[str, Any] = {"task.lifecycle": "completed"}
+                    if self._state is not None:
+                        attrs["task.final_state"] = self._truncate_state_preview(self._state)
+                    return attrs
+
                 self._emit_completed_span(f"Task:{self._type}", lifecycle_attrs)
             else:
                 error_message = str(exc_val)[:1024] if exc_val else "Unknown error"
                 self._emit_completed_span(
                     f"Task:{self._type}",
-                    {"task.lifecycle": "failed", "error.message": error_message},
+                    lambda: {"task.lifecycle": "failed", "error.message": error_message},
                     exception=exc_val,
                 )
         finally:
@@ -350,7 +359,7 @@ class Task[T]:
 
         self._emit_completed_span(
             f"Task:{self._type}",
-            {
+            lambda: {
                 "task.lifecycle": "state_updated",
                 "task.state_preview": self._truncate_state_preview(state),
             },

@@ -167,4 +167,17 @@ class ParserEnumError(ParserError):
         super().__init__(message, value=value, expected_type=enum_type)
 
 
+class ParserExpectedObjectError(ParserError):
+    actual_type: type
+
+    def __init__(self, *, value: object, expected_type: type) -> None:
+        self.actual_type = type(value)
+        super().__init__(
+            f"expected-object; found {self.actual_type.__name__} where an object of "
+            f"type {expected_type.__name__} was expected",
+            value=value,
+            expected_type=expected_type,
+        )
+
+
 class ParserTypeError(ParserError): ...

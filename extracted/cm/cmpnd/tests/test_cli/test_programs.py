@@ -39,6 +39,43 @@ class TestProgramsList:
         args.func(mock_client, args)
         assert mock_client.get_text.call_args[1]["params"] == {"limit": "10", "offset": "5"}
 
+    def test_tags_send_each_tag_and_untagged_sends_the_filter(self, mock_client):
+        mock_client.get.return_value = {"programs": []}
+        args = _build_parser().parse_args(["programs", "list", "--tag", "billing", "--tag", "prod"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/programs", params={"limit": "50", "offset": "0", "tags": ["billing", "prod"]}
+        )
+        mock_client.get.reset_mock()
+        args = _build_parser().parse_args(["programs", "list", "--untagged"])
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/programs", params={"limit": "50", "offset": "0", "untagged": "true"}
+        )
+
+    def test_tags_go_on_the_wire_once_each(self):
+        sent: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json={"programs": []})
+
+        args = _build_parser().parse_args(["programs", "list", "--tag", "billing", "--tag", "prod"])
+        real = httpx.Client
+        with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+            args.func(ApiClient(api_key="k", endpoint="http://serve.test"), args)
+        assert sent[0].url.params.get_list("tags") == ["billing", "prod"]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["--tag", "billing", "--untagged"], ["--tag", "billing", "--trashed"], ["--untagged", "--trashed"]],
+    )
+    def test_tag_filters_refuse_what_they_cannot_combine_with(self, mock_client, argv):
+        args = _build_parser().parse_args(["programs", "list", *argv])
+        with pytest.raises(CliError):
+            args.func(mock_client, args)
+        mock_client.get.assert_not_called()
+
     def test_deprecated_paging_still_works_and_warns(self, mock_client, capsys):
         args = _build_parser().parse_args(["programs", "list", "--page", "2", "--per-page", "5"])
         mock_client.get_text.return_value = json.dumps({"programs": []})
@@ -248,6 +285,20 @@ class TestProgramsReadsByNameOrID:
         )
         assert serve.run("show", "triage") == {"program_id": PROGRAM_ID}
         assert serve.paths == ["GET /api/v1/programs/by-name/triage", f"GET /api/v1/programs/{PROGRAM_ID}"]
+
+    def test_show_asks_for_the_sections_include_names(self):
+        serve = _Serve({f"GET /api/v1/programs/{PROGRAM_ID}": _ok({"program_id": PROGRAM_ID})})
+        serve.run("show", PROGRAM_ID, "--include", "activity", "--include", "default_version")
+        assert dict(serve.sent[0].url.params) == {"include": "activity,default_version"}
+
+    def test_show_without_include_asks_for_the_default_sections(self):
+        serve = _Serve({f"GET /api/v1/programs/{PROGRAM_ID}": _ok({"program_id": PROGRAM_ID})})
+        serve.run("show", PROGRAM_ID)
+        assert dict(serve.sent[0].url.params) == {}
+
+    def test_show_refuses_a_section_the_route_does_not_answer(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["programs", "show", PROGRAM_ID, "--include", "traces"])
 
     def test_show_takes_an_id_without_a_lookup(self):
         serve = _Serve({f"GET /api/v1/programs/{PROGRAM_ID}": _ok({"program_id": PROGRAM_ID})})

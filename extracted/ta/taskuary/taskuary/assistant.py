@@ -255,21 +255,23 @@ def followups(store, hours: int, want=('followup', 'promise')) -> list:
         # when the thread moved - a vendor who never answered was raised on day 2 as the second line of a 6:56 post, and
         # not again for eleven days (2026-10-06). Each step it crosses is new; a dismissed or done one stays down (fresh).
         step = f"|{sum(1 for d in CHASE_STEPS if days >= d)}"
+        # ...WHATEVER THE TASK'S STATUS (the owner, 2026-11-24): the thread is what waits, and a closed task is named as closed, not skipped -
+        # for a promise as for an ask: one kept on a task that then closed read "nothing you have sent since delivers it" alone, and
+        # the work that task had done was raised as still owed
+        tid = r.get('TaskId') or inbound.get('TaskId')
+        on = f" On {task_ref(tid)}, {(store.get_task(tid) or {}).get('Status') or 'gone'}." if tid else ''
         if kind == 'promise':
             what, due = r.get('PromiseWhat') or _short(body, 70), r.get('PromiseDue')
             late = f" - it was due {due}" if due and due < datetime.now().strftime('%Y-%m-%d') else f" - due {due}" if due else ''
             out.append({'key': f"promise:{cid}", 'kind': 'promise', 'sig': _ts(r['SentAt']) + step,
                         'facts': f"You told {who} on {_ts(r['SentAt'])[:10]}" + (f" re \"{_short(r.get('Subject'), 70)}\"" if subj else '') + f": \"{_short(body, 160)}\" - "
-                                 f"the promise: {what}{late}; made {ago_m(days * 1440, long=True)}, and nothing you have sent since delivers it.",
+                                 f"the promise: {what}{late}; made {ago_m(days * 1440, long=True)}, and nothing you have sent since delivers it." + on,
                         'text': f"You told {who} you would {what}{late} - {ago_m(days * 1440, long=True)}" + (f" on \"{subj}\"" if subj else '') + ". Done?",
                         'action': {'type': 'message', 'mid': inbound['MessageId'], 'tid': inbound.get('TaskId')},
                         'who': who, 'what': what, 'due': due})
         else:
             from . import outcomes
             late_day = outcomes.late_after(store, (inbound.get('FromEmail') or '').lower(), int(store.get_setting('slipped_default_days', 5) or 5))
-            # ...WHATEVER THE TASK'S STATUS (the owner, 2026-11-24): the thread is what waits, and a closed task is named as closed, not skipped
-            tid = r.get('TaskId') or inbound.get('TaskId')
-            on = f" On {task_ref(tid)}, {(store.get_task(tid) or {}).get('Status') or 'gone'}." if tid else ''
             out.append({'key': f"followup:{cid}", 'kind': 'followup', 'sig': _ts(r['SentAt']) + (':away' if gone else '') + step,
                         'facts': (f"You wrote {who} on {_ts(r['SentAt'])[:10]} re \"{_short(r.get('Subject'), 70)}\": \"{_short(body, 160)}\" "
                                   f"- nothing has come back in {plural(days, 'day')}; late for them after {late_day} days." + on + (f" BUT {who} is {gone}." if gone else '')),
@@ -435,7 +437,7 @@ def _agent_row(store, tid) -> bool:
     """Is an agent's own row on the rail the line for this task - a live session (working or waiting on the owner), or a run
     that finished, failed or stopped? Its row already says so: "agent stopped", "finished" (the owner, 2026-10-20)."""
     from . import workerstate
-    if workerstate.on_task(tid): return True          # is an agent on it now: the one answer (workerstate.on_task)
+    if workerstate.on_task(tid, store): return True          # is an agent on it now: the one answer (workerstate.on_task)
     try:
         if workerstate.status(store, int(tid)).get('state') in AGENT_ENDED: return True
     except Exception: pass
@@ -565,11 +567,7 @@ def candidates(store, c: dict) -> list:
                      ('cold', lambda: cold(store, c['cold_d']) if 'cold' in c['producers'] else [])):
         try: out += fn()
         except Exception as e: logger.warning(f'assistant: {name} candidates failed - {e}')
-    # ...minus what a task already covered (asks.py): an hour after a task emailed Paula, "follow up with Paula" is not news
-    from . import asks
-    try: return asks.not_just_said(store, out, c.get('followup_h') or 24)
-    except Exception as e:
-        logger.warning(f'assistant: could not check candidates against recent tasks - {e}'); return out
+    return out                         # ...what a task already told him is the model's to weigh (asks.told_lines), never dropped here
 
 
 # ── the report proposes (the assistant-runs-the-app design, 2026-09-18) ──────────────────────────
@@ -1573,7 +1571,7 @@ def day_stats(store) -> list:
     return [{'n': len(came), 'label': 'arrived today'},
             {'n': sum(1 for c in cats if c in ('info', 'automated', 'promo', 'feed', 'report')), 'label': 'wanted nothing'},
             {'n': len(tasks), 'label': 'open'},
-            {'n': lanes.census(funnel.pile(store, quiet=True).get('items') or [])['on_you'], 'label': lanes.word('yours'), 'hot': True}]     # ...the rail's own count
+            {'n': lanes.census(funnel.pile(store, quiet=True, wait=False).get('items') or [])['on_you'], 'label': lanes.word('yours'), 'hot': True}]     # ...the rail's own count
 
 
 def _idea_message(store, i: dict, a: dict, report_title=None) -> tuple:

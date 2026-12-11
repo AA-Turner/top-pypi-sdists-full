@@ -8,7 +8,9 @@ from ..utils.serialization import json_safe, serialize_item_data
 from .job_meta import collect_crawl_settings, collect_spider_args
 
 
-def spider_row(*, row_id: int, name: str, class_path: str, created_at, updated_at) -> dict[str, Any]:
+def spider_row(
+    *, row_id: int, name: str, class_path: str, created_at, updated_at
+) -> dict[str, Any]:
     return {
         "id": row_id,
         "name": name,
@@ -28,8 +30,6 @@ def job_row(
     finished_at=None,
     finish_reason=None,
     requests_count=0,
-    success_requests=0,
-    failed_requests=0,
     items_count=0,
     logs_count=0,
     errors_count=0,
@@ -45,8 +45,6 @@ def job_row(
         "finished_at": finished_at,
         "finish_reason": finish_reason,
         "requests_count": requests_count,
-        "success_requests": success_requests,
-        "failed_requests": failed_requests,
         "items_count": items_count,
         "logs_count": logs_count,
         "errors_count": errors_count,
@@ -68,7 +66,9 @@ def job_meta_row(
         "id": row_id,
         "job_id": job_id,
         "spider_args": json_safe(spider_args) if spider_args is not None else None,
-        "crawl_settings": json_safe(crawl_settings) if crawl_settings is not None else None,
+        "crawl_settings": json_safe(crawl_settings)
+        if crawl_settings is not None
+        else None,
         "stats": json_safe(stats) if stats is not None else None,
         "updated_at": updated_at,
     }
@@ -146,7 +146,9 @@ def log_row_from(row_id: int, job_id: int, entry: dict, iso) -> dict[str, Any]:
     )
 
 
-def log_row(*, row_id: int, job_id: int, time, level, logger, message, exception) -> dict[str, Any]:
+def log_row(
+    *, row_id: int, job_id: int, time, level, logger, message, exception
+) -> dict[str, Any]:
     return {
         "id": row_id,
         "job_id": job_id,
@@ -162,4 +164,3 @@ def collect_job_meta_from_spider(spider) -> tuple[dict, dict | None]:
     args = collect_spider_args(spider)
     crawl = collect_crawl_settings(spider)
     return json_safe(args), json_safe(crawl) if crawl else None
-

@@ -11,7 +11,9 @@ import torch
 from albucore import flip_volume, rot90_volume, transpose_volume
 from numpy.typing import NDArray
 
+from albumentations.augmentations.utils import fit_fill, round_fill
 from albumentations.core.type_definitions import MONO_CHANNEL_DIMENSIONS
+from albumentations.core.utils import call_with_channel_axis
 
 from ._functional_grid import GridElasticGeometry, compose_perspective_output_scale, prepare_grid_elastic_geometry
 from ._functional_shared import (
@@ -182,9 +184,10 @@ def perspective_images(
         when keep_size is True, or (N, max_height, max_width, C) when False.
 
     """
-    height, width = images.shape[1], images.shape[2]
+    height, width = images.shape[1:3]
     n = images.shape[0]
-    num_channels = 1 if images.ndim == 3 else images.shape[3]
+    num_channels = images.shape[-1] if images.ndim == 4 else 1
+    border_val = fit_fill(border_val, num_channels)
 
     if keep_size:
         adjusted_matrix = compose_perspective_output_scale(matrix, (max_height, max_width), (height, width))
@@ -197,7 +200,7 @@ def perspective_images(
         # Small images: stack N frames → (H,W,N), one warp call (albucore C++ chunks avoid N crossings).
         # Large images: per-frame warp (transpose copy cost > per-call savings).
         _stack_px = 256 * 256
-        flat = images if images.ndim == 3 else images[:, :, :, 0]  # (N,H,W)
+        flat = images if images.ndim == 3 else images[..., 0]  # (N,H,W)
         if height * width <= _stack_px:
             stacked = np.ascontiguousarray(flat.transpose(1, 2, 0))  # (H,W,N)
             border_scalar = border_val[0] if isinstance(border_val, (tuple, np.ndarray)) else border_val
@@ -223,10 +226,10 @@ def perspective_images(
                     border_value=border_val,
                     dst=framed[i],
                 )
-            return framed if images.ndim == 4 else framed[:, :, :, 0]
-        return out[:, :, :, np.newaxis] if images.ndim == 4 else out
+            return framed if images.ndim == 4 else framed[..., 0]
+        return out[..., np.newaxis] if images.ndim == 4 else out
 
-    result = np.empty((n, dsize[1], dsize[0], *images.shape[3:]), dtype=images.dtype)
+    result = np.empty((n, dsize[1], dsize[0], num_channels), dtype=images.dtype)
     for i in range(n):
         warp_perspective(
             images[i],
@@ -285,7 +288,7 @@ def perspective_keypoints(
         np.ndarray: Transformed keypoints array with same shape as input
 
     """
-    keypoints = keypoints.copy().astype(np.float32)
+    keypoints = keypoints.astype(np.float32, order="C")
 
     height, width = image_shape[:2]
 
@@ -337,6 +340,10 @@ def perspective_keypoints(
     return transformed_keypoints
 
 
+_IDENTITY_3X3 = np.eye(3)
+_IDENTITY_TOLERANCE = 1e-8 + 1e-5 * _IDENTITY_3X3  # np.allclose defaults
+
+
 def is_identity_matrix(matrix: np.ndarray) -> bool:
     """Check if the given matrix is an identity matrix (3x3). For skipping no-op
     affine. Returns True if np.allclose(matrix, eye(3)).
@@ -348,7 +355,7 @@ def is_identity_matrix(matrix: np.ndarray) -> bool:
         bool: True if the matrix is an identity matrix, False otherwise.
 
     """
-    return np.allclose(matrix, np.eye(3, dtype=matrix.dtype))
+    return bool((np.abs(matrix - _IDENTITY_3X3) <= _IDENTITY_TOLERANCE).all())
 
 
 @handle_empty_array("points")
@@ -361,13 +368,16 @@ def apply_affine_to_points(points: np.ndarray, matrix: np.ndarray) -> np.ndarray
 
     Args:
         points (np.ndarray): Array of points with shape (N, 2).
-        matrix (np.ndarray): 3x3 affine transformation matrix.
+        matrix (np.ndarray): 2x3 affine or 3x3 transformation matrix.
 
     Returns:
         np.ndarray: Transformed points with shape (N, 2).
 
     """
     homogeneous_points = np.column_stack([points, np.ones(points.shape[0])])
+    if len(matrix) == 2 or (matrix[2, 0] == 0 and matrix[2, 1] == 0 and matrix[2, 2] == 1):
+        # Affine: the homogeneous coordinate is 1, so there is nothing to divide by.
+        return np.dot(homogeneous_points, matrix[:2].T)
     transformed_points = np.dot(homogeneous_points, matrix.T)
 
     # Handle potential division by zero
@@ -688,9 +698,12 @@ def pad_with_params(
         value (tuple[float, ...] | float | None): Value(s) to fill the border pixels.
 
     Returns:
-        np.ndarray: Padded image.
+        np.ndarray: Padded image. With no padding, a contiguous input is returned as is.
 
     """
+    if not (h_pad_top or h_pad_bottom or w_pad_left or w_pad_right):
+        return np.ascontiguousarray(img)
+
     # For 0-channel images, return empty array of correct padded size
     if img.size == 0:
         height, width = img.shape[:2]
@@ -699,20 +712,11 @@ def pad_with_params(
             dtype=img.dtype,
         )
 
-    num_channels = img.shape[-1] if img.ndim >= 3 else 1
-    if value is not None and border_mode == cv2.BORDER_CONSTANT:
-        if isinstance(value, (int, float)):
-            value = (float(value),) * min(num_channels, 4)
-        elif isinstance(value, (tuple, list)) and len(value) < num_channels:
-            # Extend to match channels; use scalar for >4ch to avoid albucore chunked path
-            val_list = list(value)
-            if num_channels <= 4:
-                last = val_list[-1] if val_list else 0.0
-                value = tuple(val_list) + (last,) * (num_channels - len(val_list))
-            else:
-                value = (val_list[0],) * 4
+    if border_mode == cv2.BORDER_CONSTANT:
+        value = fit_fill(value, img.shape[-1] if img.ndim >= 3 else 1)
 
-    return albucore_copy_make_border(
+    return call_with_channel_axis(
+        albucore_copy_make_border,
         img,
         top=h_pad_top,
         bottom=h_pad_bottom,
@@ -767,6 +771,15 @@ def pad_images_with_params(
     mode = cv2np_border_modes[border_mode]
 
     pad_width = ((0, 0), (h_pad_top, h_pad_bottom), (w_pad_left, w_pad_right), (0, 0))
+    if mode == "constant" and isinstance(value, (tuple, list)):
+        count, height, width, channels = images.shape
+        padded = np.empty(
+            (count, height + h_pad_top + h_pad_bottom, width + w_pad_left + w_pad_right, channels),
+            dtype=images.dtype,
+        )
+        padded[...] = round_fill(np.asarray(fit_fill(value, channels)), images.dtype)
+        padded[:, h_pad_top : h_pad_top + height, w_pad_left : w_pad_left + width] = images
+        return padded[..., 0] if no_channel_dim else padded
     if mode == "constant":
         constant_values = np.array(((0, 0), (value, value), (value, value), (0, 0)), dtype=object)
         kwargs = {"constant_values": constant_values}
@@ -1010,7 +1023,7 @@ def compute_affine_warp_output_shape(
     out_width = maxc - minc + 1
 
     output_shape_tuple: tuple[int, ...] = (
-        (index(out_height), index(out_width), input_shape[2])
+        (index(out_height), index(out_width), input_shape[-1])
         if len(input_shape) == NUM_MULTI_CHANNEL_DIMENSIONS
         else (index(out_height), index(out_width))
     )
@@ -1056,7 +1069,7 @@ def hflip_images(volume: np.ndarray) -> np.ndarray:
     """Perform horizontal flip on a single volume (D, H, W) or (D, H, W, C). Flips
     along width axis. For Transforms3D HorizontalFlip.
 
-    Flips the volume along the width axis (axis=2). Handles inputs with
+    Flips the volume along the width axis. Handles inputs with
     shapes (D, H, W) or (D, H, W, C).
 
     Args:
@@ -1066,7 +1079,7 @@ def hflip_images(volume: np.ndarray) -> np.ndarray:
         np.ndarray: Horizontally flipped volume.
 
     """
-    return np.flip(volume, axis=2)
+    return volume[:, :, ::-1]
 
 
 # Tensor spatial primitives are aliases rather than wrappers so transform dispatch does not add a Python frame.
@@ -1109,7 +1122,7 @@ def erode(
         NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]: The eroded image.
 
     """
-    return albucore.erode(img, kernel)
+    return call_with_channel_axis(albucore.erode, img, kernel)
 
 
 def dilate(
@@ -1128,7 +1141,7 @@ def dilate(
         NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]: The dilated image.
 
     """
-    return albucore.dilate(img, kernel)
+    return call_with_channel_axis(albucore.dilate, img, kernel)
 
 
 def morphology(

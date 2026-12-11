@@ -40,6 +40,7 @@ keys:
   quality.typescript.osv_scanner: src/hyperi_ci/languages/quality_common.py
   quality.rust.fmt: src/hyperi_ci/languages/quality_common.py
   quality.rust.clippy: src/hyperi_ci/languages/quality_common.py
+  quality.rust.clippy_examples: src/hyperi_ci/languages/quality_common.py
   quality.rust.semver_checks: src/hyperi_ci/languages/quality_common.py
   quality.rust.audit: src/hyperi_ci/languages/quality_common.py
   quality.rust.osv_scanner: src/hyperi_ci/languages/quality_common.py
@@ -80,6 +81,8 @@ keys:
   quality.kubeconform: src/hyperi_ci/quality/kubeconform.py
   quality.checkov: src/hyperi_ci/quality/checkov.py
   quality.hadolint: src/hyperi_ci/quality/hadolint.py
+  quality.actionlint: src/hyperi_ci/quality/actionlint.py
+  quality.runner_rules: src/hyperi_ci/quality/runner_rules.py
   quality.droast: src/hyperi_ci/quality/droast.py
   quality.kube_linter: src/hyperi_ci/quality/kube_linter.py
   quality.compose_config: src/hyperi_ci/quality/compose_config.py

@@ -11,5 +11,6 @@ def convert(
     *,
     out: np.ndarray | None = None,
     out_dtype: DTypeLike | None = None,
+    normalized: bool = False,
     **options: Any,
 ) -> np.ndarray: ...

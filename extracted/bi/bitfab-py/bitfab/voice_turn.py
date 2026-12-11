@@ -29,13 +29,17 @@ def turn_trace_name(conversation: str, conversation_id: str, index: int) -> str:
     return f"{conversation} {conversation_id}, turn {index}"
 
 
+def serialized_bytes(value: Any) -> int:
+    return byte_length(json.dumps(value, default=str))
+
+
 def most_recent_within_budget(
     items: list[T], budget: int = HISTORY_BUDGET_BYTES
 ) -> tuple[list[T], int]:
     kept: list[T] = []
     used = 0
     for item in reversed(items):
-        size = byte_length(json.dumps(item, default=str))
+        size = serialized_bytes(item)
         if used + size > budget:
             break
         kept.append(item)

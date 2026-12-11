@@ -12,13 +12,31 @@ from collections.abc import Callable, Sequence
 from functools import wraps
 from typing import Any, Generic, Literal, TypeVar, cast
 
+import cv2
 import numpy as np
 import torch
+from albucore import get_opencv_max_channels
 
-from albumentations.core.label_manager import LabelManager
+from albumentations.core.label_manager import LabelManager, LabelReplayState
 
 from .serialization import Serializable
 from .type_definitions import NUM_VOLUME_DIMENSIONS
+
+
+def call_with_channel_axis(
+    function: Callable[..., np.ndarray], img: np.ndarray, *args: Any, **kwargs: Any
+) -> np.ndarray:
+    """Call a function that needs a channel axis, such as an Albucore operation. `(H, W)` input stays `(H, W)`."""
+    if img.ndim == 2:
+        return function(img[..., np.newaxis], *args, **kwargs)[..., 0]
+    return function(img, *args, **kwargs)
+
+
+def split_channels(img: np.ndarray) -> Sequence[np.ndarray]:
+    """Return writable 2D copies of the channels, like `cv2.split`, also above OpenCV's channel limit."""
+    if img.ndim > 2 and img.shape[-1] > get_opencv_max_channels():
+        return [img[..., channel].copy() for channel in range(img.shape[-1])]
+    return cv2.split(img)
 
 
 def get_shape(data: dict[str, Any]) -> tuple[int, int]:
@@ -71,10 +89,10 @@ def get_image_data(data: dict[str, Any]) -> dict[str, Any]:
         shape = array.shape
         if isinstance(array, torch.Tensor):
             if target == "image":
-                height, width = shape[1], shape[2]
+                height, width = shape[-2:]
                 num_channels = int(shape[0])
             elif target == "images":
-                height, width = shape[2], shape[3]
+                height, width = shape[-2:]
                 num_channels = int(shape[1])
             elif target == "volume":
                 _, height, width = get_volume_shape(array)
@@ -86,7 +104,7 @@ def get_image_data(data: dict[str, Any]) -> dict[str, Any]:
             height, width = shape[0], shape[1]
             num_channels = shape[-1]
         elif target == "images":
-            height, width = shape[1], shape[2]
+            height, width = shape[1:3]
             num_channels = shape[-1]
         elif target == "volume":
             _, height, width = get_volume_shape(array)
@@ -135,7 +153,7 @@ def _get_shape_from_image(img: np.ndarray | torch.Tensor) -> tuple[int, int]:
     helper for get_shape when data has 'image' key.
     """
     if isinstance(img, torch.Tensor):
-        return img.shape[1], img.shape[2]
+        return img.shape[-2], img.shape[-1]
     # Regular numpy array in HWC format
     return img.shape[0], img.shape[1]
 
@@ -144,7 +162,8 @@ def _get_shape_from_images(imgs: np.ndarray | torch.Tensor) -> tuple[int, int]:
     """Extract height and width from a NumPy NHWC batch or CPU Tensor NCHW sequence."""
     if isinstance(imgs, torch.Tensor):
         return imgs.shape[-2], imgs.shape[-1]
-    return imgs.shape[1], imgs.shape[2]
+    height, width = imgs.shape[1:3]
+    return height, width
 
 
 def _get_shape_from_volume(vol: np.ndarray | torch.Tensor) -> tuple[int, int]:
@@ -224,6 +243,22 @@ class Params(Serializable, ABC):
 ParamsT = TypeVar("ParamsT", bound=Params)
 
 
+def coordinate_dtype(dtype: np.dtype) -> type[np.float32 | np.float64]:
+    """Return the dtype of processed coordinates: float64 for float64 input, float32 for every other input."""
+    return np.float64 if dtype.kind == "f" and dtype.itemsize == 8 else np.float32
+
+
+def _keep_positive_extents(result: np.ndarray, exact: np.ndarray) -> None:
+    """Round a box edge outwards where the dtype conversion left a box of positive size with none."""
+    collapsed = (result[:, 2:4] <= result[:, :2]) & (exact[:, 2:4] > exact[:, :2])
+    if not collapsed.any():
+        return
+    for edges, direction in ((slice(0, 2), -np.inf), (slice(2, 4), np.inf)):
+        values = result[:, edges]
+        inward = values > exact[:, edges] if direction < 0 else values < exact[:, edges]
+        np.nextafter(values, result.dtype.type(direction), out=values, where=collapsed & inward)
+
+
 class DataProcessor(ABC, Generic[ParamsT]):
     """Abstract base for data processors: convert, validate, filter. Subclasses: BboxProcessor,
     KeypointsProcessor. Uses Params.
@@ -242,6 +277,7 @@ class DataProcessor(ABC, Generic[ParamsT]):
         self.data_fields = [self.default_data_name]
         self.label_manager = LabelManager()
         self.label_data: dict[str, dict[str, Any]] | None = None
+        self.coordinate_dtypes: dict[str, type[np.float32 | np.float64]] = {}
         # Cached so get_shape lookups can resolve aliased image/mask/volume keys
         # (e.g. {'custom_image_key': 'image'}). Updated by add_targets.
         self._additional_targets: dict[str, str] = {}
@@ -273,6 +309,10 @@ class DataProcessor(ABC, Generic[ParamsT]):
         for k, v in additional_targets.items():
             if v == self.default_data_name and k not in self.data_fields:
                 self.data_fields.append(k)
+
+    def _present_data_fields(self, data: dict[str, Any]) -> list[str]:
+        """Return the targets in `data`: the canonical one first, then aliases in the order they were added."""
+        return [name for name in self.data_fields if name in data]
 
     def ensure_data_valid(self, data: dict[str, Any]) -> None:
         """Check that labels configured for this processor were supplied."""
@@ -328,8 +368,9 @@ class DataProcessor(ABC, Generic[ParamsT]):
         *,
         filter_already_applied: bool,
     ) -> dict[str, Any]:
-        for data_name in set(self.data_fields) & set(data.keys()):
+        for data_name in self._present_data_fields(data):
             data[data_name] = self._process_single_field(
+                data_name,
                 data[data_name],
                 shape,
                 filter_already_applied=filter_already_applied,
@@ -338,6 +379,7 @@ class DataProcessor(ABC, Generic[ParamsT]):
 
     def _process_single_field(
         self,
+        data_name: str,
         field_data: Any,
         shape: tuple[int, int] | tuple[int, int, int],
         *,
@@ -346,10 +388,19 @@ class DataProcessor(ABC, Generic[ParamsT]):
         if not filter_already_applied:
             field_data = self.filter(field_data, shape)
 
-        if self.default_data_name == "keypoints" and len(field_data) == 0:
-            field_data = self._create_empty_keypoints_array()
+        dtype = self.coordinate_dtypes.get(data_name, field_data.dtype)
+        if self.default_data_name != "keypoints":
+            # Cast after the check: rounding could collapse a thin box and make the check raise.
+            converted = self.check_and_convert(field_data, shape, direction="from")
+            result = converted.astype(dtype, copy=False)
+            if self.params.coord_format in {"albumentations", "pascal_voc"}:  # formats that store both edges
+                _keep_positive_extents(result, converted)
+            return result
 
-        return self.check_and_convert(field_data, shape, direction="from")
+        if len(field_data) == 0:
+            field_data = self._create_empty_keypoints_array()
+        # Cast before the conversion, so that it reduces an angle that rounds up to a full turn.
+        return self.check_and_convert(field_data.astype(dtype, copy=False), shape, direction="from")
 
     def _create_empty_keypoints_array(self) -> np.ndarray:
         return np.array([], dtype=np.float32).reshape(0, len(self.params.coord_format))
@@ -364,11 +415,13 @@ class DataProcessor(ABC, Generic[ParamsT]):
         """
         shape = get_shape(data)
 
-        active_fields = data.keys() & self.data_fields
+        active_fields = self._present_data_fields(data)
         for data_name in active_fields:
             coordinates = self.prepare_coordinates(data_name, data[data_name])
             self._validate_finite_coordinates(data_name, coordinates)
-            data[data_name] = coordinates
+            # Mixing transforms preprocess donor rows later: the first (primary) input sets the dtype.
+            dtype = self.coordinate_dtypes.setdefault(data_name, coordinate_dtype(coordinates.dtype))
+            data[data_name] = coordinates.astype(dtype, copy=False)
 
         data = self.add_label_fields_to_data(data)
         for data_name in active_fields:
@@ -522,13 +575,30 @@ class DataProcessor(ABC, Generic[ParamsT]):
             return data
 
         processed = False
-        for data_name in data.keys() & self.data_fields:
+        for data_name in self._present_data_fields(data):
             data[data_name] = self._process_label_fields(data, data_name)
             processed |= len(data[data_name]) > 0
         if processed and self.label_data is None:
             for label_field in self.params.label_fields:
                 del data[label_field]
         return data
+
+    def restore_replay_labels(self, data: dict[str, Any], recorded: LabelReplayState) -> None:
+        """Move this call's encoded labels to the encoding of a replay record. Call after preprocess.
+
+        Args:
+            data (dict[str, Any]): Preprocessed data, whose label columns are rewritten in place.
+            recorded (LabelReplayState): Recorded encoding per target and label field.
+
+        """
+        label_fields = self.params.label_fields or []
+        for data_name, fields in recorded.items():
+            rows = data.get(data_name)
+            for label_field, saved in fields.items():
+                column = None
+                if rows is not None and len(rows):
+                    column = rows[:, rows.shape[1] - len(label_fields) + label_fields.index(label_field)]
+                self.label_manager.restore_replay_field(data_name, label_field, saved, column)
 
     def _process_label_fields(self, data: dict[str, Any], data_name: str) -> np.ndarray:
         data_array = data[data_name]
@@ -544,12 +614,14 @@ class DataProcessor(ABC, Generic[ParamsT]):
                 self.validate_label_field_length(num_rows, len(labels[label_field]), data_name, label_field)
             if num_rows:
                 encoded_columns.append(self.label_manager.process_field(data_name, label_field, labels[label_field]))
+            else:
+                self.label_manager.record_empty_field(data_name, label_field, labels[label_field])
 
         if not num_rows:
             return data_array
         result = np.empty(
             (data_array.shape[0], data_array.shape[1] + len(encoded_columns)),
-            dtype=np.result_type(data_array, *encoded_columns),
+            dtype=np.result_type(data_array.dtype, np.float32),
         )
         result[:, : data_array.shape[1]] = data_array
         for index, encoded_column in enumerate(encoded_columns, start=data_array.shape[1]):
@@ -573,6 +645,8 @@ class DataProcessor(ABC, Generic[ParamsT]):
     def remove_label_fields_from_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """Split encoded label columns off data arrays and restore as separate dict keys.
         Inverse of add_label_fields_to_data. Call during postprocess. Mutates data.
+        Targets share one set of label fields, which describes the canonical target, or the first alias without it.
+        With frame binding each target has its own labels.
 
         Args:
             data (dict[str, Any]): Input data dictionary with combined label fields.
@@ -584,10 +658,13 @@ class DataProcessor(ABC, Generic[ParamsT]):
         if not self.params.label_fields:
             return data
 
-        for data_name in set(self.data_fields) & set(data.keys()):
-            labels = data if self.label_data is None else self.label_data[data_name]
+        shared_labels: dict[str, Any] | None = data
+        for data_name in self._present_data_fields(data):
+            labels = shared_labels if self.label_data is None else self.label_data[data_name]
+            shared_labels = None
             if not data[data_name].size:
-                self._handle_empty_data_array(labels)
+                if labels is not None:
+                    self._handle_empty_data_array(data_name, labels)
                 if self.default_data_name == "bboxes" and data_name in self.label_manager.metadata:
                     data[data_name] = data[data_name][:, : -len(self.params.label_fields)]
                 continue
@@ -595,12 +672,12 @@ class DataProcessor(ABC, Generic[ParamsT]):
 
         return data
 
-    def _handle_empty_data_array(self, data: dict[str, Any]) -> None:
+    def _handle_empty_data_array(self, data_name: str, data: dict[str, Any]) -> None:
         if self.params.label_fields is not None:
             for label_field in self.params.label_fields:
-                data[label_field] = self.label_manager.handle_empty_data()
+                data[label_field] = self.label_manager.handle_empty_data(data_name, label_field)
 
-    def _remove_label_fields(self, data: dict[str, Any], data_name: str, labels: dict[str, Any]) -> None:
+    def _remove_label_fields(self, data: dict[str, Any], data_name: str, labels: dict[str, Any] | None) -> None:
         if self.params.label_fields is None:
             return
 
@@ -608,8 +685,9 @@ class DataProcessor(ABC, Generic[ParamsT]):
         num_label_fields = len(self.params.label_fields)
         non_label_columns = data_array.shape[1] - num_label_fields
 
-        for idx, label_field in enumerate(self.params.label_fields):
-            encoded_labels = data_array[:, non_label_columns + idx]
-            labels[label_field] = self.label_manager.restore_field(data_name, label_field, encoded_labels)
+        if labels is not None:
+            for idx, label_field in enumerate(self.params.label_fields):
+                encoded_labels = data_array[:, non_label_columns + idx]
+                labels[label_field] = self.label_manager.restore_field(data_name, label_field, encoded_labels)
 
         data[data_name] = data_array[:, :non_label_columns]

@@ -109,8 +109,10 @@ def picture_names(slug: str) -> dict[str, str]:
     return {"light": f"{slug}.png", "dark": f"{slug}.dark.png"}
 
 
-def render_figure(browser: Any, folder: Path, design_system: DesignSystem, out_dir: Path | None = None, write_pictures: bool = True) -> FigureResult:
-    """Check ``folder``'s figure and, when ``write_pictures``, write ``<slug>.png``, ``<slug>.dark.png`` and ``<slug>.figure.json`` to ``out_dir``."""
+def render_figure(browser: Any, folder: Path, design_system: DesignSystem, out_dir: Path | None = None, write_pictures: bool = True,
+                  receipt: str | None = None) -> FigureResult:
+    """Check ``folder``'s figure and, when ``write_pictures``, write ``<slug>.png``, ``<slug>.dark.png`` and ``<slug>.figure.json`` to ``out_dir``. ``receipt`` is the
+    guidance receipt of the rules and design system the checks applied (PPY-66fe84); the figure record keeps it, so a save of these pictures shows they were checked."""
     figure_source, metadata = load_figure(folder)
     slug = str(metadata.get("slug") or folder.name)
     result = FigureResult(slug)
@@ -124,7 +126,7 @@ def render_figure(browser: Any, folder: Path, design_system: DesignSystem, out_d
         result.warnings.append(
             f"embedded text: the picture holds {len(labels)} piece{'s' if len(labels) != 1 else ''} of text, which a reader of a translation sees in this language "
             "(the alt text and caption are translated, the picture is not). Prefer numbers, symbols and icons, or move the words into the caption or the body; "
-            "keep what must stay short, as separate <text> lines. Localizing it later is optional: `papyrus figures localize`.")
+            "keep what must stay short, as separate <text> lines. Localizing it later is optional: `papyrus figures variants create`.")
     out_dir = out_dir or folder
     view_box = [float(value) for value in re.search(r'viewBox="([^"]+)"', figure_source).group(1).split()]
     canvas_width, canvas_height = int(view_box[2]), view_box[3]
@@ -148,6 +150,7 @@ def render_figure(browser: Any, folder: Path, design_system: DesignSystem, out_d
         if result.ok:
             sidecar = out_dir / f"{slug}{SIDECAR_SUFFIX}"
             sidecar.write_text(json.dumps({**metadata, "themes": list(THEME_IDS), "design_system": design_system.name,
-                                                                "embeddedText": bool(labels), "textLabels": len(labels)}, indent=2) + "\n", encoding="utf-8")
+                                                                "embeddedText": bool(labels), "textLabels": len(labels), **({"guidance": receipt} if receipt else {})}, indent=2) + "\n",
+                               encoding="utf-8")
             result.files.append(str(sidecar))
     return result

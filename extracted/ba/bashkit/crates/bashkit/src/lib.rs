@@ -19,7 +19,7 @@
 //! - **Python (CPython)** - Real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 //! - **Experimental: SQLite** - Embedded SQLite-compatible engine via [Turso](https://github.com/tursodatabase/turso) (`sqlite` feature)
 //!
-//! # Built-in Commands (182)
+//! # Built-in Commands (230)
 //!
 //! | Category | Commands |
 //! |----------|----------|
@@ -39,9 +39,9 @@
 //! | Pipeline | `xargs`, `tee` |
 //! | System info | `whoami`, `hostname`, `uname`, `id`, `nproc`, `locale`, `env`, `printenv`, `history` |
 //! | Structured data | `json`, `csv`, `tomlq`, `semver` |
-//! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`])
+//! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`]) |
 //! | Arithmetic | `bc` |
-//! | Experimental | `python`, `python3` (requires `python` or `cpython` feature), `git` (requires `git` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature)
+//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `git` (`git`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `markkit` (`markkit`), `fetchkit` (`fetchkit`), `vi` (`terminal`) |
 //!
 //! # Shell Features
 //!
@@ -323,7 +323,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.23.0", features = ["git"] }
+//! bashkit = { version = "0.24.0", features = ["git"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -354,7 +354,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.23.0", features = ["python"] }
+//! bashkit = { version = "0.24.0", features = ["python"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -409,6 +409,7 @@
 //! - `python_guide` - Embedded Python (Monty) guide (requires `python` feature)
 //! - `cpython_guide` - Embedded CPython (WebAssembly) guide (requires `cpython` feature)
 //! - `logging_guide` - Structured logging with security (requires `logging` feature)
+//! - `mcpfs_guide` - MCP servers mounted as files, mcpfs-compatible (requires `mcpfs` feature)
 //!
 //! # Resources
 //!
@@ -430,6 +431,7 @@
 // instead of at the first TLS handshake.
 #[cfg(all(
     feature = "http_client",
+    not(target_family = "wasm"),
     not(any(feature = "ring", feature = "aws-lc-rs"))
 ))]
 compile_error!(
@@ -455,6 +457,8 @@ mod interpreter;
 mod limits;
 #[cfg(feature = "logging")]
 mod logging_impl;
+#[cfg(feature = "mcpfs")]
+pub mod mcpfs;
 mod network;
 /// Parser module - exposed for fuzzing and testing
 pub mod parser;
@@ -473,8 +477,12 @@ pub mod terminal;
 /// invariants enforced (TM-INF-013, TM-INF-016, TM-INF-022).
 #[doc(hidden)]
 pub mod testing;
+/// Per-VM memory metering for embedded Monty (`python3`) and ZapCode (`ts`).
+///
+/// Use [`MeteredAllocator`](struct@MeteredAllocator) as the global allocator, or call
+/// [`vm_meter::charge_current`]/[`vm_meter::refund_current`] from your own.
 #[cfg(any(feature = "python", feature = "typescript"))]
-mod vm_meter;
+pub mod vm_meter;
 #[cfg(feature = "typescript")]
 mod zapcode_guard;
 /// Clock and timer that match the interpreter's target.
@@ -533,7 +541,8 @@ pub enum ExperimentalPlanBenchmarkControl {
 }
 pub use fs::{
     DirEntry, DirListing, FileSystem, FileSystemExt, FileType, FsBackend, FsLimitExceeded,
-    FsLimits, FsUsage, InMemoryFs, LazyLoader, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
+    FsLimits, FsUsage, InMemoryFs, LazyDirEntry, LazyEntryKind, LazyFileContent, LazyFs,
+    LazyLoader, LazyProvider, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
     NamespaceFsBuilder, OverlayFs, PosixFs, ReadCharge, ReadOnlyFs, SearchCapabilities,
     SearchCapable, SearchMatch, SearchProvider, SearchQuery, SearchResults, VfsEntry, VfsEntryKind,
     VfsSnapshot, WalkOptions, normalize_path, verify_filesystem_requirements, vfs_join,
@@ -553,6 +562,7 @@ pub use limits::{
 #[cfg(feature = "http_client")]
 pub use network::HttpLimits;
 pub use network::NetworkAllowlist;
+pub use network::is_private_ip;
 pub use profile::{
     ExecutionProfile, ExecutionProfileBuilder, ExecutionProfileError, ExecutionProfileName,
     ProfileNetworkPolicy,
@@ -575,6 +585,9 @@ pub use trace::{
 
 #[cfg(feature = "http_client")]
 pub use network::HttpClient;
+
+#[cfg(feature = "mcpfs")]
+pub use mcpfs::{McpClient, McpError, McpLimits, McpMount, McpServer};
 
 #[cfg(feature = "http_client")]
 pub use network::{HttpTransport, HttpTransportError, HttpTransportRequest};
@@ -910,6 +923,9 @@ pub struct Bash {
     /// Real host directories mounted into the VFS, for host-path resolution.
     #[cfg(feature = "realfs")]
     host_mounts: HostMounts,
+    /// MCP mounts, so the `mcpfs` builtin maps a tool path to its mount.
+    #[cfg(feature = "mcpfs")]
+    mcp_registry: Arc<mcpfs::Registry>,
     /// Set by [`terminal::Terminal`]: time blocked on terminal input is
     /// excluded from the execution timeout.
     #[cfg(feature = "terminal")]
@@ -974,6 +990,14 @@ impl Bash {
     /// This method first validates that the script does not exceed the maximum
     /// input size, then parses the script with a timeout, AST depth limit, and fuel limit,
     /// then executes the resulting AST.
+    ///
+    /// Runtime failures (including resource limits and custom-builtin errors)
+    /// return a typed [`Error`] without the output accumulated in this call.
+    /// To retain preceding output on failure, use [`Self::execute`] with
+    /// host-owned stdout/stderr sinks, or [`ExecOptions::streaming`]. Keep the
+    /// collected bytes alongside the error; do not append a successful buffered
+    /// result to bytes already received by a streaming callback.
+    /// See the [streaming guide](crate::streaming_guide).
     pub async fn exec(&mut self, script: &str) -> Result<ExecResult> {
         self.exec_with_options(script, ExecOptions::new()).await
     }
@@ -1767,7 +1791,47 @@ impl Bash {
     /// # }
     /// ```
     pub fn unmount(&self, vfs_path: impl AsRef<std::path::Path>) -> Result<()> {
-        self.mountable.unmount(vfs_path)
+        self.mountable.unmount(vfs_path.as_ref())?;
+        #[cfg(feature = "mcpfs")]
+        self.mcp_registry.remove(&normalize_path(vfs_path.as_ref()));
+        Ok(())
+    }
+
+    /// Mount MCP servers at `vfs_path` on a running instance (feature
+    /// `mcpfs`). Same as [`BashBuilder::mcp_mount`]; nothing connects until a
+    /// script touches the mount. Remove with [`Self::unmount`].
+    ///
+    /// See [`mcpfs_guide`].
+    #[cfg(feature = "mcpfs")]
+    pub fn mount_mcp(&self, vfs_path: impl AsRef<std::path::Path>, mount: McpMount) -> Result<()> {
+        let path = normalize_path(vfs_path.as_ref());
+        let fs = mount.into_shared_fs(
+            #[cfg(feature = "http_client")]
+            self.interpreter.http_client_arc(),
+        );
+        self.mount(&path, Arc::clone(&fs) as Arc<dyn FileSystem>)?;
+        self.mcp_registry.add(path, fs);
+        Ok(())
+    }
+
+    /// Drop the cached catalog of the MCP mount at `vfs_path`; the next access
+    /// lists the servers again (feature `mcpfs`). Use after a server reports
+    /// `notifications/tools/list_changed` or similar.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no MCP mount is at `vfs_path`.
+    #[cfg(feature = "mcpfs")]
+    pub fn refresh_mcp(&self, vfs_path: impl AsRef<std::path::Path>) -> Result<()> {
+        let path = normalize_path(vfs_path.as_ref());
+        let fs = self.mcp_registry.get(&path).ok_or_else(|| {
+            Error::from(std::io::Error::other(format!(
+                "no MCP mount at {}",
+                path.display()
+            )))
+        })?;
+        fs.refresh();
+        Ok(())
     }
 
     /// Capture the current shell state (variables, env, cwd, options).
@@ -1925,7 +1989,18 @@ impl Bash {
                 self.max_input_bytes,
             )));
         }
-        analysis::analyze_with_limits(script, self.max_ast_depth, self.max_parser_operations)
+        let mut analysis =
+            analysis::analyze_with_limits(script, self.max_ast_depth, self.max_parser_operations)?;
+        // THREAT[TM-ESC-032]: this instance's state (traps, functions,
+        // aliases and prompt variables from earlier calls) can run code the
+        // script text does not contain.
+        if self
+            .interpreter
+            .hides_session_code(&analysis.command_names(), &analysis.functions)
+        {
+            analysis.has_interpreter_reentry = true;
+        }
+        Ok(analysis)
     }
 
     /// Get the current session-level counters (cumulative across exec() calls).
@@ -2190,9 +2265,44 @@ pub struct BashBuilder {
     /// Credential injection policy
     #[cfg(feature = "http_client")]
     credential_policy: Option<credential::CredentialPolicy>,
+    /// MCP server mounts (feature `mcpfs`), applied after the HTTP client.
+    #[cfg(feature = "mcpfs")]
+    mcp_mounts: Vec<(PathBuf, McpMount)>,
+    #[cfg(feature = "mcpfs")]
+    hooks_before_mcp_call: Vec<hooks::Interceptor<hooks::McpCallEvent>>,
+    #[cfg(feature = "mcpfs")]
+    hooks_after_mcp_call: Vec<hooks::Interceptor<hooks::McpCallResult>>,
 }
 
 impl BashBuilder {
+    /// Mount MCP servers at `path` as an
+    /// [mcpfs](https://github.com/openai/mcpfs)-compatible read-only tree:
+    /// `tools/` (executable scripts), `resources/`, `skills/` and `search`.
+    /// There is no default path. Nothing connects until a script touches the
+    /// mount. Requires feature `mcpfs`.
+    ///
+    /// ```rust
+    /// # use bashkit::{Bash, McpMount, McpServer, mcpfs::testing::FixtureClient};
+    /// # use std::sync::Arc;
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> bashkit::Result<()> {
+    /// let client = Arc::new(FixtureClient::new(""));
+    /// let mut bash = Bash::builder()
+    ///     .mcp_mount("/mcp", McpMount::single(McpServer::client("demo", client)))
+    ///     .build();
+    /// let out = bash.exec("/mcp/tools/do_stuff --foo 7").await?;
+    /// assert_eq!(out.stdout, "{\"foo\":7}\n");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// See [`mcpfs_guide`].
+    #[cfg(feature = "mcpfs")]
+    pub fn mcp_mount(mut self, path: impl Into<PathBuf>, mount: McpMount) -> Self {
+        self.mcp_mounts.push((path.into(), mount));
+        self
+    }
+
     /// Apply a validated policy baseline across all supported families.
     ///
     /// Call this before fine-grained setters and runtime registration. Later
@@ -3125,6 +3235,32 @@ impl BashBuilder {
         self
     }
 
+    /// Register a `before_mcp_call` interceptor hook (feature `mcpfs`).
+    ///
+    /// Fires before every MCP tool call made through a mounted tool script,
+    /// with the mount, server, tool and arguments. Return
+    /// [`HookAction::Continue`](hooks::HookAction::Continue) (optionally with
+    /// rewritten arguments) to send it, or
+    /// [`HookAction::Cancel`](hooks::HookAction::Cancel) to refuse: the script
+    /// then prints `{"error":{"message":"cancelled by before_mcp_call hook:
+    /// REASON"}}` and exits 1. Use it to require approval for tools that
+    /// change remote state.
+    #[cfg(feature = "mcpfs")]
+    pub fn before_mcp_call(mut self, hook: hooks::Interceptor<hooks::McpCallEvent>) -> Self {
+        self.hooks_before_mcp_call.push(hook);
+        self
+    }
+
+    /// Register an `after_mcp_call` interceptor hook (feature `mcpfs`).
+    ///
+    /// Fires after every MCP tool call with the result the script will print;
+    /// hooks may rewrite or redact it, or cancel (exit 1).
+    #[cfg(feature = "mcpfs")]
+    pub fn after_mcp_call(mut self, hook: hooks::Interceptor<hooks::McpCallResult>) -> Self {
+        self.hooks_after_mcp_call.push(hook);
+        self
+    }
+
     /// Register an `after_tool` interceptor hook.
     ///
     /// Fires after a builtin command completes.
@@ -3700,7 +3836,7 @@ impl BashBuilder {
         // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs
         let has_mounts = !self.mounted_files.is_empty() || !self.mounted_lazy_files.is_empty();
         let base_fs: Arc<dyn FileSystem> = if has_mounts {
-            let overlay = OverlayFs::with_limits(base_fs.clone(), base_fs.limits());
+            let overlay = OverlayFs::with_shell_layout(base_fs.clone(), base_fs.limits());
             for mf in &self.mounted_files {
                 overlay.upper().add_file(&mf.path, &mf.content, mf.mode);
             }
@@ -3732,6 +3868,18 @@ impl BashBuilder {
             Arc::new(fs::FollowFs::new(fs))
         };
 
+        #[allow(unused_mut)]
+        let mut custom_builtins = self.custom_builtins;
+        #[cfg(feature = "mcpfs")]
+        let mcp_registry = Arc::new(mcpfs::Registry::with_hooks(
+            self.hooks_before_mcp_call,
+            self.hooks_after_mcp_call,
+        ));
+        #[cfg(feature = "mcpfs")]
+        custom_builtins
+            .entry("mcpfs".to_string())
+            .or_insert_with(|| Box::new(mcpfs::McpfsBuiltin::new(Arc::clone(&mcp_registry))));
+
         let mut result = Self::build_with_fs(
             fs,
             mountable,
@@ -3750,7 +3898,7 @@ impl BashBuilder {
             self.memory_limits,
             self.trace_mode,
             self.trace_callback,
-            self.custom_builtins,
+            custom_builtins,
             self.host_builtins,
             self.command_resolver,
             self.history_file,
@@ -3822,6 +3970,22 @@ impl BashBuilder {
             }
             if !self.hooks_after_http.is_empty() {
                 client.set_after_http(self.hooks_after_http);
+            }
+        }
+
+        // MCP mounts last: they share the finished HttpClient (hooks and
+        // credentials included), which no longer changes.
+        #[cfg(feature = "mcpfs")]
+        {
+            result.mcp_registry = mcp_registry;
+            for (path, mount) in self.mcp_mounts {
+                if let Err(e) = result.mount_mcp(&path, mount) {
+                    eprintln!(
+                        "bashkit: warning: failed to mount MCP servers at {}: {}",
+                        path.display(),
+                        e
+                    );
+                }
             }
         }
 
@@ -3928,7 +4092,7 @@ impl BashBuilder {
                     // the writable upper layer; `OverlayFs::new` used the
                     // defaults, so a root mount silently raised the quota.
                     let limits = current_fs.limits();
-                    current_fs = Arc::new(OverlayFs::with_limits(real_fs, limits));
+                    current_fs = Arc::new(OverlayFs::with_shell_layout(real_fs, limits));
                     host_mounts.mounts.push(HostMount {
                         host_path: canonical_host,
                         vfs_path: PathBuf::from("/"),
@@ -4111,6 +4275,8 @@ impl BashBuilder {
             sqlite_inprocess_opt_in,
             #[cfg(feature = "realfs")]
             host_mounts: HostMounts::default(),
+            #[cfg(feature = "mcpfs")]
+            mcp_registry: Arc::default(),
             #[cfg(feature = "terminal")]
             input_wait_clock: None,
             #[cfg(feature = "terminal")]
@@ -4350,6 +4516,20 @@ pub mod cpython_guide {}
 #[cfg(feature = "sqlite")]
 #[doc = include_str!("../docs/sqlite.md")]
 pub mod sqlite_guide {}
+
+/// Guide for MCP server mounts (feature `mcpfs`): MCP servers as files with
+/// the [openai/mcpfs](https://github.com/openai/mcpfs) interface.
+///
+/// Topics covered:
+/// - Mounting servers (`BashBuilder::mcp_mount`, `Bash::mount_mcp`)
+/// - Layout, name encoding, tools, search
+/// - Streamable HTTP and host `McpClient` transports, authentication
+/// - Limits and differences from mcpfs
+///
+/// **Related:** [`McpMount`], [`McpServer`], [`McpClient`], [`threat_model`]
+#[cfg(feature = "mcpfs")]
+#[doc = include_str!("../docs/mcpfs.md")]
+pub mod mcpfs_guide {}
 
 /// Guide for the `markkit` and `fetchkit` builtins (features `markkit`, `fetchkit`).
 ///

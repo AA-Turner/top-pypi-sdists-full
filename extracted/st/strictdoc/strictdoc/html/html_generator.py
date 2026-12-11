@@ -703,13 +703,14 @@ class HTMLGenerator:
             return False
         if not traceability_index.is_up_to_date():
             return False
-        page_mtime_ns = os.stat(path_to_page).st_mtime_ns
+        page_mtime_ns = Path(path_to_page).stat().st_mtime_ns
         for document_ in traceability_index.document_tree.document_list:
             assert document_.meta is not None
             path_to_document_page = document_.meta.output_document_full_path
             if (
                 os.path.isfile(path_to_document_page)
-                and os.stat(path_to_document_page).st_mtime_ns > page_mtime_ns
+                and Path(path_to_document_page).stat().st_mtime_ns
+                > page_mtime_ns
             ):
                 return False
         return True
@@ -991,7 +992,7 @@ class HTMLGenerator:
             root_path="",
             static_path=self.project_config.dir_for_sdoc_assets,
         )
-        for _, node_ in global_map_nodes_by_mid.items():
+        for node_ in global_map_nodes_by_mid.values():
             # When running on server, the MID is used as a link to the node.
             # The MID is then resolved to the correct URL by the server when
             # requested at /UID/{uid_or_mid}.

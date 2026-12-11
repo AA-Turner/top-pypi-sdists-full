@@ -196,24 +196,11 @@ class GeventExecutor(AbstractExecutor):
         """Return a result from an gevent future."""
         return accessor.get(timeout=timeout)
 
-    def create_watcher(self):
-        try:
-            return self.loop.async_()
-        except AttributeError:
-            return getattr(self.loop, "async")()
-
     def submit(self, fn, *args, **kwargs):
         task = GeventTask(fn, *args, **kwargs)
-        watcher = self.create_watcher()
-        watcher.start(task.spawn)
-        watcher.send()
+        # Callers run outside the hub thread, so the hand-off must be thread-safe
+        self.loop.run_callback_threadsafe(task.spawn)
         task.started.wait()
-        # The watcher has to be stopped in order to be garbage-collected.
-        # This step is crucial since the watcher holds a reference to the
-        # `task.spawn` method which itself holds a reference to the task.
-        # It's also important to wait for the task to be spawned before
-        # stopping the watcher, otherwise the task won't run.
-        watcher.stop()
         return task
 
     def execute(self, fn, *args, **kwargs):

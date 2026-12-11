@@ -1906,13 +1906,23 @@ class AccountDisconnectJobResultOption1(TypedDict, total=False):
     purged: bool
 
 
+class AccountDisconnectJobErrorsItemDetails(TypedDict, total=False):
+    platformError: dict[str, JsonValue]
+
+
+class AccountDisconnectJobErrorsItem(TypedDict, total=False):
+    code: Required[str]
+    message: Required[str]
+    details: AccountDisconnectJobErrorsItemDetails
+
+
 class AccountDisconnectJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["queued", "running", "succeeded", "failed"]]
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["account_disconnect"]]
     result: Required[AccountDisconnectJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AccountHealthCheckTokenStatus(TypedDict, total=False):
@@ -2144,7 +2154,7 @@ class ExternalPostsSyncJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["external_posts_sync"]]
     result: Required[ExternalPostsSyncJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class YouTubeVideoEditJobResultOption1(TypedDict, total=False):
@@ -2159,7 +2169,7 @@ class YouTubeVideoEditJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["youtube_video_edit"]]
     result: Required[YouTubeVideoEditJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class VideoTranscriptCuesItem(TypedDict, total=False):
@@ -2228,7 +2238,7 @@ class AccountProfileMoveJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["account_profile_move"]]
     result: Required[AccountProfileMoveJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AccountRelationship(TypedDict, total=False):
@@ -2488,7 +2498,7 @@ class WonDealsBackfillJob(TypedDict, total=False):
         | WonDealsBackfillJobResultOption1Option2
         | None
     ]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class WebhookSubscriptionOption1(TypedDict, total=False):
@@ -3853,6 +3863,7 @@ class AdAccountAdRequestDemandGen(TypedDict, total=False):
     ]
     audience: AdAccountAdRequestDemandGenAudience
     audienceId: str
+    excludedUserLists: list[str]
 
 
 class AdAccountAdRequestKeywordsItemOption2(TypedDict, total=False):
@@ -4312,10 +4323,12 @@ class AdAccountBoostRequestSchedule(TypedDict, total=False):
 class AdAccountBoostRequestTargetingLocations(TypedDict, total=False):
     countries: list[str]
     regions: list[AdAccountAdRequestZipsItem]
+    cities: list[AdAccountAdRequestCitiesItem]
 
 
 class AdAccountBoostRequestTargetingExcludedLocations(TypedDict, total=False):
     countries: list[str]
+    cities: list[AdAccountAdRequestCitiesItem]
 
 
 class AdAccountBoostRequestTargeting(TypedDict, total=False):
@@ -4329,6 +4342,7 @@ class AdAccountBoostRequestTargeting(TypedDict, total=False):
     excludedLocations: AdAccountBoostRequestTargetingExcludedLocations
     skills: list[str]
     placements: AdAccountAdRequestTargetingPlacements
+    cities: list[AdAccountAdRequestCitiesItem]
 
 
 class AdAccountBoostRequestTracking(TypedDict, total=False):
@@ -5947,10 +5961,11 @@ class AdCreateJobResultOption1(TypedDict, total=False):
 
 
 class AdCreateJobErrorsItemDetails(TypedDict, total=False):
-    stage: Required[
-        Literal["media", "campaign", "adset", "creative", "ad", "activation", "other"]
+    platformError: dict[str, JsonValue]
+    stage: Literal[
+        "media", "campaign", "adset", "creative", "ad", "activation", "other"
     ]
-    createdObjects: Required[list[ErrorErrorDetailsOption9CreatedObjectsItem]]
+    createdObjects: list[ErrorErrorDetailsOption9CreatedObjectsItem]
 
 
 class AdCreateJobErrorsItem(TypedDict, total=False):
@@ -5982,7 +5997,7 @@ class CampaignResultsUploadJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["campaign_results_upload"]]
     result: Required[CampaignResultsUploadJobResult]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AdsResultsSettingsProfit(TypedDict, total=False):
@@ -6128,7 +6143,7 @@ class ManagedAdReviewRecheckJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["managed_ad_review_recheck"]]
     result: Required[ManagedAdReviewRecheckJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class DisputedManagedAdReview(TypedDict, total=False):
@@ -6162,7 +6177,7 @@ class ManagedAdAccountStopDeliveryStartedJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["managed_ad_account_stop_delivery"]]
     result: Required[ManagedAdAccountStopDeliveryStartedJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
     account: Required[ManagedAdAccount]
 
 
@@ -6573,7 +6588,7 @@ class NegativeKeywordsWriteJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["negative_keywords_write"]]
     result: Required[NegativeKeywordsChange | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class GoogleUserAccessInvitation(TypedDict, total=False):
@@ -6973,7 +6988,7 @@ class AdsSyncJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["ads_sync"]]
     result: Required[AdsSyncJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AdCopyJobResultOption1(TypedDict, total=False):
@@ -6987,7 +7002,7 @@ class AdCopyJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["ad_duplicate"]]
     result: Required[AdCopyJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AdSetCopyJobResultOption1(TypedDict, total=False):
@@ -7003,7 +7018,7 @@ class AdSetCopyJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["ad_set_duplicate"]]
     result: Required[AdSetCopyJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class CampaignStatusChangeJobResultOption1Totals(TypedDict, total=False):
@@ -7033,7 +7048,7 @@ class CampaignStatusChangeJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["campaign_bulk_status"]]
     result: Required[CampaignStatusChangeJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class CampaignCopyJobResultOption1(TypedDict, total=False):
@@ -7049,7 +7064,7 @@ class CampaignCopyJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["campaign_duplicate"]]
     result: Required[CampaignCopyJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AdAudienceListItem(TypedDict, total=False):
@@ -8196,7 +8211,7 @@ class MetricReportJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["metric_report"]]
     result: Required[MetricReportJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class PostWindowLatestOption1(TypedDict, total=False):
@@ -8588,7 +8603,7 @@ class AutomationApprovalJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["automation_approval"]]
     result: Required[AutomationApprovalJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AutomationDryRunDecision(TypedDict, total=False):
@@ -8706,7 +8721,7 @@ class SequenceEnrollmentJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["sequence_enrollment"]]
     result: Required[SequenceEnrollmentJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class AutomationVersion(TypedDict, total=False):
@@ -8871,6 +8886,24 @@ class BlogArticleResult(TypedDict, total=False):
 class DeletedBlogArticle(TypedDict, total=False):
     deleted: Required[Literal[True]]
     articleId: Required[str]
+
+
+class BlogDelivery(TypedDict, total=False):
+    id: Required[str]
+    articleId: Required[str | None]
+    test: Required[bool]
+    status: Required[Literal["delivered", "failed"]]
+    statusCode: Required[int | None]
+    error: Required[str | None]
+    durationMs: Required[int]
+    attemptedAt: Required[str]
+
+
+class BlogTestDelivery(TypedDict, total=False):
+    deliveryId: Required[str]
+    delivered: Required[bool]
+    statusCode: Required[int | None]
+    error: Required[str | None]
 
 
 class OperationSummary(TypedDict, total=False):
@@ -10155,6 +10188,9 @@ Comment = TypedDict(
         "canHide": "Required[bool]",
         "canLike": "Required[bool]",
         "isLiked": "Required[bool]",
+        "canPin": "bool",
+        "isPinned": "bool",
+        "repliesHasMore": "bool",
         "parentId": "str | None",
     },
     total=False,
@@ -10227,7 +10263,7 @@ class MentionsSyncJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["mentions_sync"]]
     result: Required[MentionsSyncJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ReviewReviewer(TypedDict, total=False):
@@ -10645,7 +10681,7 @@ class ProductStateChangeJob(TypedDict, total=False):
     status: Required[Literal["queued", "running", "succeeded", "failed"]]
     progress: Required[AccountDisconnectJobProgress]
     result: Required[ProductStateChangeJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
     type: Required[Literal["product_state_change"]]
 
 
@@ -10654,7 +10690,7 @@ class ProductTagsChangeJob(TypedDict, total=False):
     status: Required[Literal["queued", "running", "succeeded", "failed"]]
     progress: Required[AccountDisconnectJobProgress]
     result: Required[ProductStateChangeJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
     type: Required[Literal["product_tags_change"]]
 
 
@@ -10721,7 +10757,7 @@ class CollectionProductsChangeJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["collection_products_change"]]
     result: Required[CollectionProductsChangeJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class StorePage(TypedDict, total=False):
@@ -10922,7 +10958,7 @@ class CatalogSyncRunJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["catalog_sync_run"]]
     result: Required[CatalogSyncRunJobResult]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class StoreOrderCustomerOption1(TypedDict, total=False):
@@ -11151,7 +11187,7 @@ class OrderEditJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["order_edit"]]
     result: Required[OrderEditJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class OrderCancelJobResultOption1(TypedDict, total=False):
@@ -11165,7 +11201,7 @@ class OrderCancelJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["order_cancel"]]
     result: Required[OrderCancelJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class StoreCustomer(TypedDict, total=False):
@@ -11495,7 +11531,7 @@ class CustomFieldDeleteJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["custom_field_delete"]]
     result: Required[CustomFieldDeleteJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ContactImportJobResultOption1FailedItem(TypedDict, total=False):
@@ -11518,7 +11554,7 @@ class ContactImportJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["contact_import"]]
     result: Required[ContactImportJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ContactOptOut(TypedDict, total=False):
@@ -11635,7 +11671,7 @@ class BroadcastSendJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["broadcast_send"]]
     result: Required[BroadcastSendJobResult]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class BroadcastRecipient(TypedDict, total=False):
@@ -11664,7 +11700,7 @@ class BroadcastRecipientImportJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["broadcast_recipient_import"]]
     result: Required[CreatedBroadcastRecipientsOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 Call = TypedDict(
@@ -13333,7 +13369,7 @@ class CreatorAdsLaunchJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["creator_ads_launch"]]
     result: Required[CreatorAdsLaunchJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class LedgerEntryDebit(TypedDict, total=False):
@@ -14101,7 +14137,7 @@ class TeamMemberRemovalJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["team_member_removal"]]
     result: Required[TeamMemberRemovalJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ChangedTeamMemberRole(TypedDict, total=False):
@@ -14637,7 +14673,7 @@ class StartedSupportRunJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["support_run"]]
     result: Required[StartedSupportRunJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
     run: Required[StartedSupportRunJobRun]
 
 
@@ -15678,40 +15714,50 @@ class JobSucceededWebhook(TypedDict, total=False):
     dataTruncated: Literal[True]
 
 
-class FinishedJobOption1Progress(TypedDict, total=False):
+class FinishedExternalPostsSyncJobProgress(TypedDict, total=False):
     done: Required[float]
     total: Required[float]
 
 
-class FinishedJobOption1ResultOption1Synced(TypedDict, total=False):
+class FinishedExternalPostsSyncJobResultOption1Synced(TypedDict, total=False):
     postsFound: Required[float]
     postsSynced: Required[float]
     skipped: Required[bool]
 
 
-class FinishedJobOption1ResultOption1PostOption1(TypedDict, total=False):
+class FinishedExternalPostsSyncJobResultOption1PostOption1(TypedDict, total=False):
     platformPostId: Required[str | None]
     platformPostUrl: Required[str | None]
 
 
-class FinishedJobOption1ResultOption1(TypedDict, total=False):
-    synced: Required[FinishedJobOption1ResultOption1Synced]
+class FinishedExternalPostsSyncJobResultOption1(TypedDict, total=False):
+    synced: Required[FinishedExternalPostsSyncJobResultOption1Synced]
     found: Required[bool | None]
-    post: Required[FinishedJobOption1ResultOption1PostOption1 | None]
+    post: Required[FinishedExternalPostsSyncJobResultOption1PostOption1 | None]
 
 
-class FinishedJobOption1(TypedDict, total=False):
+class FinishedExternalPostsSyncJobErrorsItemDetails(TypedDict, total=False):
+    platformError: dict[str, JsonValue]
+
+
+class FinishedExternalPostsSyncJobErrorsItem(TypedDict, total=False):
+    code: Required[str]
+    message: Required[str]
+    details: FinishedExternalPostsSyncJobErrorsItemDetails
+
+
+class FinishedExternalPostsSyncJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["external_posts_sync"]]
-    result: Required[FinishedJobOption1ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedExternalPostsSyncJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption2ResultOption1(TypedDict, total=False):
+class FinishedMediaPreparationJobResultOption1(TypedDict, total=False):
     target: Required[
         Literal[
             "instagram",
@@ -15739,75 +15785,75 @@ class FinishedJobOption2ResultOption1(TypedDict, total=False):
     outputSize: Required[float | None]
 
 
-class FinishedJobOption2(TypedDict, total=False):
+class FinishedMediaPreparationJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["media_preparation"]]
-    result: Required[FinishedJobOption2ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedMediaPreparationJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption3ResultOption1(TypedDict, total=False):
+class FinishedBroadcastRecipientImportJobResultOption1(TypedDict, total=False):
     added: Required[float]
     skipped: Required[float]
 
 
-class FinishedJobOption3(TypedDict, total=False):
+class FinishedBroadcastRecipientImportJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["broadcast_recipient_import"]]
-    result: Required[FinishedJobOption3ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedBroadcastRecipientImportJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption4ResultOption1FailedItem(TypedDict, total=False):
+class FinishedContactImportJobResultOption1FailedItem(TypedDict, total=False):
     index: Required[float]
     reason: Required[
         Literal["missing_platform_identifier", "invalid_phone_number", "import_failed"]
     ]
 
 
-class FinishedJobOption4ResultOption1(TypedDict, total=False):
+class FinishedContactImportJobResultOption1(TypedDict, total=False):
     total: Required[float]
     created: Required[float]
     skipped: Required[float]
-    failed: Required[list[FinishedJobOption4ResultOption1FailedItem]]
+    failed: Required[list[FinishedContactImportJobResultOption1FailedItem]]
 
 
-class FinishedJobOption4(TypedDict, total=False):
+class FinishedContactImportJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["contact_import"]]
-    result: Required[FinishedJobOption4ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedContactImportJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption5ResultOption1(TypedDict, total=False):
+class FinishedCustomFieldDeleteJobResultOption1(TypedDict, total=False):
     fieldId: Required[str]
     contactsCleared: Required[float]
 
 
-class FinishedJobOption5(TypedDict, total=False):
+class FinishedCustomFieldDeleteJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["custom_field_delete"]]
-    result: Required[FinishedJobOption5ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedCustomFieldDeleteJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption6ResultOption1FailedItem(TypedDict, total=False):
+class FinishedSequenceEnrollmentJobResultOption1FailedItem(TypedDict, total=False):
     index: Required[float]
     reason: Required[
         Literal[
@@ -15816,23 +15862,23 @@ class FinishedJobOption6ResultOption1FailedItem(TypedDict, total=False):
     ]
 
 
-class FinishedJobOption6ResultOption1(TypedDict, total=False):
+class FinishedSequenceEnrollmentJobResultOption1(TypedDict, total=False):
     enrolled: Required[float]
-    failed: Required[list[FinishedJobOption6ResultOption1FailedItem]]
+    failed: Required[list[FinishedSequenceEnrollmentJobResultOption1FailedItem]]
 
 
-class FinishedJobOption6(TypedDict, total=False):
+class FinishedSequenceEnrollmentJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["sequence_enrollment"]]
-    result: Required[FinishedJobOption6ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedSequenceEnrollmentJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption7ResultOption1(TypedDict, total=False):
+class FinishedAccountDisconnectJobResultOption1(TypedDict, total=False):
     accountId: Required[str]
     disconnected: Required[bool]
     gracePeriodEndsAt: Required[str | None]
@@ -15842,51 +15888,51 @@ class FinishedJobOption7ResultOption1(TypedDict, total=False):
     purged: bool
 
 
-class FinishedJobOption7(TypedDict, total=False):
+class FinishedAccountDisconnectJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["account_disconnect"]]
-    result: Required[FinishedJobOption7ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAccountDisconnectJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption8ResultOption1(TypedDict, total=False):
+class FinishedAccountProfileMoveJobResultOption1(TypedDict, total=False):
     accountId: Required[str]
     fromProfileId: Required[str]
     profileId: Required[str]
 
 
-class FinishedJobOption8(TypedDict, total=False):
+class FinishedAccountProfileMoveJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["account_profile_move"]]
-    result: Required[FinishedJobOption8ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAccountProfileMoveJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption9ResultOption1(TypedDict, total=False):
+class FinishedProfileDeleteJobResultOption1(TypedDict, total=False):
     profileId: Required[str]
     deleted: Required[Literal[True]]
 
 
-class FinishedJobOption9(TypedDict, total=False):
+class FinishedProfileDeleteJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["profile_delete"]]
-    result: Required[FinishedJobOption9ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedProfileDeleteJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption10ResultOption1(TypedDict, total=False):
+class FinishedPostEditJobResultOption1(TypedDict, total=False):
     postId: Required[str]
     platform: Required[str]
     accountId: Required[str]
@@ -15895,128 +15941,128 @@ class FinishedJobOption10ResultOption1(TypedDict, total=False):
     updatedFields: Required[list[str]]
 
 
-class FinishedJobOption10(TypedDict, total=False):
+class FinishedPostEditJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["post_edit"]]
-    result: Required[FinishedJobOption10ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedPostEditJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption11ResultOption1(TypedDict, total=False):
+class FinishedPostUnpublishJobResultOption1(TypedDict, total=False):
     postId: Required[str]
     platform: Required[str]
     accountId: Required[str]
     platformPostId: Required[str]
 
 
-class FinishedJobOption11(TypedDict, total=False):
+class FinishedPostUnpublishJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["post_unpublish"]]
-    result: Required[FinishedJobOption11ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedPostUnpublishJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption12ResultOption1(TypedDict, total=False):
+class FinishedQueueDeleteJobResultOption1(TypedDict, total=False):
     queueId: Required[str]
     deleted: Required[bool]
     postsUnqueued: Required[float]
 
 
-class FinishedJobOption12(TypedDict, total=False):
+class FinishedQueueDeleteJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["queue_delete"]]
-    result: Required[FinishedJobOption12ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedQueueDeleteJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption13ResultOption1(TypedDict, total=False):
+class FinishedQueueDeleteAllJobResultOption1(TypedDict, total=False):
     profileId: Required[str]
     queuesDeleted: Required[float]
     postsUnqueued: Required[float]
 
 
-class FinishedJobOption13(TypedDict, total=False):
+class FinishedQueueDeleteAllJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["queue_delete_all"]]
-    result: Required[FinishedJobOption13ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedQueueDeleteAllJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption14ResultOption1(TypedDict, total=False):
+class FinishedAdCopyJobResultOption1(TypedDict, total=False):
     copiedAdId: Required[str]
     discovery: Required[Literal["triggered", "skipped", "failed"]]
 
 
-class FinishedJobOption14(TypedDict, total=False):
+class FinishedAdCopyJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_duplicate"]]
-    result: Required[FinishedJobOption14ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAdCopyJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption15ResultOption1(TypedDict, total=False):
+class FinishedAdSetCopyJobResultOption1(TypedDict, total=False):
     copiedAdSetId: Required[str]
     copiedAdIds: Required[list[str]]
     adIdMap: Required[dict[str, str]]
     discovery: Required[Literal["triggered", "skipped", "failed"]]
 
 
-class FinishedJobOption15(TypedDict, total=False):
+class FinishedAdSetCopyJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_set_duplicate"]]
-    result: Required[FinishedJobOption15ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAdSetCopyJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption16ResultOption1(TypedDict, total=False):
+class FinishedCampaignCopyJobResultOption1(TypedDict, total=False):
     copiedCampaignId: Required[str]
     adSetIdMap: Required[dict[str, str]]
     adIdMap: Required[dict[str, str]]
     discovery: Required[Literal["triggered", "skipped", "failed"]]
 
 
-class FinishedJobOption16(TypedDict, total=False):
+class FinishedCampaignCopyJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["campaign_duplicate"]]
-    result: Required[FinishedJobOption16ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedCampaignCopyJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption17ResultOption1Totals(TypedDict, total=False):
+class FinishedCampaignStatusChangeJobResultOption1Totals(TypedDict, total=False):
     updated: Required[float]
     skipped: Required[float]
     failed: Required[float]
 
 
-class FinishedJobOption17ResultOption1ResultsItem(TypedDict, total=False):
+class FinishedCampaignStatusChangeJobResultOption1ResultsItem(TypedDict, total=False):
     platformCampaignId: Required[str]
     platform: Required[str]
     updated: Required[float]
@@ -16026,210 +16072,210 @@ class FinishedJobOption17ResultOption1ResultsItem(TypedDict, total=False):
     retryAfterSeconds: float
 
 
-class FinishedJobOption17ResultOption1(TypedDict, total=False):
-    totals: Required[FinishedJobOption17ResultOption1Totals]
-    results: Required[list[FinishedJobOption17ResultOption1ResultsItem]]
+class FinishedCampaignStatusChangeJobResultOption1(TypedDict, total=False):
+    totals: Required[FinishedCampaignStatusChangeJobResultOption1Totals]
+    results: Required[list[FinishedCampaignStatusChangeJobResultOption1ResultsItem]]
 
 
-class FinishedJobOption17(TypedDict, total=False):
+class FinishedCampaignStatusChangeJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["campaign_bulk_status"]]
-    result: Required[FinishedJobOption17ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedCampaignStatusChangeJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption18ResultOption1(TypedDict, total=False):
+class FinishedAdsSyncJobResultOption1(TypedDict, total=False):
     synced: Required[float]
     skipped: Required[float]
     errors: Required[float]
     metaRefreshQueued: Required[float]
 
 
-class FinishedJobOption18(TypedDict, total=False):
+class FinishedAdsSyncJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ads_sync"]]
-    result: Required[FinishedJobOption18ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAdsSyncJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption19ResultOption1CreatedItem(TypedDict, total=False):
+class FinishedPostBulkUploadJobResultOption1CreatedItem(TypedDict, total=False):
     row: Required[float]
     postId: Required[str | None]
 
 
-class FinishedJobOption19ResultOption1FailedItem(TypedDict, total=False):
+class FinishedPostBulkUploadJobResultOption1FailedItem(TypedDict, total=False):
     row: Required[float]
     errors: Required[list[str]]
 
 
-class FinishedJobOption19ResultOption1(TypedDict, total=False):
+class FinishedPostBulkUploadJobResultOption1(TypedDict, total=False):
     total: Required[float]
-    created: Required[list[FinishedJobOption19ResultOption1CreatedItem]]
-    failed: Required[list[FinishedJobOption19ResultOption1FailedItem]]
+    created: Required[list[FinishedPostBulkUploadJobResultOption1CreatedItem]]
+    failed: Required[list[FinishedPostBulkUploadJobResultOption1FailedItem]]
 
 
-class FinishedJobOption19(TypedDict, total=False):
+class FinishedPostBulkUploadJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["post_bulk_upload"]]
-    result: Required[FinishedJobOption19ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedPostBulkUploadJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption20ResultOption1(TypedDict, total=False):
+class FinishedPostBulkDeleteJobResultOption1(TypedDict, total=False):
     deletedCount: Required[float]
     hiddenCount: Required[float]
     complete: Required[bool]
 
 
-class FinishedJobOption20(TypedDict, total=False):
+class FinishedPostBulkDeleteJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["post_bulk_delete"]]
-    result: Required[FinishedJobOption20ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedPostBulkDeleteJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption21ResultOption1(TypedDict, total=False):
+class FinishedQueueReshuffleJobResultOption1(TypedDict, total=False):
     queueId: Required[str]
     reshuffledCount: Required[float]
     skippedDailyLimit: Required[float]
 
 
-class FinishedJobOption21(TypedDict, total=False):
+class FinishedQueueReshuffleJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["queue_reshuffle"]]
-    result: Required[FinishedJobOption21ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedQueueReshuffleJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption22ResultOption1(TypedDict, total=False):
+class FinishedYouTubeVideoEditJobResultOption1(TypedDict, total=False):
     accountId: Required[str]
     videoId: Required[str]
     updatedFields: Required[list[str]]
 
 
-class FinishedJobOption22(TypedDict, total=False):
+class FinishedYouTubeVideoEditJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["youtube_video_edit"]]
-    result: Required[FinishedJobOption22ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedYouTubeVideoEditJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption23ResultOption1FailedItem(TypedDict, total=False):
+class FinishedProductStateChangeJobResultOption1FailedItem(TypedDict, total=False):
     productId: Required[str]
     reason: Required[Literal["not_found", "platform_error"]]
 
 
-class FinishedJobOption23ResultOption1(TypedDict, total=False):
+class FinishedProductStateChangeJobResultOption1(TypedDict, total=False):
     succeeded: Required[list[str]]
-    failed: Required[list[FinishedJobOption23ResultOption1FailedItem]]
+    failed: Required[list[FinishedProductStateChangeJobResultOption1FailedItem]]
 
 
-class FinishedJobOption23(TypedDict, total=False):
+class FinishedProductStateChangeJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
-    result: Required[FinishedJobOption23ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
+    result: Required[FinishedProductStateChangeJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     type: Required[Literal["product_state_change"]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption24(TypedDict, total=False):
+class FinishedProductTagsChangeJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
-    result: Required[FinishedJobOption23ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
+    result: Required[FinishedProductStateChangeJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     type: Required[Literal["product_tags_change"]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption25ResultOption1(TypedDict, total=False):
+class FinishedCollectionProductsChangeJobResultOption1(TypedDict, total=False):
     collectionId: Required[str]
     added: Required[float]
     removed: Required[float]
     pending: Required[bool]
 
 
-class FinishedJobOption25(TypedDict, total=False):
+class FinishedCollectionProductsChangeJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["collection_products_change"]]
-    result: Required[FinishedJobOption25ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedCollectionProductsChangeJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption26ResultOption1Subtotal(TypedDict, total=False):
+class FinishedOrderEditJobResultOption1Subtotal(TypedDict, total=False):
     amount: Required[str]
     currency: Required[str]
 
 
-class FinishedJobOption26ResultOption1(TypedDict, total=False):
+class FinishedOrderEditJobResultOption1(TypedDict, total=False):
     orderId: Required[str]
     added: Required[float]
     quantitiesChanged: Required[float]
-    subtotal: Required[FinishedJobOption26ResultOption1Subtotal]
-    total: Required[FinishedJobOption26ResultOption1Subtotal]
-    outstanding: Required[FinishedJobOption26ResultOption1Subtotal]
+    subtotal: Required[FinishedOrderEditJobResultOption1Subtotal]
+    total: Required[FinishedOrderEditJobResultOption1Subtotal]
+    outstanding: Required[FinishedOrderEditJobResultOption1Subtotal]
 
 
-class FinishedJobOption26(TypedDict, total=False):
+class FinishedOrderEditJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["order_edit"]]
-    result: Required[FinishedJobOption26ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedOrderEditJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption27ResultOption1(TypedDict, total=False):
+class FinishedOrderCancelJobResultOption1(TypedDict, total=False):
     orderId: Required[str]
     cancelled: Required[bool]
 
 
-class FinishedJobOption27(TypedDict, total=False):
+class FinishedOrderCancelJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["order_cancel"]]
-    result: Required[FinishedJobOption27ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedOrderCancelJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption28ResultOption1(TypedDict, total=False):
+class FinishedMetricReportJobResultOption1(TypedDict, total=False):
     source: Required[Literal["meta-ads"]]
     accountId: Required[str]
     adAccountId: Required[str]
@@ -16238,107 +16284,106 @@ class FinishedJobOption28ResultOption1(TypedDict, total=False):
     dateStop: Required[str | None]
 
 
-class FinishedJobOption28(TypedDict, total=False):
+class FinishedMetricReportJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["metric_report"]]
-    result: Required[FinishedJobOption28ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedMetricReportJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption29ResultOption1AdsItem(TypedDict, total=False):
+class FinishedAdCreateJobResultOption1AdsItem(TypedDict, total=False):
     adId: Required[str]
     platformAdId: Required[str | None]
 
 
-class FinishedJobOption29ResultOption1ManagedReview(TypedDict, total=False):
+class FinishedAdCreateJobResultOption1ManagedReview(TypedDict, total=False):
     status: Required[Literal["pending", "approved", "rejected", "paused"]]
     reason: Required[str | None]
 
 
-class FinishedJobOption29ResultOption1(TypedDict, total=False):
-    ads: Required[list[FinishedJobOption29ResultOption1AdsItem]]
+class FinishedAdCreateJobResultOption1(TypedDict, total=False):
+    ads: Required[list[FinishedAdCreateJobResultOption1AdsItem]]
     campaignId: Required[str | None]
     platformCampaignId: Required[str | None]
     adSetId: Required[str | None]
     platformAdSetId: Required[str | None]
-    managedReview: FinishedJobOption29ResultOption1ManagedReview
+    managedReview: FinishedAdCreateJobResultOption1ManagedReview
 
 
-class FinishedJobOption29ErrorsItemDetailsCreatedObjectsItem(TypedDict, total=False):
+class FinishedAdCreateJobErrorsItemDetailsCreatedObjectsItem(TypedDict, total=False):
     type: Required[Literal["campaign", "adset", "creative", "ad", "video", "image"]]
     id: Required[str]
     cleanup: Required[Literal["deleted", "left_behind", "kept"]]
 
 
-class FinishedJobOption29ErrorsItemDetails(TypedDict, total=False):
-    stage: Required[
-        Literal["media", "campaign", "adset", "creative", "ad", "activation", "other"]
+class FinishedAdCreateJobErrorsItemDetails(TypedDict, total=False):
+    platformError: dict[str, JsonValue]
+    stage: Literal[
+        "media", "campaign", "adset", "creative", "ad", "activation", "other"
     ]
-    createdObjects: Required[
-        list[FinishedJobOption29ErrorsItemDetailsCreatedObjectsItem]
-    ]
+    createdObjects: list[FinishedAdCreateJobErrorsItemDetailsCreatedObjectsItem]
 
 
-class FinishedJobOption29ErrorsItem(TypedDict, total=False):
+class FinishedAdCreateJobErrorsItem(TypedDict, total=False):
     code: Required[str]
     message: Required[str]
-    details: FinishedJobOption29ErrorsItemDetails
+    details: FinishedAdCreateJobErrorsItemDetails
 
 
-class FinishedJobOption29(TypedDict, total=False):
+class FinishedAdCreateJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_create"]]
-    result: Required[FinishedJobOption29ResultOption1 | None]
-    errors: Required[list[FinishedJobOption29ErrorsItem]]
+    result: Required[FinishedAdCreateJobResultOption1 | None]
+    errors: Required[list[FinishedAdCreateJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption30(TypedDict, total=False):
+class FinishedAdBoostJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_boost"]]
-    result: Required[FinishedJobOption29ResultOption1 | None]
-    errors: Required[list[FinishedJobOption29ErrorsItem]]
+    result: Required[FinishedAdCreateJobResultOption1 | None]
+    errors: Required[list[FinishedAdCreateJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption31(TypedDict, total=False):
+class FinishedAdMessagingJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_messaging"]]
-    result: Required[FinishedJobOption29ResultOption1 | None]
-    errors: Required[list[FinishedJobOption29ErrorsItem]]
+    result: Required[FinishedAdCreateJobResultOption1 | None]
+    errors: Required[list[FinishedAdCreateJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption32ResultOption1(TypedDict, total=False):
+class FinishedAdVideoUploadJobResultOption1(TypedDict, total=False):
     platformVideoId: Required[str]
     thumbnailUrl: Required[str | None]
 
 
-class FinishedJobOption32(TypedDict, total=False):
+class FinishedAdVideoUploadJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["ad_video_upload"]]
-    result: Required[FinishedJobOption32ResultOption1 | None]
-    errors: Required[list[FinishedJobOption29ErrorsItem]]
+    result: Required[FinishedAdVideoUploadJobResultOption1 | None]
+    errors: Required[list[FinishedAdCreateJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption33ResultOption1ResultsItem(TypedDict, total=False):
+class FinishedCreatorAdsLaunchJobResultOption1ResultsItem(TypedDict, total=False):
     submissionId: Required[str]
     outcome: Required[Literal["launched", "already_launched", "in_progress", "failed"]]
     identity: Required[Literal["brand", "creator"]]
@@ -16346,60 +16391,62 @@ class FinishedJobOption33ResultOption1ResultsItem(TypedDict, total=False):
     error: Required[str | None]
 
 
-class FinishedJobOption33ResultOption1(TypedDict, total=False):
+class FinishedCreatorAdsLaunchJobResultOption1(TypedDict, total=False):
     launched: Required[float]
     alreadyLaunched: Required[float]
     inProgress: Required[float]
     failed: Required[float]
-    results: Required[list[FinishedJobOption33ResultOption1ResultsItem]]
+    results: Required[list[FinishedCreatorAdsLaunchJobResultOption1ResultsItem]]
 
 
-class FinishedJobOption33(TypedDict, total=False):
+class FinishedCreatorAdsLaunchJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["creator_ads_launch"]]
-    result: Required[FinishedJobOption33ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedCreatorAdsLaunchJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption34ResultOption1(TypedDict, total=False):
+class FinishedTeamMemberRemovalJobResultOption1(TypedDict, total=False):
     userId: Required[str]
     profiles: Required[float]
     socialAccounts: Required[float]
     posts: Required[float]
 
 
-class FinishedJobOption34(TypedDict, total=False):
+class FinishedTeamMemberRemovalJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["team_member_removal"]]
-    result: Required[FinishedJobOption34ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedTeamMemberRemovalJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption35ResultOption1(TypedDict, total=False):
+class FinishedSupportRunJobResultOption1(TypedDict, total=False):
     runId: Required[str]
     threadId: Required[str]
 
 
-class FinishedJobOption35(TypedDict, total=False):
+class FinishedSupportRunJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["support_run"]]
-    result: Required[FinishedJobOption35ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedSupportRunJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption36ResultOption1ReportPlatformsItem(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1ReportPlatformsItem(
+    TypedDict, total=False
+):
     key: Required[str]
     name: Required[str]
     browserPixel: Required[bool]
@@ -16408,12 +16455,14 @@ class FinishedJobOption36ResultOption1ReportPlatformsItem(TypedDict, total=False
     note: Required[str]
 
 
-class FinishedJobOption36ResultOption1Report(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1Report(TypedDict, total=False):
     url: Required[str]
     domain: Required[str]
     score: Required[float]
     grade: Required[Literal["A", "B", "C", "D", "F"]]
-    platforms: Required[list[FinishedJobOption36ResultOption1ReportPlatformsItem]]
+    platforms: Required[
+        list[FinishedConversionAuditScanJobResultOption1ReportPlatformsItem]
+    ]
     browserOnly: Required[bool]
     consentManager: Required[str | None]
     activePlatformCount: Required[float]
@@ -16422,7 +16471,7 @@ class FinishedJobOption36ResultOption1Report(TypedDict, total=False):
     summary: Required[str]
 
 
-class FinishedJobOption36ResultOption1NetworksItem(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1NetworksItem(TypedDict, total=False):
     key: Required[str]
     name: Required[str]
     setup: Required[
@@ -16440,78 +16489,82 @@ class FinishedJobOption36ResultOption1NetworksItem(TypedDict, total=False):
     loadedBy: Required[Literal["zernio-tag"] | None]
 
 
-class FinishedJobOption36ResultOption1TopFixesItem(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1TopFixesItem(TypedDict, total=False):
     title: Required[str]
     why: Required[str]
     points: Required[float | None]
     compliance: Required[bool]
 
 
-class FinishedJobOption36ResultOption1PublicReportOption1(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1PublicReportOption1(
+    TypedDict, total=False
+):
     url: Required[str]
     scannedAt: Required[str]
 
 
-class FinishedJobOption36ResultOption1(TypedDict, total=False):
+class FinishedConversionAuditScanJobResultOption1(TypedDict, total=False):
     host: Required[str]
-    report: Required[FinishedJobOption36ResultOption1Report]
-    networks: Required[list[FinishedJobOption36ResultOption1NetworksItem]]
-    topFixes: Required[list[FinishedJobOption36ResultOption1TopFixesItem]]
+    report: Required[FinishedConversionAuditScanJobResultOption1Report]
+    networks: Required[list[FinishedConversionAuditScanJobResultOption1NetworksItem]]
+    topFixes: Required[list[FinishedConversionAuditScanJobResultOption1TopFixesItem]]
     fixPrompt: Required[str]
-    publicReport: Required[FinishedJobOption36ResultOption1PublicReportOption1 | None]
+    publicReport: Required[
+        FinishedConversionAuditScanJobResultOption1PublicReportOption1 | None
+    ]
 
 
-class FinishedJobOption36(TypedDict, total=False):
+class FinishedConversionAuditScanJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["conversion_audit_scan"]]
-    result: Required[FinishedJobOption36ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedConversionAuditScanJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption37ResultOption1Changes(TypedDict, total=False):
+class FinishedAutomationApprovalJobResultOption1Changes(TypedDict, total=False):
     applied: Required[float]
     failed: Required[float]
     skipped: Required[float]
 
 
-class FinishedJobOption37ResultOption1(TypedDict, total=False):
+class FinishedAutomationApprovalJobResultOption1(TypedDict, total=False):
     approvalId: Required[str]
     status: Required[str]
-    changes: Required[FinishedJobOption37ResultOption1Changes]
+    changes: Required[FinishedAutomationApprovalJobResultOption1Changes]
 
 
-class FinishedJobOption37(TypedDict, total=False):
+class FinishedAutomationApprovalJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["automation_approval"]]
-    result: Required[FinishedJobOption37ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedAutomationApprovalJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption38ResultOption1(TypedDict, total=False):
+class FinishedMentionsSyncJobResultOption1(TypedDict, total=False):
     accountId: Required[str | None]
     profileId: Required[str | None]
 
 
-class FinishedJobOption38(TypedDict, total=False):
+class FinishedMentionsSyncJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["mentions_sync"]]
-    result: Required[FinishedJobOption38ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedMentionsSyncJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption39ResultOption1FailuresItem(TypedDict, total=False):
+class FinishedConversionsSendJobResultOption1FailuresItem(TypedDict, total=False):
     eventIndex: Required[int]
     eventId: Required[str]
     message: Required[str]
@@ -16521,14 +16574,14 @@ class FinishedJobOption39ResultOption1FailuresItem(TypedDict, total=False):
     transient: bool
 
 
-class FinishedJobOption39ResultOption1QueuedItem(TypedDict, total=False):
+class FinishedConversionsSendJobResultOption1QueuedItem(TypedDict, total=False):
     eventIndex: Required[int]
     eventId: Required[str]
     message: Required[str]
     code: str | float
 
 
-class FinishedJobOption39ResultOption1DropsItem(TypedDict, total=False):
+class FinishedConversionsSendJobResultOption1DropsItem(TypedDict, total=False):
     eventIndex: Required[int]
     eventId: Required[str]
     reason: Required[
@@ -16538,15 +16591,15 @@ class FinishedJobOption39ResultOption1DropsItem(TypedDict, total=False):
     ]
 
 
-class FinishedJobOption39ResultOption1(TypedDict, total=False):
+class FinishedConversionsSendJobResultOption1(TypedDict, total=False):
     platform: Required[str]
     eventsReceived: Required[int]
     eventsFailed: Required[int]
-    failures: Required[list[FinishedJobOption39ResultOption1FailuresItem]]
+    failures: Required[list[FinishedConversionsSendJobResultOption1FailuresItem]]
     eventsQueued: int
-    queued: list[FinishedJobOption39ResultOption1QueuedItem]
+    queued: list[FinishedConversionsSendJobResultOption1QueuedItem]
     eventsDropped: Required[int]
-    drops: Required[list[FinishedJobOption39ResultOption1DropsItem]]
+    drops: Required[list[FinishedConversionsSendJobResultOption1DropsItem]]
     traceId: str
     platformMessages: list[str]
     retryable: bool
@@ -16554,127 +16607,66 @@ class FinishedJobOption39ResultOption1(TypedDict, total=False):
     testCode: Required[str | None]
 
 
-class FinishedJobOption39(TypedDict, total=False):
+class FinishedConversionsSendJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["conversions_send"]]
-    result: Required[FinishedJobOption39ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedConversionsSendJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption40ResultOption1(TypedDict, total=False):
+class FinishedNegativeKeywordsWriteJobResultOption1(TypedDict, total=False):
     created: Required[float]
     removed: Required[float]
 
 
-class FinishedJobOption40(TypedDict, total=False):
+class FinishedNegativeKeywordsWriteJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["negative_keywords_write"]]
-    result: Required[FinishedJobOption40ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    result: Required[FinishedNegativeKeywordsWriteJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption41ResultOption1Option1(TypedDict, total=False):
+class FinishedWonDealsBackfillJobResultOption1Option1(TypedDict, total=False):
     outcome: Required[Literal["relay_off"]]
 
 
-class FinishedJobOption41ResultOption1Option2(TypedDict, total=False):
+class FinishedWonDealsBackfillJobResultOption1Option2(TypedDict, total=False):
     outcome: Required[Literal["sent"]]
     sent: Required[float]
     failed: Required[float]
     remaining: Required[float]
 
 
-class FinishedJobOption41(TypedDict, total=False):
+class FinishedWonDealsBackfillJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["gohighlevel_won_deals_backfill"]]
     result: Required[
-        FinishedJobOption41ResultOption1Option1
-        | FinishedJobOption41ResultOption1Option2
+        FinishedWonDealsBackfillJobResultOption1Option1
+        | FinishedWonDealsBackfillJobResultOption1Option2
         | None
     ]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
 
-class FinishedJobOption42(TypedDict, total=False):
+class FinishedPostBulkValidationJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
     type: Required[Literal["post_bulk_validation"]]
     result: Required[PostJobValidation | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
-    resultTruncated: Required[bool]
-    resultSummary: Required[dict[str, float | bool] | None]
-
-
-class FinishedJobOption43ResultOption1(TypedDict, total=False):
-    managedAdAccountId: Required[str]
-    stopped: Required[bool]
-    pausedCampaigns: Required[int]
-
-
-class FinishedJobOption43(TypedDict, total=False):
-    id: Required[str]
-    status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
-    type: Required[Literal["managed_ad_account_stop_delivery"]]
-    result: Required[FinishedJobOption43ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
-    resultTruncated: Required[bool]
-    resultSummary: Required[dict[str, float | bool] | None]
-
-
-class FinishedJobOption44ResultOption1(TypedDict, total=False):
-    adId: Required[str]
-    passed: Required[bool]
-
-
-class FinishedJobOption44(TypedDict, total=False):
-    id: Required[str]
-    status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
-    type: Required[Literal["managed_ad_review_recheck"]]
-    result: Required[FinishedJobOption44ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
-    resultTruncated: Required[bool]
-    resultSummary: Required[dict[str, float | bool] | None]
-
-
-class FinishedJobOption45ResultOption1(TypedDict, total=False):
-    automationId: Required[str]
-    activatedAt: Required[str | None]
-    skipped: Required[str | None]
-    windowStart: Required[str | None]
-    postsRead: Required[float]
-    readFailures: Required[float]
-    commentsRead: Required[float]
-    alreadyAnswered: Required[float]
-    dmsQueued: Required[float]
-    keywordMisses: Required[float]
-    otherSkips: Required[float]
-    capped: Required[bool]
-    complete: Required[bool]
-    alreadyRewound: Literal[True]
-
-
-class FinishedJobOption45(TypedDict, total=False):
-    id: Required[str]
-    status: Required[Literal["succeeded", "failed"]]
-    progress: Required[FinishedJobOption1Progress]
-    type: Required[Literal["comment_automation_rewind"]]
-    result: Required[FinishedJobOption45ResultOption1 | None]
-    errors: Required[list[AdChangeSummaryErrorOption1]]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
     resultTruncated: Required[bool]
     resultSummary: Required[dict[str, float | bool] | None]
 
@@ -16691,6 +16683,67 @@ class PostJobValidation(TypedDict, total=False):
     invalid: Required[float]
     results: Required[list[PostJobValidationResultsItem]]
     warnings: Required[list[str]]
+
+
+class FinishedManagedAdAccountStopDeliveryJobResultOption1(TypedDict, total=False):
+    managedAdAccountId: Required[str]
+    stopped: Required[bool]
+    pausedCampaigns: Required[int]
+
+
+class FinishedManagedAdAccountStopDeliveryJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
+    type: Required[Literal["managed_ad_account_stop_delivery"]]
+    result: Required[FinishedManagedAdAccountStopDeliveryJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedManagedAdReviewRecheckJobResultOption1(TypedDict, total=False):
+    adId: Required[str]
+    passed: Required[bool]
+
+
+class FinishedManagedAdReviewRecheckJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
+    type: Required[Literal["managed_ad_review_recheck"]]
+    result: Required[FinishedManagedAdReviewRecheckJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedCommentAutomationRewindJobResultOption1(TypedDict, total=False):
+    automationId: Required[str]
+    activatedAt: Required[str | None]
+    skipped: Required[str | None]
+    windowStart: Required[str | None]
+    postsRead: Required[float]
+    readFailures: Required[float]
+    commentsRead: Required[float]
+    alreadyAnswered: Required[float]
+    dmsQueued: Required[float]
+    keywordMisses: Required[float]
+    otherSkips: Required[float]
+    capped: Required[bool]
+    complete: Required[bool]
+    alreadyRewound: Literal[True]
+
+
+class FinishedCommentAutomationRewindJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedExternalPostsSyncJobProgress]
+    type: Required[Literal["comment_automation_rewind"]]
+    result: Required[FinishedCommentAutomationRewindJobResultOption1 | None]
+    errors: Required[list[FinishedExternalPostsSyncJobErrorsItem]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
 
 
 class JobFailedWebhook(TypedDict, total=False):
@@ -17091,6 +17144,11 @@ class PostValidation(TypedDict, total=False):
     destinations: Required[list[PostValidationDestinationsItem]]
 
 
+class HiddenPost(TypedDict, total=False):
+    id: Required[str]
+    hidden: Required[Literal[True]]
+
+
 class PostEditJobResultOption1(TypedDict, total=False):
     postId: Required[str]
     platform: Required[str]
@@ -17106,7 +17164,7 @@ class PostEditJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["post_edit"]]
     result: Required[PostEditJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class PostPin(TypedDict, total=False):
@@ -17164,7 +17222,7 @@ class PostUnpublishJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["post_unpublish"]]
     result: Required[PostUnpublishJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class MediaPreparationJobResultOption1(TypedDict, total=False):
@@ -17201,7 +17259,7 @@ class MediaPreparationJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["media_preparation"]]
     result: Required[MediaPreparationJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ProfileDeleteJobResultOption1(TypedDict, total=False):
@@ -17215,7 +17273,7 @@ class ProfileDeleteJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["profile_delete"]]
     result: Required[ProfileDeleteJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class QueueDeleteJobResultOption1(TypedDict, total=False):
@@ -17230,7 +17288,7 @@ class QueueDeleteJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["queue_delete"]]
     result: Required[QueueDeleteJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class QueueDeleteAllJobResultOption1(TypedDict, total=False):
@@ -17245,7 +17303,7 @@ class QueueDeleteAllJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["queue_delete_all"]]
     result: Required[QueueDeleteAllJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class PostBulkUploadJobResultOption1CreatedItem(TypedDict, total=False):
@@ -17270,7 +17328,7 @@ class PostBulkUploadJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["post_bulk_upload"]]
     result: Required[PostBulkUploadJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class PostBulkDeleteJobResultOption1(TypedDict, total=False):
@@ -17285,7 +17343,7 @@ class PostBulkDeleteJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["post_bulk_delete"]]
     result: Required[PostBulkDeleteJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class QueueReshuffleJobResultOption1(TypedDict, total=False):
@@ -17300,7 +17358,7 @@ class QueueReshuffleJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["queue_reshuffle"]]
     result: Required[QueueReshuffleJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class SupportRunJob(TypedDict, total=False):
@@ -17309,7 +17367,7 @@ class SupportRunJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["support_run"]]
     result: Required[StartedSupportRunJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ConversionAuditScanJobResultOption1NetworksItem(TypedDict, total=False):
@@ -17344,7 +17402,7 @@ class ConversionAuditScanJobResultOption1PublicReportOption1(TypedDict, total=Fa
 
 class ConversionAuditScanJobResultOption1(TypedDict, total=False):
     host: Required[str]
-    report: Required[FinishedJobOption36ResultOption1Report]
+    report: Required[FinishedConversionAuditScanJobResultOption1Report]
     networks: Required[list[ConversionAuditScanJobResultOption1NetworksItem]]
     topFixes: Required[list[ConversionAuditScanJobResultOption1TopFixesItem]]
     fixPrompt: Required[str]
@@ -17359,7 +17417,7 @@ class ConversionAuditScanJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["conversion_audit_scan"]]
     result: Required[ConversionAuditScanJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ConversionsSendJobResultOption1FailuresItem(TypedDict, total=False):
@@ -17411,7 +17469,7 @@ class ConversionsSendJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["conversions_send"]]
     result: Required[ConversionsSendJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class PostBulkValidationJob(TypedDict, total=False):
@@ -17420,7 +17478,7 @@ class PostBulkValidationJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["post_bulk_validation"]]
     result: Required[PostJobValidationOutput | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class ManagedAdAccountStopDeliveryJob(TypedDict, total=False):
@@ -17429,7 +17487,7 @@ class ManagedAdAccountStopDeliveryJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["managed_ad_account_stop_delivery"]]
     result: Required[ManagedAdAccountStopDeliveryStartedJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class CommentAutomationRewindJobResultOption1(TypedDict, total=False):
@@ -17455,7 +17513,7 @@ class CommentAutomationRewindJob(TypedDict, total=False):
     progress: Required[AccountDisconnectJobProgress]
     type: Required[Literal["comment_automation_rewind"]]
     result: Required[CommentAutomationRewindJobResultOption1 | None]
-    errors: Required[list[ConnectionErrorOption1]]
+    errors: Required[list[AccountDisconnectJobErrorsItem]]
 
 
 class MediaValidationOption1PlatformLimitsOption1Value(TypedDict, total=False):
@@ -19328,6 +19386,7 @@ class CreateConnectionBodyOption26(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
 
 
 class CreateConnectionBodyOption27(TypedDict, total=False):
@@ -19354,6 +19413,7 @@ class CreateConnectionBodyOption27(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
     fromAccountId: str
     locationId: str
     googleAccountId: str
@@ -19383,6 +19443,7 @@ class CreateConnectionBodyOption28(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
     fromAccountId: str
     pageId: str
 
@@ -19411,6 +19472,7 @@ class CreateConnectionBodyOption29(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
     fromOrgConnectionId: str
     email: str
     name: str
@@ -19421,6 +19483,7 @@ class CreateConnectionBodyOption30(TypedDict, total=False):
     profileId: Required[str]
     reconnectAccountId: str
     redirectUrl: str
+    hostedSelection: bool
     accessToken: str
     wabaId: str
     phoneNumberId: str
@@ -19455,6 +19518,7 @@ class CreateConnectionBodyOption31(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
     loginMethod: Literal["instagram_login", "facebook_login"]
 
 
@@ -19482,6 +19546,7 @@ class CreateConnectionBodyOption32(TypedDict, total=False):
         ]
     ]
     oauthAppId: str
+    hostedSelection: bool
     fromAccountId: str
 
 
@@ -19506,6 +19571,7 @@ class CreateConnectionBodyOption33(TypedDict, total=False):
     region: Literal["NA", "EU", "FE"]
     access: Literal["ads", "ads_read"]
     environment: Literal["production", "sandbox"]
+    hostedSelection: bool
 
 
 class CreateConnectionBodyOption34(TypedDict, total=False):
@@ -21184,6 +21250,86 @@ class ListAdAccountAdsQuery(TypedDict, total=False):
     include: str
 
 
+class ListAdAccountAdsResponseDataItemMetrics(TypedDict, total=False):
+    spend: Required[float]
+    impressions: Required[float]
+    reach: Required[float]
+    clicks: Required[float]
+    engagement: Required[float]
+    ctr: Required[float]
+    cpc: Required[float]
+    cpm: Required[float]
+    conversions: Required[float]
+    allConversions: Required[float]
+    costPerConversion: Required[float]
+    actions: Required[dict[str, float]]
+    actionValues: Required[dict[str, float]]
+    purchaseValue: Required[float]
+    roas: Required[float]
+    costPerAction: Required[dict[str, float]]
+    outboundClicks: Required[float]
+    outboundClicksCtr: Required[float]
+    inlineLinkClicks: Required[float]
+    inlineLinkClickCtr: Required[float]
+    uniqueClicks: Required[float]
+    uniqueCtr: Required[float]
+    funnel: Required[dict[str, float]]
+    engagementBreakdown: Required[dict[str, float]]
+    videoPlayActions: Required[float]
+    video30SecWatchedActions: Required[float]
+    videoThruplayWatchedActions: Required[float]
+    videoP25WatchedActions: Required[float]
+    videoP50WatchedActions: Required[float]
+    videoP75WatchedActions: Required[float]
+    videoP95WatchedActions: Required[float]
+    videoP100WatchedActions: Required[float]
+    videoAvgTimeWatchedActions: Required[float]
+    video2SecWatchedActions: Required[float]
+    video6SecWatchedActions: Required[float]
+    video6SecFocusedViews: Required[float]
+    costPerThruplay: Required[float]
+    lastSyncedAt: Required[str | None]
+    follows: Required[float | None]
+    costPerFollow: Required[float | None]
+
+
+class ListAdAccountAdsResponseDataItem(TypedDict, total=False):
+    id: Required[str]
+    name: Required[str]
+    platform: Required[str]
+    status: Required[str]
+    platformStatus: Required[str | None]
+    servingStatuses: Required[list[str]]
+    configuredStatus: Required[str | None]
+    reviewStatus: Required[str | None]
+    issuesInfo: Required[list[AdIssuesInfoOption1Item] | None]
+    rejectionReason: Required[str | None]
+    goal: Required[str | None]
+    adType: Required[str | None]
+    platformAdId: Required[str | None]
+    platformAdSetId: Required[str | None]
+    adSetName: Required[str | None]
+    platformCampaignId: Required[str | None]
+    campaignName: Required[str | None]
+    platformAdAccountId: Required[str]
+    platformAdAccountName: Required[str | None]
+    accountId: Required[str]
+    profileId: Required[str | None]
+    postId: Required[str | None]
+    isExternal: Required[bool]
+    currency: Required[str | None]
+    creativeType: Required[str | None]
+    platformCreativeType: Required[str | None]
+    thumbnailUrl: Required[str | None]
+    platformCreatedAt: Required[str | None]
+    createdAt: Required[str]
+    updatedAt: Required[str]
+    syncedAt: Required[str | None]
+    post: AdPostOption1 | None
+    metrics: ListAdAccountAdsResponseDataItemMetrics
+    details: dict[str, JsonValue]
+
+
 class ListAdAccountAdsResponseMeta(TypedDict, total=False):
     backfillPending: Required[bool]
     fromDate: Required[str | None]
@@ -21193,7 +21339,7 @@ class ListAdAccountAdsResponseMeta(TypedDict, total=False):
 
 
 class ListAdAccountAdsResponse(TypedDict, total=False):
-    data: Required[list[Ad]]
+    data: Required[list[ListAdAccountAdsResponseDataItem]]
     pagination: Required[ListExternalPostsResponsePagination]
     meta: Required[ListAdAccountAdsResponseMeta]
 
@@ -23987,6 +24133,10 @@ class UpdateAdBodyDemandGen(TypedDict, total=False):
     audienceId: str
 
 
+class UpdateAdBodyTargetingLocationsOption2(TypedDict, total=False):
+    countries: list[str]
+
+
 class UpdateAdBodyTargetingInterestsOption1Item(TypedDict, total=False):
     id: Required[str | float]
     name: str
@@ -24018,7 +24168,7 @@ class UpdateAdBodyTargeting(TypedDict, total=False):
             "android_paid_store",
         ]
     ]
-    locations: list[str] | AdAccountBoostRequestTargetingExcludedLocations
+    locations: list[str] | UpdateAdBodyTargetingLocationsOption2
     keywords: list[JsonValue]
     negativeKeywords: list[JsonValue]
     devices: list[
@@ -24903,6 +25053,17 @@ class UpdateBlogArticleBody(TypedDict, total=False):
     isPublished: bool
     publishDate: str
     fieldData: dict[str, JsonValue]
+
+
+class ListBlogDeliveriesQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    articleId: str
+
+
+class ListBlogDeliveriesResponse(TypedDict, total=False):
+    data: Required[list[BlogDelivery]]
+    pagination: Required[PlatformQueryPagePagination]
 
 
 class ListOperationsQuery(TypedDict, total=False):
@@ -27157,6 +27318,7 @@ class ListPostCommentsResponseMeta(TypedDict, total=False):
     platform: Required[str]
     postId: str
     adId: str
+    lastUpdated: str
 
 
 class ListPostCommentsResponse(TypedDict, total=False):
@@ -28515,6 +28677,7 @@ class SendMessageBodyRcs(TypedDict, total=False):
 class SendMessageBody(TypedDict, total=False):
     conversationId: str
     accountId: str
+    platformConversationId: str
     to: str
     toUsername: str
     skipDmCheck: bool
@@ -31964,6 +32127,7 @@ class ListTrackingTagsResponseDataItem(TypedDict, total=False):
     createdAt: Required[str | None]
     unavailable: Required[bool | None]
     ownerBusinessId: Required[str | None]
+    ownerPlatformAdAccountId: Required[str | None]
     autoTagging: Required[bool | None]
     automaticMatchingFields: Required[list[str] | None]
     events: Required[list[ListTrackingTagsResponseDataItemEventsOption1Item] | None]
@@ -32320,51 +32484,51 @@ ConversationLabel: TypeAlias = ErrorErrorDetailsOption11BusinessesItem
 DestinationScheduledFor: TypeAlias = str
 WhatsAppPlatformOptions: TypeAlias = dict[str, JsonValue]
 FinishedJob: TypeAlias = (
-    FinishedJobOption1
-    | FinishedJobOption2
-    | FinishedJobOption3
-    | FinishedJobOption4
-    | FinishedJobOption5
-    | FinishedJobOption6
-    | FinishedJobOption7
-    | FinishedJobOption8
-    | FinishedJobOption9
-    | FinishedJobOption10
-    | FinishedJobOption11
-    | FinishedJobOption12
-    | FinishedJobOption13
-    | FinishedJobOption14
-    | FinishedJobOption15
-    | FinishedJobOption16
-    | FinishedJobOption17
-    | FinishedJobOption18
-    | FinishedJobOption19
-    | FinishedJobOption20
-    | FinishedJobOption21
-    | FinishedJobOption22
-    | FinishedJobOption23
-    | FinishedJobOption24
-    | FinishedJobOption25
-    | FinishedJobOption26
-    | FinishedJobOption27
-    | FinishedJobOption28
-    | FinishedJobOption29
-    | FinishedJobOption30
-    | FinishedJobOption31
-    | FinishedJobOption32
-    | FinishedJobOption33
-    | FinishedJobOption34
-    | FinishedJobOption35
-    | FinishedJobOption36
-    | FinishedJobOption37
-    | FinishedJobOption38
-    | FinishedJobOption39
-    | FinishedJobOption40
-    | FinishedJobOption41
-    | FinishedJobOption42
-    | FinishedJobOption43
-    | FinishedJobOption44
-    | FinishedJobOption45
+    FinishedExternalPostsSyncJob
+    | FinishedMediaPreparationJob
+    | FinishedBroadcastRecipientImportJob
+    | FinishedContactImportJob
+    | FinishedCustomFieldDeleteJob
+    | FinishedSequenceEnrollmentJob
+    | FinishedAccountDisconnectJob
+    | FinishedAccountProfileMoveJob
+    | FinishedProfileDeleteJob
+    | FinishedPostEditJob
+    | FinishedPostUnpublishJob
+    | FinishedQueueDeleteJob
+    | FinishedQueueDeleteAllJob
+    | FinishedAdCopyJob
+    | FinishedAdSetCopyJob
+    | FinishedCampaignCopyJob
+    | FinishedCampaignStatusChangeJob
+    | FinishedAdsSyncJob
+    | FinishedPostBulkUploadJob
+    | FinishedPostBulkDeleteJob
+    | FinishedQueueReshuffleJob
+    | FinishedYouTubeVideoEditJob
+    | FinishedProductStateChangeJob
+    | FinishedProductTagsChangeJob
+    | FinishedCollectionProductsChangeJob
+    | FinishedOrderEditJob
+    | FinishedOrderCancelJob
+    | FinishedMetricReportJob
+    | FinishedAdCreateJob
+    | FinishedAdBoostJob
+    | FinishedAdMessagingJob
+    | FinishedAdVideoUploadJob
+    | FinishedCreatorAdsLaunchJob
+    | FinishedTeamMemberRemovalJob
+    | FinishedSupportRunJob
+    | FinishedConversionAuditScanJob
+    | FinishedAutomationApprovalJob
+    | FinishedMentionsSyncJob
+    | FinishedConversionsSendJob
+    | FinishedNegativeKeywordsWriteJob
+    | FinishedWonDealsBackfillJob
+    | FinishedPostBulkValidationJob
+    | FinishedManagedAdAccountStopDeliveryJob
+    | FinishedManagedAdReviewRecheckJob
+    | FinishedCommentAutomationRewindJob
 )
 Job: TypeAlias = (
     PublishJob
@@ -32791,7 +32955,7 @@ GetManagedAdSpendStatementResponse: TypeAlias = ManagedAdSpendStatement
 UpdateAdUrlTagsResponse: TypeAlias = GetAdUrlTagsResponse | AdChange
 ListAdAccountsItem: TypeAlias = ListAdAccountsResponseDataItem
 CreateAdAccountBody: TypeAlias = CreateAdAccountBodyOption1 | CreateAdAccountBodyOption2
-ListAdAccountAdsItem: TypeAlias = Ad
+ListAdAccountAdsItem: TypeAlias = ListAdAccountAdsResponseDataItem
 CreateAdAccountAdBody: TypeAlias = AdAccountAdRequest
 CreateAdAccountAdResponse: TypeAlias = AdCreateJob | AdChange
 CreateCampaignResultsUploadResponse: TypeAlias = CampaignResultsUploadJob
@@ -33342,6 +33506,8 @@ UnscheduleBlogArticlesResponse: TypeAlias = UnscheduledBlogArticles
 GetBlogArticleResponse: TypeAlias = BlogArticle
 UpdateBlogArticleResponse: TypeAlias = BlogArticle
 DeleteBlogArticleResponse: TypeAlias = DeletedBlogArticle
+ListBlogDeliveriesItem: TypeAlias = BlogDelivery
+CreateBlogTestDeliveryResponse: TypeAlias = BlogTestDelivery
 ListDiscordMembersQuery: TypeAlias = ListOAuthAppsQuery
 ListDiscordMembersItem: TypeAlias = DiscordMember
 GetDiscordMemberResponse: TypeAlias = DiscordMember
@@ -33834,6 +34000,7 @@ GetPostQuery: TypeAlias = GetAccountQuery
 GetPostResponse: TypeAlias = Post
 UpdatePostResponse: TypeAlias = Post
 DeletePostResponse: TypeAlias = DeletedResource
+HidePostResponse: TypeAlias = HiddenPost
 CreatePostEditBody: TypeAlias = (
     TwitterPostEdit
     | DiscordPostEdit
@@ -34069,6 +34236,8 @@ __all__ = [
     "AccountDailyPostUsage",
     "AccountDestination",
     "AccountDisconnectJob",
+    "AccountDisconnectJobErrorsItem",
+    "AccountDisconnectJobErrorsItemDetails",
     "AccountDisconnectJobProgress",
     "AccountDisconnectJobResultOption1",
     "AccountDisconnectedWebhook",
@@ -34532,6 +34701,8 @@ __all__ = [
     "BlogArticlePublishedWebhookDataObjectOption2",
     "BlogArticleResult",
     "BlogArticleResultErrorOption1",
+    "BlogDelivery",
+    "BlogTestDelivery",
     "BlueskyDestination",
     "BlueskyPlatformOptions",
     "BlueskyPostLeg",
@@ -35072,6 +35243,7 @@ __all__ = [
     "CreateBlogArticleResponse",
     "CreateBlogBody",
     "CreateBlogResponse",
+    "CreateBlogTestDeliveryResponse",
     "CreateBrandedCallingBusinessBody",
     "CreateBrandedCallingBusinessBodyBillingContact",
     "CreateBrandedCallingBusinessBodyOrganizationContact",
@@ -36054,120 +36226,122 @@ __all__ = [
     "FileDeletedWebhookData",
     "FileShareLink",
     "FileUpdatedWebhook",
+    "FinishedAccountDisconnectJob",
+    "FinishedAccountDisconnectJobResultOption1",
+    "FinishedAccountProfileMoveJob",
+    "FinishedAccountProfileMoveJobResultOption1",
+    "FinishedAdBoostJob",
+    "FinishedAdCopyJob",
+    "FinishedAdCopyJobResultOption1",
+    "FinishedAdCreateJob",
+    "FinishedAdCreateJobErrorsItem",
+    "FinishedAdCreateJobErrorsItemDetails",
+    "FinishedAdCreateJobErrorsItemDetailsCreatedObjectsItem",
+    "FinishedAdCreateJobResultOption1",
+    "FinishedAdCreateJobResultOption1AdsItem",
+    "FinishedAdCreateJobResultOption1ManagedReview",
+    "FinishedAdMessagingJob",
+    "FinishedAdSetCopyJob",
+    "FinishedAdSetCopyJobResultOption1",
+    "FinishedAdVideoUploadJob",
+    "FinishedAdVideoUploadJobResultOption1",
+    "FinishedAdsSyncJob",
+    "FinishedAdsSyncJobResultOption1",
+    "FinishedAutomationApprovalJob",
+    "FinishedAutomationApprovalJobResultOption1",
+    "FinishedAutomationApprovalJobResultOption1Changes",
+    "FinishedBroadcastRecipientImportJob",
+    "FinishedBroadcastRecipientImportJobResultOption1",
+    "FinishedCampaignCopyJob",
+    "FinishedCampaignCopyJobResultOption1",
+    "FinishedCampaignStatusChangeJob",
+    "FinishedCampaignStatusChangeJobResultOption1",
+    "FinishedCampaignStatusChangeJobResultOption1ResultsItem",
+    "FinishedCampaignStatusChangeJobResultOption1Totals",
+    "FinishedCollectionProductsChangeJob",
+    "FinishedCollectionProductsChangeJobResultOption1",
+    "FinishedCommentAutomationRewindJob",
+    "FinishedCommentAutomationRewindJobResultOption1",
+    "FinishedContactImportJob",
+    "FinishedContactImportJobResultOption1",
+    "FinishedContactImportJobResultOption1FailedItem",
+    "FinishedConversionAuditScanJob",
+    "FinishedConversionAuditScanJobResultOption1",
+    "FinishedConversionAuditScanJobResultOption1NetworksItem",
+    "FinishedConversionAuditScanJobResultOption1PublicReportOption1",
+    "FinishedConversionAuditScanJobResultOption1Report",
+    "FinishedConversionAuditScanJobResultOption1ReportPlatformsItem",
+    "FinishedConversionAuditScanJobResultOption1TopFixesItem",
+    "FinishedConversionsSendJob",
+    "FinishedConversionsSendJobResultOption1",
+    "FinishedConversionsSendJobResultOption1DropsItem",
+    "FinishedConversionsSendJobResultOption1FailuresItem",
+    "FinishedConversionsSendJobResultOption1QueuedItem",
+    "FinishedCreatorAdsLaunchJob",
+    "FinishedCreatorAdsLaunchJobResultOption1",
+    "FinishedCreatorAdsLaunchJobResultOption1ResultsItem",
+    "FinishedCustomFieldDeleteJob",
+    "FinishedCustomFieldDeleteJobResultOption1",
+    "FinishedExternalPostsSyncJob",
+    "FinishedExternalPostsSyncJobErrorsItem",
+    "FinishedExternalPostsSyncJobErrorsItemDetails",
+    "FinishedExternalPostsSyncJobProgress",
+    "FinishedExternalPostsSyncJobResultOption1",
+    "FinishedExternalPostsSyncJobResultOption1PostOption1",
+    "FinishedExternalPostsSyncJobResultOption1Synced",
     "FinishedJob",
-    "FinishedJobOption1",
-    "FinishedJobOption10",
-    "FinishedJobOption10ResultOption1",
-    "FinishedJobOption11",
-    "FinishedJobOption11ResultOption1",
-    "FinishedJobOption12",
-    "FinishedJobOption12ResultOption1",
-    "FinishedJobOption13",
-    "FinishedJobOption13ResultOption1",
-    "FinishedJobOption14",
-    "FinishedJobOption14ResultOption1",
-    "FinishedJobOption15",
-    "FinishedJobOption15ResultOption1",
-    "FinishedJobOption16",
-    "FinishedJobOption16ResultOption1",
-    "FinishedJobOption17",
-    "FinishedJobOption17ResultOption1",
-    "FinishedJobOption17ResultOption1ResultsItem",
-    "FinishedJobOption17ResultOption1Totals",
-    "FinishedJobOption18",
-    "FinishedJobOption18ResultOption1",
-    "FinishedJobOption19",
-    "FinishedJobOption19ResultOption1",
-    "FinishedJobOption19ResultOption1CreatedItem",
-    "FinishedJobOption19ResultOption1FailedItem",
-    "FinishedJobOption1Progress",
-    "FinishedJobOption1ResultOption1",
-    "FinishedJobOption1ResultOption1PostOption1",
-    "FinishedJobOption1ResultOption1Synced",
-    "FinishedJobOption2",
-    "FinishedJobOption20",
-    "FinishedJobOption20ResultOption1",
-    "FinishedJobOption21",
-    "FinishedJobOption21ResultOption1",
-    "FinishedJobOption22",
-    "FinishedJobOption22ResultOption1",
-    "FinishedJobOption23",
-    "FinishedJobOption23ResultOption1",
-    "FinishedJobOption23ResultOption1FailedItem",
-    "FinishedJobOption24",
-    "FinishedJobOption25",
-    "FinishedJobOption25ResultOption1",
-    "FinishedJobOption26",
-    "FinishedJobOption26ResultOption1",
-    "FinishedJobOption26ResultOption1Subtotal",
-    "FinishedJobOption27",
-    "FinishedJobOption27ResultOption1",
-    "FinishedJobOption28",
-    "FinishedJobOption28ResultOption1",
-    "FinishedJobOption29",
-    "FinishedJobOption29ErrorsItem",
-    "FinishedJobOption29ErrorsItemDetails",
-    "FinishedJobOption29ErrorsItemDetailsCreatedObjectsItem",
-    "FinishedJobOption29ResultOption1",
-    "FinishedJobOption29ResultOption1AdsItem",
-    "FinishedJobOption29ResultOption1ManagedReview",
-    "FinishedJobOption2ResultOption1",
-    "FinishedJobOption3",
-    "FinishedJobOption30",
-    "FinishedJobOption31",
-    "FinishedJobOption32",
-    "FinishedJobOption32ResultOption1",
-    "FinishedJobOption33",
-    "FinishedJobOption33ResultOption1",
-    "FinishedJobOption33ResultOption1ResultsItem",
-    "FinishedJobOption34",
-    "FinishedJobOption34ResultOption1",
-    "FinishedJobOption35",
-    "FinishedJobOption35ResultOption1",
-    "FinishedJobOption36",
-    "FinishedJobOption36ResultOption1",
-    "FinishedJobOption36ResultOption1NetworksItem",
-    "FinishedJobOption36ResultOption1PublicReportOption1",
-    "FinishedJobOption36ResultOption1Report",
-    "FinishedJobOption36ResultOption1ReportPlatformsItem",
-    "FinishedJobOption36ResultOption1TopFixesItem",
-    "FinishedJobOption37",
-    "FinishedJobOption37ResultOption1",
-    "FinishedJobOption37ResultOption1Changes",
-    "FinishedJobOption38",
-    "FinishedJobOption38ResultOption1",
-    "FinishedJobOption39",
-    "FinishedJobOption39ResultOption1",
-    "FinishedJobOption39ResultOption1DropsItem",
-    "FinishedJobOption39ResultOption1FailuresItem",
-    "FinishedJobOption39ResultOption1QueuedItem",
-    "FinishedJobOption3ResultOption1",
-    "FinishedJobOption4",
-    "FinishedJobOption40",
-    "FinishedJobOption40ResultOption1",
-    "FinishedJobOption41",
-    "FinishedJobOption41ResultOption1Option1",
-    "FinishedJobOption41ResultOption1Option2",
-    "FinishedJobOption42",
-    "FinishedJobOption43",
-    "FinishedJobOption43ResultOption1",
-    "FinishedJobOption44",
-    "FinishedJobOption44ResultOption1",
-    "FinishedJobOption45",
-    "FinishedJobOption45ResultOption1",
-    "FinishedJobOption4ResultOption1",
-    "FinishedJobOption4ResultOption1FailedItem",
-    "FinishedJobOption5",
-    "FinishedJobOption5ResultOption1",
-    "FinishedJobOption6",
-    "FinishedJobOption6ResultOption1",
-    "FinishedJobOption6ResultOption1FailedItem",
-    "FinishedJobOption7",
-    "FinishedJobOption7ResultOption1",
-    "FinishedJobOption8",
-    "FinishedJobOption8ResultOption1",
-    "FinishedJobOption9",
-    "FinishedJobOption9ResultOption1",
+    "FinishedManagedAdAccountStopDeliveryJob",
+    "FinishedManagedAdAccountStopDeliveryJobResultOption1",
+    "FinishedManagedAdReviewRecheckJob",
+    "FinishedManagedAdReviewRecheckJobResultOption1",
+    "FinishedMediaPreparationJob",
+    "FinishedMediaPreparationJobResultOption1",
+    "FinishedMentionsSyncJob",
+    "FinishedMentionsSyncJobResultOption1",
+    "FinishedMetricReportJob",
+    "FinishedMetricReportJobResultOption1",
+    "FinishedNegativeKeywordsWriteJob",
+    "FinishedNegativeKeywordsWriteJobResultOption1",
+    "FinishedOrderCancelJob",
+    "FinishedOrderCancelJobResultOption1",
+    "FinishedOrderEditJob",
+    "FinishedOrderEditJobResultOption1",
+    "FinishedOrderEditJobResultOption1Subtotal",
+    "FinishedPostBulkDeleteJob",
+    "FinishedPostBulkDeleteJobResultOption1",
+    "FinishedPostBulkUploadJob",
+    "FinishedPostBulkUploadJobResultOption1",
+    "FinishedPostBulkUploadJobResultOption1CreatedItem",
+    "FinishedPostBulkUploadJobResultOption1FailedItem",
+    "FinishedPostBulkValidationJob",
+    "FinishedPostEditJob",
+    "FinishedPostEditJobResultOption1",
+    "FinishedPostUnpublishJob",
+    "FinishedPostUnpublishJobResultOption1",
+    "FinishedProductStateChangeJob",
+    "FinishedProductStateChangeJobResultOption1",
+    "FinishedProductStateChangeJobResultOption1FailedItem",
+    "FinishedProductTagsChangeJob",
+    "FinishedProfileDeleteJob",
+    "FinishedProfileDeleteJobResultOption1",
+    "FinishedQueueDeleteAllJob",
+    "FinishedQueueDeleteAllJobResultOption1",
+    "FinishedQueueDeleteJob",
+    "FinishedQueueDeleteJobResultOption1",
+    "FinishedQueueReshuffleJob",
+    "FinishedQueueReshuffleJobResultOption1",
+    "FinishedSequenceEnrollmentJob",
+    "FinishedSequenceEnrollmentJobResultOption1",
+    "FinishedSequenceEnrollmentJobResultOption1FailedItem",
+    "FinishedSupportRunJob",
+    "FinishedSupportRunJobResultOption1",
+    "FinishedTeamMemberRemovalJob",
+    "FinishedTeamMemberRemovalJobResultOption1",
+    "FinishedWonDealsBackfillJob",
+    "FinishedWonDealsBackfillJobResultOption1Option1",
+    "FinishedWonDealsBackfillJobResultOption1Option2",
+    "FinishedYouTubeVideoEditJob",
+    "FinishedYouTubeVideoEditJobResultOption1",
     "FloodlightAdvertiser",
     "FollowXUserBody",
     "FollowXUserResponse",
@@ -36682,6 +36856,8 @@ __all__ = [
     "GooglebusinessDestination",
     "GooglebusinessPostEdit",
     "GooglebusinessPostLeg",
+    "HiddenPost",
+    "HidePostResponse",
     "HostSmsOptInProofBody",
     "HostSmsOptInProofResponse",
     "HubSpotContactProperties",
@@ -36827,6 +37003,8 @@ __all__ = [
     "ListAdAccountAdsItem",
     "ListAdAccountAdsQuery",
     "ListAdAccountAdsResponse",
+    "ListAdAccountAdsResponseDataItem",
+    "ListAdAccountAdsResponseDataItemMetrics",
     "ListAdAccountAdsResponseMeta",
     "ListAdAccountAdvertisableAppsQuery",
     "ListAdAccountAdvertisableAppsResponse",
@@ -36990,6 +37168,9 @@ __all__ = [
     "ListBlogArticlesItem",
     "ListBlogArticlesQuery",
     "ListBlogArticlesResponse",
+    "ListBlogDeliveriesItem",
+    "ListBlogDeliveriesQuery",
+    "ListBlogDeliveriesResponse",
     "ListBlogDraftsItem",
     "ListBlogDraftsQuery",
     "ListBlogDraftsResponse",
@@ -38444,6 +38625,7 @@ __all__ = [
     "UpdateAdBodyDemandGenImages",
     "UpdateAdBodyTargeting",
     "UpdateAdBodyTargetingInterestsOption1Item",
+    "UpdateAdBodyTargetingLocationsOption2",
     "UpdateAdChangeBody",
     "UpdateAdChangeResponse",
     "UpdateAdIdentityBody",

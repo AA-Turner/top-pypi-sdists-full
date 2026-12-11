@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from .command_grammar import CommandLineError, Guide, Help, parse_command, tokenize, usage_line
 from .command_registry import BY_PATH, EDITORIAL, GRAMMAR, GROUPS, OPERATOR_WRITE, READER_TOOLS, STAFF, SYSTEM_READ, Verb
-from .command_runner import InvalidArgument, Principal, ToolForbidden, _identity, _shown, _validate, run_command
+from .command_runner import GuidanceRequired, InvalidArgument, Principal, ToolForbidden, _identity, _shown, _validate, run_command
 from .grammar_help import guide_topic, guide_topics, render_help
 
 def list_tools(principal: Principal, *, staff: Any = None, reader: Callable[[dict], dict] | None = None) -> list[dict[str, Any]]:
@@ -91,7 +91,7 @@ PAPYRUS_DESCRIPTION = (
     "Read the newsroom with one CLI command per call: `<group> [<sub-noun>] <verb> [<id>] [--flag value]`. "
     "Pass shell-quoted `command` or an `argv` array. Put long Markdown in `body`. "
     "Use papyrus_write for [write] commands. Groups: {groups}. "
-    "Start with `help`, then `<group> --help`, then `<group> <verb> --help` for flags and examples; `guide --list` lists workflow recipes. "
+    "Start with `help`, then `<group> --help`, then `<group> <verb> --help` for flags and examples; `guide --list` lists workflow recipes and `skills list` the skills you can load. "
     "For writes, quote the `--version-id` and `--revision` returned by `show`. This server serves one site; `--site` is optional. "
     "Errors return `{{ok:false, error:{{code, message, usage}}}}`; `usage` is the exact line to fix the call.")
 
@@ -162,14 +162,19 @@ def _normal_site(name: str) -> str:
     return name.strip().lower().rstrip(".")
 
 
-#: The verbs whose result the MCP Apps card renders, and the commands the card may offer (the verbs marked ``card``).
-CARD_VERBS = {("stories", "show"), ("references", "show")}
-CARD_COMMANDS = tuple(verb.words for verb in GRAMMAR if verb.card)
+#: The views an MCP Apps host can draw (the files of lib/mcp/views) and the command words each may send. A verb that names a view (``Verb.view``) has its result drawn by it.
+VIEW_COMMANDS = {
+    "story": ("stories show", "stories evidence list", "stories procedure show", "stories set-rating", "references show", "reviews list", "reviews answer"),
+    "reference": ("references show", "references approve", "references reject", "references set-rating", "stories show"),
+    "queue": ("today", "reviews list", "reviews answer", "stories list", "stories show", "references show"),
+}
+VIEW_VERBS = {verb.path: verb.view for verb in GRAMMAR if verb.view}
+VIEW_COMMAND_WORDS = tuple(dict.fromkeys(words for words_of_view in VIEW_COMMANDS.values() for words in words_of_view))
 
 
-def card_commands(staff: Any) -> list[str]:
-    """The card commands this site runs, for the card to decide which buttons to draw."""
-    return [words for words in CARD_COMMANDS if _runnable(BY_PATH[tuple(words.split())], staff)]
+def view_commands(staff: Any) -> list[str]:
+    """The view commands this site runs, for a view to decide which controls to draw."""
+    return [words for words in VIEW_COMMAND_WORDS if _runnable(BY_PATH[tuple(words.split())], staff)]
 
 
 def call_unified_tool(principal: Principal, name: str, arguments: dict, *, staff: Any, meta: dict | None = None) -> dict:
@@ -206,12 +211,21 @@ def call_unified_tool(principal: Principal, name: str, arguments: dict, *, staff
             principal = replace(principal, is_agent=True)
         with editing_as(actor):
             result = run_command(principal, verb, parsed.arguments, staff=staff)
+    except GuidanceRequired as error:   # a refusal the grammar explains, with the hint that names the guidance to read (PPY-c2747f)
+        from .hints import Facts, attach
+
+        return attach(CommandLineError(error.code, error.message, usage_line(verb)).envelope(),
+                      Facts(verb.words, parsed.arguments, result=error.finding, error=error.code, surface="mcp", runnable=lambda found: _runnable(found, staff),
+                            is_agent=principal.is_agent, staff=staff))
     except Exception as error:
         try:
             error.papyrus_usage = usage_line(verb)
         except AttributeError:
             pass
         raise
-    if meta is not None and verb.path in CARD_VERBS:
-        meta["papyrus"] = {"availableCommands": card_commands(staff)}
-    return {"ok": True, "result": result}
+    if meta is not None and verb.view:
+        meta["papyrus"] = {"view": verb.view, "availableCommands": view_commands(staff)}
+    from .hints import Facts, attach
+
+    return attach({"ok": True, "result": result}, Facts(verb.words, parsed.arguments, result=result, surface="mcp", runnable=lambda found: _runnable(found, staff),
+                                                         is_agent=principal.is_agent, staff=staff))

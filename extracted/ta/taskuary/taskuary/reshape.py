@@ -217,10 +217,9 @@ def merge_tasks(store, src: int, dst: int, actor: str = 'owner') -> dict:
     # a dropped task: a held one too, which the drop's own sweep (pending only) leaves
     from . import ingest, verdicts
     result, drafts = agent_result(store, src)
-    for rid in [r['rid'] for r in verdicts.unsent(store, src)]: store.decide_review(rid, 'superseded', None, actor, note=f'folded into {task_ref(dst)}')
-    # ...and every other one still open on it (an empty draft, a card) is superseded by the fold too, never 'no reply' by the close below
+    # ...every one still open on it (an empty draft, a card too) is superseded by the fold, never 'no reply' by the close below
     for r in store._rows("SELECT ReviewId FROM review WHERE TaskId=? AND Status IN ('pending','held')", (src,)):
-        store.decide_review(r['ReviewId'], 'superseded', None, actor, note=f'folded into {task_ref(dst)}')
+        verdicts.settle(store, r['ReviewId'], 'superseded', None, actor, note=f'folded into {task_ref(dst)}')
     from . import concierge
     concierge.close_task(store, src, actor, save=False, status='dropped', press=False)       # the one close: an agent still on it stops with it
     store.audit('task', src, 'merged_into_task', actor, detail={'into': dst, 'messages': [m['MessageId'] for m in msgs]})
@@ -230,17 +229,12 @@ def merge_tasks(store, src: int, dst: int, actor: str = 'owner') -> dict:
 
 
 def agent_result(store, tid) -> tuple[str, list]:
-    """What the task's agent left, as plain text: its newest turn summary (what it did, what it left on the owner), else its newest
-    answer cut short - and the words of each unsent draft. Never its transcript."""
+    """What the task's agent left, as plain text: its newest answer cut short, with where the task stands now - and the words of each unsent
+    draft. Never its transcript."""
     from . import general, verdicts
-    summ = list(general.turn_summaries(store, tid).values())
-    s = summ[-1] if summ and isinstance(summ[-1], dict) else None
-    if s:
-        from .taskstate import said, standing
-        st = standing(store, tid)                          # ...where it stands now: a press of his since is newer than those words
-        result = ' '.join(x for x in [str(s.get('did') or ''), f'Now {said(st)}.' if st['waits_on'] in ('you', 'them') else ''] if x)
-    else:
-        last = next((c for c in reversed(store.list_comments(tid, internal=True)) if c.get('ActorType') == general.ASSISTANT_TYPE), None)
-        result = str((last or {}).get('Body') or '')[:1500]
+    from .taskstate import said, standing
+    last = next((c for c in reversed(store.list_comments(tid, internal=True)) if c.get('ActorType') == general.ASSISTANT_TYPE), None)
+    st = standing(store, tid)                          # ...where it stands now: a press of his since is newer than those words
+    result = ' '.join(x for x in [str((last or {}).get('Body') or '')[:1500], f'Now {said(st)}.' if last and st['waits_on'] in ('you', 'them') else ''] if x)
     drafts = [str((store.get_review(r['rid']) or {}).get('DraftText') or '') for r in verdicts.unsent(store, tid) if r['kind'] != 'action']
     return result.strip(), [d for d in drafts if d.strip()]

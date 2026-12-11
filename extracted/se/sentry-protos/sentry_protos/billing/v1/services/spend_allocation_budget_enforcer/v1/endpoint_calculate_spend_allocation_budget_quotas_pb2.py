@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from sentry_protos.billing.v1 import quota_config_pb2 as sentry__protos_dot_billing_dot_v1_dot_quota__config__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n}sentry_protos/billing/v1/services/spend_allocation_budget_enforcer/v1/endpoint_calculate_spend_allocation_budget_quotas.proto\x12\x45sentry_protos.billing.v1.services.spend_allocation_budget_enforcer.v1\x1a+sentry_protos/billing/v1/quota_config.proto\"V\n+CalculateSpendAllocationBudgetQuotasRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12\x12\n\nproject_id\x18\x02 \x01(\x04\"e\n,CalculateSpendAllocationBudgetQuotasResponse\x12\x35\n\x06quotas\x18\x01 \x03(\x0b\x32%.sentry_protos.billing.v1.QuotaConfigb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n}sentry_protos/billing/v1/services/spend_allocation_budget_enforcer/v1/endpoint_calculate_spend_allocation_budget_quotas.proto\x12\x45sentry_protos.billing.v1.services.spend_allocation_budget_enforcer.v1\x1a+sentry_protos/billing/v1/quota_config.proto\"V\n+CalculateSpendAllocationBudgetQuotasRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12\x12\n\nproject_id\x18\x02 \x01(\x04\"\x97\x01\n,CalculateSpendAllocationBudgetQuotasResponse\x12\x35\n\x06quotas\x18\x01 \x03(\x0b\x32%.sentry_protos.billing.v1.QuotaConfig\x12\x30\n(line_item_uids_with_remaining_allocation\x18\x02 \x03(\tb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,6 +34,6 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASREQUEST']._serialized_start=245
   _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASREQUEST']._serialized_end=331
-  _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASRESPONSE']._serialized_start=333
-  _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASRESPONSE']._serialized_end=434
+  _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASRESPONSE']._serialized_start=334
+  _globals['_CALCULATESPENDALLOCATIONBUDGETQUOTASRESPONSE']._serialized_end=485
 # @@protoc_insertion_point(module_scope)

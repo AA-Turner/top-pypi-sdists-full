@@ -17,7 +17,7 @@ import encodings.idna  # noqa: F401
 import warnings
 
 try:
-    import orjson as _json  # type: ignore[import]
+    import meteorjson as _json  # type: ignore[import]
 except ImportError:
     import json as _json
 
@@ -567,7 +567,7 @@ class PreparedRequest:
             else:
                 json_kwargs = {}
 
-                if not hasattr(_json, "orjson"):
+                if not hasattr(_json, "meteorjson"):
                     json_kwargs["allow_nan"] = False
 
                 try:

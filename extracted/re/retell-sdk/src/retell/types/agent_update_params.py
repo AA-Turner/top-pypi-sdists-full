@@ -16,23 +16,15 @@ __all__ = [
     "GuardrailConfig",
     "HandbookConfig",
     "HandbookConfigAIDisclosure",
-    "HandbookConfigAIDisclosureHandbookEntryConfig",
     "HandbookConfigConversational",
     "HandbookConfigCustomerSupport",
     "HandbookConfigEchoVerification",
-    "HandbookConfigEchoVerificationHandbookEntryConfig",
     "HandbookConfigHighEmpathy",
-    "HandbookConfigHighEmpathyHandbookEntryConfig",
     "HandbookConfigNatoPhoneticAlphabet",
-    "HandbookConfigNatoPhoneticAlphabetHandbookEntryConfig",
     "HandbookConfigNaturalFillerWords",
-    "HandbookConfigNaturalFillerWordsHandbookEntryConfig",
     "HandbookConfigScopeBoundaries",
-    "HandbookConfigScopeBoundariesHandbookEntryConfig",
     "HandbookConfigSmartMatching",
-    "HandbookConfigSmartMatchingHandbookEntryConfig",
     "HandbookConfigSpeechNormalization",
-    "HandbookConfigSpeechNormalizationHandbookEntryConfig",
     "IvrOption",
     "IvrOptionAction",
     "PiiConfig",
@@ -96,7 +88,7 @@ __all__ = [
 
 class AgentUpdateParams(TypedDict, total=False):
     version: Union[str, int]
-    """Optional version of the API to use for this request. Default to latest version."""
+    """Agent version to update. Defaults to the latest version."""
 
     agent_name: Optional[str]
     """The name of the agent. Only used for your own reference."""
@@ -663,7 +655,8 @@ class AgentUpdateParams(TypedDict, total=False):
     voice_id: str
     """Unique voice id used for the agent.
 
-    Find list of available voices and their preview in Dashboard.
+    Use a `voice_id` from list-voices, or one returned by clone-voice or
+    add-community-voice.
     """
 
     voice_model: Optional[
@@ -867,16 +860,13 @@ class GuardrailConfig(TypedDict, total=False):
     """
 
 
-class HandbookConfigAIDisclosureHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigAIDisclosure(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-HandbookConfigAIDisclosure: TypeAlias = Union[bool, HandbookConfigAIDisclosureHandbookEntryConfig]
 
 
 class HandbookConfigConversational(TypedDict, total=False):
@@ -891,7 +881,7 @@ class HandbookConfigCustomerSupport(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-class HandbookConfigEchoVerificationHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigEchoVerification(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -900,10 +890,7 @@ class HandbookConfigEchoVerificationHandbookEntryConfig(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-HandbookConfigEchoVerification: TypeAlias = Union[bool, HandbookConfigEchoVerificationHandbookEntryConfig]
-
-
-class HandbookConfigHighEmpathyHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigHighEmpathy(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -912,10 +899,7 @@ class HandbookConfigHighEmpathyHandbookEntryConfig(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-HandbookConfigHighEmpathy: TypeAlias = Union[bool, HandbookConfigHighEmpathyHandbookEntryConfig]
-
-
-class HandbookConfigNatoPhoneticAlphabetHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigNatoPhoneticAlphabet(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -924,10 +908,7 @@ class HandbookConfigNatoPhoneticAlphabetHandbookEntryConfig(TypedDict, total=Fal
     custom_prompt: Optional[str]
 
 
-HandbookConfigNatoPhoneticAlphabet: TypeAlias = Union[bool, HandbookConfigNatoPhoneticAlphabetHandbookEntryConfig]
-
-
-class HandbookConfigNaturalFillerWordsHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigNaturalFillerWords(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -936,10 +917,7 @@ class HandbookConfigNaturalFillerWordsHandbookEntryConfig(TypedDict, total=False
     custom_prompt: Optional[str]
 
 
-HandbookConfigNaturalFillerWords: TypeAlias = Union[bool, HandbookConfigNaturalFillerWordsHandbookEntryConfig]
-
-
-class HandbookConfigScopeBoundariesHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigScopeBoundaries(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -948,10 +926,7 @@ class HandbookConfigScopeBoundariesHandbookEntryConfig(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-HandbookConfigScopeBoundaries: TypeAlias = Union[bool, HandbookConfigScopeBoundariesHandbookEntryConfig]
-
-
-class HandbookConfigSmartMatchingHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigSmartMatching(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
@@ -960,19 +935,13 @@ class HandbookConfigSmartMatchingHandbookEntryConfig(TypedDict, total=False):
     custom_prompt: Optional[str]
 
 
-HandbookConfigSmartMatching: TypeAlias = Union[bool, HandbookConfigSmartMatchingHandbookEntryConfig]
-
-
-class HandbookConfigSpeechNormalizationHandbookEntryConfig(TypedDict, total=False):
+class HandbookConfigSpeechNormalization(TypedDict, total=False):
     """Configuration for an enabled handbook.
 
     Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty string intentionally injects no prompt for this handbook.
     """
 
     custom_prompt: Optional[str]
-
-
-HandbookConfigSpeechNormalization: TypeAlias = Union[bool, HandbookConfigSpeechNormalizationHandbookEntryConfig]
 
 
 class HandbookConfig(TypedDict, total=False):
@@ -982,53 +951,66 @@ class HandbookConfig(TypedDict, total=False):
     """
 
     ai_disclosure: HandbookConfigAIDisclosure
-    """When asked, acknowledge being a virtual assistant."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     conversational: HandbookConfigConversational
     """Conversational handbook."""
 
-    conversational_personality: bool
-    """Legacy name for conversational.
-
-    Cannot be sent together with conversational. For compatibility, true also
-    enables enable_colloquial_model when that field is omitted.
-    """
-
     customer_support: HandbookConfigCustomerSupport
     """Customer Support handbook."""
 
-    default_personality: bool
-    """Legacy name for customer_support.
-
-    Cannot be sent together with customer_support.
-    """
-
     echo_verification: HandbookConfigEchoVerification
-    """Repeat back and confirm important details (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     high_empathy: HandbookConfigHighEmpathy
-    """Warm acknowledgment of caller concerns."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     nato_phonetic_alphabet: HandbookConfigNatoPhoneticAlphabet
-    """Spell using NATO phonetic alphabet style (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     natural_filler_words: HandbookConfigNaturalFillerWords
-    """
-    Sprinkle natural speech fillers like "um", "you know" for a more human,
-    conversational tone.
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
     """
 
     scope_boundaries: HandbookConfigScopeBoundaries
-    """Stay within prompt/context scope, don't invent details."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
     smart_matching: HandbookConfigSmartMatching
-    """
-    Treat near-match similar words as same entity to reduce impact of transcription
-    error (voice only).
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
     """
 
     speech_normalization: HandbookConfigSpeechNormalization
-    """Convert numbers/dates/currency to spoken forms (voice only)."""
+    """Configuration for an enabled handbook.
+
+    Omit custom_prompt or set it to null to use the Retell-provided prompt. An empty
+    string intentionally injects no prompt for this handbook.
+    """
 
 
 class IvrOptionAction(TypedDict, total=False):
@@ -1226,6 +1208,8 @@ PostCallAnalysisData: TypeAlias = Union[
 
 
 class PostSessionToolAppToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1365,7 +1349,7 @@ class PostSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1419,6 +1403,14 @@ class PostSessionToolAppTool(TypedDict, total=False):
     when the result of the tool is obtained.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Only applies to during conversation functions; ignored by the pre/post
@@ -1427,6 +1419,8 @@ class PostSessionToolAppTool(TypedDict, total=False):
 
 
 class PostSessionToolCustomToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1527,9 +1521,10 @@ class PostSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -1599,6 +1594,14 @@ class PostSessionToolCustomTool(TypedDict, total=False):
     get update for the function call.
     """
 
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
+    """
+
     speak_during_execution: bool
     """
     Determines whether the agent would say sentence like "One moment, let me check
@@ -1618,6 +1621,8 @@ class PostSessionToolCustomTool(TypedDict, total=False):
 
 
 class PostSessionToolCodeToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -1759,6 +1764,8 @@ PostSessionToolSendSMSToolSMSContent: TypeAlias = Union[
 
 
 class PostSessionToolSendSMSToolConditionEquation(TypedDict, total=False):
+    """Deterministic comparison of dynamic variables."""
+
     left: Required[str]
     """Left side of the equation"""
 
@@ -2000,7 +2007,7 @@ class PreSessionToolAppTool(TypedDict, total=False):
     """
     Only applies to during conversation functions; ignored by the pre/post
     conversation. The message for the agent to speak when executing the tool. Only
-    applicable when speak_during_execution is true.
+    applicable when speak_during_execution or speak_before_execution is true.
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -2052,6 +2059,14 @@ class PreSessionToolAppTool(TypedDict, total=False):
     Only applies to during conversation functions; ignored by the pre/post
     conversation. Determines whether the agent would call LLM another time and speak
     when the result of the tool is obtained.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool
@@ -2129,9 +2144,10 @@ class PreSessionToolCustomTool(TypedDict, total=False):
     execution_message_description: str
     """The description for the sentence agent say during execution.
 
-    Only applicable when speak_during_execution is true. Can write what to say or
-    even provide examples. The default is "The message you will say to callee when
-    calling this tool. Make sure it fits into the conversation smoothly.".
+    Only applicable when speak_during_execution or speak_before_execution is true.
+    Can write what to say or even provide examples. The default is "The message you
+    will say to callee when calling this tool. Make sure it fits into the
+    conversation smoothly.".
     """
 
     execution_message_type: Literal["prompt", "static_text"]
@@ -2199,6 +2215,14 @@ class PreSessionToolCustomTool(TypedDict, total=False):
     Determines whether the agent would call LLM another time and speak when the
     result of function is obtained. Usually this needs to get turned on so user can
     get update for the function call.
+    """
+
+    speak_before_execution: bool
+    """During voice calls, finish speaking before starting this function.
+
+    If the caller interrupts the speech, start the function when playback stops.
+    Cannot be enabled with speak_during_execution. Ignored for chat and
+    pre/post-session tools.
     """
 
     speak_during_execution: bool

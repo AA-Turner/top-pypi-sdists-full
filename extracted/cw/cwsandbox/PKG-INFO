@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cwsandbox
-Version: 1.28.0
+Version: 1.30.0
 Summary: A Python client library for CoreWeave Sandbox
 Author: CoreWeave, Inc.
 License-Expression: Apache-2.0
@@ -33,7 +33,6 @@ Requires-Dist: pytest-cov>=4.1.0; extra == 'dev'
 Requires-Dist: pytest-dotenv>=0.5.2; extra == 'dev'
 Requires-Dist: pytest-xdist>=3.5.0; extra == 'dev'
 Requires-Dist: pytest>=8.0.0; extra == 'dev'
-Requires-Dist: python-semantic-release>=9.15.1; extra == 'dev'
 Requires-Dist: ruff>=0.6.0; extra == 'dev'
 Requires-Dist: types-protobuf<7,>=5; extra == 'dev'
 Requires-Dist: wandb>=0.29.0; extra == 'dev'

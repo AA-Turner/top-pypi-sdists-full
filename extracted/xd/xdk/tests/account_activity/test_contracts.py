@@ -59,8 +59,8 @@ class TestAccountActivityContracts:
             self.loopback_server.close()
 
 
-    def test_get_subscriptions_request_structure(self):
-        """Test get_subscriptions request structure."""
+    def test_delete_subscription_request_structure(self):
+        """Test delete_subscription request structure."""
         # Mock the session to capture request details
         with patch.object(self.client, "session") as mock_session:
             mock_response = Mock()
@@ -69,15 +69,16 @@ class TestAccountActivityContracts:
             mock_response.json.return_value = json.loads(r"""{}""")
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Prepare test parameters
             kwargs = {}
             # Add required parameters
             kwargs["webhook_id"] = "test_value"
+            kwargs["user_id"] = "test_value"
             # Add request body if required
             # Call the method
             try:
-                method = getattr(self.account_activity_client, "get_subscriptions")
+                method = getattr(self.account_activity_client, "delete_subscription")
                 # Check if this is a true streaming operation (has stream_config parameter)
                 import types
                 import inspect
@@ -100,7 +101,7 @@ class TestAccountActivityContracts:
                     )
                     # First call returns mock response, second call raises to prevent infinite reconnect loop
                     from xdk.streaming import StreamError, StreamErrorType
-                    mock_session.get.side_effect = [
+                    mock_session.delete.side_effect = [
                         mock_streaming_response,
                         StreamError(
                             "Test complete", StreamErrorType.AUTHENTICATION_ERROR
@@ -149,18 +150,16 @@ class TestAccountActivityContracts:
                 # Verify the request was made
                 if is_streaming:
                     # Streaming methods may be called twice (first success, then error to stop reconnect loop)
-                    assert mock_session.get.call_count >= 1
+                    assert mock_session.delete.call_count >= 1
                 else:
-                    mock_session.get.assert_called_once()
+                    mock_session.delete.assert_called_once()
                 # Verify request structure
-                call_args = mock_session.get.call_args
+                call_args = mock_session.delete.call_args
                 # Check URL structure
                 called_url = (
                     call_args[0][0] if call_args[0] else call_args[1].get("url", "")
                 )
-                expected_path = (
-                    "/2/account_activity/webhooks/{webhook_id}/subscriptions/all/list"
-                )
+                expected_path = "/2/account_activity/webhooks/{webhook_id}/subscriptions/{user_id}/all"
                 assert expected_path.replace("{", "").replace(
                     "}", ""
                 ) in called_url or any(
@@ -186,14 +185,14 @@ class TestAccountActivityContracts:
                     or "not fully defined" in err_str
                 ):
                     # Validation error is acceptable - request was made, just response parsing failed
-                    mock_session.get.assert_called_once()
+                    mock_session.delete.assert_called_once()
                 else:
-                    pytest.fail(f"Contract test failed for get_subscriptions: {e}")
+                    pytest.fail(f"Contract test failed for delete_subscription: {e}")
 
 
-    def test_get_subscriptions_required_parameters(self):
-        """Test that get_subscriptions handles parameters correctly."""
-        method = getattr(self.account_activity_client, "get_subscriptions")
+    def test_delete_subscription_required_parameters(self):
+        """Test that delete_subscription handles parameters correctly."""
+        method = getattr(self.account_activity_client, "delete_subscription")
         # Test with missing required parameters - mock the request to avoid network calls
         with patch.object(self.client, "session") as mock_session:
             # Mock a 400 response (typical for missing required parameters)
@@ -201,7 +200,7 @@ class TestAccountActivityContracts:
             mock_response.status_code = 400
             mock_response.json.return_value = {"error": "Missing required parameters"}
             mock_response.raise_for_status.side_effect = Exception("Bad Request")
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Call without required parameters should either raise locally or via server response
             # For generator methods (paginated), we need to iterate to trigger the exception
             import types
@@ -213,8 +212,8 @@ class TestAccountActivityContracts:
                     next(result)
 
 
-    def test_get_subscriptions_response_structure(self):
-        """Test get_subscriptions response structure validation."""
+    def test_delete_subscription_response_structure(self):
+        """Test delete_subscription response structure validation."""
         with patch.object(self.client, "session") as mock_session:
             # Create mock response from the OpenAPI response schema (minimal valid payload)
             mock_response_data = json.loads(r"""{}""")
@@ -224,13 +223,14 @@ class TestAccountActivityContracts:
             mock_response.content = b"binary_data"
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Prepare minimal valid parameters
             kwargs = {}
             kwargs["webhook_id"] = "test"
+            kwargs["user_id"] = "test"
             # Add request body if required
             # Call method and verify response structure
-            method = getattr(self.account_activity_client, "get_subscriptions")
+            method = getattr(self.account_activity_client, "delete_subscription")
             import inspect
             if "stream_config" in inspect.signature(method).parameters:
                 # Streaming operations yield from a live connection; response
@@ -264,13 +264,13 @@ class TestAccountActivityContracts:
                 )
 
 
-    def test_get_subscriptions_loopback_http_roundtrip(self):
-        """Execute get_subscriptions end-to-end over real TCP loopback HTTP."""
+    def test_delete_subscription_loopback_http_roundtrip(self):
+        """Execute delete_subscription end-to-end over real TCP loopback HTTP."""
         import types as _types
         from examples.mock_x_api_server import MockResponse
         from xdk.streaming import StreamConfig
         self.loopback_server.reset()
-        full_mock_json = '{"data":{"application_id":"test_value","subscriptions":[{}],"webhook_id":"test_value","webhook_url":"test_value"}}'
+        full_mock_json = '{"data":{"subscribed":true}}'
         self.loopback_server.set_responder(
             lambda _req: MockResponse.json(
                 200,
@@ -279,7 +279,8 @@ class TestAccountActivityContracts:
         )
         kwargs = {}
         kwargs["webhook_id"] = "test_value"
-        method = getattr(self.loopback_account_activity_client, "get_subscriptions")
+        kwargs["user_id"] = "test_value"
+        method = getattr(self.loopback_account_activity_client, "delete_subscription")
         result = method(**kwargs)
         if isinstance(result, _types.GeneratorType):
             first_item = next(result)
@@ -294,7 +295,7 @@ class TestAccountActivityContracts:
                 assert isinstance(dumped, (dict, list))
         recorded = self.loopback_server.last_request()
         assert recorded is not None
-        assert recorded.method == "GET"
+        assert recorded.method == "DELETE"
         assert recorded.first_header("authorization") is not None
 
 
@@ -1048,8 +1049,8 @@ class TestAccountActivityContracts:
         assert recorded.first_header("authorization") is not None
 
 
-    def test_delete_subscription_request_structure(self):
-        """Test delete_subscription request structure."""
+    def test_get_subscriptions_request_structure(self):
+        """Test get_subscriptions request structure."""
         # Mock the session to capture request details
         with patch.object(self.client, "session") as mock_session:
             mock_response = Mock()
@@ -1058,16 +1059,15 @@ class TestAccountActivityContracts:
             mock_response.json.return_value = json.loads(r"""{}""")
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.delete.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Prepare test parameters
             kwargs = {}
             # Add required parameters
             kwargs["webhook_id"] = "test_value"
-            kwargs["user_id"] = "test_value"
             # Add request body if required
             # Call the method
             try:
-                method = getattr(self.account_activity_client, "delete_subscription")
+                method = getattr(self.account_activity_client, "get_subscriptions")
                 # Check if this is a true streaming operation (has stream_config parameter)
                 import types
                 import inspect
@@ -1090,7 +1090,7 @@ class TestAccountActivityContracts:
                     )
                     # First call returns mock response, second call raises to prevent infinite reconnect loop
                     from xdk.streaming import StreamError, StreamErrorType
-                    mock_session.delete.side_effect = [
+                    mock_session.get.side_effect = [
                         mock_streaming_response,
                         StreamError(
                             "Test complete", StreamErrorType.AUTHENTICATION_ERROR
@@ -1139,16 +1139,18 @@ class TestAccountActivityContracts:
                 # Verify the request was made
                 if is_streaming:
                     # Streaming methods may be called twice (first success, then error to stop reconnect loop)
-                    assert mock_session.delete.call_count >= 1
+                    assert mock_session.get.call_count >= 1
                 else:
-                    mock_session.delete.assert_called_once()
+                    mock_session.get.assert_called_once()
                 # Verify request structure
-                call_args = mock_session.delete.call_args
+                call_args = mock_session.get.call_args
                 # Check URL structure
                 called_url = (
                     call_args[0][0] if call_args[0] else call_args[1].get("url", "")
                 )
-                expected_path = "/2/account_activity/webhooks/{webhook_id}/subscriptions/{user_id}/all"
+                expected_path = (
+                    "/2/account_activity/webhooks/{webhook_id}/subscriptions/all/list"
+                )
                 assert expected_path.replace("{", "").replace(
                     "}", ""
                 ) in called_url or any(
@@ -1174,14 +1176,14 @@ class TestAccountActivityContracts:
                     or "not fully defined" in err_str
                 ):
                     # Validation error is acceptable - request was made, just response parsing failed
-                    mock_session.delete.assert_called_once()
+                    mock_session.get.assert_called_once()
                 else:
-                    pytest.fail(f"Contract test failed for delete_subscription: {e}")
+                    pytest.fail(f"Contract test failed for get_subscriptions: {e}")
 
 
-    def test_delete_subscription_required_parameters(self):
-        """Test that delete_subscription handles parameters correctly."""
-        method = getattr(self.account_activity_client, "delete_subscription")
+    def test_get_subscriptions_required_parameters(self):
+        """Test that get_subscriptions handles parameters correctly."""
+        method = getattr(self.account_activity_client, "get_subscriptions")
         # Test with missing required parameters - mock the request to avoid network calls
         with patch.object(self.client, "session") as mock_session:
             # Mock a 400 response (typical for missing required parameters)
@@ -1189,7 +1191,7 @@ class TestAccountActivityContracts:
             mock_response.status_code = 400
             mock_response.json.return_value = {"error": "Missing required parameters"}
             mock_response.raise_for_status.side_effect = Exception("Bad Request")
-            mock_session.delete.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Call without required parameters should either raise locally or via server response
             # For generator methods (paginated), we need to iterate to trigger the exception
             import types
@@ -1201,8 +1203,8 @@ class TestAccountActivityContracts:
                     next(result)
 
 
-    def test_delete_subscription_response_structure(self):
-        """Test delete_subscription response structure validation."""
+    def test_get_subscriptions_response_structure(self):
+        """Test get_subscriptions response structure validation."""
         with patch.object(self.client, "session") as mock_session:
             # Create mock response from the OpenAPI response schema (minimal valid payload)
             mock_response_data = json.loads(r"""{}""")
@@ -1212,14 +1214,13 @@ class TestAccountActivityContracts:
             mock_response.content = b"binary_data"
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.delete.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Prepare minimal valid parameters
             kwargs = {}
             kwargs["webhook_id"] = "test"
-            kwargs["user_id"] = "test"
             # Add request body if required
             # Call method and verify response structure
-            method = getattr(self.account_activity_client, "delete_subscription")
+            method = getattr(self.account_activity_client, "get_subscriptions")
             import inspect
             if "stream_config" in inspect.signature(method).parameters:
                 # Streaming operations yield from a live connection; response
@@ -1253,13 +1254,13 @@ class TestAccountActivityContracts:
                 )
 
 
-    def test_delete_subscription_loopback_http_roundtrip(self):
-        """Execute delete_subscription end-to-end over real TCP loopback HTTP."""
+    def test_get_subscriptions_loopback_http_roundtrip(self):
+        """Execute get_subscriptions end-to-end over real TCP loopback HTTP."""
         import types as _types
         from examples.mock_x_api_server import MockResponse
         from xdk.streaming import StreamConfig
         self.loopback_server.reset()
-        full_mock_json = '{"data":{"subscribed":true}}'
+        full_mock_json = '{"data":{"application_id":"test_value","subscriptions":[{}],"webhook_id":"test_value","webhook_url":"test_value"}}'
         self.loopback_server.set_responder(
             lambda _req: MockResponse.json(
                 200,
@@ -1268,8 +1269,7 @@ class TestAccountActivityContracts:
         )
         kwargs = {}
         kwargs["webhook_id"] = "test_value"
-        kwargs["user_id"] = "test_value"
-        method = getattr(self.loopback_account_activity_client, "delete_subscription")
+        method = getattr(self.loopback_account_activity_client, "get_subscriptions")
         result = method(**kwargs)
         if isinstance(result, _types.GeneratorType):
             first_item = next(result)
@@ -1284,5 +1284,5 @@ class TestAccountActivityContracts:
                 assert isinstance(dumped, (dict, list))
         recorded = self.loopback_server.last_request()
         assert recorded is not None
-        assert recorded.method == "DELETE"
+        assert recorded.method == "GET"
         assert recorded.first_header("authorization") is not None

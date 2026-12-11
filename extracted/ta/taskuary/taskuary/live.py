@@ -27,6 +27,16 @@ KINDS = (FEED, INGEST, TASK, RUN, CHAT, ARRIVE)
 _last = int(time.time() * 1000)
 _seq = itertools.count(_last + 1)
 TAB = contextvars.ContextVar('taskuary_tab', default=None)
+# ...AND WHAT A REQUEST ITSELF WROTE (the frozen-copy walk, 2026-12-08: a row opened was read twice - once for its write's wake-up, once
+# more for the answer that brought no rail): the stamps of its wake-ups, None for one unstamped. Its answer says `wrote()`, and the page
+# reads the rail for that as it reads for a wake-up (AssistantView.reloadFor) - never again when a read it holds began after both
+WROTE = contextvars.ContextVar('taskuary_wrote', default=None)
+
+
+def wrote():
+    """The newest stamp of this request's own wake-ups, 0 where it woke none - or None where one was unstamped, which is never covered."""
+    got = WROTE.get()
+    return None if got is None or None in got else max(got, default=0)
 
 
 def seq() -> int:
@@ -129,6 +139,11 @@ def emit(kind, **payload):
         t.start()
 
 
+def tell(msg: dict):
+    """One event to every tab, as it is and at once: each is its own (a press's result), so none waits a window or rides another."""
+    _broadcast(msg)
+
+
 def flush():
     """Send whatever is waiting, now. Tests use this instead of sleeping the debounce."""
     with _lock:
@@ -183,7 +198,9 @@ async def serve(ws):
     bind(asyncio.get_running_loop())
     attach(ws)
     try:
-        await ws.send_json({'type': 'hello'})
+        # ...and the hello says the newest write there is (seq): a page whose every read began at it missed nothing, and reads nothing again
+        # for it - a hello with no stamp read as "everything moved", and each listener of a page just loaded asked its own read a second time
+        await ws.send_json({'type': 'hello', 'seq': seq()})
         while True:
             await ws.receive_text()
     finally:

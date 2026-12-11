@@ -4,12 +4,19 @@
 
 import re
 from html import escape
-from typing import Callable, MutableMapping, Optional, Sequence, Tuple, cast
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    MutableMapping,
+    Optional,
+    Sequence,
+    Tuple,
+    cast,
+)
 
 import pygments
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import escapeHtml, unescapeAll
-from markdown_it.renderer import RendererHTML
 from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
@@ -17,6 +24,9 @@ from markupsafe import Markup
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 from pygments.util import ClassNotFound
+
+if TYPE_CHECKING:
+    from markdown_it.renderer import RendererHTML
 
 # This mirrors RstToHtmlFragmentWriter.BASE_SETTINGS' "syntax_highlight":
 # "short", so that Markdown and RST code blocks emit the same short Pygments
@@ -49,10 +59,10 @@ _MARKDOWN_PARSER = MarkdownIt(
     "default",
     {"html": True, "highlight": _highlight_fenced_code_with_pygments},
 )
-_MARKDOWN_RENDERER = cast(RendererHTML, _MARKDOWN_PARSER.renderer)
+_MARKDOWN_RENDERER = cast("RendererHTML", _MARKDOWN_PARSER.renderer)
 _FenceRenderer = Callable[[Sequence[Token], int, OptionsDict, EnvType], str]
 _MARKDOWN_RENDERER_RULES = cast(
-    MutableMapping[str, _FenceRenderer], _MARKDOWN_RENDERER.rules
+    "MutableMapping[str, _FenceRenderer]", _MARKDOWN_RENDERER.rules
 )
 _DEFAULT_FENCE_RENDERER: _FenceRenderer = _MARKDOWN_RENDERER_RULES["fence"]
 

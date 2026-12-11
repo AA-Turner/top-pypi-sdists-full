@@ -14,6 +14,7 @@ from ..models.extra_purchase_failure_class_type_1 import ExtraPurchaseFailureCla
 from ..models.extra_purchase_failure_class_type_2_type_1 import ExtraPurchaseFailureClassType2Type1
 from ..models.extra_purchase_failure_class_type_3_type_1 import ExtraPurchaseFailureClassType3Type1
 from ..models.extra_purchase_recurrence import ExtraPurchaseRecurrence
+from ..models.extra_purchase_source import ExtraPurchaseSource
 from ..models.extra_purchase_status import ExtraPurchaseStatus
 from ..models.payment_decline_class import PaymentDeclineClass
 from ..types import UNSET, Unset
@@ -68,6 +69,7 @@ class ExtraPurchase:
         domain_id (None | Unset | UUID):
         mailbox_id (None | Unset | UUID):
         mail_service_id (None | Unset | UUID):
+        source (ExtraPurchaseSource | Unset): Where the sale came from (`zinnhub`, `v1`); empty for our own surfaces.
         order_id (None | Unset | UUID): The order this purchase was charged on — or, while `awaiting_payment` (Q225), is
             waiting to be paid on: settle it with `payOrder`. `null` for a staff comp or a purchase paid from AI credit,
             which have no order.
@@ -112,6 +114,7 @@ class ExtraPurchase:
     domain_id: None | Unset | UUID = UNSET
     mailbox_id: None | Unset | UUID = UNSET
     mail_service_id: None | Unset | UUID = UNSET
+    source: ExtraPurchaseSource | Unset = UNSET
     order_id: None | Unset | UUID = UNSET
     next_renewal_on: datetime.date | None | Unset = UNSET
     renews_as: ExtraPurchaseRenewsAsType1 | None | Unset = UNSET
@@ -201,6 +204,10 @@ class ExtraPurchase:
         else:
             mail_service_id = self.mail_service_id
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
         order_id: None | str | Unset
         if isinstance(self.order_id, Unset):
             order_id = UNSET
@@ -288,6 +295,8 @@ class ExtraPurchase:
             field_dict["mailbox_id"] = mailbox_id
         if mail_service_id is not UNSET:
             field_dict["mail_service_id"] = mail_service_id
+        if source is not UNSET:
+            field_dict["source"] = source
         if order_id is not UNSET:
             field_dict["order_id"] = order_id
         if next_renewal_on is not UNSET:
@@ -472,6 +481,13 @@ class ExtraPurchase:
 
         mail_service_id = _parse_mail_service_id(d.pop("mail_service_id", UNSET))
 
+        _source = d.pop("source", UNSET)
+        source: ExtraPurchaseSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = ExtraPurchaseSource(_source)
+
         def _parse_order_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -613,6 +629,7 @@ class ExtraPurchase:
             domain_id=domain_id,
             mailbox_id=mailbox_id,
             mail_service_id=mail_service_id,
+            source=source,
             order_id=order_id,
             next_renewal_on=next_renewal_on,
             renews_as=renews_as,

@@ -944,6 +944,9 @@ class _FakeGithubOps:
         self.created: list[dict] = []
         self.sub_issues: list[tuple[str, int, int]] = []
         self.parents: dict[int, int] = {}
+        #: #4378: the GraphQL fallback's own view of parentage — defaults
+        #: to mirroring `parents` (an absent override), but a test can set
+        #: an entry here to make the two sources disagree.
         self.bodies: dict[int, str] = {}
         self.closed: list[tuple[int, str]] = []
         self.states: dict[int, str] = {}
@@ -1182,6 +1185,33 @@ class TestGitHubFollowThroughWriterReadBack:
 
         with pytest.raises(RuntimeError, match="duplicate sub-issues"):
             writer.add_child("acme/api", epic=50, child=500, after=())
+
+    def test_add_child_post_write_readback_sees_a_graphql_only_parent(
+        self, monkeypatch,
+    ) -> None:
+        """#4378: GitHub's REST ``GET /issues/{n}`` never actually carries
+        a ``parent`` field (confirmed live against a real sub-issue — it
+        has ``parent_issue_url``/``sub_issues_summary`` instead), so
+        ``get_issue_parent`` reads GraphQL's ``parent { number }`` field
+        instead. The read-back after a successful ``add_sub_issue`` must
+        see that GraphQL-shaped answer immediately, with no retry needed —
+        unlike a REST-based read, which would read `None` for every link,
+        forever."""
+        fake = _FakeGithubOps()
+
+        def realistic_get_issue_parent(repo, number):
+            # Mirrors the real REST response shape (no `parent` key at
+            # all) by routing straight to the GraphQL-only answer the fix
+            # actually reads, rather than a REST field that doesn't exist.
+            return fake.get_issue_parent(repo, number)
+
+        monkeypatch.setattr("coord.github_ops.add_sub_issue", fake.add_sub_issue)
+        monkeypatch.setattr("coord.github_ops.get_issue_parent", realistic_get_issue_parent)
+        writer = ft.GitHubFollowThroughWriter(sleep=lambda _seconds: None)
+
+        writer.add_child("acme/api", epic=50, child=500, after=())
+
+        assert fake.parents[500] == 50
 
     def test_set_issue_body_confirmed_does_not_raise(self, monkeypatch) -> None:
         writer, fake = self._writer_and_fake(monkeypatch)

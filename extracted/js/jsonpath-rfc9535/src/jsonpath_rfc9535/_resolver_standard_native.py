@@ -51,8 +51,14 @@ class StandardResolverNative(Resolver_):
 
     def _resolve(self, segments: Sequence[Segment]) -> Iterable[Node]:
         nodes: Iterable[Node] = [(self.root, (), None)]
+        i = 0
         for segment in segments:
-            nodes = self._resolve_segment(segment, nodes)
+            # Guard against potential `RecursionError` from deeply nested generator functions.
+            i += 1  # noqa: SIM113
+            if i % 100:
+                nodes = self._resolve_segment(segment, nodes)
+            else:
+                nodes = list(self._resolve_segment(segment, nodes))
         return nodes
 
     def _resolve_segment(
@@ -74,11 +80,11 @@ class StandardResolverNative(Resolver_):
         obj = node[0]
 
         match selector:
-            case (_ast.NAME_SELECTOR, _, name):
+            case (_ast.NAME_SELECTOR, _, name, _):
                 if isinstance(obj, dict) and name in obj:
                     yield self.new_child(node, name, obj[name])
 
-            case (_ast.INDEX_SELECTOR, _, index):
+            case (_ast.INDEX_SELECTOR, _, index, _):
                 if isinstance(obj, list) and len(obj) >= abs(index) + int(index >= 0):
                     if index < 0 and len(obj) >= abs(index):
                         index = len(obj) + index
@@ -176,6 +182,9 @@ class StandardResolverNative(Resolver_):
                 right_ = self._evaluate_expression(right, current_key, current_value)
                 return self.lt(right_, left_) or self.eq(left_, right_)
 
+            case (_ast.GROUP_EXPR, _, expr_):
+                return self._evaluate_expression(expr_, current_key, current_value)
+
             case (_ast.ABSOLUTE_QUERY_EXPR, _, segments):
                 return NodeList(self.resolve(self.env, segments, self.root))
 
@@ -220,7 +229,7 @@ class StandardResolverNative(Resolver_):
 
             if isinstance(obj, dict):
                 for key, val in obj.items():
-                    if isinstance(key, str) and isinstance(val, (dict, list)):
+                    if isinstance(key, str) and isinstance(val, (dict, list)):  # pyright: ignore[reportUnnecessaryIsInstance]
                         yield from visit_(self.new_child(node, key, val), depth + 1)
 
             elif isinstance(obj, list):

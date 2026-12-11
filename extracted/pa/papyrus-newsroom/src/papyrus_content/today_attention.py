@@ -110,7 +110,7 @@ def review_line(request: Mapping[str, Any], time_zone: str, day: str) -> dict[st
         "kind": "review", "id": request["id"], "mode": mode, "modeWords": MODE_WORDS.get(str(mode), str(mode)),
         "mark": FLAG_MARK if mode == "flag" else QUESTION_MARK, "reason": request.get("reason") or "", "ask": request.get("ask") or None,
         "subject": dict(request.get("subject") or {}), "subjectWords": _rating_rows_words(request) or _subject_words(request.get("subject") or {}),
-        "raisedBy": request.get("raisedBy"), "raisedAt": request.get("raisedAt"),
+        "raisedBy": request.get("raisedBy"), "raisedAt": request.get("raisedAt"), "revision": request.get("updatedAt"),
         "deadline": request.get("deadline") or None, "deadlineLocal": local_time(request.get("deadline"), time_zone, day),
         "action": {"kind": action, "words": ACTIONS[action], "requestId": request["id"],
                    "command": f"papyrus reviews show --id {request['id']}" if action == "open" else f"papyrus reviews answer --id {request['id']} --decision approve|reject"},
@@ -157,7 +157,7 @@ def overdue_line(entry: Mapping[str, Any], time_zone: str, day: str) -> dict[str
     """An Overdue record (`overdue.read`), with its due time in the site's zone. Its action is Wake now: its own timer's wake sent again (`agents_wake_overdue`)."""
     return {**entry, "kind": "overdue", "record": entry["kind"], "dueLocal": local_time(entry["dueAt"], time_zone, day),
             "action": {"kind": "wake_now", "words": ACTIONS["wake_now"], "record": entry["kind"], "recordId": entry["id"], "available": True, "note": WAKE_NOW_NOTE,
-                       "command": f"papyrus procedures wake-overdue --record {entry['kind']} --id {entry['id']} --reason TEXT"}}
+                       "command": f"papyrus procedures overdue wake --record {entry['kind']} --id {entry['id']} --reason TEXT"}}
 
 
 def needs_attention(attention_runs: Iterable[Mapping[str, Any]], overdue_entries: Iterable[Mapping[str, Any]], open_requests: Iterable[Mapping[str, Any]],

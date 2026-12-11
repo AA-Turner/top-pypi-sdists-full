@@ -143,8 +143,6 @@ class SchemaManager:
             finished_at TIMESTAMP,
             finish_reason VARCHAR(255),
             requests_count INTEGER DEFAULT 0,
-            success_requests INTEGER DEFAULT 0,
-            failed_requests INTEGER DEFAULT 0,
             items_count INTEGER DEFAULT 0,
             logs_count INTEGER DEFAULT 0,
             errors_count INTEGER DEFAULT 0,
@@ -323,9 +321,14 @@ class SchemaManager:
                     f"SELECT id FROM {spiders} WHERE name = %s", (name,)
                 )
                 if not row:
-                    sid = int(
-                        self.db.execute(f"SELECT COALESCE(MAX(id), 0) FROM {spiders}")[0]
-                    ) + 1
+                    sid = (
+                        int(
+                            self.db.execute(
+                                f"SELECT COALESCE(MAX(id), 0) FROM {spiders}"
+                            )[0]
+                        )
+                        + 1
+                    )
                     self.db.execute(
                         f"INSERT INTO {spiders} (id, name) VALUES (%s, %s)",
                         (sid, name),

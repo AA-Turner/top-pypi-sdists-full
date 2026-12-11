@@ -977,6 +977,7 @@ class SeeqNames:
         
         class PropertyIds:
             request_information = 'com.seeq.requestinformation'
+            remote_address = 'com.seeq.remoteaddress'
         
         class Cookies:
             auth = 'sq-auth'

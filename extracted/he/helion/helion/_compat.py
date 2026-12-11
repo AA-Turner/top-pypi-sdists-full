@@ -583,14 +583,22 @@ def amd_base_arch(arch_name: str) -> str:
 
 
 @functools.cache
-def _amd_base_arch() -> str | None:
-    """Base architecture of the current AMD GPU (see ``amd_base_arch``)."""
+def _amd_base_arch_for_index(device_index: int) -> str | None:
     try:
-        props = torch.cuda.get_device_properties(torch.cuda.current_device())
+        props = torch.cuda.get_device_properties(device_index)
         arch = getattr(props, "gcnArchName", None)
     except Exception:
         return None
     return None if arch is None else amd_base_arch(arch)
+
+
+@functools.cache
+def _amd_base_arch() -> str | None:
+    """Base architecture of the current AMD GPU (see ``amd_base_arch``)."""
+    try:
+        return _amd_base_arch_for_index(torch.cuda.current_device())
+    except Exception:
+        return None
 
 
 def device_num_sm(device: torch.device | int | None = None) -> int:
@@ -652,7 +660,9 @@ def _get_mtia_tunable_fragments() -> dict[str, ConfigSpecFragment]:
         return {}
 
 
-def supports_tf32_precision_on_amd() -> bool:
+def supports_tf32_precision_on_amd(
+    device: torch.device | int | None = None,
+) -> bool:
     """Check if the AMD GPU supports TF32 (XF32) precision.
 
     Only CDNA3 (gfx942) supports TF32/XF32 in Triton's AMD backend.
@@ -661,7 +671,19 @@ def supports_tf32_precision_on_amd() -> bool:
     Reference: triton/backends/amd/compiler.py only enables tf32 for gfx942.
     """
     # is_hip() stays uncached for the same reason as in supports_amd_cdna_tunables.
-    return is_hip() and _amd_base_arch() == "gfx942"
+    if not is_hip():
+        return False
+    if device is None:
+        return _amd_base_arch() == "gfx942"
+    if isinstance(device, torch.device):
+        if device.type != "cuda":
+            return False
+        device_index = (
+            device.index if device.index is not None else torch.cuda.current_device()
+        )
+    else:
+        device_index = device
+    return _amd_base_arch_for_index(device_index) == "gfx942"
 
 
 def shape_env_size_hint(
@@ -759,6 +781,27 @@ def _fp8_block_ptr_padding_broken() -> bool:
         return False
     triton_version = get_triton_version()
     return version.parse("3.8.0") <= triton_version < version.parse("3.9.0")
+
+
+@functools.cache
+def block_ptr_offsets_must_fit_int32() -> bool:
+    """Whether ``tl.make_block_ptr`` refuses Int64 offsets.
+
+    Block pointers before the python-only rewrite of the triton 3.8 series
+    (triton-lang/triton#9668) assert "Block pointers only support 32 bit
+    `offsets/block_shape`"; the rewrite takes Int64 offsets. Looked up in the
+    semantic layer's source, by version without it. See
+    ``BlockedSubscriptIndexing.make_block_ptr``.
+    """
+    if not triton_is_available():
+        return False
+    import triton.language.semantic as semantic
+
+    try:
+        source = inspect.getsource(semantic)
+    except (OSError, TypeError):
+        return get_triton_version() < version.parse("3.8")
+    return "Block pointers only support 32 bit `offsets" in source
 
 
 def sm100_dot_tmem_lhs_broken(device: torch.device) -> bool:

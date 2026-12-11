@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agno
-Version: 3.3.2
+Version: 3.3.3
 Summary: The programming language for agentic software.
 Author-email: Agno Team <hello@agno.com>
 License:                                  Apache License
@@ -264,6 +264,7 @@ Requires-Dist: aiosqlite; extra == "dev"
 Requires-Dist: greenlet; extra == "dev"
 Requires-Dist: agno[postgres]; extra == "dev"
 Requires-Dist: agno[slack]; extra == "dev"
+Requires-Dist: agno[msteams]; extra == "dev"
 Requires-Dist: agno[agui]; extra == "dev"
 Requires-Dist: agno[a2a]; extra == "dev"
 Requires-Dist: agno[scheduler]; extra == "dev"
@@ -580,6 +581,12 @@ Provides-Extra: slack
 Requires-Dist: slack_bolt<2,>=1.29.0; extra == "slack"
 Requires-Dist: slack_sdk<4,>=3.43.0; extra == "slack"
 Requires-Dist: aiohttp<4,>=3.7.3; extra == "slack"
+Provides-Extra: msteams
+Requires-Dist: PyJWT[crypto]>=2.14.0; extra == "msteams"
+Requires-Dist: microsoft-teams-apps<3,>=2.2.0; python_version >= "3.11" and extra == "msteams"
+Requires-Dist: microsoft-teams-api<3,>=2.2.0; python_version >= "3.11" and extra == "msteams"
+Requires-Dist: microsoft-teams-common<3,>=2.2.0; python_version >= "3.11" and extra == "msteams"
+Requires-Dist: httpx2<3,>=2.13.1; python_version >= "3.11" and extra == "msteams"
 Provides-Extra: huggingface
 Requires-Dist: huggingface-hub; extra == "huggingface"
 Provides-Extra: vllm
@@ -726,6 +733,7 @@ Requires-Dist: openai-codex>=0.163.0; python_version >= "3.10" and extra == "tes
 Requires-Dist: agno[pages]; extra == "tests"
 Requires-Dist: agno[a2a]; extra == "tests"
 Requires-Dist: agno[slack]; extra == "tests"
+Requires-Dist: agno[msteams]; extra == "tests"
 Requires-Dist: agno[dev]; extra == "tests"
 Requires-Dist: agno[models]; extra == "tests"
 Requires-Dist: agno[tools]; extra == "tests"

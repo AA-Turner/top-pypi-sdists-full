@@ -13,11 +13,11 @@
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyException;
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyType};
 
-use crate::errors::{ErrorItem, SchemaValidationError};
+use crate::errors::{ErrorItem, SchemaValidationError, ValidationError};
 use crate::python::fmt_py;
 use crate::validator::errors::into_path;
 use crate::validator::InstancePath;
@@ -201,7 +201,12 @@ impl SerdeError {
             SerdeError::Py(err) => err,
             SerdeError::Schema(s) => Python::attach(|py| {
                 let path = s.path.map(String::from).unwrap_or_default();
-                let errors: Vec<ErrorItem> = vec![ErrorItem::new(s.message.render(py), path)];
+                let nested = s.cause.as_ref().and_then(|cause| {
+                    let nested = cause.value(py).cast::<SchemaValidationError>().ok()?;
+                    nested.try_borrow().ok()?.rerooted_errors(py, &path)
+                });
+                let errors =
+                    nested.unwrap_or_else(|| vec![ErrorItem::new(s.message.render(py), path)]);
                 let py_err = PyErr::from_type(
                     PyType::new::<SchemaValidationError>(py),
                     ("Schema validation failed".to_string(), errors),
@@ -217,12 +222,36 @@ impl SerdeError {
     /// Wraps a PyErr raised from a user callback.
     /// Regular `Exception` subclasses become `Schema` with `cause` (discarded inside Union).
     /// `BaseException`-only types (`KeyboardInterrupt`, `SystemExit`) go to `Py` and propagate.
+    /// A `ValueError` (the library's `ValidationError` included) keeps its text; other
+    /// exceptions get an `"ExcType: "` prefix. A `SchemaValidationError` cause has its items
+    /// re-rooted in [`Self::into_py_err`].
     pub(crate) fn from_user_callback(err: PyErr, path: &InstancePath) -> Self {
         Python::attach(|py| {
             if !err.is_instance_of::<PyException>(py) {
                 return SerdeError::Py(err);
             }
-            SerdeError::Schema(SchemaError::with_cause(err.to_string(), path, err))
+            let value = err.value(py);
+            // `SchemaValidationError.__str__` renders all its items; its `message` is the summary.
+            let message = match value.cast::<ValidationError>() {
+                Ok(v) => v
+                    .try_borrow()
+                    .map(|v| v.message.clone())
+                    .unwrap_or_else(|_| err.to_string()),
+                // Render once: a fallback via `err.to_string()` would call `__str__` again.
+                Err(_) if err.is_instance_of::<PyValueError>(py) => value
+                    .str()
+                    .ok()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| {
+                        value
+                            .get_type()
+                            .qualname()
+                            .map_or_else(|_| "ValueError".to_owned(), |n| n.to_string())
+                    }),
+                Err(_) => err.to_string(),
+            };
+            SerdeError::Schema(SchemaError::with_cause(message, path, err))
         })
     }
 }

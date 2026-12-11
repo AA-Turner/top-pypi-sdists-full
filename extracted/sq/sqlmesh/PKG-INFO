@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlmesh
-Version: 0.236.4
+Version: 0.237.0
 Summary: Next-generation data transformation framework
 Author: SQLMesh Contributors
 License:                                  Apache License
@@ -288,7 +288,7 @@ Requires-Dist: pyodbc>=5.0.0; extra == "dev"
 Requires-Dist: mssql-python>=1.1.0; python_version >= "3.10" and extra == "dev"
 Requires-Dist: pyperf; extra == "dev"
 Requires-Dist: pyspark~=3.5.0; extra == "dev"
-Requires-Dist: pytest; extra == "dev"
+Requires-Dist: pytest<9.2; extra == "dev"
 Requires-Dist: pytest-asyncio; extra == "dev"
 Requires-Dist: pytest-mock; extra == "dev"
 Requires-Dist: pytest-rerunfailures; extra == "dev"
@@ -312,7 +312,9 @@ Provides-Extra: dlt
 Requires-Dist: dlt; extra == "dlt"
 Provides-Extra: db2
 Requires-Dist: ibm_db; extra == "db2"
-Requires-Dist: db2-sqlglot-dialect; python_version >= "3.10" and extra == "db2"
+Requires-Dist: db2-sqlglot-dialect>=1.1.0; python_version >= "3.10" and extra == "db2"
+Provides-Extra: doris
+Requires-Dist: pymysql; extra == "doris"
 Provides-Extra: duckdb
 Provides-Extra: fabric
 Requires-Dist: pyodbc>=5.0.0; extra == "fabric"
@@ -343,7 +345,7 @@ Requires-Dist: slack_sdk; extra == "slack"
 Provides-Extra: snowflake
 Requires-Dist: cryptography; extra == "snowflake"
 Requires-Dist: snowflake-connector-python[pandas,secure-local-storage]; extra == "snowflake"
-Requires-Dist: snowflake-snowpark-python; extra == "snowflake"
+Requires-Dist: snowflake-snowpark-python>=1.0.0; extra == "snowflake"
 Provides-Extra: starrocks
 Requires-Dist: pymysql; extra == "starrocks"
 Provides-Extra: trino
@@ -548,7 +550,7 @@ Follow this [example](https://sqlmesh.readthedocs.io/en/stable/examples/incremen
 ## Join Our Community
 Connect with us in the following ways:
 
-* Join the [Tobiko Slack Community](https://tobikodata.com/slack) to ask questions, or just to say hi!
+* Join the [Tobiko Slack Community](https://tobiko-data.slack.com/) to ask questions, or just to say hi!
 * File an issue on our [GitHub](https://github.com/SQLMesh/sqlmesh/issues/new)
 * Send us an email at [hello@tobikodata.com](mailto:hello@tobikodata.com) with your questions or feedback
 * Read our [blog](https://tobikodata.com/blog)

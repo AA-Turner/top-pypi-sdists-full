@@ -132,6 +132,13 @@ COMMANDS: Tuple[Command, ...] = (
        _ED, "tokensafe recall <query> [--sessions this|project|all] [--limit N] [--json]",
        aliases=("transcript-recall",),
        details="--id <session>:<index> drills into one stored turn. Needs prior transcripts."),
+    _c("memory", "Project memory: what was decided, and why.",
+       _ED, "tokensafe memory [add|list|pending|confirm|drop|prune|stats] [--json]",
+       details="add \"<text>\" --why \"reason\" writes it verbatim as the user; "
+               "pending lists agent candidates and confirm/drop resolves one by id; "
+               "stats reports corpus size, acceptance and repeats (the baseline before sync); "
+               "prune --noise [--yes] [--all] drops fragments and metadata written by older "
+               "extractors (dry-run by default; --all covers every project)."),
     _c("compact", "Fold a long transcript into a consolidated state ledger.",
        _ED, "tokensafe compact <transcript.jsonl>", aliases=("fold",),
        details="Requires at least four steps and ~1k tokens of history."),
@@ -234,12 +241,19 @@ COMMANDS: Tuple[Command, ...] = (
        aliases=("run-agent", "run_agent")),
     _c("acp", "ACP agent server over stdio (Zed, JetBrains, Neovim, Emacs).",
        _SX, "tokensafe acp [--print-command]"),
+    _c("benchmark", "Zero-loss benchmark suite over simulated scenarios.",
+       _SX, "tokensafe benchmark [--real [--repo=KEY | --here]]", aliases=("bench",)),
+    _c("eval", "Measured agent eval: turns, bytes, schema tax, verify time.",
+       _SX, "tokensafe eval --tasks FILE [--repo DIR ...] [--arms A,B] [--publish]",
+       details="Flags: --repos A,B, --max-steps N, --budget USD, --model M, --json, --dry-run, "
+               "--publish-dir DIR. Arms: plain (read/grep baseline), default, lean (the real MCP "
+               "profiles), default+skel. Tasks are JSON with a prompt and oracle regexes checked "
+               "against ANSWER.md; the report carries turns, per-call bytes, schema share, verify "
+               "time and cost per solved task, and exits 1 when no run completed."),
+
     _c("bench-oumv", "Measured agent benchmark for the Sextant runtime.",
        _SX, "tokensafe bench-oumv [--target go|react] [--tasks all] [--runs N] [--dry-run] [--mechanics]",
        aliases=("bench_oumv",)),
-    _c("benchmark", "Zero-loss benchmark suite over simulated scenarios.",
-       _SX, "tokensafe benchmark [--real [--repo=KEY | --here]]", aliases=("bench",)),
-
     # ----------------------------------------------------------------- review
     _c("review", "Gate pull requests by risk: Tier 0/1/2 routing and a brief.",
        _RV, "tokensafe review <subcommand> [--project PATH] [--base REF] [--head REF] [--json]",

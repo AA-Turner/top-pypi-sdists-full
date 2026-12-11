@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: runpod
-Version: 2.4.1
+Version: 2.5.0
 Summary: 🐍 | Python library for Runpod API and serverless worker SDK.
 Home-page: https://runpod.io
 Author: Runpod
@@ -18,14 +18,13 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: aiohttp[speedups]>=3.14.5
@@ -37,6 +36,7 @@ Requires-Dist: click>=8.5.1
 Requires-Dist: colorama<0.4.7,>=0.4.6
 Requires-Dist: cryptography>=50.0.2
 Requires-Dist: fastapi[all]>=0.162.5
+Requires-Dist: opentelemetry-api<1.46
 Requires-Dist: packaging>=26.3
 Requires-Dist: paramiko>=5.1.0
 Requires-Dist: pathspec>=1.1.1
@@ -82,7 +82,7 @@ pip install runpod    # or: uv add runpod
 rp login              # authenticate once
 ```
 
-Requires Python 3.10+. Installing the package also installs the `rp` CLI.
+Requires Python 3.11+. Installing the package also installs the `rp` CLI.
 
 ## Example
 
@@ -145,6 +145,9 @@ rp secret add hf-token  # store your Hugging Face token once
 rp flash dev main.py    # live dev session: edit, re-run, logs stream back
 rp flash deploy         # deploy production endpoints
 ```
+
+Recurring schedules are not supported by `runpod.apps`. For periodic jobs, use
+an external scheduler to invoke a deployed queue function with `.spawn()`.
 
 ## Contributing
 

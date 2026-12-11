@@ -77,6 +77,7 @@ class DecimalType(BaseType):
 class StringType(BaseType):
     min_length: int | None = None
     max_length: int | None = None
+    pattern: str | None = None
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
@@ -171,6 +172,8 @@ class DictionaryType(BaseType):
     key_type: BaseType
     value_type: BaseType
     omit_none: bool = False
+    min_length: int | None = None
+    max_length: int | None = None
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
@@ -204,6 +207,18 @@ class RecursionHolder(BaseType):
     name: str
     state_key: str
     meta: Any
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
+class PostLoadType(BaseType):
+    """Uncached wrapper: keeps the hook out of the inner type's identity (cache key, schema component)."""
+
+    inner: BaseType
+    func: Callable[[Any], Any]
+
+
+def unwrap_post_load(t: BaseType) -> BaseType:
+    return t.inner if isinstance(t, PostLoadType) else t
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)

@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from ..models.compute_server_site_deploy_request_application_licence_source import (
     ComputeServerSiteDeployRequestApplicationLicenceSource,
 )
+from ..models.compute_server_site_deploy_request_cdn_tier import ComputeServerSiteDeployRequestCdnTier
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ComputeServerSiteDeployRequest")
@@ -33,6 +34,11 @@ class ComputeServerSiteDeployRequest:
             value, or any source for an application that takes no licence), `licence_from_us_unavailable` and
             `licence_from_us_sold_out` (our pool cannot hand a key now: buy the WHMCS licence add-on or use your own key);
             with a key typed, `licence_from_us_and_own_key` (field `application_licence_key`).
+        cdn_tier (ComputeServerSiteDeployRequestCdnTier | Unset): P3-017. Omit it for the hosting type's own CDN
+            default, or send `off` to create the site with our CDN off: the remedy `subdomain_needs_parent_zone` names, and
+            the only way to host a subdomain (`shop.example.com`) on your own server — point the name at the server's
+            address yourself. Refused `bad_cdn_tier` (field `cdn_tier`) for any other value and on `footprint_free`, whose
+            CDN is what keeps the server's address hidden.
     """
 
     primary_domain: str
@@ -41,6 +47,7 @@ class ComputeServerSiteDeployRequest:
     product_line: str | Unset = UNSET
     application_licence_key: str | Unset = UNSET
     application_licence_source: ComputeServerSiteDeployRequestApplicationLicenceSource | Unset = UNSET
+    cdn_tier: ComputeServerSiteDeployRequestCdnTier | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         primary_domain = self.primary_domain
@@ -56,6 +63,10 @@ class ComputeServerSiteDeployRequest:
         application_licence_source: str | Unset = UNSET
         if not isinstance(self.application_licence_source, Unset):
             application_licence_source = self.application_licence_source.value
+
+        cdn_tier: str | Unset = UNSET
+        if not isinstance(self.cdn_tier, Unset):
+            cdn_tier = self.cdn_tier.value
 
         field_dict: dict[str, Any] = {}
 
@@ -73,6 +84,8 @@ class ComputeServerSiteDeployRequest:
             field_dict["application_licence_key"] = application_licence_key
         if application_licence_source is not UNSET:
             field_dict["application_licence_source"] = application_licence_source
+        if cdn_tier is not UNSET:
+            field_dict["cdn_tier"] = cdn_tier
 
         return field_dict
 
@@ -98,6 +111,13 @@ class ComputeServerSiteDeployRequest:
                 _application_licence_source
             )
 
+        _cdn_tier = d.pop("cdn_tier", UNSET)
+        cdn_tier: ComputeServerSiteDeployRequestCdnTier | Unset
+        if isinstance(_cdn_tier, Unset):
+            cdn_tier = UNSET
+        else:
+            cdn_tier = ComputeServerSiteDeployRequestCdnTier(_cdn_tier)
+
         compute_server_site_deploy_request = cls(
             primary_domain=primary_domain,
             application=application,
@@ -105,6 +125,7 @@ class ComputeServerSiteDeployRequest:
             product_line=product_line,
             application_licence_key=application_licence_key,
             application_licence_source=application_licence_source,
+            cdn_tier=cdn_tier,
         )
 
         return compute_server_site_deploy_request

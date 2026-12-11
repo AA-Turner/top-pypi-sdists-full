@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: apache-airflow-task-sdk
-Version: 1.4.0
+Version: 1.4.1
 Summary: Python Task SDK for Apache Airflow DAG Authors
 Project-URL: Bug Tracker, https://github.com/apache/airflow/issues
 Project-URL: Documentation, https://airflow.apache.org/docs/
@@ -27,7 +27,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: System :: Monitoring
-Requires-Python: !=3.15,>=3.11
+Requires-Python: !=3.15.*,>=3.11
 Requires-Dist: apache-airflow-core<3.5.0,>=3.4.0
 Requires-Dist: asgiref>=2.3.0; python_version < '3.14'
 Requires-Dist: asgiref>=3.11.1; python_version >= '3.14'

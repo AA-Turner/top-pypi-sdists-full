@@ -18,7 +18,9 @@ def search_job_filters(client, settings, *, status=None, spider=None):
         filters.append({"term": {"status": status}})
     if spider and (needle := spider.strip()):
         ids = client.spider_ids_for_filter(settings.db_spiders_table, needle)
-        filters.append({"terms": {"spider_id": ids}} if ids else {"term": {"spider_id": -1}})
+        filters.append(
+            {"terms": {"spider_id": ids}} if ids else {"term": {"spider_id": -1}}
+        )
     return filters
 
 

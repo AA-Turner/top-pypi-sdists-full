@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import datetime
 import os
-from collections.abc import Sequence
+import threading
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -14,7 +14,10 @@ from numpy.typing import DTypeLike
 
 from . import _lcms2
 from ._builtins import builtin_names, create_builtin, lookup_builtin, resolve_white_point
+from ._channels import default_channel_names
 from ._constants import ColorSpaceSignature, DeviceClass, Intent
+from ._device_range import default_device_domain, unpack_device_domain
+from ._profile_builders import ProfileBuilders
 from ._profile_data import ProfileData
 
 if TYPE_CHECKING:
@@ -37,7 +40,7 @@ def _info_property(name: str, doc: str) -> property:
     return property(fget, fset, doc=doc)
 
 
-class Profile(ProfileData):
+class Profile(ProfileBuilders, ProfileData):
     """An ICC profile.
 
     Parameters
@@ -210,8 +213,9 @@ class Profile(ProfileData):
         data = make(strict=True) if strict else make()
         if isinstance(data, Profile):
             return data
-        if isinstance(data, dict):  # ColorSpace.to_icc_profile() -> {"bytes", "method", "notes"}
+        if isinstance(data, dict):  # a third-party to_icc_profile() returning the former dict
             data = data["bytes"]
+        data = getattr(data, "data", data)
         profile = cls.from_bytes(data)
         profile._source_space = space
         return profile
@@ -247,8 +251,7 @@ class Profile(ProfileData):
         canonical = lookup_builtin(name)
         if canonical is None:
             raise ValueError(f"unknown built-in profile {name!r}; available: {', '.join(builtin_names())}")
-        desc = None if canonical in ("sRGB", "Lab", "Lab v2", "XYZ", "NULL") else canonical
-        return cls._from_handle(create_builtin(canonical), desc)
+        return cls._from_handle(*create_builtin(canonical))
 
     @staticmethod
     def builtins() -> list[str]:
@@ -269,288 +272,6 @@ class Profile(ProfileData):
         True
         """
         return builtin_names()
-
-    @classmethod
-    def srgb(cls) -> Profile:
-        """LittleCMS's built-in sRGB profile.
-
-        Returns
-        -------
-        Profile
-            An sRGB display profile.
-
-        See Also
-        --------
-        Profile.rgb : A custom matrix-shaper RGB profile.
-
-        Examples
-        --------
-        >>> Profile.srgb().color_space
-        <ColorSpaceSignature.RGB: 'RGB'>
-        """
-        return cls._from_handle(_lcms2.profile_create_srgb())
-
-    @classmethod
-    def lab(
-        cls, white_point: Any = None, *, version: int = 4, degrees: int = 2, temperature: float | None = None
-    ) -> Profile:
-        """Lab identity profile (v4 or v2) relative to a white point (D50 by default).
-
-        Parameters
-        ----------
-        white_point : str or sequence of float, optional
-            Illuminant name or xyY of the Lab white. Defaults to D50.
-        version : int, optional
-            ICC major version, 4 or 2. Defaults to 4.
-        degrees : {2, 10}, optional
-            Observer for illuminant names. Defaults to 2.
-        temperature : float, optional
-            White point as a daylight colour temperature in kelvin.
-
-        Returns
-        -------
-        Profile
-            The Lab profile.
-
-        See Also
-        --------
-        Profile.xyz : The XYZ identity profile.
-
-        Examples
-        --------
-        >>> Profile.lab("D65").color_space
-        <ColorSpaceSignature.LAB: 'Lab'>
-        """
-        wp = resolve_white_point(white_point, degrees, temperature)
-        return cls._from_handle(_lcms2.profile_create_lab(version, wp))
-
-    @classmethod
-    def xyz(cls) -> Profile:
-        """XYZ identity profile (D50 PCS, Y = 1 for the white).
-
-        Returns
-        -------
-        Profile
-            The XYZ profile.
-
-        See Also
-        --------
-        Profile.lab : The Lab identity profile.
-
-        Examples
-        --------
-        >>> Profile.xyz().color_space
-        <ColorSpaceSignature.XYZ: 'XYZ'>
-        """
-        return cls._from_handle(_lcms2.profile_create_xyz())
-
-    @classmethod
-    def rgb(
-        cls,
-        white_point: Any = "D65",
-        primaries: Sequence[Sequence[float]] = ((0.64, 0.33), (0.30, 0.60), (0.15, 0.06)),
-        gamma: Any = 2.2,
-        *,
-        degrees: int = 2,
-        description: str | None = None,
-    ) -> Profile:
-        """Matrix-shaper RGB profile.
-
-        Parameters
-        ----------
-        white_point : str or sequence of float
-            Illuminant name or xyY.
-        primaries : three (x, y) or (x, y, Y) sequences
-            Red, green and blue chromaticities.
-        gamma : float, ToneCurve, (type, params) or a sequence of 3 of those
-            Transfer function(s) from encoded to linear values.
-        degrees : {2, 10}, optional
-            Observer for illuminant names. Defaults to 2.
-        description : str, optional
-            Profile description text. Defaults to one naming the white point and gamma,
-            such as ``"RGB (D65, gamma 2.2)"``.
-
-        Returns
-        -------
-        Profile
-            The RGB profile.
-
-        Raises
-        ------
-        ValueError
-            If ``primaries`` does not have three entries.
-
-        See Also
-        --------
-        Profile.srgb : The built-in sRGB profile.
-        Profile.gray : A gray profile.
-
-        Examples
-        --------
-        >>> Profile.rgb("D65", gamma=2.2).description
-        'RGB (D65, gamma 2.2)'
-        >>> p = Profile.rgb("D65", gamma=2.2, description="my RGB")
-        >>> p.description, p.is_matrix_shaper
-        ('my RGB', True)
-        """
-        wp = resolve_white_point(white_point, degrees)
-        prims = tuple(tuple(float(v) for v in p) for p in primaries)
-        if len(prims) != 3:
-            raise ValueError(f"primaries must be (red, green, blue), got {len(prims)} entries")
-        is_parametric = (
-            isinstance(gamma, tuple)
-            and len(gamma) == 2
-            and isinstance(gamma[0], int)
-            and not isinstance(gamma[1], (int, float))
-        )
-        curves = list(gamma) if isinstance(gamma, (list, tuple)) and not is_parametric else [gamma]
-        if description is None:
-            wp_name = white_point if isinstance(white_point, str) else "custom white"
-            g = f"gamma {gamma:g}" if isinstance(gamma, (int, float)) else "custom curves"
-            description = f"RGB ({wp_name}, {g})"
-        return cls._from_handle(_lcms2.profile_create_rgb(wp, prims, curves), description)
-
-    @classmethod
-    def gray(cls, white_point: Any = "D50", gamma: Any = 2.2, *, degrees: int = 2) -> Profile:
-        """Gray profile from a white point and a transfer function (gamma, ToneCurve or (type, params)).
-
-        Parameters
-        ----------
-        white_point : str or sequence of float, optional
-            Illuminant name or xyY. Defaults to ``"D50"``.
-        gamma : float, ToneCurve or (type, params), optional
-            Transfer function from encoded to linear values. Defaults to 2.2.
-        degrees : {2, 10}, optional
-            Observer for illuminant names. Defaults to 2.
-
-        Returns
-        -------
-        Profile
-            The gray profile.
-
-        See Also
-        --------
-        Profile.rgb : A matrix-shaper RGB profile.
-
-        Examples
-        --------
-        >>> Profile.gray(gamma=2.2).channels
-        1
-        """
-        return cls._from_handle(_lcms2.profile_create_gray(resolve_white_point(white_point, degrees), gamma))
-
-    @classmethod
-    def abstract(
-        cls,
-        brightness: float = 0.0,
-        contrast: float = 1.0,
-        hue: float = 0.0,
-        saturation: float = 0.0,
-        *,
-        temp_src: int = 0,
-        temp_dst: int = 0,
-        lut_points: int = 17,
-    ) -> Profile:
-        """Abstract Lab profile adjusting brightness, contrast, hue, saturation and white temperature.
-
-        Parameters
-        ----------
-        brightness : float, optional
-            Brightness offset. Defaults to 0.0.
-        contrast : float, optional
-            Contrast multiplier. Defaults to 1.0.
-        hue : float, optional
-            Hue rotation in degrees. Defaults to 0.0.
-        saturation : float, optional
-            Saturation offset. Defaults to 0.0.
-        temp_src : int, optional
-            Source white temperature in kelvin; 0 disables the adjustment. Defaults to 0.
-        temp_dst : int, optional
-            Destination white temperature in kelvin; 0 disables the adjustment. Defaults to 0.
-        lut_points : int, optional
-            Lookup table grid points per dimension. Defaults to 17.
-
-        Returns
-        -------
-        Profile
-            The abstract profile.
-
-        See Also
-        --------
-        Profile.linearization : A per-channel curve device link.
-
-        Examples
-        --------
-        >>> Profile.abstract(contrast=1.2).device_class
-        <DeviceClass.ABSTRACT: 'abstract'>
-        """
-        return cls._from_handle(
-            _lcms2.profile_create_bchsw(lut_points, brightness, contrast, hue, saturation, temp_src, temp_dst)
-        )
-
-    @classmethod
-    def ink_limiting(cls, limit: float = 300.0, color_space: str = "CMYK") -> Profile:
-        """CMYK device link limiting total ink coverage to ``limit`` percent.
-
-        Parameters
-        ----------
-        limit : float, optional
-            Maximum total ink coverage in percent. Defaults to 300.0.
-        color_space : str, optional
-            ``"CMYK"`` or ``"CMY"``. Defaults to ``"CMYK"``.
-
-        Returns
-        -------
-        Profile
-            The device link profile.
-
-        Raises
-        ------
-        CMSError
-            If the colour space is not supported.
-
-        See Also
-        --------
-        Profile.linearization : A per-channel curve device link.
-
-        Examples
-        --------
-        >>> Profile.ink_limiting(280).device_class
-        <DeviceClass.LINK: 'link'>
-        """
-        return cls._from_handle(_lcms2.profile_create_ink_limiting(color_space, limit))
-
-    @classmethod
-    def linearization(cls, curves: Sequence[Any], color_space: str = "RGB") -> Profile:
-        """Device link applying one curve (gamma, ToneCurve or (type, params)) per channel.
-
-        Parameters
-        ----------
-        curves : sequence of float, ToneCurve or (type, params)
-            One transfer function per channel.
-        color_space : str, optional
-            Colour space of the link. Defaults to ``"RGB"``.
-
-        Returns
-        -------
-        Profile
-            The device link profile.
-
-        Raises
-        ------
-        CMSError
-            If the colour space or curves are not supported.
-
-        See Also
-        --------
-        Profile.ink_limiting : A CMYK ink limiting device link.
-
-        Examples
-        --------
-        >>> Profile.linearization([2.2, 2.2, 2.2]).device_class
-        <DeviceClass.LINK: 'link'>
-        """
-        return cls._from_handle(_lcms2.profile_create_linearization(color_space, list(curves)))
 
     # ---- Serialisation ----
     @property
@@ -689,6 +410,111 @@ class Profile(ProfileData):
         return self.header["channels"]
 
     @property
+    def channel_names(self) -> tuple[str, ...]:
+        """Names of the data colour space channels, in channel order.
+
+        The names in the ``clrt`` colorant table when it lists one per channel, otherwise the
+        conventional lower-case names of `color_space`: ``r, g, b``, ``c, m, y, k``, ``l, a, b``,
+        ``gray`` and ``ch1`` to ``chN`` for multichannel spaces.
+
+        Returns
+        -------
+        tuple of str
+            One name per channel.
+
+        Raises
+        ------
+        ICCParseError
+            If the ``clrt`` tag is malformed.
+
+        See Also
+        --------
+        Profile.colorant_table : The table with its PCS values, and the ``clro`` table of links.
+        lcms2.spaces.ColorSpace.channel_names : The same for color spaces.
+
+        Examples
+        --------
+        >>> import lcms2
+        >>> lcms2.Profile("sRGB").channel_names
+        ('r', 'g', 'b')
+        """
+        table = self.colorant_table()
+        if table is not None and len(table) == self.channels:
+            return tuple(name for name, _ in table)
+        return default_channel_names(self.header["color_space"], self.channels)
+
+    def colorant_table(self, output: bool = False) -> list[tuple[str, np.ndarray]] | None:
+        """The colorant table of the device side, or of the output side of a device link.
+
+        Parameters
+        ----------
+        output : bool, optional
+            Read the ``clro`` table (the output colorants of a device link) instead of ``clrt``.
+            Defaults to False.
+
+        Returns
+        -------
+        list of tuple of (str, ndarray) or None
+            ``(name, pcs)`` per colorant, `pcs` being the colorant's L*a*b* or XYZ (this profile's
+            `pcs`, shape ``(3,)``), or None when the profile has no such table.
+
+        Raises
+        ------
+        ICCParseError
+            If the tag is malformed.
+
+        See Also
+        --------
+        Profile.channel_names : The names alone.
+
+        Examples
+        --------
+        >>> import lcms2
+        >>> lcms2.Profile("sRGB").colorant_table() is None
+        True
+        """
+        sig = "clro" if output else "clrt"
+        if not self.has_tag(sig):
+            return None
+        from .icc import read_colorant_table
+
+        return read_colorant_table(self.read_tag_raw(sig), str(self.pcs), legacy=self.version < 4)
+
+    @property
+    def device_domain(self) -> list[tuple[float, float]]:
+        """Range of each data colour space channel in the float values `transform` takes.
+
+        The ``crsD`` ranges of a generated profile when it has them. Otherwise 0 to 1, except ink
+        spaces (CMY, CMYK, nCLR) at 0 to 100 percent (0 to 1 with ``normalized=True``), Lab at
+        L* 0 to 100 and a*, b* -128 to 127, and XYZ at 0 to 1.99997.
+
+        Returns
+        -------
+        list of tuple of float
+            One ``(lo, hi)`` pair per channel.
+
+        Raises
+        ------
+        ICCParseError
+            If the ``crsD`` tag is malformed.
+
+        See Also
+        --------
+        lcms2.spaces.ColorSpace.device_domain : The same for color spaces.
+
+        Examples
+        --------
+        >>> import lcms2
+        >>> lcms2.Profile("sRGB").device_domain
+        [(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)]
+        >>> lcms2.Profile("Lab").device_domain[1]
+        (-128.0, 127.0)
+        """
+        if self.has_tag("crsD"):
+            return unpack_device_domain(self.read_tag_raw("crsD"), self.channels)
+        return default_device_domain(self.header["color_space"], self.channels)
+
+    @property
     def rendering_intent(self) -> Intent | int:
         """Header rendering intent (settable)."""
         v = self.header["rendering_intent"]
@@ -744,11 +570,13 @@ class Profile(ProfileData):
         bpc: bool = False,
         proof: Any = None,
         gamut_check: bool = False,
+        alarm: Any = None,
         optimize: bool = True,
         precision: str = "auto",
         flags: Any = None,
         out: np.ndarray | None = None,
         out_dtype: DTypeLike | None = None,
+        normalized: bool = False,
     ) -> np.ndarray:
         """Convert ``data`` from this profile to ``to``; same keywords as :func:`lcms2.convert`.
 
@@ -766,6 +594,8 @@ class Profile(ProfileData):
             Soft-proofing profile. Defaults to None.
         gamut_check : bool, optional
             Mark out-of-gamut colours when proofing. Defaults to False.
+        alarm : sequence of float, optional
+            Gamut-check colour in output device values 0..1; see :class:`lcms2.Transform`. Defaults to None.
         optimize : bool, optional
             Allow transform optimization. Defaults to True.
         precision : str, optional
@@ -776,6 +606,8 @@ class Profile(ProfileData):
             Array to write the result to. Defaults to None.
         out_dtype : dtype, optional
             Data type of the result. Defaults to None.
+        normalized : bool, optional
+            Take and return float ink (CMYK, CMY, nCLR) in 0..1 instead of 0..100. Defaults to False.
 
         Returns
         -------
@@ -806,17 +638,32 @@ class Profile(ProfileData):
             bpc=bpc,
             proof=proof,
             gamut_check=gamut_check,
+            alarm=alarm,
             optimize=optimize,
             precision=precision,
             flags=flags,
             out=out,
             out_dtype=out_dtype,
+            normalized=normalized,
         )
 
     def __repr__(self) -> str:
         if self._handle is None:
             return "<Profile closed>"
         return f"<Profile {self.description!r} {self.color_space} {self.device_class} v{self.version:g}>"
+
+
+_shared: dict[str, Profile] = {}
+_shared_lock = threading.Lock()
+
+
+def shared_builtin(name: str) -> Profile:
+    """One cached Profile per built-in name, shared by conversions that never modify it."""
+    with _shared_lock:
+        profile = _shared.get(name)
+        if profile is None:
+            profile = _shared[name] = Profile.builtin(name)
+        return profile
 
 
 def _open_source(source: Any, white_point: Any, degrees: int, temperature: float | None) -> Any:

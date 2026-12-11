@@ -1,12 +1,7 @@
-# -*- coding: utf-8 -*-
-from __future__ import absolute_import, print_function, division
-
-
 # internal dependencies
-from petl.util.base import Table
+from petl.io.csv_py3 import appendcsv_impl, fromcsv_impl, teecsv_impl, tocsv_impl
 from petl.io.sources import read_source_from_arg, write_source_from_arg
-from petl.io.csv_py3 import fromcsv_impl, tocsv_impl, appendcsv_impl, \
-    teecsv_impl
+from petl.util.base import Table
 
 
 def fromcsv(source=None, encoding=None, errors='strict', header=None,
@@ -41,6 +36,9 @@ def fromcsv(source=None, encoding=None, errors='strict', header=None,
     The `source` argument is the path of the delimited file. Set
     ``strip_nulls=True`` to remove NUL characters from the decoded input
     before CSV parsing. By default the input is passed through unchanged.
+
+    For files without a header row, supply the field names as ``header``.
+    A header iterator is read on first use and reused on subsequent passes.
 
     CSV format arguments are passed to :func:`csv.reader`. For example, to
     override the delimiter from the default dialect, use the `delimiter`

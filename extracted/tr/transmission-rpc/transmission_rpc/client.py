@@ -8,7 +8,7 @@ import time
 import types
 import warnings
 from typing import Any, BinaryIO, Iterable, List, TypeVar, Union
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 import requests.auth
@@ -25,7 +25,7 @@ from transmission_rpc.error import (
 from transmission_rpc.session import Session, SessionStats
 from transmission_rpc.torrent import Torrent
 from transmission_rpc.types import Group, _Timeout
-from transmission_rpc.utils import _try_read_torrent
+from transmission_rpc.utils import _encode_torrent
 
 _hex_chars = frozenset(string.hexdigits.lower())
 
@@ -120,6 +120,7 @@ class Client:
 
         url = f"{protocol}://{auth}{host}:{port}{path}"
         self._url = str(url)
+        self._log_url = f"{protocol}://{host}:{port}{path}"
         self.__raw_session: dict[str, Any] = {}
         self.__session_id = "0"
         self.__server_version: str = "(unknown)"
@@ -202,7 +203,7 @@ class Client:
                 raise TransmissionError("too much request, try enable logger to see what happened")
             self.logger.debug(
                 {
-                    "url": self._url,
+                    "url": self._log_url,
                     "headers": self._http_header,
                     "data": query,
                     "timeout": timeout,
@@ -224,14 +225,19 @@ class Client:
 
             self.logger.debug(r.text)
             if r.status_code in {401, 403}:
-                self.logger.debug(r.request.headers)
+                log_headers = r.request.headers.copy()
+                if "Authorization" in log_headers:
+                    log_headers["Authorization"] = "******"
+                self.logger.debug({"status": r.status_code, "headers": log_headers})
                 raise TransmissionAuthError("transmission daemon require auth", original=r)
 
             if _header_session_id in r.headers:
                 self.__session_id = r.headers["x-transmission-session-id"]
 
-            if r.status_code != 409:
+            if r.status_code == 200:
                 return r.text
+            if r.status_code != 409:  # not from Transmission, e.g. a proxy rejecting a large body
+                raise TransmissionError(f"HTTP {r.status_code} {r.reason}", original=r)
 
     def _request(
         self,
@@ -269,9 +275,7 @@ class Client:
         try:
             data: ResponseData = json.loads(http_data)
         except json.JSONDecodeError as error:
-            self.logger.exception("Error:")
-            self.logger.exception('Request: "%s"', query)
-            self.logger.exception('HTTP data: "%s"', http_data)
+            self.logger.exception("failed to parse response as json")
             raise TransmissionError(
                 "failed to parse response as json", method=method, argument=arguments, raw_response=http_data
             ) from error
@@ -400,6 +404,10 @@ class Client:
         - bytes of torrent content
         - ``pathlib.Path`` for local torrent file, will be read and encoded as base64.
 
+        A ``str`` is sent to the daemon as the RPC ``filename`` argument unchanged, either
+        a URL or a path of the torrent file on the daemon's host. Use ``pathlib.Path`` to
+        add a local torrent file.
+
         Warnings:
             base64 string or ``file://`` protocol URL are not supported in v4.
 
@@ -467,10 +475,12 @@ class Client:
             }
         )
 
-        torrent_data = _try_read_torrent(torrent)
-        if torrent_data is None:
+        if isinstance(torrent, str):
+            if urlparse(torrent).scheme == "file":
+                raise ValueError("support for `file://` URL has been removed.")
             kwargs["filename"] = torrent
         else:
+            torrent_data = _encode_torrent(torrent)
             if not torrent_data:
                 raise ValueError("Torrent metadata is empty")
             kwargs["metainfo"] = torrent_data

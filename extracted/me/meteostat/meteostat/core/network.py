@@ -6,13 +6,25 @@ considering the Meteostat configuration.
 """
 
 import time
+from io import BytesIO
 from typing import Any, Optional
 
+import pandas as pd
 import requests
 
 from meteostat import __version__
 from meteostat.core.logger import logger
 from meteostat.api.config import config
+
+
+def get_user_agent(default: Optional[str] = None) -> Optional[str]:
+    """
+    Get the User-Agent to identify with
+
+    Order: the given default (usually a provider's config setting),
+    ``config.user_agent``. None if none is set.
+    """
+    return default or config.user_agent
 
 
 class NetworkService:
@@ -26,6 +38,7 @@ class NetworkService:
         Process headers
         """
 
+        headers.setdefault("User-Agent", get_user_agent() or f"meteostat/{__version__}")
         headers["X-Meteostat-Version"] = __version__
 
         return headers
@@ -117,6 +130,19 @@ class NetworkService:
                 logger.warning("Could not fetch data from '%s'", mirror)
                 continue
         return None
+
+    def get_parquet(self, url: str) -> pd.DataFrame:
+        """
+        Download a Parquet file and read it into a DataFrame
+
+        Raises on HTTP errors.
+        """
+        logger.info("Downloading Parquet file from '%s'", url)
+
+        response = self.get(url)
+        response.raise_for_status()
+
+        return pd.read_parquet(BytesIO(response.content), engine="pyarrow")
 
 
 network_service = NetworkService()

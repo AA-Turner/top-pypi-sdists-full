@@ -12,8 +12,6 @@ const modalCopy = $("modal-copy");
 const scrollTopBtn = $("scroll-top-btn");
 const SCROLL_TOP_AT = 280;
 
-const AUTO_REFRESH_MS = 5_000;
-
 const state = {
     jobsPage: 1,
     jobsFilter: {status: "", spider: ""},
@@ -28,7 +26,8 @@ const state = {
     scrollObserver: null,
 };
 
-let refreshTimer = null;
+const LIVE_RECONNECT_MS = 2000;
+const live = {ws: null, key: "", timer: null};
 
 const JOB_TAB_ORDER = ["overview", "stats", "items", "requests", "logs"];
 const JOB_TABS = new Set(JOB_TAB_ORDER);
@@ -49,30 +48,31 @@ const CARD_ICONS = {
     spiders: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 7l2 9M16 7l-2 9M7.5 6h9"/>',
     items: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
     requests: '<path d="M4 6h16v12H4z"/><path d="M4 10h16"/><path d="M8 14h4"/>',
-    success: '<path d="M9 12.5l2 2 6-6"/><circle cx="12" cy="12" r="9"/>',
-    failed: '<path d="M15 9l-6 6M9 9l6 6"/><circle cx="12" cy="12" r="9"/>',
     logs: '<path d="M6 5h12v14H6z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
     errors: '<path d="M12 8v5"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/><path d="M10.3 4.5h3.4L20 19H4L10.3 4.5z"/>',
+    runtime: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    rate: '<path d="M4 14c2.5-4 5.5-6 8-6s5.5 2 8 6"/><path d="M12 8v8"/><path d="M9 11l3-3 3 3"/>',
 };
 
 const DASHBOARD_CARDS = [["Total jobs", "total_jobs", "jobs"], ["Running", "running", "running"], ["Finished", "finished", "finished"], ["Spiders", "spider_count", "spiders"],];
 
-const JOB_METRICS = [["Items", "items_count", "items"], ["Requests", "requests_count", "requests"], ["Successful", "success_requests", "success"], ["Failed", "failed_requests", "failed"], ["Logs", "logs_count", "logs"], ["Errors", "errors_count", "errors"],];
-
-/** Home jobs table: same metrics as detail cards except Successful. */
-const JOB_LIST_METRICS = JOB_METRICS.filter(([, , nav]) => nav !== "success");
+const JOB_METRICS = [
+    ["Items", "items_count", "items"],
+    ["Requests", "requests_count", "requests"],
+    ["Errors", "errors_count", "errors"],
+    ["Logs", "logs_count", "logs"],
+];
+const JOB_LIST_METRICS = JOB_METRICS;
 const JOBS_TABLE_COLSPAN = 2 + JOB_LIST_METRICS.length + 4;
-/** Job metric → tab and optional list filters (hash query: req, level). */
 const METRIC_NAV = {
     items: {tab: "items"},
     requests: {tab: "requests"},
-    success: {tab: "requests", req: "ok"},
-    failed: {tab: "requests", req: "fail"},
     logs: {tab: "logs"},
     errors: {tab: "logs", level: "ERROR"},
 };
 
-const jobsTableColgroup = () => `<col style="width:8%"><col style="width:14%">${JOB_LIST_METRICS.map(() => `<col style="width:7%">`).join("")}<col style="width:8%"><col style="width:16%"><col style="width:16%"><col style="width:12%">`;
+const jobsTableColgroup = () =>
+    `<col style="width:8%"><col style="width:13%">${JOB_LIST_METRICS.map(() => `<col style="width:7%">`).join("")}<col style="width:8%"><col style="width:13%"><col style="width:13%"><col style="width:10%">`;
 
 const jobNavLink = (jobId, label, nav = {tab: "overview"}, extraClass = "") => {
     const cls = extraClass ? `job-count-link ${extraClass}` : "job-count-link";
@@ -86,13 +86,28 @@ const jobCountLink = (jobId, count, navKey) => {
 
 const jobsTableShell = (bodyRows) => {
     const metricHead = JOB_LIST_METRICS.map(([label, , nav]) => `<th scope="col" class="col-num col-metric-${nav}">${label}</th>`).join("");
-    return `<table class="data jobs-table"><colgroup>${jobsTableColgroup()}</colgroup><thead><tr><th scope="col" class="col-text col-job">Job</th><th scope="col" class="col-text col-spider">Spider</th>${metricHead}<th scope="col" class="col-text col-runtime">Runtime</th><th scope="col" class="col-text col-started">Started</th><th scope="col" class="col-text col-finished">Finished</th><th scope="col" class="col-text col-outcome">Outcome</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
+    return `<table class="data jobs-table"><colgroup>${jobsTableColgroup()}</colgroup><thead><tr><th scope="col" class="col-text col-job">Job</th><th scope="col" class="col-text col-spider">Spider</th>${metricHead}<th scope="col" class="col-text col-runtime">Runtime</th><th scope="col" class="col-text col-started">Started</th><th scope="col" class="col-text col-activity">Last activity</th><th scope="col" class="col-text col-outcome">Status</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
 };
 
 const jobRowHtml = (j) => {
     const id = esc(j.job_id);
     const metrics = JOB_LIST_METRICS.map(([label, key, nav]) => `<td class="col-num col-metric-${nav}" data-label="${esc(label)}">${jobCountLink(j.job_id, j[key], nav)}</td>`).join("");
-    return `<tr data-job-id="${id}"><td class="col-text col-job" data-label="Job">${jobNavLink(j.job_id, id, {tab: "overview"}, "mono")}</td><td class="col-text col-spider" data-label="Spider" title="${esc(j.spider_name)}">${esc(j.spider_name)}</td>${metrics}<td class="col-text col-runtime mono" data-label="Runtime">${esc(fmtJobElapsed(j))}</td><td class="col-text col-started" data-label="Started">${fmtTime(j.started_at)}</td><td class="col-text col-finished" data-label="Finished">${fmtTime(j.finished_at)}</td><td class="col-text col-outcome" data-label="Outcome">${statusPill(j.status)}</td></tr>`;
+    const activity = j.finished_at || j.started_at;
+    return `<tr data-job-id="${id}"><td class="col-text col-job" data-label="Job">${jobNavLink(j.job_id, id, {tab: "overview"}, "mono")}</td><td class="col-text col-spider" data-label="Spider" title="${esc(j.spider_name)}">${esc(j.spider_name)}</td>${metrics}<td class="col-text col-runtime mono" data-label="Runtime">${esc(fmtRuntimeHms(j))}</td><td class="col-text col-started" data-label="Started">${fmtTime(j.started_at)}</td><td class="col-text col-activity" data-label="Last activity">${fmtTime(activity)}</td><td class="col-text col-outcome" data-label="Status">${statusPill(j.status)}</td></tr>`;
+};
+
+const jobsTableBody = (jobs) =>
+    jobs.items.map(jobRowHtml).join("") ||
+    `<tr class="row-static"><td colspan="${JOBS_TABLE_COLSPAN}">${emptyState("📭", "No jobs yet", "Run a spider with ingest enabled, then refresh.")}</td></tr>`;
+
+const patchPager = (root, jobs) => {
+    root.querySelector(".pager > span")?.replaceChildren(
+        document.createTextNode(`${fmtNum(jobs.total)} row(s) · page ${jobs.page} of ${jobs.pages}`)
+    );
+    const prev = root.querySelector('[data-page="prev"]');
+    const next = root.querySelector('[data-page="next"]');
+    if (prev) prev.disabled = jobs.page <= 1;
+    if (next) next.disabled = jobs.page >= jobs.pages;
 };
 
 const HOME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-5v-5.5H10V20H5a1 1 0 0 1-1-1v-8.5z"/></svg>';
@@ -128,6 +143,22 @@ const fmtDuration = (secs) => {
     return rm ? `${h}h ${rm}m` : `${h}h`;
 };
 
+const fmtRuntimeHms = (job) => {
+    let secs = Number(job.elapsed_seconds);
+    const started = parseJobTime(job.started_at);
+    if ((job.status || "").toLowerCase() === "running" && started) {
+        secs = Math.max(Number.isFinite(secs) ? secs : 0, (Date.now() - started.getTime()) / 1000);
+    } else if (!Number.isFinite(secs) || secs <= 0) {
+        if (!started) return "—";
+        secs = Math.max(0, (Date.now() - started.getTime()) / 1000);
+    }
+    const s = Math.max(0, Math.round(secs));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return [h, m, r].map((n) => String(n).padStart(2, "0")).join(":");
+};
+
 const fmtJobElapsed = (job) => {
     let secs = Number(job.elapsed_seconds);
     const started = parseJobTime(job.started_at);
@@ -138,6 +169,13 @@ const fmtJobElapsed = (job) => {
     return fmtDuration(secs);
 };
 
+const fmtJobRate = (job) => {
+    const n = Number(job.items_per_min);
+    if (!Number.isFinite(n)) return "—";
+    const text = n.toLocaleString(undefined, {maximumFractionDigits: 1});
+    return `${text} /min`;
+};
+
 const cardIcon = (name) => {
     const body = CARD_ICONS[name];
     return body ? `<span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg></span>` : "";
@@ -146,6 +184,13 @@ const cardIcon = (name) => {
 const dashCardBody = (label, value, variant) => `<div class="dash-card-header">${cardIcon(variant)}<label>${esc(label)}</label></div><strong>${typeof value === "number" ? fmtNum(value) : esc(value)}</strong>`;
 
 const dashCard = (label, value, variant) => `<div class="dash-card dash-card--${variant}">${dashCardBody(label, value, variant)}</div>`;
+
+const jobDetailMetricsHtml = (job) =>
+    [
+        ...JOB_METRICS.map(([label, key, variant]) => dashCard(label, job[key], variant)),
+        dashCard("Elapsed", fmtJobElapsed(job), "runtime"),
+        dashCard("Rate", fmtJobRate(job), "rate"),
+    ].join("");
 
 const jobIdPath = (jobId) => String(jobId ?? "")
     .split("/")
@@ -201,10 +246,109 @@ const bindOnReset = (container, reset, pairs) => {
     pairs.forEach(([sel, type, fn]) => container.querySelector(sel)?.addEventListener(type, fn));
 };
 
-const clearAutoRefresh = () => {
-    if (refreshTimer) clearInterval(refreshTimer);
-    refreshTimer = null;
-};
+function liveSubscribePayload() {
+    if (state.jobsLoadError || document.hidden || !modal.hidden) return null;
+    const route = parseRoute();
+    if (route.name === "jobs") {
+        return {
+            op: "subscribe",
+            channel: "home",
+            page: state.jobsPage,
+            page_size: JOBS_PAGE_SIZE,
+            status: state.jobsFilter.status || null,
+            spider: state.jobsFilter.spider || null,
+        };
+    }
+    if (route.name === "job") {
+        return {op: "subscribe", channel: "job", job_id: route.jobId};
+    }
+    return null;
+}
+
+function liveSend(msg) {
+    if (live.ws?.readyState === WebSocket.OPEN) live.ws.send(JSON.stringify(msg));
+}
+
+function liveClose() {
+    clearTimeout(live.timer);
+    live.timer = null;
+    if (live.ws) {
+        live.ws.onclose = null;
+        live.ws.close();
+        live.ws = null;
+    }
+    live.key = "";
+}
+
+function patchJobLive(job) {
+    patchJobSummary(job);
+    const statusEl = view.querySelector(".tabs-status");
+    if (statusEl) statusEl.innerHTML = statusPill(job.status);
+}
+
+function patchHomeLive(jobs, dashboard) {
+    const board = view.querySelector(".jobs-board:not(.job-board)");
+    const dashGrid = board?.querySelector(".dash-grid");
+    const tbody = board?.querySelector(".jobs-table tbody");
+    if (!dashGrid || !tbody) return;
+    dashGrid.outerHTML = dashboardCards(dashboard);
+    tbody.innerHTML = jobsTableBody(jobs);
+    patchPager(board, jobs);
+}
+
+function onLiveMessage(msg) {
+    if (msg.error || !msg.channel || !liveSubscribePayload()) return;
+    const route = parseRoute();
+    if (msg.channel === "home" && route.name === "jobs") {
+        patchHomeLive(msg.jobs, msg.dashboard);
+    } else if (
+        msg.channel === "job" &&
+        route.name === "job" &&
+        msg.job &&
+        String(msg.job.job_id) === String(route.jobId)
+    ) {
+        patchJobLive(msg.job);
+    }
+}
+
+function syncLive() {
+    const sub = liveSubscribePayload();
+    if (!sub) {
+        liveClose();
+        return;
+    }
+    const key = JSON.stringify(sub);
+    if (live.ws?.readyState === WebSocket.OPEN) {
+        if (key !== live.key) {
+            live.key = key;
+            liveSend(sub);
+        }
+        return;
+    }
+    liveClose();
+    live.key = key;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    live.ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+    live.ws.onopen = () => liveSend(sub);
+    live.ws.onmessage = (ev) => {
+        try {
+            onLiveMessage(JSON.parse(ev.data));
+        } catch {
+            /* ignore */
+        }
+    };
+    live.ws.onclose = () => {
+        live.ws = null;
+        if (liveSubscribePayload()) {
+            live.timer = setTimeout(syncLive, LIVE_RECONNECT_MS);
+        }
+    };
+}
+
+function liveSetPaused(paused) {
+    liveSend({op: "pause", paused});
+    if (!paused) syncLive();
+}
 
 function teardownInfiniteScroll() {
     state.scrollObserver?.disconnect();
@@ -289,19 +433,10 @@ async function loadPagedTab(container, jobId, cfg, reset = false) {
     setupInfiniteScroll(container, !done, () => loadPagedTab(container, jobId, cfg, false));
 }
 
-const syncAutoRefresh = () => {
-    clearAutoRefresh();
-    if (state.jobsLoadError) return;
-    const route = parseRoute();
-    if (route.name === "jobs" || route.name === "job") {
-        refreshTimer = setInterval(autoRefreshTick, AUTO_REFRESH_MS);
-    }
-};
-
 function patchJobSummary(job) {
     const grid = view.querySelector(".dash-grid.job-metrics");
     if (grid) {
-        grid.innerHTML = JOB_METRICS.map(([label, key, variant]) => dashCard(label, job[key], variant)).join("");
+        grid.innerHTML = jobDetailMetricsHtml(job);
     }
     view.querySelectorAll(".tab[data-tab]").forEach((btn) => {
         const countKey = TAB_COUNT_KEYS[btn.dataset.tab];
@@ -312,21 +447,6 @@ function patchJobSummary(job) {
             btn.insertAdjacentHTML("beforeend", `<span class="tab-badge">${val}</span>`);
         }
     });
-}
-
-async function refreshJobSummary(jobId) {
-    if (!view.querySelector(".job-board")) return;
-    try {
-        patchJobSummary(await api(jobApiPath(jobId)));
-    } catch {
-        /* background poll */
-    }
-}
-
-async function autoRefreshTick() {
-    if (document.hidden || !modal.hidden || state.jobsLoadError) return;
-    const route = parseRoute();
-    if (route.name === "jobs") await renderJobs({keepSpiderFocus: true}); else if (route.name === "job") await refreshJobSummary(route.jobId);
 }
 
 const filterSelect = (id, label, value, options) => `<select id="${id}" aria-label="${label}">${options
@@ -483,10 +603,12 @@ function openModal(title, obj) {
     state.modalRaw = JSON.stringify(obj, null, 2);
     modalBody.innerHTML = highlightJson(obj);
     modal.hidden = false;
+    liveSetPaused(true);
 }
 
 function closeModal() {
     modal.hidden = true;
+    liveSetPaused(false);
 }
 
 modal.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
@@ -590,7 +712,7 @@ async function renderJobs({keepSpiderFocus = false} = {}) {
     try {
         const [data, dash] = await Promise.all([api(`/api/jobs?${q}`), api(`/api/dashboard?${dq}`)]);
         state.jobsLoadError = null;
-        const body = data.items.map(jobRowHtml).join("") || `<tr class="row-static"><td colspan="${JOBS_TABLE_COLSPAN}">${emptyState("📭", "No jobs yet", "Run a spider with ingest enabled, then refresh.")}</td></tr>`;
+        const body = jobsTableBody(data);
         view.innerHTML = `<div class="jobs-board">${breadcrumbHomeOnly()}${dashboardCards(dash)}<div class="panel jobs-panel"><div class="panel-head"><div><h2>Recent jobs</h2></div><div class="toolbar"><div class="field"><label for="filter-spider">Spider</label><input type="search" id="filter-spider" placeholder="Filter by name…" value="${esc(state.jobsFilter.spider)}" autocomplete="off" /></div><div class="field"><label for="filter-status">Status</label><select id="filter-status"><option value="">All</option><option value="running" ${state.jobsFilter.status === "running" ? "selected" : ""}>Running</option><option value="finished" ${state.jobsFilter.status === "finished" ? "selected" : ""}>Finished</option></select></div></div></div><div class="table-wrap">${jobsTableShell(body)}</div>${pagerHtml(data.page, data.pages, data.total)}</div></div>`;
         const spiderInput = view.querySelector("#filter-spider");
         let spiderTimer;
@@ -620,12 +742,12 @@ async function renderJobs({keepSpiderFocus = false} = {}) {
             state.jobsPage = p;
             renderJobs();
         });
-        syncAutoRefresh();
+        syncLive();
     } catch (err) {
         const message = err?.message || "Request failed";
         state.jobsLoadError = message;
         view.innerHTML = jobsPageErrorHtml(message);
-        clearAutoRefresh();
+        liveClose();
     }
 }
 
@@ -642,7 +764,7 @@ async function renderJob(jobId, tab) {
     try {
         const job = await api(jobApiPath(jobId));
         const tabs = JOB_TAB_ORDER.map((t) => jobTabHtml(t, t === tab, job)).join("");
-        const metrics = JOB_METRICS.map(([label, key, variant]) => dashCard(label, job[key], variant)).join("");
+        const metrics = jobDetailMetricsHtml(job);
         view.innerHTML = `<div class="jobs-board job-board">${breadcrumbForJob(job.spider_name || "Job", job.job_id)}<div class="dash-grid job-metrics">${metrics}</div><div class="panel panel--tabs job-detail-panel"><div class="tab-frame"><div class="tabs-row"><nav class="tabs" role="tablist" aria-label="Job sections">${tabs}</nav><div class="tabs-status">${statusPill(job.status)}</div></div><div id="tab-body" class="tab-body" role="tabpanel"></div></div></div></div>`;
         bindJobIdCopy(view);
         view.querySelectorAll(".tab").forEach((btn) => {
@@ -657,10 +779,10 @@ async function renderJob(jobId, tab) {
             logs: () => renderLogsTab(body, jobId),
         };
         await tabRender[tab]?.();
-        syncAutoRefresh();
+        syncLive();
     } catch (err) {
         view.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
-        clearAutoRefresh();
+        liveClose();
     }
 }
 
@@ -913,13 +1035,12 @@ function requestFieldsTable(r) {
     if (r.parent_id != null && r.parent_id !== "") {
         rows.push(requestFieldRow("Parent Request #", `<button type="button" class="link-btn req-parent-link" data-parent-id="${esc(r.parent_id)}">${esc(r.parent_id)}</button>`));
     }
-    if (r.response_size_bytes) {
-        rows.push(requestFieldRow("Response Size", esc(String(r.response_size_bytes))));
+    if (r.response_size_bytes != null && r.response_size_bytes !== "") {
+        rows.push(requestFieldRow("Response Size", esc(`${fmtNum(r.response_size_bytes)} bytes`)));
     }
     if (r.status_code != null && r.status_code !== "") {
         rows.push(requestFieldRow("HTTP Status", `<span class="status-code ${statusCodeClass(r.status_code)}">${esc(r.status_code)}</span>`));
     }
-    if (r.created_at) rows.push(requestFieldRow("Last Seen", fmtTime(r.created_at)));
     if (r.url) rows.push(requestFieldRow("Url", formatItemValue(r.url)));
     return fieldsTableHtml(rows.join(""));
 }
@@ -978,16 +1099,40 @@ const formatLogText = (text) => esc(text).replace(/(https?:\/\/[^\s<]+)/g, '<a c
 
 const LOG_PREVIEW = 220;
 
+/** Cut index for preview: prefer end of sentence, else end of word — never mid-word at maxLen. */
+const logPreviewCutIndex = (head, maxLen) => {
+    if (head.length <= maxLen) return head.length;
+    const minCut = Math.floor(maxLen * 0.55);
+    let sentenceEnd = -1;
+    for (const m of head.slice(0, maxLen).matchAll(/[.!?](?:\s+|$)/g)) {
+        const end = m.index + m[0].length;
+        if (end >= minCut) sentenceEnd = end;
+    }
+    if (sentenceEnd > 0) return sentenceEnd;
+
+    let cut = maxLen;
+    while (cut > minCut && head[cut - 1] !== " " && head[cut - 1] !== "\t") cut--;
+    if (cut > minCut) {
+        while (cut > 0 && /\s/.test(head[cut - 1])) cut--;
+        return cut;
+    }
+
+    cut = maxLen;
+    while (cut < head.length && head[cut] !== " " && head[cut] !== "\t") cut++;
+    return cut;
+};
+
 const logExpandParts = (text) => {
     const i = text.indexOf("\n");
     const head = i < 0 ? text : text.slice(0, i);
     const tail = i < 0 ? "" : text.slice(i + 1);
-    const over = head.length > LOG_PREVIEW;
-    let extra = over ? head.slice(LOG_PREVIEW).trimStart() : tail;
+    const cut = logPreviewCutIndex(head, LOG_PREVIEW);
+    const over = cut < head.length;
+    let extra = over ? head.slice(cut).trimStart() : tail;
     if (over && tail) extra = `${extra}\n${tail}`;
     if (!extra.trim()) return null;
     return {
-        preview: over ? `${head.slice(0, LOG_PREVIEW).trimEnd()}…` : head, extra,
+        preview: over ? `${head.slice(0, cut).trimEnd()}…` : head, extra,
     };
 };
 
@@ -1001,7 +1146,7 @@ const logMsgHtml = (text) => {
 const logRowHtml = (log, idx) => {
     const lv = String(log.level || "INFO").toUpperCase();
     const rowLv = lv === "CRITICAL" ? "critical" : lv.toLowerCase();
-    return `<tr class="log-row log-row--${rowLv}"><td class="log-idx"><span class="log-idx-num">${idx}</span></td><td class="log-time">${fmtTime(log.time)}</td><td><span class="log-level level-${esc(lv)}">${esc(lv)}</span></td><td class="log-msg-cell">${logMsgHtml(logLineText(log))}</td></tr>`;
+    return `<tr class="log-row log-row--${rowLv}"><td class="log-idx" data-label="#"><span class="log-idx-num">${idx}</span></td><td class="log-time" data-label="Time">${fmtTime(log.time)}</td><td data-label="Level"><span class="log-level level-${esc(lv)}">${esc(lv)}</span></td><td class="log-msg-cell" data-label="Message">${logMsgHtml(logLineText(log))}</td></tr>`;
 };
 
 const logsToolbar = () => tabToolbar(filterSelect("log-level", "Filter log level", state.logLevel, LOG_LEVEL_OPTS));
@@ -1049,11 +1194,7 @@ const syncScrollTopBtn = () => {
 
 scrollTopBtn?.addEventListener("click", () => window.scrollTo({top: 0, behavior: "smooth"}));
 window.addEventListener("scroll", syncScrollTopBtn, {passive: true});
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden || state.jobsLoadError) return;
-    autoRefreshTick();
-    syncAutoRefresh();
-});
+document.addEventListener("visibilitychange", () => syncLive());
 window.addEventListener("hashchange", render);
 syncScrollTopBtn();
 render();

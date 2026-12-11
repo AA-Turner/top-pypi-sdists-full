@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.syndication_channel_auth_kind import SyndicationChannelAuthKind
+from ..models.syndication_channel_oauth_provider import SyndicationChannelOauthProvider
 from ..models.syndication_channel_tier import SyndicationChannelTier
 
 if TYPE_CHECKING:
@@ -37,6 +38,13 @@ class SyndicationChannel:
             15000 without a link.
         warning_code (str): A machine code for a warning the UI must show ABOVE the connect button, or "".
             `reddit_link_posts`, `instagram_no_link`.
+        oauth_provider (SyndicationChannelOauthProvider): The one-click "Connect with" flow for this channel (`meta` for
+            Facebook Pages and Instagram, `linkedin` for LinkedIn pages, `tiktok` for a TikTok account, `reddit` for a
+            Reddit profile plus the subreddits it moderates, `pinterest` for each board, `google_business` for each Business
+            Profile location, `youtube` for the signed-in channel, `x` for the signed-in X account), or "" when there is
+            none. Start it with `startSyndicationOAuth`.
+        oauth_ready (bool): Whether our app for `oauth_provider` is configured. `false` hides the button; the token form
+            still works.
     """
 
     key: str
@@ -47,6 +55,8 @@ class SyndicationChannel:
     character_limit: int | None
     cost_per_link_post_micros: int
     warning_code: str
+    oauth_provider: SyndicationChannelOauthProvider
+    oauth_ready: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +80,10 @@ class SyndicationChannel:
 
         warning_code = self.warning_code
 
+        oauth_provider = self.oauth_provider.value
+
+        oauth_ready = self.oauth_ready
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -82,6 +96,8 @@ class SyndicationChannel:
                 "character_limit": character_limit,
                 "cost_per_link_post_micros": cost_per_link_post_micros,
                 "warning_code": warning_code,
+                "oauth_provider": oauth_provider,
+                "oauth_ready": oauth_ready,
             }
         )
 
@@ -118,6 +134,10 @@ class SyndicationChannel:
 
         warning_code = d.pop("warning_code")
 
+        oauth_provider = SyndicationChannelOauthProvider(d.pop("oauth_provider"))
+
+        oauth_ready = d.pop("oauth_ready")
+
         syndication_channel = cls(
             key=key,
             auth_kind=auth_kind,
@@ -127,6 +147,8 @@ class SyndicationChannel:
             character_limit=character_limit,
             cost_per_link_post_micros=cost_per_link_post_micros,
             warning_code=warning_code,
+            oauth_provider=oauth_provider,
+            oauth_ready=oauth_ready,
         )
 
         syndication_channel.additional_properties = d

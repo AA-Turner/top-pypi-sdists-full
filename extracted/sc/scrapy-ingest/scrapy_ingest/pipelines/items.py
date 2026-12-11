@@ -1,7 +1,5 @@
 """Items pipeline for collecting scraped items."""
 
-import time
-
 from itemadapter import ItemAdapter
 
 from .base import BasePipeline
@@ -35,7 +33,6 @@ class ItemsPipeline(BasePipeline):
 
     def process_item(self, item):
         data = ItemAdapter(item).asdict()
-        data["crawled_at"] = int(time.time())
         self.collector.add_item(data)
         if self.collector.size() >= self.settings.ingest_batch_size:
             get_flusher(self.crawler, self.settings).flush()

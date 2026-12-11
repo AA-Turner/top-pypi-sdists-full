@@ -1,6 +1,7 @@
 """Org membership + ownership commands (customer-facing).
 
 `cmpnd org members …` is the owner's delegated membership surface: list
+the org's members and remove one (with a leave's effects), list
 the GitHub users who auto-joined and are awaiting approval and
 admit/decline them (the pull direction), and issue/list/revoke single-use
 invite links for teammates you want to add (the push direction — `invite`
@@ -22,7 +23,8 @@ one-time token — the server stores only its hash), and revoke one. These hit
 see and manage your own keys, bound to your active org (the non-interactive
 alternative to `cmpnd login`, which waits for a person to approve in a browser).
 
-`cmpnd org list` and `cmpnd org switch` move between the orgs you belong to.
+`cmpnd org list` and `cmpnd org switch` move between the orgs you belong to,
+and `cmpnd org default <org>` makes one the org new sign-ins start in.
 A key is bound to one org when it is minted, so the CLI stores one key per org
 per endpoint (`cmpnd login --org <org>` or `cmpnd org keys create --org <org>`
 adds one) and `switch` picks which stored key later commands use, the way the
@@ -63,6 +65,23 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     members = sub.add_parser("members", help="Manage org membership (owner only)")
     msub = members.add_subparsers(dest="members_action")
 
+    members_list = msub.add_parser("list", help="List a page of the org's members and their user ids, owners first")
+    members_list.add_argument("--limit", type=int, default=50, help="Members per page, 1 to 200 (default 50)")
+    members_list.add_argument("--cursor", help="The next_cursor of the previous page")
+    members_list.set_defaults(func=handle_members_list)
+
+    remove = msub.add_parser(
+        "remove",
+        help="Remove a member from the org, as if they had left it",
+        description=(
+            "Removes the member's membership, deletes their API keys for this org and moves "
+            "their default org to another of theirs. It frees a seat when the org is at its "
+            "member limit. You cannot remove yourself: use `cmpnd org leave`."
+        ),
+    )
+    remove.add_argument("user_id", help="Member user id (from `org members list`)")
+    remove.set_defaults(func=handle_members_remove)
+
     pending = msub.add_parser("pending", help="List join requests awaiting your approval")
     pending.set_defaults(func=handle_members_pending)
 
@@ -96,7 +115,9 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     withdraw.add_argument("github_login", help="The org's GitHub login (e.g. acme)")
     withdraw.set_defaults(func=handle_withdraw_ownership)
 
-    org_list = sub.add_parser("list", help="List your organizations, marking stored keys and the active one")
+    org_list = sub.add_parser(
+        "list", help="List your organizations with their stored keys, active org and saved default"
+    )
     org_list.set_defaults(func=handle_list)
 
     switch = sub.add_parser("switch", help="Use the stored key for another of your organizations")
@@ -124,6 +145,18 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     leave = sub.add_parser("leave", help="Leave one of your organizations and drop its stored key")
     leave.add_argument("org", help="Organization slug or id (from `org list`)")
     leave.set_defaults(func=handle_leave)
+
+    default = sub.add_parser(
+        "default",
+        help="Make one of your organizations the one new sign-ins start in",
+        description=(
+            "Makes the organization your default: a new sign-in on the web, and `cmpnd login` without "
+            "--org, starts there. You must be an approved member. It changes no stored key: "
+            "`cmpnd org switch` picks which one later commands use."
+        ),
+    )
+    default.add_argument("org", help="Organization slug or id (from `org list`)")
+    default.set_defaults(func=handle_default)
 
     keys = sub.add_parser("keys", help="Manage your organization's API keys")
     ksub = keys.add_subparsers(dest="keys_action")
@@ -360,6 +393,25 @@ def handle_leave(client: api_client.ApiClient, args: Any) -> None:
                 _say_active_moved(endpoint, moved)
 
 
+def handle_default(client: api_client.ApiClient, args: Any) -> Any:
+    """Make ``args.org`` the caller's default org, and answer it as ``{"default": {id, name, slug}}``.
+
+    ``args.org`` is a slug or an id, as for ``org switch`` and ``org leave``. The route takes the org's
+    id alone, so a slug resolves against the caller's memberships first. One that matches none goes to
+    the route as given, which answers that the caller is not a member.
+    """
+    target: str = args.org
+    org_id = next(
+        (
+            str(row["id"])
+            for row in _memberships(client)
+            if target in (row.get("id"), row.get("slug")) and row.get("id")
+        ),
+        target,
+    )
+    return client.post(f"/api/v1/auth/organizations/{urllib.parse.quote(org_id, safe='')}/default")
+
+
 def _invite_token(invite: str) -> str:
     """The token of an invite link, or ``invite`` itself when it is a bare token."""
     path = urllib.parse.urlsplit(invite.strip()).path
@@ -408,6 +460,19 @@ def handle_create(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_members_pending(client: api_client.ApiClient, _args: Any) -> Any:
     return client.get("/api/v1/org/members/pending")
+
+
+def handle_members_list(client: api_client.ApiClient, args: Any) -> Any:
+    params = {"limit": str(args.limit)}
+    if args.cursor:
+        params["cursor"] = args.cursor
+    return client.get("/api/v1/org/members", params=params)
+
+
+def handle_members_remove(client: api_client.ApiClient, args: Any) -> Any:
+    # 204 No Content → delete() returns None; synthesize a confirmation.
+    client.delete(f"/api/v1/org/members/{urllib.parse.quote(args.user_id, safe='')}")
+    return {"removed": args.user_id}
 
 
 def handle_members_approve(client: api_client.ApiClient, args: Any) -> Any:

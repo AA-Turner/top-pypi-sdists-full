@@ -14,7 +14,7 @@ use crate::files_source::models::{DataFile, PathTemplate, PathValues, UnmatchedP
 use crate::store_paths::main::hive_values::hive_values;
 use crate::store_paths::main::unescape_partition_value::unescape_partition_value;
 
-/// `file` with its values for `values` (Hive folders, `path_columns` captures and constants), and a problem if a partition folder is missing, its key does not match `path_columns`, or a captured value does not convert; `None` for a file skipped because its key does not match.
+/// `file` with its values for `values` (Hive folders, `path_columns` captures, its key as `relative_path_column` and constants), and a problem if a partition folder is missing, its key does not match `path_columns` (with `unmatched_paths = "fail"`; with `"null"` its captured columns are listed in `nulls`, so they load as NULL), or a captured value does not convert; `None` for a file skipped because its key does not match.
 pub(crate) fn data_file(
     file: StoredFile,
     values: &PathValues,
@@ -32,26 +32,38 @@ pub(crate) fn data_file(
                 file.relative_key
             )
         });
+    let mut nulls: Vec<String> = Vec::new();
     if let Some(template) = &values.template {
         match captured_values(template, &file.relative_key) {
             Some(Ok(captured)) => partitions.extend(captured),
             Some(Err(reason)) => problem = problem.or(Some(reason)),
             None if values.unmatched == UnmatchedPaths::Skip => return (None, None),
+            None if values.unmatched == UnmatchedPaths::Null => {
+                nulls.extend(template.captures.iter().map(|(name, _)| name.clone()));
+            }
             None => {
                 problem = problem.or_else(|| {
                     Some(format!(
-                        "{} does not match path_columns {:?}; fix the template, or set unmatched_paths = \"skip\" to leave such files out",
+                        "{} does not match path_columns {:?}; fix the template, or set unmatched_paths = \"skip\" to leave such files out or \"null\" to load them with NULL path columns",
                         file.relative_key, template.text
                     ))
                 });
             }
         }
     }
+    if let Some(name) = &values.relative_path {
+        partitions.push((name.clone(), file.relative_key.clone()));
+    }
     partitions.extend(values.constants.iter().cloned());
-    (Some(DataFile { file, partitions }), problem)
+    let data = DataFile {
+        file,
+        partitions,
+        nulls,
+    };
+    (Some(data), problem)
 }
 
-/// The values `template` captures from `relative_key`, each converted to its type; `None` when the key does not match.
+/// The values `template` captures from `relative_key`, each converted to its type; `None` when the key does not match. A formatted value matches only digits and its format's literals, so it is read as written, not percent-decoded.
 fn captured_values(
     template: &PathTemplate,
     relative_key: &str,
@@ -62,8 +74,15 @@ fn captured_values(
         .iter()
         .zip(groups.iter().skip(1))
         .map(|((name, column_type), group)| {
-            let raw = unescape_partition_value(group.map_or("", |group| group.as_str()));
-            let value = normalised(&raw, column_type).map_err(|reason| {
+            let captured = group.map_or("", |group| group.as_str());
+            let format = template.formats.get(name);
+            let raw = match format {
+                Some(_) => captured.to_owned(),
+                None => unescape_partition_value(captured),
+            };
+            let value = formatted(&raw, column_type, format)
+                .and_then(|written| normalised(&written, column_type))
+                .map_err(|reason| {
                 format!(
                     "{relative_key}: path column {name} is {raw:?}, which does not convert to {column_type}: {reason}"
                 )
@@ -72,6 +91,26 @@ fn captured_values(
         })
         .collect();
     Some(values)
+}
+
+/// `raw`, written in `format`, as the ISO text a date or timestamp converts from; `raw` itself without a format.
+fn formatted(
+    raw: &str,
+    column_type: &ColumnType,
+    format: Option<&String>,
+) -> Result<String, String> {
+    let Some(format) = format else {
+        return Ok(raw.to_owned());
+    };
+    let unread = |error: chrono::ParseError| format!("it does not read as {format:?}: {error}");
+    match column_type {
+        ColumnType::Date => chrono::NaiveDate::parse_from_str(raw, format)
+            .map(|date| date.format(NORMAL_DATE).to_string())
+            .map_err(unread),
+        _ => chrono::NaiveDateTime::parse_from_str(raw, format)
+            .map(|time| time.format(NORMAL_TIMESTAMP).to_string())
+            .map_err(unread),
+    }
 }
 
 /// `value` converted to `column_type` as SQLLoad's reader converts it, and printed back in one form every destination casts to that same value (`true`, `7`, `2026-11-08`, a timestamp in UTC); text, JSON, UUID, binary and types with no Arrow form are kept as written.

@@ -168,12 +168,13 @@ def test_select_records_the_pick_and_refuses_a_closed_candidate():
     assert stock.value.code == "source_not_allowed"
 
 
-def test_generate_apply_and_local_figure_verbs_are_not_hosted():
-    assert {"images generate", "images apply", "images upload-picture", "figures render", "figures localize", "guidelines check-files", "guidelines export-files",
-            "guidelines run-editorial-checks", "guidelines suggest-rewrite"} <= HOSTED_UNAVAILABLE_COMMANDS
+def test_generate_and_local_figure_verbs_are_not_hosted_and_apply_is():
+    assert "images apply" not in HOSTED_UNAVAILABLE_COMMANDS and "images unapply" not in HOSTED_UNAVAILABLE_COMMANDS
+    assert {"images generate", "images pictures create", "figures render", "figures variants create", "guidelines files check", "guidelines files export",
+            "guidelines checks run", "guidelines rewrites suggest"} <= HOSTED_UNAVAILABLE_COMMANDS
     for words in ("images generate", "figures check", "guidelines show"):
         assert BY_PATH[tuple(words.split())].words in VISUAL_COMMANDS
-    assert "figures check" not in HOSTED_UNAVAILABLE_COMMANDS and "images show-candidate" not in HOSTED_UNAVAILABLE_COMMANDS
+    assert "figures check" not in HOSTED_UNAVAILABLE_COMMANDS and "images candidates show" not in HOSTED_UNAVAILABLE_COMMANDS
     assert HOSTED_UNAVAILABLE_COMMANDS <= VISUAL_COMMANDS and "stories show" not in VISUAL_COMMANDS and "system config show" not in VISUAL_COMMANDS
 
 

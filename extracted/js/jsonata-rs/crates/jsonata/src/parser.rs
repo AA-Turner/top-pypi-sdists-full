@@ -5,12 +5,13 @@
 //! dispatch on the symbol `id` inside [`Parser::nud`]/[`Parser::led`] instead,
 //! and keep a binding-power table derived from the Java `register(...)` calls.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use crate::ast::{Node, NodeRef, NodeValue, Slot, SlotRef};
 use crate::error::{JError, JResult};
+use crate::hash::FastMap;
 use crate::signature::Signature;
 use crate::tokenizer::{TokenValue, Tokenizer};
 use crate::value::JValue;
@@ -31,7 +32,7 @@ pub struct Parser {
     pub recover: bool,
     lexer: Tokenizer,
     node: NodeRef,
-    bp: HashMap<&'static str, i32>,
+    bp: &'static FastMap<&'static str, i32>,
     pub errors: Vec<JError>,
     ancestor_label: i32,
     ancestor_index: i32,
@@ -51,8 +52,8 @@ const MAX_PARSE_DEPTH: i32 = 1000;
 /// Binding powers derived from the `register(...)` calls in the Java `Parser`
 /// constructor (NOT the `Tokenizer.operators` table — e.g. `|` and `**` are
 /// registered as `Prefix` with bp 0).
-fn binding_powers() -> HashMap<&'static str, i32> {
-    let mut m = HashMap::new();
+fn binding_powers() -> FastMap<&'static str, i32> {
+    let mut m = FastMap::default();
     for id in [
         "(end)",
         "(name)",
@@ -101,6 +102,12 @@ fn binding_powers() -> HashMap<&'static str, i32> {
     m
 }
 
+/// The binding-power table, built once per process and shared (it is constant).
+fn bp_table() -> &'static FastMap<&'static str, i32> {
+    static T: OnceLock<FastMap<&'static str, i32>> = OnceLock::new();
+    T.get_or_init(binding_powers)
+}
+
 impl Parser {
     pub fn new() -> Parser {
         Parser {
@@ -108,7 +115,7 @@ impl Parser {
             recover: false,
             lexer: Tokenizer::new(""),
             node: Node::new_ref(),
-            bp: binding_powers(),
+            bp: bp_table(),
             errors: Vec::new(),
             ancestor_label: 0,
             ancestor_index: 0,

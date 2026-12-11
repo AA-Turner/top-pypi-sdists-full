@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 
 from ._type_info import CustomEncoder
 
@@ -30,16 +30,26 @@ class Max:
 
 @dataclass(frozen=True)
 class MinLength:
-    """Minimum length for strings/sequences. Use with ``Annotated[str, MinLength(1)]``."""
+    """Minimum length for strings/sequences/dicts. Use with ``Annotated[str, MinLength(1)]``."""
 
     value: int
 
 
 @dataclass(frozen=True)
 class MaxLength:
-    """Maximum length for strings/sequences. Use with ``Annotated[str, MaxLength(64)]``."""
+    """Maximum length for strings/sequences/dicts. Use with ``Annotated[str, MaxLength(64)]``."""
 
     value: int
+
+
+@dataclass(frozen=True)
+class Pattern:
+    """ECMA-262 regex a ``str`` must match (unanchored, as JSON Schema ``pattern``).
+
+    Use with ``Annotated[str, Pattern('^[a-z]+$')]``.
+    """
+
+    pattern: str
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,32 @@ def serialize_with(func: Callable[[_I], _O]) -> CustomEncoder[_I, _O]:
 
 def deserialize_with(func: Callable[[_O], _I]) -> CustomEncoder[_I, _O]:
     return CustomEncoder[_I, _O](deserialize=func)
+
+
+_T = TypeVar('_T')
+
+
+@dataclass(frozen=True, eq=False)
+class _PostLoad(Generic[_T]):
+    func: Callable[[_T], _T]
+
+    # By the hook's identity: it may be an unhashable callable, and typing hashes `Annotated` metadata.
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _PostLoad) and self.func is other.func
+
+    def __hash__(self) -> int:
+        return id(self.func)
+
+
+def post_load(func: Callable[[_T], _T]) -> _PostLoad[_T]:
+    """Run ``func`` on a value after its normal load. Use with ``Annotated[T, post_load(func)]``.
+
+    ``func`` receives the fully loaded value (type checked, constraints applied) and its return value
+    replaces the loaded value, so a function that only checks must return its argument. Raising
+    (e.g. ``ValueError``) rejects the value: it becomes a validation error at that value's path.
+    Applies to load only, not dump.
+    """
+    return _PostLoad(func)
 
 
 class JsonSchemaExtension:

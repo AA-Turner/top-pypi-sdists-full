@@ -65,10 +65,16 @@ class SavedTensorInfo:
             context even if a later consumer triggers the pack after the producer's
             hook scope has exited. Native saves outside a checkpoint always receive
             ``None`` because ``capture_context`` is remat-specific.
+        region: Qualified name of the :func:`region` call that produced the tensor:
+            the ``recompute=False`` region whose op saved it (``BACKWARD``) or whose
+            output it is (``SAVE_OUTPUT``). Includes any :func:`name_scope` prefix
+            active at the call. ``None`` for checkpoint inputs and for native saves
+            outside a region.
     """
 
     kind: SavedTensorKind
     context: object = None
+    region: str | None = None
 
 
 @dataclass
@@ -259,6 +265,12 @@ class _OutputSpec:
 
 
 @dataclass(frozen=True)
+class _BoxOutputSpec:
+    """A :class:`~torch_remat.Box` output, served from its persisted value or as a
+    placeholder box."""
+
+
+@dataclass(frozen=True)
 class _OutputSchema:
     """A skipped SAVE op's observed output schema, replayed as placeholders.
 
@@ -274,5 +286,5 @@ class _OutputSchema:
     container: type | None
 
     # Per-output entries in return-schema order. None reproduces a static None;
-    # every tensor has a spec describing its replay value or placeholder.
-    specs: tuple[_OutputSpec | None, ...]
+    # every tensor or box has a spec describing its replay value or placeholder.
+    specs: tuple[_OutputSpec | _BoxOutputSpec | None, ...]

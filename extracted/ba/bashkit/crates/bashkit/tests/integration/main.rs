@@ -66,6 +66,7 @@ pub mod make_substitution_tests;
 pub mod markkit_builtin_tests;
 pub mod memory_growth_security_tests;
 pub mod mixed_control_tests;
+pub mod operation_failure_tests;
 pub mod output_file_tests;
 pub mod quote_marker_byte_tests;
 pub mod streaming_command_tests;
@@ -132,6 +133,7 @@ pub mod issue_875_test;
 pub mod join_resource_tests;
 pub mod jq_fuzz_scaffold_tests;
 pub mod jq_value_depth_tests;
+pub mod lazy_fs_tests;
 pub mod limitations_doc_tests;
 pub mod limitations_evidence_tests;
 pub mod live_mount_tests;
@@ -149,6 +151,9 @@ pub mod pr_resource_tests;
 pub mod process_substitution_fd_tests;
 pub mod prompt_resource_tests;
 // Oracle suite: compares against host bash, Unix only.
+pub mod analysis_opacity_security_tests;
+#[cfg(feature = "mcpfs")]
+pub mod mcpfs_tests;
 #[cfg(unix)]
 pub mod proptest_differential;
 pub mod python_integration_tests;
@@ -156,6 +161,7 @@ pub mod python_prelude_tests;
 pub mod python_security_tests;
 pub mod python_tenant_isolation_tests;
 pub mod python_tenant_stress_tests;
+pub mod python_vfs_import_tests;
 pub mod redirect_error_tests;
 pub mod regex_limit_tests;
 pub mod release_profile_tests;

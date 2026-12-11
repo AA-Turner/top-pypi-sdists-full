@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlload-cli
-Version: 0.93.0
+Version: 0.96.0
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Rust

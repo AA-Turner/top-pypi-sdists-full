@@ -63,6 +63,36 @@ class C2CCommands:
             operator_name, self.session_id, timeout
         )
 
+    def create_operator_environment(self, operator_name: str, *, route=None) -> dict:
+        return self._single(operator_name, {
+            "type": "operator_environment_create",
+            "operator_name": operator_name,
+            **self._target(route),
+        }, "operator_environment_create_ack")
+
+    def install_operator_package(
+        self, operator_name: str, package: str, version: str, *, route=None,
+    ) -> dict:
+        return self._single(operator_name, {
+            "type": "operator_environment_install",
+            "operator_name": operator_name,
+            "package": package,
+            "version": version,
+            **self._target(route),
+        }, "operator_environment_install_ack")
+
+    def check_operator_package(
+        self, operator_name: str, package: str, version: str | None = None,
+        *, route=None,
+    ) -> dict:
+        return self._single(operator_name, {
+            "type": "operator_environment_check",
+            "operator_name": operator_name,
+            "package": package,
+            "version": version,
+            **self._target(route),
+        }, "operator_environment_check_ack")
+
     def create_generation_environment(
         self, operator_name: str, generation_instance_id: str, *, route=None,
     ) -> dict:
@@ -214,10 +244,14 @@ class C2CCommands:
     ) -> dict:
         if action not in {"state", "create", "start", "stop", "terminate"}:
             raise ValueError("业务层操作必须是 state、create、start、stop 或 terminate")
-        if action in {"start", "stop", "terminate"} and (
+        if action in {"stop", "terminate"} and (
             not isinstance(instance_id, str) or not instance_id
         ):
             raise ValueError(f"{action} 必须提供 Generation instance_id")
+        if action == "start" and instance_id is not None and (
+            not isinstance(instance_id, str) or not instance_id
+        ):
+            raise ValueError("Generation instance_id 无效")
         message_type = f"business_{action}"
         message = {
             "type": message_type,

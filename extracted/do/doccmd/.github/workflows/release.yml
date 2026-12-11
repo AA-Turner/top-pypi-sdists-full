@@ -55,7 +55,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: '**/pyproject.toml'
@@ -69,33 +69,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # towncrier writes the rendered notes to stdout (informational
-      # chatter goes to stderr), so this is the curated release body for
-      # this version, not github-tag-action's commit-derived changelog.
-      - name: Generate the GitHub release notes
+      - name: Assemble native Markdown release notes
         env:
           RELEASE: ${{ steps.calver.outputs.release }}
-        run: uv run --group=release towncrier build --draft --version "$RELEASE" >
-          release-notes.md
-
-      # Assemble the same fragments into CHANGELOG.rst under a new
-      # ``$RELEASE`` section and delete the consumed fragment files.
-      - name: Update the changelog
-        env:
-          RELEASE: ${{ steps.calver.outputs.release }}
-        run: uv run --group=release towncrier build --yes --version "$RELEASE"
+        run: |
+          uv run --group=release towncrier build --yes --version "$RELEASE"
+          uv run --group=dev snapper --native --max-width 0 --in-place "docs/source/changelog/$RELEASE.md"
+          cp "docs/source/changelog/$RELEASE.md" release-notes.md
 
       - uses: stefanzweifel/git-auto-commit-action@v7
         id: commit
         with:
           commit_message: Bump CHANGELOG
-          file_pattern: CHANGELOG.rst newsfragments
+          file_pattern: CHANGELOG.md docs/source/changelog newsfragments
           # Error if there are no changes.
           skip_dirty_check: true
 
       - name: Bump version and push tag
         id: tag_version
-        uses: mathieudutour/github-tag-action@v6.2
+        uses: mathieudutour/github-tag-action@v7
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           custom_tag: ${{ steps.calver.outputs.release }}
@@ -310,7 +302,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4.6.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -361,7 +353,7 @@ jobs:
           max_attempts: 50
           command: |
             normalized_version=$(echo "$NEW_TAG" | sed -E 's/\.0+([0-9])/.\1/g')
-            pip index versions doccmd | grep -wq "$normalized_version"
+            curl --fail --silent --show-error "https://pypi.org/pypi/doccmd/$normalized_version/json" > /dev/null
 
       - name: Create requirements file
         env:
@@ -389,20 +381,23 @@ jobs:
       # cleanup step is needed.  It is pinned to a commit rather than a tag
       # because it handles the certificate and its password.
       - name: Import the Developer ID certificate
-        uses: Apple-Actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466  # v7.0.0
+        id: signing_certificate
+        uses: Apple-Actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c  # v7.2.0
         with:
           p12-file-base64: ${{ secrets.DEVELOPER_ID_APP_CERT_P12_BASE64 }}
           p12-password: ${{ secrets.DEVELOPER_ID_APP_CERT_PASSWORD }}
 
       - name: Sign the macOS binary
+        env:
+          IDENTITIES: ${{ steps.signing_certificate.outputs.identities }}
         run: |
-          # ``--sign`` takes a name prefix, and matches the one Developer ID
-          # identity in the keychain the previous step added to the search
-          # list.  It fails with "ambiguous" if more than one matches, so
-          # this needs no lookup.  There is deliberately no ``--keychain``:
-          # that flag silently falls back to the search list when it cannot
-          # resolve what it is given, so it constrains nothing.
-          #
+          signing_identity="$(jq -er '
+            [.[] | select(.name | startswith("Developer ID Application:"))]
+            | if length == 1 then .[0].hash
+              else error("Expected exactly one Developer ID Application identity; found \(length)")
+              end
+          ' <<< "$IDENTITIES")"
+
           # A secure timestamp and the hardened runtime are both
           # prerequisites for notarization.  The hardened runtime needs the
           # entitlements file to leave a ``--onefile`` binary runnable; see
@@ -412,7 +407,7 @@ jobs:
               --timestamp \
               --options runtime \
               --entitlements bin/entitlements.plist \
-              --sign "Developer ID Application" \
+              --sign "$signing_identity" \
               dist/doccmd-macos
           codesign --verify --strict --verbose=2 dist/doccmd-macos
 

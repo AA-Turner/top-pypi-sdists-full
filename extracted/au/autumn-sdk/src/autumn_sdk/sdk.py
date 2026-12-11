@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from autumn_sdk.keys import Keys
     from autumn_sdk.licenses import Licenses
     from autumn_sdk.logs import Logs
+    from autumn_sdk.migrations import Migrations
     from autumn_sdk.plans import Plans
     from autumn_sdk.platform import Platform
     from autumn_sdk.referrals import Referrals
@@ -72,6 +73,7 @@ class Autumn(BaseSDK):
     feedback: "Feedback"
     webhooks: "Webhooks"
     approval_rules: "ApprovalRules"
+    migrations: "Migrations"
     _sub_sdk_map = {
         "accounts": ("autumn_sdk.accounts", "Accounts"),
         "customers": ("autumn_sdk.customers", "Customers"),
@@ -94,6 +96,7 @@ class Autumn(BaseSDK):
         "feedback": ("autumn_sdk.feedback", "Feedback"),
         "webhooks": ("autumn_sdk.webhooks", "Webhooks"),
         "approval_rules": ("autumn_sdk.approval_rules", "ApprovalRules"),
+        "migrations": ("autumn_sdk.migrations", "Migrations"),
     }
 
     def __init__(

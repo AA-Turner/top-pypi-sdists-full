@@ -11,7 +11,10 @@ T = TypeVar("T", bound="ComputeServerSitesPhpVersionsByLine")
 
 @_attrs_define
 class ComputeServerSitesPhpVersionsByLine:
-    """The PHP versions offered per entry of `product_lines`, newest first."""
+    """The PHP versions offered per entry of `product_lines`, newest first, narrowed to the builds this server has; a
+    deploy naming another version is refused (`bad_php_version`).
+
+    """
 
     additional_properties: dict[str, list[str]] = _attrs_field(init=False, factory=dict)
 

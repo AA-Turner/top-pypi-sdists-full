@@ -40,6 +40,8 @@ class DeletedSite:
             purge_due_at (datetime.datetime | None | Unset): **When the backup is purged and the site becomes permanently
                 unrecoverable.** ⛔ Computed by the engine from the live retention policy, by the same function the purge sweep
                 selects on. Never recompute it client-side.
+            keep_days (int | None | Unset): Whole days between deletion and `purge_due_at`: the keep window this site got.
+                Derived by the engine from the same two dates, so the screen never states a second figure.
             purged_at (datetime.datetime | None | Unset): Hard delete. Non-null means the data is gone and no restore is
                 possible.
             restored_at (datetime.datetime | None | Unset):
@@ -61,6 +63,7 @@ class DeletedSite:
     reason_code: DeletedSiteReasonCode
     deleted_by: str | Unset = UNSET
     purge_due_at: datetime.datetime | None | Unset = UNSET
+    keep_days: int | None | Unset = UNSET
     purged_at: datetime.datetime | None | Unset = UNSET
     restored_at: datetime.datetime | None | Unset = UNSET
     restore_requested_at: datetime.datetime | None | Unset = UNSET
@@ -92,6 +95,12 @@ class DeletedSite:
             purge_due_at = self.purge_due_at.isoformat()
         else:
             purge_due_at = self.purge_due_at
+
+        keep_days: int | None | Unset
+        if isinstance(self.keep_days, Unset):
+            keep_days = UNSET
+        else:
+            keep_days = self.keep_days
 
         purged_at: None | str | Unset
         if isinstance(self.purged_at, Unset):
@@ -135,6 +144,8 @@ class DeletedSite:
             field_dict["deleted_by"] = deleted_by
         if purge_due_at is not UNSET:
             field_dict["purge_due_at"] = purge_due_at
+        if keep_days is not UNSET:
+            field_dict["keep_days"] = keep_days
         if purged_at is not UNSET:
             field_dict["purged_at"] = purged_at
         if restored_at is not UNSET:
@@ -181,6 +192,15 @@ class DeletedSite:
             return cast(datetime.datetime | None | Unset, data)
 
         purge_due_at = _parse_purge_due_at(d.pop("purge_due_at", UNSET))
+
+        def _parse_keep_days(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        keep_days = _parse_keep_days(d.pop("keep_days", UNSET))
 
         def _parse_purged_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -244,6 +264,7 @@ class DeletedSite:
             reason_code=reason_code,
             deleted_by=deleted_by,
             purge_due_at=purge_due_at,
+            keep_days=keep_days,
             purged_at=purged_at,
             restored_at=restored_at,
             restore_requested_at=restore_requested_at,

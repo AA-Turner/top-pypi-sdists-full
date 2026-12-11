@@ -746,6 +746,27 @@ class TestNode(unittest.TestCase):
         assert "<td>A</td>" in md
         assert "</table>" in md
 
+    def test_to_markdown_escapes_image_values_for_inline_and_block_html(self):
+        image = '<img src="/image" alt="A\n\nB" title="[guide](/guide) &amp; `note`">'
+        escaped = '<img src="/image" alt="A&#10;&#10;B" title="&#91;guide&#93;&#40;/guide&#41; &amp; &#96;note&#96;">'
+        assert JustHTML(image, fragment=True).to_markdown() == escaped
+        doc = JustHTML(f"<p>See {image} below</p>", fragment=True)
+        assert doc.to_markdown() == f"See {escaped} below"
+        assert doc.root.to_markdown(html_passthrough=True) == f"See {image} below"
+
+    def test_to_markdown_escapes_table_values_inside_markdown_containers(self):
+        table = "<table><tr><td>A\n\n[guide](/guide)</td></tr></table>"
+        escaped = "<table><tbody><tr><td>A&#10;&#10;&#91;guide&#93;&#40;/guide&#41;</td></tr></tbody></table>"
+        for html in (
+            table,
+            f"<a href='/section'>{table}</a>",
+            f"<ul><li>{table}</li></ul>",
+            f"<blockquote>{table}</blockquote>",
+        ):
+            doc = JustHTML(html, fragment=True)
+            assert escaped in doc.to_markdown()
+            assert JustHTML(escaped, fragment=True).query("td")[0].to_text(strip=False) == "A\n\n[guide](/guide)"
+
     def test_to_markdown_ignores_comment_and_doctype(self):
         root = Node("div")
         root.append_child(Comment(data="nope"))
@@ -918,7 +939,11 @@ class TestNode(unittest.TestCase):
 
     def test_to_markdown_link_without_href(self):
         doc = JustHTML("<p><a>text</a></p>")
-        assert doc.to_markdown() == "[text]"
+        assert doc.to_markdown() == r"\[text\]"
+
+    def test_to_markdown_link_label_stays_literal_next_to_link_syntax(self):
+        doc = JustHTML('<p><a href="">guide</a>(/guide)</p><p><a>guide</a>: /guide</p><p><a>guide</a></p>')
+        assert doc.to_markdown() == "\\[guide\\](/guide)\n\n\\[guide\\]: /guide\n\n\\[guide\\]"
 
     def test_to_markdown_link_destination_wrapped_when_parentheses(self):
         doc = JustHTML("<p><a href='https://e.com/a(b)c'>x</a></p>")
@@ -1084,6 +1109,13 @@ class TestNode(unittest.TestCase):
         assert _markdown_link_destination("https://example.com/a\\") == "<https://example.com/a%5C>"
         doc = JustHTML('<a href="https://example.com/a\\">x</a>', fragment=True)
         assert doc.to_markdown() == "[x](<https://example.com/a%5C>)"
+
+    def test_to_markdown_encodes_character_references_in_link_destinations(self):
+        doc = JustHTML('<a href="/item/&amp;#65;(2)">one</a> <a href="/item/&amp;copy;">two</a>', fragment=True)
+        assert doc.to_markdown() == "[one](</item/%26#65;(2)>) [two](/item/%26copy;)"
+        assert _markdown_link_destination("/item/&#65") == "/item/%26#65"
+        assert _markdown_link_destination("/item/&amp;copy;") == "/item/%26amp;copy;"
+        assert _markdown_link_destination("https://example.com/?a=1&b=2") == "https://example.com/?a=1&b=2"
 
     def test_markdown_thematic_or_setext_line_helper_edge_cases(self):
         assert _markdown_thematic_or_setext_line("   ", "-", minimum_markers=3) is False

@@ -18,7 +18,6 @@ import re, threading, time
 from loguru import logger
 from .store import task_ref
 
-TAIL_LINES = 6
 WATCH_EVERY = 10          # seconds between looks - delivery lands within IDLE_WAITING + this of the agent parking
 MAX_BATCH = 6000          # how much of Taskuary's own notes one hand-over carries (together); the owner's words are never cut to it
 
@@ -135,33 +134,14 @@ def add_many(store, tid: int, text: str, actor: str) -> dict:
     return {'queued': len(items), **deliver(store, tid)}
 
 
-def _screen(t) -> list:
-    """The RENDERED tail where the session has one - a TUI's chooser is drawn in place and the raw
-    stream keeps the frames that went before it - else the raw tail the small test doubles carry."""
-    try: return t.status_tail(TAIL_LINES)
-    except (AttributeError, TypeError): return t.tail(TAIL_LINES)
-
-
 def state(store, tid: int) -> tuple:
     """('working'|'asking'|'parked'|'no_session', live Term or None) - where the agent on this
-    task stands right now: the run's own word first (an open request), then the rendered screen.
-
-    Read off the RAW tail, Claude's first-run trust dialog and its AskUserQuestion chooser both
-    read `parked`, and the next queued note was typed straight into them - Enter on "No, exit"
-    ended the session, the notes left behind reopened it, and the loop ran until the folder was
-    trusted by hand (measured 2026-09-20)."""
+    task stands right now: the run's own word first (an open request), then its latched phase."""
     from . import terminal as term, workerstate as ws
     t = next((x for x in list(term.SESSIONS.values()) if x.task_id == tid and x.alive), None)
     if t is None:
         return ('working', None) if any(r.get('TaskId') == tid for r in store.running_runs()) else ('no_session', None)
     if term.typing_into(t): return 'working', t         # its last delivery is still going in: nothing is typed over it, a held ask's answer included
-    # A HELD ASK IS ASKING, WHATEVER THE SCREEN SAYS (B11, the owner, 2026-10-11): while a hook holds an ask (reasonnet ask_user)
-    # Claude keeps its spinner up, so the screen read `working` and the owner's typed answer queued until the 540 s
-    # hold ran out - then went in as keystrokes on a form. The hold is waiting on exactly these words.
-    if ws.held_for(tid):
-        try: req = ws.asking_of(store, t)
-        except Exception: req = None
-        if req and ws.group_of(req['request_id']) in ws.held_for(tid): return 'asking', t
     parked = t.waiting() if hasattr(t, 'waiting') else term.waiting_of(t)
     if not parked: return 'working', t
     try: req = ws.asking_of(store, t)
@@ -170,10 +150,8 @@ def state(store, tid: int) -> tuple:
     # with a `stalled` request open, and a note was typed into it as if it had been asked - and marked the stall
     # answered. Nothing can be answered through a rate limit; the note waits until the limit lifts.
     if (req or {}).get('kind') == 'stalled': return 'working', t
-    # ASKING = the run's own word (a hook's question, a [[TASKUARY-ASK]]) or the CLI's own chooser chrome on screen. The words on the tail used to decide it (`looks_like_question`:
-    # "?" at a line's end, "should i", "do you want") - so a report closing on a rhetorical question took the next note as
-    # its ANSWER (the owner, 2026-10-11: "everything should be ai"). Parked without either is parked: the note is typed.
-    return ('asking' if req or term.chooser_in(_screen(t)) else 'parked'), t
+    # ASKING = the run's own word (a hook's question, an ask_owner), never its screen read for one. Parked without it is parked: the note is typed.
+    return ('asking' if req else 'parked'), t
 
 
 SPEAKERS = ('owner', 'router', TEAMMATE)
@@ -214,7 +192,7 @@ def full_on_stranger(store, tid: int, t) -> bool:
 
 
 _DELIVERING, _DLOCK = {}, threading.Lock()
-HELD = {'full', 'closed', 'no_provider', 'held_stranger', 'held_ask', 'held_teammate'}      # nothing will take the notes now (_deliver)
+HELD = {'full', 'closed', 'no_provider', 'held_stranger', 'held_teammate'}      # nothing will take the notes now (_deliver)
 
 
 def deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
@@ -226,10 +204,10 @@ def deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     # 4 s) the turn ended and the clock's deliver read it as still waiting - the chat drew it twice. A task's deliveries take turns.
     with _DLOCK: lk = _DELIVERING.setdefault(tid, threading.RLock())
     with lk: out = _deliver(store, tid, new, pressed)
-    # ...held where nothing will take them now: kept by the box, and never "working" over nothing (general.OPENING)
+    # ...held where nothing will take them now: kept by the box, and never "working" over nothing (turnend.starting)
     if out.get('state') in HELD and not out.get('delivered'):
         from . import general
-        general.answered(tid, every=True)
+        general.answered(tid, every=True, store=store)
     return out
 
 
@@ -260,7 +238,7 @@ def _handed(store, tid: int, notes: list, how: str, takes: bool = False, into: b
     # start in flight for these lines is over - marked before they were taken, it stayed "working" for good (the recorded walk, 2026-11-11)
     from . import terminal as term
     t = next((x for x in list(term.SESSIONS.values()) if x.task_id == tid and x.alive), None)
-    if t is not None and not term.is_acp(t) and not isinstance(t, general.GeneralSession): general.answered(tid, every=True)
+    if t is not None and not term.is_acp(t) and not isinstance(t, general.GeneralSession): general.answered(tid, every=True, store=store)
 
 
 def _shown(notes: list) -> list:
@@ -291,9 +269,11 @@ def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     # into the turn at work, rather than at its end - the parked road below, under every one of its holds
     # ...and a chat's general agent on a CLI that takes them mid-turn (GeneralSession.can_steer, 2026-11-17): held to the turn's end, it finished
     # on old facts and then did the whole job again
-    # ...his own typed lines only: Taskuary's notes - a press, a message that came in - wait for the turn's end, as on every other agent (the
-    # audit's parity, 2026-11-17: a Send pressed mid-turn was steered in, and that chat's turn read at work on through its own answer)
-    steer = st == 'working' and t is not None and (term.is_acp(t) or all(x.get('line') for x in notes)) and         bool(getattr(t, 'steerable' if term.is_acp(t) else 'can_steer', lambda: False)())
+    # ...his own words only, by whatever door they came (the owner, 2026-12-09: "it picks it up when it has a minute" - at its next step, never
+    # a cancel): Taskuary's notes - a press, a message that came in - wait for the turn's end (the audit's parity, 2026-11-17: a Send pressed
+    # mid-turn was steered in, and that chat's turn read at work on through its own answer)
+    steer = st == 'working' and t is not None and (term.is_acp(t) or all(_by(x) == 'owner' for x in notes)) and \
+        bool(getattr(t, 'steerable' if term.is_acp(t) else 'can_steer', lambda: False)())
     # "WHILE YOU WERE WORKING" ONLY WHEN IT WAS (agent walk 2, 2026-11-10): a line typed to an agent at rest reached it as "While you were
     # working, the owner queued 1 note for you ... after finishing the step you are on". Only a note that waited behind a turn says so
     waited = steer or any(x['WId'] not in (new, None) for x in notes)
@@ -337,9 +317,6 @@ def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
         text = told(notes[0], extra or own) if len(notes) == 1 else batch(notes, remaining=left)
         who = _by(notes[0])
         out = ws.answer_open(store, tid, text, who, owner=own if extra else None)
-        # ...words that name none of a held request's buttons are no answer to it (workerstate.LINE): the line keeps its place, waiting for
-        # the agent as any line does, and goes in once the buttons were pressed - nothing is refused and nothing is said
-        if out.get('state') == 'line': return {'delivered': 0, 'state': 'held_ask', 'left': len(pending)}
         if not out.get('delivered'):
             term.type_into(t, text, **ws._as(who))
             store.add_comment(tid, who, 'human', f'Answered the agent: {text[:500]}')
@@ -431,23 +408,35 @@ def tick(store) -> int:
     # The same clock also backs chat hand-raises. It must look at every session, not only tasks
     # with queued notes, and it is separate so note delivery remains deterministic.
     from . import general, handraise
-    from . import acpcoding
-    for sweep in (general.idle_sweep, acpcoding.idle_sweep):    # a chat or ACP coding agent idle past its period closes quietly (idle_out)
-        try: sweep()
-        except Exception as e: logger.warning(f'idle sweep failed: {e}')
+    try: general.idle_sweep()          # a chat or ACP coding agent idle past its period closes quietly (idle_out)
+    except Exception as e: logger.warning(f'idle sweep failed: {e}')
     try: handraise.tick(store)
     except Exception as e: logger.warning(f'hand raise tick failed: {e}')
+    # ...and a start queued for room: agents that stop at their cards end no turn, so no event says a desk came free - the clock asks
+    from . import blackboard
+    try: blackboard.freed(store)
+    except Exception as e: logger.warning(f'queued starts were not looked at: {e}')
+    # ...and a stop a close still owes - its agent's process would not go - is tried again (concierge.stop_owed)
+    from . import concierge
+    try: concierge.stops_owed(store)
+    except Exception as e: logger.warning(f'owed stops were not looked at: {e}')
     n = 0
     from .general import WAITING_TYPE      # ...and the owner's lines kept for a coding agent (_lines): a chat's own turn takes its own
     kept = [r['TaskId'] for r in store._rows('SELECT DISTINCT TaskId FROM comment WHERE ActorType=?', (WAITING_TYPE,))]
     for tid in sorted(set(store.tasks_with_waiting()) | set(kept)):
         # ...a chat's own turn takes its lines itself - and where none is left to (a restart), one begins for them (general.run_kept)
-        try: n += 0 if general.run_kept(store, tid) else deliver(store, tid)['delivered']
+        try: n += hand(store, tid)
         except Exception as e: logger.warning(f'waiting room: {task_ref(tid)}: {e}')
     from . import peers                        # ...and the notes agents left each other, on the same clock (peers.py)
     try: n += peers.tick(store)
     except Exception as e: logger.warning(f'peer notes tick failed: {e}')
     return n
+
+
+def hand(store, tid: int) -> int:
+    "What waits on task `tid` goes in now: a chat's kept lines begin its turn (general.run_kept), else the notes its agent takes (deliver). -> how many."
+    from . import general
+    return 1 if general.run_kept(store, tid) else deliver(store, tid)['delivered']
 
 
 def watch(store):

@@ -46,6 +46,18 @@ class ScalarStatisticValue(BaseModel):
 StatisticValue = ScalarStatisticValue
 
 
+class HistogramBin(BaseModel):
+    """One bin of a numeric evaluator's score histogram: the scores from ``start`` up to ``end``.
+
+    A bin includes ``start`` and excludes ``end``, except the last bin, which includes ``end``. The
+    first and last bins also count the scores below and above the range.
+    """
+
+    start: float
+    end: float
+    count: int
+
+
 class NumericStatistics(BaseModel):
     type: Literal["numeric"] = "numeric"
     # Authoritative, ordered, subset-capable declared statistics. The first entry is the headline.
@@ -73,6 +85,11 @@ class NumericStatistics(BaseModel):
     # independent samples). A 95% interval is ``avg ± 1.96 × std_error``. ``None`` when fewer than two
     # records fed the statistic (so always for a generation or a record).
     std_error: float | None = None
+    # Distribution of the scores, as AI Studio computes it for a saved run. ``None`` for a generation
+    # or a record, in local mode, for runs computed before it existed, and with an older backend.
+    # Equal-width bins over the evaluator's declared ``min_value``..``max_value`` when it has both, else
+    # over the observed min..max. One bin when every score is equal.
+    histogram: list[HistogramBin] | None = None
 
     @model_validator(mode="after")
     def _backfill_sample_count(self) -> "NumericStatistics":

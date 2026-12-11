@@ -12,6 +12,12 @@ from bitfab.client import _active_span_context
 from bitfab.constants import _replay_context
 from bitfab.mock_matching import MATCHER
 from bitfab.mock_override import SpanNodeMeta
+from bitfab.unrecorded_tools import (
+    RECORDED_OR_PLACEHOLDER,
+    MockToolsOnReplay,
+    mocks_tool,
+    placeholder_when_unrecorded,
+)
 from bitfab.warn_once import warn_once
 
 if TYPE_CHECKING:
@@ -328,7 +334,7 @@ class BitfabLangGraphIntegration:
         client: Any,
         trace_function_key: str,
         callback_handler: Any,
-        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+        mock_tools_on_replay: MockToolsOnReplay = True,
     ) -> None:
         self._client = client
         self._trace_function_key = trace_function_key
@@ -360,9 +366,7 @@ class BitfabLangGraphIntegration:
         return self._middleware
 
     def _should_mock(self, tool_name: str) -> bool:
-        if isinstance(self._mock_tools_on_replay, bool):
-            return self._mock_tools_on_replay
-        return tool_name in self._mock_tools_on_replay
+        return mocks_tool(self._mock_tools_on_replay, tool_name)
 
     def instrument(self, graph: GraphT) -> GraphT:
         """Trace a compiled graph or agent as this trace function.
@@ -540,7 +544,12 @@ class BitfabLangGraphIntegration:
                 "execute the live tool during replay."
             )
 
-        if not has_matching_override and expects_recorded_output and not mock_entry:
+        if (
+            not has_matching_override
+            and expects_recorded_output
+            and not mock_entry
+            and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
+        ):
             raise RuntimeError(
                 f'No recorded LangGraph tool result for "{tool_name}" at call '
                 f"{call_index + 1}; refusing to execute the live tool during replay."
@@ -601,6 +610,9 @@ class BitfabLangGraphIntegration:
             ),
             instrumentation="langgraph",
             framework_parent_span_id=self._tool_step_span_id(request),
+            placeholder_when_unrecorded=placeholder_when_unrecorded(
+                self._mock_tools_on_replay
+            ),
         )
 
     def _finish_tool_call(self, request: ToolCallRequest, result: Any) -> Any:

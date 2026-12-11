@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..models.leads_search_result_currency import LeadsSearchResultCurrency
 
 if TYPE_CHECKING:
+    from ..models.leads_search_result_packs_item import LeadsSearchResultPacksItem
     from ..models.leads_search_sample import LeadsSearchSample
 
 
@@ -25,6 +26,9 @@ class LeadsSearchResult:
         sort (str):
         sample (list[LeadsSearchSample]):
         unit_price_micros (int): The price of one lead in millionths of a US dollar (integer, never a float).
+        packs (list[LeadsSearchResultPacksItem]): The lead packs, smallest first (500, 1,000, 5,000, 10,000): an order
+            of at least a pack's size is priced per lead at that pack's rate; `total_minor` is the whole pack in USD cents.
+            Catalogue rows, never typed in the client.
         currency (LeadsSearchResultCurrency):
         livefind_unit_price_micros (int): The price of one lead found live by a vendor for the order (Live Find), in
             millionths of a US dollar.
@@ -37,6 +41,7 @@ class LeadsSearchResult:
     sort: str
     sample: list[LeadsSearchSample]
     unit_price_micros: int
+    packs: list[LeadsSearchResultPacksItem]
     currency: LeadsSearchResultCurrency
     livefind_unit_price_micros: int
     livefind_max_quantity: int
@@ -58,6 +63,11 @@ class LeadsSearchResult:
 
         unit_price_micros = self.unit_price_micros
 
+        packs = []
+        for packs_item_data in self.packs:
+            packs_item = packs_item_data.to_dict()
+            packs.append(packs_item)
+
         currency = self.currency.value
 
         livefind_unit_price_micros = self.livefind_unit_price_micros
@@ -74,6 +84,7 @@ class LeadsSearchResult:
                 "sort": sort,
                 "sample": sample,
                 "unit_price_micros": unit_price_micros,
+                "packs": packs,
                 "currency": currency,
                 "livefind_unit_price_micros": livefind_unit_price_micros,
                 "livefind_max_quantity": livefind_max_quantity,
@@ -84,6 +95,7 @@ class LeadsSearchResult:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.leads_search_result_packs_item import LeadsSearchResultPacksItem  # noqa: PLC0415
         from ..models.leads_search_sample import LeadsSearchSample  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -104,6 +116,13 @@ class LeadsSearchResult:
 
         unit_price_micros = d.pop("unit_price_micros")
 
+        packs = []
+        _packs = d.pop("packs")
+        for packs_item_data in _packs:
+            packs_item = LeadsSearchResultPacksItem.from_dict(packs_item_data)
+
+            packs.append(packs_item)
+
         currency = LeadsSearchResultCurrency(d.pop("currency"))
 
         livefind_unit_price_micros = d.pop("livefind_unit_price_micros")
@@ -117,6 +136,7 @@ class LeadsSearchResult:
             sort=sort,
             sample=sample,
             unit_price_micros=unit_price_micros,
+            packs=packs,
             currency=currency,
             livefind_unit_price_micros=livefind_unit_price_micros,
             livefind_max_quantity=livefind_max_quantity,

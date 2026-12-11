@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_endusermessaging.literals import BrandProfileActiveWaiterName
+    from types_boto3_endusermessaging.literals import AcceptanceStatusType
 
-    data: BrandProfileActiveWaiterName = "brand_profile_active"
+    data: AcceptanceStatusType = "ACCEPTED"
     ```
 """
 
@@ -23,6 +23,8 @@ else:
 
 
 __all__ = (
+    "AcceptanceStatusType",
+    "AgreementStatusType",
     "BrandProfileActiveWaiterName",
     "BrandProfileAttributeTypeType",
     "CodeTypeType",
@@ -30,6 +32,8 @@ __all__ = (
     "JobResourceTypeType",
     "JobStatusType",
     "JobSuccessWaiterName",
+    "ListAgreementAcceptancesPaginatorName",
+    "ListAgreementsPaginatorName",
     "ListBrandProfileAttributesPaginatorName",
     "ListBrandProfilesPaginatorName",
     "ListJobsPaginatorName",
@@ -47,12 +51,16 @@ __all__ = (
 )
 
 
+AcceptanceStatusType = Literal["ACCEPTED", "REVOKED", "WITHDRAWN"]
+AgreementStatusType = Literal["ACTIVE", "ARCHIVED", "INACTIVE"]
 BrandProfileActiveWaiterName = Literal["brand_profile_active"]
 BrandProfileAttributeTypeType = Literal["DOCUMENT", "IMAGE", "TEXT"]
 CodeTypeType = Literal["ALPHA", "ALPHANUMERIC", "NUMERIC"]
 JobResourceTypeType = Literal["BRAND_PROFILE", "REGISTRATION"]
 JobStatusType = Literal["FAILED", "PROCESSING", "SUCCESS"]
 JobSuccessWaiterName = Literal["job_success"]
+ListAgreementAcceptancesPaginatorName = Literal["list_agreement_acceptances"]
+ListAgreementsPaginatorName = Literal["list_agreements"]
 ListBrandProfileAttributesPaginatorName = Literal["list_brand_profile_attributes"]
 ListBrandProfilesPaginatorName = Literal["list_brand_profiles"]
 ListJobsPaginatorName = Literal["list_jobs"]
@@ -526,6 +534,8 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
+    "list_agreement_acceptances",
+    "list_agreements",
     "list_brand_profile_attributes",
     "list_brand_profiles",
     "list_jobs",

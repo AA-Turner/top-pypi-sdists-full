@@ -15,6 +15,7 @@ Usage::
         ListAttachPointsPaginator,
         ListConnectionsPaginator,
         ListEnvironmentsPaginator,
+        ListPartnerAvailabilitySearchesPaginator,
     )
 
     session = Session()
@@ -23,6 +24,7 @@ Usage::
     list_attach_points_paginator: ListAttachPointsPaginator = client.get_paginator("list_attach_points")
     list_connections_paginator: ListConnectionsPaginator = client.get_paginator("list_connections")
     list_environments_paginator: ListEnvironmentsPaginator = client.get_paginator("list_environments")
+    list_partner_availability_searches_paginator: ListPartnerAvailabilitySearchesPaginator = client.get_paginator("list_partner_availability_searches")
     ```
 """
 
@@ -40,6 +42,8 @@ from .type_defs import (
     ListConnectionsResponseTypeDef,
     ListEnvironmentsRequestPaginateTypeDef,
     ListEnvironmentsResponseTypeDef,
+    ListPartnerAvailabilitySearchesRequestPaginateTypeDef,
+    ListPartnerAvailabilitySearchesResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -47,7 +51,12 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import Unpack
 
-__all__ = ("ListAttachPointsPaginator", "ListConnectionsPaginator", "ListEnvironmentsPaginator")
+__all__ = (
+    "ListAttachPointsPaginator",
+    "ListConnectionsPaginator",
+    "ListEnvironmentsPaginator",
+    "ListPartnerAvailabilitySearchesPaginator",
+)
 
 if TYPE_CHECKING:
     _ListAttachPointsPaginatorBase = Paginator[ListAttachPointsResponseTypeDef]
@@ -101,4 +110,24 @@ class ListEnvironmentsPaginator(_ListEnvironmentsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/paginator/ListEnvironments.html#Interconnect.Paginator.ListEnvironments.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/paginators/#listenvironmentspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListPartnerAvailabilitySearchesPaginatorBase = Paginator[
+        ListPartnerAvailabilitySearchesResponseTypeDef
+    ]
+else:
+    _ListPartnerAvailabilitySearchesPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListPartnerAvailabilitySearchesPaginator(_ListPartnerAvailabilitySearchesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/paginator/ListPartnerAvailabilitySearches.html#Interconnect.Paginator.ListPartnerAvailabilitySearches)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/paginators/#listpartneravailabilitysearchespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListPartnerAvailabilitySearchesRequestPaginateTypeDef]
+    ) -> PageIterator[ListPartnerAvailabilitySearchesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/interconnect/paginator/ListPartnerAvailabilitySearches.html#Interconnect.Paginator.ListPartnerAvailabilitySearches.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_interconnect/paginators/#listpartneravailabilitysearchespaginator)
         """

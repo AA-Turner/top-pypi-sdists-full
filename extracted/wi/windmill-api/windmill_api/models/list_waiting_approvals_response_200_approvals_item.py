@@ -23,6 +23,7 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
         flow_path (Union[Unset, str]):
         flow_summary (Union[Unset, str]):
         step_summary (Union[Unset, str]):
+        step_id (Union[Unset, str]): the approval step's id in the flow of `job_id`
     """
 
     job_id: str
@@ -33,6 +34,7 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
     flow_path: Union[Unset, str] = UNSET
     flow_summary: Union[Unset, str] = UNSET
     step_summary: Union[Unset, str] = UNSET
+    step_id: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -45,6 +47,7 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
         flow_path = self.flow_path
         flow_summary = self.flow_summary
         step_summary = self.step_summary
+        step_id = self.step_id
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -63,6 +66,8 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
             field_dict["flow_summary"] = flow_summary
         if step_summary is not UNSET:
             field_dict["step_summary"] = step_summary
+        if step_id is not UNSET:
+            field_dict["step_id"] = step_id
 
         return field_dict
 
@@ -85,6 +90,8 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
 
         step_summary = d.pop("step_summary", UNSET)
 
+        step_id = d.pop("step_id", UNSET)
+
         list_waiting_approvals_response_200_approvals_item = cls(
             job_id=job_id,
             started_by=started_by,
@@ -94,6 +101,7 @@ class ListWaitingApprovalsResponse200ApprovalsItem:
             flow_path=flow_path,
             flow_summary=flow_summary,
             step_summary=step_summary,
+            step_id=step_id,
         )
 
         list_waiting_approvals_response_200_approvals_item.additional_properties = d

@@ -16,7 +16,7 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
 import anyio
 import anyio.from_thread
@@ -25,6 +25,7 @@ import anyio.to_thread
 
 from pivot import (
     config,
+    display,
     exceptions,
     expansion,
     fingerprint,
@@ -89,7 +90,7 @@ from pivot.types import (
 
 if TYPE_CHECKING:
     import multiprocessing as mp
-    from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
+    from collections.abc import AsyncGenerator, Callable, Collection, Iterator, Mapping
 
     import networkx as nx
     from anyio.abc import ObjectSendStream, TaskGroup, TaskStatus
@@ -140,6 +141,11 @@ class _SkipOutcome(Enum):
     RUN = "run"  # dispatch the stage to a worker
     SKIPPED = "skipped"  # recorded cached; its outputs already match the lock
     NEEDS_RESTORE = "needs_restore"  # cached, but outputs must first be written from the cache
+
+
+class _PendingStage(NamedTuple):
+    stage_name: str
+    call: executor_core.StageCall
 
 
 @dataclass(slots=True)
@@ -791,7 +797,7 @@ class Engine:
     _stage_indices: dict[str, tuple[int, int]]
     _deferred_events: dict[str, list[InputEvent]]
     # Execution orchestration state
-    _futures: dict[concurrent.futures.Future[StageResult], str]
+    _futures: dict[concurrent.futures.Future[StageResult], _PendingStage]
     _worker_pool: worker_pool_mod.WorkerPool | None
     _effective_max_workers: int
     _worker_idle_timeout_s: float | None
@@ -937,7 +943,7 @@ class Engine:
         self._stage_indices = dict[str, tuple[int, int]]()
         self._deferred_events = collections.defaultdict(list)
 
-        self._futures = dict[concurrent.futures.Future[StageResult], str]()
+        self._futures = dict[concurrent.futures.Future[StageResult], _PendingStage]()
         self._worker_pool = None
         self._effective_max_workers = 1
         self._worker_idle_timeout_s = None
@@ -1121,7 +1127,7 @@ class Engine:
         return dict(self._push_outcomes)
 
     @contextlib.asynccontextmanager
-    async def reading_registry(self) -> AsyncIterator[None]:
+    async def reading_registry(self) -> AsyncGenerator[None]:
         """Hold off every change to the registry while the caller reads it in a worker thread:
         a run start removing the instances (``reset_expansions``) and an expansion adding them
         wait until the block ends."""
@@ -2152,7 +2158,7 @@ class Engine:
                     self._require_pipeline(), project.get_project_root()
                 )
             except pivot_exceptions.PipelineConfigError as exc:
-                await self._invalidate_pipeline([str(exc)])
+                await self._invalidate_pipeline([display.text_of(exc)])
                 return {}
         else:
             discovery.require_current_state_dirs(self._require_pipeline())
@@ -2381,7 +2387,7 @@ class Engine:
         except exceptions.ValidationError as exc:
             if not self._watches_filesystem():
                 raise
-            await self._invalidate_pipeline([str(exc)])
+            await self._invalidate_pipeline([display.text_of(exc)])
             return {}
         # A template holds no resource: it runs nothing, its instances do
         stage_resources.update({name: {} for name in run_templates})
@@ -2393,7 +2399,7 @@ class Engine:
         except (pivot_exceptions.ParamsError, pivot_exceptions.PipelineConfigError) as exc:
             if not self._watches_filesystem():
                 raise
-            await self._invalidate_pipeline([str(exc)])
+            await self._invalidate_pipeline([display.text_of(exc)])
             return {}
         checkout_modes = config.get_checkout_mode_order()
         self._current_overrides = overrides
@@ -2532,7 +2538,8 @@ class Engine:
                             )
 
                             for future in done:
-                                stage_name = self._futures.pop(future)
+                                pending = self._futures.pop(future)
+                                stage_name = pending.stage_name
                                 start_time = stage_start_times.get(stage_name, time.perf_counter())
 
                                 try:
@@ -2603,13 +2610,14 @@ class Engine:
                                     # TerminatedWorkerError so a deliberate stop is not logged
                                     # as a stage failure.
                                     await anyio.lowlevel.checkpoint_if_cancelled()
+                                    error = pending.call.refusal_for(e)
                                     # One line names the stage and why; --verbose shows the
-                                    # traceback. The reason recorded below stays str(e), and the
+                                    # traceback. The reason records the selected error, and the
                                     # console prints no second copy under the stage line.
                                     _logger.error(
                                         "Stage %s failed: %s",
                                         stage_name,
-                                        exceptions.describe_error(e),
+                                        exceptions.describe_error(error),
                                     )
                                     _logger.debug(
                                         "Traceback of stage %s's failure", stage_name, exc_info=True
@@ -2618,7 +2626,7 @@ class Engine:
                                     failed_result = StageResult(
                                         display_reason="",
                                         status=StageStatus.FAILED,
-                                        reason=str(e),
+                                        reason=str(error),
                                         input_hash=None,
                                         output_lines=[],
                                     )
@@ -2632,7 +2640,7 @@ class Engine:
                                     stage_durations[stage_name] = duration_ms
                                     results[stage_name] = executor_core.ExecutionSummary(
                                         status=StageStatus.FAILED,
-                                        reason=str(e),
+                                        reason=str(error),
                                         input_hash=None,
                                     )
 
@@ -3157,15 +3165,16 @@ class Engine:
                     active_after_parent + direct_consumers, self._first_submission_workers
                 )
                 self._first_submission_workers = 0
+                call = executor_core.StageCall()
                 future = pool.submit(
-                    executor_core.execute_stage_as_job,
+                    call,
                     stage_name,
                     worker_info,
                     cache_dir,
                     pool.output_queue(),
                     prestart_target=prestart_target,
                 )
-                self._futures[future] = stage_name
+                self._futures[future] = _PendingStage(stage_name, call)
                 pool.keep_consumers_warm(stage_name, direct_consumers)
 
                 stage_start_times[stage_name] = time.perf_counter()
@@ -4246,20 +4255,22 @@ class Engine:
                 try:
                     _ = await anyio.to_thread.run_sync(pipeline.ensure_fingerprint, stage_name)
                 except exceptions.PivotError as exc:
-                    errors.append(str(exc))
+                    errors.append(display.text_of(exc))
         try:
             _ = parameters.load_params_yaml(pipeline)
         except (exceptions.ParamsError, exceptions.PipelineConfigError) as exc:
-            errors.append(str(exc))
+            errors.append(display.text_of(exc))
         if errors:
             await self._invalidate_pipeline(errors)
 
     async def _invalidate_pipeline(self, errors: list[str]) -> None:
         """Mark the loaded pipeline invalid: log and report ``errors``; nothing runs until a fix."""
-        self._pipeline_error = "\n".join(errors)
+        self._pipeline_error = display.join("\n", errors)
         condition = {"pivot_condition": (PIPELINE_ERROR_CONDITION, self._pipeline_error)}
         for error in errors:
-            _logger.warning(f"Pipeline invalid: {error}", extra=condition)
+            _logger.warning(
+                display.compose("Pipeline invalid: {error}", error=error), extra=condition
+            )
         _logger.error("Pipeline invalid - waiting for fix", extra=condition)
         await self._emit_pipeline_error(self._pipeline_error)
 
@@ -4529,10 +4540,10 @@ class Engine:
                 for name in targets:
                     cause = left_out.get(registry.run_target(name, templates))
                     reason = cause.format_user_message() if cause else "no longer in the pipeline"
-                    reasons.append(f"{name}: {reason}")
+                    reasons.append(display.compose("{name}: {reason}", name=name, reason=reason))
                 _logger.info(
                     "No target of this watch session is left after the reload (%s)",
-                    "; ".join(reasons),
+                    display.join("; ", reasons),
                 )
 
         if stages:
@@ -4728,7 +4739,7 @@ class Engine:
                 lambda: self._load_pipeline(root)
             )
         except Exception as e:
-            return self._reject_reload(old_pipeline, [str(e)])
+            return self._reject_reload(old_pipeline, [display.text_of(e)])
         if new_pipeline is None:
             return self._reject_reload(old_pipeline, ["No pipeline found during reload"])
         if errors:
@@ -4763,7 +4774,9 @@ class Engine:
             try:
                 named = discovery.load_pipeline_from_path(path, beside_discovered=True, strict=True)
             except (discovery.DiscoveryError, exceptions.PivotError) as exc:
-                errors.append(f"{path}: {exc}")
+                errors.append(
+                    display.compose("{path}: {error}", path=path, error=display.text_of(exc))
+                )
                 continue
             if named is None:
                 continue
@@ -4773,26 +4786,30 @@ class Engine:
                 try:
                     new_pipeline.include(named)
                 except exceptions.PivotError as exc:
-                    errors.append(f"{path}: {exc}")
+                    errors.append(
+                        display.compose("{path}: {error}", path=path, error=display.text_of(exc))
+                    )
         with fingerprint.fingerprint_pass():
             for stage_name in new_pipeline.list_stages():
                 try:
                     _ = new_pipeline.ensure_fingerprint(stage_name)
                 except exceptions.PivotError as exc:
-                    errors.append(str(exc))
+                    errors.append(display.text_of(exc))
         try:
             _ = parameters.load_params_yaml(new_pipeline)
         except (exceptions.ParamsError, exceptions.PipelineConfigError) as exc:
-            errors.append(str(exc))
+            errors.append(display.text_of(exc))
         return new_pipeline, errors, file_stages
 
     def _reject_reload(self, old_pipeline: registry.PipelineLike | None, errors: list[str]) -> str:
         """Keep the last loaded pipeline but mark it invalid; return the error message."""
         self._pipeline = old_pipeline
-        self._pipeline_error = "\n".join(errors)
+        self._pipeline_error = display.join("\n", errors)
         condition = {"pivot_condition": (PIPELINE_ERROR_CONDITION, self._pipeline_error)}
         for error in errors:
-            _logger.warning(f"Pipeline invalid: {error}", extra=condition)
+            _logger.warning(
+                display.compose("Pipeline invalid: {error}", error=error), extra=condition
+            )
         return self._pipeline_error
 
     async def _emit_reload_event(self, old_stages: dict[str, RegistryStageInfo]) -> None:

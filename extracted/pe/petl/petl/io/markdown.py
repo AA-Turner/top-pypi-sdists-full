@@ -1,16 +1,12 @@
-# -*- coding: utf-8 -*-
-from __future__ import absolute_import, print_function, division
-
-
 # standard library dependencies
 import io
 from itertools import chain, zip_longest
-from petl.compat import text_type, next
 
+from petl.compat import text_type
+from petl.io.sources import write_source_from_arg
 
 # internal dependencies
 from petl.util.base import Table
-from petl.io.sources import write_source_from_arg
 
 
 def tomarkdown(table, source=None, encoding=None, errors='strict',

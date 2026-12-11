@@ -40,6 +40,8 @@ from .literals import (
     LoadBalancerTypeEnumType,
     MitigationInEffectEnumType,
     ProtocolEnumType,
+    QuicCidEncryptionSecretReasonEnumType,
+    QuicCidEncryptionSecretStatusEnumType,
     RedirectActionStatusCodeEnumType,
     SourceIpAddressTypeEnumType,
     TargetAdministrativeOverrideReasonEnumType,
@@ -213,6 +215,7 @@ __all__ = (
     "QueryStringConditionConfigTypeDef",
     "QueryStringConditionConfigUnionTypeDef",
     "QueryStringKeyValuePairTypeDef",
+    "QuicCidEncryptionTypeDef",
     "RedirectActionConfigTypeDef",
     "RegisterTargetsInputTypeDef",
     "RemoveListenerCertificatesInputTypeDef",
@@ -687,6 +690,12 @@ class QueryStringKeyValuePairTypeDef(TypedDict):
     Value: NotRequired[str]
 
 
+class QuicCidEncryptionTypeDef(TypedDict):
+    SecretArn: NotRequired[str]
+    SecretStatus: NotRequired[QuicCidEncryptionSecretStatusEnumType]
+    Reason: NotRequired[QuicCidEncryptionSecretReasonEnumType]
+
+
 class RemoveTagsInputTypeDef(TypedDict):
     ResourceArns: Sequence[str]
     TagKeys: Sequence[str]
@@ -913,6 +922,7 @@ CreateTargetGroupInputTypeDef = TypedDict(
         "Tags": NotRequired[Sequence[TagTypeDef]],
         "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
         "TargetControlPort": NotRequired[int],
+        "QuicCidEncryptionEnabled": NotRequired[bool],
     },
 )
 
@@ -928,32 +938,6 @@ class ModifyTargetGroupInputTypeDef(TypedDict):
     HealthyThresholdCount: NotRequired[int]
     UnhealthyThresholdCount: NotRequired[int]
     Matcher: NotRequired[MatcherTypeDef]
-
-
-TargetGroupTypeDef = TypedDict(
-    "TargetGroupTypeDef",
-    {
-        "TargetGroupArn": NotRequired[str],
-        "TargetGroupName": NotRequired[str],
-        "Protocol": NotRequired[ProtocolEnumType],
-        "Port": NotRequired[int],
-        "VpcId": NotRequired[str],
-        "HealthCheckProtocol": NotRequired[ProtocolEnumType],
-        "HealthCheckPort": NotRequired[str],
-        "HealthCheckEnabled": NotRequired[bool],
-        "HealthCheckIntervalSeconds": NotRequired[int],
-        "HealthCheckTimeoutSeconds": NotRequired[int],
-        "HealthyThresholdCount": NotRequired[int],
-        "UnhealthyThresholdCount": NotRequired[int],
-        "HealthCheckPath": NotRequired[str],
-        "Matcher": NotRequired[MatcherTypeDef],
-        "LoadBalancerArns": NotRequired[list[str]],
-        "TargetType": NotRequired[TargetTypeEnumType],
-        "ProtocolVersion": NotRequired[str],
-        "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
-        "TargetControlPort": NotRequired[int],
-    },
-)
 
 
 class CreateTrustStoreOutputTypeDef(TypedDict):
@@ -1213,6 +1197,33 @@ class QueryStringConditionConfigTypeDef(TypedDict):
     Values: NotRequired[Sequence[QueryStringKeyValuePairTypeDef]]
 
 
+TargetGroupTypeDef = TypedDict(
+    "TargetGroupTypeDef",
+    {
+        "TargetGroupArn": NotRequired[str],
+        "TargetGroupName": NotRequired[str],
+        "Protocol": NotRequired[ProtocolEnumType],
+        "Port": NotRequired[int],
+        "VpcId": NotRequired[str],
+        "HealthCheckProtocol": NotRequired[ProtocolEnumType],
+        "HealthCheckPort": NotRequired[str],
+        "HealthCheckEnabled": NotRequired[bool],
+        "HealthCheckIntervalSeconds": NotRequired[int],
+        "HealthCheckTimeoutSeconds": NotRequired[int],
+        "HealthyThresholdCount": NotRequired[int],
+        "UnhealthyThresholdCount": NotRequired[int],
+        "HealthCheckPath": NotRequired[str],
+        "Matcher": NotRequired[MatcherTypeDef],
+        "LoadBalancerArns": NotRequired[list[str]],
+        "TargetType": NotRequired[TargetTypeEnumType],
+        "ProtocolVersion": NotRequired[str],
+        "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
+        "TargetControlPort": NotRequired[int],
+        "QuicCidEncryption": NotRequired[QuicCidEncryptionTypeDef],
+    },
+)
+
+
 class SetRulePrioritiesInputTypeDef(TypedDict):
     RulePriorities: Sequence[RulePriorityPairTypeDef]
 
@@ -1290,24 +1301,6 @@ class DescribeSSLPoliciesOutputTypeDef(TypedDict):
 MutualAuthenticationAttributesUnionTypeDef = Union[
     MutualAuthenticationAttributesTypeDef, MutualAuthenticationAttributesOutputTypeDef
 ]
-
-
-class CreateTargetGroupOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeTargetGroupsOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    NextMarker: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ModifyTargetGroupOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 ForwardActionConfigUnionTypeDef = Union[
     ForwardActionConfigTypeDef, ForwardActionConfigOutputTypeDef
 ]
@@ -1360,6 +1353,22 @@ class RuleConditionOutputTypeDef(TypedDict):
 QueryStringConditionConfigUnionTypeDef = Union[
     QueryStringConditionConfigTypeDef, QueryStringConditionConfigOutputTypeDef
 ]
+
+
+class CreateTargetGroupOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeTargetGroupsOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    NextMarker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ModifyTargetGroupOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class DescribeTargetHealthOutputTypeDef(TypedDict):

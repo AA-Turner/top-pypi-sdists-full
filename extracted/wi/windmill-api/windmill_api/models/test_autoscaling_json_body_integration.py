@@ -17,11 +17,15 @@ class TestAutoscalingJsonBodyIntegration:
         type (TestAutoscalingJsonBodyIntegrationType):
         path (Union[Unset, str]):
         tag (Union[Unset, str]):
+        namespace (Union[Unset, str]): kubernetes only, defaults to the server's own namespace
+        deployment (Union[Unset, str]): kubernetes only, defaults to windmill-workers-<worker group>
     """
 
     type: TestAutoscalingJsonBodyIntegrationType
     path: Union[Unset, str] = UNSET
     tag: Union[Unset, str] = UNSET
+    namespace: Union[Unset, str] = UNSET
+    deployment: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -29,6 +33,8 @@ class TestAutoscalingJsonBodyIntegration:
 
         path = self.path
         tag = self.tag
+        namespace = self.namespace
+        deployment = self.deployment
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -41,6 +47,10 @@ class TestAutoscalingJsonBodyIntegration:
             field_dict["path"] = path
         if tag is not UNSET:
             field_dict["tag"] = tag
+        if namespace is not UNSET:
+            field_dict["namespace"] = namespace
+        if deployment is not UNSET:
+            field_dict["deployment"] = deployment
 
         return field_dict
 
@@ -53,10 +63,16 @@ class TestAutoscalingJsonBodyIntegration:
 
         tag = d.pop("tag", UNSET)
 
+        namespace = d.pop("namespace", UNSET)
+
+        deployment = d.pop("deployment", UNSET)
+
         test_autoscaling_json_body_integration = cls(
             type=type,
             path=path,
             tag=tag,
+            namespace=namespace,
+            deployment=deployment,
         )
 
         test_autoscaling_json_body_integration.additional_properties = d

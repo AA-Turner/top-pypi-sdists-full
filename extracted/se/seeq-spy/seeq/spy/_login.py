@@ -45,6 +45,7 @@ def login(
         proxy: str = AUTOMATIC_PROXY_DETECTION,
         credentials_file: Optional[Union[str, Path]] = None,
         auth_code: Optional[str] = None,
+        browser: bool = True,
         force: bool = True,
         quiet: Optional[bool] = None,
         status: Optional[Status] = None,
@@ -60,7 +61,8 @@ def login(
     the browser or with a set of credentials:
 
         - url only: your organization's single sign-on, through the browser
-          (the way AI coding agents log in; see the auth_code argument)
+          (the way AI coding agents log in; see the browser and auth_code
+          arguments)
         - username + password (where username is in "Seeq" user directory)
         - username + password + directory
         - access_key + password
@@ -119,6 +121,14 @@ def login(
         you open it in any browser and allow access, Seeq shows a one-time
         code. Pass that code here, in a second call, within ten minutes.
 
+    browser : bool, default True
+        If True (default), a browser is used for sign-in if necessary.
+        If False, spy.login() stops with an error containing a URL that can be
+        used to complete the sign-in and obtain a code, which must then be
+        passed in via the auth_code argument in a subsequent spy.login() call.
+        Use False when you know that the browser flow won't work, such as in a
+        coding agent's cloud environment or on a remote machine.
+
     force : str, default True
         If True, re-logs in even if already logged in. If False, skips
         login if already logged in. You should include a spy.login(force=False)
@@ -176,7 +186,7 @@ def login(
     try:
         _login(username, password, access_key, url, directory, ignore_ssl_errors, proxy,
                credentials_file, auth_token, private_url, force, status, csrf_token, session, request_origin_url,
-               request_origin_label, auth_code)
+               request_origin_label, auth_code, browser)
     except SPyException as e:
         status.update(str(e), Status.FAILURE)
         raise
@@ -201,7 +211,8 @@ def _login(
         session: Session,
         request_origin_url: Optional[str] = None,
         request_origin_label: Optional[str] = None,
-        auth_code: Optional[str] = None
+        auth_code: Optional[str] = None,
+        browser: bool = True
 ) -> None:
     if access_key and username:
         raise SPyValueError('"username" argument must be omitted when supplying "access_key" argument')
@@ -230,7 +241,7 @@ def _login(
                 session.private_url = private_url
 
             _client_login(auth_token, credentials_file, directory, ignore_ssl_errors, password, proxy, status,
-                          session.get_api_url(), username, access_key, csrf_token, session, auth_code)
+                          session.get_api_url(), username, access_key, csrf_token, session, auth_code, browser)
 
         system_api = SystemApi(session.client)
         server_status = system_api.get_server_status()  # type: ServerStatusOutputV1
@@ -283,7 +294,8 @@ def _client_login(
         access_key: Optional[str],
         csrf_token: Optional[str],
         session: Session,
-        auth_code: Optional[str] = None
+        auth_code: Optional[str] = None,
+        browser: bool = True
 ) -> None:
     # Annoying warnings are printed to stderr if connections fail
     logging.getLogger("requests").setLevel(logging.FATAL)
@@ -322,6 +334,8 @@ def _client_login(
             _datalab.is_datalab() or _datalab.is_executor() or _datalab.is_datalab_api())
     if auth_code and not browser_sign_in:
         raise SPyValueError('auth_code finishes a browser sign-in and cannot be combined with other credentials')
+    if not browser and not browser_sign_in:
+        raise SPyValueError('browser=False applies to browser sign-in and cannot be combined with other credentials')
 
     _client = ApiClient(api_client_url, configuration=session.client_configuration)
     if _datalab.is_datalab_api():
@@ -347,7 +361,7 @@ def _client_login(
             '"%s" could not be reached. Is the server or network down?\n%s' % (api_client_url, e))
 
     if browser_sign_in:
-        _client.auth_token = _oauth.sign_in(_client, session.public_url, status, auth_code)
+        _client.auth_token = _oauth.sign_in(_client, session.public_url, status, auth_code, browser)
     elif auth_token:
         if username or password or credentials_file:
             raise SPyValueError('username, password and/or credentials_file cannot be provided along with auth_token')

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: judgeval
-Version: 1.16.0
+Version: 1.17.0
 Summary: The open source post-building layer for Agent Behavior Monitoring.
 Project-URL: Homepage, https://github.com/JudgmentLabs/judgeval
 Project-URL: Issues, https://github.com/JudgmentLabs/judgeval/issues
@@ -16,7 +16,6 @@ Requires-Dist: dotenv>=0.9.9
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: opentelemetry-exporter-otlp>=1.36.0
 Requires-Dist: opentelemetry-sdk>=1.36.0
-Requires-Dist: orjson>=3.9.0
 Requires-Dist: packaging>=25.0
 Requires-Dist: pathspec>=1.0.4
 Requires-Dist: requests>=2.0

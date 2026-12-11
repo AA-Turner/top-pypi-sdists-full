@@ -52,7 +52,9 @@ if TYPE_CHECKING:
         ConstructAudit as ConstructAudit,
         audit_construct_sequence as audit_construct_sequence,
         load_construct_sequences as load_construct_sequences,
+        load_risk_ligand_index as load_risk_ligand_index,
         save_construct_sequences as save_construct_sequences,
+        save_risk_ligand_index as save_risk_ligand_index,
         write_construct_audits as write_construct_audits,
     )
     from .construct_half_life import (
@@ -89,7 +91,11 @@ if TYPE_CHECKING:
         resolve_cta_reference_evidence as resolve_cta_reference_evidence,
     )
     from .epitope_config import EpitopeConfig as EpitopeConfig
-    from .epitope_logic import predict_epitopes as predict_epitopes
+    from .epitope_logic import (
+        EpitopePredictionRequest as EpitopePredictionRequest,
+        predict_epitopes as predict_epitopes,
+        predict_epitopes_batch as predict_epitopes_batch,
+    )
     from .host_reference import HostReference as HostReference
     from .identifiers import (
         normalize_ensembl_gene_id as normalize_ensembl_gene_id,
@@ -215,7 +221,9 @@ _LAZY_EXPORTS = {
     "finite_prediction_value": (".prediction_input", "finite_prediction_value"),
     "prediction_integer": (".prediction_input", "prediction_integer"),
     "EpitopeConfig": (".epitope_config", "EpitopeConfig"),
+    "EpitopePredictionRequest": (".epitope_logic", "EpitopePredictionRequest"),
     "predict_epitopes": (".epitope_logic", "predict_epitopes"),
+    "predict_epitopes_batch": (".epitope_logic", "predict_epitopes_batch"),
     "CandidateEpitope": (".candidate_epitope", "CandidateEpitope"),
     "Peptide": (".candidate_epitope", "Peptide"),
     "VaccineConfig": (".vaccine_config", "VaccineConfig"),
@@ -256,7 +264,9 @@ _LAZY_EXPORTS = {
     "ConstructAudit": (".construct_audit", "ConstructAudit"),
     "audit_construct_sequence": (".construct_audit", "audit_construct_sequence"),
     "load_construct_sequences": (".construct_audit", "load_construct_sequences"),
+    "load_risk_ligand_index": (".construct_audit", "load_risk_ligand_index"),
     "save_construct_sequences": (".construct_audit", "save_construct_sequences"),
+    "save_risk_ligand_index": (".construct_audit", "save_risk_ligand_index"),
     "write_construct_audits": (".construct_audit", "write_construct_audits"),
     "WHOLE_PEPTIDE_HALF_LIFE_KINDS": (".construct_half_life", "WHOLE_PEPTIDE_HALF_LIFE_KINDS"),
     "ConstructHalfLifeAssessment": (".construct_half_life", "ConstructHalfLifeAssessment"),

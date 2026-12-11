@@ -86,7 +86,7 @@ class _ByScopesGetter:
                 )
             )
         # pop the only element in the set
-        return t.cast(t.Dict[str, t.Union[str, int]], toks.pop())
+        return toks.pop()  # type: ignore[no-any-return]
 
     def __contains__(self, item: str) -> bool:
         """
@@ -191,7 +191,6 @@ class OAuthTokenResponse(GlobusHTTPResponse):
             parameter, and all other values are passed as ``options``.
         """
         id_token = self["id_token"]
-        log.debug('Decoding ID Token "%s"', id_token)
         if not isinstance(self.client, SupportsJWKMethods):
             raise exc.GlobusSDKUsageError(
                 "decode_id_token() requires a client which supports JWK methods. "

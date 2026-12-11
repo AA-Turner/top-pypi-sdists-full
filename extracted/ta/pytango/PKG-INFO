@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: pytango
-Version: 10.3.2
+Version: 10.3.3
 Summary: Python bindings for the cppTango library; part of the Tango Distributed Control System toolkit
 Author: Coutinho
 Maintainer: Anton Joubert, Yury Matveyev
@@ -16,7 +16,6 @@ Classifier: Operating System :: POSIX :: Linux
 Classifier: Operating System :: Unix
 Classifier: Programming Language :: C
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -28,7 +27,7 @@ Project-URL: homepage, https://www.tango-controls.org/
 Project-URL: documentation, https://pytango.readthedocs.io
 Project-URL: repository, https://gitlab.com/tango-controls/pytango.git
 Project-URL: changelog, https://gitlab.com/tango-controls/pytango/-/releases
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: numpy<3,>=1.19.3
 Requires-Dist: packaging
 Requires-Dist: psutil>=5.3.0
@@ -40,7 +39,7 @@ Requires-Dist: opentelemetry-sdk; extra == "telemetry"
 Requires-Dist: opentelemetry-exporter-otlp-proto-grpc; extra == "telemetry"
 Requires-Dist: opentelemetry-exporter-otlp-proto-http; extra == "telemetry"
 Provides-Extra: tests
-Requires-Dist: gevent>=20.0; extra == "tests"
+Requires-Dist: gevent>=21.1.0; extra == "tests"
 Requires-Dist: pytest<9.2; extra == "tests"
 Requires-Dist: pytest-asyncio>=0.24; extra == "tests"
 Requires-Dist: pytest-cov>=7.0.0; extra == "tests"
@@ -84,7 +83,7 @@ It also adds a bit of abstraction by taking advantage of the Python capabilities
 Requirements
 ------------
 
-PyTango_ is compatible with python 3.10+.
+PyTango_ is compatible with python 3.11+.
 
 General dependencies:
 

@@ -42,19 +42,27 @@ from tkv.runtime.smartmix import (
     uniform_pairs,
 )
 
-#: The proxy the candidates are proposed from, recorded with the table.
-#:
-#: It is a RECONSTRUCTION error, so it prices a width by how far the decoded
-#: vector lands from the original and says nothing of how much that moves the
-#: attention output; the race, not this number, is what judges a mix. That
-#: gap is why :data:`tkv.runtime.smartmix.CANDIDATE_FLOORS` proposes a floor-3
-#: candidate beside the full-range optimum, and why each verdict names the
-#: proxy that proposed its candidates (``proxy`` and ``proxy_definition``).
-PROXY = {
+#: Legacy v1 proxy (raw K/V L2 roundtrip MSE), kept for 2-tuple ``(K, V)`` captures
+#: that do not supply queries ``Q``.
+PROXY_V1 = {
     "name": "codec_roundtrip_sq_error",
     "version": 1,
     "definition": "mean over captured tokens of sum over (head, dim) of "
     "(roundtrip(x) - x)^2, tkv's served codec for the width in the store's basis",
+}
+
+#: The default proxy candidates are proposed from, recorded with the table.
+#:
+#: Zero-backward attention-output perturbation ``||Attn(Q, K_hat, V) - Attn(Q, K, V)||^2``
+#: (and ``V_hat`` for V), evaluated strictly outside the active recent ring ``ring_len``.
+#: Unlike raw K/V MSE, this weights K and V on the same output-norm scale and avoids
+#: inverting V sensitivity across layers.
+PROXY = {
+    "name": "attn_out_sq_error",
+    "version": 2,
+    "definition": "mean over sampled query positions strictly outside ring_len of "
+    "||Attn(Q, K_hat, V) - Attn(Q, K, V)||^2 (and V_hat for V), tkv's served codec "
+    "for the width in the store's basis",
 }
 
 #: The budgets the offline ladder calibrates when none are named.
@@ -80,12 +88,15 @@ Alloc = dict[str, tuple[int, int]]
 # ── 1. capture ──────────────────────────────────────────────────────────────
 
 
-def capture(backend, rows: Sequence[Sequence[int]]) -> dict[str, tuple[Any, Any]]:
-    "Capture layer K and V activations from the backend."
+def capture(backend, rows: Sequence[Sequence[int]]) -> dict[str, tuple[Any, ...]]:
+    "Capture layer (Q, K, V) or (K, V) activations from the backend."
+    qkv_hook = getattr(backend, "capture_qkv", None)
+    if callable(qkv_hook):
+        return qkv_hook([list(r) for r in rows])
     hook = getattr(backend, "capture_kv", None)
     if not callable(hook):
         raise TypeError(
-            f"{type(backend).__name__} has no capture_kv hook, so the proxy has no "
+            f"{type(backend).__name__} has no capture_qkv/capture_kv hook, so the proxy has no "
             f"activations to price widths on; implement it, or pass captures made elsewhere"
         )
     return hook([list(r) for r in rows])
@@ -116,16 +127,103 @@ def require_alphabet(store: Mapping, basis: str) -> None:
         )
 
 
+def _attn_out_layer_costs(
+    q: Any,
+    k: Any,
+    v: Any,
+    *,
+    mgr: Any,
+    lid: str,
+    ring_len: int,
+    query_stride: int,
+    scale: float | None,
+    chunk: int,
+) -> dict[str, dict[str, float]]:
+    """Zero-backward attention-output perturbation ``||Attn(Q, K_hat, V) - Attn(Q, K, V)||^2``
+    (and ``V_hat`` for V), evaluated strictly outside ``ring_len``."""
+    import torch
+    import torch.nn.functional as F
+
+    total_len = int(k.shape[0])
+    h_q = int(q.shape[1])
+    h_kv = int(k.shape[1])
+    d = int(k.shape[2])
+    if h_q % h_kv != 0:
+        raise ValueError(f"layer {lid}: query heads {h_q} not divisible by kv heads {h_kv}")
+    gqa = h_q // h_kv
+    attn_scale = float(scale) if scale is not None else 1.0 / math.sqrt(d)
+
+    start_q = min(ring_len, max(0, total_len - 1)) if ring_len > 0 else 0
+    stride = max(1, int(query_stride))
+    q_positions = list(range(start_q, total_len, stride))
+    if not q_positions:
+        q_positions = [total_len - 1]
+
+    device = k.device
+    q_sub = q[q_positions]  # [Q, H_q, D]
+    k_exp = k.repeat_interleave(gqa, dim=1)  # [T, H_q, D]
+    v_exp = v.repeat_interleave(gqa, dim=1)  # [T, H_q, D]
+
+    q_pos_t = torch.tensor(q_positions, device=device).unsqueeze(1)  # [Q, 1]
+    kv_pos_t = torch.arange(total_len, device=device).unsqueeze(0)  # [1, T]
+    causal_mask = kv_pos_t <= q_pos_t  # [Q, T]
+    if ring_len > 0:
+        # Strictly outside the active recent ring of width ring_len
+        quant_mask = (kv_pos_t < (q_pos_t - ring_len + 1)) & causal_mask
+    else:
+        quant_mask = causal_mask
+
+    logits_ref = torch.einsum("qhd,thd->hqt", q_sub, k_exp) * attn_scale
+    logits_ref = logits_ref.masked_fill(~causal_mask.unsqueeze(0), float("-inf"))
+    probs_ref = F.softmax(logits_ref, dim=-1)  # [H_q, Q, T]
+    out_ref = torch.einsum("hqt,thd->qhd", probs_ref, v_exp)  # [Q, H_q, D]
+    p_quant = probs_ref * quant_mask.unsqueeze(0)
+
+    out_costs: dict[str, dict[str, float]] = {}
+    for side, x_src in (("k", k), ("v", v)):
+        row: dict[str, float] = {}
+        for w in ALPHABET:
+            codec = mgr._get_side_codec(lid, side.upper(), int(w))
+            x_rt = torch.empty_like(x_src)
+            for s in range(0, total_len, chunk):
+                part = x_src[s : s + chunk].contiguous()
+                x_rt[s : s + chunk] = codec.roundtrip(part).float().reshape(part.shape)
+            if side == "k":
+                k_rt_exp = x_rt.repeat_interleave(gqa, dim=1)
+                logits_rt = torch.einsum("qhd,thd->hqt", q_sub, k_rt_exp) * attn_scale
+                logits_hyb = torch.where(quant_mask.unsqueeze(0), logits_rt, logits_ref)
+                logits_hyb = logits_hyb.masked_fill(~causal_mask.unsqueeze(0), float("-inf"))
+                probs_hyb = F.softmax(logits_hyb, dim=-1)
+                out_hyb = torch.einsum("hqt,thd->qhd", probs_hyb, v_exp)
+            else:
+                v_rt_exp = x_rt.repeat_interleave(gqa, dim=1)
+                out_hyb = out_ref + torch.einsum("hqt,thd->qhd", p_quant, v_rt_exp - v_exp)
+            d_out = (out_hyb - out_ref).reshape(len(q_positions), -1)
+            row[str(w)] = float(d_out.pow(2).sum(dim=-1).mean().item())
+        out_costs[side] = row
+    return out_costs
+
+
 def measure_proxy(
     store: dict,
     basis: str,
-    captures: Mapping[str, tuple[Any, Any]],
+    captures: Mapping[str, tuple[Any, ...]],
     *,
     capture_meta: Mapping[str, Any],
     device: str = "cuda",
     chunk: int = 256,
+    ring_len: int = 0,
+    query_stride: int = 16,
+    scale: float | None = None,
 ) -> dict:
-    "Measure proxy costs for each served slot and width from captured activations."
+    """Measure proxy costs for each served slot and width from captured activations.
+
+    When ``captures[lid]`` is a 3-tuple ``(Q, K, V)``, computes the v2 zero-backward
+    attention-output perturbation ``||Attn(Q, K_hat, V) - Attn(Q, K, V)||^2`` strictly
+    outside ``ring_len`` (matching the active recent-ring width; pass ``ring_len=0``
+    when the ring is disabled). When ``captures[lid]`` is a legacy 2-tuple ``(K, V)``,
+    falls back to the v1 codec round-trip L2 MSE proxy.
+    """
     import torch
 
     from tkv.bundle.parse import ServedCalibration
@@ -134,17 +232,25 @@ def measure_proxy(
     from tkv.oscar import installed_table
     from tkv.runtime.calibration_store import install_basis
 
+    if int(ring_len) < 0:
+        raise ValueError(f"ring_len must be >= 0, got {ring_len}")
     require_alphabet(store, basis)
-    missing = [lid for lid in served_layers(store) if str(lid) not in captures]
+    served_lids = served_layers(store)
+    missing = [lid for lid in served_lids if str(lid) not in captures]
     if missing:
         raise ValueError(f"the capture has no activations for served layers {missing}")
+    sample_tuple = captures[str(served_lids[0])]
+    has_q = len(sample_tuple) == 3
+    if not all(len(captures[str(lid)]) == (3 if has_q else 2) for lid in served_lids):
+        raise ValueError("captures must consistently provide either (Q, K, V) or (K, V) per layer")
+
     install_basis(store, basis)
     served = ServedCalibration(store=store, basis=basis)
     h = int(store["model"]["num_kv_heads"])
     managers: dict[int, Any] = {}
     costs: dict[str, dict[str, dict[str, float]]] = {}
     with torch.inference_mode():
-        for lid in served_layers(store):
+        for lid in served_lids:
             d = layer_head_dim(store, lid)
             if d not in managers:
                 managers[d] = _CodecManagerMixed(
@@ -156,20 +262,43 @@ def measure_proxy(
                     device=device,
                 )
             mgr = managers[d]
-            costs[lid] = {}
-            for side, x in zip(SIDES, captures[str(lid)], strict=True):
-                x = x.to(device=device, dtype=torch.float32).reshape(-1, h, d)
-                row: dict[str, float] = {}
-                for w in ALPHABET:
-                    codec = mgr._get_side_codec(lid, side.upper(), int(w))
-                    err = 0.0
-                    for s in range(0, x.shape[0], chunk):
-                        part = x[s : s + chunk].contiguous()
-                        rt = codec.roundtrip(part).float().reshape(part.shape)
-                        err += float(((rt - part) ** 2).sum())
-                    row[str(w)] = err / x.shape[0]
-                costs[lid][side] = row
-    return {**PROXY, "capture": dict(capture_meta), "costs": costs}
+            if has_q:
+                q_raw, k_raw, v_raw = captures[str(lid)]
+                k_t = k_raw.to(device=device, dtype=torch.float32).reshape(-1, h, d)
+                v_t = v_raw.to(device=device, dtype=torch.float32).reshape(-1, h, d)
+                t_len = int(k_t.shape[0])
+                q_t = q_raw.to(device=device, dtype=torch.float32).reshape(t_len, -1, d)
+                costs[lid] = _attn_out_layer_costs(
+                    q_t,
+                    k_t,
+                    v_t,
+                    mgr=mgr,
+                    lid=lid,
+                    ring_len=int(ring_len),
+                    query_stride=int(query_stride),
+                    scale=scale,
+                    chunk=chunk,
+                )
+            else:
+                costs[lid] = {}
+                for side, x in zip(SIDES, captures[str(lid)], strict=True):
+                    x = x.to(device=device, dtype=torch.float32).reshape(-1, h, d)
+                    row: dict[str, float] = {}
+                    for w in ALPHABET:
+                        codec = mgr._get_side_codec(lid, side.upper(), int(w))
+                        err = 0.0
+                        for s in range(0, x.shape[0], chunk):
+                            part = x[s : s + chunk].contiguous()
+                            rt = codec.roundtrip(part).float().reshape(part.shape)
+                            err += float(((rt - part) ** 2).sum())
+                        row[str(w)] = err / x.shape[0]
+                    costs[lid][side] = row
+    meta = dict(capture_meta)
+    if has_q:
+        meta["ring_len"] = int(ring_len)
+        meta["query_stride"] = int(query_stride)
+        return {**PROXY, "capture": meta, "costs": costs}
+    return {**PROXY_V1, "capture": meta, "costs": costs}
 
 
 # ── 4. the race ─────────────────────────────────────────────────────────────
@@ -405,9 +534,10 @@ def serve_budget(
     race_spec: ScoringSpec,
     replicate_spec: ScoringSpec,
     capture_rows: Sequence[Sequence[int]] | None = None,
-    captures: Mapping[str, tuple[Any, Any]] | None = None,
+    captures: Mapping[str, tuple[Any, ...]] | None = None,
     score_cache: str | None = None,
     device: str = "cuda",
+    ring_len: int = 0,
     log: Callable[[str], None] = print,
 ) -> tuple[Any, dict]:
     "Calibrate or retrieve a budget allocation for a live engine."
@@ -435,7 +565,9 @@ def serve_budget(
                 meta = {"tokens": int(any_k.shape[0]), "source": "the boot's own capture"}
             report["seconds"]["capture"] = round(time.perf_counter() - t1, 2)
             t1 = time.perf_counter()
-            proxy = measure_proxy(store, basis, captures, capture_meta=meta, device=device)
+            proxy = measure_proxy(
+                store, basis, captures, capture_meta=meta, device=device, ring_len=ring_len
+            )
             record_local_proxy(store, path, basis, proxy)
             report["seconds"]["proxy"] = round(time.perf_counter() - t1, 2)
             cands = [c for c, _ in candidates(store, basis, bpe, path=path)]
@@ -476,11 +608,12 @@ def calibrate_allocations(
     race_spec: ScoringSpec,
     replicate_spec: ScoringSpec,
     capture_rows: Sequence[Sequence[int]] | None = None,
-    captures: Mapping[str, tuple[Any, Any]] | None = None,
+    captures: Mapping[str, tuple[Any, ...]] | None = None,
     budgets: Sequence[float] = DEFAULT_BUDGETS,
     alpha: float = ALPHA,
     min_relative_gain: float = MIN_RELATIVE_GAIN,
     device: str = "cuda",
+    ring_len: int = 0,
     score_cache: str | None = None,
     provenance_extra: Mapping[str, Any] | None = None,
     log: Callable[[str], None] = print,
@@ -507,7 +640,9 @@ def calibrate_allocations(
             any_k = next(iter(captures.values()))[0]
             meta = {"tokens": int(any_k.shape[0]), "source": "supplied by the caller"}
         meta.update(dict((provenance_extra or {}).get("capture") or {}))
-        proxy = measure_proxy(store, basis, captures, capture_meta=meta, device=device)
+        proxy = measure_proxy(
+            store, basis, captures, capture_meta=meta, device=device, ring_len=ring_len
+        )
         log(f"[allocations] proxy measured over {len(proxy['costs'])} layers")
     table = {
         "proxy": proxy,
@@ -558,6 +693,7 @@ __all__ = [
     "ALPHA",
     "DEFAULT_BUDGETS",
     "PROXY",
+    "PROXY_V1",
     "REPLICATE_ALPHA",
     "UNIFORM_ALPHA",
     "best_uniform",

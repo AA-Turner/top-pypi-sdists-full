@@ -105,7 +105,10 @@ class RequestsTransport:
     ) -> None:
         import requests
 
+        from ._no_cookies import NoCookiesPolicy
+
         self.session = requests.Session()
+        self.session.cookies.set_policy(NoCookiesPolicy())
         self.verify_ssl = config.get_ssl_verify(verify_ssl)
         self.http_timeout = config.get_http_timeout(http_timeout)
         self._user_agent = self.BASE_USER_AGENT
@@ -241,11 +244,13 @@ class RequestsTransport:
                 self.verify_ssl = str(verify_ssl)
         if http_timeout is not None:
             self.http_timeout = http_timeout
-        yield
-        (
-            self.verify_ssl,
-            self.http_timeout,
-        ) = saved_settings
+        try:
+            yield
+        finally:
+            (
+                self.verify_ssl,
+                self.http_timeout,
+            ) = saved_settings
 
     @functools.cached_property
     def json_provider(self) -> RequestsRepresentationProvider:
@@ -260,10 +265,8 @@ class RequestsTransport:
         headers: dict[str, str] | None = None,
         encoding: str | None = None,
     ) -> requests.Request:
-        if headers:
-            headers = {**self.headers, **headers}
-        else:
-            headers = self.headers
+        # Always snapshot the headers.
+        headers = {**self.headers, **(headers or {})}
 
         if encoding is None:
             if isinstance(data, (bytes, str)):

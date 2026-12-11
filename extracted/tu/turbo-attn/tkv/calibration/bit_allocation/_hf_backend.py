@@ -217,6 +217,8 @@ class HFCalibrationBackend:
         self._applied = False
         #: ``{lid: ([K], [V])}`` while :meth:`capture_kv` runs, else ``None``.
         self._capture: dict[str, tuple[list, list]] | None = None
+        #: ``{lid: [Q]}`` while :meth:`capture_qkv` runs, else ``None``.
+        self._capture_q: dict[str, list] | None = None
 
     # ── model plumbing ─────────────────────────────────────────────────────
 
@@ -267,6 +269,8 @@ class HFCalibrationBackend:
             ks, vs = self._capture[lid]
             ks.append(k.detach().to("cpu"))
             vs.append(v.detach().to("cpu"))
+        if getattr(self, "_capture_q", None) is not None:
+            self._capture_q[lid].append(q.detach().to("cpu"))
         out = torch.empty_like(q)
         kv = self._kv[lid]
         core.compress_store(k, v, kv, meta.slot_mapping, emit_rotated=core.emit_rotated_for(meta))
@@ -479,11 +483,22 @@ class HFCalibrationBackend:
 
     def capture_kv(self, rows: list[list[int]]) -> dict[str, tuple[Any, Any]]:
         "Capture the keys and values received by each served layer."
+        qkv = self._capture_impl(rows, include_q=False)
+        return {lid: (kv[0], kv[1]) for lid, kv in qkv.items()}
+
+    def capture_qkv(self, rows: list[list[int]]) -> dict[str, tuple[Any, Any, Any]]:
+        "Capture the post-RoPE queries, keys, and values received by each served layer."
+        return self._capture_impl(rows, include_q=True)
+
+    def _capture_impl(
+        self, rows: list[list[int]], *, include_q: bool
+    ) -> dict[str, tuple[Any, ...]]:
         import torch
 
         self._bind_device()
         self.apply(None)
         self._capture = {lid: ([], []) for lid in self._served}
+        self._capture_q = {lid: [] for lid in self._served} if include_q else None
         try:
             with torch.inference_mode():
                 for row in rows:
@@ -496,9 +511,16 @@ class HFCalibrationBackend:
                     cache = None
                     for s in range(0, len(ids), self.chunk):
                         _, cache = self._step(ids[s : s + self.chunk], s, cache)
+            if include_q:
+                assert self._capture_q is not None
+                return {
+                    lid: (torch.cat(self._capture_q[lid]), torch.cat(ks), torch.cat(vs))
+                    for lid, (ks, vs) in self._capture.items()
+                }
             return {lid: (torch.cat(ks), torch.cat(vs)) for lid, (ks, vs) in self._capture.items()}
         finally:
             self._capture = None
+            self._capture_q = None
 
     def prime(self, widths: Mapping[int, str]) -> None:
         "Compile and autotune kernels for available widths."

@@ -1,4 +1,3 @@
-# By design, pylint: disable=C0302
 from __future__ import annotations
 
 import asyncio
@@ -130,10 +129,8 @@ class Observable(
             Disposable object representing an observer's subscription to
             the observable sequence. Call :code:`.dispose()` on it to unsubscribe.
         """
-        if (
-            isinstance(on_next, abc.ObserverBase)
-            or hasattr(on_next, "on_next")
-            and callable(getattr(on_next, "on_next"))
+        if isinstance(on_next, abc.ObserverBase) or (
+            hasattr(on_next, "on_next") and callable(on_next.on_next)
         ):
             obv = cast(abc.ObserverBase[_T_out], on_next)
             on_next = obv.on_next
@@ -161,7 +158,7 @@ class Observable(
         def set_disposable(_: abc.SchedulerBase | None = None, __: Any = None) -> None:
             try:
                 subscriber = self._subscribe_core(auto_detach_observer, scheduler)
-            except Exception as ex:  # By design. pylint: disable=W0703
+            except Exception as ex:  # Subscribe errors are routed to on_error.
                 if not auto_detach_observer.fail(ex):
                     raise
             else:
@@ -275,7 +272,7 @@ class Observable(
         last value emitted, or throws exception if any error occurred.
 
         Examples:
-            >>> result = run(source)
+            >>> result = source.run()
 
         Raises:
             SequenceContainsNoElementsError: if observable completes

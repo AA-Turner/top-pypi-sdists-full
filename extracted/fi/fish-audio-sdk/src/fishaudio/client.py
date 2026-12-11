@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 
-from .core import AsyncClientWrapper, ClientWrapper, FileInput, RequestOptions
+from .core import (
+    AsyncClientWrapper,
+    ClientWrapper,
+    FileInput,
+    RequestOptionsLike,
+)
 from .resources import (
     AccountClient,
     ASRClient,
@@ -130,7 +135,7 @@ class FishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method
@@ -142,8 +147,10 @@ class FishAudio:
             query: Query parameters
             body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a ``Path``, the content, an open
-                binary file, or a tuple of file name, content and content type
+            files: Files to upload, by form field: a ``Path``, an open binary
+                file with a file name, or a tuple of file name, content and
+                optionally content type, such as ``("faq.md", stream)``. The API
+                needs the file's name: content without one raises TypeError
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once
 
@@ -285,7 +292,7 @@ class AsyncFishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method
@@ -297,8 +304,10 @@ class AsyncFishAudio:
             query: Query parameters
             body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a ``Path``, the content, an open
-                binary file, or a tuple of file name, content and content type
+            files: Files to upload, by form field: a ``Path``, an open binary
+                file with a file name, or a tuple of file name, content and
+                optionally content type, such as ``("faq.md", stream)``. The API
+                needs the file's name: content without one raises TypeError
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once
 

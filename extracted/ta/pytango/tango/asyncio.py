@@ -36,19 +36,20 @@ DeviceProxy.__doc__ = """
                            should check for channel access (rarely used)
     :type need_check_acc: bool
     :param wait: whether or not to wait for result of creating a DeviceProxy.
+                 True cannot be used inside a running event loop.
     :type wait: bool
     :param timeout: The number of seconds to wait for the result.
                     If None, then there is no limit on the wait time.
-                    Ignored when wait is False.
     :type timeout: float
     :returns:
         if wait is True:
             :class:`~PyTango.DeviceProxy`
         else:
-            :class:`concurrent.futures.Future`
+            :class:`asyncio.Future`
     :throws: :obj:`~tango.DevFailed` if wait is True and there is an error creating the device. \n
-             :obj:`asyncio.TimeoutError` if wait is False, timeout is not None and the time to create the
-             device has expired.
+             :obj:`asyncio.TimeoutError` if timeout is not None and the time to create the device has
+             expired. If wait is False, it is raised by awaiting the returned future. \n
+             :obj:`RuntimeError` if wait is True inside a running event loop.
 
     .. versionadded:: 8.1.0
 """
@@ -58,7 +59,7 @@ AttributeProxy.__doc__ = """
     AttributeProxy(self, full_attr_name: str, wait: bool=False, timeout: float=None) -> AttributeProxy
     AttributeProxy(self, device_proxy: DeviceProxy, attr_name: str, wait: bool=False, timeout: float=None) -> AttributeProxy
 
-    Creates a *futures* enabled :class:`~PyTango.AttributeProxy`.
+    Creates a *asyncio* enabled :class:`~PyTango.AttributeProxy`.
 
     The AttributeProxy constructor internally makes some network calls which
     makes it *slow*. By using the asyncio *green mode* you may give the control
@@ -71,20 +72,20 @@ AttributeProxy.__doc__ = """
     :param attr_name: attribute name for the given device proxy
     :type attr_name: str
     :param wait: whether or not to wait for result of creating an
-                 AttributeProxy.
+                 AttributeProxy. True cannot be used inside a running event loop.
     :type wait: bool
     :param timeout: The number of seconds to wait for the result.
                     If None, then there is no limit on the wait time.
-                    Ignored when wait is False.
     :type timeout: float
     :returns:
         if wait is True:
             :class:`~PyTango.AttributeProxy`
         else:
-            :class:`concurrent.futures.Future`
+            :class:`asyncio.Future`
     :throws: :obj:`~tango.DevFailed` if wait is True  and there is an error creating the attribute. \n
-             :obj:`asyncio.TimeoutError` if wait is False, timeout is not None and the time to create
-             the attribute has expired.
+             :obj:`asyncio.TimeoutError` if timeout is not None and the time to create the attribute has
+             expired. If wait is False, it is raised by awaiting the returned future. \n
+             :obj:`RuntimeError` if wait is True inside a running event loop.
 
     .. versionadded:: 8.1.0
 """

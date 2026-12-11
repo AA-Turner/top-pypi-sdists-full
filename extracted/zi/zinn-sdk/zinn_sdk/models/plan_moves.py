@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.plan_moves_interval import PlanMovesInterval
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -24,6 +25,8 @@ class PlanMoves:
         current (None | PlanMoveCurrent): The plan they are on. Null when they hold none on this line, in which case
             `moves` is empty — there is nothing to move from.
         moves (list[PlanMove]):
+        interval (PlanMovesInterval | Unset): The billing term every price in `current` and `moves` is quoted for, so a
+            client can print `/mo` or `/yr` beside it. Omitted when they hold no plan on this line.
         handle_site_id (str | Unset): The site to POST a plan change to. A **handle, not a scope** — `change_plan`
             applies the new entitlements to every site the subscription entitles, so which one is used changes only whose
             page shows the new allowance first. Empty when the subscription entitles no site. Example:
@@ -32,6 +35,7 @@ class PlanMoves:
 
     current: None | PlanMoveCurrent
     moves: list[PlanMove]
+    interval: PlanMovesInterval | Unset = UNSET
     handle_site_id: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -49,6 +53,10 @@ class PlanMoves:
             moves_item = moves_item_data.to_dict()
             moves.append(moves_item)
 
+        interval: str | Unset = UNSET
+        if not isinstance(self.interval, Unset):
+            interval = self.interval.value
+
         handle_site_id = self.handle_site_id
 
         field_dict: dict[str, Any] = {}
@@ -59,6 +67,8 @@ class PlanMoves:
                 "moves": moves,
             }
         )
+        if interval is not UNSET:
+            field_dict["interval"] = interval
         if handle_site_id is not UNSET:
             field_dict["handle_site_id"] = handle_site_id
 
@@ -93,11 +103,19 @@ class PlanMoves:
 
             moves.append(moves_item)
 
+        _interval = d.pop("interval", UNSET)
+        interval: PlanMovesInterval | Unset
+        if isinstance(_interval, Unset):
+            interval = UNSET
+        else:
+            interval = PlanMovesInterval(_interval)
+
         handle_site_id = d.pop("handle_site_id", UNSET)
 
         plan_moves = cls(
             current=current,
             moves=moves,
+            interval=interval,
             handle_site_id=handle_site_id,
         )
 

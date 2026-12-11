@@ -15,16 +15,17 @@ mod awaitable;
 mod scope;
 
 use std::{
+    any::TypeId,
     future::{Future, poll_fn},
     mem,
     task::Poll,
 };
 
-use pyo3::{IntoPyObjectExt, exceptions::PyRuntimeError, prelude::*};
-use tokio_util::task::AbortOnDropHandle;
+use pyo3::{IntoPyObjectExt, PyTypeInfo, intern, prelude::*, sync::PyOnceLock};
 
-use self::asyncio::Port;
+pub(crate) use self::asyncio::running_loop;
 pub use self::awaitable::Coroutine;
+use self::{asyncio::Port, scope::Scope};
 use crate::runtime::Runtime;
 
 /// Run `fut` on the runtime once the coroutine named `qualname` is first awaited.
@@ -39,7 +40,7 @@ where
     F: Future<Output = PyResult<T>> + Send + 'static,
     T: for<'a> IntoPyObject<'a> + Send + 'static,
 {
-    local(py, qualname, run(runtime.clone(), fut))
+    local(py, qualname, runtime.clone().run_task(fut))
 }
 
 /// Poll `fut` on the event loop thread, attached to Python, when awaited.
@@ -51,9 +52,23 @@ pub fn local<'py, F, T>(
 ) -> PyResult<Bound<'py, Coroutine>>
 where
     F: Future<Output = PyResult<T>> + Send + 'static,
-    T: for<'a> IntoPyObject<'a>,
+    T: for<'a> IntoPyObject<'a> + 'static,
 {
     Bound::new(py, coroutine(qualname, fut))
+}
+
+/// A result type whose native `__aenter__` returns the object itself, so `async with` on a
+/// [`managed`] coroutine enters it without awaiting `__aenter__`.
+pub trait EntersSelf: PyTypeInfo {
+    /// The native `__aenter__`, recorded by [`record_enters_self`].
+    fn native_aenter() -> &'static PyOnceLock<Py<PyAny>>;
+}
+
+/// Record `T`'s native `__aenter__` at module init, before user code can replace it.
+pub fn record_enters_self<T: EntersSelf>(py: Python<'_>) -> PyResult<()> {
+    let aenter = T::type_object(py).getattr(intern!(py, "__aenter__"))?;
+    let _ = T::native_aenter().set(py, aenter.unbind());
+    Ok(())
 }
 
 /// Like [`local`], but `async with` may enter the coroutine directly, as `async with await`
@@ -66,9 +81,19 @@ pub fn managed<'py, F, T>(
 ) -> PyResult<Bound<'py, Coroutine>>
 where
     F: Future<Output = PyResult<T>> + Send + 'static,
-    T: for<'a> IntoPyObject<'a>,
+    T: EntersSelf + for<'a> IntoPyObject<'a> + 'static,
 {
-    Bound::new(py, coroutine(qualname, fut).managed())
+    let mut coroutine = coroutine(qualname, fut);
+    // The result is always exactly a `T`, so it enters itself unless user code replaced
+    // `T.__aenter__`.
+    coroutine.scope = Scope::Ready(|py| {
+        T::native_aenter().get(py).is_some_and(|native| {
+            T::type_object(py)
+                .getattr(intern!(py, "__aenter__"))
+                .is_ok_and(|aenter| aenter.is(native))
+        })
+    });
+    Bound::new(py, coroutine)
 }
 
 /// A coroutine that returns `value` without suspending.
@@ -97,31 +122,20 @@ pub async fn yield_now() {
     .await;
 }
 
-/// A coroutine awaiting `fut` and converting its output to a Python object.
+/// A coroutine awaiting `fut` and converting its output to a Python object. Like a sync
+/// method, one with no result returns `None`, where `()` would convert to an empty tuple.
 fn coroutine<F, T>(qualname: &'static str, fut: F) -> Coroutine
 where
     F: Future<Output = PyResult<T>> + Send + 'static,
-    T: for<'a> IntoPyObject<'a>,
+    T: for<'a> IntoPyObject<'a> + 'static,
 {
     Coroutine::new(qualname, async move {
         let value = fut.await?;
-        Python::attach(|py| value.into_py_any(py))
+        Python::attach(|py| {
+            if TypeId::of::<T>() == TypeId::of::<()>() {
+                return Ok(py.None());
+            }
+            value.into_py_any(py)
+        })
     })
-}
-
-/// Spawn `fut` on the runtime and wait for it; dropping the wait aborts the task.
-/// The task keeps the runtime alive until it ends.
-#[inline]
-pub async fn run<F, T>(runtime: Runtime, fut: F) -> PyResult<T>
-where
-    F: Future<Output = PyResult<T>> + Send + 'static,
-    T: Send + 'static,
-{
-    let task = runtime.handle().clone().spawn(async move {
-        let _owner = runtime;
-        fut.await
-    });
-    AbortOnDropHandle::new(task)
-        .await
-        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?
 }

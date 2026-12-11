@@ -5,6 +5,21 @@
     - source /Users/gitlab/.bash_profile
     - micromamba config set channel_priority flexible
 
+.macos:setup-pixi:
+  tags:
+    - macos
+    - aarch64
+    - shell
+  variables:
+    PIXI_HOME: "$CI_PROJECT_DIR/.pixi_install"
+    PIXI_NO_PATH_UPDATE: "true"
+  parallel:
+    matrix:
+      - PIXI_ARCH: ["aarch64", "x86_64"]
+  before_script:
+    - curl -fsSL https://pixi.sh/install.sh | bash
+    - export PATH=${PIXI_HOME}/bin:$PATH
+
 .matrix-wheel-macos:
   image: macos-15-xcode-16
   tags:
@@ -12,7 +27,7 @@
   parallel:
     matrix:
       - PLATFORM: ["osx-arm64", "osx-64"]
-        PYTHON_VERSION: ["3.10", "3.11", '3.12', '3.13', '3.14', '3.15']
+        PYTHON_VERSION: ["3.11", '3.12', '3.13', '3.14', '3.15']
 
 macos:build-wheel:
   extends: [.matrix-wheel-macos, .build-wheel]
@@ -81,13 +96,11 @@ macos:test-wheel:arm64:3.14:
             PYTHON_VERSION: "3.14"
 
 macos:test-pixi:
-  extends: .test-pixi
-  parallel:
-    matrix:
-      - PIXI_ARCH: ["aarch64", "x86_64"]
-  image: macos-15-xcode-16
-  tags:
-    - saas-macos-medium-m1
-  before_script:
-    - curl -fsSL https://pixi.sh/install.sh | bash
-    - export PATH=~/.pixi/bin:$PATH
+  extends: [.macos:setup-pixi, .test-pixi]
+
+macos:pixi-build:
+  # WARNING: parallel is defined on both jobs
+  # second definition is overriding the first one
+  # matrix shall be redefined here if needed
+  # Testing only on aarch64 is fine for this job
+  extends: [.macos:setup-pixi, .pixi-build]

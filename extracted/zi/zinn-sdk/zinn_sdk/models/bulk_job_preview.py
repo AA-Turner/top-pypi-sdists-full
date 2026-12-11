@@ -82,7 +82,15 @@ class BulkJobPreview:
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
             the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
             from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
-            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held). Example: plugin_install.
+            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
+
+            `cdn_move` and `dns_move` (P6e-021) start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`)
+            and DNS tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes
+            `params.to_kind` `platform` (optionally `params.to_vendor`, one pool network) or `own` with
+            `params.to_account_id`, plus `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its
+            target differs per site. `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its
+            purchase). An item succeeds when the move has started; a site already there is `already_set`; any refusal of the
+            single-site door is `refused` with its sentence. Example: plugin_install.
         selector (BulkSelector): Which sites a job targets.
 
             ⛔ There is no `all`. A job belongs to exactly one organization and `all` would span every tenant on the

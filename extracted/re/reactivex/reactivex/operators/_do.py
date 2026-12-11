@@ -8,6 +8,27 @@ from reactivex.internal import curry_flip
 _T = TypeVar("_T")
 
 
+def _tap(
+    action: Callable[..., Any] | None,
+    observer: abc.ObserverBase[Any],
+    forward: Callable[..., None],
+) -> Callable[..., None]:
+    """Run ``action`` before ``forward``; failures are reported to the observer
+    (and the notification is still forwarded)."""
+    if not action:
+        return forward
+
+    def tapped(*args: Any) -> None:
+        try:
+            action(*args)
+        except Exception as e:
+            observer.on_error(e)
+
+        forward(*args)
+
+    return tapped
+
+
 @curry_flip
 def do_action_(
     source: Observable[_T],
@@ -45,40 +66,12 @@ def do_action_(
         observer: abc.ObserverBase[_T],
         scheduler: abc.SchedulerBase | None = None,
     ) -> abc.DisposableBase:
-        def _on_next(x: _T) -> None:
-            if not on_next:
-                observer.on_next(x)
-            else:
-                try:
-                    on_next(x)
-                except Exception as e:  # pylint: disable=broad-except
-                    observer.on_error(e)
-
-                observer.on_next(x)
-
-        def _on_error(exception: Exception) -> None:
-            if not on_error:
-                observer.on_error(exception)
-            else:
-                try:
-                    on_error(exception)
-                except Exception as e:  # pylint: disable=broad-except
-                    observer.on_error(e)
-
-                observer.on_error(exception)
-
-        def _on_completed() -> None:
-            if not on_completed:
-                observer.on_completed()
-            else:
-                try:
-                    on_completed()
-                except Exception as e:  # pylint: disable=broad-except
-                    observer.on_error(e)
-
-                observer.on_completed()
-
-        return source.subscribe(_on_next, _on_error, _on_completed, scheduler=scheduler)
+        return source.subscribe(
+            _tap(on_next, observer, observer.on_next),
+            _tap(on_error, observer, observer.on_error),
+            _tap(on_completed, observer, observer.on_completed),
+            scheduler=scheduler,
+        )
 
     return Observable(subscribe)
 
@@ -116,11 +109,11 @@ def do_after_next(
     def subscribe(
         observer: abc.ObserverBase[_T], scheduler: abc.SchedulerBase | None = None
     ) -> abc.DisposableBase:
-        def on_next(value: _T):
+        def on_next(value: _T) -> None:
             try:
                 observer.on_next(value)
                 after_next(value)
-            except Exception as e:  # pylint: disable=broad-except
+            except Exception as e:
                 observer.on_error(e)
 
         return source.subscribe(on_next, observer.on_error, observer.on_completed)
@@ -128,7 +121,9 @@ def do_after_next(
     return Observable(subscribe)
 
 
-def do_on_subscribe(source: Observable[Any], on_subscribe: typing.Action):
+def do_on_subscribe(
+    source: Observable[Any], on_subscribe: typing.Action
+) -> Observable[Any]:
     """Invokes an action on subscription.
 
     This can be helpful for debugging, logging, and other side effects
@@ -152,7 +147,9 @@ def do_on_subscribe(source: Observable[Any], on_subscribe: typing.Action):
     return Observable(subscribe)
 
 
-def do_on_dispose(source: Observable[Any], on_dispose: typing.Action):
+def do_on_dispose(
+    source: Observable[Any], on_dispose: typing.Action
+) -> Observable[Any]:
     """Invokes an action on disposal.
 
      This can be helpful for debugging, logging, and other side effects
@@ -183,7 +180,9 @@ def do_on_dispose(source: Observable[Any], on_dispose: typing.Action):
     return Observable(subscribe)
 
 
-def do_on_terminate(source: Observable[Any], on_terminate: typing.Action):
+def do_on_terminate(
+    source: Observable[Any], on_terminate: typing.Action
+) -> Observable[Any]:
     """Invokes an action on an on_complete() or on_error() event.
      This can be helpful for debugging, logging, and other side effects
      when completion or an error terminates an operation.
@@ -195,18 +194,18 @@ def do_on_terminate(source: Observable[Any], on_terminate: typing.Action):
     def subscribe(
         observer: abc.ObserverBase[Any], scheduler: abc.SchedulerBase | None = None
     ) -> abc.DisposableBase:
-        def on_completed():
+        def on_completed() -> None:
             try:
                 on_terminate()
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 observer.on_error(err)
             else:
                 observer.on_completed()
 
-        def on_error(exception: Exception):
+        def on_error(exception: Exception) -> None:
             try:
                 on_terminate()
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 observer.on_error(err)
             else:
                 observer.on_error(exception)
@@ -218,7 +217,9 @@ def do_on_terminate(source: Observable[Any], on_terminate: typing.Action):
     return Observable(subscribe)
 
 
-def do_after_terminate(source: Observable[Any], after_terminate: typing.Action):
+def do_after_terminate(
+    source: Observable[Any], after_terminate: typing.Action
+) -> Observable[Any]:
     """Invokes an action after an on_complete() or on_error() event.
      This can be helpful for debugging, logging, and other side effects
      when completion or an error terminates an operation
@@ -230,18 +231,18 @@ def do_after_terminate(source: Observable[Any], after_terminate: typing.Action):
     def subscribe(
         observer: abc.ObserverBase[Any], scheduler: abc.SchedulerBase | None = None
     ) -> abc.DisposableBase:
-        def on_completed():
+        def on_completed() -> None:
             observer.on_completed()
             try:
                 after_terminate()
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 observer.on_error(err)
 
         def on_error(exception: Exception) -> None:
             observer.on_error(exception)
             try:
                 after_terminate()
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 observer.on_error(err)
 
         return source.subscribe(
@@ -279,7 +280,7 @@ def do_finally(
     """
 
     class OnDispose(abc.DisposableBase):
-        def __init__(self, was_invoked: list[bool]):
+        def __init__(self, was_invoked: list[bool]) -> None:
             self.was_invoked = was_invoked
 
         def dispose(self) -> None:
@@ -293,23 +294,21 @@ def do_finally(
     ) -> abc.DisposableBase:
         was_invoked = [False]
 
-        def on_completed():
-            observer.on_completed()
+        def run_finally() -> None:
             try:
                 if not was_invoked[0]:
                     finally_action()
                     was_invoked[0] = True
-            except Exception as err:  # pylint: disable=broad-except
+            except Exception as err:
                 observer.on_error(err)
 
-        def on_error(exception: Exception):
+        def on_completed() -> None:
+            observer.on_completed()
+            run_finally()
+
+        def on_error(exception: Exception) -> None:
             observer.on_error(exception)
-            try:
-                if not was_invoked[0]:
-                    finally_action()
-                    was_invoked[0] = True
-            except Exception as err:  # pylint: disable=broad-except
-                observer.on_error(err)
+            run_finally()
 
         composite_disposable = CompositeDisposable()
         composite_disposable.add(OnDispose(was_invoked))
@@ -327,9 +326,9 @@ __all__ = [
     "do_",
     "do_action_",
     "do_after_next",
+    "do_after_terminate",
     "do_finally",
     "do_on_dispose",
     "do_on_subscribe",
     "do_on_terminate",
-    "do_after_terminate",
 ]

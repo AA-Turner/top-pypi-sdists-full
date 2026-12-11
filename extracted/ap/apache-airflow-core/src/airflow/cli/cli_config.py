@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import textwrap
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
@@ -127,6 +128,21 @@ def positive_int(*, allow_zero):
         raise argparse.ArgumentTypeError(f"invalid positive int value: '{value}'")
 
     return _check
+
+
+def writable_text_file(path: str):
+    """
+    Open ``path`` for writing as UTF-8 text, or return stdout for ``-``.
+
+    Behaves like ``argparse.FileType("w", encoding="UTF-8")``, which Python 3.14
+    deprecates with a warning at construction time.
+    """
+    if path == "-":
+        return sys.stdout
+    try:
+        return open(path, "w", encoding="UTF-8")
+    except OSError as e:
+        raise argparse.ArgumentTypeError(f"can't open '{path}': {e}")
 
 
 def string_list_type(val):
@@ -659,7 +675,7 @@ ARG_VAR_IMPORT = Arg(("file",), help="Import variables from .env, .json, .yaml o
 ARG_VAR_EXPORT = Arg(
     ("file",),
     help="Export all variables to JSON file",
-    type=argparse.FileType("w", encoding="UTF-8"),
+    type=writable_text_file,
 )
 ARG_VAR_ACTION_ON_EXISTING_KEY = Arg(
     ("-a", "--action-on-existing-key"),
@@ -829,9 +845,13 @@ ARG_NUM_RUNS = Arg(
 
 ARG_ONLY_IDLE = Arg(
     ("-i", "--only-idle"),
-    default=conf.getboolean("scheduler", "only_idle", fallback=False),
-    help="Only count runs after the scheduler becomes idle.",
-    action="store_true",
+    default=None,
+    # Square brackets would be eaten as Rich markup by the help formatter, so name the option dotted.
+    help=(
+        "Only count runs after the scheduler becomes idle. Requires --num-runs to be a positive number. "
+        "Defaults to the scheduler.only_idle config option; pass --no-only-idle to override it."
+    ),
+    action=argparse.BooleanOptionalAction,
 )
 
 ARG_WITHOUT_MINGLE = Arg(
@@ -886,7 +906,7 @@ ARG_CONN_EXTRA = Arg(
 ARG_CONN_EXPORT = Arg(
     ("file",),
     help="Output file path for exporting the connections",
-    type=argparse.FileType("w", encoding="UTF-8"),
+    type=writable_text_file,
 )
 ARG_CONN_EXPORT_FORMAT = Arg(
     ("--format",),
@@ -2335,10 +2355,10 @@ core_commands: list[CLICommand] = [
     ActionCommand(
         name="rotate-fernet-key",
         func=lazy_load_command("airflow.cli.commands.rotate_fernet_key_command.rotate_fernet_key"),
-        help="Rotate encrypted connection credentials and variables",
+        help="Rotate encrypted connection credentials, variables and trigger kwargs",
         description=(
-            "Rotate all encrypted connection credentials and variables; see "
-            "https://airflow.apache.org/docs/apache-airflow/stable/howto/secure-connections.html"
+            "Rotate all encrypted connection credentials, variables and trigger kwargs; see "
+            "https://airflow.apache.org/docs/apache-airflow/stable/security/secrets/fernet.html"
             "#rotating-encryption-keys"
         ),
         args=(),

@@ -9,7 +9,13 @@ from ._convert import (
     xyz_to_lab as xyz_to_lab,
     xyz_to_xyy as xyz_to_xyy,
 )
-from ._core import D50 as D50, D65 as D65, D50_xyY as D50_xyY, D65_xyY as D65_xyY
+from ._core import (
+    D50 as D50,
+    D65 as D65,
+    D50_xyY as D50_xyY,
+    D65_xyY as D65_xyY,
+    as_float_array as as_float_array,
+)
 from ._delta_e import delta_e as delta_e
 from ._whites import (
     temperature_from_white_point as temperature_from_white_point,
@@ -24,6 +30,7 @@ __all__ = [
     "D65_xyY",
     "adapt",
     "adaptation_matrix",
+    "as_float_array",
     "delta_e",
     "lab_to_lch",
     "lab_to_xyz",

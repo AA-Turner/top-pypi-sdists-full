@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..._device_range import from_unit, is_unit_domain, split_domain, to_unit
 from ..._errors import ICCWriteError
+from .._io.constants import CS_XYZ
 from .._tracer.chain import decompose_chain
 from .._tracer.probe import probe_curves_then_matrix, probe_matrix_then_curves
 from .._tracer.tracing import Node, TraceAbort, TracedArray, trace_function
@@ -28,16 +30,15 @@ def normalized_functions(
     colorspace: ColorSpace, domain: Sequence[tuple[float, float]]
 ) -> tuple[Callable[[np.ndarray], np.ndarray], Callable[[np.ndarray], np.ndarray]]:
     """`to_xyz`/`from_xyz` of `colorspace` with device values mapped from `domain` to [0, 1]."""
-    lo = np.array([d[0] for d in domain])
-    span = np.array([d[1] - d[0] for d in domain])
-    if np.allclose(lo, 0.0) and np.allclose(span, 1.0):
+    if is_unit_domain(domain):
         return colorspace.to_xyz, colorspace.from_xyz
+    lo, span = split_domain(domain)
 
     def fwd(d01: np.ndarray) -> np.ndarray:
-        return colorspace.to_xyz(d01 * span + lo)
+        return colorspace.to_xyz(from_unit(d01, lo, span))
 
     def bwd(xyz: np.ndarray) -> np.ndarray:
-        return (colorspace.from_xyz(xyz) - lo) / span
+        return to_unit(colorspace.from_xyz(xyz), lo, span)
 
     return fwd, bwd
 
@@ -126,6 +127,10 @@ class Context:
         self.major = version_major
         self.grid_size = grid_size
         self.domain = list(colorspace.device_domain)
+        #: PCS of the tables written, ``CS_XYZ`` unless a writer chooses ``CS_LAB``
+        self.pcs = CS_XYZ
+        #: whether sampled tables use the denser grids for functions that cannot be traced
+        self.dense = False
         fwd, bwd = normalized_functions(colorspace, self.domain)
         self.fwd = _Pixelwise(fwd, self.n, 3, "to_xyz")
         self.bwd = _Pixelwise(bwd, 3, self.n, "from_xyz")

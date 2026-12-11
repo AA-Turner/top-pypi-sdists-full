@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 import pytest
 from botocore.exceptions import ClientError, NoCredentialsError, PartialCredentialsError
 
+from sagemaker_studio._user_agent import USER_AGENT
+
 from ...dbapi.client import (
     REDSHIFT_DATA_ENDPOINT_URL_ENV_VAR,
     REDSHIFT_EXPRESS_WORKGROUP_NAME,
@@ -164,6 +166,27 @@ class TestRedshiftDataAPIClient:
             mock_session.client.assert_called_once_with("redshift-data", region_name="us-east-1")
             _, called_kwargs = mock_session.client.call_args
             assert "endpoint_url" not in called_kwargs
+
+    def test_client_user_agent_carries_sdk_token(self):
+        """The redshift-data client is tagged with the SDK's User-Agent token."""
+        connection_params = ConnectionParams(
+            cluster_identifier="test-cluster",
+            database_name="test_db",
+            region="us-east-1",
+        )
+
+        with patch("boto3.Session") as mock_session_class:
+            mock_session = Mock()
+            mock_client = Mock()
+            mock_session_class.return_value = mock_session
+            mock_session.client.return_value = mock_client
+            mock_client.list_databases.return_value = {"Databases": ["test_db"]}
+
+            RedshiftDataAPIClient(connection_params)
+
+            extra = mock_client.meta.config.user_agent_extra
+            assert USER_AGENT in extra.split()
+            assert extra.endswith("sagemaker_unified_studio_python_sdk")
 
     def test_client_created_without_endpoint_url_when_env_var_empty(self):
         """An empty endpoint env var is treated as unset (no endpoint_url kwarg)."""

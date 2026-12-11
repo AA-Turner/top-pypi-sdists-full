@@ -194,15 +194,6 @@ def get_json_logging_formatter(structured_exceptions: bool = False) -> logging.F
                 ],
             )
             self._structured_exceptions = structured_exceptions
-            try:
-                import google.cloud.client
-
-                client = google.cloud.client.ClientWithProject()
-            except:
-                # Likely no credentials available
-                self._gcp_project_name = None
-            else:
-                self._gcp_project_name = client.project
 
         def add_fields(self, log_record: Dict[str, Any], record: logging.LogRecord, message_dict: Dict[str, Any]):
             if self._structured_exceptions and "exc_info" in message_dict:

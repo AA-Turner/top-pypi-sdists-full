@@ -1,14 +1,18 @@
 use std::fmt;
+use std::sync::Arc;
 
 use nohash_hasher::IntMap;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::{PyAnyMethods, PyModule};
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyInt, PyList, PyListMethods, PySet, PyString, PyType};
+use pyo3::types::{
+    PyBool, PyDict, PyDictMethods, PyInt, PyList, PyListMethods, PySet, PyString, PyType,
+};
 use pyo3::{intern, Bound, Py, PyAny, PyResult, Python};
 use rustc_hash::FxHashMap;
 
 use crate::python::fmt_py;
+use crate::validator::validators::StrPattern;
 
 /// Declarative registry of all supported type-info variants.
 ///
@@ -115,10 +119,11 @@ fn extract_f64_number_type(type_info: &Bound<'_, PyAny>) -> PyResult<FloatTypeIn
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct StringTypeInfo {
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub pattern: Option<Arc<StrPattern>>,
 }
 
 impl StringTypeInfo {
@@ -126,6 +131,11 @@ impl StringTypeInfo {
         Ok(Self {
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            pattern: type_info
+                .getattr("pattern")?
+                .extract::<Option<String>>()?
+                .map(|source| StrPattern::new(source).map(Arc::new))
+                .transpose()?,
         })
     }
 }
@@ -227,11 +237,29 @@ impl OptionalTypeInfo {
     }
 }
 
+/// `post_load` hook around `inner`; kept out of the inner type so its identity is unchanged.
+#[derive(Clone, Debug)]
+pub struct PostLoadTypeInfo {
+    pub inner: Py<PyAny>,
+    pub func: Py<PyAny>,
+}
+
+impl PostLoadTypeInfo {
+    fn extract(type_info: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            inner: type_info.getattr("inner")?.unbind(),
+            func: type_info.getattr("func")?.unbind(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DictionaryTypeInfo {
     pub key_type: Py<PyAny>,
     pub value_type: Py<PyAny>,
     pub omit_none: bool,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
 }
 
 impl DictionaryTypeInfo {
@@ -240,6 +268,8 @@ impl DictionaryTypeInfo {
             key_type: type_info.getattr("key_type")?.unbind(),
             value_type: type_info.getattr("value_type")?.unbind(),
             omit_none: type_info.getattr("omit_none")?.extract()?,
+            min_length: type_info.getattr("min_length")?.extract()?,
+            max_length: type_info.getattr("max_length")?.extract()?,
         })
     }
 }
@@ -314,6 +344,48 @@ fn add_str_member(map: &mut StrLoadMap, value: &Bound<'_, PyAny>, member: &Bound
     map.insert(text.into(), member.clone().unbind());
 }
 
+// A dict lookup has `0 == False`, but JSON Schema tells booleans from numbers: bool
+// members are keyed by these identity-only objects, which no member value can equal.
+static BOOL_KEYS: PyOnceLock<[Py<PyAny>; 2]> = PyOnceLock::new();
+
+fn insert_load_member(
+    load_map: &Bound<'_, PyDict>,
+    value: &Bound<'_, PyAny>,
+    member: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    if !value.is_exact_instance_of::<PyBool>() {
+        return load_map.set_item(value, member);
+    }
+    let py = value.py();
+    let keys = BOOL_KEYS.get_or_try_init(py, || -> PyResult<_> {
+        let object = py.get_type::<PyAny>();
+        Ok([object.call0()?.unbind(), object.call0()?.unbind()])
+    })?;
+    load_map.set_item(&keys[bool_index(value)], member)
+}
+
+/// Look a loaded value up in a `load_map` built by `insert_load_member`.
+#[inline(always)]
+pub fn get_load_member<'py>(
+    load_map: &Bound<'py, PyDict>,
+    value: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyAny>> {
+    // A type-pointer check, not `cast_exact`: its error value costs refcount traffic per non-bool load.
+    let found = if value.is_exact_instance_of::<PyBool>() {
+        // Keys still unset: no bool member was ever registered.
+        load_map.get_item(&BOOL_KEYS.get(value.py())?[bool_index(value)])
+    } else {
+        load_map.get_item(value)
+    };
+    found.ok().flatten()
+}
+
+/// Slot of an exact `bool`: `True` and `False` are singletons, so identity decides.
+#[inline(always)]
+fn bool_index(value: &Bound<'_, PyAny>) -> usize {
+    usize::from(value.is(PyBool::new(value.py(), true)))
+}
+
 #[derive(Clone, Debug)]
 pub struct EnumTypeInfo {
     pub items_repr: String,
@@ -335,7 +407,7 @@ impl EnumTypeInfo {
             let value = py_value.getattr(intern!(py_value.py(), "value"))?;
             let py_value_id = py_value.as_ptr() as *const _ as usize;
             dump_map.insert(py_value_id, value.clone().unbind());
-            load_map.set_item(&value, &py_value)?;
+            insert_load_member(&load_map, &value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 
@@ -378,7 +450,7 @@ impl LiteralTypeInfo {
             };
 
             dump_map.set_item(&py_value, value.clone().unbind())?;
-            load_map.set_item(&value, &py_value)?;
+            insert_load_member(&load_map, &value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 
@@ -452,6 +524,7 @@ pub enum Type {
     Literal(LiteralTypeInfo, BaseTypeInfo),
     Any(BaseTypeInfo),
     RecursionHolder(RecursionHolderInfo, BaseTypeInfo),
+    PostLoad(PostLoadTypeInfo, BaseTypeInfo),
     Custom(BaseTypeInfo),
 }
 
@@ -476,6 +549,7 @@ type_registry! {
     Enum                : "EnumType"               => Info(EnumTypeInfo, EnumTypeInfo::extract),
     Literal             : "LiteralType"            => Info(LiteralTypeInfo, LiteralTypeInfo::extract),
     RecursionHolder     : "RecursionHolder"        => Info(RecursionHolderInfo, RecursionHolderInfo::extract),
+    PostLoad            : "PostLoadType"           => Info(PostLoadTypeInfo, PostLoadTypeInfo::extract),
     Optional            : "OptionalType"           => CachedInfo(OptionalTypeInfo, OptionalTypeInfo::extract),
     Array               : "ArrayType"              => CachedInfo(ArrayTypeInfo, ArrayTypeInfo::extract),
     Dictionary          : "DictionaryType"         => CachedInfo(DictionaryTypeInfo, DictionaryTypeInfo::extract),

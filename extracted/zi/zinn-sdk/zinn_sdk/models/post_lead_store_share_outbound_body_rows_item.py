@@ -27,11 +27,15 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             e.g. `zh_jobs_a` or `zh_market_A_en`.
         first_name (str | Unset):
         company (str | Unset):
-        country (str | Unset): ISO 3166-1 alpha-2. Required on every `zh_launch_*` row (400 `COUNTRY_REQUIRED`
-            otherwise).
+        country (str | Unset): ISO 3166-1 alpha-2. Optional: a blank country is judged per row by the address ccTLD (a
+            `zh_launch_*` row outside the allowed list is refused `country_not_allowed`); a bad row never refuses the rest
+            of the call.
         language (str | Unset): Optional ISO 639-1 language (a BCP 47 tag is cut to its primary subtag; nb/nn -> no).
             The mail is sent in it when the pool has approved copy in that language, else in the country's main approved
-            language, else English.
+            language, else English; a `zh_launch` lead whose language has no copy and would get English stays queued
+            (`held_no_language_copy`).
+        copy_variant (str | Unset): Optional, `zh_launch` rows: "1".."4" picks the mail's wording. Missing, unknown or
+            untranslated falls back to "1" in the lead's language.
         job_title (str | Unset):
         job_url (str | Unset): https only.
         job_ref (str | Unset):
@@ -50,6 +54,7 @@ class PostLeadStoreShareOutboundBodyRowsItem:
     company: str | Unset = UNSET
     country: str | Unset = UNSET
     language: str | Unset = UNSET
+    copy_variant: str | Unset = UNSET
     job_title: str | Unset = UNSET
     job_url: str | Unset = UNSET
     job_ref: str | Unset = UNSET
@@ -71,6 +76,8 @@ class PostLeadStoreShareOutboundBodyRowsItem:
         country = self.country
 
         language = self.language
+
+        copy_variant = self.copy_variant
 
         job_title = self.job_title
 
@@ -104,6 +111,8 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             field_dict["country"] = country
         if language is not UNSET:
             field_dict["language"] = language
+        if copy_variant is not UNSET:
+            field_dict["copy_variant"] = copy_variant
         if job_title is not UNSET:
             field_dict["job_title"] = job_title
         if job_url is not UNSET:
@@ -138,6 +147,8 @@ class PostLeadStoreShareOutboundBodyRowsItem:
 
         language = d.pop("language", UNSET)
 
+        copy_variant = d.pop("copy_variant", UNSET)
+
         job_title = d.pop("job_title", UNSET)
 
         job_url = d.pop("job_url", UNSET)
@@ -163,6 +174,7 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             company=company,
             country=country,
             language=language,
+            copy_variant=copy_variant,
             job_title=job_title,
             job_url=job_url,
             job_ref=job_ref,

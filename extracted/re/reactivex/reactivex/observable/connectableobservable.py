@@ -1,5 +1,7 @@
 from typing import TypeVar
 
+from typing_extensions import override
+
 from reactivex import abc
 from reactivex.disposable import CompositeDisposable, Disposable
 
@@ -12,7 +14,9 @@ class ConnectableObservable(Observable[_T]):
     """Represents an observable that can be connected and
     disconnected."""
 
-    def __init__(self, source: abc.ObservableBase[_T], subject: abc.SubjectBase[_T]):
+    def __init__(
+        self, source: abc.ObservableBase[_T], subject: abc.SubjectBase[_T]
+    ) -> None:
         self.subject = subject
         self.has_subscription = False
         self.subscription: abc.DisposableBase | None = None
@@ -20,6 +24,7 @@ class ConnectableObservable(Observable[_T]):
 
         super().__init__()
 
+    @override
     def _subscribe_core(
         self,
         observer: abc.ObserverBase[_T],

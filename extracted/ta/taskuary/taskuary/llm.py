@@ -458,6 +458,44 @@ def _general(store, task_id) -> bool:
     except (TypeError, ValueError): return False
 
 
+# THE CLIS WHOSE INSTRUCTIONS RIDE THEIR OWN SYSTEM CHANNEL on every call (make_cli_llm.shaped) - every other CLI hears them typed once per
+# conversation, above its first turn
+SYSTEM_CHANNEL = ('claude', 'codex')
+def toml_str(text) -> str:
+    "`text` as a TOML basic string: JSON's escapes, every character as itself (a \\u escape of half an emoji is no TOML)."
+    return json.dumps(str(text), ensure_ascii=False).replace('\x7f', '\\u007f')
+
+
+def codex_layer(prof: dict, args: list, system: str) -> list | None:
+    """Codex's argv with `system` as its developer instructions, from a FILE: a profile `$CODEX_HOME/<name>.config.toml` that `-p <name>`
+    layers on his config (codex 0.177 `exec --help`). On argv as `-c developer_instructions=` the ~30-40K-character system broke Windows'
+    32,767-character command line, and CODEX_CONFIG's one env value on the ACP road (agents.codex_instructions reads the file there, and
+    session/new carries it). A profile his argv already names is kept inside it; files no launch used for a week go."""
+    from .climodels import tomllib     # ...3.10 has none: tomli, as every other reader takes it
+    from .agents import codex_home, codex_profile
+    from .agenttools import insert
+    from .harness import _toml
+    home, theirs = codex_home(prof), codex_profile(args)
+    cfg = {}
+    if theirs:
+        try: cfg = tomllib.loads((home / f'{theirs}.config.toml').read_text(encoding='utf-8'))
+        except (OSError, ValueError): cfg = {}
+        args = [a for i, a in enumerate(args) if not (a in ('-p', '--profile') or (i and args[i - 1] in ('-p', '--profile')))]
+    if cfg.get('developer_instructions'): system = f"{cfg['developer_instructions']}\n\n{system}"
+    text = ''.join(f'{json.dumps(k)} = {toml_str(v) if isinstance(v, str) else _toml(v)}\n' for k, v in {**cfg, 'developer_instructions': str(system)}.items())
+    name = f"taskuary-{hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]}"
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        f = home / f'{name}.config.toml'
+        if f.exists(): f.touch()
+        else: f.write_text(text, encoding='utf-8')
+        for old in home.glob('taskuary-*.config.toml'):
+            if time.time() - old.stat().st_mtime > 7 * 86400: old.unlink(missing_ok=True)
+    except OSError as e:
+        __import__('loguru').logger.warning(f'codex: its instructions file was not written ({e}) - they are typed above the turn instead'); return None
+    return insert(args, ['-p', name])
+
+
 def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, trace=None, cancel=None,
                  resume=None, cli_tools: bool = False, extra_env: dict = None, read_only: bool = None,
                  research: bool = False, gear: str = 'light', keep: str = None, extra_args: list = None, task_id=None,
@@ -472,7 +510,7 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
     from . import agents as hub_agents
     row = hub_agents.agent_row(store, agent_name, model)         # ...a card's harness lists the model picked for this run (harness.row)
     if not row: return None
-    prof = {k: v for k, v in json.loads(row.get('Config') or '{}').items() if k not in ('cwd', 'cwd_map')}
+    prof = {k: v for k, v in json.loads(row.get('Config') or '{}').items() if k not in ('cwd', 'cwd_map', 'acp_ok', 'held_only')}
     # A ROLE'S ROW THAT NAMES NO CLI (synced before any brain was chosen) runs on the brain chosen for it, else on a ready one - it
     # used to run `claude` by default, on a machine where the person had only set up Codex (2026-10-21). No brain: no CLI brain.
     if not prof.get('cmd'): prof = {**prof, **hub_agents.brain_command(store)}
@@ -543,8 +581,10 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
             prof['args'] = clis.auto_args(c, args) + ['--add-dir', sd, '--settings', origin.session_settings(store, task_id)]
             from . import agenttools                    # ...and the owner's harmless tools, Remind me's among them (agenttools.STRANGER_TOOLS)
             prof['args'] = agenttools.insert(['', *prof['args']], agenttools.stranger_args(hub_agents.cli_of(prof, agent_name), task_id, prof['args']))[1:]
-            prof['acp_ok'] = False      # the reviewer rides argv; ACP's own permission answer allows everything
-        elif stranger_mode == 'look':                                  # its floor is argv's too, and its card tool rides it (agenttools.card_argv)
+            # ...over ACP where its adapter's session carries that reviewer (clis.ADAPTERS `reviewer`; the floor there: gate._floor) - these same
+            # flags are what the adapter is handed
+            prof['acp_ok'] = bool(clis.acp_adapter(c).get('reviewer'))
+        elif stranger_mode == 'look':                                  # its floor is argv's alone (the CLI's own sandbox, or no tools), and its card tool rides it (agenttools.card_argv)
             from . import agenttools                                   # ...an agent's chat only: a headless research run gets no tools at all
             floor = clis.readonly_args(c, args)
             prof['args'], prof['acp_ok'] = (agenttools.card_argv(hub_agents.cli_of(prof, agent_name), task_id, floor) if chat else floor), False
@@ -555,16 +595,17 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
             extra_env = terminal.stranger_env({**terminal.session_env(agent_name, task_id), **(extra_env or {})}, task_id)
             # a conversation is kept in the folder it ran in: one from before the move cannot be picked up from here
             if resume and resume != store.get_setting(f'stranger_sid:{task_id}'): resume = None
-    if not no_hands: prof.setdefault('acp_ok', True)
-    else: prof['acp_ok'] = False         # a run with every tool off has nothing to permit, whatever a saved profile says
+    # EVERY RUN WITH HANDS GOES OVER ACP, whatever a saved profile says (a stranger's auto only where its adapter carries the reviewer, above);
+    # a run with every tool off has nothing to permit
+    prof['acp_ok'] = not no_hands and prof.get('acp_ok', True)
     # AN AGENT'S CHAT ON A CLI WHOSE READS NO COMMAND LINE CAN KEEP (clis.confines - codex: even its read-only sandbox reads the whole disk,
     # and its only way to act alone is the bypass) works on the held road, its look and its hands alike (the owner, 2026-11-16: Codex quick
     # work listed his Documents folder without asking): over ACP every read outside the task asks and every gated act holds (gate), and
-    # where that road cannot start nothing runs on the command line instead (agents.run_cli, `held_only`)
+    # where that road cannot start nothing runs (agents.run_cli)
     # ...AND ONE WHOSE TOOLS OF OURS COME ONLY OVER ACP (agenttools.acp_servers): its command line would run it told of tools it does not have
     from . import clis as clis_mod, agenttools
     held = not clis_mod.confines(prof['cmd']) and clis_mod.acp_adapter(prof['cmd']) or agenttools.acp_only(hub_agents.cli_of(prof, agent_name))
-    if task_id and keep and stranger_mode not in ('auto', 'look') and held: prof['acp_ok'] = prof['held_only'] = True
+    if task_id and keep and stranger_mode not in ('auto', 'look') and held: prof['acp_ok'] = True
     if extra_args:
         from .clis import preset_args
         prof['args'] = list(prof.get('args') or preset_args(prof['cmd']) or ['-p']) + list(extra_args)
@@ -590,10 +631,6 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
         from . import agenttools
         args = prof['args']
         prof['args'] = agenttools.insert(['', *args], agenttools.session_args(store, cli, task_id, args))[1:]
-        # ...and A GENERAL TASK'S AGENT ON A CARD'S CODEX IS NOT CODEX'S CODING PERSONA (harness.general_args)
-        if cli == 'codex' and prof.get('card') and _general(store, task_id):
-            from . import harness
-            prof['args'] = agenttools.insert(['', *prof['args']], harness.general_args())[1:]
     # WHICH GEAR this job rides. Session work - coding and general alike - takes the MAIN model;
     # the light gear is for the one-message jobs (triage, drafts, summaries, the digest). A
     # general worker session used to fall through to light whenever no main model was set, so
@@ -645,7 +682,7 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
         # ...A CLI WITH NO SYSTEM CHANNEL HEARS ITS INSTRUCTIONS ONCE PER CONVERSATION (the cache audit, 2026-11-14): codex and gemini had the
         # whole ~30K-character system typed above every resumed turn, ~7.5K tokens more history each turn. A changed system is said again
         sid0, said = (llm.session_id if keep else resume), hashlib.sha1(str(system).encode('utf-8')).hexdigest()
-        if system and cli != 'claude' and sid0 and said_to(sid0) == said: prompt = user
+        if system and cli not in SYSTEM_CHANNEL and sid0 and said_to(sid0) == said: prompt = user
         if run_prof.get('model'): aiusage.note(str(run_prof['model']).split('@')[0])
         # A KEPT conversation goes on with the session its last call was on, not the id this brain was built with: a new
         # chat's second round (a look-up, the gate's retry) went out with no id, which clipool reads as New chat - so it
@@ -657,7 +694,7 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
                                       resume=llm.session_id if keep else resume, **({'images': images} if images else {}), **kwargs)
         # what the caller needs to CONTINUE this conversation instead of starting another one
         llm.session_id = sid or resume
-        if system and cli != 'claude' and llm.session_id: say_to(llm.session_id, said)
+        if system and cli not in SYSTEM_CHANNEL and llm.session_id: say_to(llm.session_id, said)
         if stranger_mode in ('auto', 'look') and sid: store.set_setting(f'stranger_sid:{task_id}', sid, 'router')   # born in the stranger's folder
         return out
     def shaped(system, user):
@@ -685,6 +722,15 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
             from .clis import preset_args
             base = list(prof.get('args') or preset_args(prof['cmd']) or ['-p'])
             run_prof, prompt = {**prof, 'args': base + [flag, str(path)]}, user
+        elif system and cli == 'codex':
+            # ...AND CODEX'S AS ITS DEVELOPER INSTRUCTIONS, on every launch - a resume's and the ACP road's alike (agents.codex_instructions):
+            # typed above a first turn, who the owner is (SOUL.md, JOB.md) went when Codex compacted a long conversation and its agent
+            # wrote as someone he is not (a replay, 2026-12-11). Codex keeps these through a resume and says them again after it compacts
+            from .clis import preset_args
+            from .agenttools import insert
+            if getattr(system, 'blocks', None) and system.rest.strip(): system, user = ''.join(system.blocks), f'{system.rest.strip()}\n\n{user}'
+            base = list(prof.get('args') or preset_args(prof['cmd']) or ['exec'])
+            if (layered := codex_layer(prof, base, system)) is not None: run_prof, prompt = {**prof, 'args': layered}, user
         return run_prof, prompt
     def warm(system, swap: bool = False) -> bool:
         """A kept conversation's process started before its first call, on these instructions (agents.warm_cli). False when
@@ -787,9 +833,8 @@ class _Scrubbed:
     """
     def __init__(self, brain): object.__setattr__(self, '_brain', brain)
     def __call__(self, system, user, *a, **kw): return self._brain(_scrubbed(system), redact.scrub(user), *a, **kw)
-    # ...AND ITS OTHER WAYS OUT, the same: an API agent's every step (apiagent.turn's `chat` - its tool answers, a page it read, his mail),
-    # its own web search, and a CLI's instructions warmed before the first call - each went past __call__ through __getattr__ as it was.
-    # Only where the brain has one: what it can do is read off it by name (apiagent.can, concierge's warm)
+    # ...AND ITS OTHER WAYS OUT, the same: its own web search, and a CLI's instructions warmed before the first call - each went past __call__ through __getattr__ as it was.
+    # Only where the brain has one: what it can do is read off it by name (concierge's warm)
     def __getattr__(self, k):
         f = getattr(object.__getattribute__(self, '_brain'), k)
         if k not in _OUT or not callable(f): return f
@@ -802,19 +847,7 @@ def _scrub(brain): return _Scrubbed(brain) if brain else brain
 def _scrubbed(system): return system.map(redact.scrub) if isinstance(system, Stable) else redact.scrub(system)
 
 
-def _said(m: dict) -> dict:
-    """One chat message as it may leave, EVERY PART OF IT (the owner, 2026-11-26): its words, a tool's answer - a file the agent opened by
-    itself, a page, a command's output - each part of a list (redact.scrub_parts), and the arguments of the calls it made, which ride back
-    on every later step. The conversation Taskuary keeps is not changed: only the copy that is sent."""
-    c = m.get('content')
-    if isinstance(c, (str, list)): m = {**m, 'content': _scrubbed(c) if isinstance(c, str) else redact.scrub_parts(c)}   # ...a Stable system keeps its cache blocks
-    if m.get('tool_calls'):
-        m = {**m, 'tool_calls': [{**k, 'function': {**f, 'arguments': redact.scrub_json(f['arguments'])}}
-                                 if isinstance(f := k.get('function'), dict) and isinstance(f.get('arguments'), str) else k for k in m['tool_calls']]}
-    return m
-
-
-_OUT = {'chat': lambda msgs: [_said(m) for m in msgs], 'search': redact.scrub, 'warm': _scrubbed}
+_OUT = {'search': redact.scrub, 'warm': _scrubbed}
 
 
 class _Cooling:
@@ -839,10 +872,7 @@ class _Cooling:
     def __bool__(self): return bool(object.__getattribute__(self, '_brain'))
     def __getattr__(self, k):
         v = getattr(object.__getattribute__(self, '_brain'), k)
-        # ...and EVERY STEP OF AN AGENT'S LOOP the same (apiagent.turn's brain.chat): a spent card, a quota, a fallback are each step's too
-        if k != 'chat' or not callable(v): return v
-        def chat(*a, **kw): return self._asked(v, a, kw)
-        return chat
+        return v
     def __setattr__(self, k, v): setattr(object.__getattribute__(self, '_brain'), k, v)
 
 
@@ -991,8 +1021,6 @@ def _build_llm(store, pick=None, model=None, trace=None, cancel=None, resume=Non
     failover.is_failover, failover.route = True, None     # build_llm hands it its route row, for a backup to be written on
     failover.takes_want = True          # it forwards one to each brain that can carry it, and drops it for the rest
     failover.takes_web = any(getattr(b, 'takes_web', False) for _, b in brains)
-    # a tool loop runs on the primary alone: a backup's own tools and conversation are not this one's (apiagent.py)
-    failover.chat = getattr(brains[0][1], 'chat', None) if brains[0][0] == primary else None
     return failover
 
 
@@ -1214,16 +1242,10 @@ def _chatgpt_llm(cfg: dict, refresh_token: str):
             picked['model'] = cfg.get('model') or (listed[0] if listed else '')
             if not picked['model']: raise RuntimeError('the ChatGPT plan lists no models this account can use')
         return picked['model']
-    # A TOOL LOOP ON THE PLAN (apiagent.py) through its Responses API, the conversation carried in the OpenAI chat shape like every card
-    def chat(messages, tools, max_tokens=MAX_TOKENS, tool_choice=None, **_):
-        tok = ca.access_token(cfg, refresh_token)
-        system, items, fns = to_responses(messages, tools)
-        try: return from_responses(ca.respond(tok, model_of(tok), system, items, fns, **({'tool_choice': tool_choice} if tool_choice else {})))
-        except ca.Unsupported as e: raise RuntimeError(f'chatgpt error 400: {e}') from e
     def search(question, max_tokens=2000):
         tok = ca.access_token(cfg, refresh_token)
         return ca.complete(tok, model_of(tok), SEARCH_ASK, question, max_tokens, web=True)
-    llm.chat, llm.search = chat, search
+    llm.search = search
     llm.takes_want = llm.takes_web = True
     return llm
 
@@ -1290,6 +1312,8 @@ def audio_models(t, cfg: dict, key: str) -> list: return info_models(t, cfg, key
 
 
 MODELS_TTL, _models_cache = 600, {}      # a provider's list, per connector, for ten minutes - a cache, not a setting
+NOT_READ = 'its list has not been read yet'
+class NotAsked(RuntimeError): "The provider could not be asked without an act of its own (a sign-in renewed): what is kept stays as last read."
 
 
 # WHAT THE CARD'S OWN ACCESS CODE HAS SPENT, ON ITS CARD (the owner, 2026-11-29: "yes show spend on the card" - a walk's code ran into its cap
@@ -1355,7 +1379,8 @@ def refresh_spend(store, cid: int) -> None:
 def refresh_models(store, cid: int) -> dict | None:
     """Ask card `cid`'s provider what its key can call (and draw with), and keep it for connector_models - THE ONLY ROAD TO THE NETWORK for a
     model list: the kept lists' clock (keptlists), and Connect and Test, which talk to the provider anyway. A failed ask is kept too, as
-    {'models': [], 'error': ...}, so every picker falls back to its typed box. None for no such AI connector."""
+    {'models': [], 'error': ...}, so every picker falls back to its typed box. A provider that could not be asked (NotAsked: a ChatGPT
+    sign-in no call has renewed) leaves what is kept as it was. None for no such AI connector."""
     c = store.get_connector(int(cid), with_secret=True)
     if not c or c['Type'] not in AI_TYPES: return None
     try: conf = json.loads(c.get('ConfigJson') or '{}')
@@ -1364,6 +1389,7 @@ def refresh_models(store, cid: int) -> dict | None:
         out = {'models': list_models(c['Type'], conf, c.get('Secret') or '')}
         # ...and what it can DRAW with, beside what it can chat with: images.pick draws through an AI card whose list has an image model
         if ims := image_models(c['Type'], conf, c.get('Secret') or ''): out['images'] = ims
+    except NotAsked: return connector_models(store, cid)
     except Exception as e: out = {'models': [], 'error': str(e)[:200]}
     _models_cache[int(cid)] = (time.time(), out)
     return out
@@ -1377,7 +1403,7 @@ def connector_models(store, cid: int) -> dict | None:
     from .readonce import connector
     c = connector(store, int(cid))
     if not c or c['Type'] not in AI_TYPES: return None
-    if not (hit := _models_cache.get(int(cid))): return {'models': [], 'error': 'its list has not been read yet'}
+    if not (hit := _models_cache.get(int(cid))): return {'models': [], 'error': NOT_READ}
     try: conf = json.loads(c.get('ConfigJson') or '{}')
     except ValueError: conf = {}
     # ...THE CARD'S OWN MODELS LEAD (walk 32: the chooser showed the gateway's claude and deepseek first, and the card's own strong model under
@@ -1399,7 +1425,9 @@ def _list_models(t, cfg: dict, key: str) -> list:
     deployments list is closed to this key. RAISES on a provider that answers with an error: an empty list would read as "none exist"."""
     if t == 'chatgpt':
         from . import chatgptauth as ca
-        return [s for s, _ in ca.models(ca.access_token(cfg, key))] if key else []
+        if not key: return []
+        if not (tok := ca.live_token(key)): raise NotAsked(NOT_READ)      # a list is a read: it never renews his sign-in to be told
+        return [s for s, _ in ca.models(tok)]
     if t == 'anthropic': url, h, k = 'https://api.anthropic.com/v1/models?limit=100', {'x-api-key': key, 'anthropic-version': '2023-06-01'}, 'data'
     elif t == 'azure_openai':
         ep, ids = (cfg.get('endpoint') or '').rstrip('/'), []
@@ -1495,15 +1523,6 @@ _CLAUDE = re.compile(r'claude|anthropic', re.I)          # a model id's own fami
 def cache_mode(cfg: dict, model: str, answered: str = '') -> str:
     "'explicit' where the model the call reaches caches only what is marked (Claude), else 'implicit'; a card's `cache` setting overrides."
     return cfg.get('cache') or ('explicit' if _CLAUDE.search(str(answered or model or '')) else 'implicit')
-
-
-def mark_last(msgs: list) -> list:
-    "The conversation with its last message marked, so the next step reads all before it from the cache: a user line in its content, else the message."
-    if not msgs: return msgs
-    m, c = msgs[-1], msgs[-1].get('content')
-    if m.get('role') != 'user': return [*msgs[:-1], {**m, 'cache_control': EPHEMERAL}]
-    parts = [{'type': 'text', 'text': c}] if isinstance(c, str) else list(c or [])
-    return [*msgs[:-1], {**m, 'content': parts[:-1] + [{**parts[-1], 'cache_control': EPHEMERAL}]}] if parts else msgs
 
 
 def unmark(msgs: list) -> bool:
@@ -1661,23 +1680,12 @@ def make_llm(t, cfg: dict, key: str):
                 call = next((b for b in r.content if b.type == 'tool_use'), None)
                 if call is not None: return json.dumps(call.input)
             return next((b.text for b in r.content if b.type == 'text'), '')
-        # ONE STEP OF A TOOL LOOP (apiagent.py) on the Messages API: the conversation and tools arrive in the OpenAI shape every other
-        # card speaks and go back in it, so the loop, its gate and its tools are the one road (to_anthropic / from_anthropic)
-        def chat(messages, tools, max_tokens=MAX_TOKENS, tool_choice=None, **_):
-            system, msgs, fns = to_anthropic(messages, tools)
-            if fns: fns[-1] = {**fns[-1], 'cache_control': EPHEMERAL}
-            if msgs and msgs[-1]['content']: msgs[-1]['content'][-1] = {**msgs[-1]['content'][-1], 'cache_control': EPHEMERAL}
-            kw = {'tools': fns, **({'tool_choice': {'type': tool_choice}} if tool_choice in ('none', 'auto', 'any') else {})} if fns else {}
-            try: r = ask(model=model, max_tokens=max_tokens, messages=msgs, **({'system': cached(system, marks=2)} if system else {}), **kw)
-            except anthropic.BadRequestError as e: raise RuntimeError(f'anthropic error 400: {str(e)[:300]}') from e
-            if r.stop_reason == 'refusal': raise RuntimeError('model refused the request')
-            return from_anthropic(r.content)
         # ...and its OWN web search: Anthropic's server tools, on a call of its own as on every card (the CLI's WebSearch)
         def search(question, max_tokens=2000):
             got = _anthropic_web(ask, model, SEARCH_ASK, [{'type': 'text', 'text': question}], max_tokens)
             if not (got or '').strip(): raise RuntimeError('anthropic: web search is not available on this model')
             return got
-        llm.chat, llm.search = chat, search
+        llm.search = search
         llm.takes_want = llm.takes_web = True
         return llm
     urls, headers, model = endpoint(t, cfg, key)
@@ -1791,34 +1799,6 @@ def make_llm(t, cfg: dict, key: str):
                     raise OutOfRoom(ROOM_LINE.format(name=card_name(t), model=words(model) or 'model', room=ROOM)) from None
                 raise NoAnswer(f"The AI stopped before it answered: {card_name(t)}'s {words(model) or 'model'} sent back nothing (it stopped on '{e}') - "
                                "pick another model on its card") from None
-    # ONE STEP OF A TOOL LOOP (apiagent.py): the model's message - its words and/or tool_calls - for a whole conversation and the tools
-    # it may call, in the OpenAI schema every endpoint here speaks. Without it an API brain was one system + one user message and nothing
-    # it could DO: a HIPAA-only install, with no CLI, answered "logging in cannot be done from here" (the owner, 2026-11-09). LiteLLM
-    # carries `tools` on to the Gemini and Claude models behind a gateway (verified live on the HIPAA AI card, 2026-11-09).
-    def chat(messages, tools, max_tokens=MAX_TOKENS, **extra):
-        last = None
-        # ...where the model caches only what is marked, the conversation too: each step reads every step before it from the cache
-        if messages and messages[0].get('role') == 'system': messages = [{**messages[0], 'content': marked(messages[0].get('content') or '', 2)}, *messages[1:]]
-        if marking() and claude() and len(messages) > 1: messages = mark_last(messages)
-        for url in urls:
-            for tok_param in ('max_completion_tokens', 'max_tokens'):
-                body = {'messages': messages, 'tools': tools, tok_param: max_tokens, **extra, **({'model': model} if model else {}),
-                        **({'reasoning_effort': effort} if effort and ek not in _NO_EFFORT else {})}
-                r = post_retrying(url, headers, body, (CONNECT_TIMEOUT, READ_TIMEOUT))
-                if unmarked(r, messages): body['messages'] = messages; r = post_retrying(url, headers, body, (CONNECT_TIMEOUT, READ_TIMEOUT))
-                if budget_spent(r): raise BudgetSpent(BUDGET_LINE.format(name='HIPAA AI' if t == 'hipaa_ai' else t))
-                if r.status_code in (400, 422) and body.pop('reasoning_effort', None) and _EFFORT_REFUSED.search(r.text or ''):
-                    r = post_retrying(url, headers, body, (CONNECT_TIMEOUT, READ_TIMEOUT))
-                if r.status_code == 200:
-                    aiusage.openai(r.json(), getattr(r, 'headers', None)); heard(r)
-                    return (r.json().get('choices') or [{}])[0].get('message') or {}
-                last = r
-                if r.status_code == 404: break
-                if r.status_code == 400 and 'max_completion_tokens' in (r.text or ''): continue
-                raise refused(t, r, url, model)
-        raise refused(t, last, urls[-1], model)
-    llm.chat = chat
-
     # THE MODEL'S OWN WEB SEARCH, through the gateway (the owner, 2026-11-09: "why can't the model itself do web search?"): LiteLLM's
     # web_search_options is Google Search grounding for a Gemini model and Anthropic's web search for a Claude one. Asked on a call of its
     # own - beside function tools it is ignored (Gemini called the other tool, Claude said it could not search; verified live 2026-11-09)
@@ -1845,7 +1825,7 @@ def make_llm(t, cfg: dict, key: str):
         if not said: _NO_SEARCH.add(ek); raise RuntimeError('the search came back empty')
         return said + ('\n\nSOURCES\n' + '\n'.join(c for c in cites if c) if any(cites) else '')
     # ...only where the card HAS a search of its own: a model asked with an option it ignores answers from memory as if it had looked
-    # (groq, mistral, a local model); without one apiagent's web_search goes to a connected search card and says when there is none
+    # (groq, mistral, a local model); without one web_search goes to a connected search card and says when there is none
     if t in NATIVE_SEARCH: llm.search = search
     llm.takes_want = True
     llm.takes_web = t in ('openai', 'azure_openai')
@@ -1888,78 +1868,6 @@ def _args(a) -> dict:
     if isinstance(a, dict): return a
     try: return json.loads(a or '{}') or {}
     except ValueError: return {}
-
-
-def _anthropic_parts(c) -> list:
-    "A chat message's content as Messages API blocks: its text, and a data-url picture as an image block."
-    if not isinstance(c, list): return [{'type': 'text', 'text': str(c)}] if str(c or '').strip() else []
-    out = []
-    for p in c:
-        if not isinstance(p, dict): continue
-        u = str((p.get('image_url') or {}).get('url') or '') if p.get('type') == 'image_url' else ''
-        if u.startswith('data:') and ';base64,' in u:
-            ct, b64 = u[5:].split(';base64,', 1)
-            out.append({'type': 'image', 'source': {'type': 'base64', 'media_type': ct, 'data': b64}})
-        elif str(p.get('text') or '').strip(): out.append({'type': 'text', 'text': p['text']})
-    return out
-
-
-def to_anthropic(messages: list, tools: list) -> tuple:
-    """An OpenAI-shaped conversation and its function tools as the Messages API takes them: (system, messages, tools). A tool's answer is a
-    tool_result block in the next user turn; turns of one role in a row are one turn (the API alternates)."""
-    sys, out = [], []
-    def add(role, blocks):
-        if out and out[-1]['role'] == role: out[-1]['content'] += blocks
-        else: out.append({'role': role, 'content': blocks})
-    for m in messages:
-        r, c = m.get('role'), m.get('content')
-        if r == 'system': sys.append(str(c or '')); continue
-        if r == 'tool': add('user', [{'type': 'tool_result', 'tool_use_id': m.get('tool_call_id') or '', 'content': str(c or '')}]); continue
-        blocks = _anthropic_parts(c) + [{'type': 'tool_use', 'id': x.get('id') or '', 'name': (x.get('function') or {}).get('name') or '',
-                                         'input': _args((x.get('function') or {}).get('arguments'))} for x in m.get('tool_calls') or []]
-        if blocks: add('assistant' if r == 'assistant' else 'user', blocks)
-    fns = [{'name': f['name'], 'description': f.get('description') or '', 'input_schema': f.get('parameters') or {'type': 'object', 'properties': {}}}
-           for x in tools or [] for f in [x.get('function') or x]]
-    return '\n\n'.join(x for x in sys if x.strip()), out, fns
-
-
-def from_anthropic(blocks) -> dict:
-    "The Messages API's answer as the chat message apiagent reads: its words, and each tool_use as a tool_call."
-    g = lambda b, k: b.get(k) if isinstance(b, dict) else getattr(b, k, None)
-    calls = [{'id': g(b, 'id'), 'type': 'function', 'function': {'name': g(b, 'name'), 'arguments': json.dumps(g(b, 'input') or {})}}
-             for b in blocks or [] if g(b, 'type') == 'tool_use']
-    said = '\n\n'.join(g(b, 'text') or '' for b in blocks or [] if g(b, 'type') == 'text').strip()
-    return {'role': 'assistant', 'content': said, **({'tool_calls': calls} if calls else {})}
-
-
-def to_responses(messages: list, tools: list) -> tuple:
-    "The same conversation as Responses API input items: (instructions, items, tools)."
-    sys, items = [], []
-    for m in messages:
-        r, c = m.get('role'), m.get('content')
-        if r == 'system': sys.append(str(c or '')); continue
-        if r == 'tool': items.append({'type': 'function_call_output', 'call_id': m.get('tool_call_id') or '', 'output': str(c or '')}); continue
-        if r == 'assistant':
-            if (said := said_text({'content': c})).strip(): items.append({'role': 'assistant', 'content': said})
-            items += [{'type': 'function_call', 'call_id': x.get('id') or '', 'name': (x.get('function') or {}).get('name') or '',
-                       'arguments': (x.get('function') or {}).get('arguments') or '{}'} for x in m.get('tool_calls') or []]
-            continue
-        parts = c if isinstance(c, list) else [{'type': 'text', 'text': str(c or '')}]
-        items.append({'role': 'user', 'content': [{'type': 'input_image', 'image_url': p['image_url']['url']} if p.get('type') == 'image_url'
-                                                  else {'type': 'input_text', 'text': str(p.get('text') or '')} for p in parts if isinstance(p, dict)]})
-    fns = [{'type': 'function', 'name': f['name'], 'description': f.get('description') or '',
-            'parameters': f.get('parameters') or {'type': 'object', 'properties': {}}}
-           for x in tools or [] for f in [x.get('function') or x]]
-    return '\n\n'.join(x for x in sys if x.strip()), items, fns
-
-
-def from_responses(items: list) -> dict:
-    "Responses output items as the chat message apiagent reads."
-    calls = [{'id': o.get('call_id') or o.get('id'), 'type': 'function', 'function': {'name': o.get('name'), 'arguments': o.get('arguments') or '{}'}}
-             for o in items or [] if o.get('type') == 'function_call']
-    said = '\n\n'.join(c.get('text') or '' for o in items or [] if o.get('type') == 'message'
-                        for c in o.get('content') or [] if c.get('type') == 'output_text').strip()
-    return {'role': 'assistant', 'content': said, **({'tool_calls': calls} if calls else {})}
 
 
 def _google_url(t, cfg, model) -> str:

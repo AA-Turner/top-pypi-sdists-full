@@ -422,6 +422,7 @@ if np:
                 np.float16: "REAL",
                 np.float32: "REAL",
                 np.float64: "REAL",
+                np.bool_: "INTEGER",
             }
         )
     except AttributeError:
@@ -1168,6 +1169,8 @@ class Database:
     @property
     def supports_on_conflict(self) -> bool:
         # SQLite's upsert is implemented as INSERT INTO ... ON CONFLICT DO ...
+        # SQLite 3.24 to 3.34 require an explicit conflict target, so the
+        # probe includes one: https://github.com/simonw/sqlite-utils/issues/976
         if not hasattr(self, "_supports_on_conflict"):
             table_name = f"t{secrets.token_hex(16)}"
             try:
@@ -1180,7 +1183,7 @@ class Database:
                     )
                     self.conn.execute(
                         f"insert into {table_name} (id, name) values (1, 'two') "
-                        "on conflict do update set name = 'two'"
+                        "on conflict(id) do update set name = 'two'"
                     )
                     self._supports_on_conflict = True
             except sqlite3.OperationalError:
@@ -4441,18 +4444,21 @@ class Table(Queryable):
         values = []
 
         if list_mode:
-            # In list mode, records are already lists of values
-            num_columns = len(all_columns)
+            # In list mode, records are already lists of values. A hash_id
+            # column is first in all_columns but is not part of the records.
+            record_columns = all_columns[1:] if hash_id else all_columns
+            num_columns = len(record_columns)
             has_extracts = bool(extracts)
             for record in chunk:
                 # Pad short records with None, truncate long ones
-                record_len = len(record)
-                if record_len < num_columns:
-                    record_values = [jsonify_if_needed(v) for v in record] + [None] * (
-                        num_columns - record_len
+                record = list(record[:num_columns])
+                record += [None] * (num_columns - len(record))
+                if hash_id:
+                    record.insert(
+                        0,
+                        hash_record(dict(zip(record_columns, record)), hash_id_columns),
                     )
-                else:
-                    record_values = [jsonify_if_needed(v) for v in record[:num_columns]]
+                record_values = [jsonify_if_needed(v) for v in record]
                 # Only process extracts if there are any
                 if has_extracts:
                     for i, key in enumerate(all_columns):
@@ -5089,9 +5095,11 @@ class Table(Queryable):
                     # row when we can identify it from the record's primary key
                     # values, rather than leaving them stale or unset.
                     if list_mode:
-                        first_record_dict = dict(
-                            zip(column_names, cast(Sequence[Any], first_record))
-                        )
+                        values = list(cast(Sequence[Any], first_record))
+                        if hash_id:
+                            # Pad a short record with None, as when it was inserted
+                            values += [None] * (len(column_names) - len(values))
+                        first_record_dict = dict(zip(column_names, values))
                     else:
                         first_record_dict = cast(dict[str, Any], first_record)
                     if hash_id:
@@ -5169,8 +5177,12 @@ class Table(Queryable):
                     # In list mode, look up pk value by column index
                     first_record_list = cast(Sequence[Any], first_record)
                     if hash_id:
-                        # hash_id not supported in list mode for last_pk
-                        pass
+                        # Pad a short record with None, as when it was inserted
+                        values = list(first_record_list)
+                        values += [None] * (len(column_names) - len(values))
+                        self.last_pk = hash_record(
+                            dict(zip(column_names, values)), hash_id_columns
+                        )
                     elif isinstance(pk, str):
                         pk_index = column_names.index(resolve_casing(pk, column_names))
                         self.last_pk = first_record_list[pk_index]
@@ -5695,7 +5707,7 @@ class View(Queryable):
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
-    if np is not None and isinstance(value, (np.integer, np.floating)):
+    if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
     if isinstance(value, (dict, list, tuple)):

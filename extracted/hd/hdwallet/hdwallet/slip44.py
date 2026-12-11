@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © 2020-2025, Meheret Tesfaye Batu <meherett.batu@gmail.com>
+# Copyright © 2020-2026, Meheret Tesfaye Batu <meherett.batu@gmail.com>
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit
 
@@ -28,6 +28,7 @@ class CoinTypes:  # https://github.com/satoshilabs/slips/blob/master/slip-0044.m
     BeetleCoin: int = 800
     BelaCoin: int = 73
     Binance: int = 714
+    Bismuth: int = 209
     BitCloud: int = 218
     Bitcoin: int = 0
     BitcoinAtom: int = 185
@@ -192,6 +193,7 @@ class CoinTypes:  # https://github.com/satoshilabs/slips/blob/master/slip-0044.m
     Syscoin: int = 57
     Terra: int = 330
     Tezos: int = 1729
+    TheOpenNetwork: int = 607
     Theta: int = 500
     ThoughtAI: int = 502
     TOACoin: int = 159

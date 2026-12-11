@@ -1,5 +1,6 @@
 import os
-from typing import List
+from pathlib import Path
+from typing import ClassVar, List
 
 from docutils import nodes
 from docutils.parsers.rst.directives.images import Image
@@ -11,7 +12,7 @@ STRICTDOC_FLAT_ASSETS_SETTING = "strictdoc_flat_assets"
 
 
 class WildcardEnhancedImage(Image):  # type: ignore[misc]
-    WILDCARD_EXTENSIONS = [
+    WILDCARD_EXTENSIONS: ClassVar[List[str]] = [
         extension.lstrip(".") for extension in SUPPORTED_IMAGE_FORMATS
     ]
 
@@ -47,7 +48,7 @@ class WildcardEnhancedImage(Image):  # type: ignore[misc]
         current_reference_path = getattr(
             self.state.document.settings,
             STRICTDOC_REFERENCE_PATH_SETTING,
-            os.getcwd(),
+            str(Path.cwd()),
         )
         flat_assets = getattr(
             self.state.document.settings,

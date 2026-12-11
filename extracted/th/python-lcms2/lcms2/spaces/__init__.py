@@ -2,11 +2,11 @@
 Color spaces defined by conversions to and from CIE XYZ (D50).
 
 Every space is a `ColorSpace` subclass with a ready-to-use instance named in
-lower case (``srgb``, ``oklab``, ...). Convert with `ColorSpace.to`::
+lower case (``srgb``, ``oklab``, ...). Convert with `ColorSpace.transform`::
 
     >>> import numpy as np
     >>> from lcms2.spaces import srgb, oklab
-    >>> srgb.to(oklab, np.array([1.0, 1.0, 1.0]))  # doctest: +SKIP
+    >>> srgb.transform(np.array([1.0, 1.0, 1.0]), oklab)  # doctest: +SKIP
 
 `ColorSpace.list` returns the registered names, and `ICCSpace` reads a space
 from an ICC profile. Colorimetry helpers live in `lcms2.colorimetry`.
@@ -28,6 +28,7 @@ from ._lch import LChSpace, lch
 from ._loggray import LogGraySpace, loggray
 from ._oklab import OKLabSpace, oklab
 from ._oklch import OKLChSpace, oklch
+from ._print_cmyk import PrintCMYKSpace, print_cmyk
 from ._prophoto_rgb import ProPhotoRGBSpace, prophoto_rgb
 from ._rec2020 import Rec2020Space, rec2020
 from ._rec2100_hlg import Rec2100HLGSpace, rec2100_hlg
@@ -84,6 +85,8 @@ __all__ = [
     "hwb",
     "CMYKSpace",
     "cmyk",
+    "PrintCMYKSpace",
+    "print_cmyk",
 ]
 
 

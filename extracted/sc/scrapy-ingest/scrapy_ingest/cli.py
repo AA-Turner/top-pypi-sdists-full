@@ -169,7 +169,9 @@ def run_check_config(db_url=None, search_url=None, use_spinner=True):
             if kind == "search":
                 verify_label = "Verifying search index layout"
                 try:
-                    index_rows = run(verify_label, lambda: _verify_search_indexes(settings))
+                    index_rows = run(
+                        verify_label, lambda: _verify_search_indexes(settings)
+                    )
                     rows.extend(index_rows)
                     finish(verify_label, "OK")
                 except IngestConnectionError as exc:

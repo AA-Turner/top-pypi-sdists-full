@@ -10,7 +10,7 @@ from html import unescape
 from datetime import datetime, timedelta
 from loguru import logger
 
-from . import decide, msauth, net, remotemcp, spawn, teamsweb
+from . import agentmarket, decide, msauth, net, remotemcp, spawn, teamsweb
 from .timewords import plural
 from . import shipped
 requests = net      # pooled Session + (connect, read) timeouts; the name keeps patches of channels.requests.get biting
@@ -475,11 +475,8 @@ def test_connector(store, cid: int, draft: dict | None = None) -> dict:
         elif c['Type'] == 'kling':
             from . import videotools
             detail = videotools.test_kling(c)
-        elif c['Type'] == 'treg':
-            from .treg import run_treg_tools
-            from .reports import resolve_cfg
-            head, _body = run_treg_tools(resolve_cfg(store, {'type': 'treg_tools', 'max_rows': 5, 'connector_id': cid}))
-            detail = f'treg answered: {head}'
+        elif c['Type'] in agentmarket.PROVIDERS:       # an Agent tools card: its key against the provider's own account
+            detail = agentmarket.test(store, c)
         elif c['Type'] in READS:
             from . import apireads
             detail = apireads.test(store, c)                       # its one cheap GET (apireads.json `probe`)
@@ -760,6 +757,24 @@ def files_for_triage(items: list) -> dict:
     return {'file_text': got} if got else {}
 
 
+def arrive(store, msg: dict, atts: list, llm=None, file_only=False, ext=None) -> dict:
+    """ONE ROAD for an arrival and the files that rode on it, whatever brought it (a poll, a bridge, the push API): triage sees its
+    pictures and reads its documents before the row exists, then they are kept on that row. Each connector did these three steps
+    for itself and the push road did none - so an arrival pushed in with nothing typed said "see the attachment" with none there,
+    and was read as nothing to do. ingest_message's own answer.
+    ...AND A LINE THAT NAMES A FILE IT DID NOT BRING SAYS SO, as a poller says one it could not read (messengers.unread_note): a picture-only
+    line pushed in without it read "see the attachment" over no attachment, and its agent spent three turns searching for the file."""
+    from . import ingest
+    from .agentchannels import LABEL
+    from .messengers import NO_WORDS, unread_note
+    if not atts and str(msg.get('body') or '').strip() == NO_WORDS: msg = {**msg, 'body': unread_note(['file'], LABEL.get(ch := msg.get('channel'), ch))}
+    out = ingest.ingest_message(store, {**msg, 'images': images_for_triage(store, atts), **files_for_triage(atts)}, llm=llm, file_only=file_only)
+    if atts and out.get('message_id') and out['status'] != 'duplicate':
+        try: save_attachments(store, out['message_id'], atts, ext or msg['external_id'])
+        except Exception as e: logger.warning(f"saving attachments for {msg.get('external_id')} failed: {e}")
+    return out
+
+
 def _local(iso):
     try: return datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d %H:%M:%S')
     except ValueError: return iso
@@ -1030,62 +1045,6 @@ def own_words(t: str, n: int = 160) -> str:
     return re.sub(r'\s+', ' ', split_own(t or '', floor=1)[0]).strip().lower()[:n]
 
 
-# ...the one read of a draft waiting on the owner's Send against their line on the chat since - only where no agent may take that line (owner_line)
-REREAD_SYSTEM = shipped.prompt('channels-reread')
-REREAD_WANT = {'type': 'object', 'properties': {'covered': {'type': 'string', 'enum': ['covered', 'partly', 'none']}, 'left': {'type': 'string'}},
-               'required': ['covered']}
-CHECK_IT = 'You wrote on the thread since - check the draft still fits.'
-
-
-def reread(store, tid, words: str, line: str, brain=None) -> tuple:
-    "(covered | partly | none | None when unread, left): a draft's `words` read against the owner's `line` since - one small model call, REREAD_SYSTEM."
-    from .llm import build_llm, ask_json
-    try:
-        b = brain or build_llm(store, job='judge', task_id=tid)
-        v = (ask_json(b, REREAD_SYSTEM, f"THE DRAFT:\n{words[:6000]}\n\nTHE OWNER'S LINE SINCE:\n{line[:2000]}", want=REREAD_WANT,
-                      need=('covered',)).data if b else None) or {}
-    except Exception as e: logger.debug(f'task {tid}: the draft was not re-read against the owner\'s line - {e}'); v = {}
-    if not isinstance(v, dict): return None, ''
-    return (v.get('covered') if v.get('covered') in ('covered', 'partly', 'none') else None), str(v.get('left') or '').strip()
-
-
-def reread_draft(store, tid, rv: dict, sent: dict, brain=None) -> str:
-    """A pending draft on a chat, re-read against the line the owner wrote there since (reread):
-    covered -> set aside (SET_ASIDE), partly -> its text cut to what is still unanswered (same recipient, same quote), none -> left as it is.
-    Unreadable, or no AI: the draft stays untouched and the task says CHECK_IT. Returns which it was."""
-    from .sessionrecord import NOTE_ACTOR
-    from .proposals import SET_ASIDE
-    from . import funnel
-    line, draft = ' '.join(str(sent.get('BodyText') or '').split())[:2000], str(rv.get('DraftText') or '').strip()
-    note = lambda t: tid and store.add_comment(tid, NOTE_ACTOR, 'assistant_agent', t)
-    if not draft: return 'none'
-    who = _answered_who(store, rv)
-    got, left = reread(store, tid, draft, line, brain=brain)
-    if got == 'covered':
-        from .proposals import aside          # ...greyed where it stood, as every card his answer moved past (retire_draft_answered_elsewhere)
-        store.decide_review(rv['ReviewId'], 'superseded', None, 'you', SET_ASIDE, why=aside(store, rv, time.time(), {**sent, 'Own': True}))
-        if tid:
-            from . import verdicts
-            verdicts._settle_task_after_sent_reply(store, rv, 'you', True)
-        note(answered_line(store, rv))
-    elif got == 'partly' and left and store.update_review_draft(rv['ReviewId'], left, rv.get('RunId'), by=rv.get('DraftBy')):
-        note(f"You answered {who or 'them'} on part of it yourself - the draft now says only what is still open.")
-    elif got != 'none': got = 'unread'; note(CHECK_IT)
-    funnel.invalidate(); store._poke('feed-changed', 'task-changed', task_id=tid)
-    return got or 'unread'
-
-
-def _answered_who(store, rv) -> str:
-    m = store.get_message(rv.get('AnswersMid') or rv.get('MessageId')) or {}
-    return str(m.get('FromName') or '').strip() if m.get('FromName') != 'You' else ''
-
-
-def answered_line(store, rv) -> str:
-    """What the task says when the owner's own answer settled reply `rv` - ONE line for a chat and a mail alike, that never quotes his words
-    again (they stand on the chat's left, just above - general.shown_history) and never says a draft was removed: it stands greyed where it was."""
-    return f"You answered {_answered_who(store, rv) or 'them'} yourself - no new response needed."
-
-
 # ...A NEW EMAIL HAS NO THREAD UNTIL IT GOES (the Codex walk, 2026-11-22): the agent's draft to Gail, "Harbor signage budget", had no conversation,
 # and his own mail to Gail with that subject, sent from his mailbox, started one of its own - it joined no task, the draft stood "ready to send",
 # and Gail's reply on his thread was filed on an older task. The same letter is a fact of the two: the same subject (a Re:/Fwd: aside) to
@@ -1124,25 +1083,24 @@ def answered_drafts(store, tid, sent: dict) -> list:
 # action still required"). A second model read each waiting draft against the line and retired or cut it in the agent's name, and re-read a
 # working turn's closing words the same way - the agent itself heard the line only when something else woke it. Now a line on a chat where
 # the agent's draft waits, or while it works, wakes it to re-plan (ingest.thread_moved, own): it keeps, rewrites or withdraws its own card. A
-# line with neither stays context, heard on the next turn (events.py - the owner, 2026-11-08). The one read (reread_draft) is kept
-# only where no agent may take the line - a task no assistant works, or the owner's switch or a missing AI that lets none run
+# line with neither stays context, heard on the next turn (events.py - the owner, 2026-11-08). Where no agent may take the line (a task no
+# assistant works, his switch, no AI) the draft stands as it was, his to press or dismiss: no second model reads, cuts or retires it
 def owner_line(store, tid, msg: dict, mid, sent: dict) -> None:
     from . import ingest
     if ingest.is_ack(store, sent): return
     worded = [rv for rv in answered_drafts(store, tid, sent) if str(rv.get('DraftText') or '').strip()]
     if not worded and not ingest.live_agent(store, tid): return
-    if ingest.thread_moved(store, tid, msg, mid, None, 'router', own=True): return
-    for rv in worded: reread_draft(store, tid, rv, sent)
+    ingest.thread_moved(store, tid, msg, mid, None, 'router', own=True)
 
 
-def retire_draft_answered_elsewhere(store, tid: int | None, sent: dict, later: bool = False) -> list:
+def retire_draft_answered_elsewhere(store, tid: int | None, sent: dict) -> list:
     """Resolve reply drafts made obsolete by a reply the owner sent in the native app.
 
     A provider sync can land well after triage wrote its draft.  The draft belongs to the
     inbound message it was written against, so an owner line later on that same conversation
     is the missing verdict: the reply already went out.  Action approvals are deliberately
     excluded -- sending a chat line cannot approve an unrelated proposed action. On a chat a
-    worded draft is left to the task's agent (owner_line) - a taskless one re-read, on its own thread when `later`.
+    worded draft is left to the task's agent (owner_line) - a taskless one stands as it was, his to press.
     """
     # Taskuary's own "On it - I'll get back to you here." promises the answer; it is not one. Filed as the
     # owner's line (or echoed back as one on Teams), it retired the very draft it promised (2026-09-24, TQ-0731)
@@ -1158,19 +1116,16 @@ def retire_draft_answered_elsewhere(store, tid: int | None, sent: dict, later: b
     from .ingest import CHAT_CHANNELS
     if str(sent.get('Channel') or '').lower() in CHAT_CHANNELS:
         worded = [rv for rv in stale if str(rv.get('DraftText') or '').strip()]
-        if worded and not tid:          # ...a reply to filed chatter has no task, so no agent: the one read stands in
-            go = lambda: [reread_draft(store, tid, rv, sent) for rv in worded]
-            if later: threading.Thread(target=go, daemon=True, name=f'reread-draft-{tid}').start()
-            else: go()
         stale = [rv for rv in stale if rv not in worded]
         if not stale: return []
 
     # ...SET ASIDE BY THE ONE RULE A CARD THE CHAT MOVED PAST IS (proposals.passed): under a note of its own no surface read it as passed, so
     # the chat had no words to draw greyed and the card went from it. Now it stays where it stood, greyed, and says why (passed_why: "Not
     # sent - you answered Erin yourself") - on the chat, the task page and a press alike
+    from . import verdicts
     from .proposals import SET_ASIDE, aside
     for rv in stale:
-        store.decide_review(rv['ReviewId'], 'superseded', None, 'you', SET_ASIDE, why=aside(store, rv, time.time(), {**sent, 'Own': True}))
+        verdicts.settle(store, rv['ReviewId'], 'superseded', None, 'you', SET_ASIDE, why=aside(store, rv, time.time(), {**sent, 'Own': True}))
 
     # Treat this exactly like a successful send through Review - which closes nothing (the owner, 2026-10-18: "sending and
     # closing are two steps"): the task stays open for Mark done.
@@ -1763,7 +1718,7 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
                   'subject': topic or (f'Teams chat with {name}' if kind == 'oneOnOne' else f'Teams {kind}'),
                   'body': body[:20000], 'conversation_id': f'teams:{cid}',
                   'sent_at': _local(m.get('createdDateTime') or ''), 'source_link': m.get('webUrl'),
-                  'source_name': upn, 'images': images_for_triage(store, atts)}
+                  'source_name': upn}
         # Graph's own chat type, not who has spoken; and whether the sender is staff of the owner's own organisation
         # (senders._chat_known): the directory's own word first - the message's from.user often carries only id and name -
         # then the message's tenant. Recorded only when told, so a line nobody could judge is re-resolved on read (teams_org).
@@ -1781,12 +1736,9 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
                                     'your message in this chat - kept for context', keep_unmatched=True)
             continue
         # no address (the lookup failed): the Graph id, never the shared 'Teams user' every failed lookup wears
-        out = ingest_message(store, {**common, 'from_name': name, 'from_email': addr or f"teams:{user['id']}",
-                                     **({'reply_to': q} if (q := teams_quote(tok, cid, m)) else {})}, llm=llm, file_only=file_only)
+        out = arrive(store, {**common, 'from_name': name, 'from_email': addr or f"teams:{user['id']}",
+                             **({'reply_to': q} if (q := teams_quote(tok, cid, m)) else {})}, atts, llm=llm, file_only=file_only, ext=f'teams:{m["id"]}')
         n += out['status'] != 'duplicate'
-        if atts and out.get('message_id') and out['status'] != 'duplicate':
-            try: save_attachments(store, out['message_id'], atts, f'teams:{m["id"]}')
-            except Exception as e: logger.warning(f'saving teams images for {m["id"]} failed: {e}')
         if cid: touched.add(cid)
     for cid in touched if read_it else ():
         mark_chat_read(tok, upn, cid, me)
@@ -1947,13 +1899,14 @@ def close_upstream_ended(store, tid: int, said: str, actor: str = 'router'):
     "was merged on GitHub" a few seconds after showing it (2026-10-12). A task that never had a
     session has nothing to wrap ('nothing to wrap up') - that refusal is expected, and must not
     leave the dead task sitting in the work list."""
-    from . import wrapup, proposals, concierge, terminal as term
+    from . import wrapup, proposals, concierge, terminal as term, verdicts
     # said once: a task kept open below for its unsent reply meets this ending again on a later poll
     if not any(c.get('Body') == said for c in store.list_comments(tid)): store.add_comment(tid, 'router', 'agent', said)
     # a close-out waiting on the owner (close the issue, merge) is answered by the upstream ending itself
     from .card import pending as pending_card
     rv = pending_card(store, tid, 'closeout')
-    if rv: store.decide_review(rv['ReviewId'], 'no_reply', None, actor, 'the item ended upstream')
+    ended = lambda r: verdicts.settle(store, r['ReviewId'], 'no_reply', None, actor, 'the item ended upstream')
+    if rv: ended(rv)
     # ...but NOT UNDER WORK STILL LIVE ON IT (the owner, 2026-11-01: "If anything still working never close the task automatically"): an
     # agent at its prompt, a routine - the task stays open, and a later poll meets this ending again once nothing is
     from . import workerstate as ws
@@ -1962,11 +1915,11 @@ def close_upstream_ended(store, tid: int, said: str, actor: str = 'router'):
     # the unsent draft (the owner, 2026-09-28: "if they were merged in, they should just close")
     # A SESSION ALREADY SAVED IS NOT WRAPPED AGAIN: its write-up is on the task, and a second one read the same transcript
     # with no agent left to speak, so its last message could only be ours. The draft it left is decided, kept to read.
-    live = getattr(term.session_for(tid), 'alive', False)
+    live = getattr(term.session_for(tid, store), 'alive', False)
     if term.SAVED in str((store.get_task(tid) or {}).get('Tags') or '') and not live:
         for r in store.list_reviews('pending'):
             if r.get('TaskId') == tid and r.get('Kind') not in ('action', 'slot'):
-                store.decide_review(r['ReviewId'], 'no_reply', None, actor, 'the item ended upstream')
+                ended(r)
         concierge.close_task(store, tid, actor, save=False)
         return
     # ...and a wrap that cannot run closes through the one close all the same, so nothing it left waits on a closed task
@@ -2283,8 +2236,7 @@ class _Writer:
     and waits. Drain stays on the poll thread, after this closes, and is still sequential.
     """
     def __init__(self, store):
-        self._store = store
-        self._q = queue.Queue()
+        self._store, self._q, self._gate, self._closed = store, queue.Queue(), threading.Lock(), False
         self._t = threading.Thread(target=self._loop, daemon=True, name='taskuary-sqlite')
         self._t.start()
         self.ident = self._t.ident
@@ -2293,36 +2245,36 @@ class _Writer:
         while True:
             item = self._q.get()
             if item is None: return
-            name, args, kwargs, box, ev = item
-            try:
-                box['r'] = args[0]() if name == '__fn__' else getattr(self._store, name)(*args, **kwargs)
-            except Exception as e:
-                box['e'] = e
-            finally:
-                ev.set()
+            fn, box, ev = item
+            try: box['r'] = fn()
+            except Exception as e: box['e'] = e
+            finally: ev.set()
 
-    def do(self, fn):
+    def _hop(self, fn):
+        # ...RUN HERE, NOT HOPPED, where waiting on the writer's thread could never end (the owner's live app, 2026-12-09: hung on restart):
+        # a thread that holds the store's lock (`with store.lock`, reached through this hop) waited on this thread while it waited on that lock;
+        # this thread asking itself waits on itself; and a hop kept past the poll (an agent's session it started) waits on a queue nobody reads
+        lk = getattr(self._store, 'lock', None)
+        if threading.get_ident() == self.ident or (lk is not None and lk._is_owned()): return fn()
         box, ev = {}, threading.Event()
-        self._q.put(('__fn__', (fn,), {}, box, ev))
+        with self._gate:
+            if self._closed: return fn()
+            self._q.put((fn, box, ev))
         ev.wait()
         if 'e' in box: raise box['e']
         return box.get('r')
+
+    def do(self, fn): return self._hop(fn)
 
     def __getattr__(self, name):
         attr = getattr(self._store, name)
         # ...only the store's own methods hop: its connection is callable too, and handed back as a hop it was a bare function - a re-plan that
         # read the chat through it failed "'function' object has no attribute 'execute'" and took the chat's card writer down (2026-12-08)
         if getattr(attr, '__self__', None) is not self._store: return attr
-        def call(*a, **k):
-            box, ev = {}, threading.Event()
-            self._q.put((name, a, k, box, ev))
-            ev.wait()
-            if 'e' in box: raise box['e']
-            return box.get('r')
-        return call
+        return lambda *a, **k: self._hop(lambda: attr(*a, **k))
 
     def close(self):
-        self._q.put(None)
+        with self._gate: self._closed = True; self._q.put(None)
         self._t.join(timeout=30)
 
 
@@ -2470,23 +2422,20 @@ def _poll_one(store, c, file_only, backfill_hours, llm) -> int:
                         if inv and not store.message_exists(f"graph:{m['id']}"):
                             from . import calwrite
                             cal_ = calwrite.graph_invite(store, tok, s['Address'], m)
-                        out = ingest_message(store, file_only=file_only, msg={
+                        out = arrive(store, file_only=file_only, atts=atts, msg={
                             'external_id': f"graph:{m['id']}", 'channel': 'email',
                             'subject': m.get('subject'), 'body': _body(m), 'own_text': _own(m),
                             'from_name': frm.get('name'), 'from_email': frm.get('address'),
                             'to': _addrs(m.get('toRecipients')), 'cc': _addrs(m.get('ccRecipients')),
                             'conversation_id': m.get('conversationId'), 'sent_at': _local(m.get('receivedDateTime') or ''),
                             'source_link': m.get('webLink'), 'source_name': s['Address'],
-                            'images': images_for_triage(store, atts), **files_for_triage(atts), 'invite': inv, **({'cal': cal_} if cal_ else {}),
+                            'invite': inv, **({'cal': cal_} if cal_ else {}),
                             **_header_marks(m),
                             'mail_meta': {'folder': folder, 'focus': m.get('inferenceClassification'),
                                           **({'reply_to': rt} if (rt := _addrs(m.get('replyTo'))) else {}),
                                           'flag': (m.get('flag') or {}).get('flagStatus'),
                                           'invite': inv, **({'cal': cal_} if cal_ else {}), **att_marks(atts), **_mail_ids(m),
                                           **links_meta((m.get('body') or {}).get('content'))}}, llm=llm)
-                        if atts and out.get('message_id') and out['status'] != 'duplicate':
-                            try: save_attachments(store, out['message_id'], atts, f"graph:{m['id']}")
-                            except Exception as e: logger.warning(f"saving attachments for {m['id']} failed: {e}")
                         # a duplicate is still mail the hub has read - the flag may just be
                         # older than the switch, and skipping it would strand those bold rows
                         if read_it and not m.get('isRead'):
@@ -2632,13 +2581,10 @@ def _poll_one(store, c, file_only, backfill_hours, llm) -> int:
                     msg = slack_msg(s, m, own, names)
                     # files fetched once: a line read again (an edit is judged by ingest) does not download them again
                     atts, missed = slack_files(tok, m) if m.get('files') and not store.message_exists(msg['external_id']) else ([], [])
-                    from .messengers import unread_note
-                    msg['body'] = '\n\n'.join(x for x in (msg['body'], unread_note(missed, 'Slack')) if x) or ('(no text - see the attachment)' if atts else '')
-                    out = ingest_message(store, file_only=file_only, msg={**msg, 'images': images_for_triage(store, atts), **files_for_triage(atts)}, llm=llm)
+                    from .messengers import NO_WORDS, unread_note
+                    msg['body'] = '\n\n'.join(x for x in (msg['body'], unread_note(missed, 'Slack')) if x) or (NO_WORDS if atts else '')
+                    out = arrive(store, msg, atts, llm=llm, file_only=file_only)
                     n += out['status'] != 'duplicate'
-                    if atts and out.get('message_id') and out['status'] != 'duplicate':
-                        try: save_attachments(store, out['message_id'], atts, msg['external_id'])
-                        except Exception as e: logger.warning(f'slack attachments failed: {e}')
             store.touch_source(s['SourceId'])
         store.touch_connector(c['ConnectorId'], '; '.join(errors) if errors else None)
         _watch(store, full, '; '.join(errors) if errors else None)

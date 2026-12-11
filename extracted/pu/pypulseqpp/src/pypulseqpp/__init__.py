@@ -33,14 +33,18 @@ from ._make_hexagon_gradient_area import (
 from ._make_label import make_label as _make_label
 from ._make_rf_shim import make_rf_shim as _make_rf_shim
 from ._make_rotation import make_rotation as _make_rotation
+from ._module_costs import ModuleCost, module_costs
 from ._offsets import calc_absolute_offsets
 from ._opts import (
     MAX_B1_DERATE,
     MAX_GRAD_DERATE,
+    MAX_PNS_DERATE,
     MAX_SLEW_DERATE,
     apply_system_derates,
     cap_system,
     default_system,
+    module_system,
+    with_module_caps,
 )
 from ._opts import Opts as _Opts
 from ._ptx import calc_rf_shim, split_ptx_pulse

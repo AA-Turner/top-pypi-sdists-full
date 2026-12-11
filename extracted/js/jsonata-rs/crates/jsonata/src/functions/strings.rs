@@ -547,7 +547,7 @@ pub fn match_fn(ev: &mut Evaluator, args: &[JValue]) -> JResult<JValue> {
     // AFTER adding, so it actually allows (max+1) matches. We replicate exactly.
     let max = limit.unwrap_or(i64::MAX);
     for (i, rm) in matches.iter().enumerate() {
-        let mut m = Object::new();
+        let mut m = Object::default();
         m.insert("match".to_string(), JValue::string(rm.text.clone()));
         m.insert("index".to_string(), JValue::number(rm.index as f64));
         m.insert(
@@ -585,7 +585,7 @@ fn match_via_function(
         let m_index = obj.get("index").cloned().unwrap_or(JValue::Undefined);
         let m_groups = obj.get("groups").cloned().unwrap_or(JValue::Undefined);
 
-        let mut m = Object::new();
+        let mut m = Object::default();
         m.insert("match".to_string(), m_match);
         m.insert("index".to_string(), m_index);
         m.insert("groups".to_string(), m_groups);
@@ -912,7 +912,11 @@ fn regex_replace_first(re: &fancy_regex::Regex, s: &str, replacement: &str) -> O
 /// group; a lone `$` not followed by a digit/`<` is literal. We expand directly
 /// against the captures here (rather than translating to java.util.regex
 /// backslash syntax) so the engine is irrelevant.
-fn expand_jsonata_replacement(out: &mut String, template: &str, caps: &fancy_regex::Captures) {
+fn expand_jsonata_replacement(
+    out: &mut String,
+    template: &str,
+    caps: &fancy_regex::Captures<'_, str>,
+) {
     let chars: Vec<char> = template.chars().collect();
     let n = chars.len();
     let mut i = 0;
@@ -1022,7 +1026,7 @@ fn regex_replace_all(
             None => {
                 // function replacement: build {match, groups} and apply
                 let func = replacement;
-                let mut obj = Object::new();
+                let mut obj = Object::default();
                 obj.insert("match".to_string(), JValue::string(m0.as_str()));
                 // Java toJsonataMatch: groups include group 0..groupCount
                 let mut groups: Vec<JValue> = Vec::new();
@@ -1405,7 +1409,7 @@ pub fn regex_closure(re: &Rc<JRegex>, s: &str, from: usize) -> JValue {
         })),
     }));
 
-    let mut obj = Object::new();
+    let mut obj = Object::default();
     obj.insert("match".to_string(), JValue::string(match_text));
     obj.insert("start".to_string(), JValue::number(start_cp as f64));
     obj.insert("end".to_string(), JValue::number(end_cp as f64));

@@ -18,6 +18,7 @@ class Action(ExtendedEnum):
     delete = "d"
     execute = "execute"
     deploy = "deploy"
+    credentials = "credentials"
 
 
 class Wildcard(ExtendedEnum):

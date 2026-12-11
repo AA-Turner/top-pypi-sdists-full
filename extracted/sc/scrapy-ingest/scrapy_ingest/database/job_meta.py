@@ -6,9 +6,29 @@ from typing import Any
 
 from ..utils.serialization import json_safe
 
-_SETTINGS_PREFIXES = ("INGEST_", "JOB_", "DB_", "SEARCH_", "ITEMS_", "REQUESTS_", "LOGS_", "JOBS_", "SPIDERS_")
+_SETTINGS_PREFIXES = (
+    "INGEST_",
+    "JOB_",
+    "DB_",
+    "SEARCH_",
+    "ITEMS_",
+    "REQUESTS_",
+    "LOGS_",
+    "JOBS_",
+    "SPIDERS_",
+)
 _SPIDER_ATTR_KEYS = ("url", "start_url", "urls")
-_SKIP = frozenset({"name", "crawler", "settings", "logger", "start_urls", "allowed_domains", "custom_settings"})
+_SKIP = frozenset(
+    {
+        "name",
+        "crawler",
+        "settings",
+        "logger",
+        "start_urls",
+        "allowed_domains",
+        "custom_settings",
+    }
+)
 _EMPTY_ARGS = frozenset({"", "[]", "{}", "null"})
 
 
@@ -20,7 +40,9 @@ def _json_val(value: object) -> Any:
 
 
 def _real(value: object) -> bool:
-    return value is not None and getattr(type(value), "__module__", "") != "unittest.mock"
+    return (
+        value is not None and getattr(type(value), "__module__", "") != "unittest.mock"
+    )
 
 
 def spider_args_empty(raw) -> bool:
@@ -63,8 +85,12 @@ def collect_spider_args(spider) -> dict[str, Any]:
     for key, val in getattr(spider, "__dict__", {}).items():
         if key.startswith("_") or key in _SKIP or not _real(val):
             continue
-        if key.endswith("_url") or key == "url" or (
-            isinstance(val, str) and val.strip().startswith(("http://", "https://"))
+        if (
+            key.endswith("_url")
+            or key == "url"
+            or (
+                isinstance(val, str) and val.strip().startswith(("http://", "https://"))
+            )
         ):
             out[key] = _json_val(val)
     return out

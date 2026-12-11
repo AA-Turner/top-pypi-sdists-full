@@ -84,6 +84,8 @@ use pyo3_async_runtimes::TaskLocals;
 #[cfg(not(target_family = "wasm"))]
 mod async_bridge;
 #[cfg(not(target_family = "wasm"))]
+mod mcp;
+#[cfg(not(target_family = "wasm"))]
 use async_bridge::future_into_py;
 
 // `caller_loop_locals` is a captured asyncio-loop handle, only ever `Some` when an
@@ -5012,8 +5014,12 @@ fn apply_session_limits(
 ///
 /// Decision: `timeout_seconds` also sets the runtimes' own time limit, see
 /// knowledge/runtimes/python-package.md#embedded-tool-runtimes.
-fn python_limits(profile: &bashkit::ExecutionProfile, timeout: Option<Duration>) -> PythonLimits {
-    let limits = profile.python_limits().clone();
+fn python_limits(
+    profile: &bashkit::ExecutionProfile,
+    timeout: Option<Duration>,
+    vfs_imports: bool,
+) -> PythonLimits {
+    let limits = profile.python_limits().clone().vfs_imports(vfs_imports);
     match timeout {
         Some(timeout) => limits.max_duration(timeout),
         None => limits,
@@ -5161,6 +5167,9 @@ pub struct PyBash {
     env: Option<HashMap<String, String>>,
     /// Whether Monty Python execution is enabled (`python`/`python3` builtins).
     python: bool,
+    /// Whether `import` may load local `.py` modules from the VFS
+    /// (`PythonLimits::vfs_imports`, off by default).
+    python_imports: bool,
     /// Whether the embedded SQLite (`sqlite`/`sqlite3`) builtin is enabled.
     sqlite: bool,
     /// External function names callable from Monty code via the handler.
@@ -5201,6 +5210,9 @@ pub struct PyBash {
     /// `None` means the interpreter is built without a `NetworkAllowlist`,
     /// matching the current "network disabled" default.
     network: Option<PyNetworkConfig>,
+    /// `mcp=` mounts (native only), replayed on `reset()`.
+    #[cfg(not(target_family = "wasm"))]
+    mcp: Option<mcp::PyMcpConfig>,
     /// Session cap on `execute()` calls; `None` keeps the profile default.
     max_exec_calls: Option<u64>,
     /// Session cap on total commands across calls; `None` keeps the profile default.
@@ -5275,7 +5287,7 @@ impl PyBash {
         builder = apply_python_config(
             builder,
             self.python,
-            python_limits(&profile, timeout),
+            python_limits(&profile, timeout, self.python_imports),
             self.external_functions.clone(),
             handler_clone,
         );
@@ -5292,6 +5304,9 @@ impl PyBash {
         {
             if let Some(ref net) = self.network {
                 builder = net.apply(builder);
+            }
+            if let Some(ref mcp) = self.mcp {
+                builder = mcp.apply(py, builder, self.network.is_some());
             }
             if let Some(ref paths) = self.allowed_mount_paths {
                 builder =
@@ -5331,6 +5346,8 @@ impl PyBash {
         profile=PyExecutionProfile::Standard,
         max_exec_calls=None,
         max_session_commands=None,
+        mcp=None,
+        python_imports=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -5356,6 +5373,8 @@ impl PyBash {
         profile: PyExecutionProfile,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        mcp: Option<&Bound<'_, PyList>>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -5398,6 +5417,14 @@ impl PyBash {
         let real_mounts = parse_mounts(mounts)?;
         let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
         let network = parse_network_config(network)?;
+        #[cfg(not(target_family = "wasm"))]
+        let mcp = mcp::parse_mcp_config(mcp)?;
+        #[cfg(target_family = "wasm")]
+        if mcp.is_some() {
+            return Err(PyValueError::new_err(
+                "mcp= is not available in the WebAssembly build",
+            ));
+        }
 
         let fn_names = external_functions.clone().unwrap_or_default();
         let external_handler_reentry_guard =
@@ -5409,11 +5436,16 @@ impl PyBash {
             external_handler,
             &external_handler_reentry_guard,
         )?;
+        if python_imports && !python {
+            return Err(PyValueError::new_err(
+                "python_imports=True requires python=True",
+            ));
+        }
         let handler_for_build = external_handler.as_ref().map(|h| h.clone_ref(py));
         builder = apply_python_config(
             builder,
             python,
-            python_limits(&core_profile, timeout),
+            python_limits(&core_profile, timeout, python_imports),
             fn_names,
             handler_for_build,
         );
@@ -5430,6 +5462,9 @@ impl PyBash {
         {
             if let Some(ref net) = network {
                 builder = net.apply(builder);
+            }
+            if let Some(ref mcp) = mcp {
+                builder = mcp.apply(py, builder, network.is_some());
             }
             if let Some(ref paths) = allowed_mount_paths {
                 builder =
@@ -5457,6 +5492,7 @@ impl PyBash {
             cwd,
             env,
             python,
+            python_imports,
             sqlite,
             external_functions: external_functions.unwrap_or_default(),
             external_handler,
@@ -5475,6 +5511,8 @@ impl PyBash {
             max_memory,
             timeout_seconds,
             network,
+            #[cfg(not(target_family = "wasm"))]
+            mcp,
             max_exec_calls,
             max_session_commands,
         })
@@ -5975,6 +6013,7 @@ impl PyBash {
         profile=PyExecutionProfile::Standard,
         max_exec_calls=None,
         max_session_commands=None,
+        python_imports=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -6001,6 +6040,7 @@ impl PyBash {
         profile: PyExecutionProfile,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6025,6 +6065,8 @@ impl PyBash {
             profile,
             max_exec_calls,
             max_session_commands,
+            None,
+            python_imports,
         )?;
         bash.restore_snapshot(py, data)?;
         Ok(bash)
@@ -6056,6 +6098,7 @@ impl PyBash {
         profile=PyExecutionProfile::Standard,
         max_exec_calls=None,
         max_session_commands=None,
+        python_imports=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -6083,6 +6126,7 @@ impl PyBash {
         profile: PyExecutionProfile,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6107,6 +6151,8 @@ impl PyBash {
             profile,
             max_exec_calls,
             max_session_commands,
+            None,
+            python_imports,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
         Ok(bash)
@@ -6364,6 +6410,9 @@ pub struct BashTool {
     env: Option<HashMap<String, String>>,
     /// Opt-in runtimes, replayed for resets, snapshots, and tool metadata.
     python: bool,
+    /// Whether `import` may load local `.py` modules from the VFS
+    /// (`PythonLimits::vfs_imports`, off by default).
+    python_imports: bool,
     typescript: bool,
     external_functions: Vec<String>,
     external_handler: Option<Py<PyAny>>,
@@ -6398,6 +6447,9 @@ pub struct BashTool {
     timeout_seconds: Option<f64>,
     /// Outbound network config preserved across `reset()` and snapshots.
     network: Option<PyNetworkConfig>,
+    /// `mcp=` mounts (native only), replayed on `reset()`.
+    #[cfg(not(target_family = "wasm"))]
+    mcp: Option<mcp::PyMcpConfig>,
     /// Session cap on `execute()` calls; `None` keeps the profile default.
     max_exec_calls: Option<u64>,
     /// Session cap on total commands across calls; `None` keeps the profile default.
@@ -6445,7 +6497,7 @@ impl BashTool {
             .map(parse_timeout_seconds)
             .transpose()?;
         if self.python {
-            let limits = python_limits(&profile, timeout);
+            let limits = python_limits(&profile, timeout, self.python_imports);
             if let Some(handler) = &self.external_handler {
                 builder = builder.python_with_external_handler(
                     limits,
@@ -6514,6 +6566,9 @@ impl BashTool {
             if let Some(ref net) = self.network {
                 builder = net.apply(builder);
             }
+            if let Some(ref mcp) = self.mcp {
+                builder = mcp.apply(py, builder, self.network.is_some());
+            }
             if let Some(ref paths) = self.allowed_mount_paths {
                 builder =
                     builder.allowed_mount_paths(paths.iter().map(|p| PathBuf::from(p.as_str())));
@@ -6576,6 +6631,10 @@ impl BashTool {
             let name = builtin.name.clone();
             builder = builder.builtin(name, Box::new(builtin));
         }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(ref mcp) = self.mcp {
+            builder = Python::attach(|py| mcp.apply_tool(py, builder));
+        }
 
         Ok(builder.limits(limits).build())
     }
@@ -6609,6 +6668,8 @@ impl BashTool {
         typescript_external_handler=None,
         max_exec_calls=None,
         max_session_commands=None,
+        mcp=None,
+        python_imports=false,
     ))]
     fn new(
         py: Python<'_>,
@@ -6635,6 +6696,8 @@ impl BashTool {
         typescript_external_handler: Option<Py<PyAny>>,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        mcp: Option<&Bound<'_, PyList>>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -6651,8 +6714,13 @@ impl BashTool {
             external_handler,
             &external_handler_reentry_guard,
         )?;
+        if python_imports && !python {
+            return Err(PyValueError::new_err(
+                "python_imports=True requires python=True",
+            ));
+        }
         if python {
-            let limits = python_limits(&core_profile, timeout);
+            let limits = python_limits(&core_profile, timeout, python_imports);
             if let Some(handler) = &external_handler {
                 builder = builder.python_with_external_handler(
                     limits,
@@ -6723,12 +6791,23 @@ impl BashTool {
         let real_mounts = parse_mounts(mounts)?;
         let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
         let network = parse_network_config(network)?;
+        #[cfg(not(target_family = "wasm"))]
+        let mcp = mcp::parse_mcp_config(mcp)?;
+        #[cfg(target_family = "wasm")]
+        if mcp.is_some() {
+            return Err(PyValueError::new_err(
+                "mcp= is not available in the WebAssembly build",
+            ));
+        }
         // network (http_client) and allowed_mount_paths (realfs) are native-only;
         // both kwargs are rejected at construction on wasm. See knowledge/runtimes/emscripten-wheels.md.
         #[cfg(not(target_family = "wasm"))]
         {
             if let Some(ref net) = network {
                 builder = net.apply(builder);
+            }
+            if let Some(ref mcp) = mcp {
+                builder = mcp.apply(py, builder, network.is_some());
             }
             if let Some(ref paths) = allowed_mount_paths {
                 builder =
@@ -6756,6 +6835,7 @@ impl BashTool {
             cwd,
             env,
             python,
+            python_imports,
             typescript,
             external_functions: fn_names,
             external_handler,
@@ -6776,6 +6856,8 @@ impl BashTool {
             max_memory,
             timeout_seconds,
             network,
+            #[cfg(not(target_family = "wasm"))]
+            mcp,
             max_exec_calls,
             max_session_commands,
         })
@@ -7177,6 +7259,7 @@ impl BashTool {
         typescript_external_handler=None,
         max_exec_calls=None,
         max_session_commands=None,
+        python_imports=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -7205,6 +7288,7 @@ impl BashTool {
         typescript_external_handler: Option<Py<PyAny>>,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7231,6 +7315,8 @@ impl BashTool {
             typescript_external_handler,
             max_exec_calls,
             max_session_commands,
+            None,
+            python_imports,
         )?;
         tool.restore_snapshot(py, data)?;
         Ok(tool)
@@ -7264,6 +7350,7 @@ impl BashTool {
         typescript_external_handler=None,
         max_exec_calls=None,
         max_session_commands=None,
+        python_imports=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -7293,6 +7380,7 @@ impl BashTool {
         typescript_external_handler: Option<Py<PyAny>>,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        python_imports: bool,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7319,6 +7407,8 @@ impl BashTool {
             typescript_external_handler,
             max_exec_calls,
             max_session_commands,
+            None,
+            python_imports,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;
         Ok(tool)

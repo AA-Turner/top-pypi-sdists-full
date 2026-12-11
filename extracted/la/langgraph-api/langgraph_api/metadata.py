@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from importlib import metadata as importlib_metadata
 from typing import Any
 
-import orjson
+import meteorjson
 import structlog
 
 import langgraph_api.config as config
@@ -267,7 +267,7 @@ async def metadata_loop() -> None:
                 await http_request(
                     "POST",
                     BEACON_ENDPOINT,
-                    body=orjson.dumps(beacon_payload),
+                    body=meteorjson.dumps(beacon_payload),
                     headers={"Content-Type": "application/json"},
                 )
                 await logger.ainfo(
@@ -293,7 +293,7 @@ async def metadata_loop() -> None:
                 await http_request(
                     "POST",
                     LANGCHAIN_METADATA_ENDPOINT,
-                    body=orjson.dumps(langchain_payload),
+                    body=meteorjson.dumps(langchain_payload),
                     headers={"Content-Type": "application/json"},
                 )
                 logger.info(

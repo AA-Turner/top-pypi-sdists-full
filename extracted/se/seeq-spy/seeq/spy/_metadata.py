@@ -2484,6 +2484,9 @@ RESERVED_SPY_COLUMN_NAMES = [
                                 'Parent ID', 'Parent Data ID', 'Previous Data ID', 'Dummy Item'
                             ] + RESERVED_SPY_STATUS_COLUMN_NAMES
 
+# Set on a tree's root asset while spy.push(archive=True) runs, holding that push's sync token
+TREE_PUSH_LOCK_PROPERTY = 'Tree Push Lock'
+
 # Properties that will not be supplied via the "additionalProperties" field.
 # This must be kept in sync with RESERVED_ITEM_PROPERTIES in StoredItemOutput.java
 RESERVED_ITEM_PROPERTIES = [
@@ -2535,7 +2538,8 @@ ADDITIONAL_RESERVED_PROPERTIES = [
     SeeqNames.Properties.updated_at,
     'Cached By Service',
     'Data Version Check',
-    'Key Unit Of Measure'
+    'Key Unit Of Measure',
+    TREE_PUSH_LOCK_PROPERTY
 ]
 
 IGNORED_PROPERTIES = (RESERVED_SPY_COLUMN_NAMES + RESERVED_ITEM_PROPERTIES + ADDITIONAL_RESERVED_PROPERTIES +

@@ -20,7 +20,7 @@ Hub = actions.Hub
 Outcome = actions.Outcome
 Act = Callable[[Verb, any_state.State, Ask, Hub], Outcome]
 BRANCHING = frozenset({Tag.CONFLICT, Tag.BEHIND})
-PUSHING = frozenset({Tag.NO_SECTIONS, Tag.CHECK_RED, Tag.REJECTED})
+PUSHING = frozenset({Tag.CHECK_RED, Tag.REJECTED})
 REVIEWING = frozenset(
     {Tag.UNREVIEWED, Tag.PLAN_EDITED, Tag.REVIEW_REFUSED, Tag.UNGATED}
 )
@@ -295,6 +295,18 @@ def unreadable(state: any_state.State) -> TypeGuard[Unparseable]:
     return state.tag is Tag.UNPARSEABLE
 
 
+def refused_read(state: any_state.State) -> TypeGuard[Unparseable]:
+    """Say whether the state is one of the kind the action takes.
+
+    Args:
+        state: the state.
+
+    Returns:
+        Whether it is.
+    """
+    return state.tag is Tag.UNREAD
+
+
 def anything(state: any_state.State) -> TypeGuard[any_state.State]:
     """Accept every state.
 
@@ -316,6 +328,7 @@ ACTIONS: Mapping[Verb, Act] = {
     Verb.IMPOSSIBLE: only(anything, noting.impossible),
     Verb.STALLED: only(lapsed, noting.stalled),
     Verb.FILE_BUG: only(unreadable, breaking.file_bug),
+    Verb.READ_REFUSED: only(refused_read, noting.read_refused),
     Verb.UNDRAFT: only(draft_approved, actions.undraft),
     Verb.UPDATE_BRANCH: only(conflicted, actions.update_branch),
     Verb.DISPATCH: only(needs_e2e, actions.dispatch),

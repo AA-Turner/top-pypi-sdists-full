@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 from ..models.reseller_program_pending_reason_type_1 import ResellerProgramPendingReasonType1
 from ..models.reseller_program_pending_reason_type_2_type_1 import ResellerProgramPendingReasonType2Type1
 from ..models.reseller_program_pending_reason_type_3_type_1 import ResellerProgramPendingReasonType3Type1
+from ..models.reseller_program_refused_reason import ResellerProgramRefusedReason
 from ..models.reseller_program_status import ResellerProgramStatus
 from ..types import UNSET, Unset
 
@@ -22,7 +23,8 @@ class ResellerProgram:
     """
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (ResellerProgramStatus): Set by Zinn®, never by the reseller. `pending` can price but not sell.
+        status (ResellerProgramStatus): Set by Zinn®, never by the reseller. `pending` can price but not sell. `refused`
+            means the application was declined (see `refused_reason`).
         billing_day (int): Day of month the wholesale statement closes. Capped at 28 so every month has one — an anchor
             that moves double-bills at the seam.
         default_markup_bps (int): Basis points added to Zinn®'s list price for plans you have not priced explicitly. 0
@@ -33,6 +35,8 @@ class ResellerProgram:
         created_at (datetime.datetime):
         enrolled (bool | Unset): `true` on the read of an enrolled org (`GET /v1/reseller/program`), which also answers
             `enrolled: false` for an org that is not enrolled.
+        refused_reason (ResellerProgramRefusedReason | Unset): Why a `refused` application was declined; empty for every
+            other status.
         legal_entity_id (None | Unset | UUID): Your own issuing entity for invoices to your clients.
         bills_clients_directly (bool | Unset): Whether you invoice your own clients outside our system. When `true` we
             raise no document to them at all, and `has_invoicing_entity` being false is then a finished state rather than
@@ -61,6 +65,7 @@ class ResellerProgram:
     can_sell: bool
     created_at: datetime.datetime
     enrolled: bool | Unset = UNSET
+    refused_reason: ResellerProgramRefusedReason | Unset = UNSET
     legal_entity_id: None | Unset | UUID = UNSET
     bills_clients_directly: bool | Unset = UNSET
     collect_on_platform_gateway: bool | Unset = UNSET
@@ -91,6 +96,10 @@ class ResellerProgram:
         created_at = self.created_at.isoformat()
 
         enrolled = self.enrolled
+
+        refused_reason: str | Unset = UNSET
+        if not isinstance(self.refused_reason, Unset):
+            refused_reason = self.refused_reason.value
 
         legal_entity_id: None | str | Unset
         if isinstance(self.legal_entity_id, Unset):
@@ -141,6 +150,8 @@ class ResellerProgram:
         )
         if enrolled is not UNSET:
             field_dict["enrolled"] = enrolled
+        if refused_reason is not UNSET:
+            field_dict["refused_reason"] = refused_reason
         if legal_entity_id is not UNSET:
             field_dict["legal_entity_id"] = legal_entity_id
         if bills_clients_directly is not UNSET:
@@ -174,6 +185,13 @@ class ResellerProgram:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         enrolled = d.pop("enrolled", UNSET)
+
+        _refused_reason = d.pop("refused_reason", UNSET)
+        refused_reason: ResellerProgramRefusedReason | Unset
+        if isinstance(_refused_reason, Unset):
+            refused_reason = UNSET
+        else:
+            refused_reason = ResellerProgramRefusedReason(_refused_reason)
 
         def _parse_legal_entity_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -272,6 +290,7 @@ class ResellerProgram:
             can_sell=can_sell,
             created_at=created_at,
             enrolled=enrolled,
+            refused_reason=refused_reason,
             legal_entity_id=legal_entity_id,
             bills_clients_directly=bills_clients_directly,
             collect_on_platform_gateway=collect_on_platform_gateway,

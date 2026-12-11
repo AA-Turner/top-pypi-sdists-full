@@ -10,6 +10,10 @@ from .subscription import Subscription
 
 _T = TypeVar("_T")
 
+CREATED_TICKS = 100
+SUBSCRIBED_TICKS = 200
+DISPOSED_TICKS = 1000
+
 
 def is_prime(i: int) -> bool:
     """Tests if number is prime or not"""
@@ -17,12 +21,8 @@ def is_prime(i: int) -> bool:
     if i <= 1:
         return False
 
-    _max = int(math.floor(math.sqrt(i)))
-    for j in range(2, _max + 1):
-        if not i % j:
-            return False
-
-    return True
+    _max = math.floor(math.sqrt(i))
+    return all(i % j for j in range(2, _max + 1))
 
 
 # New predicate tests
@@ -41,7 +41,7 @@ class OnNextPredicate(Generic[_T]):
 
 
 class OnErrorPredicate(Generic[_T]):
-    def __init__(self, predicate: typing.Predicate[_T]):
+    def __init__(self, predicate: typing.Predicate[_T]) -> None:
         self.predicate = predicate
 
     def __eq__(self, other: Any) -> bool:
@@ -55,9 +55,9 @@ class OnErrorPredicate(Generic[_T]):
 
 
 class ReactiveTest:
-    created = 100
-    subscribed = 200
-    disposed = 1000
+    created = CREATED_TICKS
+    subscribed = SUBSCRIBED_TICKS
+    disposed = DISPOSED_TICKS
 
     @staticmethod
     def on_next(ticks: int, value: _T) -> Recorded[_T]:

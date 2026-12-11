@@ -72,12 +72,17 @@ class TestOptimizationsList:
     def test_queued_lists_the_waiting_runs(self, mock_client):
         # A queued run has no run record yet, so the run search cannot find it. The
         # queued status reads the org's waiting runs from their own route.
-        mock_client.get.return_value = {"optimizations": [{"optimization_id": "op_1", "position": 1}]}
+        mock_client.get.side_effect = [
+            {"optimizations": [{"optimization_id": "op_1", "position": 1}], "next_cursor": "page2"},
+            {"optimizations": [{"optimization_id": "op_2", "position": 2}]},
+        ]
         args = argparse.Namespace(
             status="queued", program_name=None, optimizer_type=None, min_score=None, limit=50, offset=0
         )
         result = handle_list(mock_client, args)
-        mock_client.get.assert_called_once_with("/api/v1/optimizations/queued")
+        assert mock_client.get.call_count == 2
+        assert mock_client.get.call_args.kwargs["params"] == {"cursor": "page2"}
+        assert len(result["optimizations"]) == 2
         mock_client.post.assert_not_called()
         assert result["optimizations"][0]["optimization_id"] == "op_1"
 

@@ -37,6 +37,7 @@ from ..http_config import DEFAULT_TIMEOUT
 from ..log_config import enable_logging, supports_color
 from ..workspace import workspace_of
 from . import config as webconfig
+from . import update
 from .app import (
     DEFAULT_PORT,
     _admit,
@@ -194,6 +195,12 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         help="lovia's home: config.json, the chat history, memory and the "
         "general workspace (default ~/.lovia); one per setup kept apart",
     )
+    agent.add_argument(
+        "--no-extensions",
+        action="store_true",
+        help="load no installed extension, and offer none to install "
+        "(beta: <home>/extensions)",
+    )
 
     server = p.add_argument_group("server")
     server.add_argument(
@@ -316,6 +323,7 @@ def _warn_ignored_agent_flags(args: argparse.Namespace) -> None:
         ("--no-workspace", args.no_workspace),
         ("--lock-workspace", args.lock_workspace),
         ("--home", args.home is not None),
+        ("--no-extensions", args.no_extensions),
     ]
     ignored = [name for name, given in flags if given]
     if ignored:
@@ -722,7 +730,17 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
                     conn.trust_env = loaded.config.trust_env
                 return webconfig.run_check(conn, version=__version__, path=loaded.path)
             general = Deployment(home=home).general_workspace()
+            extensions = None
+            if not args.no_extensions:
+                from .extensions import Extensions, api_base_url
+
+                # Before the app: their scripts, lifespans and customize
+                # hooks are default_app's arguments.
+                extensions = Extensions(
+                    home, base_url=api_base_url(host, port), token=token or fresh
+                ).load()
             built_app = default_app(
+                **(extensions.app_options() if extensions else {}),
                 home=home,
                 workspace=None if args.no_workspace else _launch_dir(args, general),
                 readonly=args.readonly,
@@ -732,10 +750,25 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
                 token=token or fresh,
             )
             _add_health_alias(built_app)
+            if extensions is not None:
+                extensions.mount(built_app)
+                if failed := extensions.failures():
+                    notes.append(
+                        f"extensions failed to load: {', '.join(failed)} — see "
+                        "Settings → Extensions"
+                    )
             runtime = built_app.state.deps.config_runtime
             _warn_if_remote_capable(host, runtime.deployment)
+            if extensions is not None:
+                extensions.lock = runtime.deployment.workspace_lock()
             if not runtime.configured:
                 notes.append("no model yet — connect one on the page")
+            if update.enabled():
+                check = update.UpdateCheck(home)
+                built_app.state.deps.update = check
+                found = check.cached()  # what the last check found: no wait
+                if found is not None:
+                    notes.append(f"update available: {found.latest} — {found.command}")
         link = _admit(
             built_app,
             host=host,

@@ -31,6 +31,7 @@ __all__ = (
     "ListVectorBucketsPaginatorName",
     "ListVectorsPaginatorName",
     "PaginatorName",
+    "PartitionDateSourceType",
     "QueryVectorsPaginatorName",
     "ResourceServiceName",
     "S3VectorsServiceName",
@@ -46,6 +47,7 @@ LanguageCodeType = Literal["de", "en", "es", "fr", "it", "ja", "ko", "nl", "pt",
 ListIndexesPaginatorName = Literal["list_indexes"]
 ListVectorBucketsPaginatorName = Literal["list_vector_buckets"]
 ListVectorsPaginatorName = Literal["list_vectors"]
+PartitionDateSourceType = Literal["DeliveryTime", "EventTime"]
 QueryVectorsPaginatorName = Literal["query_vectors"]
 SseTypeType = Literal["AES256", "aws:kms"]
 S3VectorsServiceName = Literal["s3vectors"]

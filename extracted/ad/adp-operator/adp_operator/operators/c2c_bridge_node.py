@@ -5,6 +5,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import select
 import socket
 import ssl
@@ -37,6 +38,32 @@ TLS_CERTIFICATE_LIFETIME_DAYS = 3650
 DEFAULT_DATA_LANES = 4
 MAX_DATA_LANES = 8
 DATA_LANE_RECONNECT_DELAY = 1
+
+
+def parse_bridge_target(value: str) -> tuple[str, int]:
+    host, separator, port_text = value.partition(":")
+    try:
+        port = int(port_text) if separator else 8388
+        if not 1 <= port <= 65535:
+            raise ValueError
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            ascii_host = host.removesuffix(".").encode("idna").decode("ascii")
+            labels = ascii_host.split(".")
+            if (
+                not host
+                or len(ascii_host) > 253
+                or not all(
+                    1 <= len(label) <= 63
+                    and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+                    for label in labels
+                )
+            ):
+                raise ValueError
+    except (UnicodeError, ValueError) as error:
+        raise ValueError("--target 必须是 IPv4 地址或域名，可附加 :端口") from error
+    return host, port
 
 
 class C2CBridgeNode(PermanentOperator):
@@ -715,20 +742,16 @@ if __name__ == "__main__":
     from adp_operator import serve
 
     parser = argparse.ArgumentParser(description="C2C 桥接节点")
-    parser.add_argument("--target", metavar="IP[:PORT]")
+    parser.add_argument("--target", metavar="HOST[:PORT]")
     parser.add_argument("--name", "--node-id", dest="name", help="网络入口名称，默认 C2CBridgeNode_<UUID>")
     args, remaining = parser.parse_known_args(sys.argv[1:])
     if args.name is not None and (not args.name.strip() or args.name.startswith("__")):
         parser.error("--name 必须是非空名称，且不能以 __ 开头")
     node_id = args.name.strip() if args.name is not None else f"C2CBridgeNode_{uuid.uuid4().hex}"
-    host, separator, port_text = (args.target or "127.0.0.1:8388").partition(":")
     try:
-        ipaddress.IPv4Address(host)
-        port = int(port_text) if separator else 8388
-        if not 1 <= port <= 65535:
-            raise ValueError
-    except ValueError:
-        parser.error("--target 必须是 IPv4 地址或 IPv4:端口")
+        host, port = parse_bridge_target(args.target or "127.0.0.1:8388")
+    except ValueError as error:
+        parser.error(str(error))
     C2CBridgeNode.target = (host, port) if args.target else None
     serve(
         C2CBridgeNode,

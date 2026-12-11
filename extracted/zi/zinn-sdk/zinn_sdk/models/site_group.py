@@ -24,6 +24,11 @@ class SiteGroup:
             through the design system's contrast-checked tone tokens; a customer-supplied colour would render as invisible
             text on one theme and pass every gate, because bespoke CSS is valid CSS.
         notes (str): The operator's own note. Never published, never shown to anyone else.
+        rule (str): P3-163 smart group: a sites-list filter as a `GET /v1/sites` query string (`status`, `product_line`,
+            `server`, `search`, `domains`, Moz bounds; `org_id` and `group` are dropped). The group's sites are whatever
+            matches it when read, so a new matching site joins at once and no membership is stored; adding or removing sites
+            by hand is refused (422). Validated like the list: a value the list refuses is refused here.
+        smart (bool): True when `rule` is set (the group follows its filter).
         site_count (int):
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
@@ -33,6 +38,8 @@ class SiteGroup:
     name: str
     colour: SiteGroupColour
     notes: str
+    rule: str
+    smart: bool
     site_count: int
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -46,6 +53,10 @@ class SiteGroup:
         colour = self.colour.value
 
         notes = self.notes
+
+        rule = self.rule
+
+        smart = self.smart
 
         site_count = self.site_count
 
@@ -61,6 +72,8 @@ class SiteGroup:
                 "name": name,
                 "colour": colour,
                 "notes": notes,
+                "rule": rule,
+                "smart": smart,
                 "site_count": site_count,
                 "created_at": created_at,
                 "updated_at": updated_at,
@@ -80,6 +93,10 @@ class SiteGroup:
 
         notes = d.pop("notes")
 
+        rule = d.pop("rule")
+
+        smart = d.pop("smart")
+
         site_count = d.pop("site_count")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
@@ -91,6 +108,8 @@ class SiteGroup:
             name=name,
             colour=colour,
             notes=notes,
+            rule=rule,
+            smart=smart,
             site_count=site_count,
             created_at=created_at,
             updated_at=updated_at,

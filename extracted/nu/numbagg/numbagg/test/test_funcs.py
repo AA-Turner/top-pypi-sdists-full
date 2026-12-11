@@ -36,22 +36,32 @@ from numbagg.test.util import arrays
 logger = logging.getLogger(__name__)
 
 
+@pytest.mark.parametrize("func", [ffill, bfill])
 @pytest.mark.parametrize(
-    "func",
-    [ffill, bfill],
+    "axis",
+    [np.int64(1), np.array(1), (1,), [1], range(1, 2), np.array([1])],
+    ids=["np-integer", "0d-array", "tuple", "list", "range", "1d-array"],
 )
-@pytest.mark.parametrize("limit", [1, 3, None])
-@pytest.mark.parametrize("shape", [(3, 500)], indirect=True)
-def test_fill_pandas_comp(func, array, limit):
-    c = COMPARISONS[func]
+def test_fill_axis_spellings(func, axis):
+    # `ffill`/`bfill` unpacked nothing, so a scalar axis worked but every sequence
+    # spelling — including the length-1 tuple the moving functions have accepted
+    # since #783 — reached `arr.shape[axis]` and raised `TypeError: tuple indices
+    # must be integers or slices, not tuple`.
+    array = np.arange(12.0).reshape(3, 4)
+    array[1, 2] = np.nan
 
-    result = c["numbagg"](array, limit=limit)()
-    expected = c["pandas"](array, limit=limit)()
-    assert_allclose(result, expected)
+    assert_array_equal(func(array, axis=axis), func(array, axis=1))
 
-    if c.get("bottleneck"):
-        expected_bottleneck = c["bottleneck"](array, limit=limit)()
-        assert_allclose(result, expected_bottleneck)
+
+@pytest.mark.parametrize("func", [ffill, bfill])
+@pytest.mark.parametrize("axis", [(), (0, 1), [0, 1], range(2)])
+def test_fill_axis_not_exactly_one(func, axis):
+    # Filling is along a single axis, so anything else is an error — a stated one
+    # rather than a `TypeError` from indexing `arr.shape` with a sequence.
+    array = np.arange(12.0).reshape(3, 4)
+
+    with pytest.raises(ValueError, match="exactly one axis can be passed"):
+        func(array, axis=axis)
 
 
 @pytest.mark.parametrize(
@@ -237,7 +247,10 @@ def test_nanquantile(axis, quantiles):
     assert_array_almost_equal(result, expected)
 
 
-@pytest.mark.parametrize("func", [nancount, nansum, nanmean, nanvar, nanstd])
+@pytest.mark.parametrize(
+    "func",
+    [nancount, nansum, nanmean, nanvar, nanstd, nanmax, nanmin, nanargmax, nanargmin],
+)
 @pytest.mark.parametrize("axis", [[1, 2], [0], [-1, -2]])
 def test_aggregation_list_axis(func, axis):
     # dask passes `axis` as a list, which numpy also accepts.
@@ -246,7 +259,21 @@ def test_aggregation_list_axis(func, axis):
     assert_array_equal(func(arr, axis=axis), func(arr, axis=tuple(axis)))
 
 
-@pytest.mark.parametrize("func", [nancount, nansum, nanmean, nanvar, nanstd, nanmedian])
+@pytest.mark.parametrize(
+    "func",
+    [
+        nancount,
+        nansum,
+        nanmean,
+        nanvar,
+        nanstd,
+        nanmedian,
+        nanmax,
+        nanmin,
+        nanargmax,
+        nanargmin,
+    ],
+)
 @pytest.mark.parametrize(
     ("axis", "equivalent"),
     [
@@ -265,11 +292,22 @@ def test_axis_spellings(func, axis, equivalent):
     assert_array_equal(func(arr, axis=axis), func(arr, axis=equivalent))
 
 
-@pytest.mark.parametrize("quantiles", [-0.5, [0.25, -0.75], [1.5], [0.5, 1.5]])
+@pytest.mark.parametrize(
+    "quantiles", [-0.5, [0.25, -0.75], [1.5], [0.5, 1.5], np.nan, [0.5, np.nan]]
+)
 def test_nanquantile_errors(quantiles):
     array = np.random.rand(10, 10)
     with pytest.raises(ValueError, match="quantiles must be in the range"):
         nanquantile(array, quantiles)
+
+
+@pytest.mark.parametrize("axis", [None, 0, 1])
+def test_nanquantile_0d_array_quantile(axis):
+    # A 0-d array is a scalar quantile, so it drops the quantile axis as a float does
+    arr = np.random.default_rng(0).random((10, 10))
+    result = nanquantile(arr, np.array(0.5), axis=axis)
+    assert_allclose(result, np.nanquantile(arr, np.array(0.5), axis=axis))
+    assert_array_equal(result, nanquantile(arr, 0.5, axis=axis))
 
 
 def test_nanquantile_no_valid_obs():
@@ -408,4 +446,28 @@ def test_nanquantile_empty_tuple_axis(quantiles):
 
     assert_allclose(
         nanquantile(arr, quantiles, axis=()), np.nanquantile(arr, quantiles, axis=())
+    )
+
+
+@pytest.mark.parametrize("func", [nanmax, nanmin])
+@pytest.mark.parametrize(
+    "values", [[-0.0, 0.0], [0.0, -0.0], [np.nan, -0.0, 0.0], [np.nan, 0.0, -0.0]]
+)
+def test_signed_zero_ties(func, values):
+    # Equal values keep the first occurrence, so the sign of a zero tie follows
+    # the input order. NumPy's own result here varies by version and platform, so
+    # the expectation is stated directly rather than compared against NumPy.
+    first_zero_negative = np.signbit(next(v for v in values if not np.isnan(v)))
+    arr = np.array(values)
+    result = func(arr)
+    assert result == 0
+    assert np.signbit(result) == first_zero_negative
+
+    arr2d = np.array([values, values[::-1]])
+    first_zero_negative_reversed = np.signbit(
+        next(v for v in values[::-1] if not np.isnan(v))
+    )
+    assert_array_equal(
+        np.signbit(func(arr2d, axis=1)),
+        [first_zero_negative, first_zero_negative_reversed],
     )

@@ -363,5 +363,9 @@ def get_run(api: _http.ApiClient, run_id: str) -> EvalRun:
 
 
 def cancel(api: _http.ApiClient, run_id: str) -> EvalRun:
-    """Cancel a running or queued eval run."""
+    """Cancel a running or queued eval run, and return it cancelled.
+
+    A run that already completed or failed raises the refusal `eval_run_settled`,
+    whose values name its status.
+    """
     return _eval_run(api.post(f"/api/v1/eval-runs/{run_id}/cancel"))

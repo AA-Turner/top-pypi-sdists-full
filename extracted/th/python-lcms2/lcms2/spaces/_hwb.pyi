@@ -7,6 +7,7 @@ class HWBSpace(ColorSpace):
     name: str
     n_channels: int
     icc_colour_space_signature: bytes
+    channel_names: tuple[str, str, str]
     device_domain: list[tuple[float, float]]
 
     def to_xyz(self, hwb: np.ndarray) -> np.ndarray: ...

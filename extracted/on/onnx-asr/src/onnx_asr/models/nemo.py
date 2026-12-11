@@ -5,18 +5,14 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
-from onnx_asr.utils import is_float32_array, is_int64_array
+from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
 class _NemoConformer(_AsrWithDecoding):
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        return {"vocab": "vocab.txt"}
-
     @property
     def _features_size(self) -> int:
         return self.config.get("features_size", 80)
@@ -36,7 +32,7 @@ class _NemoConformer(_AsrWithDecoding):
 
 
 class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
-    """NeMo Conformer CTC model implementations."""
+    """NeMo CTC model implementation."""
 
     def __init__(  # noqa: D107
         self,
@@ -45,19 +41,16 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx"} | _NemoConformer._get_model_files(quantization)
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
+        # Some convolutional CTC exports omit the length input.
+        self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        (logprobs,) = self._model.run(["logprobs"], {"audio_signal": features, "length": features_lens})
+        (logprobs,) = self._model.run(
+            ["logprobs"], {"audio_signal": features} | ({"length": features_lens} if self._model_has_length else {})
+        )
         assert is_float32_array(logprobs)
         return logprobs, (features_lens - 1) // self._subsampling_factor + 1
 
@@ -75,25 +68,15 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder_joint = rt.InferenceSession(model_files["decoder_joint"], **onnx_options)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"encoder-model{suffix}.onnx",
-            "decoder_joint": f"decoder_joint-model{suffix}.onnx",
-        } | _NemoConformer._get_model_files(quantization)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder_joint = create_onnx_session(model_files["decoder_joint"], onnx_options)
 
     @property
     def _max_tokens_per_step(self) -> int:
         return self.config.get("max_tokens_per_step", 10)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_out, encoder_out_lens = self._encoder.run(
             ["outputs", "encoded_lengths"], {"audio_signal": features, "length": features_lens}
@@ -148,10 +131,8 @@ class NemoConformerAED(_NemoConformer):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
 
         self._tokens = {token: id for id, token in self._vocab.items()}
         self._eos_token_id = self._tokens["<|endoftext|>"]
@@ -174,23 +155,15 @@ class NemoConformerAED(_NemoConformer):
         )
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return [*TensorRtOptions.get_provider_names(), "CoreMLExecutionProvider"]
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"encoder-model{suffix}.onnx",
-            "decoder": f"decoder-model{suffix}.onnx",
-        } | _NemoConformer._get_model_files(quantization)
 
     @property
     def _max_sequence_length(self) -> int:
         return self.config.get("max_sequence_length", 1024)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_embeddings, encoder_mask = self._encoder.run(
             ["encoder_embeddings", "encoder_mask"], {"audio_signal": features, "length": features_lens}
@@ -225,17 +198,23 @@ class NemoConformerAED(_NemoConformer):
         encoder_mask: npt.NDArray[np.int64],
         /,
         **kwargs: object | None,
-    ) -> Iterator[tuple[Iterable[int], None, Iterable[float]]]:
+    ) -> Iterator[tuple[Iterable[int], None, Iterable[float], None]]:
         batch_size = encoder_embeddings.shape[0]
         batch_tokens = np.repeat(self._transcribe_input, batch_size, axis=0)
 
         language = kwargs.get("language")
         if language:
-            batch_tokens[:, 4] = self._tokens[f"<|{language}|>"]
+            code = str(language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            batch_tokens[:, 4] = token
 
         target_language = kwargs.get("target_language") or language
         if target_language:
-            batch_tokens[:, 5] = self._tokens[f"<|{target_language}|>"]
+            code = str(target_language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            batch_tokens[:, 5] = token
 
         pnc = kwargs.get("pnc")
         if pnc is not None:
@@ -263,4 +242,5 @@ class NemoConformerAED(_NemoConformer):
                 [id for id in tokens if not self._vocab[id].startswith("<|")],
                 None,
                 logprobs[tokens != self._eos_token_id],
+                None,
             )

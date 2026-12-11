@@ -109,7 +109,7 @@ fn cross_file_warnings(
         // Followed to the file MD057 resolves it to, the file MD051 then
         // checks the fragment in.
         match document_links.resolve(&link.target_path, Some(&self_policy)) {
-            LinkResolution::Target(target) => {
+            LinkResolution::Target(target, _) => {
                 if is_self(&target) {
                     index_self(&mut workspace_index);
                     continue;
@@ -871,6 +871,16 @@ pub fn process_stdin(
                         }
                     }
                 }
+            }
+            if let Some(hint) = file_processor::ReflowHint::for_run(args, quiet, &output_format) {
+                hint.observe(
+                    &fixed_content,
+                    &remaining_warnings,
+                    effective_rules,
+                    config,
+                    config_path.as_deref(),
+                );
+                hint.report(&fix_writer);
             }
             // Stdout holds the rewritten document here, so this stream is
             // where a machine-readable format is read from, and prose ends

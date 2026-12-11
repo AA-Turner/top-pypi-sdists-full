@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mt5linux"
-version = "1.1.1"
+version = "1.1.4"
 description = "MetaTrader5 for linux users"
 readme = "README.md"
 license = {text = "MIT"}
@@ -17,6 +17,9 @@ dependencies = [
     "rpyc>=6.0.0,<7",
 ]
 
+[project.scripts]
+mt5linux = "mt5linux.__main__:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["mt5linux*"]
@@ -25,4 +28,16 @@ include = ["mt5linux*"]
 Homepage = "https://github.com/lucas-campagna/mt5linux"
 
 [project.optional-dependencies]
-dev = ["build", "twine"]
+dev = ["build", "twine", "pytest", "ruff"]
+linux = ["PyYAML>=6.0"]
+autocomplete = ["argcomplete>=3.0.0"]
+
+[tool.pytest.ini_options]
+markers = [
+    "e2e: end-to-end tests that need a live MetaTrader 5 server (see tests/e2e)",
+    "trading: e2e tests that place real orders (opt-in via MT5_E2E_ALLOW_ORDER_SEND=1)",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Best-effort cleanup in e2e teardowns must not mask test results.
+"tests/e2e/*" = ["S110", "BLE001"]

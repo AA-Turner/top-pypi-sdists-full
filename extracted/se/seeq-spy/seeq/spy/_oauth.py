@@ -24,7 +24,7 @@ import webbrowser
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, NoReturn, Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from seeq.base import util
@@ -43,8 +43,9 @@ _NO_WINDOWS_KEYCHAIN = ('Seeq browser sign-in keeps its session in the Windows C
                         'with an access key.')
 
 
-def sign_in(client: ApiClient, seeq_url: str, status: Status, code: Optional[str] = None) -> str:
+def sign_in(client: ApiClient, seeq_url: str, status: Status, code: Optional[str] = None, browser: bool = True) -> str:
     # Returns a Seeq session token: the saved one while Seeq still accepts it, otherwise a new one from the browser.
+    # Without a browser (browser=False, or none could open), it stops with a link instead, for a second call with code.
     seeq_url = seeq_url.rstrip('/')
     store = _Store(seeq_url)
 
@@ -72,7 +73,7 @@ def sign_in(client: ApiClient, seeq_url: str, status: Status, code: Optional[str
             except ApiException:
                 pass
 
-        return _authorize(client, store, seeq_url, status, saved.get('pending_verifier'))
+        return _authorize(client, store, seeq_url, status, saved.get('pending_verifier'), browser)
 
 
 def forget(seeq_url: str, token: Optional[str]) -> None:
@@ -86,7 +87,8 @@ def forget(seeq_url: str, token: Optional[str]) -> None:
             store.delete()
 
 
-def _authorize(client: ApiClient, store: _Store, seeq_url: str, status: Status, pending_verifier: Optional[str]) -> str:
+def _authorize(client: ApiClient, store: _Store, seeq_url: str, status: Status, pending_verifier: Optional[str],
+               browser: bool) -> str:
     # Seeq answers 404 here when it does not support browser sign-in (older versions, or no SSO directory).
     try:
         client.request('GET', f'{seeq_url}/.well-known/oauth-authorization-server')
@@ -111,21 +113,28 @@ def _authorize(client: ApiClient, store: _Store, seeq_url: str, status: Status, 
             'response_type': 'code', 'client_id': CLIENT_ID, 'redirect_uri': redirect_uri, 'scope': 'seeq.access',
             'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
 
+    # No browser here (browser=False, or webbrowser.open returns False): ask Seeq to show the code on the page
+    # instead, remember the verifier, and let a second spy.login(auth_code=...) call finish. A browser can open where
+    # no one will see it, such as on a coding agent's remote machine, so the caller can skip it.
+    def stop_with_link() -> NoReturn:
+        store.save({'pending_verifier': verifier})
+        raise SPyRuntimeError(
+            'Seeq sign-in needs approval in a browser.\n'
+            'Ask the user to open this URL, allow access, and report back the code Seeq shows:\n'
+            f'{authorize_url(OUT_OF_BAND_REDIRECT)}\n'
+            f"Then run: spy.login(url='{seeq_url}', auth_code='<that code>')")
+
+    # Without a browser there's no redirect to listen for, and a sandbox may not allow listening at all
+    if not browser:
+        stop_with_link()
+
     # The temporary loopback callback for the browser's redirect (port 0 lets the OS pick a free port).
     with _CallbackServer(('127.0.0.1', 0), _CallbackHandler) as server:
         server.state = state
         redirect_uri = f'http://127.0.0.1:{server.server_port}/callback'
         browser_url = authorize_url(redirect_uri)
-
-        # No local browser (webbrowser.open returns False): ask Seeq to show the code on the page instead, remember
-        # the verifier, and let a second spy.login(auth_code=...) call finish.
         if not webbrowser.open(browser_url):
-            store.save({'pending_verifier': verifier})
-            raise SPyRuntimeError(
-                'Seeq sign-in needs approval in a browser.\n'
-                'Ask the user to open this URL, allow access, and report back the code Seeq shows:\n'
-                f'{authorize_url(OUT_OF_BAND_REDIRECT)}\n'
-                f"Then run: spy.login(url='{seeq_url}', auth_code='<that code>')")
+            stop_with_link()
 
         # Wait up to five minutes for the browser to come back with the code (or with an error on Cancel).
         status.update(f'Opening Seeq sign-in in your browser. If it does not open, visit: {browser_url}',

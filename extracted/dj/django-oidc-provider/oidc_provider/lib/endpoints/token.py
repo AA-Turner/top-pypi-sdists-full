@@ -14,19 +14,23 @@ from oidc_provider.lib.utils.oauth2 import extract_client_auth
 from oidc_provider.lib.utils.sanitization import sanitize_client_id
 from oidc_provider.lib.utils.token import create_id_token
 from oidc_provider.lib.utils.token import create_token
+from oidc_provider.lib.utils.token import encode_access_token
 from oidc_provider.lib.utils.token import encode_id_token
 from oidc_provider.models import Client
 from oidc_provider.models import Code
 from oidc_provider.models import Token
+from oidc_provider.models import hash_code
 
 logger = logging.getLogger(__name__)
 
 
-class TokenEndpoint(object):
+class TokenEndpoint:
     def __init__(self, request):
         self.request = request
         self.params = {}
         self.user = None
+        # Set when the code doesn't exist, maybe because it was already used.
+        self.unknown_code = None
         self._extract_params()
 
     def _extract_params(self):
@@ -54,32 +58,36 @@ class TokenEndpoint(object):
             raise TokenError("invalid_client")
 
         if self.client.client_type == "confidential":
-            if not (self.client.client_secret == self.params["client_secret"]):
-                logger.debug(
-                    "[Token] Invalid client secret: client %s do not have secret %s",
-                    self.client.client_id,
-                    self.client.client_secret,
-                )
+            if not self.client.check_secret(self.params["client_secret"]):
+                logger.debug("[Token] Invalid client secret for client %s", self.client.client_id)
                 raise TokenError("invalid_client")
 
         if self.params["grant_type"] == "authorization_code":
-            if self.params["redirect_uri"] not in self.client.redirect_uris:
-                logger.debug("[Token] Invalid redirect uri: %s", self.params["redirect_uri"])
-                raise TokenError("invalid_client")
-
             try:
                 self.code = Code.objects.select_for_update(nowait=True).get(
                     code=self.params["code"]
                 )
             except DatabaseError:
-                logger.debug("[Token] Code cannot be reused: %s", self.params["code"])
+                logger.debug("[Token] Code cannot be reused")
                 raise TokenError("invalid_grant")
             except Code.DoesNotExist:
-                logger.debug("[Token] Code does not exist: %s", self.params["code"])
+                logger.debug("[Token] Code does not exist")
+                self.unknown_code = self.params["code"]
                 raise TokenError("invalid_grant")
 
             if not (self.code.client == self.client) or self.code.has_expired():
                 logger.debug("[Token] Invalid code: invalid client or code has expired")
+                raise TokenError("invalid_grant")
+
+            # The redirect_uri must be identical to the one of the authorization request
+            # (RFC 6749 section 4.1.3, OIDC Core 3.1.3.2).
+            if self.code.redirect_uri:
+                redirect_uri_ok = self.params["redirect_uri"] == self.code.redirect_uri
+            else:
+                # Codes issued before the redirect_uri was stored.
+                redirect_uri_ok = self.params["redirect_uri"] in self.client.redirect_uris
+            if not redirect_uri_ok:
+                logger.debug("[Token] Invalid redirect uri: %s", self.params["redirect_uri"])
                 raise TokenError("invalid_grant")
 
             # Validate PKCE parameters.
@@ -132,9 +140,11 @@ class TokenEndpoint(object):
                 )
 
             except Token.DoesNotExist:
-                logger.debug(
-                    "[Token] Refresh token does not exist: %s", self.params["refresh_token"]
-                )
+                logger.debug("[Token] Refresh token does not exist")
+                raise TokenError("invalid_grant")
+
+            if self.token.has_refresh_expired():
+                logger.debug("[Token] Refresh token has expired")
                 raise TokenError("invalid_grant")
         elif self.params["grant_type"] == "client_credentials":
             if not self.client._scope:
@@ -168,6 +178,25 @@ class TokenEndpoint(object):
             token_scopes.extend(self.client.scope)
         return token_scopes
 
+    def revoke_unknown_code_tokens(self):
+        """
+        An authorization code used more than once must be denied, and the tokens issued
+        from it should be revoked (RFC 6749 section 4.1.2, OIDC Core 3.1.3.2).
+        Used codes are deleted, so their tokens are found by the code's hash.
+        """
+        if not self.unknown_code:
+            return 0
+        revoked, _ = Token.objects.filter(
+            code_hash=hash_code(self.unknown_code), client=self.client
+        ).delete()
+        if revoked:
+            logger.warning(
+                "[Token] Authorization code reused: revoked %s token(s) of client %s",
+                revoked,
+                self.client.client_id,
+            )
+        return revoked
+
     def create_response_dic(self):
         if self.params["grant_type"] == "authorization_code":
             return self.create_code_response_dic()
@@ -184,6 +213,7 @@ class TokenEndpoint(object):
             client=client,
             scope=scope,
         )
+        self.issued_token = token
 
         return token
 
@@ -195,6 +225,8 @@ class TokenEndpoint(object):
             client=self.code.client,
             scope=self.code.scope,
         )
+        token.code_hash = hash_code(self.code.code)
+        access_token = encode_access_token(token, self.request)
 
         if self.code.is_authentication:
             id_token_dic = create_id_token(
@@ -205,6 +237,7 @@ class TokenEndpoint(object):
                 at_hash=token.at_hash,
                 request=self.request,
                 scope=token.scope,
+                sid=self.code.sid,
             )
         else:
             id_token_dic = {}
@@ -217,12 +250,17 @@ class TokenEndpoint(object):
         self.code.delete()
 
         dic = {
-            "access_token": token.access_token,
+            "access_token": access_token,
             "refresh_token": token.refresh_token,
             "token_type": "bearer",
             "expires_in": settings.get("OIDC_TOKEN_EXPIRE"),
-            "id_token": encode_id_token(id_token_dic, token.client),
         }
+        if id_token_dic:
+            dic["id_token"] = encode_id_token(id_token_dic, token.client)
+
+        # The granted scope may differ from the requested one (RFC 6749 section 5.1).
+        if settings.get("OIDC_RESTRICT_SCOPES_TO_CLIENT"):
+            dic["scope"] = " ".join(token.scope)
 
         return dic
 
@@ -240,6 +278,9 @@ class TokenEndpoint(object):
             client=self.token.client,
             scope=scope,
         )
+        # Keep the link to the code, so reusing it also revokes refreshed tokens.
+        token.code_hash = self.token.code_hash
+        access_token = encode_access_token(token, self.request)
 
         # If the Token has an id_token it's an Authentication request.
         if self.token.id_token:
@@ -251,6 +292,11 @@ class TokenEndpoint(object):
                 at_hash=token.at_hash,
                 request=self.request,
                 scope=token.scope,
+                # auth_time must be the time of the original authentication
+                # (OIDC Core 12.2), not the user's latest login.
+                auth_time=self.token.id_token.get("auth_time"),
+                # Same OP session, so the same sid.
+                sid=self.token.id_token.get("sid", ""),
             )
         else:
             id_token_dic = {}
@@ -263,12 +309,17 @@ class TokenEndpoint(object):
         self.token.delete()
 
         dic = {
-            "access_token": token.access_token,
+            "access_token": access_token,
             "refresh_token": token.refresh_token,
             "token_type": "bearer",
             "expires_in": settings.get("OIDC_TOKEN_EXPIRE"),
-            "id_token": encode_id_token(id_token_dic, self.token.client),
         }
+        if id_token_dic:
+            dic["id_token"] = encode_id_token(id_token_dic, self.token.client)
+
+        # The granted scope may differ from the requested one (RFC 6749 section 5.1).
+        if settings.get("OIDC_RESTRICT_SCOPES_TO_CLIENT"):
+            dic["scope"] = " ".join(token.scope)
 
         return dic
 
@@ -280,12 +331,13 @@ class TokenEndpoint(object):
             self.client,
             token_scopes,
         )
+        access_token = encode_access_token(token, self.request)
 
         id_token_dic = create_id_token(
             token=token,
             user=self.user,
             aud=self.client.client_id,
-            nonce="self.code.nonce",
+            nonce=None,
             at_hash=token.at_hash,
             request=self.request,
             scope=token.scope,
@@ -295,7 +347,7 @@ class TokenEndpoint(object):
         token.save()
 
         return {
-            "access_token": token.access_token,
+            "access_token": access_token,
             "refresh_token": token.refresh_token,
             "expires_in": settings.get("OIDC_TOKEN_EXPIRE"),
             "token_type": "bearer",
@@ -312,10 +364,11 @@ class TokenEndpoint(object):
             client=self.client,
             scope=token_scopes,
         )
+        access_token = encode_access_token(token, self.request)
         token.save()
 
         return {
-            "access_token": token.access_token,
+            "access_token": access_token,
             "expires_in": settings.get("OIDC_TOKEN_EXPIRE"),
             "token_type": "bearer",
             "scope": " ".join(token.scope),

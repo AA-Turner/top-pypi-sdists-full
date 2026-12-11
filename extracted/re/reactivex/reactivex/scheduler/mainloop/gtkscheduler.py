@@ -1,5 +1,7 @@
 from typing import Any, TypeVar, cast
 
+from typing_extensions import override
+
 from reactivex import abc, typing
 from reactivex.disposable import (
     CompositeDisposable,
@@ -10,6 +12,8 @@ from reactivex.disposable import (
 from ..periodicscheduler import PeriodicScheduler
 
 _TState = TypeVar("_TState")
+
+MILLISECONDS_PER_SECOND = 1000.0
 
 
 class GtkScheduler(PeriodicScheduler):
@@ -39,7 +43,7 @@ class GtkScheduler(PeriodicScheduler):
         state: _TState | None = None,
         periodic: bool = False,
     ) -> abc.DisposableBase:
-        msecs = max(0, int(self.to_seconds(time) * 1000.0))
+        msecs = max(0, int(self.to_seconds(time) * MILLISECONDS_PER_SECOND))
 
         sad = SingleAssignmentDisposable()
 
@@ -122,6 +126,7 @@ class GtkScheduler(PeriodicScheduler):
         duetime = self.to_datetime(duetime)
         return self._gtk_schedule(duetime - self.now, action, state=state)
 
+    @override
     def schedule_periodic(
         self,
         period: typing.RelativeTime,

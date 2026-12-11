@@ -370,7 +370,7 @@ pub fn convert_nulls(v: JValue) -> JValue {
             JValue::Array(Rc::new(new), f)
         }
         JValue::Object(o) => {
-            let mut new = Object::new();
+            let mut new = Object::default();
             for (k, val) in o.iter() {
                 new.insert(k.clone(), convert_nulls(val.clone()));
             }

@@ -175,6 +175,7 @@ exclude = [
     "/CONTRIBUTING.md",
     "/Makefile",
     "/catalog-info.yaml",
+    "/lgtm.yaml",
     "/release-info.yaml",
     "/tasks.py",
     "/ovide/",

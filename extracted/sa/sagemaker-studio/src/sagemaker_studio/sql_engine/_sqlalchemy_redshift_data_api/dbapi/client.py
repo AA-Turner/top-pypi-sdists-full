@@ -11,6 +11,8 @@ from typing import Any, Dict
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError, PartialCredentialsError
 
+from sagemaker_studio._user_agent import tag_client
+
 from .connection_params import ConnectionParams
 from .exceptions import ClusterNotFoundError, InterfaceError, OperationalError
 
@@ -118,7 +120,7 @@ class RedshiftDataAPIClient:
             endpoint_url = os.environ.get(REDSHIFT_DATA_ENDPOINT_URL_ENV_VAR)
             if endpoint_url:
                 client_kwargs["endpoint_url"] = endpoint_url
-            self._client = self._session.client("redshift-data", **client_kwargs)
+            self._client = tag_client(self._session.client("redshift-data", **client_kwargs))
 
         except (NoCredentialsError, PartialCredentialsError) as e:
             # These are boto3 credential exceptions that should be caught at the session level

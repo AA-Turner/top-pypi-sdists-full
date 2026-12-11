@@ -35,7 +35,7 @@ from . import shipped
 
 KINDS = ('source', 'ai', 'task', 'draft', 'agent')
 KIND_WORDS = {'source': 'Read/write a system', 'ai': 'AI judgment', 'task': 'Open a task', 'draft': 'Send a message', 'agent': 'Hand to an agent'}
-USES_AI = ('ai', 'draft', 'agent')            # what "no AI used" is counted from: a draft is written by the model too
+USES_AI = ('ai', 'agent')            # what "no AI used" is counted from: a draft step lays the words its AI step wrote
 STEP_KEYS = ('id', 'kind', 'label', 'only_if')
 ONLY_IF = ('yes', 'no', 'rows', 'empty')
 OUTPUTS = ('text', 'yes_no', 'fields')
@@ -139,6 +139,15 @@ def steps_of(cfg: dict) -> list:
     if isinstance(f, list) and f: return f
     if (r := report_steps(cfg)): return r
     return [{'id': 's1', 'kind': 'agent', 'label': 'Agent works it', 'prompt': (cfg or {}).get('prompt') or '', 'skill': (cfg or {}).get('skill') or ''}]
+
+
+def held(cfg: dict) -> list:
+    """The steps as a run reads them (agent_brief): its agent step with the words and skill it runs by - a lone one the routine's own, one
+    behind other steps its own first. The one 'before' a change is read against: its card, its record and its press's check."""
+    s = steps_of(cfg)
+    if not (s and isinstance(s[-1], dict) and s[-1].get('kind') == 'agent'): return s
+    first, then = (s[-1], cfg) if len(s) > 1 else (cfg, s[-1])
+    return [*s[:-1], {**s[-1], **{k: first.get(k) or then.get(k) or '' for k in ('prompt', 'skill')}}]
 
 
 def report_steps(cfg: dict) -> list:
@@ -388,9 +397,14 @@ def _standing(store) -> dict:
 
 def standing(store, sid, step: dict, cfg: dict = None) -> bool:
     """Did he always approve this step of routine `sid` making exactly this call (`cfg`: as it runs; else as saved)? A yes kept before the
-    key was the call (_saved_key) stands for the step while what it runs is what was saved - no earlier step fills in its target."""
+    key was the call (_saved_key) stands for the step while what it runs is what was saved - no earlier step fills in its target. A payment
+    never has one (presspolicy.FLOOR)."""
+    if pays(step): return False
     ks = (_standing(store).get(str(sid)) or {}) if sid else {}
     return step_key(step, cfg) in ks or (_saved_key(step) in ks and (cfg is None or step_key(step) == step_key(step, cfg)))
+def pays(step: dict) -> bool:
+    from . import presspolicy, scopes
+    return scopes.kind_of((step or {}).get('type'), step) in presspolicy.FLOOR
 def _saved_key(step: dict) -> str:
     bare = {k: v for k, v in (step or {}).items() if k != 'label'}
     return f"{bare.get('type') or ''}:{bare.get('connector_id') or ''}:" + hashlib.sha256(json.dumps(bare, sort_keys=True, default=str).encode()).hexdigest()[:24]
@@ -404,7 +418,7 @@ def grant(store, fr: dict, actor: str, ran: bool = False) -> bool:
     if not src or not key: return False
     from . import workflows
     step = next((x for x in steps_of(workflows.cfg_of(src)) if x.get('id') == fr.get('step')), None)
-    if not step or (step_key(step).split(':')[:2] != key.split(':')[:2] if ran else step_key(step) != key): return False
+    if not step or pays(step) or (step_key(step).split(':')[:2] != key.split(':')[:2] if ran else step_key(step) != key): return False
     allx = _standing(store)
     allx.setdefault(sid, {})[key] = {'step': step.get('id'), 'label': step.get('label') or step.get('type') or '', 'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
     store.set_setting(STANDING, json.dumps(allx), actor)
@@ -492,7 +506,7 @@ def _task(store, step, ctx, llm, tid, dry, warns, title):
 
 
 def _draft(store, step, ctx, llm, tid, dry, warns, title):
-    from . import outbox, slots
+    from . import slots
     # an address an earlier step read was not fixed at setup - a mail or a page could have chosen it - so that email waits for his Send
     if read := bool(_refs(step.get('to')) or _refs(step.get('cc'))): warns.append('who it goes to comes from an earlier step - check the address before you send it')
     n = len(warns)
@@ -508,8 +522,8 @@ def _draft(store, step, ctx, llm, tid, dry, warns, title):
     ch, ccs = step.get('channel') or 'email', [a for x in (cc if isinstance(cc, list) else [cc]) for a in _addrs(x)]
     tos = _addrs(to) if ch == 'email' else [to]
     if not tos or not tos[0]: raise RuntimeError('say who it goes to')
-    text = outbox.draft_message(store, ch, tos, about, llm=llm, cc=tos[1:] + ccs)
-    subject = subject or (outbox.subject_for(store, about, llm) if ch == 'email' else '')
+    # ...its words are the step's own, as its AI step wrote them ({{s2}}): no second writer redrafts them
+    text, subject = about.strip(), subject or (title if ch == 'email' else '')
     out = slots.draft(store, tid, text, to=tos[0], subject=subject, agent=slots.ROUTINE, channel=ch, cc=tos[1:] + ccs, sends=not read)
     if not out.get('ok'): raise RuntimeError(out.get('why') or 'the email could not be laid on the run task')
     if out.get('sent'): return {'head': f'sent to {to}', 'task_id': tid, 'body': text}
@@ -607,7 +621,7 @@ def app_fault(step: dict, err: str) -> dict | None:
     """The app's place when the error itself says the app is what broke - None when it reads like the steps' (a moved column, page
     or field), which is what a repair is for."""
     kind = step.get('kind')
-    if kind in ('ai', 'draft') and re.search(r'(?i)no AI is connected|no brain', err): return app_place('brain', '', step)
+    if kind == 'ai' and re.search(r'(?i)no AI is connected|no brain', err): return app_place('brain', '', step)
     if kind == 'source' and APP_FAULT.search(err): return app_place('connection', '', step)
     return None
 
@@ -677,7 +691,7 @@ def execute(store, src, tid, trigger='manual', llm=None, mail: dict = None) -> d
     from . import workflows
     cfg, sid = workflows.cfg_of(src), src.get('SourceId')
     steps, title = steps_of(cfg), cfg.get('title') or src.get('Address') or 'Workflow'
-    if llm is None and any(s.get('kind') in ('ai', 'draft') for s in steps): llm = _llm(store)
+    if llm is None and any(s.get('kind') == 'ai' for s in steps): llm = _llm(store)
     ctx, recs, repairs = context(cfg, trigger, sid, mail=mail), [], []
     at, ref = datetime.now().strftime('%Y-%m-%d %H:%M:%S'), task_ref(tid)
     from .conversation import ep
@@ -854,7 +868,7 @@ def resume(store, fr: dict, result: dict = None) -> dict | None:
            'trigger': trigger, 'subject': run.get('subject'), 'task_id': tid, 'steps': recs, 'run_id': run['runId']}
     with workflows._LOCK: workflows._STARTING.add(tid)
     store.set_report_run_steps(run['runId'], recs, summary='')         # walking again: a restart from here is a cut run (keep_cut_runs)
-    llm = _llm(store) if any(s.get('kind') in ('ai', 'draft') for s in steps[start:]) else None
+    llm = _llm(store) if any(s.get('kind') == 'ai' for s in steps[start:]) else None
     # ...its span from the run's own stamp, the wait for his yes in it: a span of working time alone put a resumed run's end (at + ms) before
     # the turn it went on in had started (Windows CI, 2026-12-04)
     from .conversation import ep
@@ -933,18 +947,22 @@ def repair(store, cfg: dict, run: dict, llm, sid=None) -> dict:
     return compose._rounds(store, llm, REPAIR_SYSTEM, user, compose.MAX_PEEKS, finish, garbled=REPAIR_GARBLED)
 
 
-def apply(store, sid: int, new: list, actor: str, why: str = '') -> list:
-    """Save a repaired list onto the workflow - re-validated, audited - and return what changed."""
+def change(new: list) -> dict:
+    """The config steps `new` are saved as: the steps, and a lone agent step's words and skill as the routine's own (workflows.definition
+    reads the routine's first), so they change together - the one object a change card shows and its press saves."""
+    return {'flow': new, **({'prompt': new[0].get('prompt') or '', 'skill': new[0].get('skill') or ''} if not is_flow({'flow': new}) else {})}
+
+
+def apply(store, sid: int, new: list, actor: str, why: str = '', patch: dict = None) -> list:
+    """Save a repaired list onto the workflow, with `patch` (its clock, its name) in the same save - re-validated, audited - and return what changed."""
     from . import workflows
     src = store.get_source(int(sid))
     if not src: raise RuntimeError('that workflow is gone')
     ok, bad = validate(store, new)
     if not ok: raise RuntimeError(f'the repaired steps do not hold: {bad}')
     cfg = workflows.cfg_of(src); d = diff(steps_of(cfg), new)
-    # ...a lone agent step is the routine's own instructions (workflows: its prompt wins over the step's), so they change together
-    lone = {'prompt': new[0].get('prompt') or '', 'skill': new[0].get('skill') or ''} if not is_flow({'flow': new}) else {}
-    workflows.save(store, {'SourceId': src['SourceId'], 'ConfigPatch': {'flow': new, **lone}}, actor)
-    store.audit('source', src['SourceId'], 'flow_repaired', actor, detail={'why': why[:300], 'diff': d})
+    workflows.save(store, {'SourceId': src['SourceId'], 'ConfigPatch': {**change(new), **(patch or {})}}, actor)
+    if d: store.audit('source', src['SourceId'], 'flow_repaired', actor, detail={'why': why[:300], 'diff': d})
     return d
 
 

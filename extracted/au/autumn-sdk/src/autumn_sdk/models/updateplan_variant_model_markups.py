@@ -2802,12 +2802,12 @@ class UpdatePlanBillingControlsRequestBody(BaseModel):
         return m
 
 
-class MigrationTypedDict(TypedDict):
+class UpdatePlanMigrationTypedDict(TypedDict):
     draft: NotRequired[bool]
     include_custom: NotRequired[bool]
 
 
-class Migration(BaseModel):
+class UpdatePlanMigration(BaseModel):
     draft: Optional[bool] = False
 
     include_custom: Optional[bool] = None

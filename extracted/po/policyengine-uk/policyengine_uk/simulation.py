@@ -12,6 +12,7 @@ import pandas as pd
 
 # PolicyEngine core imports
 from policyengine_core.data import Dataset
+from policyengine_core.data_storage.store_history import next_sequence_number
 from policyengine_core.enums import Enum as CoreEnum
 from policyengine_core.periods import Period, period as period_
 from policyengine_core.parameters import Parameter
@@ -20,7 +21,10 @@ from policyengine_core.simulations import Simulation as CoreSimulation
 from policyengine_core.simulations.simulation import (
     _uprating_index_value,
 )
-from policyengine_core.tools.hugging_face import download_huggingface_dataset
+from policyengine_core.tools.hugging_face import (
+    download_huggingface_dataset,
+    parse_hf_url,
+)
 from policyengine_core.tracers import FullTracer, SimpleTracer
 
 from policyengine_uk.utils.dated_reforms import read_parameter_changes
@@ -160,9 +164,6 @@ def _scenario_assignments(scenario) -> list:
 def _canonical_parameter_paths(changes: dict) -> dict:
     """Changes keyed by canonical parameter paths (labour supply aliases)."""
     return canonicalize_parameter_changes(changes)
-
-
-from microdf import MicroDataFrame
 
 
 class _InputKeyLog(set):
@@ -770,15 +771,7 @@ class Simulation(CoreSimulation):
     def _record_derived(self, variable_name):
         # The value depends on which other periods hold inputs, as an uprated
         # one does in Core, so an input set for any period can change it.
-        history = getattr(self, "_get_store_history", None)
-        if callable(history):
-            # Store-history tracking is available in newer Core releases;
-            # the declared minimum already caches formula results without it.
-            from policyengine_core.data_storage.store_history import (
-                next_sequence_number,
-            )
-
-            history().record_derived(variable_name, next_sequence_number())
+        self._get_store_history().record_derived(variable_name, next_sequence_number())
 
     def _index_growth(self, index_name, source, period):
         # Core's uprating factor: the ratio of the index at the two starts,
@@ -1366,13 +1359,32 @@ class Simulation(CoreSimulation):
         """Build simulation from a HuggingFace dataset URL.
 
         Args:
-            url: HuggingFace URL in format "hf://owner/repo/filename"
+            url: HuggingFace URL in format
+                "hf://owner/repo/path/to/file.h5[@revision]". The path may
+                include folders.
 
         Raises:
-            ValueError: If URL is not a HuggingFace URL
+            ValueError: If URL is not a HuggingFace URL, names a dataset
+                repository (``hf://datasets/...``), or names no file after
+                the owner and repository.
         """
         if not url.startswith("hf://"):
             raise ValueError(f"Non-HuggingFace URLs are currently not supported.")
+        if url.startswith("hf://datasets/"):
+            raise ValueError(
+                f"Hugging Face dataset repositories are not supported: {url}. "
+                "policyengine-core downloads hf:// files from model "
+                "repositories (hf://owner/repo/path/to/file[@version]); "
+                "download a file from a dataset repository first and pass "
+                "its local path."
+            )
+
+        owner, repo, file_path, version = parse_hf_url(url)
+        if not file_path or file_path.endswith("/"):
+            raise ValueError(
+                f"Invalid hf:// URL format: {url}. It names no file after the "
+                "repository. Expected format: hf://owner/repo/path/to/file[@version]"
+            )
 
         # Return early from in-memory cache if available: skips HDF5 reading,
         # uprating and enum encoding (~2.2s on the first load).
@@ -1384,18 +1396,9 @@ class Simulation(CoreSimulation):
             self._restore_cgt_extension_provenance(multi_year_dataset)
             return
 
-        # Parse HuggingFace URL components
-        owner, repo, filename = url.split("/")[-3:]
-        if "@" in filename:
-            version = filename.split("@")[-1]
-            filename = filename.split("@")[0]
-        else:
-            version = None
-
-        # Download dataset from HuggingFace
         dataset_file = download_huggingface_dataset(
             repo=f"{owner}/{repo}",
-            repo_filename=filename,
+            repo_filename=file_path,
             version=version,
         )
 
@@ -1900,35 +1903,6 @@ class Simulation(CoreSimulation):
                     ] = copy.deepcopy(origin)
                 holder.delete_arrays(known_period)
 
-    def calculate_all(self, year: int) -> None:
-        person, benunit, household = (
-            pd.DataFrame(),
-            pd.DataFrame(),
-            pd.DataFrame(),
-        )
-        period = str(year)
-        for variable in self.tax_benefit_system.variables.values():
-            entity = variable.entity.key
-            result = self.calculate(variable.name, period).values
-            if entity == "person":
-                person[variable.name] = result
-            elif entity == "benunit":
-                benunit[variable.name] = result
-            elif entity == "household":
-                household[variable.name] = result
-
-        person = MicroDataFrame(person, weights="person_weight")
-        benunit = MicroDataFrame(benunit, weights="benunit_weight")
-        household = MicroDataFrame(household, weights="household_weight")
-
-        return UKSingleYearDataset(
-            person=person,
-            benunit=benunit,
-            household=household,
-            fiscal_year=year,
-            savings_income_projection=getattr(self, "_savings_income_projection", None),
-        )
-
     def _calculate(self, variable_name: str, period: Period = None):
         # Core requires an indexed input to have no formula. Keep the legacy
         # CPI declaration, but carry split dataset BSP nominally after the
@@ -1975,7 +1949,7 @@ class Simulation(CoreSimulation):
 
     def calculate(
         self,
-        variable_name: str = None,
+        variable_name: str,
         period: str = None,
         map_to: str = None,
         decode_enums: bool = False,
@@ -1983,8 +1957,6 @@ class Simulation(CoreSimulation):
         if self._cgt_calculation_depth == 0 and self._external_input_change_pending:
             self._external_input_change_pending = False
             drop_calculated_values(self)
-        if variable_name is None:
-            return self.calculate_all()
         tracer: SimpleTracer = self.tracer
         if len(tracer.stack) == 0:
             # Only decode enums to string values when we're not within
@@ -2144,69 +2116,3 @@ class Simulation(CoreSimulation):
             except ValueError:
                 continue
         return list(all_dependencies)
-
-    def compare(
-        self,
-        other: "Simulation",
-        variables: list[str] = None,
-        period: str = None,
-        change_only: bool = False,
-    ):
-        """Compare two simulations for a specific variable list.
-
-        Args:
-            other: Another Simulation instance to compare against
-            variables: List of variable names to compare. If None, compares all variables.
-
-        Returns:
-            DataFrame with comparison results
-        """
-
-        if variables is None:
-            variables = self.input_variables + [
-                "hbai_household_net_income",
-            ]
-
-        df_self = self.calculate_dataframe(variables, period=period)
-        df_other = other.calculate_dataframe(variables, period=period)
-
-        df_combined = pd.concat([df_self, df_other], axis=1, keys=["self", "other"])
-        # Reset columns, then order by variable name first then self/other
-        df_combined.columns = [f"{var}_{entity}" for entity, var in df_combined.columns]
-        # Add change where applicable (numeric only)
-        for variable in variables:
-            self_col = f"{variable}_self"
-            other_col = f"{variable}_other"
-            try:
-                df_combined[f"{variable}_change"] = (
-                    df_combined[other_col] - df_combined[self_col]
-                )
-            except:
-                # For other data types, use XOR
-                df_combined[f"{variable}_change"] = (
-                    df_combined[other_col] != df_combined[self_col]
-                )
-        columns = []
-
-        for variable in variables:
-            columns.extend(
-                [
-                    f"{variable}_self",
-                    f"{variable}_other",
-                    f"{variable}_change",
-                ]
-            )
-
-        if change_only:
-            variables_to_include = []
-            for variable in variables:
-                if df_combined[f"{variable}_change"].mean() > 0:
-                    variables_to_include.extend(
-                        [
-                            f"{variable}_self",
-                            f"{variable}_other",
-                            f"{variable}_change",
-                        ]
-                    )
-            columns = variables_to_include
-        return df_combined[columns]

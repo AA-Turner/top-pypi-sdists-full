@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: muxtower
-Version: 0.1.272
+Version: 0.1.276
 Summary: Approve and drive coding agents running in tmux on a remote machine, from your phone. Headless daemon + API, one Bearer token, works behind any reverse proxy.
 License-Expression: Apache-2.0
 Keywords: tmux,claude-code,codex,coding-agent,remote,approval,pwa

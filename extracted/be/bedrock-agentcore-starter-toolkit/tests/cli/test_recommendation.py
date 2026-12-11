@@ -1,8 +1,12 @@
 """Tests for the AgentCore CLI migration recommendation and the CLI banner."""
 
+import shutil
+import subprocess
+import sysconfig
 from unittest.mock import MagicMock, patch
 
 import click
+import pytest
 from typer.main import get_command
 from typer.testing import CliRunner
 
@@ -37,18 +41,19 @@ def _all_command_paths():
 
 
 class TestRecommendationModule:
-    def test_text_contains_install_uninstall_and_import(self):
+    def test_text_contains_install_uninstall_and_create(self):
         text = recommendation.recommendation_text()
         assert recommendation.INSTALL_CMD in text
         assert recommendation.UNINSTALL_CMD in text
-        assert recommendation.IMPORT_CMD in text
+        assert "agentcore create" in text
+        assert "agentcore import" not in text
         assert recommendation.SUPPRESS_ENV_VAR in text
 
-    def test_text_leads_with_no_longer_supported_headline(self):
+    def test_text_names_only_the_starter_toolkit_as_deprecated(self):
         text = recommendation.recommendation_text()
-        assert "The Starter Toolkit CLI is no longer supported." in text
+        assert "DEPRECATED: Bedrock AgentCore Starter Toolkit." in text
         assert "Please use the AgentCore CLI (@aws/agentcore)" in text
-        assert "New Bedrock AgentCore features are only accessible in the AgentCore CLI." in text
+        assert "no longer supported" not in text
 
     def test_uninstall_command_targets_the_starter_toolkit(self):
         assert recommendation.UNINSTALL_CMD == "pip uninstall bedrock-agentcore-starter-toolkit"
@@ -90,11 +95,11 @@ def _flat(text: str) -> str:
 
 # Stable phrase from the banner headline; used as the presence sentinel so
 # wording tweaks elsewhere in the message don't break these tests.
-BANNER_SENTINEL = "no longer supported"
+BANNER_SENTINEL = "DEPRECATED: Bedrock AgentCore Starter Toolkit."
 
 
 class TestBannerAcrossCommands:
-    """The banner is a top-level callback; it must fire for every command path."""
+    """Identify the toolkit across the root and all command paths."""
 
     def _stderr(self, *args, env=None):
         # Click 8.3+ captures stderr separately by default; banner goes to stderr.
@@ -121,15 +126,45 @@ class TestBannerAcrossCommands:
         stderr = self._stderr("dev", "--help", env={"AGENTCORE_SUPPRESS_RECOMMENDATION": "1"})
         assert BANNER_SENTINEL not in stderr
 
-    def test_banner_not_shown_for_bare_invocation(self):
-        # Bare `agentcore` with no subcommand shows help only; no banner clutter.
-        assert BANNER_SENTINEL not in self._stderr()
+    @pytest.mark.parametrize(
+        ("args", "exit_code", "error"),
+        [
+            ([], 0, None),
+            (["--help"], 0, None),
+            (["--version"], 2, "No such option: --version"),
+            (["no-such-command"], 2, "No such command 'no-such-command'"),
+        ],
+    )
+    def test_root_invocations_show_short_notice_and_respect_opt_out(self, args, exit_code, error, monkeypatch):
+        # Both CLIs install "agentcore". Run the launcher from the toolkit's test environment.
+        executable = shutil.which("agentcore", path=sysconfig.get_path("scripts"))
+        assert executable is not None
+        monkeypatch.delenv(recommendation.SUPPRESS_ENV_VAR, raising=False)
+        shown = subprocess.run([executable, *args], capture_output=True, text=True)
+        monkeypatch.setenv(recommendation.SUPPRESS_ENV_VAR, "1")
+        hidden = subprocess.run([executable, *args], capture_output=True, text=True)
+        assert shown.returncode == hidden.returncode == exit_code
+        assert shown.stdout == hidden.stdout
+        if args == ["--help"]:
+            assert "Commands" in shown.stdout
+        else:
+            assert shown.stdout == ""
+        if error:
+            assert error in click.unstyle(hidden.stderr)
+        else:
+            assert hidden.stderr == ""
+
+        assert shown.stderr.endswith(hidden.stderr)
+        assert shown.stderr.count(BANNER_SENTINEL) == 1
+        assert "https://github.com/aws/agentcore-cli" in shown.stderr
+        assert recommendation.UNINSTALL_CMD not in shown.stderr
+        assert BANNER_SENTINEL not in hidden.stderr
 
     def test_banner_fires_on_every_command_path(self):
         """Hermetic coverage: the top banner must fire for EVERY command path.
 
         Uses --help so each command's body never runs (no AWS, no side effects);
-        the banner is a parent-group callback that fires before --help short-circuits.
+        the root group prints the banner before --help short-circuits.
         """
         missing = []
         for path in _all_command_paths():

@@ -15,11 +15,12 @@ from typing import Any, Literal, cast
 import cv2
 import numpy as np
 import torch
-from albucore import clip, pad3d, remap3d, warp_affine3d
+from albucore import clip, pad3d, remap3d, resize3d, warp_affine3d
+from albucore.tensor_bridge import numpy_to_tensor_storage, tensor_to_numpy_storage
 from numpy.typing import NDArray
 
 from albumentations.augmentations.geometric import functional as fgeometric
-from albumentations.augmentations.utils import handle_empty_array
+from albumentations.augmentations.utils import cycle_to_channels, fit_fill, handle_empty_array, round_fill
 from albumentations.core.type_definitions import NUM_VOLUME_DIMENSIONS, VolumeType
 from albumentations.core.utils import get_volume_shape
 
@@ -124,6 +125,33 @@ def _prepare_tensor_resampled_volume(
     return working_volume, original_dtype, is_channel_less, needs_mask_promotion
 
 
+def _volume_channels(volume: np.ndarray | torch.Tensor) -> int:
+    """Return the channel count of a DHWC array or a CDHW Tensor."""
+    return volume.shape[0] if isinstance(volume, torch.Tensor) else volume.shape[-1]
+
+
+def resize_3d(
+    volume: VolumeType | torch.Tensor,
+    size: tuple[int, int, int],
+    interpolation: int,
+) -> VolumeType | torch.Tensor:
+    """Resize a volume or mask to `size`; a mask without slices gets the output plane and stays without slices."""
+    if _has_no_slices(volume):
+        return _without_slices(volume, size[1:])
+    return resize3d(volume, size, interpolation)
+
+
+def _has_no_slices(volume: np.ndarray | torch.Tensor) -> bool:
+    return (volume.shape[-3] if isinstance(volume, torch.Tensor) else volume.shape[0]) == 0
+
+
+def _without_slices(volume: VolumeType | torch.Tensor, plane: tuple[int, ...]) -> VolumeType | torch.Tensor:
+    """Return a depth-0 mask with the `(H, W)` plane of the output."""
+    if isinstance(volume, torch.Tensor):
+        return volume.new_empty((*volume.shape[:-2], *plane))
+    return cast("VolumeType", np.empty((0, *plane, *volume.shape[3:]), dtype=volume.dtype))
+
+
 def affine_3d(
     volume: VolumeType | torch.Tensor,
     matrix: np.ndarray,
@@ -140,6 +168,8 @@ def affine_3d(
     Albucore owns CPU Torch sampling and its matrix, interpolation, and border semantics. This adapter adds or removes
     the implicit channel required by channel-less masks and temporarily promotes non-native integer masks when needed.
     """
+    if _has_no_slices(volume):
+        return _without_slices(volume, output_shape[1:])
     working_volume: VolumeType | torch.Tensor
     if isinstance(volume, np.ndarray):
         (
@@ -175,7 +205,7 @@ def affine_3d(
         output_shape,
         interpolation=interpolation,
         border_mode=border_mode,
-        border_value=fill,
+        border_value=fit_fill(fill, _volume_channels(working_volume)),
     )
     if needs_mask_promotion:
         if isinstance(result, np.ndarray):
@@ -207,6 +237,10 @@ def affine_3d_batch(
     is_mask: bool = False,
 ) -> np.ndarray | torch.Tensor:
     """Resample a collection with one shared affine matrix."""
+    if (volumes.shape[-3] if isinstance(volumes, torch.Tensor) else volumes.shape[1]) == 0:
+        if isinstance(volumes, torch.Tensor):
+            return volumes.new_empty((*volumes.shape[:-2], *output_shape[1:]))
+        return np.empty((len(volumes), 0, *output_shape[1:], *volumes.shape[4:]), dtype=volumes.dtype)
     if isinstance(volumes, torch.Tensor):
         is_channel_less = volumes.ndim == 4
         working_tensor = volumes.unsqueeze(1) if is_channel_less else volumes
@@ -220,7 +254,7 @@ def affine_3d_batch(
             output_shape,
             interpolation=interpolation,
             border_mode=border_mode,
-            border_value=fill,
+            border_value=fit_fill(fill, working_tensor.shape[1]),
         )
         if needs_mask_promotion:
             tensor_result = torch.round(tensor_result).to(original_tensor_dtype)
@@ -242,7 +276,7 @@ def affine_3d_batch(
         output_shape,
         interpolation=interpolation,
         border_mode=border_mode,
-        border_value=fill,
+        border_value=fit_fill(fill, working_numpy.shape[-1]),
     )
     if needs_mask_promotion:
         numpy_result = np.rint(numpy_result).astype(original_numpy_dtype, copy=False)
@@ -317,7 +351,7 @@ def create_elastic_grid_3d(
     _add_elastic_plane(
         sampling_grid,
         control_coefficients["xz"],
-        (sampling_grid.shape[0], sampling_grid.shape[2]),
+        (sampling_grid.shape[0], sampling_grid.shape[-2]),
         1,
         (0, 2),
         (width_scale, depth_scale),
@@ -369,6 +403,8 @@ def elastic_transform_3d(
     is_mask: bool = False,
 ) -> VolumeType | torch.Tensor:
     """Build and apply a compact elastic pull field to one volume or mask."""
+    if _has_no_slices(volume):
+        return volume
     source_shape = get_volume_shape(volume)
     recorded_shape = tuple(sampler["volume_shape"])
     if source_shape != recorded_shape:
@@ -451,7 +487,7 @@ def remap_3d(
         sampling_grid,
         interpolation=interpolation,
         border_mode=border_mode,
-        border_value=fill,
+        border_value=fit_fill(fill, _volume_channels(working_volume)),
     )
     result = _clip_interpolated_float_volume(
         result,
@@ -488,7 +524,7 @@ def _elastic_plane_displacement(
 
     for plane, point_axes, control_shape, displacement_axes in (
         ("xy", slice(0, 2), volume_shape[1:], slice(0, 2)),
-        ("xz", (0, 2), (volume_shape[0], volume_shape[2]), (0, 2)),
+        ("xz", (0, 2), (volume_shape[0], volume_shape[-1]), (0, 2)),
         ("yz", slice(1, 3), volume_shape[:2], slice(1, 3)),
     ):
         displacement[:, displacement_axes] += fgeometric.evaluate_control_grid(
@@ -673,6 +709,29 @@ def adjust_padding_by_position3d(
     )
 
 
+def _pad_3d_per_channel(
+    volume: VolumeType | torch.Tensor,
+    padding: tuple[int, int, int, int, int, int],
+    value: tuple[float, ...],
+) -> VolumeType | torch.Tensor:
+    front, back, top, bottom, left, right = padding
+    channels = _volume_channels(volume)
+    depth, height, width = volume.shape[1:] if isinstance(volume, torch.Tensor) else volume.shape[:3]
+    fill = cycle_to_channels(np.asarray(value).ravel(), channels, "fill")
+    dtype = tensor_to_numpy_storage(volume).dtype if isinstance(volume, torch.Tensor) else volume.dtype
+    fill = round_fill(fill, dtype)
+    spatial = (depth + front + back, height + top + bottom, width + left + right)
+    inside = (slice(front, front + depth), slice(top, top + height), slice(left, left + width))
+    if isinstance(volume, torch.Tensor):
+        padded = volume.new_empty((channels, *spatial))
+        padded[:] = numpy_to_tensor_storage(fill).to(volume.dtype)[:, None, None, None]
+        padded[(slice(None), *inside)] = volume
+        return padded
+    result = np.full((*spatial, channels), fill, dtype=volume.dtype)
+    result[inside] = volume
+    return cast("VolumeType", result)
+
+
 def pad_3d_with_params(
     volume: VolumeType | torch.Tensor,
     padding: tuple[int, int, int, int, int, int],
@@ -683,7 +742,7 @@ def pad_3d_with_params(
     Args:
         volume (VolumeType | torch.Tensor): Input volume or mask.
         padding (tuple[int, int, int, int, int, int]): Front, back, top, bottom, left, and right padding.
-        value (tuple[float, ...] | float): Scalar fill or before/after fill values shared by spatial axes.
+        value (tuple[float, ...] | float): Scalar fill, or per-channel values repeated or cut to the channel count.
 
     Returns:
         VolumeType | torch.Tensor: Padded volume with the input dtype and channel count.
@@ -691,6 +750,8 @@ def pad_3d_with_params(
     """
     if not any(padding):
         return volume
+    if isinstance(value, tuple):
+        return _pad_3d_per_channel(volume, padding, value)
     # NumPy masks may use dtypes outside Albucore's uint8/float32/int16 contract.
     if isinstance(volume, np.ndarray) and volume.dtype not in (np.uint8, np.float32, np.int16):
         pad_width = [*zip(padding[::2], padding[1::2], strict=True), (0, 0)]
@@ -741,8 +802,11 @@ def cutout3d(
 
     """
     volume = volume.copy()
+    value = cast(
+        "float | tuple[float, ...]", fit_fill(fill, volume.shape[-1] if volume.ndim == NUM_VOLUME_DIMENSIONS else 1)
+    )
     for z1, y1, x1, z2, y2, x2 in holes:
-        volume[z1:z2, y1:y2, x1:x2] = fill
+        volume[z1:z2, y1:y2, x1:x2] = value
     return volume
 
 
@@ -994,11 +1058,11 @@ def transform_cube_keypoints(
     xyz = xyz[:, [2, 1, 0]]  # XYZ -> HWD
     working_points[:, :3] = xyz  # Put back transformed coordinates
 
-    current_shape = volume_shape
+    current_shape = volume_shape[:3]  # the runtime shape also carries the channel count
 
     # Handle reflection first (indices 24-47)
     if index >= 24:
-        working_points[:, 2] = current_shape[2] - 1 - working_points[:, 2]  # Reflect W axis
+        working_points[:, 2] = current_shape[-1] - 1 - working_points[:, 2]  # Reflect W axis
 
     rotation_index = index % 24
 
@@ -1013,19 +1077,19 @@ def transform_cube_keypoints(
     elif rotation_index < 16:
         if rotation_index < 12:
             temp = keypoints_rot90(working_points, k=1, axes=(0, 2), volume_shape=current_shape)
-            temp_shape = (current_shape[2], current_shape[1], current_shape[0])
+            temp_shape = (current_shape[-1], current_shape[1], current_shape[0])
             result = keypoints_rot90(temp, k=rotation_index - 8, axes=(0, 1), volume_shape=temp_shape)
         else:
             temp = keypoints_rot90(working_points, k=3, axes=(0, 2), volume_shape=current_shape)
-            temp_shape = (current_shape[2], current_shape[1], current_shape[0])
+            temp_shape = (current_shape[-1], current_shape[1], current_shape[0])
             result = keypoints_rot90(temp, k=rotation_index - 12, axes=(0, 1), volume_shape=temp_shape)
     elif rotation_index < 20:
         temp = keypoints_rot90(working_points, k=1, axes=(0, 1), volume_shape=current_shape)
-        temp_shape = (current_shape[1], current_shape[0], current_shape[2])
+        temp_shape = (current_shape[1], current_shape[0], current_shape[-1])
         result = keypoints_rot90(temp, k=rotation_index - 16, axes=(0, 2), volume_shape=temp_shape)
     else:
         temp = keypoints_rot90(working_points, k=3, axes=(0, 1), volume_shape=current_shape)
-        temp_shape = (current_shape[1], current_shape[0], current_shape[2])
+        temp_shape = (current_shape[1], current_shape[0], current_shape[-1])
         result = keypoints_rot90(temp, k=rotation_index - 20, axes=(0, 2), volume_shape=temp_shape)
 
     # Convert back from HWD to XYZ coordinates for first 3 columns only
@@ -1069,7 +1133,7 @@ def split_uniform_grid_3d(
         random_generator=random_generator,
     )
     width_splits = generate_shuffled_splits(
-        volume_shape[2],
+        volume_shape[-1],
         grid[2],
         random_generator=random_generator,
     )
